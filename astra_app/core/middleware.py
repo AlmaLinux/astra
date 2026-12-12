@@ -148,24 +148,6 @@ def _build_access_log_atoms(
     return atoms
 
 
-def _render_gunicorn_style_access_line(
-    request,
-    *,
-    status_code: int,
-    response: HttpResponse | None,
-    client_ip: str | None,
-    user_id: str | None,
-) -> str:
-    atoms = _build_access_log_atoms(
-        request,
-        status_code=status_code,
-        response=response,
-        client_ip=client_ip,
-        user_id=user_id,
-    )
-    return _ACCESS_LOG_TEMPLATE % atoms
-
-
 def _get_user_timezone_name(user) -> str | None:
     # _user_data is optional: only FreeIPA-backed users have it.
     data = getattr(user, "_user_data", None)

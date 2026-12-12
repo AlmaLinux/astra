@@ -103,7 +103,7 @@ class MembershipNotesActionTests(TestCase):
         )
 
     def test_request_resubmitted_legacy_and_old_responses_payload_render_safely(self) -> None:
-        from core.templatetags.core_membership_notes import _request_resubmitted_new_snapshots_by_note_id
+        from core.membership_notes_timeline import _request_resubmitted_new_snapshots_by_note_id
 
         req = MembershipRequest.objects.create(
             requested_username="alice",

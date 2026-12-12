@@ -209,11 +209,3 @@ def find_user_for_password_reset(identifier: str) -> FreeIPAUser | None:
             extra=current_exception_log_fields(),
         )
         return None
-
-
-def set_freeipa_password(*, username: str, new_password: str) -> None:
-    client = FreeIPAUser.get_client()
-    try:
-        client.user_mod(username, o_userpassword=new_password)
-    except TypeError:
-        client.user_mod(a_uid=username, o_userpassword=new_password)

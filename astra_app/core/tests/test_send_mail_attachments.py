@@ -150,14 +150,16 @@ class SendMailAttachmentTests(TestCase):
         self.assertContains(response, "attachment")
 
     def test_deep_link_pre_attaches_a_stored_file_without_leaking_it_into_the_template_context(self) -> None:
-        from core.mail_attachments import mail_attachment_from_storage
+        from core.mail_attachments import MailAttachment
         from core.views_utils import send_mail_url
 
-        default_storage.save("invoices/tok/invoice.pdf", ContentFile(b"%PDF-invoice"))
-        token = mail_attachment_from_storage(
+        pdf = b"%PDF-invoice"
+        default_storage.save("invoices/tok/invoice.pdf", ContentFile(pdf))
+        token = MailAttachment(
             key="invoices/tok/invoice.pdf",
             name="invoice.pdf",
             mimetype="application/pdf",
+            size=len(pdf),
         ).to_token()
 
         url = send_mail_url(

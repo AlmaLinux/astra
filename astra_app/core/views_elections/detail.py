@@ -4,7 +4,6 @@ import datetime
 from typing import Any, cast
 
 from django.conf import settings
-from django.contrib import messages
 from django.db.models import Count, Prefetch
 from django.db.models.functions import TruncDate
 from django.http import Http404, HttpRequest, JsonResponse
@@ -29,7 +28,7 @@ from core.models import (
     VotingCredential,
 )
 from core.permissions import ASTRA_ADD_ELECTION
-from core.templatetags._user_helpers import try_get_full_name
+from core.user_helpers import try_get_full_name
 from core.views_elections._helpers import (
     _candidate_usernames,
     _elected_candidate_display,
@@ -87,24 +86,6 @@ def _vote_access_context(*, request: HttpRequest, election: Election) -> dict[st
         "credential_issued_at": credential_issued_at,
         "can_vote": can_vote,
     }
-
-
-def _candidate_display_name(*, username: str, users_by_username: dict[str, object]) -> str:
-    user = users_by_username.get(username)
-    full_name = try_get_full_name(user).strip() if user is not None else ""
-    if not full_name:
-        full_name = username
-    return f"{full_name} ({username})"
-
-
-def _natural_join(items: list[str]) -> str:
-    if not items:
-        return ""
-    if len(items) == 1:
-        return items[0]
-    if len(items) == 2:
-        return f"{items[0]} and {items[1]}"
-    return ", ".join(items[:-1]) + f", and {items[-1]}"
 
 
 def _candidate_cards_context(election: Election) -> tuple[list[Candidate], list[dict[str, object]], dict[str, object]]:
@@ -488,36 +469,6 @@ def election_detail_candidates_api(request: HttpRequest, election_id: int) -> Js
             }
         }
     )
-
-
-def _eligible_voters_context(*, request, election: Election, enabled: bool) -> dict[str, object]:
-    """Build template context for eligible/ineligible voter grids."""
-    if not enabled:
-        return {}
-
-    eligible_q = str(request.GET.get("eligible_q") or "").strip()
-    eligible_page_number = str(request.GET.get("eligible_page") or "1").strip()
-    ineligible_q = str(request.GET.get("ineligible_q") or "").strip()
-    ineligible_page_number = str(request.GET.get("ineligible_page") or "1").strip()
-
-    try:
-        return {
-            **_eligible_voters_context_data(
-                request=request,
-                election=election,
-                q=eligible_q,
-                page_number=eligible_page_number,
-            ),
-            **_ineligible_voters_context_data(
-                request=request,
-                election=election,
-                q=ineligible_q,
-                page_number=ineligible_page_number,
-            ),
-        }
-    except ElectionEligibilityError as exc:
-        messages.error(request, str(exc))
-        return {}
 
 
 def _eligible_voters_context_data(

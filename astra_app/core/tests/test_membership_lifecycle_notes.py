@@ -1,14 +1,17 @@
 import datetime
+import re
+from pathlib import Path
 from unittest.mock import patch
 
 from django.contrib.messages import get_messages
+from django.contrib.staticfiles import finders
 from django.core.exceptions import ValidationError
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
 from core.freeipa.user import FreeIPAUser
-from core.membership_notes import note_action_icon, note_action_label
+from core.membership_notes import _ACTION_DISPLAY, note_action_icon, note_action_label
 from core.models import FreeIPAPermissionGrant, Membership, MembershipLog, MembershipRequest, MembershipType, Note
 from core.permissions import ASTRA_CHANGE_MEMBERSHIP, ASTRA_DELETE_MEMBERSHIP, ASTRA_VIEW_MEMBERSHIP
 from core.tests.test_membership_dues import MembershipDuesTestMixin
@@ -162,8 +165,23 @@ class LifecycleNoteLabelTests(TestCase):
             with self.subTest(action=action):
                 self.assertEqual(note_action_label(action), expected)
 
-        self.assertEqual(note_action_icon({"type": "expiry_changed"}), "fa-calendar-pen")
-        self.assertEqual(note_action_icon({"type": "terminated"}), "fa-user-slash")
+    def test_every_note_action_icon_exists_in_bundled_font_awesome(self) -> None:
+        # Font Awesome Pro-only names (like fa-calendar-pen) render as a blank square.
+        fontawesome_css = Path(finders.find("vendor/fontawesome-free/css/all.min.css")).read_text(encoding="utf-8")
+        actions = [
+            *({"type": action_type} for action_type in _ACTION_DISPLAY),
+            {"type": "vote", "value": "approve"},
+            {"type": "vote", "value": "disapprove"},
+            {"type": "dues_changed"},
+            {"type": "expiry_changed"},
+            {"type": "terminated"},
+            {"type": "unknown"},
+        ]
+        for action in actions:
+            icon = note_action_icon(action)
+            with self.subTest(action=action, icon=icon):
+                found = re.search(rf"\.{re.escape(icon)}[,{{]", fontawesome_css)
+                self.assertIsNotNone(found, f"{icon} is not in the bundled Font Awesome Free")
 
 
 class LifecycleNoteViewTests(LifecycleNotesTestMixin, TestCase):
@@ -215,30 +233,3 @@ class LifecycleNoteViewTests(LifecycleNotesTestMixin, TestCase):
 
         self.assertIn("No changes to save.", self._messages(response))
         self.assertEqual(MembershipLog.objects.count(), logs_before)
-
-
-class AutoIgnoreDeletedUsersTests(TestCase):
-    def test_requests_of_users_gone_from_freeipa_are_ignored_by_custos(self) -> None:
-        from core.membership import auto_ignore_pending_requests_for_deleted_users
-        from core.membership_notes import CUSTOS
-        from core.tests.utils_test_data import ensure_core_categories
-
-        ensure_core_categories()
-        individual, _ = MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={"name": "Individual", "group_cn": "almalinux-individual", "category_id": "individual", "enabled": True},
-        )
-        ghost_request = MembershipRequest.objects.create(requested_username="ghost", membership_type=individual)
-        MembershipRequest.objects.create(requested_username="alice", membership_type=individual)
-
-        with patch("core.membership.FreeIPAUser.all", return_value=[FreeIPAUser("alice", {"uid": ["alice"]})]):
-            self.assertEqual(auto_ignore_pending_requests_for_deleted_users(), 1)
-
-        # Nobody decided this; it shows as the system, like every other automatic entry.
-        ghost_request.refresh_from_db()
-        self.assertEqual(ghost_request.decided_by_username, CUSTOS)
-        self.assertEqual(
-            list(MembershipLog.objects.values_list("membership_request_id", "action", "actor_username")),
-            [(ghost_request.pk, MembershipLog.Action.ignored, CUSTOS)],
-        )
-        self.assertEqual(list(Note.objects.values_list("membership_request_id", "username")), [(ghost_request.pk, CUSTOS)])

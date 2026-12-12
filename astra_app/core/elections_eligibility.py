@@ -321,30 +321,6 @@ def eligible_voters_from_memberships(
     return [v for v in eligible if v.username.lower() in eligible_usernames]
 
 
-def eligible_vote_weight_for_username(*, election: Election, username: str) -> int:
-    """Return the voting weight for a single username using the canonical eligibility logic."""
-    if not username:
-        return 0
-
-    group_cn = election.eligible_group_cn
-    if group_cn:
-        eligible_usernames = _freeipa_group_recursive_member_usernames(
-            group_cn=group_cn,
-            require_fresh=False,
-            missing_message=ELIGIBLE_GROUP_MISSING_MESSAGE,
-        )
-        if not eligible_usernames or username.lower() not in eligible_usernames:
-            return 0
-
-    return sum(
-        line.votes
-        for line in vote_weight_breakdown_for_username(
-            election=election,
-            username=username,
-        )
-    )
-
-
 def vote_weight_breakdown_for_username(*, election: Election, username: str) -> list[VoteWeightLine]:
     """Return per-membership vote weight breakdown for the given username.
 

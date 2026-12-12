@@ -266,10 +266,10 @@ class SponsorshipInvoiceModuleTests(SponsorshipInvoiceTestMixin, TestCase):
         self.assertEqual(default_storage.listdir(key.rsplit("/", 1)[0])[1], [key.rsplit("/", 1)[1]])
 
     def test_every_render_is_noted_and_logged_for_the_committee(self) -> None:
+        from core.membership_notes_timeline import _render_note_content
         from core.membership_request_workflow import create_approved_membership_request
         from core.models import MembershipLog, Note
         from core.sponsorship_invoices import get_or_create_invoice_pdf, invoice_number, invoice_storage_key
-        from core.templatetags.core_membership_notes import _render_note_content
 
         term_request = create_approved_membership_request(
             actor_username="committee",

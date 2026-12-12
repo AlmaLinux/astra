@@ -12,7 +12,6 @@ from django.utils import timezone
 
 from core.freeipa.user import FreeIPAUser
 from core.logging_extras import current_exception_log_fields
-from core.membership_notes import CUSTOS
 from core.models import Membership, MembershipLog, MembershipRequest, MembershipType, Organization
 
 logger = logging.getLogger(__name__)
@@ -796,61 +795,6 @@ def visible_committee_membership_requests(
     return visible_requests
 
 
-def auto_ignore_pending_requests_for_deleted_users() -> int:
-    """Auto-ignore pending requests for users that no longer exist in FreeIPA.
-
-    Can be called from cache invalidation handlers or routine operations.
-    Returns count of requests that were auto-ignored.
-    """
-    from core.membership_request_workflow import ignore_membership_request
-
-    try:
-        live_usernames = _normalize_live_usernames(None)
-    except Exception:
-        # If FreeIPA is unavailable, don't auto-ignore anything
-        logger.debug("skipped_auto_ignore_freeipa_unavailable")
-        return 0
-
-    ignored_count = 0
-    pending_all = list(MembershipRequest.objects.filter(status=MembershipRequest.Status.pending))
-
-    for request in pending_all:
-        # Only auto-ignore user targets (not org targets).
-        if request.is_organization_target:
-            continue
-
-        normalized_username = request.requested_username.lower()
-        if not normalized_username or normalized_username in live_usernames:
-            continue
-
-        # User doesn't exist in FreeIPA; auto-ignore the request.
-        try:
-            ignore_membership_request(
-                membership_request=request,
-                actor_username=CUSTOS,
-            )
-            ignored_count += 1
-            logger.info(
-                "auto_ignored_pending_request_for_deleted_user request_id=%s username=%s",
-                request.pk,
-                request.requested_username,
-                extra={
-                    "event": "astra.membership.auto_ignore",
-                    "component": "membership",
-                    "outcome": "deleted_user",
-                },
-            )
-        except Exception:
-            logger.exception(
-                "failed_to_auto_ignore_pending_request_for_deleted_user request_id=%s username=%s",
-                request.pk,
-                request.requested_username,
-                extra=current_exception_log_fields(),
-            )
-
-    return ignored_count
-
-
 def invalidate_membership_review_badge_cache() -> None:
     """Invalidate the cached membership review badge counts."""
     try:
@@ -1027,31 +971,6 @@ def last_term_log(*, organization: Organization, category_id: str) -> Membership
         .order_by("-created_at", "-pk")
         .first()
     )
-
-
-def get_valid_membership_type_codes(
-    *,
-    username: str | None = None,
-    organization: Organization | None = None,
-) -> set[str]:
-    """Return active membership type codes for the selected target."""
-
-    return {membership.membership_type_id for membership in get_valid_memberships(username=username, organization=organization)}
-
-
-def get_extendable_membership_type_codes(
-    *,
-    username: str | None = None,
-    organization: Organization | None = None,
-) -> set[str]:
-    """Return active membership type codes that are within the expiring-soon window."""
-
-    expiring_soon_by = expiring_soon_cutoff()
-    return {
-        membership.membership_type_id
-        for membership in get_valid_memberships(username=username, organization=organization)
-        if membership.expires_at <= expiring_soon_by
-    }
 
 
 def get_membership_request_eligibility(

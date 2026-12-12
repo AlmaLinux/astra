@@ -41,10 +41,6 @@ class MailAttachment:
         return make_mail_attachment_token(asdict(self))
 
 
-def mail_attachment_from_storage(*, key: str, name: str, mimetype: str) -> MailAttachment:
-    return MailAttachment(key=key, name=name, mimetype=mimetype, size=default_storage.size(key))
-
-
 def _upload_name(upload: UploadedFile) -> str:
     return PurePosixPath(str(upload.name or "attachment")).name
 

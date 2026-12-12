@@ -411,7 +411,7 @@ def paginate_and_build_context(
     *,
     page_url_prefix: str = "?page=",
 ) -> dict[str, Any]:
-    """Build a complete pagination context dict for templates using _pagination.html.
+    """Build a complete pagination context dict, as consumed by ``serialize_pagination``.
 
     Returns a dict with: paginator, page_obj, is_paginated, page_numbers,
     show_first, show_last, page_url_prefix.

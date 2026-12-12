@@ -79,15 +79,6 @@ LARGE_VOTER_USERNAMES: Final[tuple[str, ...]] = tuple(
 LARGE_CANDIDATE_USERNAME: Final[str] = LARGE_VOTER_USERNAMES[0]
 LARGE_NOMINATOR_USERNAME: Final[str] = LARGE_VOTER_USERNAMES[1]
 
-SLICE_ELECTION_NAMES: Final[tuple[str, ...]] = (
-    OPEN_ELECTION_NAME,
-    PAST_ELECTION_NAME,
-    DRAFT_ELECTION_NAME,
-    MANAGER_OPEN_ELECTION_NAME,
-    TALLIED_ELECTION_NAME,
-    LARGE_START_ELECTION_NAME,
-    PARTIAL_DELIVERY_ELECTION_NAME,
-)
 
 class BallotSeedDefinition(TypedDict):
     credential_public_id: str
@@ -103,13 +94,6 @@ class MembershipSeedDefinition(TypedDict):
     membership_type_code: str
     created_at: datetime.datetime
     expires_at: datetime.datetime
-
-
-class AuditEntrySeedDefinition(TypedDict):
-    timestamp: datetime.datetime
-    event_type: str
-    payload: dict[str, object]
-    is_public: bool
 
 
 def _dt(*, year: int, month: int, day: int, hour: int = 9, minute: int = 0) -> datetime.datetime:

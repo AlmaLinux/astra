@@ -35,9 +35,6 @@ MEMBERSHIP_MANAGE_PERMISSIONS: frozenset[str] = frozenset(
     }
 )
 
-
-SEND_MAIL_PERMISSIONS: frozenset[str] = frozenset({ASTRA_ADD_SEND_MAIL})
-
 MEMBERSHIP_REVIEW_PERMISSION_MAP: dict[str, str] = {
     "membership_can_add": ASTRA_ADD_MEMBERSHIP,
     "membership_can_change": ASTRA_CHANGE_MEMBERSHIP,

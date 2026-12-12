@@ -19,12 +19,6 @@ class Round4TemplateConsolidationTests(SimpleTestCase):
         self.assertIn("data-membership-request-detail-api-url", source)
         self.assertNotIn("data-membership-request-actions-root", source)
 
-    def test_membership_request_target_display_is_shared_include(self) -> None:
-        requester_cell_source = self._template_source("_membership_request_requester_cell.html")
-
-        include_stmt = "{% include 'core/_membership_request_target_display.html'"
-        self.assertIn(include_stmt, requester_cell_source)
-
     def test_membership_request_detail_does_not_include_shared_modals_partial(self) -> None:
         source = self._template_source("membership_request_detail.html")
 
@@ -54,11 +48,8 @@ class Round4TemplateConsolidationTests(SimpleTestCase):
 
     def test_membership_note_templates_use_default_api_backed_contract(self) -> None:
         detail_source = self._template_source("membership_request_detail.html")
-        requester_cell_source = self._template_source("_membership_request_requester_cell.html")
 
         self.assertNotIn("api_backed_read=", detail_source)
-        self.assertNotIn("preloaded_notes=", requester_cell_source)
-        self.assertNotIn("fail_on_query_fallback=", requester_cell_source)
 
     def test_committee_note_reads_use_shared_context_helper(self) -> None:
         source = self._python_source("core/views_membership/committee.py")

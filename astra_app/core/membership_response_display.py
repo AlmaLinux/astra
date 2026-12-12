@@ -1,11 +1,8 @@
 from urllib.parse import urlsplit
 
-from django import template
 from django.utils.html import escape, format_html
 
 from core.forms_membership import MembershipRequestForm
-
-register = template.Library()
 
 
 def _is_http_url(url: str) -> bool:
@@ -41,7 +38,6 @@ def serialize_membership_response(value: object, question: object) -> dict[str, 
     }
 
 
-@register.filter(name="membership_response_value")
 def membership_response_value(value: object, question: object) -> str:
     """Render a membership-request response value.
 

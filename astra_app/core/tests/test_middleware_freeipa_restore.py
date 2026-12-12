@@ -19,7 +19,6 @@ from core.middleware import (
     SentryRequestContextMiddleware,
     StructuredAccessLogMiddleware,
 )
-from core.templatetags.core_membership_notes import _current_username_from_request
 from core.views_utils import get_username
 
 
@@ -250,7 +249,7 @@ class FreeIPAMiddlewareRestoreTests(TestCase):
         self.assertEqual(response.status_code, 200)
         mocked_set_viewer.assert_called_once_with("alice")
         self.assertEqual(get_username(request), "alice")
-        self.assertEqual(_current_username_from_request(request), "alice")
+        self.assertEqual(get_username(request, allow_user_fallback=False), "alice")
         self.assertEqual(lazy_eval_count["count"], 0)
 
     def test_sentry_request_context_middleware_sets_user_and_tags(self):

@@ -51,10 +51,6 @@ def get_signal_log() -> list[dict[str, Any]]:
     return list(_signal_log)
 
 
-def clear_signal_log() -> None:
-    _signal_log.clear()
-
-
 if settings.DEBUG:
     for _signal_name, _signal in CANONICAL_SIGNALS.items():
         _signal.connect(

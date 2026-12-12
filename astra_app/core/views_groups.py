@@ -20,7 +20,7 @@ from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import DegradedFreeIPAUser, FreeIPAUser
 from core.freeipa_directory import search_freeipa_users
 from core.permissions import ASTRA_ADD_ELECTION
-from core.templatetags._user_helpers import try_get_full_name
+from core.user_helpers import try_get_full_name
 from core.views_utils import (
     MSG_SERVICE_UNAVAILABLE,
     _normalize_str,

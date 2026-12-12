@@ -26,10 +26,10 @@ from core.membership_request_workflow import (
     rescind_membership_request,
     resubmit_membership_request,
 )
+from core.membership_response_display import serialize_membership_response
 from core.membership_response_normalization import normalize_membership_request_responses
 from core.models import Membership, MembershipRequest, MembershipType, Organization
 from core.permissions import ASTRA_ADD_MEMBERSHIP, ASTRA_CHANGE_MEMBERSHIP, ASTRA_VIEW_MEMBERSHIP
-from core.templatetags.core_membership_responses import serialize_membership_response
 from core.views_membership.committee import (
     MembershipRequestCommitteeContext,
     build_membership_request_detail_committee_context,

@@ -9,8 +9,6 @@ from django.urls import reverse
 from django.utils import timezone
 
 from core.elections_eligibility import (
-    VoteWeightLine,
-    eligible_vote_weight_for_username,
     eligible_voters_from_memberships,
     vote_weight_breakdown_for_username,
 )
@@ -463,33 +461,7 @@ class ElectionVoteWeightsTests(TestCase):
         self.assertEqual([line.label for line in breakdown], ["Old weight"])
         self.assertEqual(sum(line.votes for line in breakdown), 3)
 
-    def test_eligible_vote_weight_for_username_delegates_to_breakdown_sum(self) -> None:
-        now = timezone.now()
-        election = Election.objects.create(
-            name="Delegation vote weight election",
-            description="",
-            start_datetime=now - datetime.timedelta(days=1),
-            end_datetime=now + datetime.timedelta(days=1),
-            number_of_seats=1,
-            status=Election.Status.open,
-        )
-
-        with patch(
-            "core.elections_eligibility.vote_weight_breakdown_for_username",
-            return_value=[
-                VoteWeightLine(label="A", org_name="", votes=2),
-                VoteWeightLine(label="B", org_name="Org", votes=3),
-            ],
-        ) as breakdown_mock, patch(
-            "core.elections_eligibility._eligible_voters_from_memberships",
-            side_effect=AssertionError("_eligible_voters_from_memberships should not be called"),
-        ):
-            weight = eligible_vote_weight_for_username(election=election, username="alice")
-
-        self.assertEqual(weight, 5)
-        breakdown_mock.assert_called_once_with(election=election, username="alice")
-
-    def test_eligible_vote_weight_matches_breakdown_sum_for_real_memberships(self) -> None:
+    def test_eligible_voter_weight_matches_breakdown_sum_for_real_memberships(self) -> None:
         now = timezone.now()
         election = Election.objects.create(
             name="Real membership sum election",
@@ -515,10 +487,10 @@ class ElectionVoteWeightsTests(TestCase):
         )
 
         breakdown = vote_weight_breakdown_for_username(election=election, username="alice")
-        weight = eligible_vote_weight_for_username(election=election, username="alice")
+        eligible = eligible_voters_from_memberships(election=election)
 
-        self.assertEqual(weight, sum(line.votes for line in breakdown))
-        self.assertEqual(weight, 4)
+        self.assertEqual([(v.username, v.weight) for v in eligible], [("alice", sum(line.votes for line in breakdown))])
+        self.assertEqual(sum(line.votes for line in breakdown), 4)
 
     def test_vote_page_shows_breakdown_tooltip_icon(self) -> None:
         """Vote page renders the info icon with breakdown tooltip when voter has memberships."""

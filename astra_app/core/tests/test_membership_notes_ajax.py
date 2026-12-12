@@ -1,5 +1,4 @@
 
-import inspect
 import json
 import subprocess
 import textwrap
@@ -64,17 +63,6 @@ class MembershipNotesAjaxTests(TestCase):
                 "mail": ["reviewer@example.com"],
                 "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
             },
-        )
-
-    def _aggregate_target_token(self, *, username: str, email: str = "") -> str:
-        from core.tokens import make_membership_notes_aggregate_target_token
-
-        return make_membership_notes_aggregate_target_token(
-            {
-                "target_type": "user",
-                "target": username,
-                "email": email,
-            }
         )
 
     def _group_html(self, html: str, username: str, *, next_username: str | None = None) -> str:
@@ -1488,22 +1476,6 @@ class MembershipNotesAjaxTests(TestCase):
         self.assertNotContains(response, "Visible note")
         self.assertNotContains(response, 'data-membership-notes-group-username="reviewer"')
 
-    def test_membership_note_tags_remove_api_backed_parameter(self) -> None:
-        from core.templatetags import core_membership_notes
-
-        self.assertNotIn(
-            "api_backed_read",
-            inspect.signature(core_membership_notes.membership_notes).parameters,
-        )
-        self.assertNotIn(
-            "preloaded_notes",
-            inspect.signature(core_membership_notes.membership_notes).parameters,
-        )
-        self.assertNotIn(
-            "fail_on_query_fallback",
-            inspect.signature(core_membership_notes.membership_notes).parameters,
-        )
-
     def test_manage_user_can_submit_vote_actions(self) -> None:
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
 
@@ -1744,129 +1716,6 @@ class MembershipNotesAjaxTests(TestCase):
         self.assertEqual(entry["label"], "Request resubmitted")
         self.assertEqual(entry["request_resubmitted_diff_rows"], [])
 
-    def test_aggregate_note_ajax_rerender_reuses_profile_target_user(self) -> None:
-        membership_request = MembershipRequest.objects.create(
-            requested_username="alice",
-            membership_type_id="individual",
-        )
-        Note.objects.create(
-            membership_request=membership_request,
-            username="alice",
-            content="Target note",
-            action={},
-        )
-        Note.objects.create(
-            membership_request=membership_request,
-            username="ghost-user",
-            content="Ghost note",
-            action={},
-        )
-
-        self._login_as_freeipa_user("reviewer")
-        reviewer = self._reviewer_user()
-        lightweight_lookup_usernames: list[tuple[str, ...]] = []
-
-        def _record_lightweight_lookup(usernames: set[str]) -> dict[str, FreeIPAUser]:
-            lightweight_lookup_usernames.append(tuple(sorted(usernames)))
-            return {}
-
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
-            patch(
-                "core.templatetags.core_membership_notes.FreeIPAUser.find_lightweight_by_usernames",
-                side_effect=_record_lightweight_lookup,
-            ),
-        ):
-            response = self.client.post(
-                reverse("api-membership-notes-aggregate-add"),
-                data={
-                    "target_type": "user",
-                    "target": "alice",
-                    "aggregate_preloaded_target_token": self._aggregate_target_token(
-                        username="alice",
-                        email="alice@example.com",
-                    ),
-                    "note_action": "message",
-                    "message": "Ajax note",
-                    "compact": "1",
-                    "next": "/user/alice/",
-                },
-                HTTP_X_REQUESTED_WITH="XMLHttpRequest",
-            )
-
-        self.assertEqual(response.status_code, 200)
-        payload = response.json()
-        self.assertEqual(payload.get("ok"), True)
-        self.assertEqual(lightweight_lookup_usernames, [])
-        self.assertEqual(payload.get("message"), "Note added.")
-        self.assertTrue(
-            Note.objects.filter(
-                membership_request=membership_request,
-                username="reviewer",
-                content="Ajax note",
-            ).exists()
-        )
-
-    def test_aggregate_note_ajax_rerender_reuses_no_email_profile_target_from_signed_token(self) -> None:
-        membership_request = MembershipRequest.objects.create(
-            requested_username="alice",
-            membership_type_id="individual",
-        )
-        Note.objects.create(
-            membership_request=membership_request,
-            username="alice",
-            content="Target note",
-            action={},
-        )
-        Note.objects.create(
-            membership_request=membership_request,
-            username="ghost-user",
-            content="Ghost note",
-            action={},
-        )
-
-        self._login_as_freeipa_user("reviewer")
-        reviewer = self._reviewer_user()
-        lightweight_lookup_usernames: list[tuple[str, ...]] = []
-
-        def _record_lightweight_lookup(usernames: set[str]) -> dict[str, FreeIPAUser]:
-            lightweight_lookup_usernames.append(tuple(sorted(usernames)))
-            return {}
-
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
-            patch(
-                "core.templatetags.core_membership_notes.FreeIPAUser.find_lightweight_by_usernames",
-                side_effect=_record_lightweight_lookup,
-            ),
-        ):
-            response = self.client.post(
-                reverse("api-membership-notes-aggregate-add"),
-                data={
-                    "target_type": "user",
-                    "target": "alice",
-                    "aggregate_preloaded_target_token": self._aggregate_target_token(username="alice"),
-                    "note_action": "message",
-                    "message": "Ajax note",
-                    "compact": "1",
-                    "next": "/user/alice/",
-                },
-                HTTP_X_REQUESTED_WITH="XMLHttpRequest",
-            )
-
-        self.assertEqual(response.status_code, 200)
-        payload = response.json()
-        self.assertEqual(payload.get("ok"), True)
-        self.assertEqual(lightweight_lookup_usernames, [])
-        self.assertEqual(payload.get("message"), "Note added.")
-        self.assertTrue(
-            Note.objects.filter(
-                membership_request=membership_request,
-                username="reviewer",
-                content="Ajax note",
-            ).exists()
-        )
-
     def test_aggregate_note_ajax_rerender_ignores_untrusted_raw_target_identity_fields(self) -> None:
         membership_request = MembershipRequest.objects.create(
             requested_username="alice",
@@ -1896,7 +1745,7 @@ class MembershipNotesAjaxTests(TestCase):
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
             patch(
-                "core.templatetags.core_membership_notes.FreeIPAUser.find_lightweight_by_usernames",
+                "core.membership_notes_timeline.FreeIPAUser.find_lightweight_by_usernames",
                 side_effect=_record_lightweight_lookup,
             ),
         ):
@@ -1965,7 +1814,7 @@ class MembershipNotesAjaxTests(TestCase):
                 "core.membership_requests_datatables.FreeIPAUser.find_lightweight_by_usernames",
                 side_effect=AssertionError("detail notes must stay on the existing full-detail author path"),
             ),
-            patch("core.templatetags.core_membership_notes.FreeIPAUser.get", side_effect=_fake_get),
+            patch("core.membership_notes_timeline.FreeIPAUser.get", side_effect=_fake_get),
         ):
             self._login_as_freeipa_user("reviewer")
             response = self.client.get(

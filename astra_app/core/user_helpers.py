@@ -1,8 +1,8 @@
 def try_get_full_name(user: object) -> str:
     """Extract full name from a user-like object (FreeIPAUser, Django User, test stubs).
 
-    Uses feature detection because template tags may receive different user-like
-    objects with varying attribute shapes.
+    Uses feature detection because callers pass different user-like objects with
+    varying attribute shapes.
     """
     full_name = getattr(user, "full_name", None)
     if isinstance(full_name, str):

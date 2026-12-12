@@ -152,11 +152,6 @@ h6 {
   color: var(--alx-ink) !important;
 }
 
-.navbar-user-avatar img {
-  display: inline-block;
-  vertical-align: middle;
-}
-
 .alx-app-header {
   background: var(--al-c-black-pearl);
   border-bottom: 1px solid var(--al-c-black-pearl-light);
@@ -351,12 +346,6 @@ body:not(.sidebar-collapse) .alx-app-sidebar .sidebar-menu .nav-link > p,
 .alx-brand-product--sidebar {
   color: #fff;
   opacity: 0.94;
-}
-
-.alx-powered-by-badge {
-  display: inline-block;
-  height: 1.35rem;
-  width: auto;
 }
 
 .app-footer {
@@ -573,10 +562,6 @@ a:hover {
   max-width: 1080px;
   margin: 1.5rem auto 0;
   padding-bottom: 2rem;
-}
-
-.profile-page .alert-link {
-  color: #000;
 }
 
 .profile-page .card {
@@ -815,32 +800,6 @@ a:hover {
   color: rgba(0, 0, 0, 0.55);
   background: rgba(0, 0, 0, 0.02);
   font-size: 1.4rem;
-}
-
-.organization-branding-logo {
-  max-height: 120px;
-  max-width: 100%;
-}
-
-.organization-info-logo {
-  width: 56px;
-  height: 56px;
-  border-radius: 0.5rem;
-  border: 1px solid rgba(0, 0, 0, 0.12);
-  background: #fff;
-  object-fit: contain;
-}
-
-.organization-info-logo-placeholder {
-  width: 56px;
-  height: 56px;
-  border-radius: 0.5rem;
-  border: 1px dashed rgba(0, 0, 0, 0.18);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: rgba(0, 0, 0, 0.55);
-  background: rgba(0, 0, 0, 0.02);
 }
 
 .organization-info-url a {

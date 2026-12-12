@@ -25,6 +25,7 @@ from core.freeipa.user import FreeIPAUser
 from core.membership import visible_committee_membership_requests
 from core.membership_dues import payable_dues_usd
 from core.membership_minutes import build_minutes_data
+from core.membership_response_display import membership_response_value, serialize_membership_response
 from core.models import Membership, MembershipLog, MembershipRequest, MembershipTerminationFeedback
 from core.permissions import (
     ASTRA_VIEW_MEMBERSHIP,
@@ -33,7 +34,6 @@ from core.permissions import (
     json_permission_required_any,
 )
 from core.sponsorship_invoices import invoice_storage_key
-from core.templatetags.core_membership_responses import membership_response_value, serialize_membership_response
 from core.views_utils import _normalize_str, parse_datatables_request_base
 
 logger = logging.getLogger(__name__)

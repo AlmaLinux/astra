@@ -42,7 +42,7 @@ from core.membership_payloads import (
 )
 from core.models import MembershipRequest, MembershipType
 from core.permissions import can_view_user_directory, membership_review_permissions
-from core.templatetags._user_helpers import try_get_full_name
+from core.user_helpers import try_get_full_name
 from core.views_utils import (
     _normalize_str,
     agreement_settings_url,
@@ -698,33 +698,6 @@ def _build_user_profile_summary_data(context: dict[str, object]) -> dict[str, ob
     return summary
 
 
-def _build_user_profile_groups_bootstrap(context: dict[str, object]) -> dict[str, object]:
-    fu = cast(FreeIPAUser, context["fu"])
-    groups = cast(list[dict[str, str]], context["groups"])
-    agreements = cast(list[str], context["agreements"])
-    missing_agreements = cast(list[dict[str, object]], context["missing_agreements"])
-
-    return {
-        "username": fu.username,
-        "groups": [
-            {
-                "cn": str(group["cn"]),
-                "role": str(group["role"]),
-            }
-            for group in groups
-        ],
-        "agreements": [str(agreement) for agreement in agreements],
-        "missingAgreements": [
-            {
-                "cn": str(agreement["cn"]),
-                "requiredBy": [str(group_cn) for group_cn in cast(list[str], agreement["required_by"])],
-            }
-            for agreement in missing_agreements
-        ],
-        "isSelf": bool(context["is_self"]),
-    }
-
-
 def _build_user_profile_groups_data(context: dict[str, object]) -> dict[str, object]:
     fu = cast(FreeIPAUser, context["fu"])
     groups = cast(list[dict[str, str]], context["groups"])
@@ -774,23 +747,6 @@ def _profile_context_for_request(request: HttpRequest, username: str) -> dict[st
     )
 
 
-def _serialize_user_profile_action(action: dict[str, str]) -> dict[str, object]:
-    payload: dict[str, str | int] = {
-        "id": action["id"],
-        "label": action["label"],
-        "urlLabel": action["url_label"],
-    }
-    request_id = action.get("request_id")
-    if request_id:
-        payload["requestId"] = int(request_id)
-
-    agreement_cn = action.get("agreement_cn")
-    if agreement_cn:
-        payload["agreementCn"] = agreement_cn
-
-    return payload
-
-
 def _serialize_user_profile_action_data(action: dict[str, str]) -> dict[str, object]:
     payload: dict[str, object] = {
         "id": action["id"],
@@ -806,18 +762,6 @@ def _serialize_user_profile_action_data(action: dict[str, str]) -> dict[str, obj
     return payload
 
 
-def _serialize_user_profile_account_setup(context: dict[str, object]) -> dict[str, object]:
-    required_actions = cast(list[dict[str, str]], context["account_setup_required_actions"])
-    recommended_actions = cast(list[dict[str, str]], context["account_setup_recommended_actions"])
-
-    return {
-        "requiredActions": [_serialize_user_profile_action(action) for action in required_actions],
-        "requiredIsRfi": bool(context["account_setup_required_is_rfi"]),
-        "recommendedActions": [_serialize_user_profile_action(action) for action in recommended_actions],
-        "recommendedDismissKey": f"astra:profile-recommended-dismissed:{cast(FreeIPAUser, context['fu']).username}",
-    }
-
-
 def _serialize_user_profile_account_setup_data(context: dict[str, object]) -> dict[str, object]:
     required_actions = cast(list[dict[str, str]], context["account_setup_required_actions"])
     recommended_actions = cast(list[dict[str, str]], context["account_setup_recommended_actions"])
@@ -830,14 +774,6 @@ def _serialize_user_profile_account_setup_data(context: dict[str, object]) -> di
     }
 
 
-
-
-
-
-
-
-
-
 def _user_profile_membership_permissions(request: HttpRequest) -> tuple[bool, bool, bool]:
     review_permissions = membership_review_permissions(request.user)
     membership_can_view = bool(review_permissions["membership_can_view"])
@@ -848,28 +784,6 @@ def _user_profile_membership_permissions(request: HttpRequest) -> tuple[bool, bo
     )
     membership_can_manage = bool(review_permissions["membership_can_change"] and review_permissions["membership_can_delete"])
     return membership_can_view, membership_can_write, membership_can_manage
-
-
-def _build_user_profile_membership_notes_bootstrap(
-    *,
-    request: HttpRequest,
-    username: str,
-    membership_can_view: bool,
-    membership_can_write: bool,
-) -> dict[str, object]:
-    target_params = urlencode({"target_type": "user", "target": username})
-    return {
-        "summaryUrl": f"{reverse('api-membership-notes-aggregate-summary')}?{target_params}",
-        "detailUrl": f"{reverse('api-membership-notes-aggregate')}?{target_params}",
-        "addUrl": reverse("api-membership-notes-aggregate-add"),
-        "csrfToken": get_token(request),
-        "nextUrl": request.get_full_path(),
-        "canView": membership_can_view,
-        "canWrite": membership_can_write,
-        "targetType": "user",
-        "target": username,
-    }
-
 
 
 def _serialize_user_profile_membership_entry_data(

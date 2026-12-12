@@ -96,15 +96,6 @@ class MembershipRequestsDataTablesApiTests(TestCase):
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
             patch(
-                "core.membership_requests_datatables.build_membership_request_queue_summary",
-                side_effect=AssertionError("membership requests shell must not build legacy queue-summary lists during page render"),
-            ),
-            patch(
-                "core.views_membership.committee.build_membership_request_shell_summary",
-                side_effect=AssertionError("membership requests shell must not build the shell summary during page render"),
-                create=True,
-            ),
-            patch(
                 "core.views_membership.committee.FreeIPAUser.find_lightweight_by_usernames",
                 side_effect=AssertionError("membership requests shell must not issue lightweight FreeIPA lookups during page render"),
             ),

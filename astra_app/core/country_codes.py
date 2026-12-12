@@ -139,15 +139,3 @@ def country_change_involves_embargoed_country(
         )
         is not None
     )
-
-
-def embargoed_country_label_from_user_data(
-    *,
-    user_data: dict | None,
-    embargoed_codes: set[str] | None = None,
-) -> str | None:
-    match = embargoed_country_match_from_user_data(
-        user_data=user_data,
-        embargoed_codes=embargoed_codes,
-    )
-    return match.label if match is not None else None

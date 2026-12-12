@@ -103,10 +103,6 @@ class UnsafeMirrorTargetError(MirrorValidationError):
     pass
 
 
-class RetryableMirrorValidationError(MirrorValidationError):
-    pass
-
-
 class MalformedMirrorAnswerError(MirrorValidationError):
     pass
 

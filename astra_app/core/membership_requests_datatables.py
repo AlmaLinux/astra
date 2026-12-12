@@ -13,8 +13,7 @@ from core.membership import membership_request_queryset, visible_committee_membe
 from core.membership_constants import MembershipCategoryCode
 from core.membership_dues import request_dues_payloads
 from core.membership_notes import CUSTOS, last_votes
-from core.models import Membership, MembershipLog, MembershipRequest, Note, Organization
-from core.templatetags.core_membership_notes import (
+from core.membership_notes_timeline import (
     EmailModal,
     TimelineEntry,
     TimelineGroup,
@@ -26,7 +25,8 @@ from core.templatetags.core_membership_notes import (
     _request_resubmitted_new_snapshots_by_note_id,
     _timeline_entries_for_notes,
 )
-from core.templatetags.core_membership_responses import membership_response_value
+from core.membership_response_display import membership_response_value
+from core.models import Membership, MembershipLog, MembershipRequest, Note, Organization
 from core.views_utils import _normalize_str
 
 
@@ -117,25 +117,6 @@ def _build_lookup_usernames(
             lookup_usernames.add(requested_by_username)
 
     return lookup_usernames
-
-
-def _build_shell_lookup_usernames(*, querysets: Sequence[QuerySet[MembershipRequest]]) -> set[str]:
-    lookup_usernames: set[str] = set()
-    for queryset in querysets:
-        for username in queryset.values_list("requested_username", flat=True):
-            normalized_username = _normalize_str(username).lower()
-            if normalized_username:
-                lookup_usernames.add(normalized_username)
-
-    return lookup_usernames
-
-
-def _visible_membership_request_queryset(
-    queryset: QuerySet[MembershipRequest],
-    *,
-    live_usernames: Sequence[str],
-) -> QuerySet[MembershipRequest]:
-    return queryset.filter(Q(requested_organization__isnull=False) | Q(requested_username__in=live_usernames))
 
 
 def _build_membership_request_rows(
@@ -261,203 +242,6 @@ def _build_filter_options(*, filter_counts: Mapping[str, int]) -> list[dict[str,
         {"value": "individuals", "label": "Individuals", "count": filter_counts["individuals"]},
         {"value": "mirrors", "label": "Mirrors", "count": filter_counts["mirrors"]},
     ]
-
-
-def _build_pending_filter_summary(
-    *,
-    pending_entries: Sequence[tuple[int, str, bool]],
-    selected_filter: str,
-) -> dict[str, object]:
-    filter_counts = {
-        "all": len(pending_entries),
-        "renewals": 0,
-        "sponsorships": 0,
-        "individuals": 0,
-        "mirrors": 0,
-    }
-    selected_request_ids: set[int] = set()
-
-    for request_id, category_id, is_renewal in pending_entries:
-        if is_renewal:
-            filter_counts["renewals"] += 1
-        if category_id == MembershipCategoryCode.individual:
-            filter_counts["individuals"] += 1
-        elif category_id == MembershipCategoryCode.mirror:
-            filter_counts["mirrors"] += 1
-        elif category_id == MembershipCategoryCode.sponsorship:
-            filter_counts["sponsorships"] += 1
-
-        if selected_filter == "all":
-            selected_request_ids.add(request_id)
-        elif selected_filter == "renewals" and is_renewal:
-            selected_request_ids.add(request_id)
-        elif selected_filter in {"individuals", "mirrors", "sponsorships"} and category_id == selected_filter.rstrip("s"):
-            selected_request_ids.add(request_id)
-
-    if selected_filter == "individuals":
-        selected_count = filter_counts["individuals"]
-    elif selected_filter == "mirrors":
-        selected_count = filter_counts["mirrors"]
-    elif selected_filter == "sponsorships":
-        selected_count = filter_counts["sponsorships"]
-    else:
-        selected_count = filter_counts[selected_filter]
-
-    return {
-        "filter_counts": filter_counts,
-        "filter_options": _build_filter_options(filter_counts=filter_counts),
-        "filter_empty": selected_filter != "all" and selected_count == 0,
-        "selected_request_ids": selected_request_ids,
-    }
-
-
-def build_membership_request_shell_summary(
-    *,
-    selected_filter: str,
-    lookup_users: Callable[[set[str]], Mapping[str, FreeIPAUser]] = FreeIPAUser.find_lightweight_by_usernames,
-) -> dict[str, object]:
-    pending_queryset = _membership_request_section_queryset(
-        status=MembershipRequest.Status.pending,
-        ordering=("requested_at",),
-    )
-    on_hold_queryset = _membership_request_section_queryset(
-        status=MembershipRequest.Status.on_hold,
-        ordering=("on_hold_at", "requested_at"),
-    )
-    live_usernames = tuple(
-        lookup_users(_build_shell_lookup_usernames(querysets=(pending_queryset, on_hold_queryset))).keys()
-    )
-
-    pending_values = list(
-        _visible_membership_request_queryset(pending_queryset, live_usernames=live_usernames).values_list(
-            "pk",
-            "requested_username",
-            "requested_organization_id",
-            "membership_type_id",
-            "membership_type__category_id",
-        )
-    )
-    active_user_memberships, active_org_memberships = _load_active_membership_target_sets(
-        target_usernames={
-            str(requested_username)
-            for _request_id, requested_username, organization_id, membership_type_id, _category_id in pending_values
-            if organization_id is None and requested_username and membership_type_id
-        },
-        target_organization_ids={
-            organization_id
-            for _request_id, _requested_username, organization_id, membership_type_id, _category_id in pending_values
-            if organization_id is not None and membership_type_id
-        },
-        membership_type_ids={
-            membership_type_id
-            for _request_id, _requested_username, _organization_id, membership_type_id, _category_id in pending_values
-            if membership_type_id
-        },
-    )
-    pending_entries = [
-        (
-            request_id,
-            str(category_id),
-            (str(requested_username), membership_type_id) in active_user_memberships
-            if organization_id is None
-            else (organization_id, membership_type_id) in active_org_memberships,
-        )
-        for request_id, requested_username, organization_id, membership_type_id, category_id in pending_values
-    ]
-    filter_summary = _build_pending_filter_summary(
-        pending_entries=pending_entries,
-        selected_filter=selected_filter,
-    )
-
-    return {
-        "pending_count": len(filter_summary["selected_request_ids"]),
-        "on_hold_count": _visible_membership_request_queryset(on_hold_queryset, live_usernames=live_usernames).count(),
-        "filter_options": filter_summary["filter_options"],
-        "filter_empty": filter_summary["filter_empty"],
-    }
-
-
-def build_membership_request_queue_summary(
-    *,
-    selected_filter: str,
-    visible_membership_requests: Callable[..., list[MembershipRequest]] = visible_committee_membership_requests,
-    lookup_users: Callable[[set[str]], Mapping[str, FreeIPAUser]] = FreeIPAUser.find_lightweight_by_usernames,
-) -> dict[str, object]:
-    pending_requests_all = _load_membership_request_section(
-        status=MembershipRequest.Status.pending,
-        ordering=("requested_at",),
-    )
-    on_hold_requests_all = _load_membership_request_section(
-        status=MembershipRequest.Status.on_hold,
-        ordering=("on_hold_at", "requested_at"),
-    )
-    users_by_username = lookup_users(
-        _build_lookup_usernames(pending_requests_all + on_hold_requests_all, include_requested_by=False)
-    )
-    pending_visible, _pending_rows = _build_membership_request_rows(
-        requests=pending_requests_all,
-        users_by_username=users_by_username,
-        visible_membership_requests=visible_membership_requests,
-        resolve_requested_by_func=resolve_requested_by,
-        include_rows=False,
-    )
-    on_hold_visible, _on_hold_rows = _build_membership_request_rows(
-        requests=on_hold_requests_all,
-        users_by_username=users_by_username,
-        visible_membership_requests=visible_membership_requests,
-        resolve_requested_by_func=resolve_requested_by,
-        include_rows=False,
-    )
-
-    category_filters = {
-        "individuals": MembershipCategoryCode.individual,
-        "mirrors": MembershipCategoryCode.mirror,
-        "sponsorships": MembershipCategoryCode.sponsorship,
-    }
-    is_renewal_by_id = _build_is_renewal_by_id(pending_visible)
-
-    filter_counts = {
-        "all": len(pending_visible),
-        "renewals": 0,
-        "sponsorships": 0,
-        "individuals": 0,
-        "mirrors": 0,
-    }
-    for membership_request in pending_visible:
-        if is_renewal_by_id.get(membership_request.pk, False):
-            filter_counts["renewals"] += 1
-
-        category_id = membership_request.membership_type.category_id
-        if category_id == MembershipCategoryCode.individual:
-            filter_counts["individuals"] += 1
-        elif category_id == MembershipCategoryCode.mirror:
-            filter_counts["mirrors"] += 1
-        elif category_id == MembershipCategoryCode.sponsorship:
-            filter_counts["sponsorships"] += 1
-
-    if selected_filter == "all":
-        pending_requests = pending_visible
-    else:
-        if selected_filter == "renewals":
-            match_ids = {membership_request.pk for membership_request in pending_visible if is_renewal_by_id.get(membership_request.pk, False)}
-        else:
-            category = category_filters.get(selected_filter)
-            match_ids = {
-                membership_request.pk
-                for membership_request in pending_visible
-                if membership_request.membership_type.category_id == category
-            }
-        pending_requests = [membership_request for membership_request in pending_visible if membership_request.pk in match_ids]
-
-    filter_options = _build_filter_options(filter_counts=filter_counts)
-
-    return {
-        "pending_requests": pending_requests,
-        "on_hold_requests": on_hold_visible,
-        "filter_counts": filter_counts,
-        "filter_options": filter_options,
-        "filter_empty": selected_filter != "all" and not pending_requests,
-    }
 
 
 def build_pending_membership_request_queue(

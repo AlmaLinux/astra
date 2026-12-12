@@ -176,7 +176,6 @@ class ElectionsDetailShellTests(TestCase):
             patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer),
             patch("core.views_elections.detail._candidate_cards_context") as candidate_cards_context,
             patch("core.views_elections.detail._election_detail_summary_context") as summary_context,
-            patch("core.views_elections.detail._eligible_voters_context") as eligible_voters_context,
             patch("core.views_elections.detail._vote_access_context") as vote_access_context,
         ):
             resp = self.client.get(reverse("election-detail", args=[election.id]))
@@ -184,7 +183,6 @@ class ElectionsDetailShellTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         candidate_cards_context.assert_not_called()
         summary_context.assert_not_called()
-        eligible_voters_context.assert_not_called()
         vote_access_context.assert_not_called()
         self.assertContains(resp, 'data-election-detail-root')
         self.assertContains(resp, '<div class="col-lg-8">\n      <div\n        data-election-detail-root')

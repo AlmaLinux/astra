@@ -66,22 +66,6 @@ def last_votes(notes: Iterable[Note]) -> dict[str, str]:
     return last_vote_by_user
 
 
-def tally_last_votes(notes: Iterable[Note]) -> tuple[int, int]:
-    """Return (approvals, disapprovals) counting only each user's last vote.
-
-    Votes are represented as Note.action dicts like:
-    {"type": "vote", "value": "approve"|"disapprove"}
-
-    If a user votes multiple times, only their last vote counts.
-    """
-
-    last_vote_by_user = last_votes(notes)
-
-    approvals = sum(1 for v in last_vote_by_user.values() if v == "approve")
-    disapprovals = sum(1 for v in last_vote_by_user.values() if v == "disapprove")
-    return approvals, disapprovals
-
-
 # Maps action_type -> (label, icon).  Vote sub-logic is handled inline.
 _ACTION_DISPLAY: dict[str, tuple[str, str]] = {
     "request_created": ("Request created", "fa-hand"),
@@ -172,7 +156,7 @@ def note_action_icon(action: dict[str, Any]) -> str:
         return "fa-hand-holding-dollar"
 
     if action_type == "expiry_changed":
-        return "fa-calendar-pen"
+        return "fa-calendar-days"
 
     if action_type == "terminated":
         return "fa-user-slash"

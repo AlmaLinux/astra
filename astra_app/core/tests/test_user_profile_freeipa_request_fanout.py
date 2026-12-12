@@ -144,11 +144,11 @@ class UserProfileFreeIPARequestFanoutTests(TestCase):
             patch("core.views_users.has_enabled_agreements", return_value=False),
             patch("core.views_users.resolve_avatar_urls_for_users", return_value=({}, 0, 0)),
             patch(
-                "core.templatetags.core_membership_notes.FreeIPAUser.find_lightweight_by_usernames",
+                "core.membership_notes_timeline.FreeIPAUser.find_lightweight_by_usernames",
                 side_effect=_record_lightweight_lookup,
             ),
             patch(
-                "core.templatetags.core_membership_notes.FreeIPAUser.get",
+                "core.membership_notes_timeline.FreeIPAUser.get",
                 side_effect=AssertionError("profile aggregate note rendering must stay on the shared lightweight author-lookup path"),
             ),
         ):

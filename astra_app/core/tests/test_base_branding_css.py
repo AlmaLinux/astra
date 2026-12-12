@@ -70,8 +70,6 @@ class BaseBrandingCssTests(SimpleTestCase):
         template_root = Path(settings.BASE_DIR) / "core" / "templates" / "core"
         visible_templates = [
             "election_algorithm.html",
-            "_membership_request_email_options.html",
-            "_pagination.html",
             "organization_claim.html",
             "account_invitations_preview.html",
             "debug_signals_log.html",

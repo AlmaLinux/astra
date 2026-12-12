@@ -186,30 +186,6 @@ def admin_group_emails(
     return sorted(emails, key=str.lower)
 
 
-def committee_recipient_emails_for_permission(
-    *,
-    permission: str,
-    group_getter: Callable[[str], FreeIPAGroup | None] | None = None,
-    user_getter: Callable[[str], FreeIPAUser | None] | None = None,
-) -> list[str]:
-    resolved_group_getter = group_getter or FreeIPAGroup.get
-    if user_getter is None:
-        def resolved_user_getter(username: str) -> FreeIPAUser | None:
-            return FreeIPAUser.get(username, respect_privacy=False)
-    else:
-        resolved_user_getter = user_getter
-    recipients, warnings = committee_recipient_emails_for_permission_graceful(
-        permission=permission,
-        group_getter=resolved_group_getter,
-        user_getter=resolved_user_getter,
-    )
-    if recipients:
-        return recipients
-    if warnings:
-        raise ValueError(warnings[0])
-    raise ValueError(f"No email addresses found for any principals with {permission}")
-
-
 def committee_recipient_emails_for_permission_graceful(
     *,
     permission: str,

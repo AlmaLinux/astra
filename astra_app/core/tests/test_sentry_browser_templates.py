@@ -350,7 +350,6 @@ class SentryBlockedTemplateMarkerTests(SimpleTestCase):
         unblocked_templates = {
             "membership_request.html": 'data-membership-request-form-root=""',
             "membership_request_detail.html": 'data-membership-request-detail-root=""',
-            "membership_audit_log.html": '<table class="table table-striped mb-0">',
             "membership_audit_log_vue.html": 'data-membership-audit-log-root',
         }
 

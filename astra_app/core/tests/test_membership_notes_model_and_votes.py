@@ -2,7 +2,7 @@
 from django.core.exceptions import ValidationError
 from django.test import TestCase
 
-from core.membership_notes import tally_last_votes
+from core.membership_notes import last_votes
 from core.models import MembershipRequest, MembershipType, Note
 
 
@@ -41,7 +41,7 @@ class MembershipNotesModelTests(TestCase):
 
         self.assertIsNotNone(note.pk)
 
-    def test_tally_last_votes_counts_only_latest_per_user(self) -> None:
+    def test_last_votes_keeps_only_latest_per_user(self) -> None:
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
 
         Note.objects.create(
@@ -63,6 +63,7 @@ class MembershipNotesModelTests(TestCase):
             action={"type": "vote", "value": "disapprove"},
         )
 
-        approvals, disapprovals = tally_last_votes(Note.objects.filter(membership_request=req))
-        self.assertEqual(approvals, 1)
-        self.assertEqual(disapprovals, 1)
+        self.assertEqual(
+            last_votes(Note.objects.filter(membership_request=req)),
+            {"reviewer1": "disapprove", "reviewer2": "approve"},
+        )

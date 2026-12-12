@@ -2,10 +2,7 @@ import hashlib
 from datetime import datetime, timedelta
 from typing import Any, Literal, NotRequired, TypedDict
 
-from django import template
 from django.conf import settings
-from django.http import HttpRequest
-from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils.html import escape, format_html, format_html_join
 from django.utils.safestring import SafeString, mark_safe
@@ -13,11 +10,8 @@ from markdownify.templatetags.markdownify import markdownify as render_markdown
 from post_office.models import Email
 
 from core.freeipa.user import FreeIPAUser
-from core.membership_notes import CUSTOS, last_votes, note_action_icon, note_action_label
-from core.models import MembershipRequest, Note
-from core.views_utils import get_username
-
-register = template.Library()
+from core.membership_notes import CUSTOS, note_action_icon, note_action_label
+from core.models import Note
 
 
 class EmailLogEntry(TypedDict):
@@ -147,11 +141,6 @@ def _bubble_style_for_username(username: str) -> str:
     return f"--bubble-bg: {bg}; --bubble-fg: {fg};"
 
 
-def _timeline_dom_id(key: str) -> str:
-    digest = hashlib.blake2s(key.encode("utf-8"), digest_size=4).hexdigest()
-    return f"timeline-{digest}"
-
-
 def _email_id_from_action(action: dict[str, Any] | None) -> int | None:
     if not isinstance(action, dict):
         return None
@@ -266,12 +255,6 @@ def _email_modals_for_notes(notes: list[Note]) -> list[EmailModal]:
     return modals
 
 
-def _current_username_from_request(http_request: HttpRequest | None) -> str:
-    if http_request is None:
-        return ""
-    return get_username(http_request, allow_user_fallback=False)
-
-
 def _avatar_users_by_username(notes: list[Note]) -> dict[str, object]:
     avatar_users_by_username: dict[str, object] = {}
     for username in {n.username for n in notes if n.username and n.username != CUSTOS}:
@@ -382,17 +365,6 @@ def _request_resubmitted_diff_rows(
             }
         )
     return rows
-
-
-def _membership_request_responses_by_id(notes: list[Note]) -> dict[int, list[dict[str, str]]]:
-    request_ids = sorted({int(n.membership_request_id) for n in notes if n.membership_request_id is not None})
-    if not request_ids:
-        return {}
-
-    responses_by_id: dict[int, list[dict[str, str]]] = {}
-    for membership_request_id, responses in MembershipRequest.objects.filter(pk__in=request_ids).values_list("pk", "responses"):
-        responses_by_id[int(membership_request_id)] = _normalize_response_snapshot(responses)
-    return responses_by_id
 
 
 def _request_resubmitted_new_snapshots_by_note_id(
@@ -583,101 +555,3 @@ def _group_timeline_entries(entries: list[TimelineEntry]) -> list[TimelineGroup]
         groups.append(current)
 
     return groups
-
-
-@register.simple_tag(takes_context=True)
-def render_membership_request_notes(
-    context: dict[str, Any],
-    membership_request: MembershipRequest | int,
-    *,
-    compact: bool = False,
-    next_url: str | None = None,
-    notes: list[Note] | None = None,
-) -> SafeString | str:
-    request = context.get("request")
-    http_request = request if isinstance(request, HttpRequest) else None
-
-    mr: MembershipRequest | None
-    if isinstance(membership_request, MembershipRequest):
-        mr = membership_request
-    else:
-        mr = MembershipRequest.objects.select_related("membership_type", "requested_organization").filter(pk=membership_request).first()
-
-    if mr is None:
-        return ""
-
-    resolved_next_url = next_url
-    if resolved_next_url is None:
-        resolved_next_url = http_request.get_full_path() if http_request is not None else ""
-
-    membership_can_add = bool(context.get("membership_can_add", False))
-    membership_can_change = bool(context.get("membership_can_change", False))
-    membership_can_delete = bool(context.get("membership_can_delete", False))
-    can_vote = membership_can_add or membership_can_change or membership_can_delete
-    can_write = can_vote
-
-    post_url = reverse("api-membership-request-notes-add", args=[mr.pk])
-    note_summary_url = reverse("api-membership-request-notes-summary", args=[mr.pk])
-    note_detail_url = reverse("api-membership-request-notes", args=[mr.pk])
-
-    resolved_notes = list(notes) if notes is not None else []
-    votes_by_user = last_votes(resolved_notes)
-    approvals = sum(1 for vote in votes_by_user.values() if vote == "approve")
-    disapprovals = sum(1 for vote in votes_by_user.values() if vote == "disapprove")
-
-    current_username = _current_username_from_request(http_request)
-    current_user_vote = votes_by_user.get(current_username.lower()) if current_username else None
-
-    request_resubmitted_new_snapshots_by_note_id = _request_resubmitted_new_snapshots_by_note_id(
-        resolved_notes,
-        current_responses_by_request_id={int(mr.pk): _normalize_response_snapshot(mr.responses)},
-    )
-    groups = _group_timeline_entries(
-        _timeline_entries_for_notes(
-            resolved_notes,
-            current_username=current_username,
-            request_resubmitted_new_snapshots_by_note_id=request_resubmitted_new_snapshots_by_note_id,
-        )
-    )
-    note_count = len(resolved_notes)
-    has_fallback_content = notes is not None
-    details_loaded = notes is not None
-
-    html = render_to_string(
-        "core/_membership_notes.html",
-        {
-            "compact": compact,
-            "membership_request": mr,
-            "groups": groups,
-            "note_count": note_count,
-            "approvals": approvals,
-            "disapprovals": disapprovals,
-            "current_user_vote": current_user_vote,
-            "can_vote": can_vote,
-            "can_write": can_write,
-            "has_fallback_content": has_fallback_content,
-            "details_loaded": details_loaded,
-            "post_url": post_url,
-            "note_summary_url": note_summary_url,
-            "note_detail_url": note_detail_url,
-            "next_url": resolved_next_url,
-        },
-        request=http_request,
-    )
-    return mark_safe(html)
-
-
-@register.simple_tag(takes_context=True)
-def membership_notes(
-    context: dict[str, Any],
-    membership_request: MembershipRequest | int,
-    *,
-    compact: bool = False,
-    next_url: str | None = None,
-) -> SafeString | str:
-    return render_membership_request_notes(
-        context,
-        membership_request,
-        compact=compact,
-        next_url=next_url,
-    )

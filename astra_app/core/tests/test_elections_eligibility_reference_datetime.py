@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from django.test import TestCase, override_settings
 
-from core.elections_eligibility import eligible_vote_weight_for_username, eligible_voters_from_memberships
+from core.elections_eligibility import eligible_voters_from_memberships
 from core.models import Election, Membership, MembershipLog, MembershipType
 from core.tests.utils_test_data import ensure_core_categories
 
@@ -80,10 +80,8 @@ class ElectionEligibilityReferenceDatetimeTests(TestCase):
 
         with patch("django.utils.timezone.now", autospec=True, return_value=now):
             eligible = eligible_voters_from_memberships(election=election)
-            weight = eligible_vote_weight_for_username(election=election, username="alice")
 
         self.assertEqual([v.username for v in eligible], [])
-        self.assertEqual(weight, 0)
 
     def test_started_election_treats_expiry_at_reference_as_expired(self) -> None:
         now = datetime.datetime(2026, 1, 20, 12, 0, 0, tzinfo=datetime.UTC)
@@ -113,10 +111,8 @@ class ElectionEligibilityReferenceDatetimeTests(TestCase):
         )
 
         eligible = eligible_voters_from_memberships(election=election)
-        weight = eligible_vote_weight_for_username(election=election, username="alice")
 
         self.assertEqual([v.username for v in eligible], [])
-        self.assertEqual(weight, 0)
 
 
 @override_settings(ELECTION_ELIGIBILITY_MIN_MEMBERSHIP_AGE_DAYS=1)
@@ -161,23 +157,10 @@ class ElectionEligibilityMembershipAgeCutoffTests(TestCase):
             )
 
         eligible = eligible_voters_from_memberships(election=election)
-        weights_by_username = {
-            username: eligible_vote_weight_for_username(election=election, username=username)
-            for username in membership_starts_by_username
-        }
 
         self.assertEqual(
-            [v.username for v in eligible],
-            ["started-11-days-ago", "started-11-days-ago-afternoon", "started-11-days-ago-noon"],
-        )
-        self.assertEqual(
-            weights_by_username,
-            {
-                "started-11-days-ago": 1,
-                "started-11-days-ago-noon": 1,
-                "started-11-days-ago-afternoon": 1,
-                "started-10-days-ago-noon": 0,
-            },
+            [(v.username, v.weight) for v in eligible],
+            [("started-11-days-ago", 1), ("started-11-days-ago-afternoon", 1), ("started-11-days-ago-noon", 1)],
         )
 
 
@@ -233,8 +216,6 @@ class ElectionEligibilityRenewalPreservesCreatedAtTests(TestCase):
             status=Election.Status.open,
         )
 
-        weight = eligible_vote_weight_for_username(election=election, username="alice")
         eligible = eligible_voters_from_memberships(election=election)
 
-        self.assertEqual(weight, 1)
-        self.assertEqual([v.username for v in eligible], ["alice"])
+        self.assertEqual([(v.username, v.weight) for v in eligible], [("alice", 1)])
