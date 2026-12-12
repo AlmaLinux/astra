@@ -27,8 +27,8 @@ Optional:
           {% csrf_token %}
           {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}" />{% endif %}
 
-          <div class="form-group">
-            <label for="{{ input_id }}">{{ label|default:"Expiration date" }}</label>
+          <div class="mb-3">
+            <label class="form-label" for="{{ input_id }}">{{ label|default:"Expiration date" }}</label>
             <input
               id="{{ input_id }}"
               name="expires_on"
@@ -44,7 +44,7 @@ Optional:
           {% endif %}
 
           <div class="d-flex justify-content-between">
-            <button type="button" class="btn btn-secondary" data-dismiss="modal" aria-label="Cancel" title="Close dialog without saving">Cancel</button>
+            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" aria-label="Cancel" title="Close dialog without saving">Cancel</button>
             <button type="submit" class="btn {{ submit_class|default:'btn-primary' }}" title="Save expiration date">{{ submit_label|default:"Save" }}</button>
           </div>
         </form>

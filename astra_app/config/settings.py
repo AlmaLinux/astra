@@ -446,54 +446,49 @@ DATABASES = {
     )
 }
 
+# Admin sidebar sections by task rather than by Django app, listed first; other models keep
+# their app's section.
+_ADMIN_MENU_GROUPS: dict[str, list[str]] = {
+    "Users & Groups": [
+        "auth.ipauser",
+        "auth.ipagroup",
+        "core.organization",
+        "core.accountdeletionrequest",
+        "core.membershipterminationfeedback",
+    ],
+    "Elections": [
+        "core.election",
+        "core.candidate",
+        "core.exclusiongroup",
+        "core.auditlogentry",
+    ],
+    "Importers": [
+        "core.membershipcsvimportlink",
+        "core.organizationcsvimportlink",
+        "core.organizationmembershipcsvimportlink",
+    ],
+    "Membership Config": [
+        "core.membership",
+        "core.membershiptypecategory",
+        "core.membershiptype",
+    ],
+    "Settings": [
+        "auth.ipafasagreement",
+        "core.freeipapermissiongrant",
+        "core.mattermostwebhookendpoint",
+    ],
+}
+
 JAZZMIN_SETTINGS = {
     "site_title": "AlmaLinux Astra",
     "custom_css": "core/css/admin.css",
-    "model_groups": [
-        {
-            "name": "Users & Groups",
-            "models": [
-                "auth.ipauser",
-                "auth.ipagroup",
-                "core.organization",
-                "core.accountdeletionrequest",
-                "core.membershipterminationfeedback",
-            ],
-        },
-        {
-            "name": "Elections",
-            "models": [
-                "core.election",
-                "core.candidate",
-                "core.exclusiongroup",
-                "core.auditlogentry",
-            ],
-        },
-        {
-            "name": "Importers",
-            "models": [
-                "core.membershipcsvimportlink",
-                "core.organizationcsvimportlink",
-                "core.organizationmembershipcsvimportlink",
-            ],
-        },
-        {
-            "name": "Membership Config",
-            "models": [
-                "core.membership",
-                "core.membershiptypecategory",
-                "core.membershiptype",
-            ],
-        },
-        {
-            "name": "Settings",
-            "models": [
-                "auth.ipafasagreement",
-                "core.freeipapermissiongrant",
-                "core.mattermostwebhookendpoint",
-            ],
-        },
-    ],
+    # Jazzmin gives a custom_links key that isn't an app label a section of its own, and
+    # hide_models keeps the same models out of their app's section.
+    "custom_links": {
+        group: [{"model": model} for model in models] for group, models in _ADMIN_MENU_GROUPS.items()
+    },
+    "hide_models": [model for models in _ADMIN_MENU_GROUPS.values() for model in models],
+    "order_with_respect_to": [group.lower() for group in _ADMIN_MENU_GROUPS],
 }
 
 # Email

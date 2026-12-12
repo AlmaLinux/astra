@@ -24,18 +24,18 @@
         {% endif %}
         {% if can_edit_organization %}
           <a class="btn btn-sm btn-outline-primary" href="{% url 'organization-edit' organization.pk %}" title="Edit organization details">
-            <i class="fas fa-edit mr-1"></i> Edit details
+            <i class="fas fa-edit me-1"></i> Edit details
           </a>
         {% endif %}
         {% if can_delete_organization %}
           <button
             type="button"
             class="btn btn-sm btn-outline-danger"
-            data-toggle="modal"
-            data-target="#organization-delete-modal"
+            data-bs-toggle="modal"
+            data-bs-target="#organization-delete-modal"
             title="Delete organization"
           >
-            <i class="fas fa-trash mr-1"></i> Delete organization
+            <i class="fas fa-trash me-1"></i> Delete organization
           </button>
         {% endif %}
       </div>

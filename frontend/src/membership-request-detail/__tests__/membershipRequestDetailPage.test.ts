@@ -772,8 +772,8 @@ describe("MembershipRequestDetailPage", () => {
     await flushPromises();
     await flushPromises();
 
-    expect(wrapper.get('[data-test="rescind-request"]').attributes("data-toggle")).toBe("modal");
-    expect(wrapper.get('[data-test="rescind-request"]').attributes("data-target")).toBe("#rescind-confirm-modal");
+    expect(wrapper.get('[data-test="rescind-request"]').attributes("data-bs-toggle")).toBe("modal");
+    expect(wrapper.get('[data-test="rescind-request"]').attributes("data-bs-target")).toBe("#rescind-confirm-modal");
     expect(wrapper.get('#rescind-confirm-modal form').attributes("action")).toBe("/membership/request/42/rescind/");
     expect(wrapper.get('#rescind-confirm-modal input[name="csrfmiddlewaretoken"]').element.getAttribute("value")).toBe("csrf-token");
   });

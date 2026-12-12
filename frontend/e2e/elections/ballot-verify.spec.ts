@@ -37,7 +37,8 @@ test("elections-ballot-verify-tallied-public-states distinguishes invalid, missi
 
   await page.getByLabel("Ballot receipt code", { exact: true }).fill("not-a-hash");
   await page.getByRole("button", { name: "Verify", exact: true }).click();
-  await expect(page.getByText("Invalid ballot receipt code.", { exact: false })).toBeVisible();
+  // Scoped to the page: AdminLTE also copies new alerts into its screen-reader live region.
+  await expect(page.locator("[data-ballot-verify-vue-root]").getByText("Invalid ballot receipt code.", { exact: false })).toBeVisible();
 
   const missingResponse = page.waitForResponse((response) => {
     return response.url().includes(`/api/v1/elections/ballot/verify?receipt=${missingReceipt}`) && response.request().method() === "GET";

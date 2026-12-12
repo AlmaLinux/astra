@@ -14,31 +14,28 @@
 
 {% block object-tools-items %}
   {% if change and has_change_permission %}
+    {# Rows of jazzmin's object-tools list group, like its own History link. #}
     {% if show_account_deletion_approve_button %}
-      <li>
-        <button
-          type="button"
-          class="btn btn-block btn-danger btn-sm"
-          data-toggle="modal"
-          data-target="#account-deletion-approve-modal"
-          title="Approve and delete"
-        >
-          Approve and delete
-        </button>
-      </li>
+      <button
+        type="button"
+        class="list-group-item list-group-item-action list-group-item-danger"
+        data-bs-toggle="modal"
+        data-bs-target="#account-deletion-approve-modal"
+        title="Approve and delete"
+      >
+        <i class="fas fa-user-xmark fa-fw me-2" aria-hidden="true"></i>Approve and delete
+      </button>
     {% endif %}
     {% if show_account_deletion_reject_button %}
-      <li>
-        <button
-          type="button"
-          class="btn btn-block btn-outline-secondary btn-sm"
-          data-toggle="modal"
-          data-target="#account-deletion-reject-modal"
-          title="Reject request"
-        >
-          Reject request
-        </button>
-      </li>
+      <button
+        type="button"
+        class="list-group-item list-group-item-action"
+        data-bs-toggle="modal"
+        data-bs-target="#account-deletion-reject-modal"
+        title="Reject request"
+      >
+        <i class="fas fa-ban fa-fw me-2" aria-hidden="true"></i>Reject request
+      </button>
     {% endif %}
   {% endif %}
   {{ block.super }}

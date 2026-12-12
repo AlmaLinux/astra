@@ -25,7 +25,7 @@ function agreementDetailUrl(agreementCn: string): string {
 
 <template>
   <ul class="list-group profile-memberships" data-user-profile-groups-root-vue>
-    <li class="list-group-item profile-memberships-header text-right">
+    <li class="list-group-item profile-memberships-header text-end">
       <strong>
         {{ bootstrap.groups.length }} Group{{ bootstrap.groups.length === 1 ? '' : 's' }}
         <template v-if="bootstrap.agreements.length">, {{ bootstrap.agreements.length }} Signed Agreement{{ bootstrap.agreements.length === 1 ? '' : 's' }}</template>
@@ -47,7 +47,7 @@ function agreementDetailUrl(agreementCn: string): string {
             <div v-if="agreement.requiredBy.length" class="small text-muted">Required for: {{ agreement.requiredBy.join(', ') }}</div>
           </div>
         </div>
-        <span class="badge badge-danger">Required</span>
+        <span class="badge text-bg-danger">Required</span>
       </li>
 
       <li
@@ -59,7 +59,7 @@ function agreementDetailUrl(agreementCn: string): string {
           <i class="fa fa-check-circle profile-group-icon" />
           <div class="profile-group-name"><a :href="agreementDetailUrl(agreement)">{{ agreement }}</a></div>
         </div>
-        <span class="badge badge-success">Signed</span>
+        <span class="badge text-bg-success">Signed</span>
       </li>
 
       <li
@@ -73,8 +73,8 @@ function agreementDetailUrl(agreementCn: string): string {
             <a :href="groupDetailUrl(group.cn)">{{ group.cn }}</a>
           </div>
         </div>
-        <span v-if="group.role === 'sponsor'" class="badge badge-primary">Team Lead</span>
-        <span v-else class="badge badge-secondary">Member</span>
+        <span v-if="group.role === 'sponsor'" class="badge text-bg-primary">Team Lead</span>
+        <span v-else class="badge text-bg-secondary">Member</span>
       </li>
     </template>
 

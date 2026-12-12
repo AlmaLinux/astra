@@ -55,7 +55,7 @@
           <hr class="my-3" />
 
           <p class="mb-1 text-muted">Candidates</p>
-          <ul class="pl-3 mb-0">
+          <ul class="ps-3 mb-0">
             {% for c in candidates %}
               <li>{{ c.name }} ({{ c.id }})</li>
             {% empty %}
@@ -65,7 +65,7 @@
 
           <details class="mt-3">
             <summary class="text-muted">Show ballots</summary>
-            <ul class="pl-3 mt-2">
+            <ul class="ps-3 mt-2">
               {% for b in ballots %}
                 <li>Weight {{ b.weight }}: {{ b.ranking|join:", " }}</li>
               {% empty %}
@@ -85,7 +85,7 @@
         <div class="card-body">
           {% if tally_elected_labels %}
             <p class="mb-2"><strong>Elected:</strong></p>
-            <ul class="pl-3 ml-2">
+            <ul class="ps-3 ms-2">
               {% for name in tally_elected_labels %}
                 <li>{{ name }}</li>
               {% endfor %}
@@ -134,8 +134,8 @@
                     <thead>
                       <tr>
                         <th>Candidate</th>
-                        <th class="text-right">Retained total</th>
-                        <th class="text-right">Retention factor</th>
+                        <th class="text-end">Retained total</th>
+                        <th class="text-end">Retention factor</th>
                         <th>Status</th>
                       </tr>
                     </thead>
@@ -143,15 +143,15 @@
                       {% for row in r.rows %}
                         <tr>
                           <td>{{ row.candidate_label }}</td>
-                          <td class="text-right">{{ row.retained_total|floatformat:4 }}</td>
-                          <td class="text-right">{{ row.retention_factor|floatformat:4 }}</td>
+                          <td class="text-end">{{ row.retained_total|floatformat:4 }}</td>
+                          <td class="text-end">{{ row.retention_factor|floatformat:4 }}</td>
                           <td>
                             {% if row.is_elected %}
-                              <span class="badge badge-success">elected</span>
+                              <span class="badge text-bg-success">elected</span>
                             {% elif row.is_eliminated %}
-                              <span class="badge badge-danger">eliminated</span>
+                              <span class="badge text-bg-danger">eliminated</span>
                             {% else %}
-                              <span class="badge badge-secondary">continuing</span>
+                              <span class="badge text-bg-secondary">continuing</span>
                             {% endif %}
                           </td>
                         </tr>

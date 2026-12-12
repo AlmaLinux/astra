@@ -49,7 +49,7 @@ onMounted(async () => {
         <div class="card card-outline card-primary">
           <div class="card-header d-flex align-items-center">
             <h3 class="card-title mb-0">Email Templates</h3>
-            <a class="btn btn-primary btn-sm ml-auto" :href="bootstrap.createUrl" title="Create a new email template">New template</a>
+            <a class="btn btn-primary btn-sm ms-auto" :href="bootstrap.createUrl" title="Create a new email template">New template</a>
           </div>
           <div class="card-body p-0">
             <div class="table-responsive">
@@ -64,8 +64,8 @@ onMounted(async () => {
                 <tbody>
                   <tr v-for="template in payload.templates" :key="template.id">
                     <td>
-                      <span class="text-monospace">{{ template.name }}</span>
-                      <span v-if="template.isLocked" class="badge badge-secondary ml-2" title="Referenced by app configuration">Locked</span>
+                      <span class="font-monospace">{{ template.name }}</span>
+                      <span v-if="template.isLocked" class="badge text-bg-secondary ms-2" title="Referenced by app configuration">Locked</span>
                     </td>
                     <td class="text-muted">{{ template.description }}</td>
                     <td>
@@ -83,8 +83,8 @@ onMounted(async () => {
                         v-else
                         type="button"
                         class="btn btn-outline-danger btn-sm"
-                        data-toggle="modal"
-                        data-target="#email-template-delete-modal"
+                        data-bs-toggle="modal"
+                        data-bs-target="#email-template-delete-modal"
                         title="Delete this template"
                         @click="openDeleteModal(template)"
                       >
@@ -108,9 +108,7 @@ onMounted(async () => {
         <div class="modal-content">
           <div class="modal-header">
             <h5 id="email-template-delete-modal-title" class="modal-title">Delete email template?</h5>
-            <button type="button" class="close" data-dismiss="modal" aria-label="Close" title="Close dialog">
-              <span aria-hidden="true">&times;</span>
-            </button>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close" title="Close dialog"></button>
           </div>
           <div class="modal-body">
             <div class="mb-3">
@@ -120,7 +118,7 @@ onMounted(async () => {
             <form method="post" :action="deleteTarget ? deleteUrl(deleteTarget) : '#'" class="m-0">
               <input type="hidden" name="csrfmiddlewaretoken" :value="bootstrap.csrfToken">
               <div class="d-flex justify-content-between">
-                <button type="button" class="btn btn-secondary" data-dismiss="modal" aria-label="Cancel" title="Close dialog without applying changes">Cancel</button>
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" aria-label="Cancel" title="Close dialog without applying changes">Cancel</button>
                 <button type="submit" class="btn btn-danger" title="Confirm and apply this action" :disabled="deleteTarget === null">Delete</button>
               </div>
             </form>

@@ -277,7 +277,7 @@ describe("SettingsPage", () => {
     expect(requiredIndicatorText.exists()).toBe(true);
     expect(requiredIndicatorText.text()).toContain("Required");
     expect(requiredIndicatorText.classes()).toContain("form-required-indicator-text");
-    expect(requiredIndicatorText.classes()).toContain("sr-only");
+    expect(requiredIndicatorText.classes()).toContain("visually-hidden");
     expect(checkbox.element.checked).toBe(false);
     expect(form).not.toBeNull();
     expect(new FormData(form as HTMLFormElement).has("acknowledge_retained_data")).toBe(false);

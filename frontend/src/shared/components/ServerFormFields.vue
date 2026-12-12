@@ -37,11 +37,11 @@ const visibleFields = computed(() => props.form.fields.filter((field) => field.w
     <div v-for="errorItem in form.nonFieldErrors" :key="errorItem">{{ errorItem }}</div>
   </div>
 
-  <div v-for="field in visibleFields" :key="field.name" class="form-group">
-    <label :for="field.id">
+  <div v-for="field in visibleFields" :key="field.name" class="mb-3">
+    <label class="form-label" :for="field.id">
       {{ labels[field.name] || field.name }}
-      <span v-if="field.required" class="form-required-indicator text-danger font-weight-bold ml-1" title="Required" aria-hidden="true">*</span>
-      <span v-if="field.required" class="sr-only">Required</span>
+      <span v-if="field.required" class="form-required-indicator text-danger fw-bold ms-1" title="Required" aria-hidden="true">*</span>
+      <span v-if="field.required" class="visually-hidden">Required</span>
     </label>
     <input
       :id="field.id"

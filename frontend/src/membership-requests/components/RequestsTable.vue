@@ -282,7 +282,7 @@ defineSlots<{
         </div>
       </td>
       <slot name="row-extra-columns" :row="asRow(row)" />
-      <td class="align-top text-right" style="width: 15%;">
+      <td class="align-top text-end" style="width: 15%;">
         <MembershipRequestRowActions :row="asRow(row)" :bootstrap="bootstrap" @open-action="emit('open-action', $event)" />
       </td>
     </template>

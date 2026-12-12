@@ -273,8 +273,8 @@ onMounted(async () => {
               </div>
 
               <form id="election-vote-form" method="post" :action="election.submit_url" :data-verify-url="props.bootstrap.verifyUrl" @submit.prevent="submitVote">
-              <div class="form-group">
-                <label for="election-credential">Voting credential</label>
+              <div class="mb-3">
+                <label for="election-credential" class="form-label">Voting credential</label>
                 <input
                   id="election-credential"
                   v-model="credentialPublicId"
@@ -298,7 +298,7 @@ onMounted(async () => {
                         type="button"
                         class="btn btn-link p-0 align-baseline border-0"
                         style="font-size: inherit; vertical-align: baseline;"
-                        data-placement="right"
+                        data-bs-placement="right"
                         aria-label="How your vote count is computed"
                         aria-describedby="vote-breakdown-tooltip-content"
                         :aria-expanded="showVoteBreakdown"
@@ -312,13 +312,13 @@ onMounted(async () => {
                       </button>
                       <div
                         id="vote-breakdown-tooltip-content"
-                        class="tooltip vote-breakdown-tooltip bs-tooltip-right"
+                        class="tooltip vote-breakdown-tooltip bs-tooltip-end"
                         :class="{ show: showVoteBreakdown }"
                         role="tooltip"
                         :style="{ position: 'absolute', left: '1.25rem', top: '-0.65rem', zIndex: 1070, minWidth: '18rem', pointerEvents: 'none' }"
                       >
-                        <div class="arrow"></div>
-                        <div class="tooltip-inner text-left">
+                        <div class="tooltip-arrow"></div>
+                        <div class="tooltip-inner text-start">
                           <div class="vote-breakdown-lines">
                             <div v-for="(row, index) in voteWeightBreakdown" :key="`${row.label}-${row.org_name ?? 'none'}-${row.votes}`" class="vote-breakdown-line">
                               <span class="vote-breakdown-votes">{{ index === 0 ? "" : "+ " }}{{ row.votes }}</span>
@@ -345,21 +345,21 @@ onMounted(async () => {
                 </template>
               </div>
 
-              <div class="form-group">
-                <label>Ranking</label>
+              <div class="mb-3">
+                <label class="form-label">Ranking</label>
                 <div id="election-ranking-list" class="mb-2">
                   <div
                     v-for="(candidate, index) in ranking"
                     :key="candidate.id"
                     class="d-flex align-items-center justify-content-between border rounded px-2 py-1 mb-2"
                   >
-                    <div class="d-flex align-items-center text-truncate pr-2">
-                      <span class="badge badge-secondary mr-2">{{ index + 1 }}</span>
+                    <div class="d-flex align-items-center text-truncate pe-2">
+                      <span class="badge text-bg-secondary me-2">{{ index + 1 }}</span>
                       <span class="text-truncate">{{ candidate.label }}</span>
                     </div>
                     <div>
-                      <button type="button" class="btn btn-sm btn-outline-secondary mr-1" @click="moveCandidate(index, -1)">↑</button>
-                      <button type="button" class="btn btn-sm btn-outline-secondary mr-1" @click="moveCandidate(index, 1)">↓</button>
+                      <button type="button" class="btn btn-sm btn-outline-secondary me-1" @click="moveCandidate(index, -1)">↑</button>
+                      <button type="button" class="btn btn-sm btn-outline-secondary me-1" @click="moveCandidate(index, 1)">↓</button>
                       <button type="button" class="btn btn-sm btn-outline-danger" @click="removeCandidate(candidate.id)">Remove</button>
                     </div>
                   </div>
@@ -374,23 +374,21 @@ onMounted(async () => {
               </div>
 
               <div id="election-receipt-box" :class="hasReceipt ? '' : 'd-none'">
-                <label class="text-muted" for="election-receipt">Ballot receipt code</label>
+                <label class="form-label text-muted" for="election-receipt">Ballot receipt code</label>
                 <div class="input-group">
                   <input id="election-receipt" ref="receiptInput" class="form-control" :value="ballotHash" type="text" readonly />
-                  <div class="input-group-append">
-                    <button id="election-receipt-copy" type="button" class="btn btn-outline-secondary" title="Copy ballot receipt code to clipboard" @click="copyReceipt">Copy</button>
-                  </div>
+                  <button id="election-receipt-copy" type="button" class="btn btn-outline-secondary" title="Copy ballot receipt code to clipboard" @click="copyReceipt">Copy</button>
                 </div>
                 <div class="mt-2">
                   <a id="election-receipt-verify" :href="verifyReceiptHref" target="_blank" rel="noopener noreferrer">Verify this ballot receipt code</a>
                 </div>
                 <div class="mt-2">
-                  <label class="text-muted" for="election-nonce">Submission nonce</label>
+                  <label class="form-label text-muted" for="election-nonce">Submission nonce</label>
                   <input id="election-nonce" class="form-control" :value="nonce" type="text" readonly />
                   <div class="form-text text-muted">Save this together with your ballot receipt code.</div>
                 </div>
                 <div class="mt-2">
-                  <label class="text-muted" for="election-previous-chain-hash">Previous ledger hash</label>
+                  <label class="form-label text-muted" for="election-previous-chain-hash">Previous ledger hash</label>
                   <input
                     id="election-previous-chain-hash"
                     class="form-control"
@@ -400,7 +398,7 @@ onMounted(async () => {
                   />
                 </div>
                 <div class="mt-2">
-                  <label class="text-muted" for="election-chain-hash">Current ledger hash</label>
+                  <label class="form-label text-muted" for="election-chain-hash">Current ledger hash</label>
                   <input id="election-chain-hash" class="form-control" :value="chainHash" type="text" readonly />
                 </div>
               </div>
@@ -408,7 +406,7 @@ onMounted(async () => {
               <GuardedButton
                 id="election-submit-button"
                 type="submit"
-                class="btn btn-primary btn-block"
+                class="btn btn-primary w-100"
                 wrapper-class="d-block mt-2"
                 :blocked-reason="blockedReason"
                 :busy="isSubmitting || !election.can_submit_vote"
@@ -439,8 +437,8 @@ onMounted(async () => {
             <div v-if="isLoading" class="text-muted">Loading candidates...</div>
             <template v-else>
               <div v-for="candidate in candidates" :key="candidate.id" class="d-flex align-items-center justify-content-between mb-2">
-                <div class="text-truncate pr-2">
-                  <div class="font-weight-bold">{{ candidate.label }}</div>
+                <div class="text-truncate pe-2">
+                  <div class="fw-bold">{{ candidate.label }}</div>
                 </div>
                 <button
                   type="button"

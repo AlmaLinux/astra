@@ -72,17 +72,17 @@ function formatFileSize(bytes: number): string {
 </script>
 
 <template>
-  <div class="form-group mb-0">
-    <label for="send-mail-attachments">Attachments:</label>
+  <div class="mb-0">
+    <label for="send-mail-attachments" class="form-label">Attachments:</label>
     <ul v-if="attachments.length" class="list-unstyled mb-2">
       <li v-for="attachment in attachments" :key="attachment.token" class="d-flex align-items-center mb-1">
         <input type="hidden" name="attachment" :value="attachment.token">
-        <i class="fas fa-paperclip text-muted mr-2" aria-hidden="true" />
+        <i class="fas fa-paperclip text-muted me-2" aria-hidden="true" />
         <span class="text-break">{{ attachment.name }}</span>
-        <span class="text-muted small ml-2">{{ formatFileSize(attachment.size) }}</span>
+        <span class="text-muted small ms-2">{{ formatFileSize(attachment.size) }}</span>
         <button
           type="button"
-          class="btn btn-link btn-sm text-danger ml-auto p-0"
+          class="btn btn-link btn-sm text-danger ms-auto p-0"
           :aria-label="`Remove ${attachment.name}`"
           :title="`Remove ${attachment.name}`"
           @click="remove(attachment.token)"
@@ -92,7 +92,7 @@ function formatFileSize(bytes: number): string {
     <input
       id="send-mail-attachments"
       type="file"
-      class="form-control-file"
+      class="form-control"
       multiple
       :disabled="isUploading"
       @change="upload"

@@ -369,9 +369,7 @@ async function submitAction(): Promise<void> {
         <div class="modal-content">
           <div class="modal-header">
             <h5 class="modal-title">{{ modalTitle }}</h5>
-            <button type="button" class="close" aria-label="Close" :disabled="isSubmitting" @click="closeModal">
-              <span aria-hidden="true">&times;</span>
-            </button>
+            <button type="button" class="btn-close" aria-label="Close" :disabled="isSubmitting" @click="closeModal"></button>
           </div>
           <div class="modal-body">
             <div class="alert alert-light border py-2 px-3 small" role="note">
@@ -395,8 +393,8 @@ async function submitAction(): Promise<void> {
                 v-model="duesInput"
                 :default-usd="action.dues.default_usd"
               />
-              <div v-if="duesChanged" class="form-group mb-0">
-                <label for="membership-request-action-dues-reason">Reason for the dues change</label>
+              <div v-if="duesChanged" class="mb-0">
+                <label for="membership-request-action-dues-reason" class="form-label">Reason for the dues change</label>
                 <textarea
                   id="membership-request-action-dues-reason"
                   v-model="duesReason"
@@ -409,12 +407,12 @@ async function submitAction(): Promise<void> {
             </div>
 
             <div v-if="supportsTextarea" class="mb-3">
-              <div v-if="presets.length" class="form-group">
-                <label for="membership-request-action-preset">Quick responses</label>
+              <div v-if="presets.length" class="mb-3">
+                <label for="membership-request-action-preset" class="form-label">Quick responses</label>
                 <select
                   id="membership-request-action-preset"
                   v-model="selectedPreset"
-                  class="form-control"
+                  class="form-select"
                   @change="onPresetChange"
                 >
                   <option value="">Choose a preset (optional)</option>
@@ -423,8 +421,8 @@ async function submitAction(): Promise<void> {
                 <div class="text-muted small mt-1">Selecting a preset will copy it into the box below. You can still edit it.</div>
               </div>
 
-              <div class="form-group mb-0">
-                <label for="membership-request-action-text">{{ fieldLabel }}</label>
+              <div class="mb-0">
+                <label for="membership-request-action-text" class="form-label">{{ fieldLabel }}</label>
                 <textarea
                   id="membership-request-action-text"
                   v-model="message"

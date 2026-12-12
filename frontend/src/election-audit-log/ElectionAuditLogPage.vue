@@ -366,9 +366,9 @@ onBeforeUnmount(() => {
 
             <hr class="my-3">
 
-            <a class="btn btn-outline-primary btn-block" :href="bootstrap.detailUrl" title="Return to election details">Back to election page</a>
-            <a class="btn btn-outline-secondary btn-block" :href="bootstrap.publicBallotsUrl" title="Download ballots (JSON)">Download ballots (JSON)</a>
-            <a class="btn btn-outline-secondary btn-block" :href="bootstrap.publicAuditUrl" title="Download audit log (JSON)">Download audit log (JSON)</a>
+            <a class="btn btn-outline-primary w-100" :href="bootstrap.detailUrl" title="Return to election details">Back to election page</a>
+            <a class="btn btn-outline-secondary w-100 mt-2" :href="bootstrap.publicBallotsUrl" title="Download ballots (JSON)">Download ballots (JSON)</a>
+            <a class="btn btn-outline-secondary w-100 mt-2" :href="bootstrap.publicAuditUrl" title="Download audit log (JSON)">Download audit log (JSON)</a>
           </div>
         </div>
 
@@ -379,7 +379,7 @@ onBeforeUnmount(() => {
           <div class="card-body">
             <template v-if="summary.tally_elected_users.length > 0">
               <p class="mb-2"><strong>Elected:</strong></p>
-              <ul class="pl-3 ml-2">
+              <ul class="ps-3 ms-2">
                 <li v-for="winner in summary.tally_elected_users" :key="winner.username">
                   {{ winner.full_name }} (<a :href="profileUrl(winner.username)">{{ winner.username }}</a>)
                 </li>
@@ -413,10 +413,10 @@ onBeforeUnmount(() => {
               <template v-if="groupedItems.length > 0">
                 <template v-for="group in groupedItems" :key="group.dateLabel">
                   <div class="time-label">
-                    <span class="bg-green">{{ group.dateLabel }}</span>
+                    <span class="text-bg-success">{{ group.dateLabel }}</span>
                   </div>
                   <div v-for="item in group.items" :key="`${item.event_type}-${item.timestamp}-${item.title}`">
-                  <i :class="`${item.icon} ${item.icon_bg}`"></i>
+                  <i :class="`timeline-icon ${item.icon} ${item.icon_bg}`"></i>
                   <div class="timeline-item" :id="item.anchor || undefined">
                     <span class="time"><i class="fas fa-clock"></i> {{ formatTime(item.timestamp) }}</span>
                     <h3 class="timeline-header">{{ item.title }}</h3>
@@ -435,7 +435,7 @@ onBeforeUnmount(() => {
 
                         <details class="mb-2">
                           <summary class="text-muted">Show ballot hashes</summary>
-                          <ul class="mb-2 pl-3 mt-2">
+                          <ul class="mb-2 ps-3 mt-2">
                             <li v-for="entry in item.ballot_entries || []" :key="ballotEntryKey(entry)">
                               <span class="text-muted">{{ formatTime(entry.timestamp) }}</span>
                               <template v-if="entry.ballot_hash">
@@ -443,7 +443,7 @@ onBeforeUnmount(() => {
                                 <span v-if="entry.supersedes_ballot_hash" class="text-muted small">
                                   (supersedes <code :title="entry.supersedes_ballot_hash">{{ shortHash(entry.supersedes_ballot_hash) }}</code>)
                                 </span>
-                                <button type="button" class="btn btn-outline-secondary btn-xs ml-2 js-copy-hash" :data-hash="entry.ballot_hash" aria-label="Copy full ballot hash" title="Copy full ballot hash" @click="copyText(entry.ballot_hash)">
+                                <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-1 ms-2 js-copy-hash" :data-hash="entry.ballot_hash" aria-label="Copy full ballot hash" title="Copy full ballot hash" @click="copyText(entry.ballot_hash)">
                                   <i class="fas fa-copy" aria-hidden="true"></i>
                                 </button>
                               </template>
@@ -485,8 +485,8 @@ onBeforeUnmount(() => {
                       <template v-else-if="item.event_type === 'election_started'">
                         <p class="mb-2">
                           <strong>Genesis chain head:</strong>
-                          <code class="ml-2" :title="payloadValue(item, 'genesis_chain_hash')">{{ shortHash(payloadValue(item, "genesis_chain_hash")) }}</code>
-                          <button type="button" class="btn btn-outline-secondary btn-xs ml-2 js-copy-hash" :data-hash="payloadValue(item, 'genesis_chain_hash')" aria-label="Copy genesis chain head" title="Copy genesis chain head" @click="copyText(payloadValue(item, 'genesis_chain_hash'))"><i class="fas fa-copy" aria-hidden="true"></i></button>
+                          <code class="ms-2" :title="payloadValue(item, 'genesis_chain_hash')">{{ shortHash(payloadValue(item, "genesis_chain_hash")) }}</code>
+                          <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-1 ms-2 js-copy-hash" :data-hash="payloadValue(item, 'genesis_chain_hash')" aria-label="Copy genesis chain head" title="Copy genesis chain head" @click="copyText(payloadValue(item, 'genesis_chain_hash'))"><i class="fas fa-copy" aria-hidden="true"></i></button>
                         </p>
                         <template v-if="payloadCandidates(item).length > 0">
                           <p class="mb-1"><strong>Candidates (tie-break order):</strong></p>
@@ -506,8 +506,8 @@ onBeforeUnmount(() => {
                       <template v-else-if="item.event_type === 'election_closed'">
                         <p class="mb-2">
                           <strong>Final chain head:</strong>
-                          <code class="ml-2" :title="payloadValue(item, 'chain_head')">{{ shortHash(payloadValue(item, "chain_head")) }}</code>
-                          <button type="button" class="btn btn-outline-secondary btn-xs ml-2 js-copy-hash" :data-hash="payloadValue(item, 'chain_head')" aria-label="Copy final chain head" title="Copy final chain head" @click="copyText(payloadValue(item, 'chain_head'))"><i class="fas fa-copy" aria-hidden="true"></i></button>
+                          <code class="ms-2" :title="payloadValue(item, 'chain_head')">{{ shortHash(payloadValue(item, "chain_head")) }}</code>
+                          <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-1 ms-2 js-copy-hash" :data-hash="payloadValue(item, 'chain_head')" aria-label="Copy final chain head" title="Copy final chain head" @click="copyText(payloadValue(item, 'chain_head'))"><i class="fas fa-copy" aria-hidden="true"></i></button>
                         </p>
                         <template v-if="item.payload.credentials_affected !== undefined || item.payload.emails_scrubbed !== undefined">
                           <p class="mb-2"><strong>Credentials anonymized:</strong> {{ payloadBooleanText(item, "credentials_affected") }}</p>
@@ -529,7 +529,7 @@ onBeforeUnmount(() => {
                       <template v-else-if="item.event_type === 'tally_completed'">
                         <template v-if="item.elected_users && item.elected_users.length > 0">
                           <p class="mb-2"><strong>Elected:</strong></p>
-                          <ul class="pl-3 ml-2">
+                          <ul class="ps-3 ms-2">
                             <li v-for="winner in item.elected_users" :key="winner.username">
                               {{ winner.full_name }} (<a :href="profileUrl(winner.username)">{{ winner.username }}</a>)
                             </li>
@@ -566,8 +566,8 @@ onBeforeUnmount(() => {
                           <thead>
                             <tr>
                               <th>Candidate</th>
-                              <th class="text-right">Retained total</th>
-                              <th class="text-right">Retention factor</th>
+                              <th class="text-end">Retained total</th>
+                              <th class="text-end">Retention factor</th>
                               <th>Status</th>
                             </tr>
                           </thead>
@@ -577,12 +577,12 @@ onBeforeUnmount(() => {
                                 <a v-if="row.candidate_username" :href="profileUrl(row.candidate_username)">{{ row.candidate_label }}</a>
                                 <span v-else>{{ row.candidate_label }}</span>
                               </td>
-                              <td class="text-right">{{ formatNumber4(row.retained_total) }}</td>
-                              <td class="text-right">{{ formatNumber4(row.retention_factor) }}</td>
+                              <td class="text-end">{{ formatNumber4(row.retained_total) }}</td>
+                              <td class="text-end">{{ formatNumber4(row.retention_factor) }}</td>
                               <td>
-                                <span v-if="row.is_elected" class="badge badge-success">elected</span>
-                                <span v-else-if="row.is_eliminated" class="badge badge-danger">eliminated</span>
-                                <span v-else class="badge badge-secondary">continuing</span>
+                                <span v-if="row.is_elected" class="badge text-bg-success">elected</span>
+                                <span v-else-if="row.is_eliminated" class="badge text-bg-danger">eliminated</span>
+                                <span v-else class="badge text-bg-secondary">continuing</span>
                               </td>
                             </tr>
                           </tbody>
@@ -593,7 +593,7 @@ onBeforeUnmount(() => {
                           {{ line }}<br v-if="lineIndex < textLines(item.audit_text).length - 1">
                         </template>
                       </div>
-                      <ul v-if="item.event_type !== 'tally_completed' && item.elected_users && item.elected_users.length > 0" class="pl-3">
+                      <ul v-if="item.event_type !== 'tally_completed' && item.elected_users && item.elected_users.length > 0" class="ps-3">
                         <li v-for="winner in item.elected_users" :key="winner.username">
                           {{ winner.full_name }} (<a :href="profileUrl(winner.username)">{{ winner.username }}</a>)
                         </li>
@@ -606,7 +606,7 @@ onBeforeUnmount(() => {
               <p v-else class="text-muted mb-0">No audit events recorded.</p>
 
               <div>
-                <i class="fas fa-clock bg-gray"></i>
+                <i class="timeline-icon fas fa-clock text-bg-secondary"></i>
               </div>
             </div>
 

@@ -35,14 +35,14 @@ From context processors (auto-available):
   {% with badge_label=membership.membership_type.name tier_class=membership.membership_type.code|default:""|membership_tier_class %}
     {% if request_id %}
       {% if is_owner %}
-        <a class="badge alx-status-badge{% if is_pill %} badge-pill p-2{% endif %} {{ tier_class }} alx-status-badge--active" href="{% url 'membership-request-detail' request_id %}">{{ badge_label }}</a>
+        <a class="badge alx-status-badge{% if is_pill %} rounded-pill p-2{% endif %} {{ tier_class }} alx-status-badge--active" href="{% url 'membership-request-detail' request_id %}">{{ badge_label }}</a>
       {% elif membership_can_view %}
-        <a class="badge alx-status-badge{% if is_pill %} badge-pill p-2{% endif %} {{ tier_class }} alx-status-badge--active" href="{% url 'membership-request-detail' request_id %}">{{ badge_label }}</a>
+        <a class="badge alx-status-badge{% if is_pill %} rounded-pill p-2{% endif %} {{ tier_class }} alx-status-badge--active" href="{% url 'membership-request-detail' request_id %}">{{ badge_label }}</a>
       {% else %}
-        <span class="badge alx-status-badge{% if is_pill %} badge-pill p-2{% endif %} {{ tier_class }} alx-status-badge--active">{{ badge_label }}</span>
+        <span class="badge alx-status-badge{% if is_pill %} rounded-pill p-2{% endif %} {{ tier_class }} alx-status-badge--active">{{ badge_label }}</span>
       {% endif %}
     {% else %}
-      <span class="badge alx-status-badge{% if is_pill %} badge-pill p-2{% endif %} {{ tier_class }} alx-status-badge--active">{{ badge_label }}</span>
+      <span class="badge alx-status-badge{% if is_pill %} rounded-pill p-2{% endif %} {{ tier_class }} alx-status-badge--active">{{ badge_label }}</span>
     {% endif %}
   {% endwith %}
 {% endif %}

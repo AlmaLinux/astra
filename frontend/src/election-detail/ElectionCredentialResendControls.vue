@@ -378,13 +378,13 @@ watch(
 
     <div class="d-flex align-items-center" style="gap: .5rem;">
       <div class="d-flex align-items-center" style="gap: .5rem; min-width: 0; flex: 1 1 auto;">
-        <label class="sr-only" for="resend-credential-username">Username</label>
+        <label class="visually-hidden" for="resend-credential-username">Username</label>
         <div style="min-width: 0; flex: 1 1 auto;">
           <select
             id="resend-credential-username"
             ref="selectRef"
             name="username"
-            class="form-control"
+            class="form-select"
             @change="onSelectionChange"
           >
             <option value=""></option>
@@ -407,7 +407,7 @@ watch(
         </GuardedButton>
       </div>
 
-      <div class="ml-auto flex-shrink-0 d-flex align-items-center" style="gap: .5rem;">
+      <div class="ms-auto flex-shrink-0 d-flex align-items-center" style="gap: .5rem;">
         <GuardedButton
           v-if="canRemindPendingVoters"
           data-testid="send-reminder-pending-voters"
@@ -466,9 +466,7 @@ watch(
         <div class="modal-content" style="max-height: inherit; display: flex; flex-direction: column;">
           <div class="modal-header flex-shrink-0">
             <h5 class="modal-title">{{ isOpen ? 'Send credential reminder to' : 'Send email to' }} {{ recipientLabel }}</h5>
-            <button type="button" class="close" aria-label="Close" @click="closeModal">
-              <span aria-hidden="true">&times;</span>
-            </button>
+            <button type="button" class="btn-close" aria-label="Close" @click="closeModal"></button>
           </div>
           <div ref="modalRef" class="modal-body" style="overflow-y: auto; flex: 1 1 auto;">
             <div v-if="isLoadingTemplate" class="text-muted">Loading template...</div>

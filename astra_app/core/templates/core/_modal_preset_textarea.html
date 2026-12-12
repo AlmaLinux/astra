@@ -42,11 +42,11 @@ Optional:
           {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}" />{% endif %}
 
           {% if presets %}
-            <div class="form-group">
-              <label for="{{ field_id }}-preset">{{ preset_label|default:"Quick responses" }}</label>
+            <div class="mb-3">
+              <label class="form-label" for="{{ field_id }}-preset">{{ preset_label|default:"Quick responses" }}</label>
               <select
                 id="{{ field_id }}-preset"
-                class="form-control"
+                class="form-select"
                 data-preset-textarea-target="{{ field_id }}"
               >
                 <option value="">Choose a preset (optional)</option>
@@ -58,8 +58,8 @@ Optional:
             </div>
           {% endif %}
 
-          <div class="form-group">
-            <label for="{{ field_id }}">{{ field_label|default:"Message:" }}</label>
+          <div class="mb-3">
+            <label class="form-label" for="{{ field_id }}">{{ field_label|default:"Message:" }}</label>
             <textarea id="{{ field_id }}" name="{{ field_name }}" class="form-control" rows="4"{% if field_required %} required{% endif %}></textarea>
           </div>
 
@@ -72,7 +72,7 @@ Optional:
           {% endif %}
 
           <div class="d-flex justify-content-between">
-            <button type="button" class="btn btn-secondary" data-dismiss="modal" aria-label="Cancel" title="Close dialog">Cancel</button>
+            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" aria-label="Cancel" title="Close dialog">Cancel</button>
             {% if show_custom_email_button %}
               <button type="submit" class="btn {{ custom_submit_class|default:'btn-outline-primary' }}" name="custom_email" value="1" title="{{ custom_submit_label|default:'Submit with Custom Email' }}">{{ custom_submit_label|default:"Submit with Custom Email" }}</button>
             {% endif %}

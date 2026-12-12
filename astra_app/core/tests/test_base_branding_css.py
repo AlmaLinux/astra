@@ -35,7 +35,7 @@ class BaseBrandingCssTests(SimpleTestCase):
             css,
         )
         self.assertIn(
-            '.main-header .nav-link,\n.main-header .navbar-nav .nav-link,\n.main-header .navbar-brand,\n.alx-brand-product {\n  font-family: Montserrat, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;',
+            '.app-header .nav-link,\n.app-header .navbar-nav .nav-link,\n.app-header .navbar-brand,\n.alx-brand-product {\n  font-family: Montserrat, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;',
             css,
         )
 

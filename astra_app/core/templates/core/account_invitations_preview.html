@@ -13,13 +13,13 @@
   <div class="card mb-4">
     <div class="card-body">
       <div class="d-flex flex-wrap gap-3">
-        <div class="mr-2"><strong>New:</strong> {{ counts.new }}</div>
-        <div class="mr-2"><strong>Resend:</strong> {{ counts.resend }}</div>
-        <div class="mr-2"><strong>Existing:</strong> {{ counts.existing }}</div>
-        <div class="mr-2"><strong>Invalid:</strong> {{ counts.invalid }}</div>
-        <div class="mr-2"><strong>Duplicates:</strong> {{ counts.duplicate }}</div>
+        <div class="me-2"><strong>New:</strong> {{ counts.new }}</div>
+        <div class="me-2"><strong>Resend:</strong> {{ counts.resend }}</div>
+        <div class="me-2"><strong>Existing:</strong> {{ counts.existing }}</div>
+        <div class="me-2"><strong>Invalid:</strong> {{ counts.invalid }}</div>
+        <div class="me-2"><strong>Duplicates:</strong> {{ counts.duplicate }}</div>
       </div>
-      <button type="button" class="btn btn-primary mt-3" data-toggle="modal" data-target="#confirm-send-modal" title="Queue invitation emails">
+      <button type="button" class="btn btn-primary mt-3" data-bs-toggle="modal" data-bs-target="#confirm-send-modal" title="Queue invitation emails">
         Send invitations
       </button>
     </div>
@@ -87,9 +87,7 @@
       <div class="modal-content">
         <div class="modal-header">
           <h5 class="modal-title">Confirm invitation send</h5>
-          <button type="button" class="close" data-dismiss="modal" aria-label="Close" title="Close dialog">
-            <span aria-hidden="true">&times;</span>
-          </button>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close" title="Close dialog"></button>
         </div>
         <div class="modal-body">
           <p>
@@ -101,9 +99,9 @@
             {% csrf_token %}
             <input type="hidden" name="confirm" value="1" />
 
-            <div class="form-group">
-              <label for="id_email_template">Email template</label>
-              <select id="id_email_template" name="email_template" class="custom-select" aria-label="Email template">
+            <div class="mb-3">
+              <label class="form-label" for="id_email_template">Email template</label>
+              <select id="id_email_template" name="email_template" class="form-select" aria-label="Email template">
                 {% for tpl in email_templates %}
                   <option value="{{ tpl.name }}"{% if tpl.name == default_template_name %} selected{% endif %}>
                     {{ tpl.name }}{% if tpl.description %}: {{ tpl.description }}{% endif %}
@@ -113,7 +111,7 @@
             </div>
 
             <div class="d-flex justify-content-between">
-              <button type="button" class="btn btn-secondary" data-dismiss="modal" title="Close dialog without sending">Cancel</button>
+              <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" title="Close dialog without sending">Cancel</button>
               <button type="submit" class="btn btn-primary" title="Confirm and send invitations">Confirm and send</button>
             </div>
           </form>

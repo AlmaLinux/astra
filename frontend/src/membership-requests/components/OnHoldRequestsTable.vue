@@ -88,7 +88,7 @@ function onPageChange(pageNumber: number): void {
       </template>
 
       <template #footer-meta="{ selectedCount }">
-        <span v-if="selectedCount > 0" class="ml-2">Selected: {{ selectedCount }}</span>
+        <span v-if="selectedCount > 0" class="ms-2">Selected: {{ selectedCount }}</span>
       </template>
 
       <template #row-extra-columns="{ row }">

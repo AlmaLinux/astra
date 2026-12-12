@@ -196,7 +196,7 @@ function externalLinkTarget(href: string | null): string | undefined {
           <img
             v-if="bootstrap.avatarUrl"
             :src="bootstrap.avatarUrl"
-            class="img-fluid img-circle mb-3"
+            class="img-fluid rounded-circle mb-3"
             style="width:220px;aspect-ratio:1;object-fit:cover;"
             alt="Avatar"
           >
@@ -206,7 +206,7 @@ function externalLinkTarget(href: string | null): string | undefined {
           <img
             v-if="bootstrap.avatarUrl"
             :src="bootstrap.avatarUrl"
-            class="img-fluid img-circle mb-3"
+            class="img-fluid rounded-circle mb-3"
             style="width:140px;aspect-ratio:1;object-fit:cover;"
             alt="Avatar"
           >
@@ -220,7 +220,7 @@ function externalLinkTarget(href: string | null): string | undefined {
         </div>
 
         <div v-if="bootstrap.isSelf && settingsProfileUrl" class="mt-3">
-          <a class="btn btn-primary btn-block" :href="settingsProfileUrl" title="Edit your profile">Edit Profile</a>
+          <a class="btn btn-primary w-100" :href="settingsProfileUrl" title="Edit your profile">Edit Profile</a>
         </div>
       </div>
 
@@ -256,7 +256,7 @@ function externalLinkTarget(href: string | null): string | undefined {
         <li v-if="bootstrap.ircNicks.length" class="list-group-item d-flex justify-content-between">
           <strong class="profile-attr-label" title="Chat"><i class="fas fa-comments" /> Chat</strong>
           <div class="profile-attr-value text-end">
-            <div v-for="item in chatLinks" :key="item.raw" class="mb-0 text-monospace profile-chat-item">
+            <div v-for="item in chatLinks" :key="item.raw" class="mb-0 font-monospace profile-chat-item">
               <a v-if="item.link" :href="item.link.href" :target="externalLinkTarget(item.link.external ? item.link.href : null)" :title="item.link.title" rel="noopener noreferrer">{{ item.link.display }}</a>
               <template v-else>{{ item.raw }}</template>
             </div>
@@ -266,7 +266,7 @@ function externalLinkTarget(href: string | null): string | undefined {
         <li v-for="profile in socialProfiles" :key="profile.platform" class="list-group-item d-flex justify-content-between">
           <strong class="profile-attr-label" :title="profile.title"><i :class="profile.icon" /> {{ profile.label }}</strong>
           <div class="profile-attr-value text-end">
-            <div v-for="item in profile.urls" :key="`${profile.label}-${item.text}`" class="mb-0 text-monospace">
+            <div v-for="item in profile.urls" :key="`${profile.label}-${item.text}`" class="mb-0 font-monospace">
               <a v-if="item.href" :href="item.href" :target="externalLinkTarget(item.href)" rel="noopener noreferrer">{{ item.text }}</a>
               <template v-else>{{ item.text }}</template>
             </div>
@@ -276,7 +276,7 @@ function externalLinkTarget(href: string | null): string | undefined {
         <li v-if="websiteLinks.length" class="list-group-item d-flex justify-content-between">
           <strong class="profile-attr-label" title="Website URLs"><i class="fas fa-link" /> Website</strong>
           <div class="profile-attr-value text-end">
-            <div v-for="item in websiteLinks" :key="`website-${item.text}`" class="mb-0 text-monospace">
+            <div v-for="item in websiteLinks" :key="`website-${item.text}`" class="mb-0 font-monospace">
               <a v-if="item.href" :href="item.href" :target="externalLinkTarget(item.href)" rel="noopener noreferrer">{{ item.text }}</a>
               <template v-else>{{ item.text }}</template>
             </div>
@@ -286,7 +286,7 @@ function externalLinkTarget(href: string | null): string | undefined {
         <li v-if="rssLinks.length" class="list-group-item d-flex justify-content-between">
           <strong class="profile-attr-label" title="RSS URL"><i class="fas fa-rss" /> RSS</strong>
           <div class="profile-attr-value text-end">
-            <div v-for="item in rssLinks" :key="`rss-${item.text}`" class="mb-0 text-monospace">
+            <div v-for="item in rssLinks" :key="`rss-${item.text}`" class="mb-0 font-monospace">
               <a v-if="item.href" :href="item.href" :target="externalLinkTarget(item.href)" rel="noopener noreferrer">{{ item.text }}</a>
               <template v-else>{{ item.text }}</template>
             </div>

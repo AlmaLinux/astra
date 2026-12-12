@@ -91,7 +91,7 @@ async function submit(): Promise<void> {
   <div data-election-extend-action-vue-root>
     <button
       type="button"
-      class="btn btn-warning btn-block mb-2"
+      class="btn btn-warning w-100 mb-2"
       title="Extend the election end date if needed"
       @click="isOpen = true"
     >
@@ -104,9 +104,7 @@ async function submit(): Promise<void> {
           <form @submit.prevent="submit">
             <div class="modal-header">
               <h5 id="extend-election-modal-label" class="modal-title">Extend election?</h5>
-              <button type="button" class="close" aria-label="Close" title="Close dialog" @click="closeModal">
-                <span aria-hidden="true">&times;</span>
-              </button>
+              <button type="button" class="btn-close" aria-label="Close" title="Close dialog" @click="closeModal"></button>
             </div>
             <div class="modal-body">
               <div v-if="errors.length > 0" class="alert alert-danger" role="alert">
@@ -115,8 +113,8 @@ async function submit(): Promise<void> {
 
               <p class="mb-3">Set a new end datetime. It must be later than the current end.</p>
 
-              <div class="form-group mb-0">
-                <label for="extend-end-datetime">New end datetime</label>
+              <div class="mb-0">
+                <label for="extend-end-datetime" class="form-label">New end datetime</label>
                 <input
                   id="extend-end-datetime"
                   v-model="endDatetime"
@@ -131,8 +129,8 @@ async function submit(): Promise<void> {
 
               <hr>
 
-              <div class="form-group mb-0">
-                <label for="extend-confirm">Type the election name to confirm</label>
+              <div class="mb-0">
+                <label for="extend-confirm" class="form-label">Type the election name to confirm</label>
                 <div class="text-muted small mb-2">
                   <strong>Election name:</strong> {{ bootstrap.electionName }}
                 </div>

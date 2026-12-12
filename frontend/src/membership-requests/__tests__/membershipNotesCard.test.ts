@@ -139,9 +139,9 @@ describe("MembershipNotesCard", () => {
     );
     expect(wrapper.find(".membership-notes-header-compact").exists()).toBe(true);
     expect(wrapper.find(".membership-notes-title").text()).toContain("Membership Committee Notes");
-    expect(wrapper.find('[data-membership-notes-count="10"]').classes()).toContain("badge-primary");
-    expect(wrapper.find('[data-membership-notes-approvals="10"]').classes()).toContain("badge-warning");
-    expect(wrapper.find('[data-membership-notes-disapprovals="10"]').classes()).toContain("badge-danger");
+    expect(wrapper.find('[data-membership-notes-count="10"]').classes()).toContain("text-bg-primary");
+    expect(wrapper.find('[data-membership-notes-approvals="10"]').classes()).toContain("text-bg-warning");
+    expect(wrapper.find('[data-membership-notes-disapprovals="10"]').classes()).toContain("text-bg-danger");
     expect(wrapper.find('[data-membership-notes-collapse="10"]').classes()).toEqual(expect.arrayContaining(["btn", "btn-tool"]));
     expect(wrapper.find('[data-membership-notes-collapse="10"] [aria-hidden="true"]').classes()).toContain("fa-plus");
     expect(wrapper.find(".card-tools").text()).not.toContain("You voted");
@@ -159,8 +159,8 @@ describe("MembershipNotesCard", () => {
     expect(wrapper.find('[data-membership-notes-collapse="10"] [aria-hidden="true"]').classes()).toContain("fa-minus");
     expect(wrapper.find(".card-footer").exists()).toBe(true);
     expect(wrapper.find(".card-footer .input-group").exists()).toBe(true);
-    expect(wrapper.find('.input-group-append > button[data-note-action="message"]').exists()).toBe(true);
-    expect(wrapper.find('.input-group-append .btn-group').exists()).toBe(false);
+    expect(wrapper.find('.input-group > .d-flex > button[data-note-action="message"]').exists()).toBe(true);
+    expect(wrapper.find('.input-group .btn-group').exists()).toBe(false);
     expect(wrapper.find('[data-note-action="message"]').attributes("aria-label")).toBe("Send note");
     expect(wrapper.find('[data-note-action="message"] [aria-hidden="true"]').classes()).toContain("fa-paper-plane");
     expect(wrapper.find('[role="group"][aria-label="Vote actions"]').exists()).toBe(true);
@@ -219,7 +219,7 @@ describe("MembershipNotesCard", () => {
     expect(wrapper.find('[data-membership-notes-approvals="11"]').exists()).toBe(false);
     expect(wrapper.text()).toContain("Failed to add note.");
     expect(wrapper.text()).toContain("No notes yet.");
-    expect(wrapper.find(".card-footer .alert .close").exists()).toBe(true);
+    expect(wrapper.find(".card-footer .alert .btn-close").exists()).toBe(true);
   });
 
   it("disables message submission until the composer has non-whitespace text", async () => {
@@ -369,7 +369,7 @@ describe("MembershipNotesCard", () => {
     await flushPromises();
 
     expect(wrapper.find('[data-membership-notes-count="13"]').text()).toBe("!");
-    expect(wrapper.find('[data-membership-notes-count="13"]').classes()).toContain("badge-warning");
+    expect(wrapper.find('[data-membership-notes-count="13"]').classes()).toContain("text-bg-warning");
     expect(wrapper.find('[data-membership-notes-count="13"]').attributes("title")).toBe("Note summary unavailable");
     expect(wrapper.find(".alert").exists()).toBe(false);
 
@@ -379,7 +379,7 @@ describe("MembershipNotesCard", () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(wrapper.text()).toContain("Failed to load notes.");
-    expect(wrapper.find(".card-footer .alert .close").exists()).toBe(true);
+    expect(wrapper.find(".card-footer .alert .btn-close").exists()).toBe(true);
   });
 
   it("renders legacy compact header layout, request links, bubble styling, and diff line breaks", async () => {
@@ -452,8 +452,8 @@ describe("MembershipNotesCard", () => {
     await flushPromises();
 
     expect(wrapper.find(".direct-chat-messages").attributes("style")).toContain("max-height: 260px");
-    expect(wrapper.find(".direct-chat-infos .direct-chat-name.float-left").text()).toBe("Astra Custodia");
-    expect(wrapper.find(".direct-chat-infos .direct-chat-timestamp.float-right").text()).toContain("2026-04-21 12:00");
+    expect(wrapper.find(".direct-chat-infos .direct-chat-name.float-start").text()).toBe("Astra Custodia");
+    expect(wrapper.find(".direct-chat-infos .direct-chat-timestamp.float-end").text()).toContain("2026-04-21 12:00");
     expect(wrapper.find('.direct-chat-infos a[href="/membership/request/123/"]').text()).toContain("(req. #123)");
     expect(wrapper.find(".direct-chat-img").attributes("src")).toBe("/static/core/images/almalinux-logo.svg");
     expect(wrapper.findAll(".membership-notes-bubbles .direct-chat-text").at(0)?.attributes("style")).toContain("border: 1px dashed rgba(0, 0, 0, 0.15)");
@@ -549,7 +549,7 @@ describe("MembershipNotesCard", () => {
     expect(wrapper.text()).toContain("Plain text body");
     const expectedTimestamp = expectedLocalTimestamp("2026-04-21T13:45:00+00:00");
 
-    expect(wrapper.find(".direct-chat-infos .direct-chat-timestamp.float-left").text()).toContain(expectedTimestamp);
+    expect(wrapper.find(".direct-chat-infos .direct-chat-timestamp.float-start").text()).toContain(expectedTimestamp);
     expect(wrapper.text()).toContain(expectedTimestamp);
     expect(wrapper.text()).not.toContain("April 21, 2026, 1:45 p.m.");
     expect(wrapper.find('iframe[title="Email HTML preview"]').attributes("srcdoc")).toContain("<img src=x onerror=alert('boom')><p>HTML body</p>");

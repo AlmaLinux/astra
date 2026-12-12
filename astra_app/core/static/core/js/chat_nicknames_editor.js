@@ -191,7 +191,7 @@
 
     tr.innerHTML = `
       <td style="width: 160px;">
-        <select class="custom-select custom-select-sm chat-nicks-scheme" aria-label="Chat protocol">
+        <select class="form-select form-select-sm chat-nicks-scheme" aria-label="Chat protocol">
           <option value="mattermost">Mattermost</option>
           <option value="irc">IRC</option>
           <option value="matrix">Matrix</option>

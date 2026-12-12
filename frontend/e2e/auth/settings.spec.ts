@@ -153,7 +153,7 @@ test("settings-membership exposes the self-service leave-membership form", async
 
   await expect(page.locator('[data-settings-tab-pane="membership"]')).toHaveClass(/active/);
   const membershipPane = page.locator('[data-settings-tab-pane="membership"]');
-  await membershipPane.locator('button[data-toggle="collapse"]').click();
+  await membershipPane.locator('button[data-bs-toggle="collapse"]').click();
 
   await expect(membershipPane.locator('select[name="reason_category"]')).toBeVisible();
   await expect(membershipPane.locator('textarea[name="reason_text"]')).toBeVisible();

@@ -179,7 +179,7 @@ describe("ElectionDetailSummaryPage", () => {
     expect(document.querySelector(".card.card-outline.card-secondary")?.parentElement).toBe(wideSections?.children[1]);
     expect(document.querySelector(".card.card-outline.card-success")?.parentElement).toBe(wideSections?.children[2]);
     expect(document.querySelector(".card.card-primary.h-100")).not.toBeNull();
-    expect(document.querySelector('img.img-circle[src="/avatars/alice.png"]')).not.toBeNull();
+    expect(document.querySelector('img.rounded-circle[src="/avatars/alice.png"]')).not.toBeNull();
     expect(document.querySelector("hr.candidate-card-divider")).not.toBeNull();
   });
 

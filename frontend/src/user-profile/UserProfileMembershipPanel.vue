@@ -106,11 +106,11 @@ function managementMinValue(): string {
 
     <li v-for="(entry, index) in membership.entries" :key="entry.key" class="list-group-item d-flex justify-content-between align-items-center">
       <div>
-        <div class="font-weight-bold">{{ entry.membershipType.name }}</div>
+        <div class="fw-bold">{{ entry.membershipType.name }}</div>
         <div v-if="membershipTypeDescription(entry.membershipType)" class="text-muted small">{{ membershipTypeDescription(entry.membershipType) }}</div>
         <div v-if="memberSinceLabel(entry)" class="text-muted small">Member since {{ memberSinceLabel(entry) }}</div>
         <div v-if="expiresLabel(entry)" class="small" :class="expiresToneClass(entry)">
-          <i v-if="entry.isExpiringSoon" class="fas fa-exclamation-triangle mr-1" />
+          <i v-if="entry.isExpiringSoon" class="fas fa-exclamation-triangle me-1" />
           Expires {{ expiresLabel(entry) }}
         </div>
       </div>
@@ -122,8 +122,8 @@ function managementMinValue(): string {
           v-if="entry.canManage"
           type="button"
           class="btn btn-sm btn-outline-secondary"
-          data-toggle="modal"
-          :data-target="`#${managementModalId(index + 1)}`"
+          data-bs-toggle="modal"
+          :data-bs-target="`#${managementModalId(index + 1)}`"
           title="Edit or terminate this membership"
         >Edit membership</button>
       </div>
@@ -151,7 +151,7 @@ function managementMinValue(): string {
 
     <li v-for="entry in membership.pendingEntries" :key="entry.key" class="list-group-item d-flex justify-content-between align-items-center">
       <div>
-        <div class="font-weight-bold">{{ entry.membershipType.name }}</div>
+        <div class="fw-bold">{{ entry.membershipType.name }}</div>
         <div class="small text-muted">
           <a :href="requestDetailUrl(entry.requestId)">Request #{{ entry.requestId }}</a>
         </div>

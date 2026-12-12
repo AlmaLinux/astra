@@ -773,7 +773,7 @@ _override_django_ses_admin()
 
 def _duallistbox_widget(*, size: int = 14) -> forms.SelectMultiple:
     """Reusable dual-list-box widget used across FreeIPA admin forms."""
-    return forms.SelectMultiple(attrs={"class": "form-control alx-duallistbox", "size": size})
+    return forms.SelectMultiple(attrs={"class": "form-select alx-duallistbox", "size": size})
 
 
 class FreeIPAFormMixin:
@@ -2104,7 +2104,7 @@ class MembershipAdminForm(forms.ModelForm):
         choices=[],
         widget=forms.Select(
             attrs={
-                "class": "form-control alx-select2",
+                "class": "form-select alx-select2",
                 "data-placeholder": TARGET_USERNAME_SEARCH_PLACEHOLDER,
             }
         ),
@@ -2155,7 +2155,7 @@ class MembershipAdminForm(forms.ModelForm):
     def configure_add_target_username_widget(cls, field: forms.Field, *, search_url: str) -> None:
         field.widget = forms.Select(
             attrs={
-                "class": "form-control alx-select2",
+                "class": "form-select alx-select2",
                 "data-ajax-url": search_url,
                 "data-placeholder": cls.TARGET_USERNAME_SEARCH_PLACEHOLDER,
             }
@@ -3942,7 +3942,7 @@ class OrganizationAdmin(admin.ModelAdmin):
     class OrganizationAdminForm(forms.ModelForm):
         representative = forms.ChoiceField(
             required=False,
-            widget=forms.Select(attrs={"class": "form-control", "size": 12}),
+            widget=forms.Select(attrs={"class": "form-select", "size": 12}),
             help_text="Select the FreeIPA user who is the organization's representative.",
         )
 

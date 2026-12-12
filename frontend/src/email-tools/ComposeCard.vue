@@ -69,7 +69,7 @@ const textPreviewSrcdoc = computed(() => {
           <div v-if="showCard" class="card-header">
             <div class="d-flex align-items-center justify-content-between flex-wrap" style="gap: .5rem;">
               <h3 class="card-title mb-0">{{ title }}</h3>
-              <span class="badge badge-warning d-none" data-compose-unsaved-badge>Unsaved changes</span>
+              <span class="badge text-bg-warning d-none" data-compose-unsaved-badge>Unsaved changes</span>
             </div>
           </div>
           <div :class="showCard ? 'card-body' : undefined">
@@ -77,9 +77,9 @@ const textPreviewSrcdoc = computed(() => {
               <div class="col-md-6">
                 <div class="text-muted small mb-2">{{ helpText }}</div>
 
-                <div class="form-group mb-2">
-                  <label>Email template</label>
-                  <select class="form-control" name="email_template_id" :disabled="templateSelectorDisabled || undefined">
+                <div class="mb-2">
+                  <label class="form-label">Email template</label>
+                  <select class="form-select" name="email_template_id" :disabled="templateSelectorDisabled || undefined">
                     <option value="">(None)</option>
                     <option
                       v-for="option in templateOptions"
@@ -114,7 +114,7 @@ const textPreviewSrcdoc = computed(() => {
                       <tbody>
                         <tr v-for="variable in availableVariables" :key="variable.name">
                           <td><code>{{ formatVariableToken(variable.name) }}</code></td>
-                          <td><span class="text-monospace">{{ variable.example }}</span></td>
+                          <td><span class="font-monospace">{{ variable.example }}</span></td>
                         </tr>
                       </tbody>
                     </table>
@@ -126,8 +126,8 @@ const textPreviewSrcdoc = computed(() => {
 
             <div class="row">
               <div class="col-md-12">
-                <div class="form-group">
-                  <label :for="subjectField.id">Subject:</label>
+                <div class="mb-3">
+                  <label :for="subjectField.id" class="form-label">Subject:</label>
                   <input
                     :id="subjectField.id"
                     type="text"
@@ -145,7 +145,7 @@ const textPreviewSrcdoc = computed(() => {
 
             <div class="row">
               <div class="col-md">
-                <label :for="htmlContentField.id">HTML content</label>
+                <label :for="htmlContentField.id" class="form-label">HTML content</label>
                 <textarea
                   :id="htmlContentField.id"
                   name="html_content"
@@ -170,7 +170,7 @@ const textPreviewSrcdoc = computed(() => {
               </div>
 
               <div class="col-md">
-                <label :for="textContentField.id">Text content</label>
+                <label :for="textContentField.id" class="form-label">Text content</label>
                 <textarea
                   :id="textContentField.id"
                   name="text_content"
@@ -225,16 +225,16 @@ const textPreviewSrcdoc = computed(() => {
                 <form>
                   <div class="modal-header">
                     <h5 class="modal-title">Save as new template</h5>
-                    <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                   </div>
                   <div class="modal-body">
-                    <div class="form-group mb-0">
-                      <label for="compose-save-as-name">Template name</label>
-                      <input type="text" class="form-control" id="compose-save-as-name" name="name" required>
+                    <div class="mb-0">
+                      <label for="compose-save-as-name" class="form-label">Template name</label>
+                      <input type="text" class="form-control" id="compose-save-as-name" name="name" required autofocus>
                     </div>
                   </div>
                   <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" data-dismiss="modal">Cancel</button>
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
                     <button type="submit" class="btn btn-primary">Create</button>
                   </div>
                 </form>
@@ -250,11 +250,11 @@ const textPreviewSrcdoc = computed(() => {
               <div class="modal-content">
                 <div class="modal-header">
                   <h5 class="modal-title"></h5>
-                  <button type="button" class="close" data-dismiss="modal" aria-label="Close" title="Close dialog"><span aria-hidden="true">&times;</span></button>
+                  <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close" title="Close dialog"></button>
                 </div>
                 <div class="modal-body"></div>
                 <div class="modal-footer">
-                  <button type="button" class="btn btn-primary" data-dismiss="modal" title="Close dialog">OK</button>
+                  <button type="button" class="btn btn-primary" data-bs-dismiss="modal" title="Close dialog">OK</button>
                 </div>
               </div>
             </div>

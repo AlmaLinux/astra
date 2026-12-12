@@ -12,7 +12,7 @@ withDefaults(
     title: string;
     // Disabled without a reason, e.g. while a request is in flight.
     busy?: boolean;
-    // Lets the wrapper double as a layout element, e.g. "input-group-append".
+    // Lets the wrapper double as a layout element, e.g. "d-flex" inside an input group.
     wrapperClass?: string;
   }>(),
   { busy: false, wrapperClass: "d-inline-block" },

@@ -44,7 +44,7 @@ function onPageLinkClick(event: Event, pageNumber: number, disabled: boolean): v
   <div>
     <div v-if="error" class="text-muted">{{ error }}</div>
     <div v-else-if="isLoading" class="d-flex align-items-center text-muted">
-      <span class="spinner-border spinner-border-sm mr-2" role="status" aria-hidden="true" />
+      <span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true" />
     </div>
     <div v-else-if="items.length === 0" class="text-muted">{{ emptyMessage }}</div>
     <div v-else class="row">
@@ -54,11 +54,11 @@ function onPageLinkClick(event: Event, pageNumber: number, disabled: boolean): v
     </div>
 
     <div class="mt-2 clearfix">
-      <div class="float-left text-muted small" v-if="pagination && pagination.count">
+      <div class="float-start text-muted small" v-if="pagination && pagination.count">
         Showing {{ pagination.start_index }}-{{ pagination.end_index }} of {{ pagination.count }}
       </div>
 
-      <ul v-if="hasPagination" class="pagination pagination-sm m-0 float-right">
+      <ul v-if="hasPagination" class="pagination pagination-sm m-0 float-end">
         <li class="page-item" :class="{ disabled: !pagination?.has_previous }">
           <a
             class="page-link"

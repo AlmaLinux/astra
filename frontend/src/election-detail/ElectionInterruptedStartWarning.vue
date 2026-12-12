@@ -75,7 +75,7 @@ function finish(): void {
 
     <div v-else class="alert alert-warning" role="alert">
       <h5 class="mb-2">
-        <i class="fas fa-exclamation-triangle mr-1" aria-hidden="true"></i>
+        <i class="fas fa-exclamation-triangle me-1" aria-hidden="true"></i>
         This election's start did not finish
       </h5>
       <p class="mb-2">Voting is open, but the run that started it was interrupted before it could:</p>
@@ -104,7 +104,7 @@ function finish(): void {
         :aria-disabled="busy || progress !== null"
         @click="completeStart"
       >
-        <i class="fas fa-play mr-1" aria-hidden="true"></i>
+        <i class="fas fa-play me-1" aria-hidden="true"></i>
         Finish the interrupted start
       </button>
     </div>

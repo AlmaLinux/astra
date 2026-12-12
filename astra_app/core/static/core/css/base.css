@@ -85,21 +85,21 @@ h6 {
 }
 
 /* Shell typography: keep heading and primary nav text on the accent family. */
-.content-header h1,
-.content-header h2,
-.content-header h3,
-.content-header h4,
-.content-header h5,
-.content-header h6,
-.main-header .nav-link,
-.main-header .navbar-nav .nav-link,
-.main-header .navbar-brand,
+.app-content-header h1,
+.app-content-header h2,
+.app-content-header h3,
+.app-content-header h4,
+.app-content-header h5,
+.app-content-header h6,
+.app-header .nav-link,
+.app-header .navbar-nav .nav-link,
+.app-header .navbar-brand,
 .alx-brand-product {
   font-family: Montserrat, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 }
 
-.wrapper,
-.content-wrapper {
+.app-wrapper,
+.app-main {
   background: var(--al-c-soft-peach);
 }
 
@@ -107,7 +107,6 @@ h6 {
   display: inline-block;
   line-height: 1;
 }
-
 /* Real-time field validation sets .is-invalid per control before submit.
    These rules make Bootstrap feedback visible without requiring .was-validated on the form. */
 .form-control.is-invalid ~ .invalid-feedback,
@@ -148,25 +147,9 @@ h6 {
   padding: 0.75rem;
 }
 
-/* Only the legacy top-nav/public layout uses a flex wrapper.
-   AdminLTE sidebar layout expects the default wrapper behavior. */
-body.layout-top-nav .wrapper {
-  min-height: 100vh;
-  display: flex;
-  flex-direction: column;
-}
-
 .select2-container--default .select2-selection--multiple .select2-selection__choice__display {
   padding-left: 5px !important;
   color: var(--alx-ink) !important;
-}
-
-body.layout-top-nav .content-wrapper {
-  flex: 1 0 auto;
-}
-
-body.layout-top-nav .main-footer {
-  flex-shrink: 0;
 }
 
 .navbar-user-avatar img {
@@ -174,14 +157,34 @@ body.layout-top-nav .main-footer {
   vertical-align: middle;
 }
 
-.main-header.navbar-dark.navbar-gray-dark {
+.alx-app-header {
   background: var(--al-c-black-pearl);
   border-bottom: 1px solid var(--al-c-black-pearl-light);
 }
 
-.main-header.navbar-dark.navbar-gray-dark .nav-link,
-.main-header.navbar-dark.navbar-gray-dark .navbar-nav .nav-link {
+.alx-app-header .nav-link,
+.alx-app-header .navbar-nav .nav-link {
   color: var(--al-c-soft-peach-light);
+}
+
+/* Dark search field in the authenticated navbar (AdminLTE 3's form-control-navbar look). */
+.alx-app-header .alx-navbar-search-input,
+.alx-app-header .alx-navbar-search-btn {
+  color: #fff;
+  background-color: #3f474e;
+  border: 1px solid #56606a;
+}
+
+.alx-app-header .alx-navbar-search-input::placeholder {
+  color: rgba(255, 255, 255, 0.6);
+}
+
+.alx-app-header .alx-navbar-search-input:focus,
+.alx-app-header .alx-navbar-search-input:focus + .alx-navbar-search-btn {
+  color: #ced4da;
+  background-color: #454d55;
+  border-color: #6c757d;
+  box-shadow: none;
 }
 
 .alx-public-navbar {
@@ -190,75 +193,136 @@ body.layout-top-nav .main-footer {
 }
 
 .alx-public-navbar .navbar-brand,
-.alx-sidebar-brand {
+.alx-sidebar-brand .brand-link {
   gap: 0.75rem;
 }
 
 .alx-sidebar-brand {
-  display: flex;
-  align-items: center;
+  justify-content: flex-start;
+  height: auto;
   min-height: 57px;
   background: var(--alx-navy);
   border-bottom: 1px solid var(--al-c-black-pearl-light);
 }
 
-.main-sidebar.sidebar-dark-primary,
-.main-sidebar.sidebar-dark-primary .sidebar,
-.main-sidebar.sidebar-dark-primary .brand-link {
+.alx-sidebar-brand .brand-text {
+  margin-left: 0;
+}
+
+/* Sidebar colours: AdminLTE 4 reads these per-sidebar variables; the doubled class outranks its
+   [data-bs-theme=dark] defaults. Submenus keep AdminLTE 3's dark-sidebar treatment. */
+.app-sidebar.alx-app-sidebar {
+  --lte-sidebar-color: var(--al-c-soft-peach-light);
+  --lte-sidebar-hover-color: #fff;
+  --lte-sidebar-hover-bg: var(--al-c-science-blue-dark);
+  --lte-sidebar-menu-active-color: #fff;
+  --lte-sidebar-menu-active-bg: var(--al-c-science-blue);
+  --lte-sidebar-submenu-bg: transparent;
+  --lte-sidebar-submenu-color: #c2c7d0;
+  --lte-sidebar-submenu-hover-color: #fff;
+  --lte-sidebar-submenu-hover-bg: rgba(255, 255, 255, 0.1);
+  --lte-sidebar-submenu-active-color: #343a40;
+  --lte-sidebar-submenu-active-bg: rgba(255, 255, 255, 0.9);
   background: var(--al-c-black-pearl);
 }
 
-.sidebar-dark-primary .nav-sidebar > .nav-item > .nav-link {
-  color: var(--al-c-soft-peach-light);
+/* AdminLTE 4 fills an open group with the hover blue, which reads as the current page. Keep AdminLTE
+   3's neutral tint; a group holding the current page is .active and stays blue. */
+.alx-app-sidebar .sidebar-menu > .nav-item.menu-open > .nav-link:not(.active, :hover, :focus-visible) {
+  background-color: rgba(255, 255, 255, 0.1);
 }
 
-.sidebar-dark-primary .nav-sidebar > .nav-item > .nav-link:hover,
-.sidebar-dark-primary .nav-sidebar > .nav-item > .nav-link:focus-visible {
-  background-color: var(--al-c-science-blue-dark);
-  color: #fff;
+/* AdminLTE 4's layout-fixed makes .app-main the scroll container. Keep the window scrolling (as
+   with AdminLTE 3) and pin the sidebar instead, on the widths where it isn't an off-canvas menu. */
+@media (min-width: 992px) {
+  .alx-app-sidebar {
+    position: sticky;
+    top: 0;
+    align-self: start;
+    height: 100vh;
+  }
+
+  .alx-app-sidebar .sidebar-wrapper {
+    overflow-x: hidden;
+    overflow-y: auto;
+  }
 }
 
 /* One layout for every sidebar link: the icon keeps its column and the label
    fills the rest, so labels line up and long ones wrap beside the icon. */
-.nav-sidebar .nav-link {
-  display: flex;
+.alx-app-sidebar .sidebar-menu .nav-link {
   align-items: baseline;
 }
 
-.nav-sidebar .nav-link > .nav-icon {
+.alx-app-sidebar .sidebar-menu .nav-link > .nav-icon {
   flex: none;
-  margin-right: 0.5rem;
 }
 
-.nav-sidebar .nav-link > p {
+/* Wrap long labels instead of truncating them, except in the collapsed rail, where AdminLTE
+   shrinks labels to zero width. Labels with a treeview arrow leave room for it. */
+body:not(.sidebar-collapse) .alx-app-sidebar .sidebar-menu .nav-link > p,
+.sidebar-collapse .alx-app-sidebar:hover .sidebar-menu .nav-link > p {
   flex: 1;
-}
-
-/* AdminLTE animates each link's width alongside the sidebar's, so labels
-   reflow at every intermediate width. Links take their final width at once
-   and the sidebar clips them while it animates. */
-.sidebar-mini .main-sidebar {
-  overflow-x: hidden;
-}
-
-.sidebar-mini .main-sidebar .nav-link {
-  transition: none;
-}
-
-/* AdminLTE keeps hover/focus-expanded labels on one line; wrap them like the
-   pinned-open sidebar. */
-.sidebar-mini.sidebar-collapse .main-sidebar:hover .nav-sidebar .nav-link p,
-.sidebar-mini.sidebar-collapse .main-sidebar.sidebar-focused .nav-sidebar .nav-link p {
   white-space: normal;
 }
 
-.sidebar-dark-primary .nav-sidebar > .nav-item > .nav-link.active {
-  background: var(--al-c-science-blue);
+.alx-app-sidebar .sidebar-menu .nav-link > p:has(> .nav-arrow) {
+  padding-right: 1.5rem;
+}
+
+/* AdminLTE animates the sidebar's width, so labels would reflow at every intermediate
+   width. The menu keeps the open sidebar's width throughout and the sidebar clips it
+   while it animates (and in the collapsed rail). */
+.sidebar-mini .alx-app-sidebar {
+  overflow-x: hidden;
+}
+
+.sidebar-mini .alx-app-sidebar .sidebar-wrapper {
+  width: var(--lte-sidebar-width);
+}
+
+.sidebar-mini .alx-app-sidebar .nav-link {
+  transition: none;
+}
+
+/* Avatar and username above the menu (AdminLTE 4 dropped its sidebar user panel). */
+.alx-user-panel {
+  position: relative;
+  overflow: hidden;
+  white-space: nowrap;
+  border-bottom: 1px solid #4f5962;
+}
+
+.alx-user-panel .image {
+  display: inline-block;
+  padding-left: 0.8rem;
+}
+
+.alx-user-panel .image > img {
+  border: 1px solid darkgray;
+}
+
+.alx-user-panel .info {
+  display: inline-block;
+  overflow: hidden;
+  padding: 5px 5px 5px 10px;
+}
+
+.alx-app-sidebar .alx-user-panel .info a {
+  color: #c2c7d0;
+  text-decoration: none;
+}
+
+.alx-app-sidebar .alx-user-panel .info a:hover {
   color: #fff;
 }
 
-.content-header,
-.content-wrapper > .content {
+.sidebar-collapse .alx-app-sidebar:not(:hover) .alx-user-panel .info {
+  visibility: hidden;
+}
+
+.app-content-header,
+.app-main > .app-content {
   background: transparent;
 }
 
@@ -295,9 +359,62 @@ body.layout-top-nav .main-footer {
   width: auto;
 }
 
-.main-footer {
+.app-footer {
   background: color-mix(in srgb, white 88%, var(--al-c-soft-peach) 12%);
   border-top: 1px solid color-mix(in srgb, var(--al-c-black-pearl) 14%, white);
+}
+
+/* Bootstrap 5 underlines every link. Keep Bootstrap 4's plain badges, and footer links
+   that underline only on hover. */
+a.badge {
+  text-decoration: none;
+}
+
+.app-footer a:not(:hover) {
+  text-decoration: none;
+}
+
+/* AdminLTE 3 / Bootstrap 4 defaults that AdminLTE 4 / Bootstrap 5 dropped and the pages
+   were designed around. */
+.card {
+  margin-bottom: 1rem;
+}
+
+/* AdminLTE floats .card-title; without this, body text squeezes beside short titles. */
+.card-text {
+  clear: both;
+}
+
+label:not(.form-check-label) {
+  font-weight: 700;
+}
+
+.form-text {
+  display: block;
+}
+
+/* Bootstrap 4 used native checkboxes; Bootstrap 5's default border is too faint to see on white. */
+.form-check-input {
+  border-color: var(--bs-gray-600);
+}
+
+small,
+.small {
+  font-weight: 400;
+}
+
+.app-content-header h1 {
+  font-size: 1.8rem;
+}
+
+.profile-username {
+  margin-top: 5px;
+  font-size: 21px;
+}
+
+/* Tabs keep AdminLTE's own colours: the active tab sits on a white background. */
+.card-primary:not(.card-outline) > .card-header a:not(.nav-link) {
+  color: #fff;
 }
 
 .card .nav.nav-tabs {
@@ -319,7 +436,7 @@ a:hover {
 /* Make regular in-content links clearly identifiable.
    Exclude component-like links (buttons, badges, nav items, dropdown/list items)
    that already have strong affordances. */
-.content-wrapper a:not(.btn):not(.btn-link):not(.badge):not(.nav-link):not(.dropdown-item):not(.list-group-item):not(.page-link):not(.navbar-brand):not(.brand-link):not(.alx-status-badge) {
+.app-main a:not(.btn):not(.btn-link):not(.badge):not(.nav-link):not(.dropdown-item):not(.list-group-item):not(.page-link):not(.navbar-brand):not(.brand-link):not(.alx-status-badge) {
   text-decoration: underline;
   text-decoration-color: currentColor; /* fallback */
   text-decoration-color: color-mix(in srgb, currentColor 70%, transparent);
@@ -327,34 +444,34 @@ a:hover {
   text-underline-offset: 0.14em;
 }
 
-.content-wrapper a:not(.btn):not(.btn-link):not(.badge):not(.nav-link):not(.dropdown-item):not(.list-group-item):not(.page-link):not(.navbar-brand):not(.brand-link):not(.alx-status-badge):hover {
+.app-main a:not(.btn):not(.btn-link):not(.badge):not(.nav-link):not(.dropdown-item):not(.list-group-item):not(.page-link):not(.navbar-brand):not(.brand-link):not(.alx-status-badge):hover {
   color: var(--alx-blue);
   text-decoration-thickness: max(2px, 0.12em);
   text-decoration-color: currentColor;
 }
 
 /* Visited links: subtle but detectable. */
-.content-wrapper a:not(.btn):not(.btn-link):not(.badge):not(.nav-link):not(.dropdown-item):not(.list-group-item):not(.page-link):not(.navbar-brand):not(.brand-link):not(.alx-status-badge):visited {
+.app-main a:not(.btn):not(.btn-link):not(.badge):not(.nav-link):not(.dropdown-item):not(.list-group-item):not(.page-link):not(.navbar-brand):not(.brand-link):not(.alx-status-badge):visited {
   color: #4b3a74; /* fallback */
   color: color-mix(in srgb, var(--alx-link) 70%, #6f42c1 30%);
 }
 
 /* Keyboard accessibility: clear focus ring for links. */
-.content-wrapper a:not(.btn):not(.btn-link):not(.badge):not(.nav-link):not(.dropdown-item):not(.list-group-item):not(.page-link):not(.navbar-brand):not(.brand-link):not(.alx-status-badge):focus-visible {
+.app-main a:not(.btn):not(.btn-link):not(.badge):not(.nav-link):not(.dropdown-item):not(.list-group-item):not(.page-link):not(.navbar-brand):not(.brand-link):not(.alx-status-badge):focus-visible {
   outline: 2px solid color-mix(in srgb, var(--alx-blue) 70%, white);
   outline-offset: 2px;
   border-radius: 0.15rem;
 }
 
-.content-wrapper a.list-group-item.list-group-item-action {
+.app-main a.list-group-item.list-group-item-action {
   box-shadow: inset 3px 0 0 color-mix(in srgb, var(--alx-blue) 25%, transparent);
 }
 
-.content-wrapper a.list-group-item.list-group-item-action:hover {
+.app-main a.list-group-item.list-group-item-action:hover {
   box-shadow: inset 3px 0 0 var(--alx-blue);
 }
 
-.content-wrapper a.list-group-item.list-group-item-action:focus-visible {
+.app-main a.list-group-item.list-group-item-action:focus-visible {
   outline: 2px solid color-mix(in srgb, var(--alx-blue) 70%, white);
   outline-offset: 2px;
 }
@@ -447,8 +564,7 @@ a:hover {
   }
 }
 
-.user-panel > .image > .img-circle,
-.widget-user > div > div > .img-circle {
+.widget-user > div > div > .rounded-circle {
   border: 1px solid darkgray;
 }
 
@@ -817,7 +933,7 @@ a.alx-status-badge:focus-visible {
   background: rgba(0, 0, 0, 0.02);
 }
 
-.main-sidebar .alx-brand-mark,
-.main-header .alx-brand-mark {
+.app-sidebar .alx-brand-mark,
+.app-header .alx-brand-mark {
   opacity: 1;
 }

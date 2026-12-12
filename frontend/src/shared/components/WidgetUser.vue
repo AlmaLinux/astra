@@ -49,20 +49,20 @@ function actionButtonStyle(index: number): Record<string, string> {
     </button>
 
     <div class="d-flex align-items-center" :class="{ 'text-muted': props.dimmed }" :style="props.dimmed ? { opacity: '0.55' } : undefined">
-      <div class="flex-shrink-0 ml-1 mr-3">
+      <div class="flex-shrink-0 ms-1 me-3">
         <a :href="profileUrl">
           <img
             v-if="props.avatarUrl"
             :src="props.avatarUrl"
             width="50"
             height="50"
-            class="img-circle elevation-2"
+            class="rounded-circle shadow-sm"
             style="object-fit: cover;"
             alt="User Avatar"
           >
           <span
             v-else
-            class="img-circle elevation-2 d-inline-flex align-items-center justify-content-center bg-secondary"
+            class="rounded-circle shadow-sm d-inline-flex align-items-center justify-content-center text-bg-secondary"
             style="width: 50px; height: 50px;"
           >
             <i class="far fa-user" />
@@ -71,7 +71,7 @@ function actionButtonStyle(index: number): Record<string, string> {
       </div>
 
       <div class="flex-grow-1 ms-2" style="min-width: 0;">
-        <div class="my-0 font-weight-bold">
+        <div class="my-0 fw-bold">
           <a :href="profileUrl">{{ props.username }}</a>
         </div>
         <div v-if="props.fullName" class="text-truncate w-100">{{ props.fullName }}</div>

@@ -171,8 +171,8 @@ onBeforeUnmount(() => {
         :class="payload.accountSetup.requiredIsRfi ? 'alert-warning' : 'alert-danger'"
         role="alert"
       >
-        <div class="font-weight-bold mb-1">Action required</div>
-        <ul class="mb-0 pl-3">
+        <div class="fw-bold mb-1">Action required</div>
+        <ul class="mb-0 ps-3">
           <li v-for="action in payload.accountSetup.requiredActions" :key="actionKey(action)">
             {{ actionLabel(action) }}
             <a :href="actionHref(action)">{{ actionUrlLabel(action) }}</a>
@@ -187,11 +187,9 @@ onBeforeUnmount(() => {
         :data-dismiss-key="payload.accountSetup.recommendedDismissKey"
         role="alert"
       >
-        <button type="button" class="close" aria-label="Close" data-dismiss="alert" @click="dismissRecommended">
-          <span aria-hidden="true">&times;</span>
-        </button>
-        <div class="font-weight-bold mb-1">Recommended</div>
-        <ul class="mb-0 pl-3">
+        <button type="button" class="btn-close" aria-label="Close" data-bs-dismiss="alert" @click="dismissRecommended"></button>
+        <div class="fw-bold mb-1">Recommended</div>
+        <ul class="mb-0 ps-3">
           <li v-for="action in payload.accountSetup.recommendedActions" :key="actionKey(action)">
             {{ actionLabel(action) }}
             <a :href="actionHref(action)">{{ actionUrlLabel(action) }}</a>

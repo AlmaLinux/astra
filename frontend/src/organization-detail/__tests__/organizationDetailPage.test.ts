@@ -772,7 +772,7 @@ describe("OrganizationDetailPage", () => {
     expect(download.exists()).toBe(true);
     expect(download.text()).toBe("Download invoice 0001-2026-318305");
 
-    const trigger = wrapper.find('button[data-target="#sponsorship-invoice-modal-gold"]');
+    const trigger = wrapper.find('button[data-bs-target="#sponsorship-invoice-modal-gold"]');
     expect(trigger.text()).toBe("Regenerate invoice");
     const form = wrapper.find('#sponsorship-invoice-modal-gold form[action="/organization/1/sponsorship/gold/invoice/regenerate/"]');
     expect(form.exists()).toBe(true);
@@ -788,7 +788,7 @@ describe("OrganizationDetailPage", () => {
 
     expect(wrapper.text()).not.toContain("Download invoice");
     expect(wrapper.text()).not.toContain("0001-2026-318305");
-    expect(wrapper.find('button[data-target="#sponsorship-invoice-modal-gold"]').text()).toBe("Generate invoice");
+    expect(wrapper.find('button[data-bs-target="#sponsorship-invoice-modal-gold"]').text()).toBe("Generate invoice");
   });
 
   it("omits invoice controls when the backend withholds the invoice", async () => {

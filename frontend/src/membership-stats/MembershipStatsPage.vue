@@ -546,7 +546,7 @@ function hasRetentionCohortRows(): boolean {
               {{ DAYS_LABELS[preset] }}
             </button>
           </div>
-          <small class="text-muted ml-3">
+          <small class="text-muted ms-3">
             Affects approval time cards, Requests Trend, Decision Outcomes, and Active Memberships Over Time.
           </small>
         </div>
@@ -560,7 +560,7 @@ function hasRetentionCohortRows(): boolean {
     <div class="row membership-stats-summary">
       <div class="col-12 col-sm-6 col-md-4 membership-stats-summary-col">
         <div class="info-box">
-          <span class="info-box-icon bg-primary"><i class="fas fa-users"></i></span>
+          <span class="info-box-icon text-bg-primary"><i class="fas fa-users"></i></span>
           <div class="info-box-content">
             <span class="info-box-text">Total FreeIPA Users</span>
             <span class="info-box-number" data-stat-key="total_freeipa_users">
@@ -573,7 +573,7 @@ function hasRetentionCohortRows(): boolean {
 
       <div class="col-12 col-sm-6 col-md-4 membership-stats-summary-col">
         <div class="info-box">
-          <span class="info-box-icon bg-info"><i class="fas fa-id-card"></i></span>
+          <span class="info-box-icon text-bg-info"><i class="fas fa-id-card"></i></span>
           <div class="info-box-content">
             <span class="info-box-text">Active Individual Members</span>
             <span class="info-box-number" data-stat-key="active_individual_memberships">
@@ -586,7 +586,7 @@ function hasRetentionCohortRows(): boolean {
 
       <div class="col-12 col-sm-6 col-md-4 membership-stats-summary-col">
         <div class="info-box">
-          <span class="info-box-icon bg-warning"><i class="fas fa-hourglass-half"></i></span>
+          <span class="info-box-icon text-bg-warning"><i class="fas fa-hourglass-half"></i></span>
           <div class="info-box-content">
             <span class="info-box-text">Pending Requests</span>
             <span class="info-box-number" data-stat-key="pending_requests">
@@ -599,7 +599,7 @@ function hasRetentionCohortRows(): boolean {
 
       <div class="col-12 col-sm-6 col-md-4 membership-stats-summary-col">
         <div class="info-box">
-          <span class="info-box-icon bg-secondary"><i class="fas fa-pause-circle"></i></span>
+          <span class="info-box-icon text-bg-secondary"><i class="fas fa-pause-circle"></i></span>
           <div class="info-box-content">
             <span class="info-box-text">On Hold Requests</span>
             <span class="info-box-number" data-stat-key="on_hold_requests">
@@ -612,7 +612,7 @@ function hasRetentionCohortRows(): boolean {
 
       <div class="col-12 col-sm-6 col-md-4 membership-stats-summary-col">
         <div class="info-box">
-          <span class="info-box-icon bg-danger"><i class="fas fa-calendar-times"></i></span>
+          <span class="info-box-icon text-bg-danger"><i class="fas fa-calendar-times"></i></span>
           <div class="info-box-content">
             <span class="info-box-text">Expiring (≤ 90 days)</span>
             <span class="info-box-number" data-stat-key="expiring_soon_90_days">
@@ -627,11 +627,11 @@ function hasRetentionCohortRows(): boolean {
     <div class="row">
       <div class="col-12 col-md-4">
         <div class="info-box">
-          <span class="info-box-icon bg-success"><i class="fas fa-stopwatch"></i></span>
+          <span class="info-box-icon text-bg-success"><i class="fas fa-stopwatch"></i></span>
           <div class="info-box-content">
             <span class="info-box-text">
               Approval Time (Mean)<br />
-              <small class="text-muted font-weight-normal">{{ stats.currentDays.value === 'all' ? 'All time' : `Last ${stats.currentDays.value} days` }}</small>
+              <small class="text-muted fw-normal">{{ stats.currentDays.value === 'all' ? 'All time' : `Last ${stats.currentDays.value} days` }}</small>
             </span>
             <span class="info-box-number" data-stat-key="approval_time_mean_hours">
               <span v-if="!stats.summary.value" class="spinner-border spinner-border-sm" role="status" aria-hidden="true" />
@@ -643,11 +643,11 @@ function hasRetentionCohortRows(): boolean {
 
       <div class="col-12 col-md-4">
         <div class="info-box">
-          <span class="info-box-icon bg-success"><i class="fas fa-ruler-combined"></i></span>
+          <span class="info-box-icon text-bg-success"><i class="fas fa-ruler-combined"></i></span>
           <div class="info-box-content">
             <span class="info-box-text">
               Approval Time (Median)<br />
-              <small class="text-muted font-weight-normal">{{ stats.currentDays.value === 'all' ? 'All time' : `Last ${stats.currentDays.value} days` }}</small>
+              <small class="text-muted fw-normal">{{ stats.currentDays.value === 'all' ? 'All time' : `Last ${stats.currentDays.value} days` }}</small>
             </span>
             <span class="info-box-number" data-stat-key="approval_time_median_hours">
               <span v-if="!stats.summary.value" class="spinner-border spinner-border-sm" role="status" aria-hidden="true" />
@@ -659,11 +659,11 @@ function hasRetentionCohortRows(): boolean {
 
       <div class="col-12 col-md-4">
         <div class="info-box">
-          <span class="info-box-icon bg-success"><i class="fas fa-chart-line"></i></span>
+          <span class="info-box-icon text-bg-success"><i class="fas fa-chart-line"></i></span>
           <div class="info-box-content">
             <span class="info-box-text">
               Approval Time (P90)<br />
-              <small class="text-muted font-weight-normal">{{ stats.currentDays.value === 'all' ? 'All time' : `Last ${stats.currentDays.value} days` }}</small>
+              <small class="text-muted fw-normal">{{ stats.currentDays.value === 'all' ? 'All time' : `Last ${stats.currentDays.value} days` }}</small>
             </span>
             <span class="info-box-number" data-stat-key="approval_time_p90_hours">
               <span v-if="!stats.summary.value" class="spinner-border spinner-border-sm" role="status" aria-hidden="true" />
@@ -677,7 +677,7 @@ function hasRetentionCohortRows(): boolean {
     <div class="row">
       <div class="col-12 col-md-3">
         <div class="info-box">
-          <span class="info-box-icon bg-primary"><i class="fas fa-layer-group"></i></span>
+          <span class="info-box-icon text-bg-primary"><i class="fas fa-layer-group"></i></span>
           <div class="info-box-content">
             <span class="info-box-text">Cohorts Tracked (12m)</span>
             <span class="info-box-number" data-stat-key="retention_cohorts_count">
@@ -690,7 +690,7 @@ function hasRetentionCohortRows(): boolean {
 
       <div class="col-12 col-md-3">
         <div class="info-box">
-          <span class="info-box-icon bg-success"><i class="fas fa-user-check"></i></span>
+          <span class="info-box-icon text-bg-success"><i class="fas fa-user-check"></i></span>
           <div class="info-box-content">
             <span class="info-box-text">Retained</span>
             <span class="info-box-number" data-stat-key="retention_retained_count">
@@ -703,7 +703,7 @@ function hasRetentionCohortRows(): boolean {
 
       <div class="col-12 col-md-3">
         <div class="info-box">
-          <span class="info-box-icon bg-warning"><i class="fas fa-user-clock"></i></span>
+          <span class="info-box-icon text-bg-warning"><i class="fas fa-user-clock"></i></span>
           <div class="info-box-content">
             <span class="info-box-text">Lapsed Then Renewed</span>
             <span class="info-box-number" data-stat-key="retention_lapsed_then_renewed_count">
@@ -716,7 +716,7 @@ function hasRetentionCohortRows(): boolean {
 
       <div class="col-12 col-md-3">
         <div class="info-box">
-          <span class="info-box-icon bg-danger"><i class="fas fa-user-times"></i></span>
+          <span class="info-box-icon text-bg-danger"><i class="fas fa-user-times"></i></span>
           <div class="info-box-content">
             <span class="info-box-text">Lapsed (Not Renewed)</span>
             <span class="info-box-number" data-stat-key="retention_lapsed_not_renewed_count">
@@ -749,7 +749,7 @@ function hasRetentionCohortRows(): boolean {
           <div class="card-header">
             <h3 class="card-title">Requests Trend</h3>
             <div class="card-tools">
-              <span class="badge badge-secondary">{{ stats.currentDays.value === 'all' ? 'All time' : `Last ${stats.currentDays.value} days` }}</span>
+              <span class="badge text-bg-secondary">{{ stats.currentDays.value === 'all' ? 'All time' : `Last ${stats.currentDays.value} days` }}</span>
             </div>
           </div>
           <div class="card-body" style="position: relative; min-height: 320px">
@@ -771,7 +771,7 @@ function hasRetentionCohortRows(): boolean {
           <div class="card-header">
             <h3 class="card-title">Active Memberships Over Time (by Membership Type)</h3>
             <div class="card-tools">
-              <span class="badge badge-secondary">{{ stats.currentDays.value === 'all' ? 'All time' : `Last ${stats.currentDays.value} days` }}</span>
+              <span class="badge text-bg-secondary">{{ stats.currentDays.value === 'all' ? 'All time' : `Last ${stats.currentDays.value} days` }}</span>
             </div>
           </div>
           <div class="card-body" style="position: relative; min-height: 320px">
@@ -793,7 +793,7 @@ function hasRetentionCohortRows(): boolean {
           <div class="card-header">
             <h3 class="card-title">Decision Outcomes</h3>
             <div class="card-tools">
-              <span class="badge badge-secondary">{{ stats.currentDays.value === 'all' ? 'All time' : `Last ${stats.currentDays.value} days` }}</span>
+              <span class="badge text-bg-secondary">{{ stats.currentDays.value === 'all' ? 'All time' : `Last ${stats.currentDays.value} days` }}</span>
             </div>
           </div>
           <div class="card-body" style="position: relative; min-height: 320px">

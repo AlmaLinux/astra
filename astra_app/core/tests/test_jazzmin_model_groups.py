@@ -1,216 +1,70 @@
-from django.conf import settings
-from django.test import SimpleTestCase
+import re
+from unittest.mock import patch
 
-from core.apps import _apply_jazzmin_model_groups
+from django.contrib import admin
+from django.test import TestCase
+from django.urls import reverse
+
+from core.freeipa.user import FreeIPAUser
 
 
-class JazzminModelGroupTests(SimpleTestCase):
-    def test_apply_jazzmin_model_groups_creates_requested_sections(self) -> None:
-        menu = [
-            {
-                "name": "Authentication and Authorization",
-                "app_label": "auth",
-                "icon": "fas fa-users-cog",
-                "models": [
-                    {"name": "Users", "model_str": "auth.ipauser", "url": "/admin/auth/ipauser/", "icon": "fas fa-user"},
-                    {"name": "Groups", "model_str": "auth.ipagroup", "url": "/admin/auth/ipagroup/", "icon": "fas fa-users"},
-                    {
-                        "name": "Agreements",
-                        "model_str": "auth.ipafasagreement",
-                        "url": "/admin/auth/ipafasagreement/",
-                        "icon": "fas fa-file-signature",
-                    },
-                ],
-            },
-            {
-                "name": "Core",
-                "app_label": "core",
-                "icon": "fas fa-cube",
-                "models": [
-                    {
-                        "name": "Organization",
-                        "model_str": "core.organization",
-                        "url": "/admin/core/organization/",
-                        "icon": "fas fa-building",
-                    },
-                    {
-                        "name": "Account deletion requests",
-                        "model_str": "core.accountdeletionrequest",
-                        "url": "/admin/core/accountdeletionrequest/",
-                        "icon": "fas fa-user-times",
-                    },
-                    {
-                        "name": "Membership type categories",
-                        "model_str": "core.membershiptypecategory",
-                        "url": "/admin/core/membershiptypecategory/",
-                        "icon": "fas fa-tags",
-                    },
-                    {
-                        "name": "Membership types",
-                        "model_str": "core.membershiptype",
-                        "url": "/admin/core/membershiptype/",
-                        "icon": "fas fa-tag",
-                    },
-                    {
-                        "name": "Elections",
-                        "model_str": "core.election",
-                        "url": "/admin/core/election/",
-                        "icon": "fas fa-vote-yea",
-                    },
-                    {
-                        "name": "Candidates",
-                        "model_str": "core.candidate",
-                        "url": "/admin/core/candidate/",
-                        "icon": "fas fa-user-check",
-                    },
-                    {
-                        "name": "Exclusion groups",
-                        "model_str": "core.exclusiongroup",
-                        "url": "/admin/core/exclusiongroup/",
-                        "icon": "fas fa-user-slash",
-                    },
-                    {
-                        "name": "Audit log entries",
-                        "model_str": "core.auditlogentry",
-                        "url": "/admin/core/auditlogentry/",
-                        "icon": "fas fa-clipboard-list",
-                    },
-                    {
-                        "name": "User membership import (CSV)",
-                        "model_str": "core.membershipcsvimportlink",
-                        "url": "/admin/core/membershipcsvimportlink/",
-                        "icon": "fas fa-file-csv",
-                    },
-                    {
-                        "name": "Organization import (CSV)",
-                        "model_str": "core.organizationcsvimportlink",
-                        "url": "/admin/core/organizationcsvimportlink/",
-                        "icon": "fas fa-file-import",
-                    },
-                    {
-                        "name": "Organization membership import (CSV)",
-                        "model_str": "core.organizationmembershipcsvimportlink",
-                        "url": "/admin/core/organizationmembershipcsvimportlink/",
-                        "icon": "fas fa-file-upload",
-                    },
-                    {
-                        "name": "Permission Grants",
-                        "model_str": "core.freeipapermissiongrant",
-                        "url": "/admin/core/freeipapermissiongrant/",
-                        "icon": "fas fa-key",
-                    },
-                ],
-            },
-        ]
+class AdminSideMenuGroupTests(TestCase):
+    """The admin sidebar regroups models by task instead of by Django app."""
 
-        groups = [
-            {
-                "name": "Users & Groups",
-                "models": ["auth.ipauser", "auth.ipagroup", "core.organization", "core.accountdeletionrequest"],
-            },
-            {
-                "name": "Elections",
-                "models": ["core.election", "core.candidate", "core.exclusiongroup", "core.auditlogentry"],
-            },
-            {
-                "name": "Importers",
-                "models": [
-                    "core.membershipcsvimportlink",
-                    "core.organizationcsvimportlink",
-                    "core.organizationmembershipcsvimportlink",
-                ],
-            },
-            {"name": "Membership Config", "models": ["core.membershiptypecategory", "core.membershiptype"]},
-            {"name": "Settings", "models": ["auth.ipafasagreement", "core.freeipapermissiongrant"]},
-        ]
+    def setUp(self) -> None:
+        super().setUp()
+        session = self.client.session
+        session["_freeipa_username"] = "alice"
+        session.save()
+        patcher = patch(
+            "core.freeipa.user.FreeIPAUser.get",
+            return_value=FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]}),
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
-        grouped_menu = _apply_jazzmin_model_groups(menu=menu, groups=groups, default_icon="fas fa-cog")
+    def _sidebar_sections(self) -> list[tuple[str, list[str]]]:
+        html = self.client.get(reverse("admin:index")).content.decode()
+        sidebar = html[html.index('id="jazzy-sidebar"') :]
+        sidebar = sidebar[: sidebar.index("</aside>")]
+        sections: list[tuple[str, list[str]]] = []
+        for match in re.finditer(r'<li class="nav-header">([^<]*)</li>|<a href="(/admin/[^"]+)"', sidebar):
+            header, href = match.groups()
+            if header is not None:
+                sections.append((header.replace("&amp;", "&"), []))
+            elif sections:
+                sections[-1][1].append(href)
+        return sections
 
-        self.assertEqual([section["name"] for section in grouped_menu[:5]], [group["name"] for group in groups])
+    def test_grouped_sections_come_first_and_every_model_is_listed_once(self) -> None:
+        sections = self._sidebar_sections()
 
-        users_and_groups_models = [model["model_str"] for model in grouped_menu[0]["models"]]
+        def changelist(label: str) -> str:
+            return reverse(f"admin:{label.replace('.', '_')}_changelist")
+
         self.assertEqual(
-            users_and_groups_models,
-            ["auth.ipauser", "auth.ipagroup", "core.organization", "core.accountdeletionrequest"],
+            [name for name, _ in sections[:5]],
+            ["Users & Groups", "Elections", "Importers", "Membership Config", "Settings"],
         )
-
-        elections_models = [model["model_str"] for model in grouped_menu[1]["models"]]
         self.assertEqual(
-            elections_models,
-            ["core.election", "core.candidate", "core.exclusiongroup", "core.auditlogentry"],
+            sections[0][1],
+            [
+                changelist(label)
+                for label in (
+                    "auth.ipauser",
+                    "auth.ipagroup",
+                    "core.organization",
+                    "core.accountdeletionrequest",
+                    "core.membershipterminationfeedback",
+                )
+            ],
         )
+        self.assertIn(changelist("core.membership"), dict(sections)["Membership Config"])
 
-        imported_model_strs: list[str] = []
-        for section in grouped_menu:
-            for model in section.get("models", []):
-                imported_model_strs.append(model.get("model_str", ""))
-        self.assertEqual(len(imported_model_strs), len(set(imported_model_strs)))
-
-    def test_jazzmin_settings_group_account_deletion_requests_with_users_and_groups(self) -> None:
-        groups = settings.JAZZMIN_SETTINGS["model_groups"]
-        users_and_groups = next(group for group in groups if group["name"] == "Users & Groups")
-
-        self.assertIn("core.accountdeletionrequest", users_and_groups["models"])
-
-    def test_apply_jazzmin_model_groups_backfills_missing_models_from_fallback_menu(self) -> None:
-        menu = [
-            {
-                "name": "Settings",
-                "app_label": "settings",
-                "icon": "fas fa-cog",
-                "models": [
-                    {
-                        "name": "Permission Grants",
-                        "model_str": "core.freeipapermissiongrant",
-                        "url": "/admin/core/freeipapermissiongrant/",
-                        "icon": "fas fa-key",
-                    }
-                ],
-            }
-        ]
-
-        fallback_menu = [
-            {
-                "name": "Authentication and Authorization",
-                "app_label": "auth",
-                "icon": "fas fa-users-cog",
-                "models": [
-                    {
-                        "name": "Agreements",
-                        "model_str": "auth.ipafasagreement",
-                        "url": "/admin/auth/ipafasagreement/",
-                        "icon": "fas fa-file-signature",
-                    }
-                ],
-            },
-            {
-                "name": "Core",
-                "app_label": "core",
-                "icon": "fas fa-cube",
-                "models": [
-                    {
-                        "name": "Permission Grants",
-                        "model_str": "core.freeipapermissiongrant",
-                        "url": "/admin/core/freeipapermissiongrant/",
-                        "icon": "fas fa-key",
-                    }
-                ],
-            },
-        ]
-
-        groups = [
-            {
-                "name": "Settings",
-                "models": ["auth.ipafasagreement", "core.freeipapermissiongrant"],
-            }
-        ]
-
-        grouped_menu = _apply_jazzmin_model_groups(
-            menu=menu,
-            groups=groups,
-            default_icon="fas fa-cog",
-            fallback_menu=fallback_menu,
-        )
-
-        settings_models = [model["model_str"] for model in grouped_menu[0]["models"]]
-        self.assertEqual(settings_models, ["auth.ipafasagreement", "core.freeipapermissiongrant"])
+        # Models outside the configured groups keep their app's section, and nothing is listed twice.
+        listed = [href for _, hrefs in sections for href in hrefs]
+        self.assertEqual(len(listed), len(set(listed)))
+        registered = {
+            changelist(f"{model._meta.app_label}.{model._meta.model_name}") for model in admin.site._registry
+        }
+        self.assertEqual(set(listed), registered)

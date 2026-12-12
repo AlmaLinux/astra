@@ -11,35 +11,34 @@
 {% block object-tools-items %}
   {% if change and has_change_permission %}
     {% url 'admin:auth_ipagroup_download_emails' original.pk as admin_download_emails_url %}
+    {# Rows of jazzmin's object-tools list group, like its own History link. #}
     <a
-      class="btn btn-block btn-outline-primary btn-sm"
+      class="list-group-item list-group-item-action"
       href="{{ admin_download_emails_url }}"
       title="Download member and sponsor emails as CSV"
     >
-      Download member/sponsor emails (CSV)
+      <i class="fas fa-file-csv fa-fw me-2" aria-hidden="true"></i>Download member/sponsor emails (CSV)
     </a>
     {% if rename_blocked_reason %}
-      {# Disabled buttons swallow hover events, so the tooltip lives on a focusable wrapper. #}
-      {# The wrapper carries btn-block so Bootstrap's .btn-block + .btn-block spacing still applies. #}
-      <span class="btn-block" tabindex="0" title="{{ rename_blocked_reason }}">
-        <button
-          type="button"
-          class="btn btn-outline-secondary btn-sm w-100"
-          style="pointer-events: none;"
-          disabled
-          aria-disabled="true"
-        >
-          Rename group
-        </button>
+      {# Not .disabled: Bootstrap gives that pointer-events: none, which would also hide the reason tooltip. #}
+      <span
+        class="list-group-item text-body-tertiary"
+        style="cursor: not-allowed;"
+        role="button"
+        tabindex="0"
+        title="{{ rename_blocked_reason }}"
+        aria-disabled="true"
+      >
+        <i class="fas fa-pen fa-fw me-2" aria-hidden="true"></i>Rename group
       </span>
     {% else %}
       {% url 'admin:auth_ipagroup_rename' original.pk as admin_rename_url %}
       <a
-        class="btn btn-block btn-outline-secondary btn-sm"
+        class="list-group-item list-group-item-action"
         href="{{ admin_rename_url }}"
         title="Rename this group in FreeIPA and update references in Astra"
       >
-        Rename group
+        <i class="fas fa-pen fa-fw me-2" aria-hidden="true"></i>Rename group
       </a>
     {% endif %}
   {% endif %}

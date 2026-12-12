@@ -24,9 +24,7 @@ function deliveryLogTimestampLabel(date: string | null | undefined, dateDisplay:
       <div class="modal-content">
         <div class="modal-header">
           <h5 class="modal-title" :id="`${modalId}-title`">Email details</h5>
-          <button type="button" class="close" data-dismiss="modal" aria-label="Close" title="Close email details">
-            <span aria-hidden="true">&times;</span>
-          </button>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close" title="Close email details"></button>
         </div>
         <div class="modal-body">
           <dl class="row mb-0">
@@ -102,7 +100,7 @@ function deliveryLogTimestampLabel(date: string | null | undefined, dateDisplay:
           <div v-else class="text-muted small">No delivery logs recorded.</div>
         </div>
         <div class="modal-footer">
-          <button type="button" class="btn btn-secondary" data-dismiss="modal" title="Close email details">Close</button>
+          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" title="Close email details">Close</button>
         </div>
       </div>
     </div>

@@ -22,6 +22,13 @@ class _TextareaProbeForm(StyledForm):
     notes = forms.CharField(max_length=5, widget=forms.Textarea)
 
 
+class _WidgetProbeForm(StyledForm):
+    name = forms.CharField()
+    choice = forms.ChoiceField(choices=[("a", "A")])
+    choices = forms.MultipleChoiceField(choices=[("a", "A")])
+    upload = forms.FileField()
+
+
 class FormsStylingSSOTTests(TestCase):
     def test_textarea_crlf_counts_as_one_character_like_the_browser(self) -> None:
         # Browsers submit textarea line breaks as CRLF but count them as one character
@@ -51,6 +58,23 @@ class FormsStylingSSOTTests(TestCase):
         self.assertTrue(issubclass(ElectionVotingEmailForm, StyledForm))
         self.assertTrue(issubclass(CandidateWizardForm, StyledModelForm))
         self.assertTrue(issubclass(ExclusionGroupWizardForm, StyledModelForm))
+
+    def test_styled_form_uses_bootstrap5_widget_classes(self) -> None:
+        # Bootstrap 5's .form-control sets appearance: none, which strips a <select>'s
+        # dropdown arrow, and .form-control-file no longer exists.
+        form = _WidgetProbeForm()
+        classes = {name: field.widget.attrs["class"] for name, field in form.fields.items()}
+        self.assertEqual(
+            classes,
+            {"name": "form-control", "choice": "form-select", "choices": "form-select", "upload": "form-control"},
+        )
+
+    def test_styled_form_labels_use_bootstrap5_label_class(self) -> None:
+        # Bootstrap 5 dropped the global label margin; labels need .form-label.
+        for form in (_WidgetProbeForm(), OrganizationEditForm()):
+            for field in form:
+                with self.subTest(form=type(form).__name__, field=field.name):
+                    self.assertIn('class="form-label', field.label_tag())
 
     def test_styled_form_exposes_bootstrap_validation_classes(self) -> None:
         unbound_form = _ValidationProbeForm()

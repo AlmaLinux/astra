@@ -114,16 +114,16 @@ async function copyMinutes(): Promise<void> {
           Select a date range (both days included). The minutes below are generated from the membership audit log
           and can be copied straight into the minutes document.
         </p>
-        <div class="form-row align-items-end">
-          <div class="form-group col-sm-4 col-md-3">
-            <label for="minutes-start">Start date</label>
+        <div class="row gx-2 align-items-end">
+          <div class="mb-3 col-sm-4 col-md-3">
+            <label for="minutes-start" class="form-label">Start date</label>
             <input id="minutes-start" v-model="startDate" type="date" class="form-control" :max="endDate" />
           </div>
-          <div class="form-group col-sm-4 col-md-3">
-            <label for="minutes-end">End date</label>
+          <div class="mb-3 col-sm-4 col-md-3">
+            <label for="minutes-end" class="form-label">End date</label>
             <input id="minutes-end" v-model="endDate" type="date" class="form-control" :min="startDate" :max="today" />
           </div>
-          <div class="form-group col-sm-4 col-md-3">
+          <div class="mb-3 col-sm-4 col-md-3">
             <button type="button" class="btn btn-primary" :disabled="!canSubmit" @click="generate">
               <span v-if="isLoading">Generating…</span>
               <span v-else>Generate minutes</span>
@@ -138,7 +138,7 @@ async function copyMinutes(): Promise<void> {
     <div v-if="minutesHtml !== null" class="card">
       <div class="card-header d-flex justify-content-between align-items-center">
         <span>Generated minutes</span>
-        <button type="button" class="btn btn-sm btn-default" @click="copyMinutes">
+        <button type="button" class="btn btn-sm btn-outline-secondary" @click="copyMinutes">
           {{ copied ? "Copied!" : "Copy to clipboard" }}
         </button>
       </div>

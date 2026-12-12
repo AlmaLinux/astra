@@ -3,12 +3,8 @@
 
 {% block field_sets %}
   <div class="col-12 col-lg-9">
-    <div class="card">
-      <div class="card-body">
-        {% get_changeform_template adminform as changeform_template %}
-        {% include changeform_template %}
-      </div>
-    </div>
+    {% get_changeform_template adminform as changeform_template %}
+    {% include changeform_template %}
 
     {# Outside the tabs, so it stays readable while editing the condition and message content. #}
     <div class="card card-outline card-info" id="template-variables-reference">
@@ -47,16 +43,17 @@
 {% block object-tools-items %}
   {% if change and has_change_permission %}
     {% url 'admin:core_mattermostwebhookendpoint_test' original.pk as admin_test_notification_url %}
+    {# A row of jazzmin's object-tools list group, like its own History link. #}
     <button
       type="submit"
       name="_send_test_notification"
       formaction="{{ admin_test_notification_url }}"
       formmethod="post"
       formnovalidate
-      class="btn btn-block btn-outline-primary mb-2"
+      class="list-group-item list-group-item-action"
       title="Send a test Mattermost notification to this endpoint"
     >
-      Send test notification
+      <i class="fas fa-paper-plane fa-fw me-2" aria-hidden="true"></i>Send test notification
     </button>
   {% endif %}
   {{ block.super }}

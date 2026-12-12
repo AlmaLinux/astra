@@ -61,12 +61,12 @@ function formatDate(value: string): string {
 
 function statusBadgeClass(status: string): string {
   if (status === "draft") {
-    return "badge badge-warning";
+    return "badge text-bg-warning";
   }
   if (status === "open") {
-    return "badge badge-success";
+    return "badge text-bg-success";
   }
-  return "badge badge-secondary";
+  return "badge text-bg-secondary";
 }
 
 async function load(pushState: boolean): Promise<void> {
@@ -128,7 +128,7 @@ onMounted(async () => {
                   :href="electionHref(election)"
                 >
                   <div>
-                    <div class="font-weight-bold">{{ election.name }}</div>
+                    <div class="fw-bold">{{ election.name }}</div>
                     <div class="text-muted small">{{ formatWindow(election) }}</div>
                   </div>
                   <span :class="statusBadgeClass(election.status)">{{ election.status }}</span>
@@ -148,8 +148,9 @@ onMounted(async () => {
             <h3 class="card-title">Past elections</h3>
 
             <div class="card-tools">
-              <button type="button" class="btn btn-tool" data-card-widget="collapse" title="Show or hide past elections">
-                <i class="fas fa-minus"></i>
+              <button type="button" class="btn btn-tool" data-lte-toggle="card-collapse" title="Show or hide past elections">
+                <i data-lte-icon="expand" class="fas fa-plus"></i>
+                <i data-lte-icon="collapse" class="fas fa-minus"></i>
               </button>
             </div>
           </div>
@@ -165,10 +166,10 @@ onMounted(async () => {
                   :href="electionHref(election)"
                 >
                   <div>
-                    <div class="font-weight-bold">{{ election.name }}</div>
+                    <div class="fw-bold">{{ election.name }}</div>
                     <div class="text-muted small">{{ formatWindow(election) }}</div>
                   </div>
-                  <span class="badge badge-secondary">{{ election.status }}</span>
+                  <span class="badge text-bg-secondary">{{ election.status }}</span>
                 </a>
               </template>
               <div v-else class="list-group-item text-muted mb-0">No past elections.</div>

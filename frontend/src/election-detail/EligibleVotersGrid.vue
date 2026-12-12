@@ -314,29 +314,28 @@ onMounted(async () => {
                   v-model="eligibleQuery"
                   type="text"
                   name="eligible_q"
-                  class="form-control float-right"
+                  class="form-control float-end"
                   placeholder="Search users..."
                   aria-label="Search users"
                 >
-                <div class="input-group-append">
-                  <button
-                    v-if="eligibleQuery"
-                    type="button"
-                    class="btn btn-default"
-                    aria-label="Clear search"
-                    title="Clear search filter"
-                    @click="clearEligibleSearch"
-                  >
-                    <i class="fas fa-times"></i>
-                  </button>
-                  <button type="submit" class="btn btn-default" aria-label="Search" title="Search eligible voters">
-                    <i class="fas fa-search"></i>
-                  </button>
-                </div>
+                <button
+                  v-if="eligibleQuery"
+                  type="button"
+                  class="btn btn-outline-secondary"
+                  aria-label="Clear search"
+                  title="Clear search filter"
+                  @click="clearEligibleSearch"
+                >
+                  <i class="fas fa-times"></i>
+                </button>
+                <button type="submit" class="btn btn-outline-secondary" aria-label="Search" title="Search eligible voters">
+                  <i class="fas fa-search"></i>
+                </button>
               </form>
 
-              <button type="button" class="btn btn-tool" data-card-widget="collapse" title="Expand or collapse this section" @click="handleEligibleCardToggle">
-                <i class="fas fa-plus"></i>
+              <button type="button" class="btn btn-tool" data-lte-toggle="card-collapse" title="Expand or collapse this section" @click="handleEligibleCardToggle">
+                <i data-lte-icon="expand" class="fas fa-plus"></i>
+                <i data-lte-icon="collapse" class="fas fa-minus"></i>
               </button>
             </div>
           </div>
@@ -382,29 +381,28 @@ onMounted(async () => {
                   v-model="ineligibleQuery"
                   type="text"
                   name="ineligible_q"
-                  class="form-control float-right"
+                  class="form-control float-end"
                   placeholder="Search users..."
                   aria-label="Search users"
                 >
-                <div class="input-group-append">
-                  <button
-                    v-if="ineligibleQuery"
-                    type="button"
-                    class="btn btn-default"
-                    aria-label="Clear search"
-                    title="Clear search filter"
-                    @click="clearIneligibleSearch"
-                  >
-                    <i class="fas fa-times"></i>
-                  </button>
-                  <button type="submit" class="btn btn-default" aria-label="Search" title="Search ineligible voters">
-                    <i class="fas fa-search"></i>
-                  </button>
-                </div>
+                <button
+                  v-if="ineligibleQuery"
+                  type="button"
+                  class="btn btn-outline-secondary"
+                  aria-label="Clear search"
+                  title="Clear search filter"
+                  @click="clearIneligibleSearch"
+                >
+                  <i class="fas fa-times"></i>
+                </button>
+                <button type="submit" class="btn btn-outline-secondary" aria-label="Search" title="Search ineligible voters">
+                  <i class="fas fa-search"></i>
+                </button>
               </form>
 
-              <button type="button" class="btn btn-tool" data-card-widget="collapse" title="Expand or collapse this section" @click="handleIneligibleCardToggle">
-                <i class="fas fa-plus"></i>
+              <button type="button" class="btn btn-tool" data-lte-toggle="card-collapse" title="Expand or collapse this section" @click="handleIneligibleCardToggle">
+                <i data-lte-icon="expand" class="fas fa-plus"></i>
+                <i data-lte-icon="collapse" class="fas fa-minus"></i>
               </button>
             </div>
           </div>
@@ -447,9 +445,7 @@ onMounted(async () => {
         <div class="modal-content">
           <div class="modal-header">
             <h5 class="modal-title" id="ineligible-voter-modal-label">Ineligible voter details</h5>
-            <button type="button" class="close" aria-label="Close" title="Close voter details" @click="hideIneligibleDetails">
-              <span aria-hidden="true">&times;</span>
-            </button>
+            <button type="button" class="btn-close" aria-label="Close" title="Close voter details" @click="hideIneligibleDetails"></button>
           </div>
           <div class="modal-body">
             <div class="mb-2"><strong class="js-ineligible-username">{{ selectedIneligibleUsername }}</strong></div>

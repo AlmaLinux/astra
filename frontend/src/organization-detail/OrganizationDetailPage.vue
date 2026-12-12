@@ -213,7 +213,7 @@ onMounted(async () => {
     <template v-else-if="payload">
       <div class="card organization-hero">
         <div v-if="payload.organization.status === 'unclaimed'" class="ribbon-wrapper ribbon-lg">
-          <div class="ribbon bg-warning">Unclaimed</div>
+          <div class="ribbon text-bg-warning">Unclaimed</div>
         </div>
         <div class="card-body">
           <div class="d-flex align-items-start flex-wrap" style="gap: 1rem;">
@@ -284,7 +284,7 @@ onMounted(async () => {
           <div class="card organization-info-card">
             <div class="card-header">
               <h3 class="card-title mb-0">
-                <i class="fas fa-info-circle mr-1 text-muted" />
+                <i class="fas fa-info-circle me-1 text-muted" />
                 Organization information
               </h3>
             </div>
@@ -294,8 +294,8 @@ onMounted(async () => {
                 <div class="col-12 col-lg-6 mb-3 mb-lg-0">
                   <div class="p-3 bg-light rounded border h-100">
                     <div class="d-flex align-items-center mb-3">
-                      <i class="fas fa-link text-muted mr-2" />
-                      <div class="h6 mb-0 font-weight-bold">Website</div>
+                      <i class="fas fa-link text-muted me-2" />
+                      <div class="h6 mb-0 fw-bold">Website</div>
                     </div>
 
                     <div v-if="payload.organization.website" class="small">
@@ -308,8 +308,8 @@ onMounted(async () => {
                 <div class="col-12 col-lg-6">
                   <div class="p-3 bg-light rounded border h-100">
                     <div class="d-flex align-items-center mb-3">
-                      <i class="fas fa-map-marker-alt text-muted mr-2" />
-                      <div class="h6 mb-0 font-weight-bold">Address</div>
+                      <i class="fas fa-map-marker-alt text-muted me-2" />
+                      <div class="h6 mb-0 fw-bold">Address</div>
                     </div>
 
                     <address v-if="addressLines().length" class="mb-0">
@@ -318,7 +318,7 @@ onMounted(async () => {
                     <div v-else class="text-muted">No address provided.</div>
 
                     <div v-if="payload.organization.billing_notes" class="mt-3">
-                      <div class="small font-weight-bold text-muted">Billing notes</div>
+                      <div class="small fw-bold text-muted">Billing notes</div>
                       <div style="white-space: pre-line;">{{ payload.organization.billing_notes }}</div>
                     </div>
                   </div>
@@ -356,15 +356,15 @@ onMounted(async () => {
               class="list-group-item d-flex justify-content-between align-items-center"
             >
               <div>
-                <div class="font-weight-bold">{{ membershipLabel(membership) }}</div>
+                <div class="fw-bold">{{ membershipLabel(membership) }}</div>
                 <div v-if="membership.membershipType.description" class="text-muted small">{{ membership.membershipType.description }}</div>
                 <div v-if="memberSinceLabel(membership)" class="text-muted small">Member since {{ memberSinceLabel(membership) }}</div>
                 <div v-if="expiresLabel(membership)" class="small" :class="expiresToneClass(membership)">
-                  <i v-if="membership.isExpiringSoon" class="fas fa-exclamation-triangle mr-1" />
+                  <i v-if="membership.isExpiringSoon" class="fas fa-exclamation-triangle me-1" />
                   Expires {{ expiresLabel(membership) }}
                 </div>
                 <div v-if="duesLabel(membership.membershipType, membership.duesUsd)" class="small" :data-membership-dues="membershipTypeCode(membership)">
-                  <i class="fas fa-hand-holding-dollar mr-1" />{{ duesLabel(membership.membershipType, membership.duesUsd) }}
+                  <i class="fas fa-hand-holding-dollar me-1" />{{ duesLabel(membership.membershipType, membership.duesUsd) }}
                 </div>
                 <div v-if="membership.invoice?.url" class="small">
                   <a
@@ -372,7 +372,7 @@ onMounted(async () => {
                     target="_blank"
                     rel="noopener"
                     title="Download the invoice (PDF)"
-                  ><i class="fas fa-file-pdf mr-1" />Download invoice {{ membership.invoice.number }}</a>
+                  ><i class="fas fa-file-pdf me-1" />Download invoice {{ membership.invoice.number }}</a>
                 </div>
               </div>
 
@@ -399,8 +399,8 @@ onMounted(async () => {
                     v-if="membership.invoice"
                     type="button"
                     class="btn btn-sm btn-outline-secondary"
-                    data-toggle="modal"
-                    :data-target="`#${invoiceModalId(membership)}`"
+                    data-bs-toggle="modal"
+                    :data-bs-target="`#${invoiceModalId(membership)}`"
                     title="Rebuild the renewal invoice from the current organization details"
                   >{{ invoiceActionLabel(membership) }}</button>
                 </div>
@@ -414,8 +414,8 @@ onMounted(async () => {
                   <button
                     type="button"
                     class="btn btn-sm btn-outline-secondary"
-                    data-toggle="modal"
-                    :data-target="`#${managementModalId(membership)}`"
+                    data-bs-toggle="modal"
+                    :data-bs-target="`#${managementModalId(membership)}`"
                     title="Edit or terminate this membership"
                   >Edit membership</button>
                 </div>
@@ -437,9 +437,7 @@ onMounted(async () => {
 
                       <div class="modal-header">
                         <h5 class="modal-title mb-0" :id="`${invoiceModalId(membership)}-label`">{{ invoiceActionLabel(membership) }}: {{ membershipLabel(membership) }} for {{ organizationName() }}</h5>
-                        <button type="button" class="close" data-dismiss="modal" aria-label="Close" title="Close dialog">
-                          <span aria-hidden="true">&times;</span>
-                        </button>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close" title="Close dialog"></button>
                       </div>
 
                       <div class="modal-body">
@@ -448,7 +446,7 @@ onMounted(async () => {
                       </div>
 
                       <div class="modal-footer d-flex justify-content-between">
-                        <button type="button" class="btn btn-secondary" data-dismiss="modal" title="Close dialog without generating">Cancel</button>
+                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" title="Close dialog without generating">Cancel</button>
                         <button type="submit" class="btn btn-primary" title="Generate the invoice now">{{ invoiceActionLabel(membership) }}</button>
                       </div>
                     </form>
@@ -479,7 +477,7 @@ onMounted(async () => {
               class="list-group-item d-flex justify-content-between align-items-center"
             >
               <div>
-                <div class="font-weight-bold">{{ pendingMembership.membershipType.name }}</div>
+                <div class="fw-bold">{{ pendingMembership.membershipType.name }}</div>
                 <div class="small text-muted">
                   <a :href="requestDetailUrl(pendingMembership.requestId)">Request #{{ pendingMembership.requestId }}</a>
                 </div>
@@ -487,7 +485,7 @@ onMounted(async () => {
                   {{ pendingMembership.membershipType.description }}
                 </div>
                 <div v-if="duesLabel(pendingMembership.membershipType, null)" class="small">
-                  <i class="fas fa-hand-holding-dollar mr-1" />{{ duesLabel(pendingMembership.membershipType, null) }}
+                  <i class="fas fa-hand-holding-dollar me-1" />{{ duesLabel(pendingMembership.membershipType, null) }}
                 </div>
               </div>
               <span :class="pendingBadge(pendingMembership.status).className">{{ pendingBadge(pendingMembership.status).label }}</span>

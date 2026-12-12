@@ -123,7 +123,7 @@
               data-election-tally-api-url="{% url 'api-election-tally' election.id %}"
               data-election-name="{{ election.name }}"
             >
-              <button type="button" class="btn btn-primary btn-block" disabled>Tally Election</button>
+              <button type="button" class="btn btn-primary w-100" disabled>Tally Election</button>
             </div>
           {% endif %}
         </div>
@@ -140,8 +140,9 @@
           <h3 class="card-title">How votes are counted</h3>
 
           <div class="card-tools">
-            <button type="button" class="btn btn-tool" data-card-widget="collapse" title="Expand or collapse this section">
-              <i class="fas fa-plus"></i>
+            <button type="button" class="btn btn-tool" data-lte-toggle="card-collapse" title="Expand or collapse this section">
+              <i data-lte-icon="expand" class="fas fa-plus"></i>
+              <i data-lte-icon="collapse" class="fas fa-minus"></i>
             </button>
           </div>
         </div>

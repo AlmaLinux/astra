@@ -17,7 +17,7 @@ function buildDom(details: object): void {
     <script id="ineligible-voter-details" type="application/json">${JSON.stringify(details)}</script>
     <div class="modal fade" id="ineligible-voter-modal" aria-hidden="true">
       <div class="modal-content">
-        <button type="button" data-dismiss="modal">Close</button>
+        <button type="button" data-bs-dismiss="modal">Close</button>
         <strong class="js-ineligible-username"></strong>
         <div class="js-ineligible-reason"></div>
         <dd class="js-ineligible-term-start"></dd>

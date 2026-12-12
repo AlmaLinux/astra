@@ -107,8 +107,8 @@ onMounted(async () => {
               <h3 class="card-title">Template details</h3>
             </div>
             <div class="card-body">
-              <div v-for="fieldName in ['name', 'description']" :key="fieldName" class="form-group" :class="fieldName === 'description' ? 'mb-0' : ''">
-                <label v-if="templateField(fieldName)" :for="templateField(fieldName)?.id">{{ fieldLabels[fieldName] }}:</label>
+              <div v-for="fieldName in ['name', 'description']" :key="fieldName" :class="fieldName === 'description' ? 'mb-0' : 'mb-3'">
+                <label v-if="templateField(fieldName)" :for="templateField(fieldName)?.id" class="form-label">{{ fieldLabels[fieldName] }}:</label>
                 <input
                   v-if="templateField(fieldName)"
                   :id="templateField(fieldName)?.id"
@@ -152,8 +152,8 @@ onMounted(async () => {
                   v-if="payload.template && !payload.template.isLocked && bootstrap.deleteUrl"
                   type="button"
                   class="btn btn-outline-danger"
-                  data-toggle="modal"
-                  data-target="#email-template-delete-modal"
+                  data-bs-toggle="modal"
+                  data-bs-target="#email-template-delete-modal"
                   title="Delete this template"
                 >
                   Delete
@@ -169,7 +169,7 @@ onMounted(async () => {
                 </GuardedButton>
               </div>
 
-              <button type="submit" class="btn btn-success ml-auto" title="Save template changes">Save</button>
+              <button type="submit" class="btn btn-success ms-auto" title="Save template changes">Save</button>
             </div>
           </div>
         </div>
@@ -180,16 +180,14 @@ onMounted(async () => {
           <div class="modal-content">
             <div class="modal-header">
               <h5 id="email-template-delete-modal-title" class="modal-title">Delete email template?</h5>
-              <button type="button" class="close" data-dismiss="modal" aria-label="Close" title="Close dialog">
-                <span aria-hidden="true">&times;</span>
-              </button>
+              <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close" title="Close dialog"></button>
             </div>
             <div class="modal-body">
               <div class="mb-3">Delete template: <strong>{{ payload.template.name }}</strong><p>This cannot be undone.</p></div>
               <form method="post" :action="bootstrap.deleteUrl" class="m-0">
                 <input type="hidden" name="csrfmiddlewaretoken" :value="bootstrap.csrfToken">
                 <div class="d-flex justify-content-between">
-                  <button type="button" class="btn btn-secondary" data-dismiss="modal" aria-label="Cancel" title="Close dialog without applying changes">Cancel</button>
+                  <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" aria-label="Cancel" title="Close dialog without applying changes">Cancel</button>
                   <button type="submit" class="btn btn-danger" title="Confirm and apply this action">Delete</button>
                 </div>
               </form>

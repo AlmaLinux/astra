@@ -285,7 +285,7 @@ onMounted(async () => {
               {{ payload.request.membership_type.name }}
               <span
                 v-if="isInKindRenewal(payload.committee?.dues)"
-                class="badge badge-info ml-1"
+                class="badge text-bg-info ms-1"
                 data-membership-request-dues
                 :title="inKindDuesSummary(payload.committee.dues)"
               >In-kind</span>
@@ -330,8 +330,8 @@ onMounted(async () => {
                   <div v-for="formError in payload.self_service.form.non_field_errors" :key="formError">{{ formError }}</div>
                 </div>
 
-                <div v-for="field in payload.self_service.form.fields" :key="field.name" class="form-group">
-                  <label :for="field.name">{{ field.label }}</label>
+                <div v-for="field in payload.self_service.form.fields" :key="field.name" class="mb-3">
+                  <label :for="field.name" class="form-label">{{ field.label }}</label>
                   <textarea
                     v-if="field.widget === 'textarea'"
                     :id="field.name"
@@ -365,8 +365,8 @@ onMounted(async () => {
                 type="button"
                 class="btn btn-outline-danger"
                 data-test="rescind-request"
-                data-toggle="modal"
-                data-target="#rescind-confirm-modal"
+                data-bs-toggle="modal"
+                data-bs-target="#rescind-confirm-modal"
                 title="Cancel your membership request"
               >Rescind request</button>
 
@@ -382,15 +382,13 @@ onMounted(async () => {
                   <div class="modal-content">
                     <div class="modal-header">
                       <h5 id="rescind-confirm-modal-title" class="modal-title">Rescind membership request?</h5>
-                      <button type="button" class="close" data-dismiss="modal" aria-label="Close" title="Close dialog">
-                        <span aria-hidden="true">&times;</span>
-                      </button>
+                      <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close" title="Close dialog"></button>
                     </div>
                     <div class="modal-body">
                       Are you sure you want to rescind this <strong>membership request</strong>? This action cannot be undone.
                     </div>
                     <div class="modal-footer">
-                      <button type="button" class="btn btn-secondary" data-dismiss="modal">Cancel</button>
+                      <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
                       <form method="post" :action="bootstrap.rescindUrl" class="m-0">
                         <input type="hidden" name="csrfmiddlewaretoken" :value="bootstrap.csrfToken">
                         <button type="submit" class="btn btn-danger">Rescind request</button>

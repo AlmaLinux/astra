@@ -319,8 +319,8 @@
                 </h3>
               </div>
               <div class="card-body">
-                <div class="form-group">
-                  <input type="submit" class="btn {{ jazzmin_ui.button_classes.success }} form-control" name="confirm" value="Confirm import" title="Confirm and start import">
+                <div class="mb-3">
+                  <input type="submit" class="btn {{ jazzmin_ui.button_classes.success }} w-100" name="confirm" value="Confirm import" title="Confirm and start import">
                 </div>
               </div>
             </div>
@@ -353,7 +353,7 @@
                 <div class="card-title">Organizations to Import</div>
               </div>
               <div class="card-body">
-                <div class="form-group">
+                <div class="mb-3">
                   <label for="id_select_all_matches" style="display: inline-block; margin-right: 0.5rem;">Select all</label>
                   <input id="id_select_all_matches" type="checkbox">
                 </div>
@@ -477,11 +477,11 @@
                   {% if field.is_hidden %}
                     {{ field }}
                   {% elif field.name == "import_file" %}
-                    <div class="form-group field-name">
+                    <div class="mb-3 field-name">
                       <div class="row">
                         {{ field.errors }}
-                        <div class="col-sm-3 text-left">{{ field.label_tag }}</div>
-                        <div class="col-sm-9 text-left">
+                        <div class="col-sm-3 text-start">{{ field.label_tag }}</div>
+                        <div class="col-sm-9 text-start">
                           {{ field }}
                           <div id="csv-header-preview" class="help mt-1" style="display: none;">
                             <strong>Detected CSV headers:</strong>
@@ -491,11 +491,11 @@
                       </div>
                     </div>
                   {% else %}
-                    <div class="form-group field-name{% if field.name|slice:'-7:' == '_column' %} js-column-selector-row{% endif %}"{% if field.name|slice:'-7:' == '_column' %} style="display: none;"{% endif %}>
+                    <div class="mb-3 field-name{% if field.name|slice:'-7:' == '_column' %} js-column-selector-row{% endif %}"{% if field.name|slice:'-7:' == '_column' %} style="display: none;"{% endif %}>
                       <div class="row">
                         {{ field.errors }}
-                        <div class="col-sm-3 text-left">{{ field.label_tag }}</div>
-                        <div class="col-sm-9 text-left">{{ field }}</div>
+                        <div class="col-sm-3 text-start">{{ field.label_tag }}</div>
+                        <div class="col-sm-9 text-start">{{ field }}</div>
                         {% if field.field.help_text %}
                           <div class="help-block col-sm-12">{{ field.field.help_text }}</div>
                         {% endif %}
@@ -542,8 +542,8 @@
                 </h3>
               </div>
               <div class="card-body">
-                <div class="form-group">
-                  <input type="submit" class="btn {{ jazzmin_ui.button_classes.success }} form-control" name="confirm" value="Upload and Preview" title="Upload CSV and preview results">
+                <div class="mb-3">
+                  <input type="submit" class="btn {{ jazzmin_ui.button_classes.success }} w-100" name="confirm" value="Upload and Preview" title="Upload CSV and preview results">
                 </div>
               </div>
             </div>

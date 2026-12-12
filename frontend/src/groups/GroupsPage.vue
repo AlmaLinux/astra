@@ -154,25 +154,23 @@ onMounted(async () => {
             v-model="q"
             type="text"
             name="q"
-            class="form-control float-right"
+            class="form-control float-end"
             placeholder="Search groups..."
             aria-label="Search groups"
           >
-          <div class="input-group-append">
-            <button
-              v-if="q"
-              type="button"
-              class="btn btn-default"
-              aria-label="Clear search"
-              title="Clear search filter"
-              @click="clearSearch"
-            >
-              <i class="fas fa-times" />
-            </button>
-            <button type="submit" class="btn btn-default" aria-label="Search" title="Search groups">
-              <i class="fas fa-search" />
-            </button>
-          </div>
+          <button
+            v-if="q"
+            type="button"
+            class="btn btn-outline-secondary"
+            aria-label="Clear search"
+            title="Clear search filter"
+            @click="clearSearch"
+          >
+            <i class="fas fa-times" />
+          </button>
+          <button type="submit" class="btn btn-outline-secondary" aria-label="Search" title="Search groups">
+            <i class="fas fa-search" />
+          </button>
         </form>
       </template>
 
@@ -181,8 +179,8 @@ onMounted(async () => {
           <a :href="groupDetailHref(asRow(row).cn)">{{ asRow(row).cn }}</a>
         </td>
         <td class="text-muted">{{ asRow(row).description }}</td>
-        <td class="text-right">
-          <span class="badge badge-secondary">{{ asRow(row).member_count }}</span>
+        <td class="text-end">
+          <span class="badge text-bg-secondary">{{ asRow(row).member_count }}</span>
         </td>
       </template>
     </TableBase>

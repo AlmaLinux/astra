@@ -128,7 +128,7 @@ class ElectionEditEmailSaveModeTests(TestCase):
 
         html = invalid_response.content.decode("utf-8")
         select_match = re.search(
-            r'<select class="form-control" name="email_template_id">([\s\S]*?)</select>',
+            r'<select class="form-select" name="email_template_id">([\s\S]*?)</select>',
             html,
         )
         self.assertIsNotNone(select_match)

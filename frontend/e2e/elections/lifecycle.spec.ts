@@ -299,8 +299,9 @@ async function expandEligibleVotersCard(page: Page): Promise<void> {
   const eligibleCard = votersRoot.locator(".card-primary");
 
   // Click the AdminLTE collapse widget button to expand the card.
-  await eligibleCard.locator("[data-card-widget='collapse']").click();
-  await expect(eligibleCard.locator(".card-body")).toBeVisible({ timeout: 5_000 });
+  await eligibleCard.locator("[data-lte-toggle='card-collapse']").click();
+  // Only the card's own body: the voter widgets inside it are .card-body too.
+  await expect(eligibleCard.locator(":scope > .card-body")).toBeVisible({ timeout: 5_000 });
 
   // The resend controls only render once the eligible voters API returns
   // the usernames list, so this wait confirms the data has loaded.

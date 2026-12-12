@@ -433,12 +433,12 @@ class SendMailForm(StyledForm):
         ],
     )
 
-    group_cn = forms.ChoiceField(required=False, choices=[], widget=forms.Select(attrs={"class": "form-control"}))
+    group_cn = forms.ChoiceField(required=False, choices=[], widget=forms.Select(attrs={"class": "form-select"}))
 
     user_usernames = forms.MultipleChoiceField(
         required=False,
         choices=[],
-        widget=forms.SelectMultiple(attrs={"class": "form-control alx-select2", "multiple": "multiple"}),
+        widget=forms.SelectMultiple(attrs={"class": "form-select alx-select2", "multiple": "multiple"}),
     )
     csv_file = forms.FileField(
         required=False,

@@ -43,8 +43,8 @@ describe("GuardedButton", () => {
   });
 
   it("can use a layout element as its wrapper", () => {
-    const wrapper = mount(GuardedButton, { props: { blockedReason: "", title: "Apply", wrapperClass: "input-group-append" } });
+    const wrapper = mount(GuardedButton, { props: { blockedReason: "", title: "Apply", wrapperClass: "d-flex" } });
 
-    expect(wrapper.classes()).toEqual(["input-group-append"]);
+    expect(wrapper.classes()).toEqual(["d-flex"]);
   });
 });

@@ -24,8 +24,8 @@ function onInput(event: Event): void {
 </script>
 
 <template>
-  <div class="form-group">
-    <label :for="id">Annual dues (USD)</label>
+  <div class="mb-3">
+    <label class="form-label" :for="id">Annual dues (USD)</label>
     <input
       :id="id"
       :name="name"

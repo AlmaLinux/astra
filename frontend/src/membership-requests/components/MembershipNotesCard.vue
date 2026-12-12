@@ -106,15 +106,15 @@ const voteText = computed(() => summary.value?.current_user_vote ?? "");
 const canSubmitMessage = computed(() => message.value.trim().length > 0);
 const approvalBadgeClass = computed(() => {
   if (!props.canVote) {
-    return "badge-success";
+    return "text-bg-success";
   }
-  return voteText.value === "approve" ? "badge-warning" : "badge-success";
+  return voteText.value === "approve" ? "text-bg-warning" : "text-bg-success";
 });
 const disapprovalBadgeClass = computed(() => {
   if (!props.canVote) {
-    return "badge-danger";
+    return "text-bg-danger";
   }
-  return voteText.value === "disapprove" ? "badge-warning" : "badge-danger";
+  return voteText.value === "disapprove" ? "text-bg-warning" : "text-bg-danger";
 });
 const collapseIconClass = computed(() => (isOpen.value ? "fa-minus" : "fa-plus"));
 const footerError = computed(() => postError.value || error.value);
@@ -199,7 +199,7 @@ function groupAvatar(group: NoteGroup): string {
 
 function groupAvatarClass(group: NoteGroup): string {
   if (group.avatar_url) {
-    return group.avatar_kind === "user" ? "direct-chat-img img-circle" : "direct-chat-img";
+    return group.avatar_kind === "user" ? "direct-chat-img rounded-circle" : "direct-chat-img";
   }
   return "direct-chat-img";
 }
@@ -261,10 +261,10 @@ function groupTimestampLabel(group: NoteGroup): string {
         @keydown.enter.prevent="onToggle()"
         @keydown.space.prevent="onToggle()"
       >
-        <h3 class="card-title membership-notes-title text-sm text-truncate">Membership Committee Notes</h3>
+        <h3 class="card-title membership-notes-title text-truncate">Membership Committee Notes</h3>
         <div class="card-tools">
           <span
-            :class="['badge', isSummaryUnavailable ? 'badge-warning' : 'badge-primary']"
+            :class="['badge', isSummaryUnavailable ? 'text-bg-warning' : 'text-bg-primary']"
             :title="noteCountTitle"
             :data-membership-notes-count="String(requestId)"
           >{{ noteCountLabel }}</span>
@@ -277,7 +277,6 @@ function groupTimestampLabel(group: NoteGroup): string {
           <button
             type="button"
             class="btn btn-tool"
-            data-card-widget="collapse"
             aria-label="Collapse"
             title="Expand or collapse notes"
             :data-membership-notes-collapse="String(requestId)"
@@ -295,20 +294,20 @@ function groupTimestampLabel(group: NoteGroup): string {
               v-for="(group, groupIndex) in details.groups"
               :key="`${group.username}-${group.timestamp ?? group.timestamp_display}`"
               class="direct-chat-msg"
-              :class="{ right: group.is_self, 'mb-3': groupIndex + 1 < details.groups.length }"
+              :class="{ end: group.is_self, 'mb-3': groupIndex + 1 < details.groups.length }"
             >
               <div class="direct-chat-infos clearfix">
                 <template v-if="group.is_self">
-                  <span class="direct-chat-name float-right">{{ group.display_username }}</span>
-                  <span class="direct-chat-timestamp float-left">
+                  <span class="direct-chat-name float-end">{{ group.display_username }}</span>
+                  <span class="direct-chat-timestamp float-start">
                     {{ groupTimestampLabel(group) }}
-                    <a v-if="group.membership_request_id && membershipRequestHref(group)" :href="membershipRequestHref(group)" class="text-muted ml-1">(req. #{{ group.membership_request_id }})</a>
+                    <a v-if="group.membership_request_id && membershipRequestHref(group)" :href="membershipRequestHref(group)" class="text-muted ms-1">(req. #{{ group.membership_request_id }})</a>
                   </span>
                 </template>
                 <template v-else>
-                  <span class="direct-chat-name float-left">{{ group.display_username }}</span>
-                  <span class="direct-chat-timestamp float-right">
-                    <a v-if="group.membership_request_id && membershipRequestHref(group)" :href="membershipRequestHref(group)" class="text-muted mr-1">(req. #{{ group.membership_request_id }})</a>
+                  <span class="direct-chat-name float-start">{{ group.display_username }}</span>
+                  <span class="direct-chat-timestamp float-end">
+                    <a v-if="group.membership_request_id && membershipRequestHref(group)" :href="membershipRequestHref(group)" class="text-muted me-1">(req. #{{ group.membership_request_id }})</a>
                     {{ groupTimestampLabel(group) }}
                   </span>
                 </template>
@@ -329,15 +328,15 @@ function groupTimestampLabel(group: NoteGroup): string {
                     v-html="entry.rendered_html"
                   ></div>
                   <div v-else class="direct-chat-text membership-notes-bubble bg-light text-dark" :style="bubbleStyle(entry)">
-                    <i class="fas mr-1" :class="entry.icon || 'fa-bolt'"></i>
+                    <i class="fas me-1" :class="entry.icon || 'fa-bolt'"></i>
                     {{ entry.label || '' }}
                     <button
                       v-if="entry.contacted_email"
                       type="button"
-                      class="btn btn-link btn-sm p-0 ml-2"
-                      data-toggle="modal"
+                      class="btn btn-link btn-sm p-0 ms-2"
+                      data-bs-toggle="modal"
                       aria-label="View email"
-                      :data-target="`#${entryModalId(entry)}`"
+                      :data-bs-target="`#${entryModalId(entry)}`"
                     >View email</button>
                     <div v-if="entry.representative" class="small">
                       <RepresentativeChange v-bind="entry.representative" :profile-href="userProfileHref" />
@@ -363,9 +362,7 @@ function groupTimestampLabel(group: NoteGroup): string {
         <div v-if="footerError" class="alert alert-danger py-2 px-3 mb-2" role="alert" aria-live="polite">
           <div class="d-flex align-items-start justify-content-between" style="gap: .75rem;">
             <div>{{ footerError }}</div>
-            <button type="button" class="close" aria-label="Dismiss" title="Dismiss error message" :data-membership-notes-error-close="String(requestId)" @click="clearError()">
-              <span aria-hidden="true">&times;</span>
-            </button>
+            <button type="button" class="btn-close" aria-label="Dismiss" title="Dismiss error message" :data-membership-notes-error-close="String(requestId)" @click="clearError()"></button>
           </div>
         </div>
         <form v-if="canWrite && isOpen" :data-membership-notes-form="String(requestId)" @submit.prevent="submit('message')">
@@ -380,10 +377,10 @@ function groupTimestampLabel(group: NoteGroup): string {
             ></textarea>
             <GuardedButton
               type="submit"
-              class="btn btn-light border"
+              class="btn btn-light border rounded-start-0"
               data-note-action="message"
               aria-label="Send note"
-              wrapper-class="input-group-append"
+              wrapper-class="d-flex"
               :blocked-reason="canSubmitMessage ? '' : 'Write a note first.'"
               title="Send (Ctrl+Enter)"
               @click.prevent="submit('message')"

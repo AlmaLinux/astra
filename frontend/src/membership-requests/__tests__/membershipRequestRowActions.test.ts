@@ -132,8 +132,8 @@ describe("MembershipRequestRowActions", () => {
     expect(ignore.attributes("aria-label")).toBe("Ignore");
 
     for (const button of buttons) {
-      expect(button.attributes("data-toggle")).toBeUndefined();
-      expect(button.attributes("data-target")).toBeUndefined();
+      expect(button.attributes("data-bs-toggle")).toBeUndefined();
+      expect(button.attributes("data-bs-target")).toBeUndefined();
     }
   });
 

@@ -43,7 +43,7 @@
         <div class="card card-outline card-primary">
           <div class="card-header d-flex align-items-center">
             <h3 class="card-title mb-0">Election details</h3>
-            <span class="badge badge-warning ml-auto">draft</span>
+            <span class="badge text-bg-warning ms-auto">draft</span>
           </div>
           <div class="card-body">
             {% include 'core/_form_field.html' with field=details_form.name %}
@@ -52,18 +52,18 @@
 
             {% include 'core/_form_field.html' with field=details_form.url %}
 
-            <div class="form-row">
-              <div class="form-group col-md-6">
+            <div class="row gx-2">
+              <div class="mb-3 col-md-6">
                 {% include 'core/_form_field_inner.html' with field=details_form.start_datetime %}
                 <small class="form-text text-muted" data-election-edit-start-cutoff-help></small>
               </div>
               {% include 'core/_form_field.html' with field=details_form.end_datetime wrapper_class='col-md-6' %}
             </div>
 
-            <div class="form-row">
+            <div class="row gx-2">
               {% include 'core/_form_field.html' with field=details_form.number_of_seats wrapper_class='col-md-6' %}
-              <div class="form-group col-md-6">
-                <label for="{{ details_form.quorum.id_for_label }}">
+              <div class="mb-3 col-md-6">
+                <label class="form-label" for="{{ details_form.quorum.id_for_label }}">
                   Quorum (%)
                   {% include 'core/_form_field_required_indicator.html' with field=details_form.quorum %}
                 </label>
@@ -77,8 +77,8 @@
               </div>
             </div>
 
-            <div class="form-group">
-              <label for="{{ details_form.eligible_group_cn.id_for_label }}">Eligible group (optional)</label>
+            <div class="mb-3">
+              <label class="form-label" for="{{ details_form.eligible_group_cn.id_for_label }}">Eligible group (optional)</label>
               {% include 'core/_form_field_inner.html' with field=details_form.eligible_group_cn show_label=0 show_help=0 %}
               <div class="text-muted small mt-1">
                 If set, only members of this group will receive voting credentials when the election starts, and only members of this group can be candidates.
@@ -93,7 +93,7 @@
       <div class="col-lg-3">
         <div class="card card-outline card-secondary">
           <div class="card-body">
-            <button type="submit" data-allow-invalid-submit="true" class="btn btn-primary btn-block" onclick="document.getElementById('election-edit-action').value='save_draft'" title="Save changes as a draft">
+            <button type="submit" data-allow-invalid-submit="true" class="btn btn-primary w-100" onclick="document.getElementById('election-edit-action').value='save_draft'" title="Save changes as a draft">
               Save Draft
             </button>
 
@@ -104,15 +104,16 @@
             {% else %}
               <button
                 type="button"
-                class="btn btn-outline-danger btn-block"
-                data-toggle="modal"
-                data-target="#delete-draft-election-modal"
+                class="btn btn-outline-danger w-100 mt-2"
+                data-bs-toggle="modal"
+                data-bs-target="#delete-draft-election-modal"
                 title="Delete this draft election"
               >
                 Delete Draft
               </button>
 
               <div
+                class="mt-2"
                 data-election-start-automation-root
                 data-election-start-api-url="{% url 'api-election-start' election.id %}"
                 data-election-start-preview-api-url="{% url 'api-election-start-preview' election.id %}"
@@ -198,8 +199,8 @@
 
             <hr />
 
-            <a class="text-muted" id="exclusion-groups-toggle" data-toggle="collapse" href="#exclusion-groups-collapse" role="button" aria-expanded="false" aria-controls="exclusion-groups-collapse">
-              <span aria-hidden="true" class="mr-1 exclusion-groups-collapse-chevron">▸</span>
+            <a class="text-muted" id="exclusion-groups-toggle" data-bs-toggle="collapse" href="#exclusion-groups-collapse" role="button" aria-expanded="false" aria-controls="exclusion-groups-collapse">
+              <span aria-hidden="true" class="me-1 exclusion-groups-collapse-chevron">▸</span>
               Configure exclusion groups
             </a>
 

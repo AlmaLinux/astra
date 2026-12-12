@@ -119,4 +119,14 @@
       );
     }
   }
+
+  // AdminLTE's accessibility init (a DOMContentLoaded handler registered by adminlte.min.js,
+  // which loads before this file, so it runs first) appends " (required)" to the label of
+  // every required control. The required attribute is already announced and our forms show
+  // their own indicator, so drop the extra text, which would also rename every field.
+  document.addEventListener("DOMContentLoaded", function () {
+    for (const indicator of document.querySelectorAll("label > .required-indicator")) {
+      indicator.remove();
+    }
+  });
 })();

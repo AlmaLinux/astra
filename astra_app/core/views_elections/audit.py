@@ -397,25 +397,25 @@ def _build_election_audit_log_context(request: HttpRequest, *, election: Electio
     def _icon_for_event(event_type: str) -> tuple[str, str]:
         match event_type:
             case "election_started":
-                return ("fas fa-play", "bg-green")
+                return ("fas fa-play", "text-bg-success")
             case "ballot_submitted":
-                return ("fas fa-vote-yea", "bg-blue")
+                return ("fas fa-vote-yea", "text-bg-primary")
             case "ballots_submitted_summary":
-                return ("fas fa-layer-group", "bg-blue")
+                return ("fas fa-layer-group", "text-bg-primary")
             case "quorum_reached":
-                return ("fas fa-check-circle", "bg-success")
+                return ("fas fa-check-circle", "text-bg-success")
             case "election_end_extended":
-                return ("fas fa-calendar-plus", "bg-orange")
+                return ("fas fa-calendar-plus", "text-bg-warning")
             case "election_closed":
-                return ("fas fa-lock", "bg-orange")
+                return ("fas fa-lock", "text-bg-warning")
             case "election_anonymized":
-                return ("fas fa-user-secret", "bg-purple")
+                return ("fas fa-user-secret", "text-bg-dark")
             case "tally_round":
-                return ("fas fa-calculator", "bg-info")
+                return ("fas fa-calculator", "text-bg-info")
             case "tally_completed":
-                return ("fas fa-flag-checkered", "bg-success")
+                return ("fas fa-flag-checkered", "text-bg-success")
             case _:
-                return ("fas fa-info-circle", "bg-secondary")
+                return ("fas fa-info-circle", "text-bg-secondary")
 
     def _title_for_event(event_type: str, payload: dict[str, object]) -> str:
         match event_type:

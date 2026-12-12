@@ -107,7 +107,7 @@ async function toggleAutoEnd(): Promise<void> {
 <template>
   <div data-election-conclude-action-vue-root>
     <p v-if="autoEndError" class="alert alert-danger" role="alert">{{ autoEndError }}</p>
-    <div class="btn-group btn-block" role="group" aria-label="Election end actions">
+    <div class="btn-group w-100" role="group" aria-label="Election end actions">
       <button type="button" class="btn btn-danger" title="Conclude the election and stop voting" @click="isOpen = true">Conclude Election</button>
       <button type="button" class="btn btn-outline-danger election-automation-toggle" :disabled="isTogglingAutoEnd" :aria-label="autoEndEnabled ? 'Cancel automatic end' : 'Enable automatic end at the scheduled end time'" :aria-pressed="autoEndEnabled" :title="autoEndEnabled ? 'Automatic end is enabled. Click to cancel.' : 'End automatically at the scheduled end time when quorum is met.'" @click="toggleAutoEnd">
         <i :class="autoEndEnabled ? 'fas fa-pause' : 'fas fa-play'" aria-hidden="true"></i>
@@ -120,9 +120,7 @@ async function toggleAutoEnd(): Promise<void> {
           <form @submit.prevent="submit">
             <div class="modal-header">
               <h5 id="conclude-election-modal-label" class="modal-title">Conclude election?</h5>
-              <button type="button" class="close" aria-label="Close" title="Close dialog" @click="closeModal">
-                <span aria-hidden="true">&times;</span>
-              </button>
+              <button type="button" class="btn-close" aria-label="Close" title="Close dialog" @click="closeModal"></button>
             </div>
             <div class="modal-body">
               <div v-if="errors.length > 0" class="alert alert-danger" role="alert">
@@ -140,15 +138,15 @@ async function toggleAutoEnd(): Promise<void> {
                 <li>If you tally now, results and public audit artifacts will be published.</li>
               </ul>
 
-              <div class="custom-control custom-checkbox">
-                <input id="conclude-skip-tally" v-model="skipTally" type="checkbox" class="custom-control-input">
-                <label class="custom-control-label" for="conclude-skip-tally">Close election, but do not tally votes</label>
+              <div class="form-check">
+                <input id="conclude-skip-tally" v-model="skipTally" type="checkbox" class="form-check-input">
+                <label class="form-check-label" for="conclude-skip-tally">Close election, but do not tally votes</label>
               </div>
 
               <hr>
 
-              <div class="form-group mb-0">
-                <label for="conclude-confirm">Type the election name to confirm</label>
+              <div class="mb-0">
+                <label for="conclude-confirm" class="form-label">Type the election name to confirm</label>
                 <div class="text-muted small mb-2">
                   <strong>Election name:</strong> {{ bootstrap.electionName }}
                 </div>

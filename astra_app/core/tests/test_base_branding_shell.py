@@ -25,6 +25,13 @@ class BaseBrandingShellTests(TestCase):
         self.assertContains(response, 'mask-icon" href="/static/core/images/fav/safari-pinned-tab.svg" color="#082336"')
         self.assertContains(response, "<h1", html=False)
 
+    def test_shell_opts_out_of_adminlte_automatic_dark_mode(self) -> None:
+        # Without these, AdminLTE's colour-mode module follows the OS dark preference, darkening
+        # Bootstrap components while Astra's own light background stays: an unreadable mix.
+        response = self.client.get(reverse("privacy-policy"))
+
+        self.assertContains(response, '<html lang="en" data-bs-theme="light" data-lte-color-mode="off">')
+
     def test_authenticated_shell_uses_icon_logo_and_account_services_label(self) -> None:
         username = "admin"
         self._login_as_freeipa(username)
@@ -61,6 +68,6 @@ class BaseBrandingShellTests(TestCase):
             css_text,
         )
         self.assertIn(
-            '.main-header .nav-link,\n.main-header .navbar-nav .nav-link,\n.main-header .navbar-brand,\n.alx-brand-product {\n  font-family: Montserrat, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;',
+            '.app-header .nav-link,\n.app-header .navbar-nav .nav-link,\n.app-header .navbar-brand,\n.alx-brand-product {\n  font-family: Montserrat, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;',
             css_text,
         )

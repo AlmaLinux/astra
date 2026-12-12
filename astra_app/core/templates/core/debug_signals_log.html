@@ -19,17 +19,17 @@
       </p>
       <form id="signal-send-form">
         {% csrf_token %}
-        <div class="form-group">
-          <label for="event-key-select">Event key</label>
-          <select id="event-key-select" name="event_key" class="form-control form-control-sm" required>
+        <div class="mb-3">
+          <label class="form-label" for="event-key-select">Event key</label>
+          <select id="event-key-select" name="event_key" class="form-select form-select-sm" required>
             <option value="" disabled selected>Select an event key</option>
             {% for key in event_keys %}
               <option value="{{ key }}">{{ key }}</option>
             {% endfor %}
           </select>
         </div>
-        <div class="form-group">
-          <label for="kwargs-json">
+        <div class="mb-3">
+          <label class="form-label" for="kwargs-json">
             Kwargs <span class="text-muted small">(JSON object: merged with <code>actor</code>, <code>debug</code>, <code>event_key</code>)</span>
           </label>
           <textarea id="kwargs-json" name="kwargs_json" class="form-control form-control-sm"
@@ -50,7 +50,7 @@
     <div class="card-header">
       <h3 class="card-title">Recent Emissions</h3>
       <div class="card-tools">
-        <a href="{% url 'signals-log-debug' %}" class="btn btn-sm btn-default" title="Refresh">
+        <a href="{% url 'signals-log-debug' %}" class="btn btn-sm btn-outline-secondary" title="Refresh">
           <i class="fas fa-sync-alt"></i> Refresh
         </a>
       </div>

@@ -163,7 +163,7 @@ function handleInput(name: string): void {
 }
 
 function fieldClasses(field: MembershipRequestFormField): string {
-  return field.attrs.class || "form-control";
+  return field.attrs.class || (field.widget === "select" ? "form-select" : "form-control");
 }
 
 function fieldRows(field: MembershipRequestFormField): number {
@@ -270,11 +270,11 @@ onMounted(async () => {
               </div>
 
               <template v-for="field in payload.form.fields" :key="field.name">
-                <div v-if="field.name === 'membership_type'" class="form-group">
-                  <label :for="field.id">
+                <div v-if="field.name === 'membership_type'" class="mb-3">
+                  <label :for="field.id" class="form-label">
                     {{ field.label }}
-                    <span v-if="dynamicRequired(field.name)" class="form-required-indicator text-danger font-weight-bold ml-1" title="Required" aria-hidden="true">*</span>
-                    <span v-if="dynamicRequired(field.name)" class="sr-only">Required</span>
+                    <span v-if="dynamicRequired(field.name)" class="form-required-indicator text-danger fw-bold ms-1" title="Required" aria-hidden="true">*</span>
+                    <span v-if="dynamicRequired(field.name)" class="visually-hidden">Required</span>
                   </label>
                   <select
                     :id="field.id"
@@ -315,11 +315,11 @@ onMounted(async () => {
                 :style="section.show ? '' : 'display: none'"
               >
                 <h5>{{ section.title }}</h5>
-                <div v-for="field in section.fields" :key="field.name" class="form-group">
-                  <label :for="field.id">
+                <div v-for="field in section.fields" :key="field.name" class="mb-3">
+                  <label :for="field.id" class="form-label">
                     {{ field.label }}
-                    <span v-if="dynamicRequired(field.name)" class="form-required-indicator text-danger font-weight-bold ml-1" title="Required" aria-hidden="true">*</span>
-                    <span v-if="dynamicRequired(field.name)" class="sr-only">Required</span>
+                    <span v-if="dynamicRequired(field.name)" class="form-required-indicator text-danger fw-bold ms-1" title="Required" aria-hidden="true">*</span>
+                    <span v-if="dynamicRequired(field.name)" class="visually-hidden">Required</span>
                   </label>
                   <textarea
                     :id="field.id"
@@ -341,11 +341,11 @@ onMounted(async () => {
 
               <div data-test="questions-mirror" class="mt-3" :style="showMirrorQuestions ? '' : 'display: none'">
                 <h5>Mirror Membership</h5>
-                <div v-for="field in mirrorFields" :key="field.name" v-show="showField(field)" class="form-group">
-                  <label :for="field.id">
+                <div v-for="field in mirrorFields" :key="field.name" v-show="showField(field)" class="mb-3">
+                  <label :for="field.id" class="form-label">
                     {{ field.label }}
-                    <span v-if="dynamicRequired(field.name)" class="form-required-indicator text-danger font-weight-bold ml-1" title="Required" aria-hidden="true">*</span>
-                    <span v-if="dynamicRequired(field.name)" class="sr-only">Required</span>
+                    <span v-if="dynamicRequired(field.name)" class="form-required-indicator text-danger fw-bold ms-1" title="Required" aria-hidden="true">*</span>
+                    <span v-if="dynamicRequired(field.name)" class="visually-hidden">Required</span>
                   </label>
                   <textarea
                     v-if="field.widget === 'textarea'"

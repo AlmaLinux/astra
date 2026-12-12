@@ -185,7 +185,7 @@ class ElectionEditPermissionTests(_CoreCategoriesTestCase):
         self.assertContains(resp, "Save the draft to enable starting the election")
         self.assertNotContains(resp, "data-election-start-automation-root")
         self.assertNotContains(resp, "btn-success")
-        self.assertContains(resp, 'class="btn btn-primary btn-block"', html=False)
+        self.assertContains(resp, 'class="btn btn-primary w-100"', html=False)
 
     def test_new_election_save_draft_button_allows_invalid_submit_without_formnovalidate(self) -> None:
         self._login_as_freeipa_user("admin")
@@ -281,7 +281,7 @@ class ElectionDraftDeletionTests(_CoreCategoriesTestCase):
         )
         self.assertIsNotNone(hidden_match)
         select_match = re.search(
-            r'<select class="form-control" name="email_template_id">([\s\S]*?)</select>',
+            r'<select class="form-select" name="email_template_id">([\s\S]*?)</select>',
             html,
         )
         self.assertIsNotNone(select_match)
@@ -363,7 +363,7 @@ class ElectionDraftDeletionTests(_CoreCategoriesTestCase):
         )
         self.assertIsNotNone(hidden_match)
         select_match = re.search(
-            r'<select class="form-control" name="email_template_id">([\s\S]*?)</select>',
+            r'<select class="form-select" name="email_template_id">([\s\S]*?)</select>',
             html,
         )
         self.assertIsNotNone(select_match)
@@ -433,7 +433,7 @@ class ElectionDraftDeletionTests(_CoreCategoriesTestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, "Delete Draft")
         self.assertNotContains(resp, "return confirm(")
-        self.assertContains(resp, 'data-target="#delete-draft-election-modal"')
+        self.assertContains(resp, 'data-bs-target="#delete-draft-election-modal"')
         self.assertContains(resp, 'id="delete-draft-election-modal"')
 
         resp2 = self.client.post(
@@ -858,7 +858,7 @@ class ElectionDraftDeletionTests(_CoreCategoriesTestCase):
         self.assertIn('id="id_quorum"', html)
         self.assertRegex(
             html,
-            r'<label for="id_quorum">\s*Quorum \(%\)\s*<span data-required-indicator-for="id_quorum"',
+            r'<label class="form-label" for="id_quorum">\s*Quorum \(%\)\s*<span data-required-indicator-for="id_quorum"',
         )
         self.assertIn('min="0"', html)
         self.assertIn('max="100"', html)

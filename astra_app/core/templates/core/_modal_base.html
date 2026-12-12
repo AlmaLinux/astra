@@ -34,9 +34,7 @@ Optional:
     <div class="modal-content">
       <div class="modal-header">
         <h5 class="modal-title"{% if modal_id %} id="{{ modal_id }}-title"{% endif %}>{{ title }}</h5>
-        <button type="button" class="close" data-dismiss="modal" aria-label="Close" title="Close dialog">
-          <span aria-hidden="true">&times;</span>
-        </button>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close" title="Close dialog"></button>
       </div>
       <div class="modal-body">
         {% block modal_body %}
@@ -48,7 +46,7 @@ Optional:
       {% block modal_footer %}
         {% if render_default_footer %}
           <div class="modal-footer">
-            <button type="button" class="btn {{ cancel_button_class|default:'btn-outline-secondary' }}" data-dismiss="modal"{% if cancel_button_id %} id="{{ cancel_button_id }}"{% endif %} title="{{ cancel_title|default:'Close dialog without applying changes' }}">{{ cancel_label|default:"Cancel" }}</button>
+            <button type="button" class="btn {{ cancel_button_class|default:'btn-outline-secondary' }}" data-bs-dismiss="modal"{% if cancel_button_id %} id="{{ cancel_button_id }}"{% endif %} title="{{ cancel_title|default:'Close dialog without applying changes' }}">{{ cancel_label|default:"Cancel" }}</button>
             {% if secondary_button_label %}
               <button type="{{ secondary_button_type|default:'button' }}" class="btn {{ secondary_button_class|default:'btn-outline-primary' }}"{% if secondary_button_id %} id="{{ secondary_button_id }}"{% endif %}{% if secondary_button_onclick %} onclick="{{ secondary_button_onclick }}"{% endif %} title="{{ secondary_button_title|default:'' }}">{{ secondary_button_label }}</button>
             {% endif %}

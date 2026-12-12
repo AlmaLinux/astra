@@ -36,25 +36,23 @@ function clear(): void {
         :name="bootstrap.fieldName"
         v-model="value"
         type="text"
-        class="form-control float-right"
+        class="form-control float-end"
         :placeholder="bootstrap.placeholder"
         :aria-label="bootstrap.ariaLabel"
       >
-      <div class="input-group-append">
-        <button
-          v-if="value"
-          type="button"
-          class="btn btn-default"
-          aria-label="Clear search"
-          title="Clear search filter"
-          @click="clear"
-        >
-          <i class="fas fa-times"></i>
-        </button>
-        <button type="submit" class="btn btn-default" aria-label="Search" :title="bootstrap.submitTitle">
-          <i class="fas fa-search"></i>
-        </button>
-      </div>
+      <button
+        v-if="value"
+        type="button"
+        class="btn btn-outline-secondary"
+        aria-label="Clear search"
+        title="Clear search filter"
+        @click="clear"
+      >
+        <i class="fas fa-times"></i>
+      </button>
+      <button type="submit" class="btn btn-outline-secondary" aria-label="Search" :title="bootstrap.submitTitle">
+        <i class="fas fa-search"></i>
+      </button>
     </form>
   </div>
 </template>

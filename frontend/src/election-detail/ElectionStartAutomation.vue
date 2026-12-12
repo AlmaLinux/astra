@@ -132,7 +132,7 @@ function finish(): void {
 <template>
   <div data-election-start-automation-vue-root>
     <p v-if="error" class="alert alert-danger" role="alert">{{ error }}</p>
-    <div class="btn-group btn-block" role="group" aria-label="Election start actions">
+    <div class="btn-group w-100" role="group" aria-label="Election start actions">
       <button type="button" class="btn btn-success" :disabled="busy || starting" :aria-disabled="busy || starting" title="Start the election now" @click="openConfirmation">
         {{ starting ? "Starting..." : "Start Election" }}
       </button>
@@ -146,9 +146,7 @@ function finish(): void {
         <div class="modal-content">
           <div class="modal-header">
             <h5 id="start-election-modal-label" class="modal-title">Start election?</h5>
-            <button type="button" class="close" aria-label="Close" title="Close dialog" @click="cancelConfirmation">
-              <span aria-hidden="true">&times;</span>
-            </button>
+            <button type="button" class="btn-close" aria-label="Close" title="Close dialog" @click="cancelConfirmation"></button>
           </div>
           <div class="modal-body">
             <div v-if="errors.length > 0" class="alert alert-danger" role="alert">

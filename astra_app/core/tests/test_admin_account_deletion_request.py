@@ -235,21 +235,22 @@ class AdminAccountDeletionRequestTests(TestCase):
 
         content = response.content.decode()
         history_marker = f'href="/admin/core/accountdeletionrequest/{deletion_request.pk}/history/"'
-        object_tools_markup = content[content.index('<div class="object-tools">') : content.index(history_marker)]
+        object_tools_markup = content[content.index('<div class="object-tools') : content.index(history_marker)]
 
-        self.assertIn('data-target="#account-deletion-approve-modal"', object_tools_markup)
-        self.assertIn('data-target="#account-deletion-reject-modal"', object_tools_markup)
+        # Each action is a row of jazzmin's object-tools list group, beside its History link.
         self.assertRegex(
             object_tools_markup,
             re.compile(
-                r"<li>\s*<button[^>]*data-target=\"#account-deletion-approve-modal\"",
+                r"<button[^>]*class=\"list-group-item [^\"]*\"[^>]*data-bs-toggle=\"modal\"\s*"
+                r"data-bs-target=\"#account-deletion-approve-modal\"",
                 re.DOTALL,
             ),
         )
         self.assertRegex(
             object_tools_markup,
             re.compile(
-                r"<li>\s*<button[^>]*data-target=\"#account-deletion-reject-modal\"",
+                r"<button[^>]*class=\"list-group-item [^\"]*\"[^>]*data-bs-toggle=\"modal\"\s*"
+                r"data-bs-target=\"#account-deletion-reject-modal\"",
                 re.DOTALL,
             ),
         )

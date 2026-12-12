@@ -165,14 +165,14 @@ onBeforeUnmount(() => {
                       <th>Election</th>
                       <th>Start date</th>
                       <th>Status</th>
-                      <th class="text-right">Eligible voters</th>
-                      <th class="text-right">Eligible weight</th>
-                      <th class="text-right">Participating voters</th>
-                      <th class="text-right">Participating weight</th>
-                      <th class="text-right">Turnout % (count)</th>
-                      <th class="text-right">Turnout % (weight)</th>
-                      <th class="text-right">Candidates / seats</th>
-                      <th class="text-right">Contest ratio</th>
+                      <th class="text-end">Eligible voters</th>
+                      <th class="text-end">Eligible weight</th>
+                      <th class="text-end">Participating voters</th>
+                      <th class="text-end">Participating weight</th>
+                      <th class="text-end">Turnout % (count)</th>
+                      <th class="text-end">Turnout % (weight)</th>
+                      <th class="text-end">Candidates / seats</th>
+                      <th class="text-end">Contest ratio</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -180,20 +180,20 @@ onBeforeUnmount(() => {
                       <td><a :href="electionDetailUrl(row.election.id)">{{ row.election.name }}</a></td>
                       <td>{{ startDateText(row) }}</td>
                       <td>{{ row.election.status }}</td>
-                      <td class="text-right">{{ row.eligible_count }}</td>
-                      <td class="text-right">{{ row.eligible_weight }}</td>
-                      <td class="text-right">{{ row.participating_count }}</td>
-                      <td class="text-right">{{ row.participating_weight }}</td>
-                      <td class="text-right">
+                      <td class="text-end">{{ row.eligible_count }}</td>
+                      <td class="text-end">{{ row.eligible_weight }}</td>
+                      <td class="text-end">{{ row.participating_count }}</td>
+                      <td class="text-end">{{ row.participating_weight }}</td>
+                      <td class="text-end">
                         <template v-if="row.credentials_issued">{{ credentialsText(row, row.turnout_count_pct) }}</template>
                         <span v-else class="text-muted">credentials not yet issued</span>
                       </td>
-                      <td class="text-right">
+                      <td class="text-end">
                         <template v-if="row.credentials_issued">{{ credentialsText(row, row.turnout_weight_pct) }}</template>
                         <span v-else class="text-muted">credentials not yet issued</span>
                       </td>
-                      <td class="text-right">{{ row.candidates_count }} / {{ row.seats }}</td>
-                      <td class="text-right">{{ row.contest_ratio }}</td>
+                      <td class="text-end">{{ row.candidates_count }} / {{ row.seats }}</td>
+                      <td class="text-end">{{ row.contest_ratio }}</td>
                     </tr>
                     <tr v-if="rows.length === 0">
                       <td colspan="11" class="text-center text-muted">No non-draft elections are available yet.</td>

@@ -103,7 +103,7 @@ onMounted(async () => {
                 </div>
 
                 <template v-for="field in visibleFields" :key="field.name">
-                  <div v-if="field.widget === 'checkbox'" class="form-group form-check">
+                  <div v-if="field.widget === 'checkbox'" class="mb-3 form-check">
                     <input
                       :id="field.id"
                       v-model="field.checked"
@@ -117,19 +117,19 @@ onMounted(async () => {
                     >
                     <label class="form-check-label" :for="field.id">
                       {{ fieldLabel(field) }}
-                      <span v-if="field.required" class="form-required-indicator text-danger font-weight-bold ml-1" title="Required" aria-hidden="true">*</span>
-                      <span v-if="field.required" class="sr-only">Required</span>
+                      <span v-if="field.required" class="form-required-indicator text-danger fw-bold ms-1" title="Required" aria-hidden="true">*</span>
+                      <span v-if="field.required" class="visually-hidden">Required</span>
                     </label>
                     <div v-for="fieldError in field.errors" :key="fieldError" class="invalid-feedback d-block">{{ fieldError }}</div>
                   </div>
 
-                  <div v-else-if="field.name === 'first_name' || field.name === 'last_name'" class="form-row">
+                  <div v-else-if="field.name === 'first_name' || field.name === 'last_name'" class="row gx-2">
                     <template v-if="field.name === 'first_name'">
-                      <div class="form-group col-md-6">
-                        <label :for="field.id">
+                      <div class="mb-3 col-md-6">
+                        <label class="form-label" :for="field.id">
                           {{ fieldLabel(field) }}
-                          <span v-if="field.required" class="form-required-indicator text-danger font-weight-bold ml-1" title="Required" aria-hidden="true">*</span>
-                          <span v-if="field.required" class="sr-only">Required</span>
+                          <span v-if="field.required" class="form-required-indicator text-danger fw-bold ms-1" title="Required" aria-hidden="true">*</span>
+                          <span v-if="field.required" class="visually-hidden">Required</span>
                         </label>
                         <input
                           :id="field.id"
@@ -143,11 +143,11 @@ onMounted(async () => {
                         >
                         <div v-for="fieldError in field.errors" :key="fieldError" class="invalid-feedback d-block">{{ fieldError }}</div>
                       </div>
-                      <div v-for="otherField in visibleFields.filter((candidate) => candidate.name === 'last_name')" :key="otherField.name" class="form-group col-md-6">
-                        <label :for="otherField.id">
+                      <div v-for="otherField in visibleFields.filter((candidate) => candidate.name === 'last_name')" :key="otherField.name" class="mb-3 col-md-6">
+                        <label class="form-label" :for="otherField.id">
                           {{ fieldLabel(otherField) }}
-                          <span v-if="otherField.required" class="form-required-indicator text-danger font-weight-bold ml-1" title="Required" aria-hidden="true">*</span>
-                          <span v-if="otherField.required" class="sr-only">Required</span>
+                          <span v-if="otherField.required" class="form-required-indicator text-danger fw-bold ms-1" title="Required" aria-hidden="true">*</span>
+                          <span v-if="otherField.required" class="visually-hidden">Required</span>
                         </label>
                         <input
                           :id="otherField.id"
@@ -164,11 +164,11 @@ onMounted(async () => {
                     </template>
                   </div>
 
-                  <div v-else-if="field.name !== 'last_name'" class="form-group">
-                    <label :for="field.id">
+                  <div v-else-if="field.name !== 'last_name'" class="mb-3">
+                    <label class="form-label" :for="field.id">
                       {{ fieldLabel(field) }}
-                      <span v-if="field.required" class="form-required-indicator text-danger font-weight-bold ml-1" title="Required" aria-hidden="true">*</span>
-                      <span v-if="field.required" class="sr-only">Required</span>
+                      <span v-if="field.required" class="form-required-indicator text-danger fw-bold ms-1" title="Required" aria-hidden="true">*</span>
+                      <span v-if="field.required" class="visually-hidden">Required</span>
                     </label>
                     <input
                       :id="field.id"

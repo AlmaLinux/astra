@@ -640,11 +640,7 @@
           if (!saveAsModalEl) return;
           var nameEl = saveAsModalEl.querySelector('input[name="name"]');
           if (nameEl) nameEl.value = '';
-
-          var jq = window.jQuery;
-          if (jq && nameEl) {
-            jq(saveAsModalEl).one('shown.bs.modal', function () { nameEl.focus(); });
-          }
+          // The name input's autofocus attribute is what AdminLTE focuses once the modal is shown.
           showModal(saveAsModalEl);
         });
       }

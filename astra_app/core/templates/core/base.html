@@ -2,7 +2,8 @@
 {% load avatar_tags %}
 {% load django_vite %}
 <!doctype html>
-<html lang="en">
+{# Astra is light-only: without these, AdminLTE's colour-mode module follows the OS dark preference. #}
+<html lang="en" data-bs-theme="light" data-lte-color-mode="off">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -102,109 +103,107 @@
   {% endif %}
 </head>
 
-<body class="hold-transition {% if request.user.is_authenticated %}sidebar-mini layout-fixed{% else %}layout-top-nav public-auth{% endif %}">
+<body class="{% if request.user.is_authenticated %}sidebar-expand-lg sidebar-mini{% else %}public-auth{% endif %}">
 
 {% with current_url_name=request.resolver_match.url_name %}
-<div class="wrapper">
+<div class="app-wrapper">
   {% if request.user.is_authenticated %}
-    <!-- Navbar -->
-    <nav class="main-header navbar navbar-expand navbar-dark navbar-gray-dark">
-      <ul class="navbar-nav">
-        <li class="nav-item">
-          <a class="nav-link" data-widget="pushmenu" href="#" role="button" aria-label="Toggle sidebar" title="Show or hide sidebar">
-            <i class="fas fa-bars"></i>
-          </a>
-        </li>
-      </ul>
+    <nav class="app-header navbar navbar-expand alx-app-header" data-bs-theme="dark">
+      <div class="container-fluid">
+        <ul class="navbar-nav">
+          <li class="nav-item">
+            <a class="nav-link" data-lte-toggle="sidebar" href="#" role="button" aria-label="Toggle sidebar" title="Show or hide sidebar">
+              <i class="fas fa-bars"></i>
+            </a>
+          </li>
+        </ul>
 
-      <form class="form-inline mx-auto auth-nav-search position-relative" action="{% url 'users' %}" method="get" role="search" aria-label="Search">
-        <div class="input-group input-group-sm">
-          <input
-            id="global-search-input"
-            class="form-control form-control-navbar"
-            type="search"
-            name="q"
-            placeholder="{% if perms.astra.view_user_directory %}Search users, groups and organizations...{% else %}Search groups...{% endif %}"
-            aria-label="{% if perms.astra.view_user_directory %}Search users, groups and organizations{% else %}Search groups{% endif %}"
-            autocomplete="off"
-            spellcheck="false"
-          >
-          <div class="input-group-append">
-            <button class="btn btn-navbar" type="submit" aria-label="Search" title="Search the directory">
+        <form class="d-flex mx-auto auth-nav-search position-relative" action="{% url 'users' %}" method="get" role="search" aria-label="Search">
+          <div class="input-group input-group-sm">
+            <input
+              id="global-search-input"
+              class="form-control alx-navbar-search-input"
+              type="search"
+              name="q"
+              placeholder="{% if perms.astra.view_user_directory %}Search users, groups and organizations...{% else %}Search groups...{% endif %}"
+              aria-label="{% if perms.astra.view_user_directory %}Search users, groups and organizations{% else %}Search groups{% endif %}"
+              autocomplete="off"
+              spellcheck="false"
+            >
+            <button class="btn alx-navbar-search-btn" type="submit" aria-label="Search" title="Search the directory">
               <i class="fas fa-search"></i>
             </button>
           </div>
-        </div>
 
-        <div
-          id="global-search-menu"
-          class="dropdown-menu dropdown-menu-lg"
-          style="top: 100%;"
-          aria-label="Search results"
-        ></div>
-      </form>
+          <div
+            id="global-search-menu"
+            class="dropdown-menu dropdown-menu-lg"
+            data-bs-theme="light"
+            style="top: 100%;"
+            aria-label="Search results"
+          ></div>
+        </form>
 
-      <ul class="navbar-nav ml-auto navbar-no-expand align-items-center">
-        {% if membership_can_add %}
-          <li class="nav-item dropdown">
-            <a class="nav-link" data-toggle="dropdown" href="#" aria-haspopup="true" aria-expanded="false" aria-label="Notifications" title="View notifications">
-              <i class="far fa-bell"></i>
-              {% if membership_requests_pending_count > 0 %}
-                <span class="badge badge-danger navbar-badge">{{ membership_requests_pending_count }}</span>
-              {% elif membership_requests_on_hold_count > 0 %}
-                <span class="badge badge-warning navbar-badge">{{ membership_requests_on_hold_count }}</span>
-              {% elif account_invitations_accepted_count > 0 %}
-                <span class="badge badge-success navbar-badge">{{ account_invitations_accepted_count }}</span>
-              {% endif %}
-            </a>
-            <div class="dropdown-menu dropdown-menu-lg dropdown-menu-right">
-              <span class="dropdown-header">Notifications</span>
-              <div class="dropdown-divider"></div>
-              {% if membership_requests_pending_count > 0 %}
-                <a href="{% url 'membership-requests' %}" class="dropdown-item">
-                  <i class="fas fa-user-check mr-2"></i> Pending requests
-                  <span class="float-right text-muted text-sm">{{ membership_requests_pending_count }}</span>
-                </a>
-              {% endif %}
+        <ul class="navbar-nav ms-auto align-items-center">
+          {% if membership_can_add %}
+            <li class="nav-item dropdown">
+              <a class="nav-link" data-bs-toggle="dropdown" href="#" aria-haspopup="true" aria-expanded="false" aria-label="Notifications" title="View notifications">
+                <i class="far fa-bell"></i>
+                {% if membership_requests_pending_count > 0 %}
+                  <span class="badge text-bg-danger navbar-badge">{{ membership_requests_pending_count }}</span>
+                {% elif membership_requests_on_hold_count > 0 %}
+                  <span class="badge text-bg-warning navbar-badge">{{ membership_requests_on_hold_count }}</span>
+                {% elif account_invitations_accepted_count > 0 %}
+                  <span class="badge text-bg-success navbar-badge">{{ account_invitations_accepted_count }}</span>
+                {% endif %}
+              </a>
+              <div class="dropdown-menu dropdown-menu-lg dropdown-menu-end" data-bs-theme="light">
+                <span class="dropdown-header">Notifications</span>
+                <div class="dropdown-divider"></div>
+                {% if membership_requests_pending_count > 0 %}
+                  <a href="{% url 'membership-requests' %}" class="dropdown-item">
+                    <i class="fas fa-user-check me-2"></i> Pending requests
+                    <span class="float-end text-muted small">{{ membership_requests_pending_count }}</span>
+                  </a>
+                {% endif %}
 
-              {% if membership_requests_on_hold_count > 0 %}
-                <a href="{% url 'membership-requests' %}" class="dropdown-item">
-                  <i class="fas fa-user-clock mr-2"></i> On hold requests
-                  <span class="float-right text-muted text-sm">{{ membership_requests_on_hold_count }}</span>
-                </a>
-              {% endif %}
+                {% if membership_requests_on_hold_count > 0 %}
+                  <a href="{% url 'membership-requests' %}" class="dropdown-item">
+                    <i class="fas fa-user-clock me-2"></i> On hold requests
+                    <span class="float-end text-muted small">{{ membership_requests_on_hold_count }}</span>
+                  </a>
+                {% endif %}
 
-              {% if account_invitations_accepted_count > 0 %}
-                <a href="{% url 'account-invitations' %}" class="dropdown-item">
-                  <i class="fas fa-user-check mr-2 text-success"></i> Accepted invitations
-                  <span class="float-right text-muted text-sm">{{ account_invitations_accepted_count }}</span>
-                </a>
-              {% endif %}
+                {% if account_invitations_accepted_count > 0 %}
+                  <a href="{% url 'account-invitations' %}" class="dropdown-item">
+                    <i class="fas fa-user-check me-2 text-success"></i> Accepted invitations
+                    <span class="float-end text-muted small">{{ account_invitations_accepted_count }}</span>
+                  </a>
+                {% endif %}
 
-              {% if membership_requests_pending_count == 0 and membership_requests_on_hold_count == 0 and account_invitations_accepted_count == 0 %}
-                <span class="dropdown-item text-muted">
-                  <i class="far fa-bell mr-2"></i> No new notifications
-                </span>
-              {% endif %}
-            </div>
+                {% if membership_requests_pending_count == 0 and membership_requests_on_hold_count == 0 and account_invitations_accepted_count == 0 %}
+                  <span class="dropdown-item text-muted">
+                    <i class="far fa-bell me-2"></i> No new notifications
+                  </span>
+                {% endif %}
+              </div>
+            </li>
+          {% endif %}
+
+          <li class="nav-item ms-2">
+            <form method="post" action="{% url 'logout' %}" class="m-0">
+              {% csrf_token %}
+              <button type="submit" class="btn btn-link nav-link p-0" aria-label="Logout" title="Sign out of your account">
+                Logout
+                <i class="fas fa-sign-out-alt ms-1"></i>
+              </button>
+            </form>
           </li>
-        {% endif %}
-
-        <li class="nav-item ml-2">
-          <form method="post" action="{% url 'logout' %}" class="m-0">
-            {% csrf_token %}
-            <button type="submit" class="btn btn-link nav-link p-0" aria-label="Logout" title="Sign out of your account">
-              Logout
-              <i class="fas fa-sign-out-alt ml-1"></i>
-            </button>
-          </form>
-        </li>
-      </ul>
-
+        </ul>
+      </div>
     </nav>
-    <!-- /.navbar -->
   {% else %}
-    <nav class="main-header navbar navbar-expand-md navbar-light alx-public-navbar">
+    <nav class="app-header navbar navbar-expand-md alx-public-navbar">
       <div class="container">
         <a href="{% url 'login' %}" class="navbar-brand d-flex align-items-center" aria-label="AlmaLinux Account Services home">
           <img
@@ -213,29 +212,30 @@
             class="alx-brand-mark alx-brand-mark--public"
             height="34"
           >
-          <span class="alx-brand-product ml-3">Account Services</span>
+          <span class="alx-brand-product ms-3">Account Services</span>
         </a>
       </div>
     </nav>
   {% endif %}
 
-  <!-- Main Sidebar Container -->
-  <aside class="main-sidebar sidebar-dark-primary elevation-4 {% if not request.user.is_authenticated %}d-none{% endif %}" aria-label="Main navigation">
-    {% if request.user.is_authenticated %}
-      <a href="{% url 'user-profile' request.user.get_username %}" class="brand-link alx-sidebar-brand">
-        <img
-          src="{% static 'core/images/almalinux-logo.svg' %}"
-          alt="AlmaLinux"
-          class="alx-brand-mark alx-brand-mark--sidebar"
-        >
-        <span class="brand-text font-weight-bold alx-brand-product alx-brand-product--sidebar">Account Services</span>
-      </a>
+  {% if request.user.is_authenticated %}
+    <aside class="app-sidebar shadow alx-app-sidebar" data-bs-theme="dark" aria-label="Main navigation">
+      <div class="sidebar-brand alx-sidebar-brand">
+        <a href="{% url 'user-profile' request.user.get_username %}" class="brand-link">
+          <img
+            src="{% static 'core/images/almalinux-logo.svg' %}"
+            alt="AlmaLinux"
+            class="brand-image alx-brand-mark alx-brand-mark--sidebar"
+          >
+          <span class="brand-text fw-bold alx-brand-product alx-brand-product--sidebar">Account Services</span>
+        </a>
+      </div>
 
-      <div class="sidebar">
-        <div class="user-panel mt-3 pb-3 mb-3 d-flex">
+      <div class="sidebar-wrapper">
+        <div class="alx-user-panel mt-3 pb-3 mb-3 d-flex">
           <div class="image">
             {% if request.user.email %}
-              {% avatar request.user 34 class="img-circle elevation-2" style="width:34px;height:34px;object-fit:cover;" alt="Avatar" %}
+              {% avatar request.user 34 class="rounded-circle shadow-sm" style="width:34px;height:34px;object-fit:cover;" alt="Avatar" %}
             {% else %}
               <i class="far fa-user-circle" style="font-size: 1.8rem; color: rgba(255,255,255,0.85);"></i>
             {% endif %}
@@ -246,7 +246,7 @@
         </div>
 
         <nav class="mt-2">
-          <ul class="nav nav-pills nav-sidebar flex-column" data-widget="treeview" role="menu" data-accordion="false">
+          <ul class="nav sidebar-menu flex-column" data-lte-toggle="treeview" role="menu" data-accordion="false">
             <li class="nav-item">
               <a href="{% url 'user-profile' request.user.get_username %}" class="nav-link {% if profile_nav_active %}active{% endif %}">
                 <i class="nav-icon fas fa-user"></i>
@@ -295,23 +295,23 @@
                   <i class="nav-icon fas fa-users-gear"></i>
                   <p>
                     Membership Management
-                    <i class="right fas fa-angle-left"></i>
+                    <i class="nav-arrow fas fa-angle-right"></i>
                   </p>
                 </a>
 
-                <ul class="nav nav-treeview" {% if membership_nav_active %}style="display: block;"{% endif %}>
+                <ul class="nav nav-treeview">
                   {% if membership_can_add %}
                     <li class="nav-item">
                       <a href="{% url 'membership-requests' %}" class="nav-link {% if current_url_name == 'membership-requests' %}active{% endif %}">
                         <i class="nav-icon fas fa-user-check"></i>
                         <p class="d-flex align-items-start justify-content-between">
-                          <span class="mr-2">Requests</span>
+                          <span class="me-2">Requests</span>
                           {% if membership_requests_pending_count %}
-                            <span class="badge badge-danger ml-2 align-self-start">{{ membership_requests_pending_count }}</span>
+                            <span class="badge text-bg-danger ms-2 align-self-start">{{ membership_requests_pending_count }}</span>
                           {% elif membership_requests_on_hold_count %}
-                            <span class="badge badge-warning ml-2 align-self-start">{{ membership_requests_on_hold_count }}</span>
+                            <span class="badge text-bg-warning ms-2 align-self-start">{{ membership_requests_on_hold_count }}</span>
                           {% else %}
-                            <span class="badge badge-success ml-2 align-self-start">0</span>
+                            <span class="badge text-bg-success ms-2 align-self-start">0</span>
                           {% endif %}
                         </p>
                       </a>
@@ -321,9 +321,9 @@
                       <a href="{% url 'account-invitations' %}" class="nav-link {% if current_url_name == 'account-invitations' or current_url_name == 'account-invitations-upload' or current_url_name == 'account-invitations-send' %}active{% endif %}">
                         <i class="nav-icon fas fa-user-plus"></i>
                         <p class="d-flex align-items-start justify-content-between">
-                          <span class="mr-2">Invitations</span>
+                          <span class="me-2">Invitations</span>
                           {% if account_invitations_accepted_count %}
-                            <span class="badge badge-success ml-2 align-self-start">{{ account_invitations_accepted_count }}</span>
+                            <span class="badge text-bg-success ms-2 align-self-start">{{ account_invitations_accepted_count }}</span>
                           {% endif %}
                         </p>
                       </a>
@@ -370,11 +370,11 @@
                   <i class="nav-icon fas fa-envelope-open-text"></i>
                   <p>
                     Mail Tools
-                    <i class="right fas fa-angle-left"></i>
+                    <i class="nav-arrow fas fa-angle-right"></i>
                   </p>
                 </a>
 
-                <ul class="nav nav-treeview" {% if mail_nav_active %}style="display: block;"{% endif %}>
+                <ul class="nav nav-treeview">
                   <li class="nav-item">
                     <a href="{% url 'send-mail' %}" class="nav-link {% if current_url_name == 'send-mail' %}active{% endif %}">
                       <i class="nav-icon fas fa-envelope"></i>
@@ -410,11 +410,11 @@
           </ul>
         </nav>
       </div>
-    {% endif %}
-  </aside>
+    </aside>
+  {% endif %}
 
-  <div class="content-wrapper">
-    <div class="content-header">
+  <main class="app-main">
+    <div class="app-content-header">
       <div class="{% if request.user.is_authenticated %}container-fluid{% else %}container{% endif %}">
         <div class="row mb-2">
           <div class="col-sm-12">
@@ -424,7 +424,7 @@
       </div>
     </div>
 
-    <div class="content">
+    <div class="app-content">
       <div class="{% if request.user.is_authenticated %}container-fluid{% else %}container{% endif %}">
         {% for message in messages %}
           {% with tags=message.tags|default:'info' %}
@@ -446,10 +446,10 @@
         {% block content %}{% endblock %}
       </div>
     </div>
-  </div>
+  </main>
 
-  <footer class="main-footer">
-    <div class="container {% if request.user.is_authenticated %}text-right{% else %}text-center{% endif %}">
+  <footer class="app-footer">
+    <div class="container {% if request.user.is_authenticated %}text-end{% else %}text-center{% endif %}">
       <small class="text-muted d-inline-flex align-items-center flex-wrap">
         <a class="text-muted" href="{% url 'privacy-policy' %}">Privacy Policy</a>
         {% if request.user.is_authenticated %}
@@ -474,8 +474,7 @@
 
 {% block scripts %}
 <script src="{% static 'admin/js/vendor/jquery/jquery.js' %}"></script>
-<script src="{% static 'core/vendor/popper/popper.min.js' %}"></script>
-<script src="{% static 'vendor/bootstrap/js/bootstrap.min.js' %}"></script>
+<script src="{% static 'vendor/bootstrap/js/bootstrap.bundle.min.js' %}"></script>
 <script src="{% static 'vendor/adminlte/js/adminlte.min.js' %}"></script>
 <script src="{% static 'core/js/character_count.js' %}"></script>
 <script src="{% static 'core/js/form_validation_bootstrap44.js' %}"></script>

@@ -8,9 +8,9 @@
       {{ turnout_stats.required_participating_vote_weight_total }} vote weight
       ({{ turnout_stats.quorum_percent }}%)
       {% if turnout_stats.quorum_met %}
-        <span class="ml-1 badge badge-success">met</span>
+        <span class="ms-1 badge text-bg-success">met</span>
       {% else %}
-        <span class="ml-1 badge badge-danger">not met</span>
+        <span class="ms-1 badge text-bg-danger">not met</span>
       {% endif %}
     {% else %}
       not required
@@ -32,7 +32,7 @@
       aria-valuemax="{{ turnout_stats.eligible_voter_count }}"
       style="width: {{ turnout_stats.participating_voter_percent }}%"
     >
-      <span class="sr-only">{{ turnout_stats.participating_voter_percent }}% Complete</span>
+      <span class="visually-hidden">{{ turnout_stats.participating_voter_percent }}% Complete</span>
     </div>
   </div>
 
@@ -50,7 +50,7 @@
       aria-valuemax="{{ turnout_stats.eligible_vote_weight_total }}"
       style="width: {{ turnout_stats.participating_vote_weight_percent }}%"
     >
-      <span class="sr-only">{{ turnout_stats.participating_vote_weight_percent }}% Complete</span>
+      <span class="visually-hidden">{{ turnout_stats.participating_vote_weight_percent }}% Complete</span>
     </div>
   </div>
 {% endif %}

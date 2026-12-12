@@ -3,11 +3,11 @@
    All rules are scoped under .public-auth to avoid impacting authenticated pages.
 */
 
-.public-auth .content-wrapper {
+.public-auth .app-main {
   background: transparent;
 }
 
-.public-auth .content {
+.public-auth .app-content {
   padding-top: 3rem;
   padding-bottom: 3rem;
 }
@@ -16,7 +16,7 @@
   padding-top: 1.25rem;
 }
 
-.public-auth .content-header {
+.public-auth .app-content-header {
   display: none;
 }
 
@@ -40,11 +40,13 @@
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.08);
 }
 
-.public-auth .form-control {
+.public-auth .form-control,
+.public-auth .form-select {
   border-color: color-mix(in srgb, var(--al-c-black-pearl) 16%, white);
 }
 
-.public-auth .form-control:focus {
+.public-auth .form-control:focus,
+.public-auth .form-select:focus {
   border-color: var(--alx-blue);
   box-shadow: 0 0 0 0.15rem color-mix(in srgb, var(--alx-blue) 18%, transparent);
 }

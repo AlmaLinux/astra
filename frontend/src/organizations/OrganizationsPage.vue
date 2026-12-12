@@ -196,18 +196,16 @@ onMounted(async () => {
               v-model="sponsorQ"
               type="text"
               name="q_sponsor"
-              class="form-control float-right"
+              class="form-control float-end"
               placeholder="Search"
               aria-label="Search sponsor organizations"
             >
-            <div class="input-group-append">
-              <button v-if="sponsorQ" type="button" class="btn btn-default" aria-label="Clear search" title="Clear search filter" @click="clearSponsorSearch">
-                <i class="fas fa-times" />
-              </button>
-              <button type="submit" class="btn btn-default" aria-label="Search" title="Search sponsor organizations">
-                <i class="fas fa-search" />
-              </button>
-            </div>
+            <button v-if="sponsorQ" type="button" class="btn btn-outline-secondary" aria-label="Clear search" title="Clear search filter" @click="clearSponsorSearch">
+              <i class="fas fa-times" />
+            </button>
+            <button type="submit" class="btn btn-outline-secondary" aria-label="Search" title="Search sponsor organizations">
+              <i class="fas fa-search" />
+            </button>
           </form>
         </div>
       </div>
@@ -244,18 +242,16 @@ onMounted(async () => {
               v-model="mirrorQ"
               type="text"
               name="q_mirror"
-              class="form-control float-right"
+              class="form-control float-end"
               placeholder="Search"
               aria-label="Search mirror organizations"
             >
-            <div class="input-group-append">
-              <button v-if="mirrorQ" type="button" class="btn btn-default" aria-label="Clear search" title="Clear search filter" @click="clearMirrorSearch">
-                <i class="fas fa-times" />
-              </button>
-              <button type="submit" class="btn btn-default" aria-label="Search" title="Search mirror organizations">
-                <i class="fas fa-search" />
-              </button>
-            </div>
+            <button v-if="mirrorQ" type="button" class="btn btn-outline-secondary" aria-label="Clear search" title="Clear search filter" @click="clearMirrorSearch">
+              <i class="fas fa-times" />
+            </button>
+            <button type="submit" class="btn btn-outline-secondary" aria-label="Search" title="Search mirror organizations">
+              <i class="fas fa-search" />
+            </button>
           </form>
         </div>
       </div>

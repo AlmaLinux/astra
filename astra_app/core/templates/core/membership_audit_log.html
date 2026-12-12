@@ -65,7 +65,7 @@
                       <div class="mt-2">
                         {% for item in l.membership_request.responses %}
                           {% for k,v in item.items %}
-                              <div class="small text-muted font-weight-bold">{{ k }}</div>
+                              <div class="small text-muted fw-bold">{{ k }}</div>
                               <div class="small" style="white-space: pre-wrap;">{{ v|membership_response_value:k }}</div>
                           {% endfor %}
                         {% endfor %}

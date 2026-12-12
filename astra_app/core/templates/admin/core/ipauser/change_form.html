@@ -21,7 +21,7 @@
                 {% for attr_name, attr_value in freeipa_attribute_rows %}
                   <tr>
                     <th scope="row">{{ attr_name }}</th>
-                    <td>{{ attr_value }}</td>
+                    <td class="text-break">{{ attr_value }}</td>
                   </tr>
                 {% endfor %}
               </tbody>
@@ -31,38 +31,41 @@
       </div>
     </div>
   {% endif %}
+  {# The modals hold their own forms, so they must follow the change form: nested forms are dropped. #}
+  {% if change and has_change_permission %}
+    {% url 'admin:auth_ipauser_send_password_reset' original.pk as admin_password_reset_url %}
+    {% include "core/_modal_confirm.html" with modal_id="admin-password-reset-modal" title="Reset password?" body="Queue a password reset email for this user?" action_url=admin_password_reset_url submit_label="Queue password reset" submit_class="btn-warning" form_fields_template="core/_modal_confirm_fields.html" confirm_post=True %}
+
+    {% if has_otp_tokens %}
+      {% url 'admin:auth_ipauser_disable_otp_tokens' original.pk as admin_disable_otp_url %}
+      {% include "core/_modal_confirm.html" with modal_id="admin-disable-otp-modal" title="Disable OTP tokens?" body="Disable ALL OTP tokens for this user?" action_url=admin_disable_otp_url submit_label="Disable OTP tokens" submit_class="btn-danger" form_fields_template="core/_modal_confirm_fields.html" confirm_post=True %}
+    {% endif %}
+  {% endif %}
 {% endblock %}
 
 {% block object-tools-items %}
   {% if change and has_change_permission %}
-    {% url 'admin:auth_ipauser_send_password_reset' original.pk as admin_password_reset_url %}
+    {# Rows of jazzmin's object-tools list group, like its own History link. #}
     <button
       type="button"
-      class="btn btn-block btn-warning btn-sm"
+      class="list-group-item list-group-item-action list-group-item-warning"
       {% if not has_email %}disabled{% endif %}
-      data-toggle="modal"
-      data-target="#admin-password-reset-modal"
+      data-bs-toggle="modal"
+      data-bs-target="#admin-password-reset-modal"
       title="Queue a password reset email for this user"
     >
-      Reset user's password
+      <i class="fas fa-key fa-fw me-2" aria-hidden="true"></i>Reset user's password
     </button>
     {% if has_otp_tokens %}
-      {% url 'admin:auth_ipauser_disable_otp_tokens' original.pk as admin_disable_otp_url %}
       <button
         type="button"
-        class="btn btn-block btn-danger btn-sm"
-        data-toggle="modal"
-        data-target="#admin-disable-otp-modal"
+        class="list-group-item list-group-item-action list-group-item-danger"
+        data-bs-toggle="modal"
+        data-bs-target="#admin-disable-otp-modal"
         title="Disable all OTP tokens for this user"
       >
-        Disable user's OTP tokens
+        <i class="fas fa-shield-halved fa-fw me-2" aria-hidden="true"></i>Disable user's OTP tokens
       </button>
-    {% endif %}
-
-    {% include "core/_modal_confirm.html" with modal_id="admin-password-reset-modal" title="Reset password?" body="Queue a password reset email for this user?" action_url=admin_password_reset_url submit_label="Queue password reset" submit_class="btn-warning" form_fields_template="core/_modal_confirm_fields.html" confirm_post=True %}
-
-    {% if has_otp_tokens %}
-      {% include "core/_modal_confirm.html" with modal_id="admin-disable-otp-modal" title="Disable OTP tokens?" body="Disable ALL OTP tokens for this user?" action_url=admin_disable_otp_url submit_label="Disable OTP tokens" submit_class="btn-danger" form_fields_template="core/_modal_confirm_fields.html" confirm_post=True %}
     {% endif %}
   {% endif %}
   {{ block.super }}

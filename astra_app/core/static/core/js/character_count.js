@@ -25,7 +25,7 @@
     const $el = $(el);
 
     const $counter = $('<div />', {
-      class: 'text-muted text-sm mt-1 js-character-count',
+      class: 'text-muted small mt-1 js-character-count',
       'aria-live': 'polite',
     });
 

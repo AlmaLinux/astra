@@ -1,12 +1,10 @@
 
 import re
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from urllib.parse import quote, unquote
 
 from django.contrib.messages import get_messages
-from django.contrib.staticfiles import finders
 from django.core.cache import cache
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
@@ -1284,6 +1282,18 @@ class AdminPasswordResetEmailTests(TestCase):
         self.assertContains(resp, "Disable user's OTP tokens")
         self.assertContains(resp, reverse("admin:auth_ipauser_disable_otp_tokens", args=["bob"]))
 
+        # Browsers drop a <form> nested in another, so the confirm modals' forms must be
+        # rendered after the change form closes or their submit would save the user instead.
+        content = resp.content.decode()
+        change_form_start = content.index('id="ipauser_form"')
+        change_form_markup = content[change_form_start : content.index("</form>", change_form_start)]
+        self.assertIn('data-bs-target="#admin-password-reset-modal"', change_form_markup)
+        self.assertIn('data-bs-target="#admin-disable-otp-modal"', change_form_markup)
+        self.assertNotIn('id="admin-password-reset-modal"', change_form_markup)
+        self.assertNotIn('id="admin-disable-otp-modal"', change_form_markup)
+        self.assertIn('id="admin-password-reset-modal"', content)
+        self.assertIn('id="admin-disable-otp-modal"', content)
+
     def test_admin_change_form_hides_disable_otp_when_none(self):
         self._login_as_freeipa_admin("alice")
 
@@ -1316,14 +1326,6 @@ class AdminPasswordResetEmailTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, "Reset user's password")
         self.assertNotContains(resp, "Disable user's OTP tokens")
-
-    def test_admin_custom_css_overrides_jazzmin_modal_wrapper_blur(self) -> None:
-        css_path = finders.find("core/css/admin.css")
-
-        self.assertIsNotNone(css_path)
-        css_content = Path(str(css_path)).read_text(encoding="utf-8")
-        self.assertIn(".modal-open .wrapper", css_content)
-        self.assertIn("filter: none !important;", css_content)
 
     def test_admin_disable_otp_tokens(self):
         self._login_as_freeipa_admin("alice")

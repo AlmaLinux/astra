@@ -6,8 +6,8 @@
 #template-variables-reference .template-variables-heading {
   font-size: 1.05rem;
   padding: 0.4rem 0.75rem 0.4rem calc(0.75rem + 4px);
-  box-shadow: inset 4px 0 0 var(--info);
-  background-color: rgba(23, 162, 184, 0.08);
+  box-shadow: inset 4px 0 0 var(--bs-info);
+  background-color: rgba(var(--bs-info-rgb), 0.08);
 }
 
 /* Headings are rows of a striped table; keep the stripe off them and their spacer. */
@@ -25,7 +25,7 @@
   margin-left: 0.5rem;
   font-size: 0.8rem;
   font-weight: 400;
-  color: var(--secondary);
+  color: var(--bs-secondary-color);
 }
 
 /* Shrink the name column to its widest name, leaving the rest to the description. */
@@ -36,41 +36,11 @@
 
 .select2-container--default .select2-selection--multiple .select2-selection__choice__display {
   padding-left: 5px !important;
-  color: var(--dark) !important;
+  color: var(--bs-dark) !important;
 }
 
-/* Lay sidebar links out as icon + label columns, so wrapped labels stay aligned with the
-   text instead of falling back under the icon. */
-.nav-sidebar .nav-link {
-  display: flex;
-  /* Matches the stock inline layout: icon sits on the first line's baseline. */
-  align-items: baseline;
-}
-
-/* As a flex item the icon would shrink, and the space after it would collapse: re-add that
-   space here, since AdminLTE resets the label's margin when the collapsed sidebar is hovered. */
-.nav-sidebar .nav-link > .nav-icon {
-  flex-shrink: 0;
-  margin-right: calc(0.2rem + 0.19em);
-}
-
-/* The collapsed sidebar expands on hover with zero-width, single-line labels; grow them to
-   the available room and truncate rather than overflow. Right-pinned children (badges, the
-   treeview arrow) are positioned against the link, so they aren't clipped. */
-.nav-sidebar .nav-link > p {
-  flex-grow: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* Count badges (core.apps._apply_admin_menu_badges) are pinned to the link's right edge:
-   reserve room so long names wrap before reaching them. */
-.nav-sidebar .nav-link:has(> p > .badge.right) {
+/* Count badges (core.apps._patch_jazzmin_side_menu_badges) are pinned to the link's right
+   edge: reserve room so long names are truncated before reaching them. */
+.sidebar-menu .nav-link:has(> p > .nav-badge) {
   padding-right: 3rem;
-}
-
-/* Jazzmin wrapper blur can make in-wrapper modals non-interactive on admin change forms. */
-.modal-open .wrapper {
-  filter: none !important;
 }

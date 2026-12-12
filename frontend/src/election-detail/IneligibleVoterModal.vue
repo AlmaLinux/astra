@@ -106,7 +106,7 @@ function bindModalBehavior(): () => void {
 
   const closeHandler = (event: Event): void => {
     const target = event.target as HTMLElement | null;
-    if (!target?.matches('[data-dismiss="modal"], [data-dismiss="modal"] *')) {
+    if (!target?.matches('[data-bs-dismiss="modal"], [data-bs-dismiss="modal"] *')) {
       return;
     }
     hideModal(modalEl);

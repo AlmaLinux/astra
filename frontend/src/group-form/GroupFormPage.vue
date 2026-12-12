@@ -154,32 +154,32 @@ onMounted(async () => {
 
           <form @submit.prevent="submit" novalidate>
             <div class="card-body">
-              <div class="form-group">
-                <label for="group-description">Description</label>
+              <div class="mb-3">
+                <label for="group-description" class="form-label">Description</label>
                 <textarea id="group-description" v-model="formState.description" name="description" rows="3" class="form-control" />
                 <div v-for="errorItem in fieldErrors.description || []" :key="errorItem" class="invalid-feedback d-block">{{ errorItem }}</div>
               </div>
 
-              <div class="form-group">
-                <label for="group-fas-url">URL</label>
+              <div class="mb-3">
+                <label for="group-fas-url" class="form-label">URL</label>
                 <input id="group-fas-url" v-model="formState.fas_url" name="fas_url" type="url" class="form-control">
                 <div v-for="errorItem in fieldErrors.fas_url || []" :key="errorItem" class="invalid-feedback d-block">{{ errorItem }}</div>
               </div>
 
-              <div class="form-group">
-                <label for="group-mailing-list">Mailing list</label>
+              <div class="mb-3">
+                <label for="group-mailing-list" class="form-label">Mailing list</label>
                 <input id="group-mailing-list" v-model="formState.fas_mailing_list" name="fas_mailing_list" type="text" class="form-control">
                 <div v-for="errorItem in fieldErrors.fas_mailing_list || []" :key="errorItem" class="invalid-feedback d-block">{{ errorItem }}</div>
               </div>
 
-              <div class="form-group">
-                <label for="group-discussion-url">Discussion URL</label>
+              <div class="mb-3">
+                <label for="group-discussion-url" class="form-label">Discussion URL</label>
                 <input id="group-discussion-url" v-model="formState.fas_discussion_url" name="fas_discussion_url" type="url" class="form-control">
                 <div v-for="errorItem in fieldErrors.fas_discussion_url || []" :key="errorItem" class="invalid-feedback d-block">{{ errorItem }}</div>
               </div>
 
-              <div class="form-group mb-0">
-                <label for="group-irc-channels">Chat channels</label>
+              <div class="mb-0">
+                <label for="group-irc-channels" class="form-label">Chat channels</label>
                 <div class="help mb-2">
                   Chat channels:
                   <ul class="mb-0">
@@ -217,7 +217,7 @@ onMounted(async () => {
             <div class="card-footer d-flex justify-content-end" style="gap: .5rem;">
               <a class="btn btn-outline-secondary" :href="props.bootstrap.detailUrl">Cancel</a>
               <button type="submit" class="btn btn-primary" :disabled="isSubmitting">
-                <i class="fas fa-save mr-1" />
+                <i class="fas fa-save me-1" />
                 Save
               </button>
             </div>

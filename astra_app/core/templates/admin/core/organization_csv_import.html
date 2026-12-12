@@ -3,7 +3,6 @@
 {% load admin_urls %}
 {% load i18n %}
 {% load jazzmin %}
-{% load static %}
 {% get_jazzmin_ui_tweaks as jazzmin_ui %}
 
 {% block extrastyle %}
@@ -28,8 +27,6 @@
 {% endblock %}
 
 {% block extrahead %}
-  <script src="{% static 'admin/js/vendor/jquery/jquery.js' %}"></script>
-  <script src="{% static 'admin/js/jquery.init.js' %}"></script>
   {{ block.super }}
   <script>
     (function () {
@@ -232,8 +229,8 @@
                 </h3>
               </div>
               <div class="card-body">
-                <div class="form-group">
-                  <input type="submit" class="btn {{ jazzmin_ui.button_classes.success }} form-control" name="confirm" value="Confirm import" title="Confirm and start import">
+                <div class="mb-3">
+                  <input type="submit" class="btn {{ jazzmin_ui.button_classes.success }} w-100" name="confirm" value="Confirm import" title="Confirm and start import">
                 </div>
               </div>
             </div>
@@ -284,7 +281,7 @@
                         <td>{{ row.instance.csv_country_code }}</td>
                         <td>{{ row.instance.csv_business_contact_email }}</td>
                         <td>
-                          <select class="form-control organization-import-representative" name="representative_for_{{ row.instance.row_key }}">
+                          <select class="form-select organization-import-representative" name="representative_for_{{ row.instance.row_key }}" aria-label="Representative for {{ row.instance.csv_name }}">
                             {% for username in row.instance.representative_options %}
                               <option value="{{ username }}" {% if row.instance.selected_representative == username %}selected{% endif %}>{{ username }}</option>
                             {% endfor %}
@@ -359,11 +356,11 @@
                   {% if field.is_hidden %}
                     {{ field }}
                   {% elif field.name == "import_file" %}
-                    <div class="form-group field-name">
+                    <div class="mb-3 field-name">
                       <div class="row">
                         {{ field.errors }}
-                        <div class="col-sm-3 text-left">{{ field.label_tag }}</div>
-                        <div class="col-sm-9 text-left">
+                        <div class="col-sm-3 text-start">{{ field.label_tag }}</div>
+                        <div class="col-sm-9 text-start">
                           {{ field }}
                           <div id="csv-header-preview" class="help mt-1" style="display: none;">
                             <strong>Detected CSV headers:</strong>
@@ -373,11 +370,11 @@
                       </div>
                     </div>
                   {% else %}
-                    <div class="form-group field-name{% if field.name|slice:'-7:' == '_column' %} js-column-selector-row{% endif %}"{% if field.name|slice:'-7:' == '_column' %} style="display: none;"{% endif %}>
+                    <div class="mb-3 field-name{% if field.name|slice:'-7:' == '_column' %} js-column-selector-row{% endif %}"{% if field.name|slice:'-7:' == '_column' %} style="display: none;"{% endif %}>
                       <div class="row">
                         {{ field.errors }}
-                        <div class="col-sm-3 text-left">{{ field.label_tag }}</div>
-                        <div class="col-sm-9 text-left">{{ field }}</div>
+                        <div class="col-sm-3 text-start">{{ field.label_tag }}</div>
+                        <div class="col-sm-9 text-start">{{ field }}</div>
                         {% if field.field.help_text %}
                           <div class="help-block col-sm-12">{{ field.field.help_text }}</div>
                         {% endif %}
@@ -424,8 +421,8 @@
                 </h3>
               </div>
               <div class="card-body">
-                <div class="form-group">
-                  <input type="submit" class="btn {{ jazzmin_ui.button_classes.success }} form-control" name="confirm" value="Upload and Preview" title="Upload CSV and preview results">
+                <div class="mb-3">
+                  <input type="submit" class="btn {{ jazzmin_ui.button_classes.success }} w-100" name="confirm" value="Upload and Preview" title="Upload CSV and preview results">
                 </div>
               </div>
             </div>

@@ -94,12 +94,8 @@ class AdminMembershipCRUDTests(TestCase):
     def test_membership_admin_is_registered_and_added_to_membership_config_group(self) -> None:
         from core.models import Membership
 
-        membership_config = next(
-            group for group in settings.JAZZMIN_SETTINGS["model_groups"] if group["name"] == "Membership Config"
-        )
-
         self.assertIn(Membership, admin.site._registry)
-        self.assertIn("core.membership", membership_config["models"])
+        self.assertIn({"model": "core.membership"}, settings.JAZZMIN_SETTINGS["custom_links"]["Membership Config"])
 
     def test_membership_admin_changelist_is_reachable_for_authorized_admin(self) -> None:
         membership_type = self._create_membership_type(

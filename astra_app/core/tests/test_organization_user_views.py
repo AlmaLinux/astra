@@ -3958,7 +3958,7 @@ class OrganizationUserViewsTests(TestCase):
         ):
             resp = self.client.get(reverse("organization-detail", args=[org.pk]))
             self.assertEqual(resp.status_code, 200)
-            self.assertContains(resp, 'data-target="#organization-delete-modal"')
+            self.assertContains(resp, 'data-bs-target="#organization-delete-modal"')
             self.assertContains(resp, 'id="organization-delete-modal"')
 
             resp = self.client.post(reverse("organization-delete", args=[org.pk]), follow=False)

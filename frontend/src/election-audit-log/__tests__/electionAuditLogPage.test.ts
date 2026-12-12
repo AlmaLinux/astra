@@ -319,7 +319,7 @@ describe("ElectionAuditLogPage", () => {
     expect(wrapper.text()).toContain("Could not copy to the clipboard. Select the text and copy it manually.");
     expect(wrapper.text()).toContain("Showing first 1 ballot.");
     expect(wrapper.find('a[href="#timeline-top"]').text()).toBe("Back to top");
-    expect(wrapper.find("i.fas.fa-clock.bg-gray").exists()).toBe(true);
+    expect(wrapper.find("i.timeline-icon.fas.fa-clock.text-bg-secondary").exists()).toBe(true);
   });
 
   it("renders the legacy tally-completed Sankey chart container when flow data exists", async () => {

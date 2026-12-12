@@ -44,7 +44,7 @@ describe("ElectionConcludeAction", () => {
 
     await wrapper.get("button.btn-danger").trigger("click");
 
-    expect(wrapper.get("#conclude-skip-tally").element.closest(".custom-control")?.className).toBe("custom-control custom-checkbox");
+    expect(wrapper.get("#conclude-skip-tally").element.closest(".form-check")?.className).toBe("form-check");
   });
 
   it("renders API errors when the conclude request fails", async () => {

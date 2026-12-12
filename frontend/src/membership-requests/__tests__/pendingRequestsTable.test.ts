@@ -146,9 +146,9 @@ describe("PendingRequestsTable", () => {
     expect(typeCell?.find("[style='white-space: pre-wrap;']").exists()).toBe(true);
     expect(typeCell?.text()).toContain("Still contributing.");
     expect(wrapper.find(".membership-request-actions.membership-request-actions--list").exists()).toBe(true);
-    expect(wrapper.find(".badge.badge-primary").text()).toContain("Renewal");
+    expect(wrapper.find(".badge.text-bg-primary").text()).toContain("Renewal");
     // Nothing is checked yet, so Apply explains what is missing.
-    expect(wrapper.get('button[type="submit"].btn.btn-default').element.parentElement?.getAttribute("title")).toBe("Select one or more rows first.");
+    expect(wrapper.get('button[type="submit"].btn.btn-outline-secondary').element.parentElement?.getAttribute("title")).toBe("Select one or more rows first.");
     expect(wrapper.findAll(".pagination .page-link").map((link) => link.text())).toEqual([
       "«",
       "1",
@@ -362,7 +362,7 @@ describe("PendingRequestsTable", () => {
 
   it("keeps Apply disabled, saying what is missing, until rows and an action are chosen", async () => {
     const wrapper = mountPending([row]);
-    const apply = wrapper.get('button[type="submit"].btn.btn-default');
+    const apply = wrapper.get('button[type="submit"].btn.btn-outline-secondary');
     const tooltip = () => apply.element.parentElement?.getAttribute("title");
 
     expect(apply.attributes("disabled")).toBeDefined();

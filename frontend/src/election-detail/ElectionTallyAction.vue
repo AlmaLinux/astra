@@ -83,7 +83,7 @@ async function submit(): Promise<void> {
   <div data-election-tally-action-vue-root>
     <button
       type="button"
-      class="btn btn-primary btn-block"
+      class="btn btn-primary w-100"
       title="Tally the closed election"
       @click="isOpen = true"
     >
@@ -96,9 +96,7 @@ async function submit(): Promise<void> {
           <form @submit.prevent="submit">
             <div class="modal-header">
               <h5 id="tally-election-modal-label" class="modal-title">Tally election?</h5>
-              <button type="button" class="close" aria-label="Close" title="Close dialog" @click="closeModal">
-                <span aria-hidden="true">&times;</span>
-              </button>
+              <button type="button" class="btn-close" aria-label="Close" title="Close dialog" @click="closeModal"></button>
             </div>
             <div class="modal-body">
               <div v-if="errors.length > 0" class="alert alert-danger" role="alert">
@@ -112,8 +110,8 @@ async function submit(): Promise<void> {
                 <li>Successful tallying publishes the results and public audit records.</li>
               </ul>
 
-              <div class="form-group mb-0">
-                <label for="tally-confirm">Type the election name to confirm</label>
+              <div class="mb-0">
+                <label for="tally-confirm" class="form-label">Type the election name to confirm</label>
                 <div class="text-muted small mb-2">
                   <strong>Election name:</strong> {{ bootstrap.electionName }}
                 </div>

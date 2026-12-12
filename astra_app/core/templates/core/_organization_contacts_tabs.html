@@ -8,7 +8,7 @@
           <a
             class="nav-link {% if active_contact == 'representative' %}active{% endif %}{% if form.representative.errors %} alx-tab-error{% endif %}"
             id="contacts-representative-tab"
-            data-toggle="pill"
+            data-bs-toggle="pill"
             href="#contacts-representative"
             role="tab"
             aria-controls="contacts-representative"
@@ -22,7 +22,7 @@
           <a
             class="nav-link {% if active_contact == group.key %}active{% endif %}{% if group.has_errors %} alx-tab-error{% endif %}"
             id="contacts-{{ group.key }}-tab"
-            data-toggle="pill"
+            data-bs-toggle="pill"
             href="#contacts-{{ group.key }}"
             role="tab"
             aria-controls="contacts-{{ group.key }}"
@@ -48,7 +48,7 @@
             voting in elections, changing membership levels, and other official business.
           </p>
 
-          {% include 'core/_form_field.html' with field=form.representative wrapper_class='mb-0' %}
+          {% include 'core/_form_field_inner.html' with field=form.representative %}
         </div>
       {% endif %}
 

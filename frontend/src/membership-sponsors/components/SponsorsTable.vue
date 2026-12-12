@@ -172,17 +172,17 @@ defineSlots<{
   >
     <template #header-tools>
       <div class="btn-group btn-group-sm" role="group" aria-label="Sponsors export controls">
-        <button data-export-copy type="button" class="btn btn-default" title="Copy" @click="copyRows">Copy</button>
-        <button data-export-csv type="button" class="btn btn-default" title="CSV" @click="exportCsv">CSV</button>
-        <button data-export-print type="button" class="btn btn-default" title="Print" @click="printTable">Print</button>
+        <button data-export-copy type="button" class="btn btn-outline-secondary" title="Copy" @click="copyRows">Copy</button>
+        <button data-export-csv type="button" class="btn btn-outline-secondary" title="CSV" @click="exportCsv">CSV</button>
+        <button data-export-print type="button" class="btn btn-outline-secondary" title="Print" @click="printTable">Print</button>
       </div>
-      <span v-if="copyError" class="small text-danger ml-2" role="alert">{{ copyError }}</span>
-      <div class="dropdown d-inline-block ml-2">
+      <span v-if="copyError" class="small text-danger ms-2" role="alert">{{ copyError }}</span>
+      <div class="dropdown d-inline-block ms-2">
         <button
           data-colvis-toggle
-          class="btn btn-default btn-sm dropdown-toggle"
+          class="btn btn-outline-secondary btn-sm dropdown-toggle"
           type="button"
-          data-toggle="dropdown"
+          data-bs-toggle="dropdown"
           aria-haspopup="true"
           aria-expanded="false"
           title="Column visibility"
@@ -212,21 +212,19 @@ defineSlots<{
           placeholder="Search"
           aria-label="Search sponsors"
         >
-        <div class="input-group-append">
-          <button
-            v-if="hasSearchValue"
-            type="button"
-            class="btn btn-default"
-            aria-label="Clear search"
-            title="Clear search filter"
-            @click="clearSearch"
-          >
-            <i class="fas fa-times" />
-          </button>
-          <button type="submit" class="btn btn-default" aria-label="Search" title="Search sponsors">
-            <i class="fas fa-search" />
-          </button>
-        </div>
+        <button
+          v-if="hasSearchValue"
+          type="button"
+          class="btn btn-outline-secondary"
+          aria-label="Clear search"
+          title="Clear search filter"
+          @click="clearSearch"
+        >
+          <i class="fas fa-times" />
+        </button>
+        <button type="submit" class="btn btn-outline-secondary" aria-label="Search" title="Search sponsors">
+          <i class="fas fa-search" />
+        </button>
       </form>
     </template>
 

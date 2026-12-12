@@ -1,17 +1,13 @@
-<div class="form-group{% if wrapper_class %} {{ wrapper_class }}{% endif %}">
+<div class="mb-3{% if wrapper_class %} {{ wrapper_class }}{% endif %}">
   {{ field.label_tag }}
   {% include 'core/_form_field_required_indicator.html' with field=field %}
   <div class="input-group">
     {% if prefix %}
-      <div class="input-group-prepend">
-        <span class="input-group-text">{{ prefix }}</span>
-      </div>
+      <span class="input-group-text">{{ prefix }}</span>
     {% endif %}
     {{ field }}
     {% if suffix %}
-      <div class="input-group-append">
-        <span class="input-group-text">{{ suffix }}</span>
-      </div>
+      <span class="input-group-text">{{ suffix }}</span>
     {% endif %}
   </div>
   {% if field.errors %}

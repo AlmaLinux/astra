@@ -22,11 +22,16 @@
 
 [data-membership-notes-container] .membership-notes-title {
   min-width: 0;
+  /* Bootstrap 5's .small loses to AdminLTE's .card-title size; keep the compact header. */
+  font-size: .875rem;
 }
 
+/* A zero base width keeps the truncated title from setting the width of a table column the
+   card sits in; it still grows into whatever room the header has. */
 [data-membership-notes-container] .membership-notes-header-compact .membership-notes-title {
   margin: 0;
-  flex: 1 1 auto;
+  flex: 1 1 0;
+  width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -48,13 +53,13 @@
   color: var(--bubble-fg, #212529) !important;
 }
 
-[data-membership-notes-container] .direct-chat-msg.right .membership-notes-bubble::before,
-[data-membership-notes-container] .direct-chat-msg.right .membership-notes-bubble::after {
+[data-membership-notes-container] .direct-chat-msg.end .membership-notes-bubble::before,
+[data-membership-notes-container] .direct-chat-msg.end .membership-notes-bubble::after {
   border-left-color: #d2d6de !important;
   border-right-color: transparent !important;
 }
 
-[data-membership-notes-container] .direct-chat-msg.right {
+[data-membership-notes-container] .direct-chat-msg.end {
   text-align: right;
 }
 
@@ -86,22 +91,22 @@
   text-decoration: underline;
 }
 
-[data-membership-notes-container] .direct-chat-msg.right .membership-notes-bubbles {
+[data-membership-notes-container] .direct-chat-msg.end .membership-notes-bubbles {
   align-items: stretch;
   padding-right: 10px;
   text-align: right;
 }
 
-[data-membership-notes-container] .direct-chat-msg.right .membership-notes-bubbles > div {
+[data-membership-notes-container] .direct-chat-msg.end .membership-notes-bubbles > div {
   justify-content: flex-end;
 }
 
-[data-membership-notes-container] .direct-chat-msg:not(.right) .membership-notes-bubbles {
+[data-membership-notes-container] .direct-chat-msg:not(.end) .membership-notes-bubbles {
   align-items: stretch;
   padding-left: 10px;
   text-align: left;
 }
 
-[data-membership-notes-container] .direct-chat-msg:not(.right) .membership-notes-bubbles > div {
+[data-membership-notes-container] .direct-chat-msg:not(.end) .membership-notes-bubbles > div {
   justify-content: flex-start;
 }

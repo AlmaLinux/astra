@@ -3,8 +3,9 @@
 # minor bump needs a deliberate check rather than an implicit one at build time.
 Django>=6.1.4,<6.2
 django-vite==3.2.0
-# Lock to 3.0.1 until https://github.com/farridav/django-jazzmin/pull/682 is resolved
-django-jazzmin==3.0.1
+# Exact pin: the whole site (not just /admin/) loads Bootstrap and AdminLTE from
+# jazzmin's vendor/ statics, so any jazzmin bump can restyle every page.
+django-jazzmin==4.1.1
 django-import-export
 psycopg2-binary
 django-storages[boto3]

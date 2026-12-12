@@ -53,12 +53,12 @@ function setupRowEditor(opts) {
 
     var inputHtml;
     if (kind === 'textarea') {
-      inputHtml = '<textarea class="form-control form-control-sm text-monospace' +
+      inputHtml = '<textarea class="form-control form-control-sm font-monospace' +
         (inputClass ? ' ' + inputClass : '') +
         '" rows="2" placeholder="' + placeholder + '"></textarea>';
     } else {
       inputHtml = '<input type="' + (kind === 'url' ? 'url' : 'text') +
-        '" class="form-control form-control-sm text-monospace' +
+        '" class="form-control form-control-sm font-monospace' +
         (inputClass ? ' ' + inputClass : '') +
         '" placeholder="' + placeholder + '" />';
     }

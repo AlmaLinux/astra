@@ -19,8 +19,8 @@
       line-height: 1.35;
       width: 100%;
       table-layout: fixed;
-      background-color: var(--body-bg, #fff);
-      color: var(--body-color, #212529);
+      background-color: var(--bs-body-bg);
+      color: var(--bs-body-color);
     }
 
     table.import-preview th,
@@ -28,11 +28,11 @@
       padding: 0.5rem;
       vertical-align: top;
       word-break: break-word;
-      color: var(--body-color, #212529);
+      color: var(--bs-body-color);
     }
 
     table.import-preview td ins {
-      background-color: #e6ffe6 !important;
+      background-color: var(--bs-success-bg-subtle) !important;
     }
 
     table.import-preview a {
@@ -459,10 +459,6 @@
   {% endif %}
 {% endblock %}
 
-{% block import_form_additional_info %}
-  {% include "admin/core/_membership_csv_import_additional_info.html" %}
-{% endblock %}
-
 {% block content %}
   <div class="col-12">
     {% if unmatched_download_url %}
@@ -499,8 +495,8 @@
                 </h3>
               </div>
               <div class="card-body">
-                <div class="form-group">
-                  <input type="submit" class="btn {{ jazzmin_ui.button_classes.success }} form-control" name="confirm" value="{% trans 'Confirm import' %}" title="Confirm and start import">
+                <div class="mb-3">
+                  <input type="submit" class="btn {{ jazzmin_ui.button_classes.success }} w-100" name="confirm" value="{% trans 'Confirm import' %}" title="Confirm and start import">
                 </div>
               </div>
             </div>
@@ -570,7 +566,7 @@
                     <div class="card-title">Matches</div>
                   </div>
                   <div class="card-body">
-                    <div class="form-group">
+                    <div class="mb-3">
                       <label for="id_select_all_matches" style="display: inline-block; margin-right: 0.5rem;">Select all</label>
                       <input id="id_select_all_matches" type="checkbox">
                     </div>
@@ -708,11 +704,11 @@
                   {% if field.is_hidden %}
                     {{ field }}
                   {% elif field.name == "import_file" %}
-                    <div class="form-group field-name">
+                    <div class="mb-3 field-name">
                       <div class="row">
                         {{ field.errors }}
-                        <div class="col-sm-2 text-left">{{ field.label_tag }}</div>
-                        <div class="col-sm-10 text-left">
+                        <div class="col-sm-2 text-start">{{ field.label_tag }}</div>
+                        <div class="col-sm-10 text-start">
                           {{ field }}
                           <div id="csv-header-preview" class="help mt-1" style="display: none;">
                             <strong>Detected CSV headers:</strong>
@@ -727,11 +723,11 @@
                       </div>
                     </div>
                   {% else %}
-                    <div class="form-group field-name{% if field.name|slice:'-7:' == '_column' %} js-column-selector-row{% endif %}"{% if field.name|slice:'-7:' == '_column' %} style="display: none;"{% endif %}>
+                    <div class="mb-3 field-name{% if field.name|slice:'-7:' == '_column' %} js-column-selector-row{% endif %}"{% if field.name|slice:'-7:' == '_column' %} style="display: none;"{% endif %}>
                       <div class="row">
                         {{ field.errors }}
-                        <div class="col-sm-2 text-left">{{ field.label_tag }}</div>
-                        <div class="col-sm-10 text-left">{{ field }}</div>
+                        <div class="col-sm-2 text-start">{{ field.label_tag }}</div>
+                        <div class="col-sm-10 text-start">{{ field }}</div>
                         <div class="help-block red">
                           {% if field.field.help_text %}
                             {{ field.field.help_text|safe }}
@@ -764,8 +760,8 @@
                 </h3>
               </div>
               <div class="card-body">
-                <div class="form-group">
-                  <input type="submit" class="btn {{ jazzmin_ui.button_classes.success }} form-control" name="confirm" value="{% trans 'Submit' %}" title="Submit import request">
+                <div class="mb-3">
+                  <input type="submit" class="btn {{ jazzmin_ui.button_classes.success }} w-100" name="confirm" value="{% trans 'Submit' %}" title="Submit import request">
                 </div>
               </div>
             </div>

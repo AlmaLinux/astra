@@ -277,7 +277,7 @@ async function handleBulkAction(payload: BulkSubmitPayload): Promise<void> {
     </template>
 
     <template #footer-meta="{ selectedCount }">
-      <span v-if="selectedCount > 0" class="ml-2">Selected: {{ selectedCount }}</span>
+      <span v-if="selectedCount > 0" class="ms-2">Selected: {{ selectedCount }}</span>
     </template>
 
     <template #row-cells="{ row }">
@@ -321,7 +321,7 @@ async function handleBulkAction(payload: BulkSubmitPayload): Promise<void> {
         <td>{{ formatDateTime(invitationRow(row).accepted_at || null) }}</td>
       </template>
 
-      <td class="text-right">
+      <td class="text-end">
         <form v-if="scope === 'pending' && bootstrap.canResend" class="d-inline" @submit.prevent="handleResend(invitationRow(row).invitation_id)">
           <button
             type="submit"

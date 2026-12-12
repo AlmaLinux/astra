@@ -99,17 +99,17 @@ function onPageChange(pageNumber: number): void {
     </template>
 
     <template #footer-meta="{ selectedCount }">
-      <span v-if="selectedCount > 0" class="ml-2">Selected: {{ selectedCount }}</span>
+      <span v-if="selectedCount > 0" class="ms-2">Selected: {{ selectedCount }}</span>
     </template>
 
     <template #row-extra-columns="{ row }">
       <td class="align-top">
         {{ row.membership_type.name }}
         <div v-if="row.is_renewal || isInKindRenewal(row.dues)" class="mt-1 d-flex flex-wrap" style="gap: .25rem;">
-          <span v-if="row.is_renewal" class="badge badge-primary">Renewal</span>
+          <span v-if="row.is_renewal" class="badge text-bg-primary">Renewal</span>
           <span
             v-if="isInKindRenewal(row.dues)"
-            class="badge badge-info"
+            class="badge text-bg-info"
             :data-membership-request-dues="row.request_id"
             :title="inKindDuesSummary(row.dues)"
           >In-kind</span>
@@ -118,8 +118,8 @@ function onPageChange(pageNumber: number): void {
           <summary class="small text-muted">Request responses</summary>
           <div class="mt-2">
             <div v-for="response in row.responses" :key="response.question">
-              <div class="small text-muted font-weight-bold">{{ response.question }}</div>
-              <div class="small" style="white-space: pre-wrap;" v-html="response.answer_html"></div>
+              <div class="small text-muted fw-bold">{{ response.question }}</div>
+              <div class="small text-break" style="white-space: pre-wrap;" v-html="response.answer_html"></div>
             </div>
           </div>
         </details>
@@ -129,7 +129,7 @@ function onPageChange(pageNumber: number): void {
     <template #empty-state>
       <template v-if="selectedFilter !== 'all'">
         No requests match this filter.
-        <a :href="bootstrap.clearFilterUrl" class="ml-1">Clear filter</a>
+        <a :href="bootstrap.clearFilterUrl" class="ms-1">Clear filter</a>
       </template>
       <template v-else>No pending requests.</template>
     </template>

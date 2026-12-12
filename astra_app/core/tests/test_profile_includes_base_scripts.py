@@ -37,5 +37,5 @@ class ProfileIncludesBaseScriptsTests(TestCase):
 
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, 'src="/static/admin/js/vendor/jquery/jquery.js"')
-        self.assertContains(resp, 'src="/static/vendor/bootstrap/js/bootstrap.min.js"')
+        self.assertContains(resp, 'src="/static/vendor/bootstrap/js/bootstrap.bundle.min.js"')
         self.assertContains(resp, 'src="/static/vendor/adminlte/js/adminlte.min.js"')

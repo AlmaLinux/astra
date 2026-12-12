@@ -100,25 +100,25 @@ onMounted(async () => {
             <input type="hidden" name="csrfmiddlewaretoken" :value="bootstrap.csrfToken">
             <input type="hidden" name="action" value="upload">
 
-            <div class="form-row">
-              <div class="form-group col-md-5">
-                <label for="mail-images-upload-path" class="mb-1">Folder (optional)</label>
+            <div class="row gx-2">
+              <div class="mb-3 col-md-5">
+                <label for="mail-images-upload-path" class="form-label mb-1">Folder (optional)</label>
                 <input id="mail-images-upload-path" type="text" class="form-control" name="upload_path" placeholder="e.g. logos" autocomplete="off">
                 <small class="form-text text-muted">Stored under <code>{{ payload.mailImagesPrefix }}</code>. Do not include <code>..</code>.</small>
               </div>
 
-              <div class="form-group col-md-5">
-                <label for="mail-images-upload-files" class="mb-1">Files</label>
+              <div class="mb-3 col-md-5">
+                <label for="mail-images-upload-files" class="form-label mb-1">Files</label>
                 <input id="mail-images-upload-files" type="file" class="form-control" name="files" multiple accept="image/*">
               </div>
 
-              <div class="form-group col-md-2 d-flex align-items-end">
+              <div class="mb-3 col-md-2 d-flex align-items-end">
                 <div class="w-100">
-                  <div class="custom-control custom-checkbox mb-2">
-                    <input id="mail-images-overwrite" type="checkbox" class="custom-control-input" name="overwrite" value="1">
-                    <label class="custom-control-label" for="mail-images-overwrite">Overwrite</label>
+                  <div class="form-check mb-2">
+                    <input id="mail-images-overwrite" type="checkbox" class="form-check-input" name="overwrite" value="1">
+                    <label class="form-check-label" for="mail-images-overwrite">Overwrite</label>
                   </div>
-                  <button type="submit" class="btn btn-primary btn-block" title="Upload selected images">Upload</button>
+                  <button type="submit" class="btn btn-primary w-100" title="Upload selected images">Upload</button>
                 </div>
               </div>
             </div>
@@ -139,7 +139,7 @@ onMounted(async () => {
                 <th style="width: 140px;">Size</th>
                 <th style="width: 220px;">Modified</th>
                 <th style="width: 420px;">URL</th>
-                <th class="text-right" style="width: 160px;">Actions</th>
+                <th class="text-end" style="width: 160px;">Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -149,20 +149,20 @@ onMounted(async () => {
                 </td>
                 <td>
                   <div class="small text-muted">{{ payload.mailImagesPrefix }}</div>
-                  <div class="font-weight-bold">{{ image.relativeKey }}</div>
+                  <div class="fw-bold">{{ image.relativeKey }}</div>
                 </td>
                 <td class="text-muted">{{ image.sizeBytes }} bytes</td>
                 <td class="text-muted">{{ formatModifiedAt(image.modifiedAt) }}</td>
                 <td>
                   <input type="text" class="form-control form-control-sm" :value="image.url" readonly>
                 </td>
-                <td class="text-right">
+                <td class="text-end">
                   <a class="btn btn-sm btn-outline-secondary" :href="image.url" target="_blank" rel="noopener" title="Download this image">Download</a>
                   <button
                     type="button"
                     class="btn btn-sm btn-outline-danger"
-                    data-toggle="modal"
-                    data-target="#delete-mail-image-modal"
+                    data-bs-toggle="modal"
+                    data-bs-target="#delete-mail-image-modal"
                     title="Delete this image"
                     @click="openDeleteModal(image)"
                   >Delete</button>
@@ -181,18 +181,16 @@ onMounted(async () => {
           <div class="modal-content">
             <div class="modal-header">
               <h5 class="modal-title">Delete image</h5>
-              <button type="button" class="close" data-dismiss="modal" aria-label="Close" title="Close dialog">
-                <span aria-hidden="true">&times;</span>
-              </button>
+              <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close" title="Close dialog"></button>
             </div>
             <div class="modal-body">
-              <div class="mb-3 text-left">Delete <strong>{{ deleteTarget?.relativeKey || "" }}</strong>?</div>
+              <div class="mb-3 text-start">Delete <strong>{{ deleteTarget?.relativeKey || "" }}</strong>?</div>
               <form :action="bootstrap.submitUrl" method="post" class="m-0">
                 <input type="hidden" name="csrfmiddlewaretoken" :value="bootstrap.csrfToken">
                 <input type="hidden" name="action" value="delete">
                 <input type="hidden" name="key" :value="deleteTarget?.key || ''">
                 <div class="d-flex justify-content-between">
-                  <button type="button" class="btn btn-secondary" data-dismiss="modal" aria-label="Cancel" title="Close dialog without deleting">Cancel</button>
+                  <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" aria-label="Cancel" title="Close dialog without deleting">Cancel</button>
                   <button type="submit" class="btn btn-danger" title="Delete this image">Delete</button>
                 </div>
               </form>

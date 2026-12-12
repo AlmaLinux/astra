@@ -8,7 +8,7 @@ async function loginViaForm(page: Page, username: string, password: string): Pro
 }
 
 async function ensureMembershipManagementOpen(page: Page): Promise<void> {
-  // AdminLTE wires treeview clicks on window load; an earlier click just follows href="#".
+  // AdminLTE's script at the end of the page wires treeview clicks; an earlier click just follows href="#".
   await page.waitForLoadState("load");
   const requestsLink = page.getByRole("link", { name: /Requests/ });
   if (!(await requestsLink.isVisible())) {

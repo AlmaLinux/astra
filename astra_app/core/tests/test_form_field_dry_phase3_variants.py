@@ -17,19 +17,18 @@ class FormFieldDryPhase3VariantTests(SimpleTestCase):
         checkbox_html = Template(
             "{% include 'core/_form_field_checkbox.html' with field=form.over_16 %}"
         ).render(Context({"form": invalid_form}))
-        self.assertIn('class="form-group form-check"', checkbox_html)
+        self.assertIn('class="mb-3 form-check"', checkbox_html)
         self.assertIn('class="form-check-label"', checkbox_html)
         self.assertIn('invalid-feedback', checkbox_html)
 
         input_group_html = Template(
             "{% include 'core/_form_field_input_group.html' with field=form.github prefix='@' %}"
         ).render(Context({"form": invalid_form}))
-        self.assertIn('class="input-group"', input_group_html)
-        self.assertIn('class="input-group-prepend"', input_group_html)
-        self.assertIn('class="input-group-text"', input_group_html)
+        # Bootstrap 5 input groups take the addon as a direct child, with no prepend wrapper.
+        self.assertRegex(input_group_html, r'<div class="input-group">\s*<span class="input-group-text">@</span>')
 
         inner_html = Template(
             "{% include 'core/_form_field_inner.html' with field=form.country_code %}"
         ).render(Context({"form": invalid_form}))
-        self.assertNotIn('class="form-group', inner_html)
+        self.assertNotIn('class="mb-3', inner_html)
         self.assertIn('Country help', inner_html)

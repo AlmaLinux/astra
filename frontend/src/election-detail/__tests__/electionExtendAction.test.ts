@@ -55,7 +55,7 @@ describe("ElectionExtendAction", () => {
 
     await wrapper.get("button.btn-warning").trigger("click");
 
-    expect(wrapper.get("#extend-end-datetime").element.closest(".form-group")?.className).toBe("form-group mb-0");
+    expect(wrapper.get("#extend-end-datetime").element.parentElement?.className).toBe("mb-0");
   });
 
   it("renders API errors when the extend request fails", async () => {

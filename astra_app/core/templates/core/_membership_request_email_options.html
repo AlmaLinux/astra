@@ -13,12 +13,12 @@ Optional:
 - skip_field_name: str (default: skip_email)
 {% endcomment %}
 
-<div class="form-group">
-  <label for="{{ email_select_id }}">Email template</label>
+<div class="mb-3">
+  <label class="form-label" for="{{ email_select_id }}">Email template</label>
   <select
     id="{{ email_select_id }}"
     name="{{ template_field_name|default:'email_template' }}"
-    class="custom-select"
+    class="form-select"
     aria-label="Email template"
   >
     {% for tpl in email_templates %}
@@ -30,7 +30,7 @@ Optional:
   <div class="text-muted small mt-1">Used for the automatic email.</div>
 </div>
 
-<div class="form-group form-check mb-3">
+<div class="form-check mb-3">
   <input
     type="checkbox"
     class="form-check-input js-skip-auto-email"

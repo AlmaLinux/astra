@@ -50,7 +50,7 @@ class OrganizationEditForm(StyledModelForm):
         required=False,
         widget=forms.Select(
             attrs={
-                "class": "form-control alx-select2",
+                "class": "form-select alx-select2",
                 "data-placeholder": "Search users…",
             }
         ),

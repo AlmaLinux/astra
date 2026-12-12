@@ -799,15 +799,15 @@ onMounted(async () => {
           <div class="card">
             <div class="card-header d-flex align-items-center" style="gap: .5rem;">
               <h3 class="card-title mb-0">Group info</h3>
-              <div v-if="groupInfo.is_sponsor" class="card-tools ml-auto">
+              <div v-if="groupInfo.is_sponsor" class="card-tools ms-auto">
                 <a :href="groupEditHref(groupInfo.cn)" class="btn btn-sm btn-outline-primary" title="Edit group details">
-                  <i class="fas fa-edit mr-1"></i> Edit group
+                  <i class="fas fa-edit me-1"></i> Edit group
                 </a>
               </div>
             </div>
             <ul class="list-group list-group-flush">
               <li v-if="groupInfo.description" class="list-group-item d-flex justify-content-between align-items-center">
-                <strong class="profile-attr-label mr-2" title="Description"><i class="fas fa-align-left"></i> Description</strong>
+                <strong class="profile-attr-label me-2" title="Description"><i class="fas fa-align-left"></i> Description</strong>
                 <div class="profile-attr-value text-end">{{ groupInfo.description }}</div>
               </li>
 
@@ -824,7 +824,7 @@ onMounted(async () => {
               <li v-if="groupInfo.fas_irc_channels.length" class="list-group-item d-flex justify-content-between">
                 <strong class="profile-attr-label" title="Chat channels"><i class="fas fa-comments"></i> Chat</strong>
                 <div class="profile-attr-value text-end">
-                  <div v-for="item in groupChatLinks" :key="item.raw" class="mb-0 text-monospace profile-chat-item">
+                  <div v-for="item in groupChatLinks" :key="item.raw" class="mb-0 font-monospace profile-chat-item">
                     <a v-if="item.link" :href="item.link.href" :target="item.link.external ? '_blank' : undefined" :title="item.link.title" rel="noopener noreferrer">{{ item.link.display }}</a>
                     <template v-else>{{ item.raw }}</template>
                   </div>
@@ -840,8 +840,8 @@ onMounted(async () => {
                 <strong class="profile-attr-label" title="Required agreements"><i class="fas fa-file-signature"></i> Agreements</strong>
                 <div class="profile-attr-value text-end">
                   <div v-for="a in groupInfo.required_agreements" :key="a.cn" class="mb-1">
-                    <span v-if="a.signed" class="badge badge-success">{{ a.cn }} (Signed)</span>
-                    <a v-else :href="agreementDetailHref(a.cn)" class="badge badge-warning">{{ a.cn }} (Unsigned)</a>
+                    <span v-if="a.signed" class="badge text-bg-success">{{ a.cn }} (Signed)</span>
+                    <a v-else :href="agreementDetailHref(a.cn)" class="badge text-bg-warning">{{ a.cn }} (Unsigned)</a>
                   </div>
                   <div class="small text-muted mt-1">
                     Sign agreements in <a :href="bootstrap.agreementsListUrl">Settings → Agreements</a>.
@@ -867,7 +867,7 @@ onMounted(async () => {
                   <div class="flex-grow-1" style="min-width: 0;">
                     <select
                       name="username"
-                      class="form-control alx-select2"
+                      class="form-select alx-select2"
                       data-result-kind="users"
                       :data-ajax-url="bootstrap.userSearchApiUrl"
                       data-placeholder="Add member by username"
@@ -894,7 +894,7 @@ onMounted(async () => {
                   <div class="flex-grow-1" style="min-width: 0;">
                     <select
                       name="group_name"
-                      class="form-control alx-select2"
+                      class="form-select alx-select2"
                       data-result-kind="groups"
                       :data-ajax-url="bootstrap.groupSearchApiUrl"
                       data-placeholder="Add member group by name"
@@ -987,31 +987,29 @@ onMounted(async () => {
       <div class="card">
         <div class="card-header d-flex align-items-center" style="gap: .5rem;">
           <h3 class="card-title mb-0">Member{{ membersCount === 1 ? "" : "s" }}</h3>
-          <div class="card-tools ml-auto">
+          <div class="card-tools ms-auto">
             <form method="get" class="input-group input-group-sm" style="width: 220px;" @submit.prevent="onMemberSearch">
               <input
                 v-model="q"
                 type="text"
                 name="q"
-                class="form-control float-right"
+                class="form-control float-end"
                 placeholder="Search members..."
                 aria-label="Search members"
               >
-              <div class="input-group-append">
-                <button
-                  v-if="q"
-                  type="button"
-                  class="btn btn-default"
-                  aria-label="Clear search"
-                  title="Clear search filter"
-                  @click="clearMemberSearch"
-                >
-                  <i class="fas fa-times" />
-                </button>
-                <button type="submit" class="btn btn-default" aria-label="Search" title="Search group members">
-                  <i class="fas fa-search" />
-                </button>
-              </div>
+              <button
+                v-if="q"
+                type="button"
+                class="btn btn-outline-secondary"
+                aria-label="Clear search"
+                title="Clear search filter"
+                @click="clearMemberSearch"
+              >
+                <i class="fas fa-times" />
+              </button>
+              <button type="submit" class="btn btn-outline-secondary" aria-label="Search" title="Search group members">
+                <i class="fas fa-search" />
+              </button>
             </form>
           </div>
         </div>
@@ -1075,9 +1073,7 @@ onMounted(async () => {
           <div class="modal-content">
             <div class="modal-header">
               <h5 class="modal-title">{{ confirmModalTitle() }}</h5>
-              <button type="button" class="close" aria-label="Close" @click="closeConfirmModal">
-                <span aria-hidden="true">&times;</span>
-              </button>
+              <button type="button" class="btn-close" aria-label="Close" @click="closeConfirmModal"></button>
             </div>
             <div class="modal-body">
               <p class="mb-0">{{ confirmModalBody() }}</p>

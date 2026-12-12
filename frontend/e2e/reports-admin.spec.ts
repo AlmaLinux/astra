@@ -14,7 +14,7 @@ async function logoutViaForm(page: Page): Promise<void> {
 }
 
 async function ensureMembershipManagementOpen(page: Page): Promise<void> {
-  // AdminLTE wires treeview clicks on window load; an earlier click just follows href="#".
+  // AdminLTE's script at the end of the page wires treeview clicks; an earlier click just follows href="#".
   await page.waitForLoadState("load");
   const auditLink = page.getByRole("link", { name: /Audit Log/ });
   if (!(await auditLink.isVisible())) {
@@ -170,7 +170,9 @@ test("reports-admin-django-admin-and-imports", async ({ page }) => {
   await expect(page.locator("#csv-header-preview")).toBeVisible();
   await uploadAndPreviewIfNeeded(page);
   await expect(page.getByText("Organizations to Import", { exact: true })).toBeVisible();
-  await expect(page.getByRole("combobox", { name: "Unclaimed", exact: true })).toBeVisible();
+  const representative = page.getByRole("combobox", { name: "Representative for Wave 7 Browser Org", exact: true });
+  await expect(representative).toBeVisible();
+  await expect(representative.locator("option:checked")).toHaveText("Unclaimed");
 
   await page.goto("/admin/core/organizationmembershipcsvimportlink/import/");
   await page.selectOption("#id_membership_type", { index: 1 });

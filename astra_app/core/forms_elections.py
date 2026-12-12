@@ -47,7 +47,7 @@ class ElectionDetailsForm(StyledModelForm):
         choices=[("", "")],
         widget=forms.Select(
             attrs={
-                "class": "form-control alx-select2",
+                "class": "form-select alx-select2",
                 "data-ajax-url": "/groups/search/",
                 "data-placeholder": "(no group restriction)",
             }
@@ -195,8 +195,8 @@ class ElectionVotingEmailForm(StyledForm):
 
 
 class CandidateWizardForm(StyledModelForm):
-    freeipa_username = forms.ChoiceField(required=True, choices=[], widget=forms.Select(attrs={"class": "form-control alx-select2"}))
-    nominated_by = forms.ChoiceField(required=True, choices=[], widget=forms.Select(attrs={"class": "form-control alx-select2"}))
+    freeipa_username = forms.ChoiceField(required=True, choices=[], widget=forms.Select(attrs={"class": "form-select alx-select2"}))
+    nominated_by = forms.ChoiceField(required=True, choices=[], widget=forms.Select(attrs={"class": "form-select alx-select2"}))
 
     class Meta:
         model = Candidate
@@ -236,7 +236,7 @@ class ExclusionGroupWizardForm(StyledModelForm):
     candidate_usernames = forms.MultipleChoiceField(
         required=False,
         choices=[],
-        widget=forms.SelectMultiple(attrs={"class": "form-control", "multiple": "multiple", "size": "6"}),
+        widget=forms.SelectMultiple(attrs={"class": "form-select", "multiple": "multiple", "size": "6"}),
         help_text="Select candidates included in this group.",
     )
 

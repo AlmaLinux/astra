@@ -14,12 +14,12 @@ class FormFieldDryPhase2TemplateTests(SimpleTestCase):
 
         rendered = Template(
             "{% include 'core/_form_field.html' with "
-            "field=form.name wrapper_class='mb-0 col-md-6' "
+            "field=form.name wrapper_class='col-md-6' "
             "help_text_override='Custom helper text' "
             "show_label=True show_errors=True show_help=True %}"
         ).render(Context({"form": invalid_form}))
 
-        self.assertIn('class="form-group mb-0 col-md-6"', rendered)
+        self.assertIn('class="mb-3 col-md-6"', rendered)
         self.assertIn("<label", rendered)
         self.assertIn("invalid-feedback", rendered)
         self.assertNotIn("Original help", rendered)

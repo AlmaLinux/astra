@@ -367,7 +367,7 @@ onBeforeUnmount(() => {
                 <i
                   v-if="election.status === 'open'"
                   class="fas fa-info-circle text-muted"
-                  data-toggle="tooltip"
+                  data-bs-toggle="tooltip"
                   title="Election administrators may extend the end date if quorum is not reached."
                 ></i>
               </dd>
@@ -410,8 +410,8 @@ onBeforeUnmount(() => {
                     {{ election.turnout_stats.required_participating_voter_count }} voters and
                     {{ election.turnout_stats.required_participating_vote_weight_total }} vote weight
                     ({{ election.turnout_stats.quorum_percent }}%)
-                    <span v-if="election.turnout_stats.quorum_met" class="ml-1 badge badge-success">met</span>
-                    <span v-else class="ml-1 badge badge-danger">not met</span>
+                    <span v-if="election.turnout_stats.quorum_met" class="ms-1 badge text-bg-success">met</span>
+                    <span v-else class="ms-1 badge text-bg-danger">not met</span>
                   </template>
                   <template v-else>not required</template>
                 </div>
@@ -431,7 +431,7 @@ onBeforeUnmount(() => {
                     :aria-valuemax="election.turnout_stats.eligible_voter_count"
                     :style="{ width: `${election.turnout_stats.participating_voter_percent}%` }"
                   >
-                    <span class="sr-only">{{ election.turnout_stats.participating_voter_percent }}% Complete</span>
+                    <span class="visually-hidden">{{ election.turnout_stats.participating_voter_percent }}% Complete</span>
                   </div>
                 </div>
 
@@ -449,7 +449,7 @@ onBeforeUnmount(() => {
                     :aria-valuemax="election.turnout_stats.eligible_vote_weight_total"
                     :style="{ width: `${election.turnout_stats.participating_vote_weight_percent}%` }"
                   >
-                    <span class="sr-only">{{ election.turnout_stats.participating_vote_weight_percent }}% Complete</span>
+                    <span class="visually-hidden">{{ election.turnout_stats.participating_vote_weight_percent }}% Complete</span>
                   </div>
                 </div>
               </div>
@@ -471,8 +471,8 @@ onBeforeUnmount(() => {
                       {{ election.turnout_stats.required_participating_voter_count }} voters and
                       {{ election.turnout_stats.required_participating_vote_weight_total }} vote weight
                       ({{ election.turnout_stats.quorum_percent }}%)
-                      <span v-if="election.turnout_stats.quorum_met" class="ml-1 badge badge-success">met</span>
-                      <span v-else class="ml-1 badge badge-danger">not met</span>
+                      <span v-if="election.turnout_stats.quorum_met" class="ms-1 badge text-bg-success">met</span>
+                      <span v-else class="ms-1 badge text-bg-danger">not met</span>
                     </template>
                     <template v-else>not required</template>
                   </div>
@@ -484,7 +484,7 @@ onBeforeUnmount(() => {
                   </div>
                   <div class="progress mb-2">
                     <div class="progress-bar bg-success" role="progressbar" :aria-valuenow="election.turnout_stats.participating_voter_count" aria-valuemin="0" :aria-valuemax="election.turnout_stats.eligible_voter_count" :style="{ width: `${election.turnout_stats.participating_voter_percent}%` }">
-                      <span class="sr-only">{{ election.turnout_stats.participating_voter_percent }}% Complete</span>
+                      <span class="visually-hidden">{{ election.turnout_stats.participating_voter_percent }}% Complete</span>
                     </div>
                   </div>
 
@@ -495,7 +495,7 @@ onBeforeUnmount(() => {
                   </div>
                   <div class="progress mb-0">
                     <div class="progress-bar bg-info" role="progressbar" :aria-valuenow="election.turnout_stats.participating_vote_weight_total" aria-valuemin="0" :aria-valuemax="election.turnout_stats.eligible_vote_weight_total" :style="{ width: `${election.turnout_stats.participating_vote_weight_percent}%` }">
-                      <span class="sr-only">{{ election.turnout_stats.participating_vote_weight_percent }}% Complete</span>
+                      <span class="visually-hidden">{{ election.turnout_stats.participating_vote_weight_percent }}% Complete</span>
                     </div>
                   </div>
                 </div>
@@ -532,7 +532,7 @@ onBeforeUnmount(() => {
                       <div v-if="candidate.avatar_url" style="float:left; margin-right:1rem; margin-bottom:0.5rem;">
                         <img
                           :src="candidate.avatar_url"
-                          class="img-circle"
+                          class="rounded-circle"
                           style="width:120px;height:120px;object-fit:cover;"
                           alt="Avatar"
                           :title="candidate.full_name"

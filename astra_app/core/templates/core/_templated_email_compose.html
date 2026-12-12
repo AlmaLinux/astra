@@ -10,7 +10,7 @@
     <div class="card-header">
       <div class="d-flex align-items-center justify-content-between flex-wrap" style="gap: .5rem;">
         <h3 class="card-title mb-0">{{ card_title|default:"Compose email" }}</h3>
-        <span class="badge badge-warning d-none" data-compose-unsaved-badge>Unsaved changes</span>
+        <span class="badge text-bg-warning d-none" data-compose-unsaved-badge>Unsaved changes</span>
       </div>
     </div>
     <div class="card-body">
@@ -20,9 +20,9 @@
           <div class="text-muted small mb-2">{{ compose_description }}</div>
         {% endif %}
 
-        <div class="form-group mb-2">
-          <label>Email template</label>
-          <select class="form-control" name="email_template_id">
+        <div class="mb-2">
+          <label class="form-label">Email template</label>
+          <select class="form-select" name="email_template_id">
             <option value="">(None)</option>
             {% with data_selected=form.data|dict_get:"email_template_id" %}
               {% with initial_selected=form.initial|dict_get:"email_template_id" %}
@@ -74,7 +74,7 @@
                       <td>
                         <code>{% templatetag openvariable %} {{ var }} {% templatetag closevariable %}</code>
                       </td>
-                      <td><span class="text-monospace">{{ example }}</span></td>
+                      <td><span class="font-monospace">{{ example }}</span></td>
                     </tr>
                   {% endfor %}
                 </tbody>
@@ -95,7 +95,7 @@
 
     <div class="row">
       <div class="col-md">
-        <label for="id_html_content">HTML content</label>
+        <label class="form-label" for="id_html_content">HTML content</label>
         {% include 'core/_form_field_inner.html' with field=form.html_content show_label=0 show_help=0 %}
       </div>
 
@@ -113,7 +113,7 @@
       </div>
 
       <div class="col-md">
-        <label for="id_text_content">Text content</label>
+        <label class="form-label" for="id_text_content">Text content</label>
         {% include 'core/_form_field_inner.html' with field=form.text_content show_label=0 show_help=0 %}
       </div>
     </div>

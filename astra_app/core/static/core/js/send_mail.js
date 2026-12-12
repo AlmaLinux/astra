@@ -31,7 +31,7 @@
     if (!el) return;
     el.innerHTML = `
      <div class="spinner-border spinner-border-sm" style="vertical-align: middle;" role="status">
-       <span class="sr-only">Loading...</span>
+       <span class="visually-hidden">Loading...</span>
      </div>
     `;
 
@@ -39,7 +39,7 @@
     if (sendCount) {
       sendCount.innerHTML = `
        <div class="spinner-border spinner-border-sm" style="vertical-align: middle;" role="status">
-         <span class="sr-only">Loading...</span>
+         <span class="visually-hidden">Loading...</span>
        </div>
       `;
     }
@@ -130,29 +130,7 @@
     }
     if (!target) return;
 
-    // Bootstrap 4 tabs are jQuery-powered. Use it if available.
-    if (window.jQuery && window.jQuery.fn && window.jQuery.fn.tab) {
-      window.jQuery(target).tab('show');
-      return;
-    }
-
-    // Fallback: toggle classes manually.
-    for (var j = 0; j < tabs.length; j++) {
-      tabs[j].classList.remove('active');
-    }
-    target.classList.add('active');
-
-    var panes = document.querySelectorAll('#send-mail-recipient-tab-content .tab-pane');
-    for (var k = 0; k < panes.length; k++) {
-      panes[k].classList.remove('active');
-      panes[k].classList.remove('show');
-    }
-    var paneId = String(target.getAttribute('href') || '').replace(/^#/, '');
-    var pane = paneId ? document.getElementById(paneId) : null;
-    if (pane) {
-      pane.classList.add('active');
-      pane.classList.add('show');
-    }
+    window.bootstrap.Tab.getOrCreateInstance(target).show();
   }
 
   function hideRecipientsWarning(kind) {
@@ -425,11 +403,6 @@
       tabLinks[i].addEventListener('shown.bs.tab', syncRecipientModeFromTabs);
       tabLinks[i].addEventListener('shown.bs.tab', hideRecipientsWarning);
       tabLinks[i].addEventListener('shown.bs.tab', maybeAutoloadPreviewForActiveTab);
-      tabLinks[i].addEventListener('click', hideRecipientsWarning);
-      // Fallback for non-Bootstrap environments: run after click.
-      tabLinks[i].addEventListener('click', function () {
-        window.setTimeout(maybeAutoloadPreviewForActiveTab, 0);
-      });
     }
 
     var loadFileBtn = $('send-mail-load-file-btn');

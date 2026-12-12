@@ -55,15 +55,15 @@
     var html = '';
     if (hasDirectoryAccess) {
       html += '<h6 class="dropdown-header">Users</h6>' +
-              '<div class="dropdown-item text-muted"><i class="fas fa-circle-notch fa-spin mr-2"></i>Searching\u2026</div>' +
+              '<div class="dropdown-item text-muted"><i class="fas fa-circle-notch fa-spin me-2"></i>Searching\u2026</div>' +
               '<div class="dropdown-divider"></div>';
     }
     html += '<h6 class="dropdown-header">Groups</h6>' +
-            '<div class="dropdown-item text-muted"><i class="fas fa-circle-notch fa-spin mr-2"></i>Searching\u2026</div>';
+            '<div class="dropdown-item text-muted"><i class="fas fa-circle-notch fa-spin me-2"></i>Searching\u2026</div>';
     if (hasDirectoryAccess) {
       html += '<div class="dropdown-divider"></div>' +
               '<h6 class="dropdown-header">Organizations</h6>' +
-              '<div class="dropdown-item text-muted"><i class="fas fa-circle-notch fa-spin mr-2"></i>Searching\u2026</div>';
+              '<div class="dropdown-item text-muted"><i class="fas fa-circle-notch fa-spin me-2"></i>Searching\u2026</div>';
     }
     menu.innerHTML = html;
     showMenu();
@@ -84,8 +84,8 @@
           var username = escapeHtml(u.username || '');
           var fullName = escapeHtml(u.full_name || '');
           html += '<a class="dropdown-item" href="/user/' + encodeURIComponent(u.username) + '/">' +
-                  '<div class="font-weight-bold" ' + TRUNC + '>' + username + '</div>' +
-                  (fullName ? '<div class="text-muted text-sm" ' + TRUNC + '>' + fullName + '</div>' : '') +
+                  '<div class="fw-bold" ' + TRUNC + '>' + username + '</div>' +
+                  (fullName ? '<div class="text-muted small" ' + TRUNC + '>' + fullName + '</div>' : '') +
                   '</a>';
         }
       }
@@ -101,8 +101,8 @@
         var cn = escapeHtml(g.cn || '');
         var desc = escapeHtml(g.description || '');
         html += '<a class="dropdown-item" href="/group/' + encodeURIComponent(g.cn) + '/">' +
-                '<div class="font-weight-bold" ' + TRUNC + '>' + cn + '</div>' +
-                (desc ? '<div class="text-muted text-sm" ' + TRUNC + '>' + desc + '</div>' : '') +
+                '<div class="fw-bold" ' + TRUNC + '>' + cn + '</div>' +
+                (desc ? '<div class="text-muted small" ' + TRUNC + '>' + desc + '</div>' : '') +
                 '</a>';
       }
     }
@@ -118,7 +118,7 @@
           var o = orgs[k];
           var orgName = escapeHtml(o.name || '');
           html += '<a class="dropdown-item" href="/organization/' + encodeURIComponent(o.id) + '/">' +
-                  '<div class="font-weight-bold" ' + TRUNC + '>' + orgName + '</div>' +
+                  '<div class="fw-bold" ' + TRUNC + '>' + orgName + '</div>' +
                   '</a>';
         }
       }

@@ -125,25 +125,23 @@ function segmentKey(segment: AuditLogRequestResponseSegment, index: number): str
           v-model="searchText"
           type="text"
           name="q"
-          class="form-control float-right"
+          class="form-control float-end"
           placeholder="Search"
           aria-label="Search membership audit log"
         >
-        <div class="input-group-append">
-          <button
-            v-if="hasSearchValue"
-            type="button"
-            class="btn btn-default"
-            aria-label="Clear search"
-            title="Clear search filter"
-            @click="clearSearch"
-          >
-            <i class="fas fa-times" />
-          </button>
-          <button type="submit" class="btn btn-default" aria-label="Search" title="Search audit log">
-            <i class="fas fa-search" />
-          </button>
-        </div>
+        <button
+          v-if="hasSearchValue"
+          type="button"
+          class="btn btn-outline-secondary"
+          aria-label="Clear search"
+          title="Clear search filter"
+          @click="clearSearch"
+        >
+          <i class="fas fa-times" />
+        </button>
+        <button type="submit" class="btn btn-outline-secondary" aria-label="Search" title="Search audit log">
+          <i class="fas fa-search" />
+        </button>
       </form>
     </template>
 
@@ -177,7 +175,7 @@ function segmentKey(segment: AuditLogRequestResponseSegment, index: number): str
             target="_blank"
             rel="noopener"
             title="Download the invoice (PDF)"
-          ><i class="fas fa-file-pdf mr-1" />{{ asRow(row).invoice?.number }}</a>
+          ><i class="fas fa-file-pdf me-1" />{{ asRow(row).invoice?.number }}</a>
           <span v-else>{{ asRow(row).invoice?.number }}</span>
         </div>
         <div v-if="asRow(row).representative" class="small text-muted">
@@ -201,7 +199,7 @@ function segmentKey(segment: AuditLogRequestResponseSegment, index: number): str
           <summary class="small text-muted">Request responses</summary>
           <div class="mt-2">
             <div v-for="responseItem in asRow(row).request?.responses || []" :key="responseItem.question">
-              <div class="small text-muted font-weight-bold">{{ responseItem.question }}</div>
+              <div class="small text-muted fw-bold">{{ responseItem.question }}</div>
               <div class="small" style="white-space: pre-wrap;">
                 <template v-for="(segment, index) in responseItem.segments" :key="segmentKey(segment, index)">
                   <a v-if="segment.kind === 'link' && segment.url" :href="segment.url">{{ segment.text }}</a>

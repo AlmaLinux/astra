@@ -83,10 +83,8 @@ const terminationMatches = computed(
     <div class="modal-dialog" role="document">
       <div class="modal-content">
         <div class="modal-header">
-          <h5 class="modal-title mb-0 mr-3" :id="`${modalId}-label`">Manage membership: {{ membershipType.name }} for {{ targetName }}</h5>
-          <button type="button" class="close" data-dismiss="modal" aria-label="Close" title="Close dialog">
-            <span aria-hidden="true">&times;</span>
-          </button>
+          <h5 class="modal-title mb-0 me-3" :id="`${modalId}-label`">Manage membership: {{ membershipType.name }} for {{ targetName }}</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close" title="Close dialog"></button>
         </div>
 
         <div class="modal-body">
@@ -96,8 +94,8 @@ const terminationMatches = computed(
 
             <div v-if="expiresLabel" class="mb-3">Current expiration: {{ expiresLabel }}</div>
 
-            <div class="form-group">
-              <label :for="`${modalId}-expires-on`">Expiration date</label>
+            <div class="mb-3">
+              <label class="form-label" :for="`${modalId}-expires-on`">Expiration date</label>
               <input
                 :id="`${modalId}-expires-on`"
                 v-model="expiresOn"
@@ -110,8 +108,8 @@ const terminationMatches = computed(
               <small class="form-text text-muted">Expiration is an end-of-day date in UTC.</small>
             </div>
 
-            <div class="form-group">
-              <label :for="`${modalId}-expiration-reason`">Reason for the expiration change</label>
+            <div class="mb-3">
+              <label class="form-label" :for="`${modalId}-expiration-reason`">Reason for the expiration change</label>
               <textarea
                 :id="`${modalId}-expiration-reason`"
                 v-model="expirationReason"
@@ -130,8 +128,8 @@ const terminationMatches = computed(
                 :default-usd="membershipType.annualDuesUsd"
               />
 
-              <div class="form-group">
-                <label :for="`${modalId}-dues-reason`">Reason for the dues change</label>
+              <div class="mb-3">
+                <label class="form-label" :for="`${modalId}-dues-reason`">Reason for the dues change</label>
                 <textarea
                   :id="`${modalId}-dues-reason`"
                   v-model="duesReason"
@@ -147,7 +145,7 @@ const terminationMatches = computed(
             </div>
 
             <div class="d-flex justify-content-between">
-              <button type="button" class="btn btn-secondary" data-dismiss="modal" title="Close dialog without saving">Cancel</button>
+              <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" title="Close dialog without saving">Cancel</button>
               <GuardedButton
                 type="submit"
                 class="btn btn-primary"
@@ -159,15 +157,15 @@ const terminationMatches = computed(
 
           <div class="mt-4 pt-3 border-top">
             <div class="border border-danger rounded p-3 bg-light">
-              <div class="font-weight-bold text-danger mb-1">Danger zone</div>
+              <div class="fw-bold text-danger mb-1">Danger zone</div>
               <div class="small text-muted mb-3">Ends this membership early.</div>
 
               <div class="d-flex justify-content-end">
                 <button
                   type="button"
                   class="btn btn-outline-danger"
-                  data-toggle="collapse"
-                  :data-target="`#${modalId}-terminate-collapse`"
+                  data-bs-toggle="collapse"
+                  :data-bs-target="`#${modalId}-terminate-collapse`"
                   aria-expanded="false"
                   :aria-controls="`${modalId}-terminate-collapse`"
                   title="Show termination confirmation"
@@ -181,8 +179,8 @@ const terminationMatches = computed(
                   <input type="hidden" name="csrfmiddlewaretoken" :value="csrfToken">
                   <input v-if="nextUrl" type="hidden" name="next" :value="nextUrl">
 
-                  <div class="form-group">
-                    <label :for="`${modalId}-terminate-confirm-input`">Type the name to confirm</label>
+                  <div class="mb-3">
+                    <label class="form-label" :for="`${modalId}-terminate-confirm-input`">Type the name to confirm</label>
                     <input
                       :id="`${modalId}-terminate-confirm-input`"
                       v-model="terminationConfirm"
@@ -205,14 +203,14 @@ const terminationMatches = computed(
                       type="button"
                       class="btn btn-outline-secondary"
                       data-terminate-action="cancel"
-                      data-toggle="collapse"
-                      :data-target="`#${modalId}-terminate-collapse`"
+                      data-bs-toggle="collapse"
+                      :data-bs-target="`#${modalId}-terminate-collapse`"
                       title="Cancel termination and collapse this section"
                       @click="terminationConfirm = ''"
                     >Cancel termination</button>
                     <GuardedButton
                       type="submit"
-                      class="btn btn-danger ml-2"
+                      class="btn btn-danger ms-2"
                       :id="`${modalId}-terminate-submit`"
                       :blocked-reason="terminationMatches ? '' : `Type the ${targetNoun} to confirm first.`"
                       title="Terminate this membership now"

@@ -51,7 +51,7 @@ Alternative body rendering (use instead of `body` when you need one emphasized v
           {% endif %}
 
           <div class="d-flex justify-content-between">
-            <button type="button" class="btn btn-secondary" data-dismiss="modal" aria-label="Cancel" title="Close dialog without applying changes">{{ cancel_label|default:"Cancel" }}</button>
+            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" aria-label="Cancel" title="Close dialog without applying changes">{{ cancel_label|default:"Cancel" }}</button>
             {% if show_custom_email_button %}
               <button
                 type="submit"

@@ -18,22 +18,22 @@ const props = defineProps<{
 <template>
   <div class="card card-body mb-4 px-2 py-3 card-widget widget-user position-relative">
     <div v-if="props.status === 'unclaimed'" class="ribbon-wrapper organization-status-ribbon-widget">
-      <div class="ribbon bg-warning">Unclaimed</div>
+      <div class="ribbon text-bg-warning">Unclaimed</div>
     </div>
     <div class="d-flex align-items-center">
-      <div class="flex-shrink-0 ml-1 mr-3">
+      <div class="flex-shrink-0 ms-1 me-3">
         <template v-if="props.linkToDetail">
           <a :href="props.detailUrl">
             <img
               v-if="props.logoUrl"
               :src="props.logoUrl"
               :alt="`${props.name} logo`"
-              class="rounded-lg elevation-2"
+              class="rounded-3 shadow-sm"
               style="width: 50px; height: 50px; object-fit: contain; background: #fff;"
             >
             <span
               v-else
-              class="rounded-lg elevation-2 d-inline-flex align-items-center justify-content-center bg-secondary"
+              class="rounded-3 shadow-sm d-inline-flex align-items-center justify-content-center text-bg-secondary"
               style="width: 50px; height: 50px;"
             >
               <i class="fas fa-building" />
@@ -45,12 +45,12 @@ const props = defineProps<{
             v-if="props.logoUrl"
             :src="props.logoUrl"
             :alt="`${props.name} logo`"
-            class="rounded-lg elevation-2"
+            class="rounded-3 shadow-sm"
             style="width: 50px; height: 50px; object-fit: contain; background: #fff;"
           >
           <span
             v-else
-            class="rounded-lg elevation-2 d-inline-flex align-items-center justify-content-center bg-secondary"
+            class="rounded-3 shadow-sm d-inline-flex align-items-center justify-content-center text-bg-secondary"
             style="width: 50px; height: 50px;"
           >
             <i class="fas fa-building" />
@@ -59,7 +59,7 @@ const props = defineProps<{
       </div>
 
       <div class="flex-grow-1 ms-2">
-        <div class="my-0 font-weight-bold">
+        <div class="my-0 fw-bold">
           <a v-if="props.linkToDetail" :href="props.detailUrl">{{ props.name }}</a>
           <template v-else>{{ props.name }}</template>
         </div>
@@ -68,11 +68,11 @@ const props = defineProps<{
             <a
               v-if="membership.request_url"
               :href="membership.request_url"
-              :class="`badge alx-status-badge badge-pill p-2 ${membership.class_name} alx-status-badge--active organization-widget-badge`"
+              :class="`badge alx-status-badge rounded-pill p-2 ${membership.class_name} alx-status-badge--active organization-widget-badge`"
             >{{ membership.label }}</a>
             <span
               v-else
-              :class="`badge alx-status-badge badge-pill p-2 ${membership.class_name} alx-status-badge--active organization-widget-badge`"
+              :class="`badge alx-status-badge rounded-pill p-2 ${membership.class_name} alx-status-badge--active organization-widget-badge`"
             >{{ membership.label }}</span>
           </template>
         </div>

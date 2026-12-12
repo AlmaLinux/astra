@@ -38,15 +38,15 @@
               <ul class="list-group mb-3">
                 <li class="list-group-item d-flex justify-content-between align-items-center">
                   Membership types
-                  <span class="badge badge-pill {% if reference_counts.membership_types %}badge-primary{% else %}badge-light{% endif %}">{{ reference_counts.membership_types }}</span>
+                  <span class="badge rounded-pill {% if reference_counts.membership_types %}text-bg-primary{% else %}text-bg-light{% endif %}">{{ reference_counts.membership_types }}</span>
                 </li>
                 <li class="list-group-item d-flex justify-content-between align-items-center">
                   Elections, including past ones
-                  <span class="badge badge-pill {% if reference_counts.elections %}badge-primary{% else %}badge-light{% endif %}">{{ reference_counts.elections }}</span>
+                  <span class="badge rounded-pill {% if reference_counts.elections %}text-bg-primary{% else %}text-bg-light{% endif %}">{{ reference_counts.elections }}</span>
                 </li>
                 <li class="list-group-item d-flex justify-content-between align-items-center">
                   Permission grants
-                  <span class="badge badge-pill {% if reference_counts.permission_grants %}badge-primary{% else %}badge-light{% endif %}">{{ reference_counts.permission_grants }}</span>
+                  <span class="badge rounded-pill {% if reference_counts.permission_grants %}text-bg-primary{% else %}text-bg-light{% endif %}">{{ reference_counts.permission_grants }}</span>
                 </li>
               </ul>
 
@@ -66,11 +66,11 @@
                   <div class="alert alert-danger">{{ error }}</div>
                 {% endfor %}
                 {% include 'core/_form_field.html' with field=form.new_cn %}
-                <div class="form-group">
-                  <input type="submit" class="btn {{ jazzmin_ui.button_classes.primary }} btn-block" value="Rename group">
+                <div class="mb-3">
+                  <input type="submit" class="btn {{ jazzmin_ui.button_classes.primary }} w-100" value="Rename group">
                 </div>
-                <div class="form-group">
-                  <a href="{{ group_change_url }}" class="btn {{ jazzmin_ui.button_classes.secondary }} btn-block">Cancel</a>
+                <div class="mb-3">
+                  <a href="{{ group_change_url }}" class="btn {{ jazzmin_ui.button_classes.secondary }} w-100">Cancel</a>
                 </div>
               </form>
             </div>

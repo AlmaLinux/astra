@@ -4,14 +4,14 @@ Required context: paginator, page_obj, is_paginated, page_numbers, show_first, s
 page_url_prefix should end with the page param name= (e.g. "?page=" or "?q=foo&page=").
 {% endcomment %}
 
-<div class="float-left text-muted small">
+<div class="float-start text-muted small">
   {% if paginator.count %}
     Showing {{ page_obj.start_index }} to {{ page_obj.end_index }} of {{ paginator.count }}
   {% endif %}
 </div>
 
 {% if is_paginated %}
-  <ul class="pagination pagination-sm m-0 float-right">
+  <ul class="pagination pagination-sm m-0 float-end">
     <li class="page-item {% if not page_obj.has_previous %}disabled{% endif %}">
       <a class="page-link" href="{% if page_obj.has_previous %}{{ page_url_prefix }}{{ page_obj.previous_page_number }}{% else %}#{% endif %}" aria-label="Previous">&laquo;</a>
     </li>

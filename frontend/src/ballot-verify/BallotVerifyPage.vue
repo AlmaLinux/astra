@@ -113,8 +113,8 @@ onBeforeUnmount(() => {
             </div>
 
             <form method="get" action="/elections/ballot/verify/" class="mb-4" novalidate @submit.prevent="onSubmit">
-              <div class="form-group">
-                <label for="id_receipt">Ballot receipt code</label>
+              <div class="mb-3">
+                <label for="id_receipt" class="form-label">Ballot receipt code</label>
                 <input
                   id="id_receipt"
                   v-model="receipt"

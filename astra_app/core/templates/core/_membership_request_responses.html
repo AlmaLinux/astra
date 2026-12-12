@@ -15,7 +15,7 @@ Expected context:
 
 {% for item in request_obj.responses %}
   {% for k,v in item.items %}
-    <div class="small text-muted font-weight-bold">{{ k }}</div>
+    <div class="small text-muted fw-bold">{{ k }}</div>
     <div class="small" style="white-space: pre-wrap;">{{ v|membership_response_value:k }}</div>
   {% endfor %}
 {% endfor %}

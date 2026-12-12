@@ -185,7 +185,7 @@ function alignClass(col: ColumnDef): string {
     return "text-center";
   }
   if (col.align === "right") {
-    return "text-right";
+    return "text-end";
   }
   return "";
 }
@@ -207,19 +207,19 @@ defineSlots<{
             <form
               v-if="hasBulkActions"
               :id="bulkFormId"
-              class="form-inline"
+              class="d-flex flex-wrap align-items-center gap-2"
               @submit.prevent="submitBulkAction"
             >
               <input v-if="bulkScope" type="hidden" name="bulk_scope" :value="bulkScope">
-              <div class="input-group input-group-sm">
-                <select v-model="selectedAction" name="bulk_action" class="custom-select custom-select-sm" aria-label="Bulk action">
+              <div class="input-group input-group-sm w-auto">
+                <select v-model="selectedAction" name="bulk_action" class="form-select form-select-sm" aria-label="Bulk action">
                   <option value="">{{ bulkActionPlaceholder }}</option>
                   <option v-for="option in bulkActions" :key="option.value" :value="option.value">{{ option.label }}</option>
                 </select>
                 <GuardedButton
                   type="submit"
-                  class="btn btn-default"
-                  wrapper-class="input-group-append"
+                  class="btn btn-outline-secondary"
+                  wrapper-class="d-flex"
                   :blocked-reason="bulkBlockedReason"
                   :busy="bulkSubmitting"
                   :title="bulkSubmitTitle"
@@ -290,14 +290,14 @@ defineSlots<{
         </div>
 
         <div v-if="showFooter" class="border-top p-2 clearfix">
-          <div class="float-left text-muted small">
+          <div class="float-start text-muted small">
             <template v-if="pageSize && count > 0">
               Showing {{ (currentPage - 1) * pageSize + 1 }} to {{ Math.min(currentPage * pageSize, count) }} of {{ count }}
             </template>
             <slot name="footer-meta" :selected-count="selectedIds.length" />
           </div>
 
-          <ul v-if="totalPages > 1" class="pagination pagination-sm m-0 float-right" :aria-label="paginationAriaLabel">
+          <ul v-if="totalPages > 1" class="pagination pagination-sm m-0 float-end" :aria-label="paginationAriaLabel">
             <li class="page-item" :class="{ disabled: currentPage <= 1 }">
               <a
                 class="page-link"

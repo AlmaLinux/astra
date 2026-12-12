@@ -120,9 +120,9 @@ test("auth-profile-membership-operator sees the management modal and typed-name 
 // first frame of the expand transition.
 function measureSidebar(clickToggle: boolean) {
   if (clickToggle) {
-    document.querySelector<HTMLElement>("[data-widget='pushmenu']")?.click();
+    document.querySelector<HTMLElement>("[data-lte-toggle='sidebar']")?.click();
   }
-  const visibleLinks = Array.from(document.querySelectorAll(".nav-sidebar .nav-link")).filter(
+  const visibleLinks = Array.from(document.querySelectorAll(".sidebar-menu .nav-link")).filter(
     (link) => link.getClientRects().length > 0,
   );
   const links = visibleLinks.map((link) => {
@@ -135,7 +135,15 @@ function measureSidebar(clickToggle: boolean) {
       height: link.getBoundingClientRect().height,
     };
   });
-  return { sidebarWidth: document.querySelector<HTMLElement>(".main-sidebar")?.offsetWidth, links };
+  return { sidebarWidth: document.querySelector<HTMLElement>(".app-sidebar")?.offsetWidth, links };
+}
+
+// AdminLTE's slideDown animates an inline height and removes it once it has finished.
+async function openSidebarGroup(page: Page, name: string) {
+  await page.locator(".sidebar-menu .nav-link").filter({ hasText: name }).click();
+  const treeview = page.locator(".nav-item.menu-open > .nav-treeview");
+  await expect(treeview).toBeVisible();
+  await expect(treeview).not.toHaveAttribute("style", /height/);
 }
 
 async function openSidebarLayout(page: Page) {
@@ -143,11 +151,8 @@ async function openSidebarLayout(page: Page) {
   const actor = authResetState.actors.regular01;
   await loginViaForm(page, actor.username, actor.password);
 
-  // Open a submenu so its links (some with badges) are measured too. AdminLTE wires treeviews on load.
-  await page.waitForLoadState("load");
-  await page.locator(".nav-sidebar .nav-link").filter({ hasText: "Membership Management" }).click();
-  // jQuery's slideDown leaves only display: block behind once it has finished.
-  await expect(page.locator(".nav-item.menu-open > .nav-treeview")).toHaveAttribute("style", "display: block;");
+  // Open a submenu so its links (some with badges) are measured too.
+  await openSidebarGroup(page, "Membership Management");
 
   const pinned = await page.evaluate(measureSidebar, false);
   const singleLineHeight = pinned.links.find((link) => link.text === "My Profile")?.height ?? 0;
@@ -156,8 +161,8 @@ async function openSidebarLayout(page: Page) {
   expect(pinned.links.find((link) => link.text === "Sponsors")).toBeDefined();
   expectLabelsAligned(pinned);
 
-  await page.locator("[data-widget='pushmenu']").click();
-  await expect(page.locator(".main-sidebar")).toHaveJSProperty("offsetWidth", 74);
+  await page.locator("[data-lte-toggle='sidebar']").click();
+  await expect(page.locator(".app-sidebar")).toHaveJSProperty("offsetWidth", 74);
   return pinned;
 }
 
@@ -202,16 +207,18 @@ test("auth-profile-sidebar highlights only the current page's link after expandi
   await loginViaForm(page, actor.username, actor.password);
   await expect(page).toHaveURL(new RegExp(`${escapeRegExp(actor.profile_route)}$`));
 
-  await page.waitForLoadState("load");
-  await page.locator(".nav-sidebar .nav-link").filter({ hasText: "Membership Management" }).click();
-  await expect(page.locator(".nav-item.menu-open > .nav-treeview")).toHaveAttribute("style", "display: block;");
+  await openSidebarGroup(page, "Membership Management");
   await page.mouse.move(800, 500);
 
+  // Any coloured fill reads as "selected" (the hover blue is only a shade darker than the active
+  // one), so an open group may only carry a neutral tint.
   const highlighted = await page.evaluate(() => {
-    const links = Array.from(document.querySelectorAll<HTMLElement>(".nav-sidebar > .nav-item > .nav-link"));
-    const activeBackground = getComputedStyle(document.querySelector(".nav-sidebar > .nav-item > .nav-link.active")!).backgroundColor;
+    const links = Array.from(document.querySelectorAll<HTMLElement>(".sidebar-menu > .nav-item > .nav-link"));
     return links
-      .filter((link) => getComputedStyle(link).backgroundColor === activeBackground)
+      .filter((link) => {
+        const [r, g, b, alpha = 1] = (getComputedStyle(link).backgroundColor.match(/[\d.]+/g) ?? []).map(Number);
+        return alpha > 0 && Math.max(r, g, b) - Math.min(r, g, b) > 30;
+      })
       .map((link) => link.querySelector("p")?.firstChild?.textContent?.trim());
   });
   expect(highlighted).toEqual(["My Profile"]);
@@ -224,7 +231,7 @@ test("auth-profile-avatar stays square when the profile column is narrower than 
   await page.setViewportSize({ width: 800, height: 900 });
   await loginViaForm(page, actor.username, actor.password);
 
-  const avatar = page.locator("[data-user-profile-summary-vue-root] .d-md-block img.img-circle");
+  const avatar = page.locator("[data-user-profile-summary-vue-root] .d-md-block img.rounded-circle");
   await expect(avatar).toBeVisible();
   const box = await avatar.boundingBox();
   expect(box?.width).toBeLessThan(220);
