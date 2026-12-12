@@ -33,24 +33,13 @@ from core.models import (
     MembershipTypeCategory,
     Organization,
 )
-from core.tests.utils_test_data import FAR_FUTURE
+from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories
 
 
 class MembershipHelperTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
-        MembershipTypeCategory.objects.update_or_create(
-            pk="individual",
-            defaults={"is_individual": True, "is_organization": False, "sort_order": 0},
-        )
-        MembershipTypeCategory.objects.update_or_create(
-            pk="sponsorship",
-            defaults={"is_individual": False, "is_organization": True, "sort_order": 1},
-        )
-        MembershipTypeCategory.objects.update_or_create(
-            pk="mirror",
-            defaults={"is_individual": True, "is_organization": True, "sort_order": 2},
-        )
+        ensure_core_categories()
 
     def test_membership_target_filter_enforces_exactly_one_target(self) -> None:
         org = Organization.objects.create(name="Acme", representative="bob")
