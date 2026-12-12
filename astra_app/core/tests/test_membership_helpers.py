@@ -16,6 +16,7 @@ from core.membership import (
     compute_membership_requestability_context,
     expiring_soon_cutoff,
     get_expiring_memberships,
+    get_membership_request_eligibility,
     get_valid_memberships,
     membership_target_filter,
     remove_user_from_group,
@@ -456,11 +457,35 @@ class MembershipHelperTests(TestCase):
 
         self.assertEqual(membership_ids, {"basic", "timed"})
     @override_settings(MEMBERSHIP_EXPIRING_SOON_DAYS=30)
-    def test_expiring_soon_cutoff_uses_settings(self) -> None:
+    def test_expiring_soon_cutoff_covers_the_whole_last_utc_day(self) -> None:
         frozen_now = datetime.datetime(2026, 2, 1, 12, 0, 0, tzinfo=datetime.UTC)
         with patch("django.utils.timezone.now", autospec=True, return_value=frozen_now):
             cutoff = expiring_soon_cutoff()
-        self.assertEqual(cutoff, frozen_now + datetime.timedelta(days=30))
+
+        self.assertGreaterEqual(cutoff, datetime.datetime(2026, 3, 3, 23, 59, 59, 999999, tzinfo=datetime.UTC))
+        self.assertLess(cutoff, datetime.datetime(2026, 3, 4, tzinfo=datetime.UTC))
+
+    @override_settings(MEMBERSHIP_EXPIRING_SOON_DAYS=90)
+    def test_membership_is_renewable_on_the_day_its_first_expiring_soon_email_goes_out(self) -> None:
+        # The expiration command emails on whole UTC days left, and approvals
+        # expire at end of day, so the 90-day email is sent before now + 90 days
+        # reaches the expiry timestamp.
+        MembershipType.objects.update_or_create(
+            code="basic",
+            defaults={"name": "Basic", "category_id": "individual", "sort_order": 0, "enabled": True},
+        )
+        expires_at = MembershipLog.expiry_for_approval_at(
+            approved_at=datetime.datetime(2026, 3, 12, 9, 0, 0, tzinfo=datetime.UTC),
+        )
+        Membership.objects.create(target_username="alice", membership_type_id="basic", expires_at=expires_at)
+
+        email_sent_at = datetime.datetime(2026, 12, 12, 6, 0, 0, tzinfo=datetime.UTC)
+        self.assertEqual((expires_at.date() - email_sent_at.date()).days, 90)
+        with patch("django.utils.timezone.now", autospec=True, return_value=email_sent_at):
+            eligibility = get_membership_request_eligibility(username="alice")
+
+        self.assertEqual(eligibility.extendable_membership_type_codes, {"basic"})
+        self.assertEqual(eligibility.blocked_membership_type_codes, set())
 
     def test_get_expiring_memberships_filters_by_window(self) -> None:
         MembershipType.objects.update_or_create(

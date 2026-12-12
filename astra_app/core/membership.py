@@ -941,10 +941,16 @@ def suggest_tier_change_membership_type_code(
 
 
 def expiring_soon_cutoff(*, now: datetime.datetime | None = None) -> datetime.datetime:
-    """Return the timestamp for the expiring-soon cutoff window."""
+    """Return the end of the last UTC day in the expiring-soon window.
+
+    Whole days, because the expiration emails count whole UTC days left: a
+    membership must be renewable on the day it gets its first warning, even if it
+    expires later in the day than now.
+    """
 
     reference = now if now is not None else timezone.now()
-    return reference + datetime.timedelta(days=settings.MEMBERSHIP_EXPIRING_SOON_DAYS)
+    last_day = reference.astimezone(datetime.UTC).date() + datetime.timedelta(days=settings.MEMBERSHIP_EXPIRING_SOON_DAYS)
+    return datetime.datetime.combine(last_day, datetime.time.max, tzinfo=datetime.UTC)
 
 
 def get_expiring_memberships(*, days: int = 0) -> list[Membership]:
