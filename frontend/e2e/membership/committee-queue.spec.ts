@@ -72,7 +72,7 @@ function rowByRequestId(card: Locator, requestId: number): Locator {
 }
 
 function requestIdLink(card: Locator, requestId: number): Locator {
-  return card.getByRole("link", { name: `Request #${requestId}` });
+  return card.getByRole("link", { name: `Request #${requestId}`, exact: true });
 }
 
 function rowTargetIdentifiers(row: MembershipRequestRow): string[] {

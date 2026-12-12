@@ -96,7 +96,7 @@ test("organizations-detail-membership-state shows active membership metadata and
   ).toHaveCount(0);
   await expect(page.getByText(/Member since/)).toBeVisible();
   await expect(page.getByText(/Expires/)).toBeVisible();
-  await expect(page.getByRole("link", { name: `Request #${requestId}` })).toBeVisible();
+  await expect(page.getByRole("link", { name: `Request #${requestId}`, exact: true })).toBeVisible();
   await expect(page.getByText("Action required", { exact: true })).toBeVisible();
 });
 

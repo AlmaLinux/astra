@@ -14,6 +14,8 @@ async function logoutViaForm(page: Page): Promise<void> {
 }
 
 async function ensureMembershipManagementOpen(page: Page): Promise<void> {
+  // AdminLTE wires treeview clicks on window load; an earlier click just follows href="#".
+  await page.waitForLoadState("load");
   const auditLink = page.getByRole("link", { name: /Audit Log/ });
   if (!(await auditLink.isVisible())) {
     await page.getByRole("link", { name: /Membership Management/ }).click();

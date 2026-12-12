@@ -179,7 +179,7 @@
         const questionRows = Array.from(document.querySelectorAll(".js-column-selector-row[data-membership-types]"));
 
         if (!fileInput && !selects.length && !membershipTypeSelect && !formatSelect) {
-          return false;
+          return;
         }
 
         function ensureCsvFormatSelected() {
@@ -339,24 +339,13 @@
             clearInterval(toggleTimer);
           }
         }, 100);
-
-        return true;
       }
 
-      function boot() {
-        let attempts = 0;
-        const timer = setInterval(function () {
-          attempts += 1;
-          if (initWhenReady() || attempts >= 50) {
-            clearInterval(timer);
-          }
-        }, 50);
-      }
-
+      // Bind synchronously: a file picked before a deferred init would fire "change" unheard.
       if (document.readyState === "loading") {
-        document.addEventListener("DOMContentLoaded", boot);
+        document.addEventListener("DOMContentLoaded", initWhenReady);
       } else {
-        boot();
+        initWhenReady();
       }
     })();
   </script>
