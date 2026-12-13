@@ -3,11 +3,9 @@
 import datetime
 
 from django.conf import settings
-from django.contrib.auth.decorators import permission_required
 from django.forms import BaseForm, BaseModelFormSet
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import redirect, render
-from django.urls import reverse_lazy
 from django.utils import timezone
 from django.views.decorators.http import require_GET
 from post_office.models import EmailTemplate
@@ -29,7 +27,7 @@ from core.models import (
     ExclusionGroup,
     ExclusionGroupCandidate,
 )
-from core.permissions import ASTRA_ADD_ELECTION, json_permission_required
+from core.permissions import ASTRA_ADD_ELECTION, json_permission_required, page_permission_required_any
 from core.user_helpers import full_names_by_username
 from core.views_elections._helpers import _get_active_election
 from core.views_utils import json_error, json_get_only, json_post_only, url_template
@@ -43,7 +41,7 @@ def _editable_election(election_id: int) -> Election | None:
 
 
 @require_GET
-@permission_required(ASTRA_ADD_ELECTION, raise_exception=True, login_url=reverse_lazy("users"))
+@page_permission_required_any({ASTRA_ADD_ELECTION})
 def election_edit(request: HttpRequest, election_id: int) -> HttpResponse:
     election = _editable_election(election_id)
     if election is not None and election.status != Election.Status.draft:

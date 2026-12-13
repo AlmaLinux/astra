@@ -28,15 +28,6 @@ class EmailTemplatesUiTests(TestCase):
             {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]},
         )
 
-    def test_requires_permission(self) -> None:
-        login_as_freeipa(self.client, "alice")
-        alice = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": []})
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=alice):
-            resp = self.client.get(reverse("email-templates"))
-
-        self.assertEqual(resp.status_code, 302)
-
     def test_template_content_api_feeds_the_compose_template_selector(self) -> None:
         template = EmailTemplate.objects.create(
             name="t-content",

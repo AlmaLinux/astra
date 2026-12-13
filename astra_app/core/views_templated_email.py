@@ -1,12 +1,11 @@
 from typing import Any, override
 
 from django import forms
-from django.contrib.auth.decorators import permission_required
 from django.core.exceptions import ValidationError
 from django.db.models.deletion import ProtectedError
 from django.http import HttpRequest, JsonResponse
 from django.shortcuts import get_object_or_404, render
-from django.urls import reverse, reverse_lazy
+from django.urls import reverse
 from django.views.decorators.http import require_safe
 from post_office.models import EmailTemplate
 
@@ -17,6 +16,7 @@ from core.permissions import (
     ASTRA_ADD_SEND_MAIL,
     json_permission_required,
     json_permission_required_any,
+    page_permission_required_any,
 )
 from core.templated_email import (
     EMAIL_LAYOUT_CHILD_HTML,
@@ -161,7 +161,7 @@ def email_template_editor_api(request: HttpRequest, template_id: int | None = No
 
 
 @require_safe
-@permission_required(ASTRA_ADD_SEND_MAIL, login_url=reverse_lazy("users"))
+@page_permission_required_any({ASTRA_ADD_SEND_MAIL})
 def email_templates(request: HttpRequest):
     return render(
         request,
@@ -176,7 +176,7 @@ def email_templates(request: HttpRequest):
 
 
 @require_safe
-@permission_required(ASTRA_ADD_SEND_MAIL, login_url=reverse_lazy("users"))
+@page_permission_required_any({ASTRA_ADD_SEND_MAIL})
 def email_template_edit(request: HttpRequest, template_id: int | None = None):
     is_create = template_id is None
     if not is_create:

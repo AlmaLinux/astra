@@ -4,13 +4,12 @@ from typing import Literal
 from urllib.parse import urlencode
 
 from django.conf import settings
-from django.contrib.auth.decorators import permission_required
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError
 from django.db.models import QuerySet
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import render
-from django.urls import reverse, reverse_lazy
+from django.urls import reverse
 from django.views.decorators.http import require_safe
 
 from core.country_codes import embargoed_country_match_from_user_data
@@ -60,6 +59,7 @@ from core.permissions import (
     json_permission_required,
     json_permission_required_any,
     membership_review_permissions,
+    page_permission_required_any,
 )
 from core.sponsorship_invoices import InvoiceTerm, invoice_email_parts
 from core.views_utils import (
@@ -193,7 +193,7 @@ def _action_response_with_custom_email(
 
 
 @require_safe
-@permission_required(ASTRA_ADD_MEMBERSHIP, login_url=reverse_lazy("users"))
+@page_permission_required_any({ASTRA_ADD_MEMBERSHIP})
 def membership_requests(request: HttpRequest) -> HttpResponse:
     # Adding memberships implies reading and writing notes, so the queue's note widgets need no flags.
     return render(

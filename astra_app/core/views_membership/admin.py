@@ -1,12 +1,10 @@
 import datetime
 
 from django.conf import settings
-from django.contrib.auth.decorators import user_passes_test
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import render
-from django.urls import reverse_lazy
 from django.utils import timezone
 from django.views.decorators.http import require_safe
 
@@ -20,9 +18,9 @@ from core.permissions import (
     ASTRA_CHANGE_MEMBERSHIP,
     ASTRA_DELETE_MEMBERSHIP,
     MEMBERSHIP_PERMISSIONS,
-    has_any_membership_permission,
     json_permission_required,
     json_permission_required_any,
+    page_permission_required_any,
 )
 from core.user_helpers import full_names_by_username
 from core.views_utils import (
@@ -154,7 +152,7 @@ def membership_sponsors_api(request: HttpRequest) -> JsonResponse:
 
 
 @require_safe
-@user_passes_test(has_any_membership_permission, login_url=reverse_lazy("users"))
+@page_permission_required_any(MEMBERSHIP_PERMISSIONS)
 def membership_sponsors_list(request: HttpRequest) -> HttpResponse:
     initial_q = _normalize_str(request.GET.get("q"))
     return render(

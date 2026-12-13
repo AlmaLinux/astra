@@ -1,15 +1,13 @@
 """Election reporting views."""
 
-from django.contrib.auth.decorators import permission_required
 from django.db.models import Count
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import render
-from django.urls import reverse_lazy
 from django.views.decorators.http import require_GET
 
 from core.elections_services import election_quorum_status
 from core.models import Election
-from core.permissions import ASTRA_ADD_ELECTION, json_permission_required
+from core.permissions import ASTRA_ADD_ELECTION, json_permission_required, page_permission_required_any
 from core.views_utils import json_get_only
 
 
@@ -64,7 +62,7 @@ def _build_elections_turnout_report_rows() -> list[dict[str, object]]:
 
 
 @require_GET
-@permission_required(ASTRA_ADD_ELECTION, raise_exception=True, login_url=reverse_lazy("users"))
+@page_permission_required_any({ASTRA_ADD_ELECTION})
 def elections_turnout_report(request: HttpRequest) -> HttpResponse:
     return render(request, "core/elections_turnout_report.html")
 

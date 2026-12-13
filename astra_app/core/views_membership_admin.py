@@ -8,14 +8,13 @@ from collections.abc import Mapping
 from enum import StrEnum
 
 from django.conf import settings
-from django.contrib.auth.decorators import user_passes_test
 from django.core.cache import cache
 from django.core.files.storage import default_storage
 from django.db.models import Count, Q
 from django.db.models.functions import TruncDay, TruncMonth, TruncWeek
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import render
-from django.urls import reverse, reverse_lazy
+from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_safe
 
@@ -28,8 +27,8 @@ from core.membership_response_display import membership_request_response_items
 from core.models import Membership, MembershipLog, MembershipRequest, MembershipTerminationFeedback
 from core.permissions import (
     MEMBERSHIP_PERMISSIONS,
-    has_any_membership_permission,
     json_permission_required_any,
+    page_permission_required_any,
 )
 from core.public_urls import build_public_absolute_url
 from core.sponsorship_invoices import invoice_storage_key
@@ -392,7 +391,7 @@ def _serialize_membership_audit_log_row(log: MembershipLog) -> dict[str, object]
 
 
 @require_safe
-@user_passes_test(has_any_membership_permission, login_url=reverse_lazy("users"))
+@page_permission_required_any(MEMBERSHIP_PERMISSIONS)
 def membership_audit_log(request: HttpRequest) -> HttpResponse:
     q = _normalize_str(request.GET.get("q"))
     username = _normalize_str(request.GET.get("username"))
@@ -468,7 +467,7 @@ def _parse_membership_minutes_range(request: HttpRequest) -> tuple[datetime.date
 
 
 @require_safe
-@user_passes_test(has_any_membership_permission, login_url=reverse_lazy("users"))
+@page_permission_required_any(MEMBERSHIP_PERMISSIONS)
 def membership_minutes(request: HttpRequest) -> HttpResponse:
     return render(
         request,
@@ -504,7 +503,7 @@ def _parse_membership_stats_days_param(request: HttpRequest) -> tuple[str, int |
 
 
 @require_safe
-@user_passes_test(has_any_membership_permission, login_url=reverse_lazy("users"))
+@page_permission_required_any(MEMBERSHIP_PERMISSIONS)
 def membership_stats(request: HttpRequest) -> HttpResponse:
     days = _normalize_str(request.GET.get("days")) or MEMBERSHIP_STATS_DEFAULT_DAYS_PRESET
     if days not in MEMBERSHIP_STATS_ALLOWED_DAYS_PRESETS:

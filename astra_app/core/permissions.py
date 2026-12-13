@@ -3,7 +3,7 @@ from collections.abc import Callable, Collection
 from functools import wraps
 from typing import Concatenate
 
-from django.http import HttpRequest, HttpResponse
+from django.http import Http404, HttpRequest, HttpResponse
 
 from core.logging_extras import current_exception_log_fields
 from core.views_utils import json_error
@@ -76,6 +76,31 @@ def json_permission_required_any[**P, R: HttpResponse](
         def wrapper(request: HttpRequest, *args: P.args, **kwargs: P.kwargs) -> HttpResponse:
             if not _has_any_permission(user=request.user, permissions=perms):
                 return json_error("Permission denied.", status=403)
+            return view_func(request, *args, **kwargs)
+
+        return wrapper
+
+    return decorator
+
+
+def page_permission_required_any[**P, R: HttpResponse](
+    permissions: Collection[str],
+) -> Callable[[_JsonView[P, R]], _JsonView[P, R]]:
+    """Decorator for page views that accept any one of several permissions.
+
+    Users without one get a 404, as for every page they may not see; redirecting them elsewhere
+    sends them to pages that may be hidden from them as well.
+    """
+
+    perms = tuple(permissions)
+    if not perms:
+        raise ValueError("permissions must not be empty")
+
+    def decorator(view_func: _JsonView[P, R]) -> _JsonView[P, R]:
+        @wraps(view_func)
+        def wrapper(request: HttpRequest, *args: P.args, **kwargs: P.kwargs) -> R:
+            if not _has_any_permission(user=request.user, permissions=perms):
+                raise Http404
             return view_func(request, *args, **kwargs)
 
         return wrapper

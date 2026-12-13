@@ -1,16 +1,15 @@
 import logging
 import posixpath
 
-from django.contrib.auth.decorators import permission_required
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import UploadedFile
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import render
-from django.urls import reverse, reverse_lazy
+from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_safe
 
-from core.permissions import ASTRA_ADD_SEND_MAIL, json_permission_required
+from core.permissions import ASTRA_ADD_SEND_MAIL, json_permission_required, page_permission_required_any
 from core.views_utils import json_error, json_get_only, json_post_only
 
 _MAIL_IMAGES_DIR = "mail-images"
@@ -130,7 +129,7 @@ def email_images_delete_api(request: HttpRequest) -> JsonResponse:
 
 
 @require_safe
-@permission_required(ASTRA_ADD_SEND_MAIL, login_url=reverse_lazy("users"))
+@page_permission_required_any({ASTRA_ADD_SEND_MAIL})
 def email_images(request: HttpRequest) -> HttpResponse:
     return render(
         request,

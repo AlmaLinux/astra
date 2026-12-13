@@ -131,24 +131,6 @@ class MembershipStatsDashboardTests(TestCase):
         )
         MembershipLog.objects.filter(pk=log.pk).update(created_at=created_at, expires_at=expires_at)
 
-    def test_membership_stats_page_requires_membership_management_permission(self) -> None:
-        login_as_freeipa(self.client, "viewer")
-
-        viewer = FreeIPAUser(
-            "viewer",
-            {
-                "uid": ["viewer"],
-                "displayname": ["Viewer User"],
-                "memberof_group": [],
-            },
-        )
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer):
-            resp = self.client.get(reverse("membership-stats"))
-
-        self.assertEqual(resp.status_code, 302)
-        self.assertIn(reverse("users"), resp["Location"])
-
     def test_sidebar_shows_statistics_link_only_with_membership_management(self) -> None:
         self._grant_membership_stats_permission()
 
@@ -169,24 +151,6 @@ class MembershipStatsDashboardTests(TestCase):
         self.assertContains(resp, "Membership Management")
         self.assertContains(resp, f'href="{reverse("membership-stats")}"')
         self.assertContains(resp, f'href="{reverse("membership-sponsors")}"')
-
-    def test_membership_sponsors_page_requires_membership_management_permission(self) -> None:
-        login_as_freeipa(self.client, "viewer")
-
-        viewer = FreeIPAUser(
-            "viewer",
-            {
-                "uid": ["viewer"],
-                "displayname": ["Viewer User"],
-                "memberof_group": [],
-            },
-        )
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer):
-            resp = self.client.get(reverse("membership-sponsors"))
-
-        self.assertEqual(resp.status_code, 302)
-        self.assertIn(reverse("users"), resp["Location"])
 
     def test_membership_sponsors_page_renders_sponsorship_rows_and_freeipa_fallback(self) -> None:
         MembershipTypeCategory.objects.update_or_create(

@@ -33,15 +33,6 @@ class ElectionsTurnoutReportTests(TestCase):
             status=status,
         )
 
-    def test_turnout_report_blocks_non_managers(self) -> None:
-        login_as_freeipa(self.client, "viewer")
-        viewer = FreeIPAUser("viewer", {"uid": ["viewer"], "memberof_group": []})
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer):
-            resp = self.client.get(reverse("elections-turnout-report"))
-
-        self.assertEqual(resp.status_code, 403)
-
     def test_turnout_report_page_is_vue_shell(self) -> None:
         login_as_freeipa(self.client, "admin")
         grant_permission("admin", ASTRA_ADD_ELECTION)

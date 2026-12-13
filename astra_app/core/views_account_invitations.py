@@ -1,22 +1,20 @@
-from django.contrib.auth.decorators import permission_required
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import render
-from django.urls import reverse_lazy
 from django.views.decorators.http import require_safe
 
-from core.permissions import ASTRA_ADD_MEMBERSHIP
+from core.permissions import ASTRA_ADD_MEMBERSHIP, page_permission_required_any
 from core.views_utils import url_template
 
 
 @require_safe
-@permission_required(ASTRA_ADD_MEMBERSHIP, login_url=reverse_lazy("users"))
+@page_permission_required_any({ASTRA_ADD_MEMBERSHIP})
 def account_invitations_upload(request: HttpRequest) -> HttpResponse:
     """Vue shell for the CSV upload, preview and send flow; the work happens in the invitations API."""
     return render(request, "core/account_invitations_upload.html")
 
 
 @require_safe
-@permission_required(ASTRA_ADD_MEMBERSHIP, login_url=reverse_lazy("users"))
+@page_permission_required_any({ASTRA_ADD_MEMBERSHIP})
 def account_invitations_vue(request: HttpRequest) -> HttpResponse:
     """Vue shell for the invitations list; the tables load from the invitations API."""
     return render(

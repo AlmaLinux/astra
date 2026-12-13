@@ -9,14 +9,12 @@ from typing import Any
 
 from django import forms
 from django.conf import settings
-from django.contrib.auth.decorators import permission_required
 from django.core.exceptions import ValidationError
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import UploadedFile
 from django.core.validators import validate_email
 from django.http import HttpRequest, HttpResponse, JsonResponse, QueryDict
 from django.shortcuts import render
-from django.urls import reverse_lazy
 from django.utils import timezone
 from django.views.decorators.http import require_safe
 from post_office.models import Email, EmailTemplate
@@ -41,7 +39,7 @@ from core.mail_delivery import MailDelivery, deliver_in_batches
 from core.mail_progress import MailRunKind
 from core.membership_notes import add_note
 from core.models import MembershipRequest, Organization
-from core.permissions import ASTRA_ADD_SEND_MAIL, json_permission_required
+from core.permissions import ASTRA_ADD_SEND_MAIL, json_permission_required, page_permission_required_any
 from core.rate_limit import allow_request
 from core.templated_email import (
     queue_composed_email,
@@ -832,7 +830,7 @@ def _send_mail_templates(*, recipient_mode: str) -> list[EmailTemplate]:
 
 
 @require_safe
-@permission_required(ASTRA_ADD_SEND_MAIL, login_url=reverse_lazy("users"))
+@page_permission_required_any({ASTRA_ADD_SEND_MAIL})
 def send_mail(request: HttpRequest) -> HttpResponse:
     return render(
         request,

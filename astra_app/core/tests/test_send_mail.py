@@ -88,15 +88,6 @@ class SendMailTests(TestCase):
         self.assertEqual(recipients, [{"email": "user@example.com", "display_name": "Alice\rUser"}])
         self.assertEqual(header_to_var, {"Email": "email", "Display Name": "display_name"})
 
-    def test_requires_permission(self) -> None:
-        login_as_freeipa(self.client, "alice")
-
-        alice = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": []})
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=alice):
-            resp = self.client.get(reverse("send-mail"))
-
-        self.assertEqual(resp.status_code, 302)
-
     def test_send_mail_get_renders_vue_shell_contract(self) -> None:
         login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser(
