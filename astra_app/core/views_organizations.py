@@ -782,7 +782,10 @@ def organization_detail(request: HttpRequest, organization_id: int) -> HttpRespo
                 fixed={"organization_id": organization.pk},
                 membership_type_code="membership_type_code",
             ),
-            "send_mail_url_template": f"{reverse('send-mail')}?type=manual&to=__email__",
+            # Send Mail is permission-gated; other viewers get plain mailto: links.
+            "send_mail_url_template": (
+                f"{reverse('send-mail')}?type=manual&to=__email__" if request.user.has_perm(ASTRA_ADD_SEND_MAIL) else ""
+            ),
             "membership_notes": membership_notes,
         },
     )

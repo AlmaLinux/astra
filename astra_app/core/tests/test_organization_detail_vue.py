@@ -14,7 +14,12 @@ from core.models import (
     MembershipTypeCategory,
     Organization,
 )
-from core.permissions import ASTRA_CHANGE_MEMBERSHIP, ASTRA_DELETE_MEMBERSHIP, ASTRA_VIEW_MEMBERSHIP
+from core.permissions import (
+    ASTRA_ADD_SEND_MAIL,
+    ASTRA_CHANGE_MEMBERSHIP,
+    ASTRA_DELETE_MEMBERSHIP,
+    ASTRA_VIEW_MEMBERSHIP,
+)
 from core.tests.utils_test_data import grant_permission, login_as_freeipa
 
 
@@ -52,7 +57,7 @@ class OrganizationDetailVueTests(TestCase):
     )
     def test_organization_detail_page_renders_vue_shell_contract(self) -> None:
         organization = Organization.objects.create(name="Acme Org", representative="alice")
-        for permission in (ASTRA_VIEW_MEMBERSHIP, ASTRA_CHANGE_MEMBERSHIP, ASTRA_DELETE_MEMBERSHIP):
+        for permission in (ASTRA_VIEW_MEMBERSHIP, ASTRA_CHANGE_MEMBERSHIP, ASTRA_DELETE_MEMBERSHIP, ASTRA_ADD_SEND_MAIL):
             grant_permission("alice", permission)
         login_as_freeipa(self.client, "alice")
         user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
@@ -96,6 +101,18 @@ class OrganizationDetailVueTests(TestCase):
             'data-organization-detail-membership-terminate-url-template="/api/v1/membership/__membership_id__/terminate"',
         )
         self.assertContains(response, 'src="http://localhost:5173/src/entrypoints/organizationDetail.ts"')
+
+    def test_representative_without_send_mail_permission_gets_no_send_mail_link(self) -> None:
+        # Send Mail is permission-gated, so linking the contact emails to it would send this viewer to a 404.
+        organization = Organization.objects.create(name="Acme Org", representative="alice")
+        login_as_freeipa(self.client, "alice")
+        user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
+
+        with patch("core.freeipa.user.FreeIPAUser.get", return_value=user):
+            response = self.client.get(reverse("organization-detail", args=[organization.pk]))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'data-organization-detail-send-mail-url-template=""')
 
     def test_organization_detail_page_api_returns_data_only_payload(self) -> None:
         sponsor_type = self._ensure_sponsor_type()

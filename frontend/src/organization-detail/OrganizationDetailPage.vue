@@ -77,7 +77,11 @@ function addressLines(): string[] {
   return lines;
 }
 
+// The template is empty for viewers who cannot use Send Mail.
 function sendMailUrl(email: string): string {
+  if (!props.bootstrap.sendMailUrlTemplate) {
+    return `mailto:${email}`;
+  }
   return fillUrlTemplate(props.bootstrap.sendMailUrlTemplate, "__email__", email);
 }
 

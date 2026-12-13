@@ -50,7 +50,8 @@ describe("mountOrganizationDetailPage", () => {
       "data-organization-detail-membership-update-url-template": "/membership/__membership_id__/update/",
       "data-organization-detail-membership-terminate-url-template": "/membership/__membership_id__/terminate/",
       "data-organization-detail-sponsorship-invoice-regenerate-url-template": "/api/v1/organizations/1/sponsorship/__membership_type_code__/invoice/regenerate",
-      "data-organization-detail-send-mail-url-template": "/email-tools/send-mail/?type=manual&to=__email__",
+      // Empty for viewers without the send-mail permission; the page still mounts.
+      "data-organization-detail-send-mail-url-template": "",
       "data-organization-detail-membership-notes-summary-url": "/api/v1/membership/notes/aggregate/summary?target_type=org&target=1",
       "data-organization-detail-membership-notes-detail-url": "/api/v1/membership/notes/aggregate?target_type=org&target=1",
       "data-organization-detail-membership-notes-add-url": "/api/v1/membership/notes/aggregate/add",

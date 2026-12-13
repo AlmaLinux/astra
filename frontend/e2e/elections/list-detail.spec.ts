@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "../support/test";
 
 import { readElectionsResetState } from "./resetState";
 import { loginViaForm } from "../support/auth";

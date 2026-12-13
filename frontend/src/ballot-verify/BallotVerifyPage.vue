@@ -55,7 +55,8 @@ function publicBallotsHref(electionId: number): string {
 }
 
 // The ballots ledger is only published once voting has ended.
-function hasPublicBallots(electionStatus: string): boolean {
+// The ballots ledger and the audit log pages exist only once voting has ended (they 404 before).
+function hasPublicVerification(electionStatus: string): boolean {
   return electionStatus === "closed" || electionStatus === "tallied";
 }
 
@@ -151,10 +152,10 @@ onBeforeUnmount(() => {
                     <p v-else>This ballot was included in the final tally.</p>
                   </template>
 
-                  <template v-if="result.election">
+                  <template v-if="result.election && hasPublicVerification(result.election_status)">
                     <h5>Public verification</h5>
                     <ul>
-                      <li v-if="hasPublicBallots(result.election_status)"><a :href="publicBallotsHref(result.election.id)">Public ballots ledger (JSON)</a></li>
+                      <li><a :href="publicBallotsHref(result.election.id)">Public ballots ledger (JSON)</a></li>
                       <li><a :href="auditLogHref(result.election.id)">Audit log</a></li>
                     </ul>
                   </template>

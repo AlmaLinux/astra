@@ -1,4 +1,5 @@
-import { expect, test, type Page, type Response } from "@playwright/test";
+import { type Page, type Response } from "@playwright/test";
+import { expect, test } from "../support/test";
 
 import { loginViaForm } from "../support/auth";
 import { cardWithCount, selectableRow, selectionCheckbox } from "../support/ui";

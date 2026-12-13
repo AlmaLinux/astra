@@ -90,14 +90,16 @@ describe("BallotVerifyPage", () => {
     );
   });
 
-  it("links no ballots ledger while the election is still open", async () => {
+  it("links no public verification pages while the election is still open", async () => {
+    // The ballots ledger and the audit log only exist (non-404) once voting has ended.
     stubApi({ ...foundBallot, election_status: "open" });
 
     const wrapper = await verify("d".repeat(64));
 
     expect(wrapper.text()).toContain("still open");
+    expect(wrapper.text()).not.toContain("Public verification");
     expect(wrapper.find('a[href="/elections/1/public/ballots.json"]').exists()).toBe(false);
-    expect(wrapper.find('a[href="/elections/1/audit/"]').exists()).toBe(true);
+    expect(wrapper.find('a[href="/elections/1/audit/"]').exists()).toBe(false);
   });
 
   it("renders public verification links for closed elections", async () => {

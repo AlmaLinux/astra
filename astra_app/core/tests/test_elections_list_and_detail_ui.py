@@ -1,5 +1,6 @@
 
 import datetime
+import re
 from unittest.mock import patch
 
 from django.conf import settings
@@ -247,6 +248,33 @@ class ElectionsDeletedVisibilityTests(TestCase):
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer):
             resp = self.client.get(reverse("election-detail", args=[deleted.id]))
         self.assertEqual(resp.status_code, 404)
+
+
+class ElectionDetailServerLinksTests(TestCase):
+    def test_open_election_detail_links_only_to_pages_that_exist(self) -> None:
+        # The audit log and the public JSON exports 404 until voting ends, so an open election's
+        # page must not link to them.
+        login_as_freeipa(self.client, "viewer")
+        now = timezone.now()
+        election = Election.objects.create(
+            name="Open election",
+            description="",
+            start_datetime=now - datetime.timedelta(days=1),
+            end_datetime=now + datetime.timedelta(days=1),
+            number_of_seats=1,
+            status=Election.Status.open,
+        )
+
+        viewer = FreeIPAUser("viewer", {"uid": ["viewer"], "memberof_group": []})
+        with patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer):
+            resp = self.client.get(reverse("election-detail", args=[election.id]))
+            self.assertEqual(resp.status_code, 200)
+            election_links = sorted(
+                {href for href in re.findall(r'href="([^"#]+)"', resp.content.decode()) if href.startswith("/elections/")}
+            )
+            broken = [href for href in election_links if self.client.get(href).status_code >= 400]
+
+        self.assertEqual(broken, [])
 
 
 @override_settings(ELECTION_ELIGIBILITY_MIN_MEMBERSHIP_AGE_DAYS=1)

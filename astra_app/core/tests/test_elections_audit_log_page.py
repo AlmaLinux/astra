@@ -49,7 +49,7 @@ class ElectionAuditLogPageTests(TestCase):
         ballots_url = reverse("election-public-ballots", args=[election.id])
         audit_json_url = reverse("election-public-audit", args=[election.id])
 
-        self.assertContains(resp, f'href="{audit_url}"')
+        self.assertContains(resp, f'data-election-audit-log-url="{audit_url}"')
 
         # Keep the Audit Log URL above the existing download URLs in the action-card shell.
         html = resp.content.decode("utf-8")

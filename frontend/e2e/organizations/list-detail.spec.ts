@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 
-import { expect, test } from "@playwright/test";
+import { expect, test } from "../support/test";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 
 import { readOrganizationsResetState } from "./resetState";

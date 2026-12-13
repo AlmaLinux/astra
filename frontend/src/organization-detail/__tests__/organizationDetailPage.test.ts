@@ -612,7 +612,7 @@ describe("OrganizationDetailPage", () => {
     expect(wrapper.find(".organization-info-card").element.closest(".col-12")?.className).toContain("col-12");
   });
 
-  function mountWithOrganization(organization: Record<string, unknown>) {
+  function mountWithOrganization(organization: Record<string, unknown>, bootstrapOverrides: Partial<OrganizationDetailBootstrap> = {}) {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => new Response(JSON.stringify({
@@ -632,7 +632,7 @@ describe("OrganizationDetailPage", () => {
       }))),
     );
     return mount(OrganizationDetailPage, {
-      props: { bootstrap },
+      props: { bootstrap: { ...bootstrap, ...bootstrapOverrides } },
       global: {
         stubs: {
           MembershipNotesCard: { template: "<div />" },
@@ -640,6 +640,19 @@ describe("OrganizationDetailPage", () => {
       },
     });
   }
+
+  it("links contact emails with mailto: for viewers who cannot use Send Mail", async () => {
+    const wrapper = mountWithOrganization(
+      { memberships: [], contact_groups: [{ key: "business", name: "Business Person", email: "biz@example.com", phone: "" }] },
+      { sendMailUrlTemplate: "" },
+    );
+    await flushPromises();
+    await flushPromises();
+
+    await wrapper.findAll("button.nav-link")[1]!.trigger("click");
+    const emailLink = wrapper.findAll("a").find((link) => link.text() === "biz@example.com");
+    expect(emailLink?.attributes("href")).toBe("mailto:biz@example.com");
+  });
 
   function goldMembership(invoice: { number: string; url: string | null } | null) {
     return {

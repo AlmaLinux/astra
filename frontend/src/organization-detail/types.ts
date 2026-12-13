@@ -89,7 +89,6 @@ export function readOrganizationDetailBootstrap(root: HTMLElement): Organization
     || !membershipUpdateUrlTemplate
     || !membershipTerminateUrlTemplate
     || !sponsorshipInvoiceRegenerateUrlTemplate
-    || !sendMailUrlTemplate
   ) {
     return null;
   }
