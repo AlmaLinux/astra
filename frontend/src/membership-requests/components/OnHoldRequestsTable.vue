@@ -1,9 +1,7 @@
 <script setup lang="ts">
-import { computed } from "vue";
-
-import { formatMembershipTimestamp } from "../../shared/membershipPresentation";
+import { formatMembershipTimestamp, formatRelativeAgo } from "../../shared/dateFormatting";
+import { buildRouteUrl, readPageParam, readRouteParams } from "../../shared/routeQuery";
 import type { MembershipRequestActionIntent, MembershipRequestRow, MembershipRequestsBootstrap } from "../types";
-import { buildMembershipRequestsRouteUrl, formatRelativeAgo, readMembershipRequestsRouteState } from "../types";
 import RequestsTable from "./RequestsTable.vue";
 
 const props = defineProps<{
@@ -11,7 +9,6 @@ const props = defineProps<{
   rows: MembershipRequestRow[];
   count: number;
   currentPage: number;
-  totalPages: number;
   pageSize: number;
   isLoading: boolean;
   error: string;
@@ -24,31 +21,18 @@ const emit = defineEmits<{
   (event: "open-action", payload: MembershipRequestActionIntent): void;
 }>();
 
-const nextUrl = computed(() => {
-  if (props.bootstrap.nextUrl) {
-    return props.bootstrap.nextUrl;
-  }
-  if (typeof window === "undefined") {
-    return "/membership/requests/";
-  }
-  return `${window.location.pathname}${window.location.search}`;
-});
-
-const routeState = computed(() => {
-  const currentUrl = typeof window === "undefined" ? nextUrl.value : `${window.location.pathname}${window.location.search}`;
-  return readMembershipRequestsRouteState(currentUrl);
-});
-
 const columns = [
   { key: "type", label: "Type" },
   { key: "on-hold-since", label: "On hold since", width: "1%", noWrap: true },
 ];
 
 function onHoldPageHref(pageNumber: number): string {
-  return buildMembershipRequestsRouteUrl({
-    ...routeState.value,
-    onHoldPage: pageNumber,
-  });
+  const params = readRouteParams(window.location.href);
+  return buildRouteUrl(
+    window.location.pathname,
+    { filter: params.get("filter") || "", pending_page: readPageParam(params, "pending_page"), on_hold_page: pageNumber },
+    { defaults: { filter: "all" } },
+  );
 }
 
 function onPageChange(pageNumber: number): void {
@@ -63,7 +47,6 @@ function onPageChange(pageNumber: number): void {
       :rows="rows"
       :count="count"
       :current-page="currentPage"
-      :total-pages="totalPages"
       :is-loading="isLoading"
       :error="error"
       checkbox-class="request-checkbox--on-hold"

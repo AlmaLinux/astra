@@ -8,18 +8,14 @@ from django.urls import reverse
 from core.freeipa.client import clear_current_viewer_username, set_current_viewer_username
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
+from core.tests.utils_test_data import login_as_freeipa
 
 
 class AdminIPAGroupCRUDTests(TestCase):
-    def _login_as_freeipa_admin(self, username: str = "alice") -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def test_create_group(self) -> None:
         """Test creating a new FreeIPA group via Django admin."""
 
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
 
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
 
@@ -66,7 +62,7 @@ class AdminIPAGroupCRUDTests(TestCase):
     def test_edit_group(self) -> None:
         """Test editing an existing FreeIPA group via Django admin."""
 
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
 
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
         existing_group = FreeIPAGroup(
@@ -126,7 +122,7 @@ class AdminIPAGroupCRUDTests(TestCase):
     def test_delete_group(self) -> None:
         """Test deleting a FreeIPA group via Django admin delete_selected action."""
 
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
 
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
         target_group = FreeIPAGroup(
@@ -168,7 +164,7 @@ class AdminIPAGroupCRUDTests(TestCase):
     def test_delete_group_actual(self) -> None:
         """Test actual deletion of a FreeIPA group via Django admin and verify logging."""
 
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
 
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
         target_group = FreeIPAGroup(
@@ -207,7 +203,7 @@ class AdminIPAGroupCRUDTests(TestCase):
         # Logging is enabled for unmanaged models with ContentType created in setUp
 
     def test_create_group_with_fasgroup(self):
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
 
         class _FakeClient:
@@ -270,7 +266,7 @@ class AdminIPAGroupCRUDTests(TestCase):
         )
 
     def test_create_group_sets_fas_attrs_on_create(self) -> None:
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
 
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
         created_group = FreeIPAGroup("testgroup", {"cn": ["testgroup"], "fasgroup": [True]})
@@ -308,7 +304,7 @@ class AdminIPAGroupCRUDTests(TestCase):
         save_mock.assert_called_once()
 
     def test_edit_group_toggle_fasgroup(self):
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
         existing_group = FreeIPAGroup(
             "testgroup",
@@ -385,13 +381,8 @@ class AdminIPAGroupCRUDTests(TestCase):
 
 
 class AdminIPAGroupEmailsCSVTests(TestCase):
-    def _login_as_freeipa_admin(self, username: str = "alice") -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def test_change_form_includes_download_emails_button(self) -> None:
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
 
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"], "mail": ["alice@example.com"]})
         group = FreeIPAGroup(
@@ -416,9 +407,13 @@ class AdminIPAGroupEmailsCSVTests(TestCase):
         download_url = reverse("admin:auth_ipagroup_download_emails", args=["testgroup"])
         self.assertContains(resp, download_url)
         self.assertContains(resp, "Download member/sponsor emails (CSV)")
+        # The chat channels textarea is swapped for the Vue list editor, which reads the network defaults.
+        self.assertContains(resp, 'id="admin-chat-networks"')
+        self.assertContains(resp, "src/entrypoints/chatChannelsAdmin.ts")
+        self.assertContains(resp, 'data-chat-channels-editor="1"')
 
     def test_download_emails_csv_contains_unique_member_and_sponsor_emails(self) -> None:
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
 
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"], "mail": ["alice@example.com"]})
 
@@ -456,7 +451,7 @@ class AdminIPAGroupEmailsCSVTests(TestCase):
                 return child_sponsors
             return None
 
-        def _fake_user_get(username: str):
+        def _fake_user_get(username: str, **_kwargs: object):
             if username == "alice":
                 return admin_user
             if username == "bob":
@@ -498,7 +493,7 @@ class AdminIPAGroupEmailsCSVTests(TestCase):
         )
 
     def test_download_emails_csv_includes_private_profile_emails_for_admins(self) -> None:
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
 
         # Simulate the normal request middleware setting a viewer (which would
         # trigger anonymization for private users).
@@ -516,7 +511,7 @@ class AdminIPAGroupEmailsCSVTests(TestCase):
                 },
             )
 
-            def _fake_user_get(username: str):
+            def _fake_user_get(username: str, *, respect_privacy: bool = True):
                 if username == "alice":
                     return admin_user
                 if username == "privateuser":
@@ -527,6 +522,7 @@ class AdminIPAGroupEmailsCSVTests(TestCase):
                             "mail": ["private@example.com"],
                             "fasIsPrivate": ["TRUE"],
                         },
+                        respect_privacy=respect_privacy,
                     )
                 return FreeIPAUser(username, {"uid": [username], "mail": [""]})
 

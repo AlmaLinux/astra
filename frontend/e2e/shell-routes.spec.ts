@@ -1,20 +1,7 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 
-async function loginViaForm(page: Page, username: string, password: string): Promise<void> {
-  await page.goto("/login/");
-  await page.getByLabel("Username", { exact: true }).fill(username);
-  await page.getByLabel("Password", { exact: true }).fill(password);
-  await page.getByRole("button", { name: /log in/i }).click();
-}
-
-async function ensureMembershipManagementOpen(page: Page): Promise<void> {
-  // AdminLTE's script at the end of the page wires treeview clicks; an earlier click just follows href="#".
-  await page.waitForLoadState("load");
-  const requestsLink = page.getByRole("link", { name: /Requests/ });
-  if (!(await requestsLink.isVisible())) {
-    await page.getByRole("link", { name: /Membership Management/ }).click();
-  }
-}
+import { loginViaForm } from "./support/auth";
+import { ensureMembershipManagementOpen } from "./support/ui";
 
 // As a directory-capable user, I can open the Users directory, search users, and paginate through results.
 // As an authenticated user, I can use the global navbar search and get scope-appropriate behavior.

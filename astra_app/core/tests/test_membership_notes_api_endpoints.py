@@ -9,7 +9,7 @@ from core.freeipa.user import FreeIPAUser
 from core.membership_notes import CUSTOS
 from core.models import FreeIPAPermissionGrant, MembershipRequest, MembershipType, Note
 from core.permissions import ASTRA_ADD_MEMBERSHIP, ASTRA_CHANGE_MEMBERSHIP, ASTRA_DELETE_MEMBERSHIP
-from core.tests.utils_test_data import ensure_core_categories
+from core.tests.utils_test_data import ensure_core_categories, grant_permission, login_as_freeipa
 
 
 class MembershipNotesApiEndpointTests(TestCase):
@@ -17,10 +17,10 @@ class MembershipNotesApiEndpointTests(TestCase):
         super().setUp()
         ensure_core_categories()
 
-        FreeIPAPermissionGrant.objects.get_or_create(
-            permission=ASTRA_ADD_MEMBERSHIP,
+        grant_permission(
+            settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
+            ASTRA_ADD_MEMBERSHIP,
             principal_type=FreeIPAPermissionGrant.PrincipalType.group,
-            principal_name=settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
         )
 
         MembershipType.objects.update_or_create(
@@ -33,11 +33,6 @@ class MembershipNotesApiEndpointTests(TestCase):
                 "enabled": True,
             },
         )
-
-    def _login_as(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
 
     def _reviewer(self) -> FreeIPAUser:
         return FreeIPAUser(
@@ -70,7 +65,7 @@ class MembershipNotesApiEndpointTests(TestCase):
 
     def test_request_notes_add_api_persists_note_and_returns_json(self) -> None:
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
-        self._login_as("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer()):
             response = self.client.post(
@@ -85,7 +80,7 @@ class MembershipNotesApiEndpointTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         payload = json.loads(response.content)
-        self.assertEqual(payload, {"ok": True, "message": "Note added."})
+        self.assertEqual(payload, {"ok": True})
         self.assertTrue(
             Note.objects.filter(
                 membership_request=req,
@@ -94,24 +89,9 @@ class MembershipNotesApiEndpointTests(TestCase):
             ).exists()
         )
 
-    def test_request_notes_add_api_returns_json_only_without_legacy_html_payload(self) -> None:
-        req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
-        self._login_as("reviewer")
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer()):
-            response = self.client.post(
-                reverse("api-membership-request-notes-add", args=[req.pk]),
-                data={"note_action": "message", "message": "json-only"},
-                HTTP_X_REQUESTED_WITH="XMLHttpRequest",
-            )
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"ok": True, "message": "Note added."})
-        self.assertNotIn("html", response.json())
-
     def test_request_notes_add_api_rejects_blank_message_note(self) -> None:
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
-        self._login_as("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer()):
             response = self.client.post(
@@ -121,18 +101,14 @@ class MembershipNotesApiEndpointTests(TestCase):
             )
 
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(response.json(), {"error": "Note text is required."})
+        self.assertEqual(response.json(), {"ok": False, "error": "Note text is required."})
         self.assertFalse(Note.objects.filter(membership_request=req).exists())
 
     def test_request_notes_add_api_allows_change_permission_without_add_permission(self) -> None:
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
-        self._login_as("change_only")
+        login_as_freeipa(self.client, "change_only")
 
-        FreeIPAPermissionGrant.objects.get_or_create(
-            permission=ASTRA_CHANGE_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="change_only",
-        )
+        grant_permission("change_only", ASTRA_CHANGE_MEMBERSHIP)
 
         manager = FreeIPAUser(
             "change_only",
@@ -151,7 +127,7 @@ class MembershipNotesApiEndpointTests(TestCase):
             )
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"ok": True, "message": "Note added."})
+        self.assertEqual(response.json(), {"ok": True})
         self.assertTrue(
             Note.objects.filter(
                 membership_request=req,
@@ -173,7 +149,7 @@ class MembershipNotesApiEndpointTests(TestCase):
         )
         old_request = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
         latest_pending = MembershipRequest.objects.create(requested_username="alice", membership_type_id="mirror")
-        self._login_as("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer()):
             response = self.client.post(
@@ -188,7 +164,7 @@ class MembershipNotesApiEndpointTests(TestCase):
             )
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"ok": True, "message": "Note added."})
+        self.assertEqual(response.json(), {"ok": True})
         self.assertFalse(
             Note.objects.filter(
                 membership_request=old_request,
@@ -206,7 +182,7 @@ class MembershipNotesApiEndpointTests(TestCase):
 
     def test_aggregate_add_api_rejects_invalid_note_action(self) -> None:
         MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
-        self._login_as("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer()):
             response = self.client.post(
@@ -221,17 +197,13 @@ class MembershipNotesApiEndpointTests(TestCase):
             )
 
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(response.json(), {"error": "Invalid note action."})
+        self.assertEqual(response.json(), {"ok": False, "error": "Invalid note action."})
 
     def test_aggregate_add_api_allows_delete_permission_without_add_permission(self) -> None:
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
-        self._login_as("delete_only")
+        login_as_freeipa(self.client, "delete_only")
 
-        FreeIPAPermissionGrant.objects.get_or_create(
-            permission=ASTRA_DELETE_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="delete_only",
-        )
+        grant_permission("delete_only", ASTRA_DELETE_MEMBERSHIP)
 
         manager = FreeIPAUser(
             "delete_only",
@@ -255,7 +227,7 @@ class MembershipNotesApiEndpointTests(TestCase):
             )
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"ok": True, "message": "Note added."})
+        self.assertEqual(response.json(), {"ok": True})
         self.assertTrue(
             Note.objects.filter(
                 membership_request=req,
@@ -266,7 +238,7 @@ class MembershipNotesApiEndpointTests(TestCase):
 
     def test_aggregate_add_api_denies_without_manage_permission(self) -> None:
         MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
-        self._login_as("viewer")
+        login_as_freeipa(self.client, "viewer")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._viewer()):
             response = self.client.post(
@@ -281,14 +253,14 @@ class MembershipNotesApiEndpointTests(TestCase):
             )
 
         self.assertEqual(response.status_code, 403)
-        self.assertEqual(response.json(), {"error": "Permission denied."})
+        self.assertEqual(response.json(), {"ok": False, "error": "Permission denied."})
 
     def test_request_notes_summary_api_returns_vote_counts(self) -> None:
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
         Note.objects.create(membership_request=req, username="reviewer", action={"type": "vote", "value": "approve"})
         Note.objects.create(membership_request=req, username="someone", action={"type": "vote", "value": "disapprove"})
         Note.objects.create(membership_request=req, username="reviewer", content="message", action={})
-        self._login_as("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer()):
             response = self.client.get(
@@ -311,7 +283,7 @@ class MembershipNotesApiEndpointTests(TestCase):
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
         Note.objects.create(membership_request=req, username="reviewer", content="**Bold**", action={})
         Note.objects.create(membership_request=req, username="reviewer", content="<script>bad()</script>", action={})
-        self._login_as("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer()):
             response = self.client.get(
@@ -343,7 +315,7 @@ class MembershipNotesApiEndpointTests(TestCase):
         base_timestamp = first.timestamp
         Note.objects.filter(pk=second.pk).update(timestamp=base_timestamp)
 
-        self._login_as("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer()):
             response = self.client.get(
                 reverse("api-membership-request-notes", args=[req.pk]),
@@ -361,7 +333,7 @@ class MembershipNotesApiEndpointTests(TestCase):
         self.assertEqual(reviewer_group["entries"][0]["kind"], "action")
         self.assertEqual(reviewer_group["entries"][1]["kind"], "action")
 
-    def test_request_notes_detail_api_marks_custos_entries_and_avatar_kind(self) -> None:
+    def test_request_notes_detail_api_marks_custos_groups(self) -> None:
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
         Note.objects.create(
             membership_request=req,
@@ -370,7 +342,7 @@ class MembershipNotesApiEndpointTests(TestCase):
             action={},
         )
 
-        self._login_as("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer()):
             response = self.client.get(
                 reverse("api-membership-request-notes", args=[req.pk]),
@@ -380,9 +352,8 @@ class MembershipNotesApiEndpointTests(TestCase):
         self.assertEqual(response.status_code, 200)
         payload = response.json()
         custos_group = payload["groups"][0]
-        self.assertEqual(custos_group["avatar_kind"], "custos")
-        self.assertEqual(custos_group["is_custos"], True)
-        self.assertIn("almalinux-logo.svg", custos_group["avatar_url"])
+        self.assertIs(custos_group["is_custos"], True)
+        self.assertEqual(payload["avatar_urls"], {})
 
     def test_request_notes_detail_api_includes_request_resubmitted_diff_rows(self) -> None:
         req = MembershipRequest.objects.create(
@@ -400,7 +371,7 @@ class MembershipNotesApiEndpointTests(TestCase):
             },
         )
 
-        self._login_as("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer()):
             response = self.client.get(
                 reverse("api-membership-request-notes", args=[req.pk]),
@@ -428,7 +399,7 @@ class MembershipNotesApiEndpointTests(TestCase):
             )
         Note.objects.create(membership_request=req, username="reviewer", content=None, action={"type": "request_approved"})
 
-        self._login_as("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer()):
             response = self.client.get(
                 reverse("api-membership-request-notes", args=[req.pk]),
@@ -438,11 +409,11 @@ class MembershipNotesApiEndpointTests(TestCase):
         self.assertEqual(response.status_code, 200)
         entries = [entry for group in response.json()["groups"] for entry in group["entries"]]
         self.assertEqual(
-            [(entry["label"], entry.get("representative")) for entry in entries],
+            [entry["action"] for entry in entries],
             [
-                ("Representative changed", {"old": "carol", "new": "bob"}),
-                ("Representative changed", {"old": "", "new": "bob"}),
-                ("Request approved", None),
+                {"type": "representative_changed", "old": "carol", "new": "bob"},
+                {"type": "representative_changed", "old": "", "new": "bob"},
+                {"type": "request_approved"},
             ],
         )
 
@@ -452,7 +423,7 @@ class MembershipNotesApiEndpointTests(TestCase):
         Note.objects.create(membership_request=req, username="reviewer", action={"type": "vote", "value": "disapprove"})
         Note.objects.create(membership_request=req, username="other", action={"type": "vote", "value": "approve"})
 
-        self._login_as("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer()):
             response = self.client.get(
                 reverse("api-membership-request-notes-summary", args=[req.pk]),
@@ -471,7 +442,7 @@ class MembershipNotesApiEndpointTests(TestCase):
         )
 
     def test_aggregate_add_api_rejects_invalid_org_target(self) -> None:
-        self._login_as("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer()):
             response = self.client.post(
                 reverse("api-membership-notes-aggregate-add"),
@@ -485,4 +456,4 @@ class MembershipNotesApiEndpointTests(TestCase):
             )
 
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(response.json(), {"error": "Invalid target."})
+        self.assertEqual(response.json(), {"ok": False, "error": "Invalid target."})

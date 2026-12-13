@@ -9,18 +9,14 @@ from python_freeipa.exceptions import Denied
 from core.admin import IPAFASAgreementAdmin
 from core.freeipa.user import FreeIPAUser
 from core.models import IPAFASAgreement
+from core.tests.utils_test_data import login_as_freeipa
 
 
 class AdminFASAgreementTests(TestCase):
-    def _login_as_freeipa_admin(self, username: str = "alice") -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def test_changelist_renders_agreements(self):
         username = "alice"
         freeipa_user = FreeIPAUser(username, {"uid": [username], "memberof_group": ["admins"]})
-        self._login_as_freeipa_admin(username)
+        login_as_freeipa(self.client, username)
 
         agreement = MagicMock()
         agreement.cn = "fpca"
@@ -38,7 +34,7 @@ class AdminFASAgreementTests(TestCase):
     def test_admin_can_add_agreement(self):
         username = "alice"
         freeipa_user = FreeIPAUser(username, {"uid": [username], "memberof_group": ["admins"]})
-        self._login_as_freeipa_admin(username)
+        login_as_freeipa(self.client, username)
 
         group = MagicMock()
         group.cn = "myfasgroup"
@@ -106,7 +102,7 @@ class AdminFASAgreementTests(TestCase):
     def test_bulk_delete_denied_shows_error_message(self):
         username = "alice"
         freeipa_user = FreeIPAUser(username, {"uid": [username], "memberof_group": ["admins"]})
-        self._login_as_freeipa_admin(username)
+        login_as_freeipa(self.client, username)
 
         listed = MagicMock()
         listed.cn = "test_agreement"
@@ -155,7 +151,7 @@ class AdminFASAgreementTests(TestCase):
     def test_delete_view_denied_shows_error_message(self):
         username = "alice"
         freeipa_user = FreeIPAUser(username, {"uid": [username], "memberof_group": ["admins"]})
-        self._login_as_freeipa_admin(username)
+        login_as_freeipa(self.client, username)
 
         freeipa = MagicMock()
         freeipa.delete.side_effect = Denied(
@@ -177,7 +173,7 @@ class AdminFASAgreementTests(TestCase):
     def test_bulk_delete_success_shows_success_only(self):
         username = "alice"
         freeipa_user = FreeIPAUser(username, {"uid": [username], "memberof_group": ["admins"]})
-        self._login_as_freeipa_admin(username)
+        login_as_freeipa(self.client, username)
 
         listed1 = MagicMock(cn="test1", description="", enabled=True)
         listed2 = MagicMock(cn="test2", description="", enabled=True)

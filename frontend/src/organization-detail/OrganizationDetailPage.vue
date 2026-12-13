@@ -1,15 +1,22 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 
+import ConfirmModal from "../shared/components/ConfirmModal.vue";
 import MembershipCard from "../shared/components/MembershipCard.vue";
-import MembershipManageModal from "../shared/components/MembershipManageModal.vue";
-import { formatFullDate, formatUsd, pendingMembershipBadge } from "../shared/membershipPresentation";
-import { fillUrlTemplate } from "../shared/urlTemplates";
+import MembershipEntryItem, {
+  type MembershipEntryManagement,
+  type MembershipTypeData,
+} from "../shared/components/MembershipEntryItem.vue";
+import MembershipPendingItem from "../shared/components/MembershipPendingItem.vue";
+import { useLatestRequest } from "../shared/composables/useLatestRequest";
+import { getJson } from "../shared/http";
+import { formatUtcDate } from "../shared/dateFormatting";
+import { formatUsd, membershipRequestActionUrl } from "../shared/membershipPresentation";
+import { fillUrlTemplate, membershipRequestDetailUrl, userProfileUrl } from "../shared/urlTemplates";
 import type {
   OrganizationDetailBootstrap,
   OrganizationDetailContactGroup,
   OrganizationDetailMembership,
-  OrganizationDetailMembershipType,
   OrganizationDetailResponse,
 } from "./types";
 
@@ -18,9 +25,11 @@ const props = defineProps<{
 }>();
 
 const payload = ref<OrganizationDetailResponse | null>(null);
-const error = ref("");
-const isLoading = ref(false);
+const { isLoading, error, run } = useLatestRequest();
 const activeContactKey = ref("representative");
+// The membership whose invoice dialog is open.
+const invoiceMembershipKey = ref<string | null>(null);
+const actionMessage = ref("");
 
 const CONTACT_LABELS: Record<string, string> = {
   business: "Business",
@@ -68,64 +77,47 @@ function addressLines(): string[] {
   return lines;
 }
 
-function requestDetailUrl(requestId: number): string {
-  return fillUrlTemplate(props.bootstrap.membershipRequestDetailTemplate, "__request_id__", requestId);
-}
-
-function userProfileUrl(username: string): string {
-  return fillUrlTemplate(props.bootstrap.userProfileUrlTemplate, "__username__", username);
-}
-
 function sendMailUrl(email: string): string {
   return fillUrlTemplate(props.bootstrap.sendMailUrlTemplate, "__email__", email);
 }
 
-function membershipTypeCode(membership: OrganizationDetailResponse["organization"]["memberships"][number]): string {
-  return membership.membershipType.code || "";
+function membershipTypeCode(membership: OrganizationDetailMembership): string {
+  return membership.membership_type.code || "";
 }
 
-function membershipRequestActionUrl(membershipTypeCodeValue: string): string {
-  if (!membershipTypeCodeValue) {
+function renewalUrl(membership: OrganizationDetailMembership): string {
+  if (!membership.can_renew) {
     return "";
   }
-  return `${props.bootstrap.membershipRequestUrl}?membership_type=${encodeURIComponent(membershipTypeCodeValue)}`;
+  return membershipRequestActionUrl(props.bootstrap.membershipRequestUrl, membership.renewal_membership_type_code);
 }
 
-function renewalUrl(membership: OrganizationDetailResponse["organization"]["memberships"][number]): string {
-  if (!membership.canRenew) {
+function tierChangeUrl(membership: OrganizationDetailMembership): string {
+  if (!membership.can_request_tier_change) {
     return "";
   }
-  return membershipRequestActionUrl(membership.renewalMembershipTypeCode);
+  return membershipRequestActionUrl(props.bootstrap.membershipRequestUrl, membership.tier_change_membership_type_code);
 }
 
-function tierChangeUrl(membership: OrganizationDetailResponse["organization"]["memberships"][number]): string {
-  if (!membership.canRequestTierChange) {
-    return "";
+function management(membership: OrganizationDetailMembership): MembershipEntryManagement | null {
+  const code = membershipTypeCode(membership);
+  if (!membership.can_manage || !code) {
+    return null;
   }
-  return membershipRequestActionUrl(membership.tierChangeMembershipTypeCode);
-}
-
-function canManageExpiration(membership: OrganizationDetailResponse["organization"]["memberships"][number]): boolean {
-  return Boolean(membership.canManage && membershipTypeCode(membership));
-}
-
-function managementModalId(membership: OrganizationDetailResponse["organization"]["memberships"][number]): string {
-  const membershipCode = membershipTypeCode(membership);
-  return membershipCode ? `sponsorship-expiry-modal-${membershipCode}` : "";
-}
-
-function updateActionUrl(membership: OrganizationDetailMembership): string {
-  return fillUrlTemplate(props.bootstrap.membershipUpdateUrlTemplate, "__membership_id__", membership.id);
-}
-
-function terminateActionUrl(membership: OrganizationDetailMembership): string {
-  return fillUrlTemplate(props.bootstrap.membershipTerminateUrlTemplate, "__membership_id__", membership.id);
+  return {
+    modalId: `sponsorship-expiry-modal-${code}`,
+    targetName: organizationName(),
+    targetNoun: "organization name",
+    duesUsd: membership.dues_usd,
+    updateUrl: fillUrlTemplate(props.bootstrap.membershipUpdateUrlTemplate, "__membership_id__", membership.id),
+    terminateUrl: fillUrlTemplate(props.bootstrap.membershipTerminateUrlTemplate, "__membership_id__", membership.id),
+  };
 }
 
 // The page's only statement of a paid tier's dues: descriptions are shown without them.
 // Pending requests have no dues yet (null), so they show the standard price.
-function duesLabel(membershipType: OrganizationDetailMembershipType, dues: number | null): string {
-  const defaultDues = membershipType.annualDuesUsd;
+function duesLabel(membershipType: MembershipTypeData, dues: number | null): string {
+  const defaultDues = membershipType.annual_dues_usd;
   if (!(defaultDues > 0)) {
     return "";
   }
@@ -154,51 +146,33 @@ function organizationName(): string {
   return payload.value?.organization.name || "";
 }
 
-function membershipLabel(membership: OrganizationDetailMembership): string {
-  return membership.membershipType.name;
-}
-
-function memberSinceLabel(membership: OrganizationDetailMembership): string {
-  return formatFullDate(membership.createdAt);
-}
-
-function expiresLabel(membership: OrganizationDetailMembership): string {
-  return formatFullDate(membership.expiresAt);
-}
-
-function expiresToneClass(membership: OrganizationDetailMembership): string {
-  return membership.isExpiringSoon ? "text-danger" : "text-muted";
-}
-
 function contactLabel(key: string): string {
   return CONTACT_LABELS[key] || key;
 }
 
-function pendingBadge(status: string): { label: string; className: string } {
-  return pendingMembershipBadge(status, Boolean(payload.value?.organization.is_representative));
+async function load(): Promise<void> {
+  await run(
+    () => getJson<OrganizationDetailResponse>(props.bootstrap.apiUrl),
+    (data) => {
+      payload.value = data;
+    },
+    "Unable to load organization details right now.",
+  );
 }
 
-async function load(): Promise<void> {
-  isLoading.value = true;
-  error.value = "";
+async function onMembershipChanged(message: string): Promise<void> {
+  actionMessage.value = message;
+  await load();
+}
 
-  try {
-    const response = await fetch(props.bootstrap.apiUrl, {
-      headers: {
-        Accept: "application/json",
-      },
-      credentials: "same-origin",
-    });
-    if (!response.ok) {
-      error.value = "Unable to load organization details right now.";
-      return;
-    }
-    payload.value = (await response.json()) as OrganizationDetailResponse;
-  } catch {
-    error.value = "Unable to load organization details right now.";
-  } finally {
-    isLoading.value = false;
-  }
+function openInvoiceDialog(membership: OrganizationDetailMembership): void {
+  invoiceMembershipKey.value = membership.key;
+}
+
+async function onInvoiceRegenerated(): Promise<void> {
+  invoiceMembershipKey.value = null;
+  actionMessage.value = "Invoice generated.";
+  await load();
 }
 
 onMounted(async () => {
@@ -211,6 +185,7 @@ onMounted(async () => {
     <div v-if="error" class="text-muted mb-3">{{ error }}</div>
     <div v-else-if="isLoading && !payload" class="text-muted mb-3">Loading organization details...</div>
     <template v-else-if="payload">
+      <div v-if="actionMessage" class="alert alert-success mb-3" role="status" data-test="organization-action-message">{{ actionMessage }}</div>
       <div class="card organization-hero">
         <div v-if="payload.organization.status === 'unclaimed'" class="ribbon-wrapper ribbon-lg">
           <div class="ribbon text-bg-warning">Unclaimed</div>
@@ -333,7 +308,6 @@ onMounted(async () => {
         <div class="col-12">
           <MembershipCard
             :notes="membershipNotes"
-            :request-detail-template="bootstrap.membershipRequestDetailTemplate"
           >
             <template #actions>
               <a
@@ -350,21 +324,21 @@ onMounted(async () => {
               >Request membership</a>
             </template>
 
-            <li
+            <MembershipEntryItem
               v-for="membership in payload.organization.memberships"
               :key="membership.key"
-              class="list-group-item d-flex justify-content-between align-items-center"
+              :membership-type="membership.membership_type"
+              :description="membership.membership_type.description"
+              :created-at="membership.created_at"
+              :expires-at="membership.expires_at"
+              :is-expiring-soon="membership.is_expiring_soon"
+              :expires-label="formatUtcDate(membership.expires_at)"
+              :management="management(membership)"
+              @membership-changed="onMembershipChanged"
             >
-              <div>
-                <div class="fw-bold">{{ membershipLabel(membership) }}</div>
-                <div v-if="membership.membershipType.description" class="text-muted small">{{ membership.membershipType.description }}</div>
-                <div v-if="memberSinceLabel(membership)" class="text-muted small">Member since {{ memberSinceLabel(membership) }}</div>
-                <div v-if="expiresLabel(membership)" class="small" :class="expiresToneClass(membership)">
-                  <i v-if="membership.isExpiringSoon" class="fas fa-exclamation-triangle me-1" />
-                  Expires {{ expiresLabel(membership) }}
-                </div>
-                <div v-if="duesLabel(membership.membershipType, membership.duesUsd)" class="small" :data-membership-dues="membershipTypeCode(membership)">
-                  <i class="fas fa-hand-holding-dollar me-1" />{{ duesLabel(membership.membershipType, membership.duesUsd) }}
+              <template #details>
+                <div v-if="duesLabel(membership.membership_type, membership.dues_usd)" class="small" :data-membership-dues="membershipTypeCode(membership)">
+                  <i class="fas fa-hand-holding-dollar me-1" />{{ duesLabel(membership.membership_type, membership.dues_usd) }}
                 </div>
                 <div v-if="membership.invoice?.url" class="small">
                   <a
@@ -374,122 +348,85 @@ onMounted(async () => {
                     title="Download the invoice (PDF)"
                   ><i class="fas fa-file-pdf me-1" />Download invoice {{ membership.invoice.number }}</a>
                 </div>
-              </div>
+              </template>
 
-              <div class="d-flex flex-column align-items-end" style="gap: .5rem;">
-                <div
-                  v-if="renewalUrl(membership) || tierChangeUrl(membership) || membership.invoice"
-                  class="d-flex align-items-center justify-content-end flex-wrap"
-                  style="gap: .5rem;"
-                  data-membership-actions="representative"
-                >
-                  <a
-                    v-if="renewalUrl(membership)"
-                    :href="renewalUrl(membership)"
-                    class="btn btn-sm btn-primary"
-                    title="Request renewal for this membership"
-                  >Request renewal</a>
-                  <a
-                    v-if="tierChangeUrl(membership)"
-                    :href="tierChangeUrl(membership)"
-                    class="btn btn-sm btn-outline-primary"
-                    title="Request a change of tier"
-                  >Change tier</a>
-                  <button
-                    v-if="membership.invoice"
-                    type="button"
-                    class="btn btn-sm btn-outline-secondary"
-                    data-bs-toggle="modal"
-                    :data-bs-target="`#${invoiceModalId(membership)}`"
-                    title="Rebuild the renewal invoice from the current organization details"
-                  >{{ invoiceActionLabel(membership) }}</button>
-                </div>
+              <template #actions="{ openManagement }">
+                <div class="d-flex flex-column align-items-end" style="gap: .5rem;">
+                  <div
+                    v-if="renewalUrl(membership) || tierChangeUrl(membership) || membership.invoice"
+                    class="d-flex align-items-center justify-content-end flex-wrap"
+                    style="gap: .5rem;"
+                    data-membership-actions="representative"
+                  >
+                    <a
+                      v-if="renewalUrl(membership)"
+                      :href="renewalUrl(membership)"
+                      class="btn btn-sm btn-primary"
+                      title="Request renewal for this membership"
+                    >Request renewal</a>
+                    <a
+                      v-if="tierChangeUrl(membership)"
+                      :href="tierChangeUrl(membership)"
+                      class="btn btn-sm btn-outline-primary"
+                      title="Request a change of tier"
+                    >Change tier</a>
+                    <button
+                      v-if="membership.invoice"
+                      type="button"
+                      class="btn btn-sm btn-outline-secondary"
+                      data-invoice-action="open"
+                      title="Rebuild the renewal invoice from the current organization details"
+                      @click="openInvoiceDialog(membership)"
+                    >{{ invoiceActionLabel(membership) }}</button>
+                  </div>
 
-                <div
-                  v-if="canManageExpiration(membership)"
-                  class="d-flex align-items-center justify-content-end flex-wrap"
-                  style="gap: .5rem;"
-                  data-membership-actions="committee"
-                >
-                  <button
-                    type="button"
-                    class="btn btn-sm btn-outline-secondary"
-                    data-bs-toggle="modal"
-                    :data-bs-target="`#${managementModalId(membership)}`"
-                    title="Edit or terminate this membership"
-                  >Edit membership</button>
-                </div>
-              </div>
-
-              <div
-                v-if="membership.invoice"
-                class="modal fade"
-                :id="invoiceModalId(membership)"
-                tabindex="-1"
-                role="dialog"
-                :aria-labelledby="`${invoiceModalId(membership)}-label`"
-                aria-hidden="true"
-              >
-                <div class="modal-dialog" role="document">
-                  <div class="modal-content">
-                    <form method="post" :action="invoiceRegenerateActionUrl(membership)" class="m-0">
-                      <input type="hidden" name="csrfmiddlewaretoken" :value="bootstrap.csrfToken">
-
-                      <div class="modal-header">
-                        <h5 class="modal-title mb-0" :id="`${invoiceModalId(membership)}-label`">{{ invoiceActionLabel(membership) }}: {{ membershipLabel(membership) }} for {{ organizationName() }}</h5>
-                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close" title="Close dialog"></button>
-                      </div>
-
-                      <div class="modal-body">
-                        The invoice will be rebuilt from the organization's current name, address and billing notes.
-                        Its download link stays the same.
-                      </div>
-
-                      <div class="modal-footer d-flex justify-content-between">
-                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" title="Close dialog without generating">Cancel</button>
-                        <button type="submit" class="btn btn-primary" title="Generate the invoice now">{{ invoiceActionLabel(membership) }}</button>
-                      </div>
-                    </form>
+                  <div
+                    v-if="management(membership)"
+                    class="d-flex align-items-center justify-content-end flex-wrap"
+                    style="gap: .5rem;"
+                    data-membership-actions="committee"
+                  >
+                    <button
+                      type="button"
+                      class="btn btn-sm btn-outline-secondary"
+                      title="Edit or terminate this membership"
+                      @click="openManagement"
+                    >Edit membership</button>
                   </div>
                 </div>
-              </div>
+              </template>
 
-              <MembershipManageModal
-                v-if="canManageExpiration(membership)"
-                :modal-id="managementModalId(membership)"
-                :membership-type="membership.membershipType"
-                :target-name="organizationName()"
-                target-noun="organization name"
-                :expires-at="membership.expiresAt"
-                :expires-label="expiresLabel(membership)"
-                :expiry-min-date="bootstrap.expiryMinDate"
-                :dues-usd="membership.duesUsd"
-                :update-url="updateActionUrl(membership)"
-                :terminate-url="terminateActionUrl(membership)"
-                :csrf-token="bootstrap.csrfToken"
-                :next-url="bootstrap.nextUrl"
-              />
-            </li>
+              <ConfirmModal
+                v-if="membership.invoice && invoiceMembershipKey === membership.key"
+                :id="invoiceModalId(membership)"
+                :title="`${invoiceActionLabel(membership)}: ${membership.membership_type.name} for ${organizationName()}`"
+                :confirm-label="invoiceActionLabel(membership)"
+                confirm-title="Generate the invoice now"
+                confirm-class="btn-primary"
+                confirm-test-id="confirm-invoice"
+                :action-url="invoiceRegenerateActionUrl(membership)"
+                @done="onInvoiceRegenerated"
+                @close="invoiceMembershipKey = null"
+              >
+                The invoice will be rebuilt from the organization's current name, address and billing notes.
+                Its download link stays the same.
+              </ConfirmModal>
+            </MembershipEntryItem>
 
-            <li
+            <MembershipPendingItem
               v-for="pendingMembership in payload.organization.pending_memberships"
               :key="pendingMembership.key"
-              class="list-group-item d-flex justify-content-between align-items-center"
+              :entry="pendingMembership"
+              :description="pendingMembership.membership_type.description"
+              :request-url="membershipRequestDetailUrl(pendingMembership.request_id)"
+              :is-owner="Boolean(payload.organization.is_representative)"
             >
-              <div>
-                <div class="fw-bold">{{ pendingMembership.membershipType.name }}</div>
-                <div class="small text-muted">
-                  <a :href="requestDetailUrl(pendingMembership.requestId)">Request #{{ pendingMembership.requestId }}</a>
+              <template #details>
+                <div v-if="duesLabel(pendingMembership.membership_type, null)" class="small">
+                  <i class="fas fa-hand-holding-dollar me-1" />{{ duesLabel(pendingMembership.membership_type, null) }}
                 </div>
-                <div v-if="pendingMembership.membershipType.description" class="small text-muted">
-                  {{ pendingMembership.membershipType.description }}
-                </div>
-                <div v-if="duesLabel(pendingMembership.membershipType, null)" class="small">
-                  <i class="fas fa-hand-holding-dollar me-1" />{{ duesLabel(pendingMembership.membershipType, null) }}
-                </div>
-              </div>
-              <span :class="pendingBadge(pendingMembership.status).className">{{ pendingBadge(pendingMembership.status).label }}</span>
-            </li>
+              </template>
+            </MembershipPendingItem>
 
             <li v-if="!payload.organization.memberships.length && !payload.organization.pending_memberships.length" class="list-group-item text-muted">
               No membership selected

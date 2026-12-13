@@ -1,4 +1,4 @@
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import MailImagesPage from "../MailImagesPage.vue";
@@ -6,39 +6,143 @@ import type { MailImagesBootstrap } from "../types";
 
 const bootstrap: MailImagesBootstrap = {
   apiUrl: "/api/v1/email-tools/images/detail",
-  submitUrl: "/email-tools/images/",
-  csrfToken: "csrf-token",
-  initialPayload: {
-    mailImagesPrefix: "mail-images/",
-    exampleImageUrl: "https://cdn.example/mail-images/path/to/image.png",
-    images: [
-      {
-        key: "mail-images/logo.png",
-        relativeKey: "logo.png",
-        url: "https://cdn.example/mail-images/logo.png",
-        sizeBytes: 123,
-        modifiedAt: "2026-01-01T00:00:00+00:00",
-      },
-    ],
-  },
+  uploadUrl: "/api/v1/email-tools/images/upload",
+  deleteUrl: "/api/v1/email-tools/images/delete",
 };
+
+const initialPayload = {
+  mail_images_prefix: "mail-images/",
+  example_image_url: "https://cdn.example/mail-images/path/to/image.png",
+  images: [
+    { key: "mail-images/logo.png", relative_key: "logo.png", url: "https://cdn.example/mail-images/logo.png", size_bytes: 123, modified_at: "2026-01-01T00:00:00+00:00" },
+  ],
+};
+
+const refreshedPayload = {
+  ...initialPayload,
+  images: [
+    ...initialPayload.images,
+    { key: "mail-images/logos/new.png", relative_key: "logos/new.png", url: "https://cdn.example/mail-images/logos/new.png", size_bytes: 9, modified_at: "2026-01-02T00:00:00+00:00" },
+  ],
+};
+
+// Serves the listing from the detail API (the refreshed one after the first load) and routes posts to `onPost`.
+function stubApi(onPost: (url: string) => Response, refreshed: object = refreshedPayload): ReturnType<typeof vi.fn> {
+  let loads = 0;
+  const fetchMock = vi.fn(async (url: string) => {
+    if (url === bootstrap.apiUrl) {
+      loads += 1;
+      return new Response(JSON.stringify(loads === 1 ? initialPayload : refreshed));
+    }
+    return onPost(url);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+function postCalls(fetchMock: ReturnType<typeof vi.fn>): Array<[string, RequestInit]> {
+  return (fetchMock.mock.calls as Array<[string, RequestInit]>).filter(([url]) => url !== bootstrap.apiUrl);
+}
 
 describe("MailImagesPage", () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
-  it("renders the image instructions, upload form, and stored images from raw data", () => {
-    const wrapper = mount(MailImagesPage, {
-      props: { bootstrap },
-    });
+  it("loads the image instructions, upload form, and stored images from the API", async () => {
+    stubApi(() => new Response("{}", { status: 500 }));
+
+    const wrapper = mount(MailImagesPage, { props: { bootstrap } });
+    expect(wrapper.text()).toBe("Loading images...");
+    await flushPromises();
 
     expect(wrapper.text()).toContain("How To Use Images in Email Templates");
-    expect(wrapper.find('form[action="/email-tools/images/"]').exists()).toBe(true);
+    expect(wrapper.text()).toContain(`<img src="{% inline_image 'https://cdn.example/mail-images/path/to/image.png' %}" />`);
+    expect(wrapper.find("#mail-images-upload-files").exists()).toBe(true);
     expect(wrapper.text()).toContain("mail-images/");
     expect(wrapper.text()).toContain("logo.png");
     expect(wrapper.text()).toContain("123 bytes");
     expect(wrapper.text()).toContain("2026-01-01 00:00:00 UTC");
     expect(wrapper.find('a[href="https://cdn.example/mail-images/logo.png"]').exists()).toBe(true);
+  });
+
+  it("says so when the images cannot be listed", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 500 })));
+
+    const wrapper = mount(MailImagesPage, { props: { bootstrap } });
+    await flushPromises();
+
+    expect(wrapper.get(".alert-danger").text()).toBe("Unable to load images right now.");
+    expect(wrapper.find("#mail-images-upload-files").exists()).toBe(false);
+  });
+
+  it("uploads through the API, reports the count and refreshes the list", async () => {
+    const fetchMock = stubApi(() => new Response(JSON.stringify({ ok: true, uploaded: 1 })));
+
+    const wrapper = mount(MailImagesPage, { props: { bootstrap } });
+    await flushPromises();
+    await wrapper.get("#mail-images-upload-path").setValue("logos");
+    await wrapper.get("#mail-images-overwrite").setValue(true);
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+
+    const [[url, init]] = postCalls(fetchMock) as [[string, RequestInit]];
+    expect(url).toBe("/api/v1/email-tools/images/upload");
+    expect((init.headers as Record<string, string>)["X-CSRFToken"]).toBe("csrf-token");
+    const body = init.body as FormData;
+    expect(body.get("upload_path")).toBe("logos");
+    expect(body.get("overwrite")).toBe("1");
+    expect(wrapper.get(".alert-success").text()).toBe("Uploaded 1 image.");
+    expect(wrapper.text()).toContain("logos/new.png");
+    expect((wrapper.get("#mail-images-upload-path").element as HTMLInputElement).value).toBe("");
+  });
+
+  it("shows field errors and the uploads that were refused", async () => {
+    stubApi(() => new Response(JSON.stringify({
+      ok: false,
+      uploaded: 1,
+      errors: { files: ["bad.txt: only image uploads are allowed."] },
+    }), { status: 400 }));
+
+    const wrapper = mount(MailImagesPage, { props: { bootstrap } });
+    await flushPromises();
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("bad.txt: only image uploads are allowed.");
+    expect(wrapper.get(".alert-success").text()).toBe("Uploaded 1 image.");
+    expect(wrapper.text()).toContain("logos/new.png");
+  });
+
+  it("deletes an image from a Vue-controlled modal", async () => {
+    const fetchMock = stubApi(() => new Response(JSON.stringify({ ok: true })), { ...initialPayload, images: [] });
+
+    const wrapper = mount(MailImagesPage, { props: { bootstrap } });
+    await flushPromises();
+    expect(wrapper.find("#delete-mail-image-modal").exists()).toBe(false);
+    await wrapper.get('button[title="Delete this image"]').trigger("click");
+    await wrapper.get("#delete-mail-image-modal button.btn-danger").trigger("click");
+    await flushPromises();
+
+    const [[url, init]] = postCalls(fetchMock) as [[string, RequestInit]];
+    expect(url).toBe("/api/v1/email-tools/images/delete");
+    expect((init.body as FormData).get("key")).toBe("mail-images/logo.png");
+    expect(wrapper.find("#delete-mail-image-modal").exists()).toBe(false);
+    expect(wrapper.get(".alert-success").text()).toBe("Deleted image.");
+    expect(wrapper.text()).toContain("No images found.");
+  });
+
+  it("keeps the delete modal open with the API's refusal inside it", async () => {
+    stubApi(() => new Response(JSON.stringify({ ok: false, error: "Image is still referenced." }), { status: 400 }));
+
+    const wrapper = mount(MailImagesPage, { props: { bootstrap } });
+    await flushPromises();
+    await wrapper.get('button[title="Delete this image"]').trigger("click");
+    await wrapper.get("#delete-mail-image-modal button.btn-danger").trigger("click");
+    await flushPromises();
+
+    expect(wrapper.get("#delete-mail-image-modal .alert-danger").text()).toBe("Image is still referenced.");
+    expect(wrapper.find(".alert-success").exists()).toBe(false);
   });
 });

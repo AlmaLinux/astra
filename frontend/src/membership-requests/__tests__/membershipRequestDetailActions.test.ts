@@ -18,12 +18,11 @@ describe("MembershipRequestDetailActions", () => {
         ignoreUrl: "/api/v1/membership/request/42/ignore",
         canRequestInfo: true,
         showOnHoldApprove: false,
-        csrfToken: "csrf-token",
       },
       global: {
         stubs: {
           MembershipRequestActionModal: {
-            props: ["action", "csrfToken"],
+            props: ["action"],
             template: '<button class="fake-success" @click="$emit(\'success\', { actionKind: action.actionKind, requestStatus: action.requestStatus })">ok</button>',
           },
         },
@@ -57,7 +56,6 @@ describe("MembershipRequestDetailActions", () => {
         ignoreUrl: "/api/v1/membership/request/42/ignore",
         canRequestInfo: false,
         showOnHoldApprove: false,
-        csrfToken: "csrf-token",
       },
       global: {
         stubs: {
@@ -81,7 +79,6 @@ describe("MembershipRequestDetailActions", () => {
         ignoreUrl: "/api/v1/membership/request/42/ignore",
         canRequestInfo: false,
         showOnHoldApprove: true,
-        csrfToken: "csrf-token",
       },
       global: {
         stubs: {
@@ -93,7 +90,7 @@ describe("MembershipRequestDetailActions", () => {
     expect(enabledWrapper.find("button.btn-success").exists()).toBe(true);
   });
 
-  it("hands each email-sending action its custom-email URL", async () => {
+  it("offers a custom email, through Send Mail, for each email-sending action", async () => {
     const wrapper = mount(MembershipRequestDetailActions, {
       props: {
         requestId: 42,
@@ -105,27 +102,24 @@ describe("MembershipRequestDetailActions", () => {
         rejectUrl: "/api/v1/membership/request/42/reject",
         rfiUrl: "/api/v1/membership/request/42/rfi",
         ignoreUrl: "/api/v1/membership/request/42/ignore",
-        approveCustomEmailUrl: "/membership/requests/42/approve/",
-        rejectCustomEmailUrl: "/membership/requests/42/reject/",
-        rfiCustomEmailUrl: "/membership/requests/42/rfi/",
+        sendMailUrl: "/email-tools/send-mail/",
         canRequestInfo: true,
         showOnHoldApprove: false,
-        csrfToken: "csrf-token",
       },
       global: {
         stubs: {
           MembershipRequestActionModal: {
-            props: ["action", "csrfToken"],
-            template: '<div class="modal-stub">{{ action ? action.customEmailUrl || "none" : "" }}</div>',
+            props: ["action"],
+            template: '<div class="modal-stub">{{ action ? action.sendMailUrl || "none" : "" }}</div>',
           },
         },
       },
     });
 
     const expected: Array<[string, string]> = [
-      ["Approve", "/membership/requests/42/approve/"],
-      ["Reject", "/membership/requests/42/reject/"],
-      ["RFI", "/membership/requests/42/rfi/"],
+      ["Approve", "/email-tools/send-mail/"],
+      ["Reject", "/email-tools/send-mail/"],
+      ["RFI", "/email-tools/send-mail/"],
       ["Ignore", "none"],
     ];
     for (const [label, url] of expected) {

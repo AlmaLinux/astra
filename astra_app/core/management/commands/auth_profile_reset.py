@@ -1,25 +1,23 @@
 import datetime
-import json
 from typing import override
 from urllib.parse import quote
 
 from django.conf import settings
 from django.core.cache import cache
-from django.core.management.base import BaseCommand, CommandError
-from django.db import transaction
 from django.urls import reverse
 from django.utils import timezone
 
 from core.account_deletion import invalidate_sessions_for_freeipa_username
+from core.e2e_reset import E2EResetCommand, ensure_committee_grants, ensure_user_grants
 from core.freeipa.agreement import FreeIPAFASAgreement
 from core.freeipa.client import clear_freeipa_service_client_cache
 from core.freeipa.e2e_registry import (
     E2E_FREEIPA_USERNAMES,
+    ensure_e2e_actors,
     get_e2e_service_client,
-    is_e2e_fake_freeipa_enabled,
     reset_e2e_fake_freeipa_state,
+    seed_e2e_user,
 )
-from core.freeipa.utils import _user_cache_key
 from core.models import (
     AccountDeletionRequest,
     FreeIPAPermissionGrant,
@@ -28,7 +26,6 @@ from core.models import (
     MembershipRequest,
 )
 from core.permissions import ASTRA_CHANGE_MEMBERSHIP, ASTRA_DELETE_MEMBERSHIP, ASTRA_VIEW_MEMBERSHIP
-from core.rate_limit import clear_subject_rate_limit
 from core.tokens import (
     make_password_reset_token,
     make_registration_activation_token,
@@ -48,34 +45,21 @@ MEMBERSHIP_REVIEWER_USERNAME = "regular01"
 ACCOUNT_SETUP_USERNAME = "regular50"
 
 
-class Command(BaseCommand):
+class Command(E2EResetCommand):
     help = "Reset the minimal auth-profile E2E scenario state."
 
     @override
-    def handle(self, *args, **options) -> None:
-        del args, options
-
-        if not is_e2e_fake_freeipa_enabled():
-            raise CommandError(
-                "auth_profile_reset requires ASTRA_E2E_MODE=True and ASTRA_E2E_FAKE_FREEIPA_ENABLED=True."
-            )
-
-        # The isolated E2E stack can retain pre-index throttle keys from earlier
-        # runs, and generic Django cache backends cannot enumerate them by subject.
+    def reset(self) -> dict[str, object]:
+        # Drops every throttle counter and cached FreeIPA lookup from earlier runs; the
+        # fake directory lives in the cache too, so it is rebuilt right after.
         cache.clear()
-
         for username in E2E_FREEIPA_USERNAMES:
             invalidate_sessions_for_freeipa_username(username)
-            cache.delete(_user_cache_key(username))
-            clear_subject_rate_limit(scope="auth.login", subject=username)
-
         reset_e2e_fake_freeipa_state()
         clear_freeipa_service_client_cache()
 
-        with transaction.atomic():
-            self._clear_profile_membership_slice()
-            payload = self._seed_playwright_state()
-        self.stdout.write(json.dumps(payload))
+        self._clear_profile_membership_slice()
+        return self._seed_playwright_state()
 
     def _clear_profile_membership_slice(self) -> None:
         target_usernames = [PROFILE_OWNER_USERNAME, PRIVATE_PROFILE_USERNAME, MEMBERSHIP_REVIEWER_USERNAME]
@@ -108,9 +92,10 @@ class Command(BaseCommand):
         ).delete()
 
     def _seed_playwright_state(self) -> dict[str, object]:
+        # Agreements first: the settings actors sign the CoC created here, with its packagers link.
+        agreements = self._seed_agreements()
         self._seed_settings_actors()
         self._seed_registration_stage_users()
-        agreements = self._seed_agreements()
         self._seed_profile_membership_slice()
         settings_profile_route = self._settings_tab_route("profile")
 
@@ -213,12 +198,10 @@ class Command(BaseCommand):
         )
 
     def _seed_settings_actors(self) -> None:
-        country_attr = str(settings.SELF_SERVICE_ADDRESS_COUNTRY_ATTR).strip()
-        client = get_e2e_service_client()
+        ensure_e2e_actors(SETTINGS_USERNAMES)
         for username in SETTINGS_USERNAMES:
             suffix = username.replace("regular", "")
             updates: dict[str, object] = {
-                country_attr: "US",
                 "fasPronoun": ["they/them"],
                 "fasLocale": "en-US",
                 "fasTimezone": "UTC",
@@ -235,20 +218,11 @@ class Command(BaseCommand):
             }
             if username == PRIVATE_PROFILE_USERNAME:
                 updates["fasIsPrivate"] = "TRUE"
-            client.user_mod(username, **updates)
+            seed_e2e_user(username, **updates)
 
     def _seed_profile_membership_slice(self) -> None:
         now = timezone.now().astimezone(datetime.UTC).replace(microsecond=0)
-        client = get_e2e_service_client()
-
-        client.group_add(
-            settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
-            o_description="Fake E2E membership committee group",
-        )
-        client.user_mod(
-            MEMBERSHIP_REVIEWER_USERNAME,
-            memberof_group=["packagers", settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
-        )
+        ensure_committee_grants(members=[MEMBERSHIP_REVIEWER_USERNAME])
 
         Membership.objects.create(
             target_username=PROFILE_OWNER_USERNAME,
@@ -271,12 +245,9 @@ class Command(BaseCommand):
         )
         MembershipRequest.objects.filter(pk=owner_request.pk).update(requested_at=now - datetime.timedelta(days=2))
 
-        for permission in (ASTRA_VIEW_MEMBERSHIP, ASTRA_CHANGE_MEMBERSHIP, ASTRA_DELETE_MEMBERSHIP):
-            FreeIPAPermissionGrant.objects.get_or_create(
-                permission=permission,
-                principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-                principal_name=MEMBERSHIP_REVIEWER_USERNAME,
-            )
+        ensure_user_grants(
+            MEMBERSHIP_REVIEWER_USERNAME, ASTRA_VIEW_MEMBERSHIP, ASTRA_CHANGE_MEMBERSHIP, ASTRA_DELETE_MEMBERSHIP
+        )
 
     def _seed_agreements(self) -> dict[str, dict[str, str]]:
         required_coc_cn = str(settings.COMMUNITY_CODE_OF_CONDUCT_AGREEMENT_CN).strip()
@@ -287,9 +258,6 @@ class Command(BaseCommand):
             required_coc = FreeIPAFASAgreement.create(required_coc_cn, description="Community Code of Conduct")
         if "packagers" not in required_coc.groups:
             required_coc.add_group("packagers")
-        for username in SETTINGS_USERNAMES:
-            if username not in required_coc.users:
-                required_coc.add_user(username)
 
         optional_unsigned = agreements_by_cn.get(OPTIONAL_UNSIGNED_AGREEMENT_CN)
         if optional_unsigned is None:

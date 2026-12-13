@@ -1,3 +1,5 @@
+import { plural } from "./plural";
+
 export interface SankeyFlow {
   from: string;
   to: string;
@@ -293,7 +295,7 @@ function attachNodeTooltip(chart: SankeyChartInstance, labels: Record<string, st
     const roundLabel = info.roundName ? `${info.roundName} · ` : "";
     const candidateLabel = labels[node.key] || info.candidate || node.key;
     const votes = formatVotes(nodeSize(node));
-    tooltipElement.textContent = `${roundLabel}${candidateLabel}: ${votes} vote${votes === "1" ? "" : "s"}`;
+    tooltipElement.textContent = `${roundLabel}${candidateLabel}: ${votes} ${plural(Number(votes), "vote")}`;
 
     tooltipElement.style.opacity = "1";
     const offset = 12;

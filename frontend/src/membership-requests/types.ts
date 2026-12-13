@@ -1,5 +1,8 @@
-import type { AuditLogRepresentativeChange } from "../membership-audit-log/types";
-import { formatMembershipTimestamp, formatUsd } from "../shared/membershipPresentation";
+import type { MembershipResponse } from "../shared/components/MembershipResponseAnswer.vue";
+import { readDatasetBoolean, readDatasetPositiveInt } from "../shared/dataset";
+import { formatUsd } from "../shared/membershipPresentation";
+import { userLabel } from "../shared/userLabel";
+import type { NoteAction } from "./noteActions";
 
 export interface MembershipRequestsBootstrap {
   clearFilterUrl: string;
@@ -7,37 +10,26 @@ export interface MembershipRequestsBootstrap {
   onHoldApiUrl: string;
   pendingPageSize: number;
   onHoldPageSize: number;
-  bulkUrl?: string;
-  requestIdSentinel: string;
-  requestDetailTemplate: string;
+  bulkUrl: string;
   approveTemplate: string;
   approveOnHoldTemplate: string;
   rejectTemplate: string;
   requestInfoTemplate: string;
   ignoreTemplate: string;
-  reopenTemplate?: string;
-  approveCustomEmailTemplate?: string;
-  rejectCustomEmailTemplate?: string;
-  requestInfoCustomEmailTemplate?: string;
+  sendMailUrl?: string;
   noteAddTemplate: string;
   noteSummaryTemplate: string;
   noteDetailTemplate: string;
-  userProfileTemplate: string;
-  organizationDetailTemplate: string;
-  nextUrl?: string;
-  csrfToken?: string;
   canRequestInfo: boolean;
   canSetDues: boolean;
-  notesCanView: boolean;
-  notesCanWrite: boolean;
-  notesCanVote: boolean;
 }
 
+// User targets carry username and full_name; organization targets carry name and organization_id.
 export interface MembershipRequestTarget {
   kind: "user" | "organization";
-  label: string;
-  secondary_label: string;
   username?: string;
+  full_name?: string;
+  name?: string;
   organization_id?: number | null;
   deleted: boolean;
 }
@@ -56,11 +48,6 @@ export interface MembershipTypeSummary {
   category: string;
 }
 
-export interface MembershipRequestResponseItem {
-  question: string;
-  answer_html: string;
-}
-
 export interface MembershipRequestRow {
   request_id: number;
   status: "pending" | "on_hold" | string;
@@ -71,7 +58,7 @@ export interface MembershipRequestRow {
   membership_type: MembershipTypeSummary;
   is_renewal: boolean;
   dues: MembershipRequestDues | null;
-  responses: MembershipRequestResponseItem[];
+  responses: MembershipResponse[];
 }
 
 // Present for organization requests on tiers with dues. current_usd is the in-kind
@@ -100,15 +87,65 @@ export interface MembershipRequestActionIntent {
   membershipType: string;
   bulkActionUrls?: string[];
   requestCount?: number;
-  // Form route that performs the action without emailing and opens Send Mail instead.
-  customEmailUrl?: string;
+  // Send Mail, where the committee writes a custom email instead of the standard one.
+  sendMailUrl?: string;
   // Only for approvers who may set dues.
   dues?: MembershipRequestDues;
 }
 
+// What Send Mail needs to open pre-filled; the keys mirror the backend's send_mail_url() arguments.
+export interface MembershipRequestSendMail {
+  type: string;
+  to: string;
+  template: string;
+  // Template variables, passed to Send Mail as query parameters of their own.
+  context: Record<string, string>;
+  reply_to: string;
+  cc: string[];
+  action_status: string;
+  // Signed references to files to pre-attach.
+  attachments: string[];
+}
+
+// An action API's answer to a custom-email action, beyond the shared {ok, error, errors} contract.
+export interface MembershipRequestCustomEmailResponse {
+  send_mail?: MembershipRequestSendMail;
+  // Set instead of send_mail when the action is done but nobody can be emailed.
+  warning?: string;
+}
+
+// What the action modal reports once a committee action has gone through.
+export interface MembershipActionSuccessEventDetail {
+  actionUrl?: string;
+  requestStatus?: string;
+  actionKind?: string;
+  payload?: MembershipRequestCustomEmailResponse | null;
+}
+
+export function buildSendMailUrl(sendMailUrl: string, sendMail: MembershipRequestSendMail): string {
+  const params = new URLSearchParams({
+    type: sendMail.type,
+    to: sendMail.to,
+    template: sendMail.template,
+    ...sendMail.context,
+  });
+  if (sendMail.reply_to) {
+    params.set("reply_to", sendMail.reply_to);
+  }
+  if (sendMail.action_status) {
+    params.set("action_status", sendMail.action_status);
+  }
+  if (sendMail.cc.length) {
+    params.set("cc", sendMail.cc.join(", "));
+  }
+  for (const token of sendMail.attachments) {
+    params.append("attachment", token);
+  }
+  return `${sendMailUrl}?${params.toString()}`;
+}
+
 export interface PendingFilterOption {
   value: string;
-  label: string;
   count: number;
 }
 
@@ -120,27 +157,27 @@ export interface NoteSummary {
 }
 
 export interface ContactedEmailLog {
-  date?: string | null;
-  date_display: string;
-  status: string;
+  date: string;
+  // A post_office Log status code.
+  status: number;
   message: string;
-  exception_type?: string;
+  exception_type: string;
 }
 
 export interface ContactedEmail {
-  email_id?: number;
-  to?: string[];
-  cc?: string[];
-  bcc?: string[];
-  subject?: string;
-  from_email?: string;
-  reply_to?: string;
-  recipient_delivery_summary?: string;
-  recipient_delivery_summary_note?: string;
-  headers?: [string, string][];
-  html?: string;
-  text?: string;
-  logs?: ContactedEmailLog[];
+  email_id: number;
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  subject: string;
+  from_email: string;
+  reply_to: string;
+  // A post_office RecipientDeliveryStatus code, null until the provider reports one.
+  recipient_delivery_status: number | null;
+  headers: [string, string][];
+  html: string;
+  text: string;
+  logs: ContactedEmailLog[];
 }
 
 export interface RequestResubmittedDiffRow {
@@ -151,70 +188,30 @@ export interface RequestResubmittedDiffRow {
 
 export interface NoteEntry {
   kind: "message" | "action";
+  note_id: number;
+  // Messages only.
   rendered_html?: string;
-  is_self?: boolean;
-  is_custos?: boolean;
-  bubble_style?: string;
-  icon?: string;
-  label?: string;
-  note_id?: number;
+  // Actions only.
+  action?: NoteAction;
   contacted_email?: ContactedEmail;
   request_resubmitted_diff_rows?: RequestResubmittedDiffRow[];
-  representative?: AuditLogRepresentativeChange;
 }
 
 export interface NoteGroup {
   username: string;
-  display_username: string;
   is_self: boolean;
+  // Written by the system (Astra Custodia), not a person.
   is_custos: boolean;
-  avatar_kind: string;
-  avatar_url: string;
-  timestamp?: string | null;
-  timestamp_display: string;
+  timestamp: string;
+  // Only on a user's or organization's timeline, which spans requests.
   membership_request_id?: number;
   entries: NoteEntry[];
 }
 
 export interface NoteDetails {
   groups: NoteGroup[];
-}
-
-export interface MembershipRequestsRouteState {
-  pathname: string;
-  filter: string;
-  pendingPage: number;
-  onHoldPage: number;
-}
-
-export function replaceTemplateToken(template: string, token: string, value: string | number): string {
-  return template.split(token).join(String(value));
-}
-
-export function readMembershipRequestsRouteState(currentUrl: string): MembershipRequestsRouteState {
-  const url = new URL(currentUrl, "https://example.test");
-  const pendingPage = Number.parseInt(url.searchParams.get("pending_page") || "1", 10);
-  const onHoldPage = Number.parseInt(url.searchParams.get("on_hold_page") || "1", 10);
-  return {
-    pathname: url.pathname,
-    filter: String(url.searchParams.get("filter") || "all"),
-    pendingPage: Number.isNaN(pendingPage) || pendingPage < 1 ? 1 : pendingPage,
-    onHoldPage: Number.isNaN(onHoldPage) || onHoldPage < 1 ? 1 : onHoldPage,
-  };
-}
-
-export function buildMembershipRequestsRouteUrl(state: MembershipRequestsRouteState): string {
-  const url = new URL(state.pathname, "https://example.test");
-  if (state.filter && state.filter !== "all") {
-    url.searchParams.set("filter", state.filter);
-  }
-  if (state.pendingPage > 1) {
-    url.searchParams.set("pending_page", String(state.pendingPage));
-  }
-  if (state.onHoldPage > 1) {
-    url.searchParams.set("on_hold_page", String(state.onHoldPage));
-  }
-  return `${url.pathname}${url.search}`;
+  // Lowercased username -> avatar URL, for the authors that have one.
+  avatar_urls: Record<string, string>;
 }
 
 export function canLinkMembershipRequestTarget(target: MembershipRequestTarget): boolean {
@@ -227,92 +224,16 @@ export function canLinkMembershipRequestTarget(target: MembershipRequestTarget):
   return Boolean(target.organization_id);
 }
 
+export function membershipRequestTargetName(target: MembershipRequestTarget): string {
+  if (target.kind === "organization") {
+    return target.name || "(unknown organization)";
+  }
+  return userLabel(target.username || "", target.full_name || "");
+}
+
+// Identifies the target in action modals: users by username, organizations by name.
 export function membershipRequestTargetContext(target: MembershipRequestTarget): string {
-  return target.secondary_label || target.label;
-}
-
-export function membershipRequestActorLabel(actor: MembershipRequestActor): string {
-  if (actor.full_name) {
-    return `${actor.full_name} (${actor.username})`;
-  }
-  return actor.username;
-}
-
-export function formatDateTime(value: string | null): string {
-  if (!value) {
-    return "";
-  }
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return "";
-  }
-  return date.toLocaleString();
-}
-
-export function formatRelativeAgo(value: string | null, nowMs: number = Date.now()): string {
-  if (!value) {
-    return "";
-  }
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return "";
-  }
-  const diffMs = Math.max(0, nowMs - date.getTime());
-  const minuteMs = 60 * 1000;
-  const hourMs = 60 * minuteMs;
-  const dayMs = 24 * hourMs;
-  if (diffMs < hourMs) {
-    const minutes = Math.max(1, Math.floor(diffMs / minuteMs));
-    return `${minutes} minute${minutes === 1 ? "" : "s"} ago`;
-  }
-  if (diffMs < dayMs) {
-    const hours = Math.max(1, Math.floor(diffMs / hourMs));
-    return `${hours} hour${hours === 1 ? "" : "s"} ago`;
-  }
-  const days = Math.max(1, Math.floor(diffMs / dayMs));
-  return `${days} day${days === 1 ? "" : "s"} ago`;
-}
-
-export { formatMembershipTimestamp };
-
-export interface PaginationWindow {
-  pageNumbers: number[];
-  showFirst: boolean;
-  showLast: boolean;
-}
-
-export function buildPaginationWindow(totalPages: number, currentPage: number): PaginationWindow {
-  if (totalPages <= 10) {
-    return {
-      pageNumbers: Array.from({ length: totalPages }, (_unused, index) => index + 1),
-      showFirst: false,
-      showLast: false,
-    };
-  }
-
-  const start = Math.max(1, currentPage - 2);
-  const end = Math.min(totalPages, currentPage + 2);
-  const pageNumbers: number[] = [];
-  for (let pageNumber = start; pageNumber <= end; pageNumber += 1) {
-    pageNumbers.push(pageNumber);
-  }
-  return {
-    pageNumbers,
-    showFirst: !pageNumbers.includes(1),
-    showLast: !pageNumbers.includes(totalPages),
-  };
-}
-
-function readBoolean(value: string | undefined): boolean {
-  return String(value || "").toLowerCase() === "true";
-}
-
-function readPositiveInt(value: string | undefined, fallback: number): number {
-  const parsed = Number.parseInt(value || "", 10);
-  if (Number.isNaN(parsed) || parsed < 1) {
-    return fallback;
-  }
-  return parsed;
+  return target.kind === "user" ? target.username || "" : membershipRequestTargetName(target);
 }
 
 export function readMembershipRequestsBootstrap(root: HTMLElement): MembershipRequestsBootstrap | null {
@@ -323,37 +244,24 @@ export function readMembershipRequestsBootstrap(root: HTMLElement): MembershipRe
     membershipRequestsPendingPageSize,
     membershipRequestsOnHoldPageSize,
     membershipRequestsBulkUrl,
-    membershipRequestIdSentinel,
-    membershipRequestDetailTemplate,
     membershipRequestApproveTemplate,
     membershipRequestApproveOnHoldTemplate,
     membershipRequestRejectTemplate,
     membershipRequestRfiTemplate,
     membershipRequestIgnoreTemplate,
-    membershipRequestReopenTemplate,
-    membershipRequestApproveCustomEmailTemplate,
-    membershipRequestRejectCustomEmailTemplate,
-    membershipRequestRfiCustomEmailTemplate,
+    membershipRequestsSendMailUrl,
     membershipRequestNoteAddTemplate,
     membershipRequestNoteSummaryTemplate,
     membershipRequestNoteDetailTemplate,
-    membershipUserProfileTemplate,
-    membershipOrganizationDetailTemplate,
-    membershipRequestsNextUrl,
-    membershipRequestsCsrfToken,
     membershipRequestsCanRequestInfo,
     membershipRequestsCanSetDues,
-    membershipRequestsNotesCanView,
-    membershipRequestsNotesCanWrite,
-    membershipRequestsNotesCanVote,
   } = root.dataset;
 
   if (
     !membershipRequestsClearFilterUrl
     || !membershipRequestsPendingApiUrl
     || !membershipRequestsOnHoldApiUrl
-    || !membershipRequestIdSentinel
-    || !membershipRequestDetailTemplate
+    || !membershipRequestsBulkUrl
     || !membershipRequestApproveTemplate
     || !membershipRequestApproveOnHoldTemplate
     || !membershipRequestRejectTemplate
@@ -362,8 +270,6 @@ export function readMembershipRequestsBootstrap(root: HTMLElement): MembershipRe
     || !membershipRequestNoteAddTemplate
     || !membershipRequestNoteSummaryTemplate
     || !membershipRequestNoteDetailTemplate
-    || !membershipUserProfileTemplate
-    || !membershipOrganizationDetailTemplate
   ) {
     return null;
   }
@@ -372,31 +278,19 @@ export function readMembershipRequestsBootstrap(root: HTMLElement): MembershipRe
     clearFilterUrl: membershipRequestsClearFilterUrl,
     pendingApiUrl: membershipRequestsPendingApiUrl,
     onHoldApiUrl: membershipRequestsOnHoldApiUrl,
-    pendingPageSize: readPositiveInt(membershipRequestsPendingPageSize, 25),
-    onHoldPageSize: readPositiveInt(membershipRequestsOnHoldPageSize, 10),
+    pendingPageSize: readDatasetPositiveInt(membershipRequestsPendingPageSize) ?? 25,
+    onHoldPageSize: readDatasetPositiveInt(membershipRequestsOnHoldPageSize) ?? 10,
     bulkUrl: membershipRequestsBulkUrl,
-    requestIdSentinel: membershipRequestIdSentinel,
-    requestDetailTemplate: membershipRequestDetailTemplate,
     approveTemplate: membershipRequestApproveTemplate,
     approveOnHoldTemplate: membershipRequestApproveOnHoldTemplate,
     rejectTemplate: membershipRequestRejectTemplate,
     requestInfoTemplate: membershipRequestRfiTemplate,
     ignoreTemplate: membershipRequestIgnoreTemplate,
-    reopenTemplate: membershipRequestReopenTemplate,
-    approveCustomEmailTemplate: membershipRequestApproveCustomEmailTemplate,
-    rejectCustomEmailTemplate: membershipRequestRejectCustomEmailTemplate,
-    requestInfoCustomEmailTemplate: membershipRequestRfiCustomEmailTemplate,
+    sendMailUrl: membershipRequestsSendMailUrl,
     noteAddTemplate: membershipRequestNoteAddTemplate,
     noteSummaryTemplate: membershipRequestNoteSummaryTemplate,
     noteDetailTemplate: membershipRequestNoteDetailTemplate,
-    userProfileTemplate: membershipUserProfileTemplate,
-    organizationDetailTemplate: membershipOrganizationDetailTemplate,
-    nextUrl: membershipRequestsNextUrl,
-    csrfToken: membershipRequestsCsrfToken,
-    canRequestInfo: readBoolean(membershipRequestsCanRequestInfo),
-    canSetDues: readBoolean(membershipRequestsCanSetDues),
-    notesCanView: readBoolean(membershipRequestsNotesCanView),
-    notesCanWrite: readBoolean(membershipRequestsNotesCanWrite),
-    notesCanVote: readBoolean(membershipRequestsNotesCanVote),
+    canRequestInfo: readDatasetBoolean(membershipRequestsCanRequestInfo),
+    canSetDues: readDatasetBoolean(membershipRequestsCanSetDues),
   };
 }

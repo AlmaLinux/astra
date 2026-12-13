@@ -10,7 +10,6 @@
 
 {% block extra_head %}
   {{ block.super }}
-  {% vite_hmr_client %}
   {% vite_asset 'src/entrypoints/electionAuditLog.ts' %}
   <style>
     .election-sankey-chart {
@@ -42,7 +41,6 @@
     data-election-audit-algorithm-url="{% url 'election-algorithm' %}"
     data-election-audit-public-ballots-url="{% if election.public_ballots_file %}{{ election.public_ballots_file.url }}{% else %}{% url 'election-public-ballots' election.id %}{% endif %}"
     data-election-audit-public-audit-url="{% if election.public_audit_file %}{{ election.public_audit_file.url }}{% else %}{% url 'election-public-audit' election.id %}{% endif %}"
-    data-election-audit-user-profile-url-template="{% url 'user-profile' '__username__' %}"
     data-election-audit-election-name="{{ election.name }}"
     data-election-audit-election-status="{{ election.status }}"
     data-election-audit-start-datetime="{{ election.start_datetime|date:'c' }}"

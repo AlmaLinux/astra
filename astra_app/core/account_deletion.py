@@ -1,14 +1,13 @@
 import logging
 
 from django.contrib.sessions.models import Session
-from django.db import transaction
 from django.utils import timezone
 from python_freeipa import exceptions
 
 from core.freeipa.user import FreeIPAUser
 from core.membership_request_workflow import ignore_open_membership_requests_for_target
 from core.models import AccountDeletionRequest, Election, Organization, VotingCredential
-from core.signals import CANONICAL_SIGNALS
+from core.signals import CANONICAL_SIGNALS, send_on_commit
 
 logger = logging.getLogger(__name__)
 
@@ -107,14 +106,10 @@ def schedule_account_deletion_signal(
     if signal is None:
         raise ValueError(f"Unknown account deletion event key: {event_key!r}")
 
-    def _send_signal() -> None:
-        account_deletion_request = AccountDeletionRequest.objects.filter(pk=account_deletion_request_id).first()
-        if account_deletion_request is None:
-            return
-        signal.send(
-            sender=AccountDeletionRequest,
-            account_deletion_request=account_deletion_request,
-            actor=actor,
-        )
-
-    transaction.on_commit(_send_signal)
+    send_on_commit(
+        signal,
+        sender=AccountDeletionRequest,
+        instance_kwarg="account_deletion_request",
+        pk=account_deletion_request_id,
+        actor=actor,
+    )

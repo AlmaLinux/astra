@@ -1,77 +1,90 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed } from "vue";
 
-import type { ElectionActionCardBootstrap, ElectionInfoPayload, ElectionInfoResponse } from "./types";
+import { formatUtcDateTime } from "../shared/dateFormatting";
+import { plural } from "../shared/plural";
+import ElectionConcludeAction from "./ElectionConcludeAction.vue";
+import ElectionExtendAction from "./ElectionExtendAction.vue";
+import ElectionStartAutomation from "./ElectionStartAutomation.vue";
+import ElectionTallyAction from "./ElectionTallyAction.vue";
+import type { ElectionDetailBootstrap, ElectionInfoPayload } from "./types";
 
+// The viewer's actions plus, for election managers, the lifecycle actions the election's status allows.
 const props = defineProps<{
-  bootstrap: ElectionActionCardBootstrap;
+  bootstrap: ElectionDetailBootstrap;
+  election: ElectionInfoPayload;
 }>();
 
-const election = ref<ElectionInfoPayload | null>(null);
-const error = ref("");
+const emit = defineEmits<{
+  // The election changed on the server; reload it.
+  (event: "refresh"): void;
+  // The server answered with these new field values.
+  (event: "update", patch: Partial<ElectionInfoPayload>): void;
+}>();
 
-const showOpenVoterState = computed(() => election.value?.status === "open" && election.value.can_vote);
-const showOpenIneligibleState = computed(() => election.value?.status === "open" && !election.value.can_vote);
-const showFinishedState = computed(() => Boolean(election.value?.election_is_finished));
-
-async function load(): Promise<void> {
-  error.value = "";
-  try {
-    const response = await fetch(props.bootstrap.infoApiUrl, {
-      headers: { Accept: "application/json" },
-      credentials: "same-origin",
-    });
-    if (!response.ok) {
-      error.value = "Unable to load election actions right now.";
-      return;
-    }
-    const payload = (await response.json()) as ElectionInfoResponse;
-    election.value = payload.election;
-  } catch {
-    error.value = "Unable to load election actions right now.";
-  }
-}
-
-const credentialIssuedDisplay = computed(() => {
-  if (!election.value?.credential_issued_at) {
-    return "";
-  }
-  return election.value.credential_issued_at.replace("T", " ").replace(/([+-]\d\d:\d\d|Z)$/, "").slice(0, 16);
-});
-
-onMounted(async () => {
-  await load();
-});
+const showOpenVoterState = computed(() => props.election.status === "open" && props.election.can_vote);
+const showOpenIneligibleState = computed(() => props.election.status === "open" && !props.election.can_vote);
+const credentialIssuedDisplay = computed(() => formatUtcDateTime(props.election.credential_issued_at));
+const showManagerActions = computed(() => ["draft", "open", "closed"].includes(props.election.status));
 </script>
 
 <template>
   <div data-election-action-card-vue-root>
-    <div v-if="error" class="alert alert-danger">{{ error }}</div>
+    <template v-if="showOpenVoterState">
+      <a class="btn btn-primary w-100" :href="bootstrap.voteUrl" title="Cast your ballot in this election">Vote</a>
+      <p v-if="election.viewer_email" class="text-muted small mb-0">You'll need your voting credential, which was sent to <b>{{ election.viewer_email }}</b>.</p>
+      <p v-else class="text-muted small mb-0 mt-2">You'll need your voting credential.</p>
+      <p v-if="credentialIssuedDisplay" class="text-muted small mb-1">Voting credential issued: {{ credentialIssuedDisplay }}</p>
+    </template>
 
-    <template v-else-if="election">
-      <template v-if="showOpenVoterState">
-        <a class="btn btn-primary w-100" :href="bootstrap.voteUrl" title="Cast your ballot in this election">Vote</a>
-        <p v-if="election.viewer_email" class="text-muted small mb-0">You'll need your voting credential, which was sent to <b>{{ election.viewer_email }}</b>.</p>
-        <p v-else class="text-muted small mb-0 mt-2">You'll need your voting credential.</p>
-        <p v-if="credentialIssuedDisplay" class="text-muted small mb-1">Voting credential issued: {{ credentialIssuedDisplay }} UTC</p>
+    <template v-else-if="showOpenIneligibleState">
+      <p class="mb-2"><strong>You're not eligible to vote in this election.</strong></p>
+      <p class="text-muted small mb-2">Eligibility is based on memberships/sponsorships of the AlmaLinux OS Foundation.</p>
+      <ul class="text-muted small ps-3 mb-2">
+        <li>Hold an active individual membership</li>
+        <li>Or be a representative of a sponsoring organization</li>
+        <li>And it must have started at least {{ election.eligibility_min_membership_age_days }} {{ plural(election.eligibility_min_membership_age_days, "day") }} before the election start</li>
+      </ul>
+      <a class="btn btn-outline-primary w-100" :href="bootstrap.membershipRequestUrl" title="Start a membership request">Request membership</a>
+    </template>
+
+    <template v-else-if="election.election_is_finished">
+      <a class="btn btn-outline-primary w-100" :href="bootstrap.auditLogUrl" title="Review the election audit log">View audit log</a>
+      <a class="btn btn-outline-secondary w-100 mt-2" :href="bootstrap.publicBallotsUrl" title="Download the ballots ledger (JSON)">Download ballots (JSON)</a>
+      <a class="btn btn-outline-secondary w-100 mt-2" :href="bootstrap.publicAuditUrl" title="Download the audit log (JSON)">Download audit log (JSON)</a>
+    </template>
+
+    <template v-if="bootstrap.manage && showManagerActions">
+      <hr class="my-3" />
+
+      <template v-if="election.status === 'open'">
+        <ElectionExtendAction
+          :election-name="election.name"
+          :end-datetime="election.end_datetime"
+          :viewer-timezone="election.viewer_timezone"
+          :api-url="bootstrap.manage.extendApiUrl"
+          @extended="emit('refresh')"
+        />
+        <ElectionConcludeAction
+          :election-name="election.name"
+          :turnout-stats="election.turnout_stats"
+          :auto-end-enabled="Boolean(election.auto_end_enabled)"
+          :conclude-api-url="bootstrap.manage.concludeApiUrl"
+          :auto-end-api-url="bootstrap.manage.autoEndApiUrl"
+          @update:auto-end-enabled="emit('update', { auto_end_enabled: $event })"
+          @concluded="emit('refresh')"
+        />
       </template>
 
-      <template v-else-if="showOpenIneligibleState">
-        <p class="mb-2"><strong>You're not eligible to vote in this election.</strong></p>
-        <p class="text-muted small mb-2">Eligibility is based on memberships/sponsorships of the AlmaLinux OS Foundation.</p>
-        <ul class="text-muted small ps-3 mb-2">
-          <li>Hold an active individual membership</li>
-          <li>Or be a representative of a sponsoring organization</li>
-          <li>And it must have started at least {{ election.eligibility_min_membership_age_days }} day{{ election.eligibility_min_membership_age_days === 1 ? "" : "s" }} before the election start</li>
-        </ul>
-        <a class="btn btn-outline-primary w-100" :href="bootstrap.membershipRequestUrl" title="Start a membership request">Request membership</a>
-      </template>
+      <ElectionStartAutomation
+        v-else-if="election.status === 'draft'"
+        :bootstrap="bootstrap.manage"
+        :auto-start-enabled="Boolean(election.auto_start_enabled)"
+        @update:auto-start-enabled="emit('update', { auto_start_enabled: $event })"
+        @started="emit('refresh')"
+      />
 
-      <template v-else-if="showFinishedState">
-        <a class="btn btn-outline-primary w-100" :href="bootstrap.auditLogUrl" title="Review the election audit log">View audit log</a>
-        <a class="btn btn-outline-secondary w-100 mt-2" :href="bootstrap.publicBallotsUrl" title="Download the ballots ledger (JSON)">Download ballots (JSON)</a>
-        <a class="btn btn-outline-secondary w-100 mt-2" :href="bootstrap.publicAuditUrl" title="Download the audit log (JSON)">Download audit log (JSON)</a>
-      </template>
+      <ElectionTallyAction v-else :election-name="election.name" :api-url="bootstrap.manage.tallyApiUrl" @tallied="emit('refresh')" />
     </template>
   </div>
 </template>

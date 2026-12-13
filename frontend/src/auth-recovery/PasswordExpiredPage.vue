@@ -1,15 +1,12 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
-
 import ServerFormFields from "../shared/components/ServerFormFields.vue";
-import { fetchPasswordExpiredPayload, type PasswordExpiredBootstrap, type PasswordExpiredPayload } from "./types";
+import type { AuthRecoveryFormPageBootstrap } from "./types";
 
 const props = defineProps<{
-  bootstrap: PasswordExpiredBootstrap;
+  bootstrap: AuthRecoveryFormPageBootstrap;
 }>();
 
-const payload = ref<PasswordExpiredPayload | null>(props.bootstrap.initialPayload);
-const loadError = ref("");
+const payload = props.bootstrap.payload;
 
 const fieldLabels: Record<string, string> = {
   username: "Username",
@@ -18,28 +15,11 @@ const fieldLabels: Record<string, string> = {
   new_password: "New password",
   confirm_new_password: "Confirm new password",
 };
-
-async function loadPayload(): Promise<void> {
-  if (payload.value !== null || !props.bootstrap.apiUrl) {
-    return;
-  }
-  try {
-    payload.value = await fetchPasswordExpiredPayload(props.bootstrap.apiUrl);
-  } catch {
-    loadError.value = "Unable to load password expiry form right now.";
-  }
-}
-
-onMounted(async () => {
-  await loadPayload();
-});
 </script>
 
 <template>
   <div data-auth-recovery-password-expired-shell>
-    <div v-if="loadError" class="alert alert-danger" role="alert">{{ loadError }}</div>
-    <div v-else-if="!payload" class="text-muted">Loading password expiry form...</div>
-    <div v-else class="row justify-content-center">
+    <div class="row justify-content-center">
       <div class="col-md-8 col-lg-7">
         <div class="card card-primary">
           <form :action="bootstrap.submitUrl" method="post" novalidate>

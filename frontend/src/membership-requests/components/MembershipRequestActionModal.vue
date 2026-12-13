@@ -1,18 +1,17 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 
 import DuesAmountInput from "../../shared/components/DuesAmountInput.vue";
 import GuardedButton from "../../shared/components/GuardedButton.vue";
+import VueModal from "../../shared/components/VueModal.vue";
+import { postForm } from "../../shared/http";
 import { duesAmountError } from "../../shared/membershipPresentation";
-import type { MembershipRequestActionIntent } from "../types";
-import { inKindDuesSummary } from "../types";
-
-interface MembershipActionSuccessEventDetail {
-  actionUrl?: string;
-  requestStatus?: string;
-  actionKind?: string;
-  payload?: unknown;
-}
+import type {
+  MembershipActionSuccessEventDetail,
+  MembershipRequestActionIntent,
+  MembershipRequestCustomEmailResponse,
+} from "../types";
+import { buildSendMailUrl, inKindDuesSummary } from "../types";
 
 const REJECT_PRESETS: Array<{ label: string; value: string }> = [
   {
@@ -38,7 +37,6 @@ const RFI_PRESETS: Array<{ label: string; value: string }> = [
 
 const props = defineProps<{
   action: MembershipRequestActionIntent | null;
-  csrfToken: string;
 }>();
 
 const emit = defineEmits<{
@@ -48,7 +46,6 @@ const emit = defineEmits<{
 
 const message = ref("");
 const selectedPreset = ref("");
-const customEmailForm = ref<HTMLFormElement | null>(null);
 const error = ref("");
 const isSubmitting = ref(false);
 // Digits, or "" for the standard price.
@@ -132,7 +129,7 @@ const submitLabel = computed(() => {
 });
 
 const customEmailLabel = computed(() => {
-  if (!props.action?.customEmailUrl || isBulkAction.value) {
+  if (!props.action?.sendMailUrl || isBulkAction.value) {
     return "";
   }
   return `${submitLabel.value} with custom email`;
@@ -210,7 +207,7 @@ const helpText = computed(() => {
     return "If filled in, this text will be sent in the rejection email.";
   }
   if (props.action.actionKind === "rfi") {
-    return props.action.customEmailUrl
+    return props.action.sendMailUrl
       ? "This text will be sent in the Request for Information email and the request will be put on hold. Optional with a custom email, which you write next."
       : "This text will be sent in the Request for Information email and the request will be put on hold.";
   }
@@ -277,11 +274,15 @@ function onPresetChange(): void {
   message.value = selectedPreset.value;
 }
 
-function buildRequestBody(trimmedMessage: string): FormData {
+function buildRequestBody(trimmedMessage: string, customEmail = false): FormData {
   const formData = new FormData();
 
-  if (fieldName.value && (trimmedMessage || requiresMessage.value)) {
+  // A custom email is written in Send Mail, so an empty message is left out rather than refused.
+  if (fieldName.value && (trimmedMessage || (requiresMessage.value && !customEmail))) {
     formData.append(fieldName.value, trimmedMessage);
+  }
+  if (customEmail) {
+    formData.append("custom_email", "1");
   }
   // Unchanged dues are left to the server, which carries a renewal's waiver.
   if (duesChanged.value) {
@@ -292,17 +293,39 @@ function buildRequestBody(trimmedMessage: string): FormData {
   return formData;
 }
 
+// The server performs the action without emailing and answers with what Send Mail needs to
+// open pre-filled with the usual template, for the committee to edit.
 async function submitCustomEmail(): Promise<void> {
-  if (!customEmailForm.value || isSubmitting.value || customEmailBlockedReason.value) {
+  const action = props.action;
+  if (!action?.sendMailUrl || isSubmitting.value || customEmailBlockedReason.value) {
     return;
   }
 
   error.value = "";
   isSubmitting.value = true;
-  // A regular form post: the server performs the action without emailing and
-  // redirects to Send Mail, pre-filled with the usual template, for the committee to edit.
-  await nextTick();
-  customEmailForm.value.submit();
+  const result = await postForm<MembershipRequestCustomEmailResponse>(
+    action.actionUrl,
+    buildRequestBody(message.value.trim(), true),
+    "Failed to process request.",
+  );
+  if (!result.ok || result.data === null) {
+    isSubmitting.value = false;
+    error.value = result.error;
+    return;
+  }
+  if (result.data.send_mail) {
+    // Stays busy: the page is about to leave.
+    window.location.assign(buildSendMailUrl(action.sendMailUrl, result.data.send_mail));
+    return;
+  }
+  isSubmitting.value = false;
+  emit("success", {
+    actionUrl: action.actionUrl,
+    requestStatus: action.requestStatus,
+    actionKind: action.actionKind,
+    payload: result.data,
+  });
+  emit("close");
 }
 
 function closeModal(): void {
@@ -320,158 +343,123 @@ async function submitAction(): Promise<void> {
   error.value = "";
   isSubmitting.value = true;
 
-  try {
-    const trimmedMessage = message.value.trim();
-    const actionUrls = props.action.bulkActionUrls?.length ? props.action.bulkActionUrls : [props.action.actionUrl];
-
-    const headers: Record<string, string> = {
-      Accept: "application/json",
-    };
-    if (props.csrfToken) {
-      headers["X-CSRFToken"] = props.csrfToken;
+  const trimmedMessage = message.value.trim();
+  const actionUrls = props.action.bulkActionUrls?.length ? props.action.bulkActionUrls : [props.action.actionUrl];
+  let payload: MembershipRequestCustomEmailResponse | null = null;
+  for (const actionUrl of actionUrls) {
+    const result = await postForm<MembershipRequestCustomEmailResponse>(actionUrl, buildRequestBody(trimmedMessage), "Failed to process request.");
+    if (!result.ok) {
+      error.value = result.error || "Failed to process request.";
+      isSubmitting.value = false;
+      return;
     }
-
-    let payload: { ok?: boolean; error?: string } = {};
-    for (const actionUrl of actionUrls) {
-      const response = await fetch(actionUrl, {
-        method: "POST",
-        headers,
-        body: buildRequestBody(trimmedMessage),
-        credentials: "same-origin",
-      });
-
-      payload = (await response.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-      if (!response.ok || payload.ok === false) {
-        error.value = payload.error || "Failed to process request.";
-        return;
-      }
-    }
-
-    emit("success", {
-      actionUrl: props.action.actionUrl,
-      requestStatus: props.action.requestStatus,
-      actionKind: props.action.actionKind,
-      payload,
-    });
-    emit("close");
-  } catch {
-    error.value = "Failed to process request.";
-  } finally {
-    isSubmitting.value = false;
+    payload = result.data;
   }
+  isSubmitting.value = false;
+
+  emit("success", {
+    actionUrl: props.action.actionUrl,
+    requestStatus: props.action.requestStatus,
+    actionKind: props.action.actionKind,
+    payload,
+  });
+  emit("close");
 }
 </script>
 
 <template>
-  <div v-if="isOpen">
-    <div class="modal d-block" tabindex="-1" role="dialog" aria-modal="true">
-      <div class="modal-dialog" role="document" style="text-align: left;">
-        <div class="modal-content">
-          <div class="modal-header">
-            <h5 class="modal-title">{{ modalTitle }}</h5>
-            <button type="button" class="btn-close" aria-label="Close" :disabled="isSubmitting" @click="closeModal"></button>
-          </div>
-          <div class="modal-body">
-            <div class="alert alert-light border py-2 px-3 small" role="note">
-              <div>Confirming action for:</div>
-              <template v-if="isBulkAction">
-                <div><strong>{{ action?.requestCount }}</strong> selected requests</div>
-              </template>
-              <template v-else>
-                <div>Request #<strong>{{ action?.requestId }}</strong></div>
-                <div>Requested for <strong>{{ action?.requestTarget }}</strong></div>
-                <div>Membership type <strong>{{ action?.membershipType }}</strong></div>
-              </template>
-            </div>
+  <VueModal
+    v-if="isOpen"
+    :title="modalTitle"
+    :dismissible="!isSubmitting"
+    dialog-style="text-align: left;"
+    footer-class="justify-content-between"
+    @close="closeModal"
+  >
+    <div class="alert alert-light border py-2 px-3 small" role="note">
+      <div>Confirming action for:</div>
+      <template v-if="isBulkAction">
+        <div><strong>{{ action?.requestCount }}</strong> selected requests</div>
+      </template>
+      <template v-else>
+        <div>Request #<strong>{{ action?.requestId }}</strong></div>
+        <div>Requested for <strong>{{ action?.requestTarget }}</strong></div>
+        <div>Membership type <strong>{{ action?.membershipType }}</strong></div>
+      </template>
+    </div>
 
-            <div v-if="bodyText" class="mb-3">{{ bodyText }}</div>
+    <div v-if="bodyText" class="mb-3">{{ bodyText }}</div>
 
-            <div v-if="showsDues && action?.dues" class="mb-3">
-              <div v-if="currentDiscountText" class="alert alert-info py-2 px-3 small" role="note">{{ currentDiscountText }}</div>
-              <DuesAmountInput
-                id="membership-request-action-dues"
-                v-model="duesInput"
-                :default-usd="action.dues.default_usd"
-              />
-              <div v-if="duesChanged" class="mb-0">
-                <label for="membership-request-action-dues-reason" class="form-label">Reason for the dues change</label>
-                <textarea
-                  id="membership-request-action-dues-reason"
-                  v-model="duesReason"
-                  class="form-control"
-                  rows="2"
-                  placeholder="E.g. the in-kind agreement this reflects"
-                  required
-                />
-              </div>
-            </div>
-
-            <div v-if="supportsTextarea" class="mb-3">
-              <div v-if="presets.length" class="mb-3">
-                <label for="membership-request-action-preset" class="form-label">Quick responses</label>
-                <select
-                  id="membership-request-action-preset"
-                  v-model="selectedPreset"
-                  class="form-select"
-                  @change="onPresetChange"
-                >
-                  <option value="">Choose a preset (optional)</option>
-                  <option v-for="preset in presets" :key="preset.label" :value="preset.value">{{ preset.label }}</option>
-                </select>
-                <div class="text-muted small mt-1">Selecting a preset will copy it into the box below. You can still edit it.</div>
-              </div>
-
-              <div class="mb-0">
-                <label for="membership-request-action-text" class="form-label">{{ fieldLabel }}</label>
-                <textarea
-                  id="membership-request-action-text"
-                  v-model="message"
-                  class="form-control"
-                  rows="4"
-                  :required="requiresMessage"
-                />
-              </div>
-              <div v-if="helpText" class="text-muted small mt-2">{{ helpText }}</div>
-            </div>
-
-            <div v-if="error" class="alert alert-danger py-2 px-3" role="alert">{{ error }}</div>
-
-            <div class="d-flex justify-content-between">
-              <button type="button" class="btn btn-secondary" :disabled="isSubmitting" @click="closeModal">Cancel</button>
-              <div class="d-flex flex-wrap justify-content-end" style="gap: .5rem;">
-                <GuardedButton
-                  v-if="customEmailLabel"
-                  type="button"
-                  class="btn btn-outline-secondary"
-                  :blocked-reason="customEmailBlockedReason"
-                  :busy="isSubmitting"
-                  title="Skip the standard email and write a custom one in Send Mail"
-                  @click="submitCustomEmail"
-                >{{ customEmailLabel }}</GuardedButton>
-                <GuardedButton
-                  type="button"
-                  :class="submitClass"
-                  :blocked-reason="blockedReason"
-                  :busy="isSubmitting"
-                  :title="submitLabel"
-                  @click="submitAction"
-                >{{ submitLabel }}</GuardedButton>
-              </div>
-            </div>
-
-            <form v-if="customEmailLabel" ref="customEmailForm" method="post" :action="action?.customEmailUrl" class="d-none">
-              <input type="hidden" name="csrfmiddlewaretoken" :value="csrfToken">
-              <input type="hidden" name="custom_email" value="1">
-              <input v-if="fieldName && message.trim()" type="hidden" :name="fieldName" :value="message.trim()">
-              <template v-if="duesChanged">
-                <input type="hidden" name="dues_usd" :value="enteredDuesUsd">
-                <input type="hidden" name="dues_reason" :value="duesReason.trim()">
-              </template>
-            </form>
-          </div>
-        </div>
+    <div v-if="showsDues && action?.dues" class="mb-3">
+      <div v-if="currentDiscountText" class="alert alert-info py-2 px-3 small" role="note">{{ currentDiscountText }}</div>
+      <DuesAmountInput
+        id="membership-request-action-dues"
+        v-model="duesInput"
+        :default-usd="action.dues.default_usd"
+      />
+      <div v-if="duesChanged" class="mb-0">
+        <label for="membership-request-action-dues-reason" class="form-label">Reason for the dues change</label>
+        <textarea
+          id="membership-request-action-dues-reason"
+          v-model="duesReason"
+          class="form-control"
+          rows="2"
+          placeholder="E.g. the in-kind agreement this reflects"
+          required
+        />
       </div>
     </div>
-    <div class="modal-backdrop fade show" @click="closeModal"></div>
-  </div>
+
+    <div v-if="supportsTextarea" class="mb-3">
+      <div v-if="presets.length" class="mb-3">
+        <label for="membership-request-action-preset" class="form-label">Quick responses</label>
+        <select
+          id="membership-request-action-preset"
+          v-model="selectedPreset"
+          class="form-select"
+          @change="onPresetChange"
+        >
+          <option value="">Choose a preset (optional)</option>
+          <option v-for="preset in presets" :key="preset.label" :value="preset.value">{{ preset.label }}</option>
+        </select>
+        <div class="text-muted small mt-1">Selecting a preset will copy it into the box below. You can still edit it.</div>
+      </div>
+
+      <div class="mb-0">
+        <label for="membership-request-action-text" class="form-label">{{ fieldLabel }}</label>
+        <textarea
+          id="membership-request-action-text"
+          v-model="message"
+          class="form-control"
+          rows="4"
+          :required="requiresMessage"
+        />
+      </div>
+      <div v-if="helpText" class="text-muted small mt-2">{{ helpText }}</div>
+    </div>
+
+    <div v-if="error" class="alert alert-danger py-2 px-3 mb-0" role="alert">{{ error }}</div>
+    <template #footer>
+      <button type="button" class="btn btn-secondary" :disabled="isSubmitting" @click="closeModal">Cancel</button>
+      <div class="d-flex flex-wrap justify-content-end" style="gap: .5rem;">
+        <GuardedButton
+          v-if="customEmailLabel"
+          type="button"
+          class="btn btn-outline-secondary"
+          :blocked-reason="customEmailBlockedReason"
+          :busy="isSubmitting"
+          title="Skip the standard email and write a custom one in Send Mail"
+          @click="submitCustomEmail"
+        >{{ customEmailLabel }}</GuardedButton>
+        <GuardedButton
+          type="button"
+          :class="submitClass"
+          :blocked-reason="blockedReason"
+          :busy="isSubmitting"
+          :title="submitLabel"
+          @click="submitAction"
+        >{{ submitLabel }}</GuardedButton>
+      </div>
+    </template>
+  </VueModal>
 </template>

@@ -1,8 +1,11 @@
 import datetime
+from unittest.mock import patch
 
-from django.test import RequestFactory, TestCase
+from django.test import RequestFactory, TestCase, override_settings
+from django.urls import reverse
 from django.utils import timezone
 
+from core.freeipa.user import FreeIPAUser
 from core.membership_minutes import build_minutes_data
 from core.membership_request_workflow import put_membership_request_on_hold
 from core.models import (
@@ -11,7 +14,8 @@ from core.models import (
     MembershipType,
     MembershipTypeCategory,
 )
-from core.tests.utils_test_data import FAR_FUTURE
+from core.permissions import ASTRA_VIEW_MEMBERSHIP
+from core.tests.utils_test_data import FAR_FUTURE, grant_permission, login_as_freeipa
 from core.views_membership_admin import (
     MEMBERSHIP_MINUTES_MAX_RANGE_DAYS,
     _parse_membership_minutes_range,
@@ -195,7 +199,8 @@ class BuildMinutesDataTests(MembershipMinutesTestBase):
         self.assertEqual(sponsorship["rfi"][0]["membership_type_name"], "Gold Sponsor")
         self.assertEqual([r["id"] for r in sponsorship["accepted"]], [r_sponsor_accepted.pk])
         self.assertEqual(sponsorship["accepted"][0]["membership_type_name"], "Platinum Sponsor")
-        self.assertTrue(sponsorship["accepted"][0]["url"].endswith(f"/membership/request/{r_sponsor_accepted.pk}/"))
+        # Data only: the page links each request from the shell's absolute URL template.
+        self.assertNotIn("url", sponsorship["accepted"][0])
 
     def test_earlier_pending_still_pending_counts_but_not_listed(self) -> None:
         start = datetime.date(2026, 6, 1)
@@ -325,3 +330,22 @@ class ParseMembershipMinutesRangeTests(TestCase):
     def test_requires_both_dates(self) -> None:
         with self.assertRaises(ValueError):
             self._parse("", "2026-01-01")
+
+
+class MembershipMinutesPageTests(TestCase):
+    @override_settings(PUBLIC_BASE_URL="https://accounts.example/")
+    def test_shell_points_at_the_api_and_links_requests_absolutely(self) -> None:
+        # The minutes are pasted into documents, so request links must be absolute public URLs.
+        grant_permission("reviewer", ASTRA_VIEW_MEMBERSHIP)
+        login_as_freeipa(self.client, "reviewer")
+        reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": []})
+
+        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+            response = self.client.get(reverse("membership-minutes"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, f'data-membership-minutes-api-url="{reverse("api-membership-minutes")}"')
+        self.assertContains(
+            response,
+            'data-membership-minutes-request-url-template="https://accounts.example/membership/request/__request_id__/"',
+        )

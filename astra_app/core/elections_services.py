@@ -2,10 +2,9 @@ import datetime
 import json
 import logging
 import secrets
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from urllib.parse import quote
-from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.core.files.base import ContentFile
@@ -22,18 +21,17 @@ from core.election_nominators import parse_nominator_identifier
 from core.elections_eligibility import (
     CandidateValidationResult,
     ElectionEligibilityError,
-    start_eligible_voters,
+    eligible_voters_from_memberships,
     validate_candidates_for_election,
 )
 from core.elections_timestamping import get_public_payload, schedule_attestation
 from core.email_context import (
     election_committee_email_context,
+    format_email_datetime,
     user_email_context,
-    user_email_context_from_user,
 )
 from core.forms_elections import is_self_nomination
 from core.freeipa.user import DegradedFreeIPAUser, FreeIPAUser
-from core.ipa_user_attrs import _get_freeipa_timezone_name
 from core.logging_extras import current_exception_log_fields
 from core.mail_delivery import MailDelivery, deliver_in_batches
 from core.models import (
@@ -45,6 +43,7 @@ from core.models import (
     VotingCredential,
 )
 from core.public_urls import build_public_absolute_url
+from core.signals import send_on_commit
 from core.templated_email import queue_composed_email, queue_templated_email
 from core.tokens import election_chain_next_hash, election_genesis_chain_hash
 
@@ -123,21 +122,15 @@ def extend_election_end_datetime(
     )
     schedule_attestation(audit_entry)
 
-    extended_election_id = locked.id
-    previous_end_datetime = old_end
-    new_end_datetime_value = new_end_datetime
-
-    def _send_deadline_extended_signal() -> None:
-        committed_election = Election.objects.get(pk=extended_election_id)
-        astra_signals.election_deadline_extended.send(
-            sender=Election,
-            election=committed_election,
-            actor=actor,
-            previous_end_datetime=previous_end_datetime,
-            new_end_datetime=new_end_datetime_value,
-        )
-
-    transaction.on_commit(_send_deadline_extended_signal)
+    send_on_commit(
+        astra_signals.election_deadline_extended,
+        sender=Election,
+        instance_kwarg="election",
+        pk=locked.id,
+        actor=actor,
+        previous_end_datetime=old_end,
+        new_end_datetime=new_end_datetime,
+    )
 
 
 @dataclass(frozen=True)
@@ -146,44 +139,10 @@ class BallotReceipt:
     nonce: str
 
 
-def _post_office_json_context(context: dict[str, object]) -> dict[str, object]:
-    """Coerce context values to JSON-safe payloads for django-post-office."""
-    encoded = json.dumps(context, cls=DjangoJSONEncoder)
-    decoded = json.loads(encoded)
-    if isinstance(decoded, dict):
-        return {str(k): v for k, v in decoded.items()}
-    return {}
-
-
-def _format_datetime_in_timezone(*, dt: datetime.datetime | None, tz_name: str | None = None) -> str:
-    if dt is None:
-        return ""
-
-    value = dt
-    if timezone.is_naive(value):
-        value = timezone.make_aware(value, timezone=timezone.UTC)
-
-    tz_label = ""
-    if tz_name:
-        try:
-            tz = ZoneInfo(str(tz_name))
-        except Exception:
-            tz = None
-
-        if tz is not None:
-            value = value.astimezone(tz)
-            tz_label = f" ({tz_name})"
-
-    return f"{value.strftime('%Y-%m-%d %H:%M')}{tz_label}"
-
-
-def _jsonify_tally_result(result: object) -> dict[str, object]:
-    """Normalize tally output (Decimal, tuples) to JSON-safe types."""
-    serialized = json.dumps(result, cls=DjangoJSONEncoder)
-    normalized = json.loads(serialized)
-    if isinstance(normalized, dict):
-        return normalized
-    raise ElectionError("Tally result serialization failed")
+def _json_safe(value: Mapping[str, object]) -> dict[str, object]:
+    """*value* with Decimals, datetimes and tuples turned into JSON types, as stored in
+    JSONFields (post-office email contexts, tally results)."""
+    return json.loads(json.dumps(value, cls=DjangoJSONEncoder))
 
 
 def _election_email_context(*, election: Election, tz_name: str | None = None) -> dict[str, object]:
@@ -193,8 +152,8 @@ def _election_email_context(*, election: Election, tz_name: str | None = None) -
         "election_name": election.name,
         "election_description": election.description,
         "election_url": election.url,
-        "election_start_datetime": _format_datetime_in_timezone(dt=election.start_datetime, tz_name=tz_name),
-        "election_end_datetime": _format_datetime_in_timezone(dt=election.end_datetime, tz_name=tz_name),
+        "election_start_datetime": format_email_datetime(election.start_datetime, tz_name),
+        "election_end_datetime": format_email_datetime(election.end_datetime, tz_name),
         "election_number_of_seats": election.number_of_seats,
     }
 
@@ -403,21 +362,8 @@ def send_vote_receipt_email(
     tz_name: str | None = None,
     user: FreeIPAUser | DegradedFreeIPAUser | None = None,
 ) -> None:
-    # election_vote_submit passes user=receipt_user for this path, so this
-    # fallback is a defensive guard for other callers that only provide username.
-    if user is None:
-        recipient_context = user_email_context(username=username)
-    else:
-        recipient_context = {
-            "username": user.username,
-            "first_name": user.first_name,
-            "last_name": user.last_name,
-            "full_name": user.get_full_name() or user.username,
-            "email": user.email,
-        }
-
     context: dict[str, object] = {
-        **recipient_context,
+        **user_email_context(username=username, user=user),
         **election_committee_email_context(),
         **_election_email_context(election=election, tz_name=tz_name),
         "ballot_hash": receipt.ballot.ballot_hash,
@@ -428,7 +374,7 @@ def send_vote_receipt_email(
         "verify_url": ballot_verify_url(request=request, ballot_hash=receipt.ballot.ballot_hash),
     }
 
-    context = _post_office_json_context(context)
+    context = _json_safe(context)
 
     queue_templated_email(
         recipients=[email],
@@ -447,6 +393,7 @@ def send_voting_credential_email(
     email: str,
     credential_public_id: str,
     tz_name: str | None = None,
+    user: FreeIPAUser | None = None,
     subject_template: str | None = None,
     html_template: str | None = None,
     text_template: str | None = None,
@@ -459,6 +406,7 @@ def send_voting_credential_email(
         username=username,
         credential_public_id=credential_public_id,
         tz_name=tz_name,
+        user=user,
     )
 
     if not include_credentials:
@@ -479,14 +427,12 @@ def send_voting_credential_email(
         # Keep the delivery context minimal (the rendered body already holds the
         # credential) but record who it went to, so a half-finished run can be
         # completed without emailing anyone twice.
-        queued_email.context = _post_office_json_context(
-            {"election_id": election.id, "username": username}
-        )
+        queued_email.context = _json_safe({"election_id": election.id, "username": username})
         if commit:
             queued_email.save(update_fields=["context"])
         return queued_email
 
-    context = _post_office_json_context({**context, "election_id": election.id, "username": username})
+    context = _json_safe({**context, "election_id": election.id, "username": username})
     queued_email = queue_templated_email(
         recipients=[email],
         sender=settings.DEFAULT_FROM_EMAIL,
@@ -513,10 +459,8 @@ def build_voting_credential_email_context(
     used for reminder/extension announcements.
     """
 
-    user_context = user_email_context_from_user(user=user) if user is not None else user_email_context(username=username)
-
     return {
-        **user_context,
+        **user_email_context(username=username, user=user),
         **election_committee_email_context(),
         **_election_email_context(election=election, tz_name=tz_name),
         "credential_public_id": credential_public_id,
@@ -547,7 +491,7 @@ def election_quorum_status(*, election: Election) -> dict[str, int | bool]:
         eligible_voter_count = int(cred_agg.get("voters") or 0)
         eligible_vote_weight_total = int(cred_agg.get("votes") or 0)
     else:
-        eligible = start_eligible_voters(election=election)
+        eligible = eligible_voters_from_memberships(election=election)
         eligible_voter_count = len(eligible)
         eligible_vote_weight_total = sum(v.weight for v in eligible)
 
@@ -884,7 +828,7 @@ def _issue_voting_credentials_from_memberships(
     if AuditLogEntry.objects.filter(election=election, event_type="election_anonymized").exists():
         raise ElectionError("cannot issue credentials for an anonymized election")
 
-    eligible = start_eligible_voters(
+    eligible = eligible_voters_from_memberships(
         election=election,
         require_fresh=True,
     )
@@ -1050,17 +994,9 @@ def close_election(
             )
             schedule_attestation(audit_entry)
 
-            closed_election_id = election.id
-
-            def _send_closed_signal() -> None:
-                committed_election = Election.objects.get(pk=closed_election_id)
-                astra_signals.election_closed.send(
-                    sender=Election,
-                    election=committed_election,
-                    actor=actor,
-                )
-
-            transaction.on_commit(_send_closed_signal)
+            send_on_commit(
+                astra_signals.election_closed, sender=Election, instance_kwarg="election", pk=election.id, actor=actor
+            )
     except ElectionError:
         raise
     except Exception as exc:
@@ -1119,7 +1055,7 @@ def election_start_preview(*, election: Election) -> ElectionStartPreview:
         election_name=election.name,
         number_of_seats=election.number_of_seats,
         candidate_count=Candidate.objects.filter(election=election).count(),
-        eligible_voter_count=len(start_eligible_voters(election=election)),
+        eligible_voter_count=len(eligible_voters_from_memberships(election=election)),
     )
 
 
@@ -1204,7 +1140,7 @@ def open_election_for_start(*, election_id: int, scheduled: bool = True) -> Elec
     candidate_usernames = [candidate.freeipa_username for candidate in candidates]
     nominator_usernames = [candidate.nominated_by for candidate in candidates]
     try:
-        eligible_voters = start_eligible_voters(election=election, require_fresh=True)
+        eligible_voters = eligible_voters_from_memberships(election=election, require_fresh=True)
         validation = validate_candidates_for_election(
             election=election,
             candidate_usernames=candidate_usernames,
@@ -1236,6 +1172,9 @@ class ElectionEmailRecipient:
     email: str
     credential_public_id: str = ""
     tz_name: str | None = None
+    # Loaded without privacy, so the email names a private voter even when built in a request
+    # whose viewer could not see them.
+    user: FreeIPAUser | None = None
 
 
 def resolve_election_email_recipients(
@@ -1277,7 +1216,8 @@ def resolve_election_email_recipients(
                 username=username,
                 email=user.email,
                 credential_public_id=target.public_id,
-                tz_name=_get_freeipa_timezone_name(user),
+                tz_name=user.timezone,
+                user=user,
             )
         )
     return recipients, skipped
@@ -1305,6 +1245,7 @@ def deliver_election_emails(
             email=recipient.email,
             credential_public_id=recipient.credential_public_id if include_credentials else "",
             tz_name=recipient.tz_name,
+            user=recipient.user,
             subject_template=subject_template,
             html_template=html_template,
             text_template=text_template,
@@ -1592,12 +1533,12 @@ def record_election_started(
             is_public=True,
         )
         schedule_attestation(audit_entry)
-        transaction.on_commit(
-            lambda: astra_signals.election_opened.send(
-                sender=Election,
-                election=Election.objects.get(pk=election.id),
-                actor=actor or None,
-            )
+        send_on_commit(
+            astra_signals.election_opened,
+            sender=Election,
+            instance_kwarg="election",
+            pk=election.id,
+            actor=actor or None,
         )
 
 
@@ -1689,7 +1630,7 @@ def tally_election(*, election: Election, actor: str | None = None) -> dict[str,
                 epsilon=MEEK_DEFAULT_EPSILON,
                 max_iterations=MEEK_DEFAULT_MAX_ITERATIONS,
             )
-            result = _jsonify_tally_result(raw_result)
+            result = _json_safe(raw_result)
 
             result["algorithm"] = {
                 "name": ELECTION_TALLY_ALGORITHM_NAME,
@@ -1738,17 +1679,9 @@ def tally_election(*, election: Election, actor: str | None = None) -> dict[str,
             )
             schedule_attestation(tally_completed_entry)
 
-            tallied_election_id = election.id
-
-            def _send_tallied_signal() -> None:
-                committed_election = Election.objects.get(pk=tallied_election_id)
-                astra_signals.election_tallied.send(
-                    sender=Election,
-                    election=committed_election,
-                    actor=actor,
-                )
-
-            transaction.on_commit(_send_tallied_signal)
+            send_on_commit(
+                astra_signals.election_tallied, sender=Election, instance_kwarg="election", pk=election.id, actor=actor
+            )
 
             return result
     except ElectionError:

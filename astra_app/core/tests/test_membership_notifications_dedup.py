@@ -1,37 +1,26 @@
 import datetime
 from unittest.mock import patch
 
-from django.conf import settings
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils import timezone
 from post_office.models import Email
 
+from core.freeipa.client import clear_current_viewer_username, set_current_viewer_username
 from core.freeipa.user import FreeIPAUser
 from core.membership_notifications import (
+    admin_group_emails,
     already_sent_today,
     committee_recipient_emails_for_permission_graceful,
     membership_requests_url,
     oldest_pending_membership_request_wait_time,
-    organization_sponsor_notification_recipient_email,
+    organization_notification_recipient,
 )
-from core.models import FreeIPAPermissionGrant, MembershipRequest, MembershipType, Organization
+from core.models import MembershipRequest, Organization
 from core.permissions import ASTRA_ADD_MEMBERSHIP
-from core.public_urls import normalize_public_base_url
+from core.tests.utils_test_data import grant_permission
 
 
 class AlreadySentTodayTests(TestCase):
-    def _create_membership_type(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
-
     def test_returns_true_for_matching_template_recipient_context(self) -> None:
         Email.objects.create(
             from_email="noreply@example.com",
@@ -66,92 +55,29 @@ class AlreadySentTodayTests(TestCase):
             )
         )
 
+    @override_settings(PUBLIC_BASE_URL="")
     def test_membership_requests_url_returns_relative_path_when_public_base_missing(self) -> None:
-        self.assertEqual(membership_requests_url(base_url=""), "/membership/requests/")
+        self.assertEqual(membership_requests_url(), "/membership/requests/")
 
+    @override_settings(PUBLIC_BASE_URL="https://accounts.example.org/")
     def test_membership_requests_url_uses_public_base_when_present(self) -> None:
-        base = normalize_public_base_url(settings.PUBLIC_BASE_URL)
-        if not base:
-            self.skipTest("PUBLIC_BASE_URL is empty in this environment")
+        self.assertEqual(membership_requests_url(), "https://accounts.example.org/membership/requests/")
 
-        self.assertEqual(
-            membership_requests_url(base_url=settings.PUBLIC_BASE_URL),
-            f"{base}/membership/requests/",
-        )
-
-    def test_oldest_pending_membership_request_wait_time_uses_pending_requests_only(self) -> None:
+    def test_oldest_pending_membership_request_wait_time_reports_days_from_twelve_on(self) -> None:
         frozen_now = timezone.make_aware(datetime.datetime(2026, 1, 21, 12, 0, 0))
+        oldest_first = [
+            MembershipRequest(requested_at=frozen_now - datetime.timedelta(days=12)),
+            MembershipRequest(requested_at=frozen_now - datetime.timedelta(days=1)),
+        ]
         with patch("django.utils.timezone.now", return_value=frozen_now):
-            self._create_membership_type()
-
-            pending = MembershipRequest.objects.create(
-                requested_username="pending-user",
-                membership_type_id="individual",
-            )
-            MembershipRequest.objects.filter(pk=pending.pk).update(
-                requested_at=timezone.make_aware(datetime.datetime(2026, 1, 9, 12, 0, 0)),
-            )
-
-            approved = MembershipRequest.objects.create(
-                requested_username="approved-user",
-                membership_type_id="individual",
-                status=MembershipRequest.Status.approved,
-            )
-            MembershipRequest.objects.filter(pk=approved.pk).update(
-                requested_at=timezone.make_aware(datetime.datetime(2025, 12, 22, 12, 0, 0)),
-            )
-
-            with patch("core.freeipa.user.FreeIPAUser.all", return_value=[FreeIPAUser("pending-user", {"uid": ["pending-user"], "mail": ["pending-user@example.com"], "memberof_group": []})]):
-                self.assertEqual(oldest_pending_membership_request_wait_time(), 12)
+            self.assertEqual(oldest_pending_membership_request_wait_time(oldest_first), 12)
 
     def test_oldest_pending_membership_request_wait_time_skips_recent_requests(self) -> None:
         frozen_now = timezone.make_aware(datetime.datetime(2026, 1, 21, 12, 0, 0))
+        recent = [MembershipRequest(requested_at=frozen_now - datetime.timedelta(days=12) + datetime.timedelta(hours=1))]
         with patch("django.utils.timezone.now", return_value=frozen_now):
-            self._create_membership_type()
-
-            pending = MembershipRequest.objects.create(
-                requested_username="pending-user",
-                membership_type_id="individual",
-            )
-            MembershipRequest.objects.filter(pk=pending.pk).update(
-                requested_at=timezone.make_aware(datetime.datetime(2026, 1, 9, 13, 0, 0)),
-            )
-
-            approved = MembershipRequest.objects.create(
-                requested_username="approved-user",
-                membership_type_id="individual",
-                status=MembershipRequest.Status.approved,
-            )
-            MembershipRequest.objects.filter(pk=approved.pk).update(
-                requested_at=timezone.make_aware(datetime.datetime(2025, 12, 22, 12, 0, 0)),
-            )
-
-            with patch("core.freeipa.user.FreeIPAUser.all", return_value=[FreeIPAUser("pending-user", {"uid": ["pending-user"], "mail": ["pending-user@example.com"], "memberof_group": []})]):
-                self.assertIsNone(oldest_pending_membership_request_wait_time())
-
-    def test_oldest_pending_membership_request_wait_time_excludes_orphaned_requests(self) -> None:
-        frozen_now = timezone.make_aware(datetime.datetime(2026, 1, 21, 12, 0, 0))
-        with patch("django.utils.timezone.now", return_value=frozen_now):
-            self._create_membership_type()
-
-            orphan = MembershipRequest.objects.create(
-                requested_username="orphan-user",
-                membership_type_id="individual",
-            )
-            MembershipRequest.objects.filter(pk=orphan.pk).update(
-                requested_at=timezone.make_aware(datetime.datetime(2026, 1, 1, 12, 0, 0)),
-            )
-
-            live = MembershipRequest.objects.create(
-                requested_username="live-user",
-                membership_type_id="individual",
-            )
-            MembershipRequest.objects.filter(pk=live.pk).update(
-                requested_at=timezone.make_aware(datetime.datetime(2026, 1, 9, 12, 0, 0)),
-            )
-
-            with patch("core.freeipa.user.FreeIPAUser.all", return_value=[FreeIPAUser("live-user", {"uid": ["live-user"], "mail": ["live-user@example.com"], "memberof_group": []})]):
-                self.assertEqual(oldest_pending_membership_request_wait_time(), 12)
+            self.assertIsNone(oldest_pending_membership_request_wait_time(recent))
+            self.assertIsNone(oldest_pending_membership_request_wait_time([]))
 
 
 class OrganizationSponsorRecipientTests(TestCase):
@@ -168,13 +94,9 @@ class OrganizationSponsorRecipientTests(TestCase):
             return type("_Rep", (), {"email": "rep@example.com"})()
 
         with patch("core.membership_notifications.FreeIPAUser.get", side_effect=_get):
-            recipient, warning = organization_sponsor_notification_recipient_email(
-                organization=organization,
-                notification_kind="org submitted",
-            )
+            recipient, _representative = organization_notification_recipient(organization)
 
         self.assertEqual("rep@example.com", recipient)
-        self.assertIsNone(warning)
 
     def test_returns_representative_email_when_available(self) -> None:
         organization = Organization.objects.create(
@@ -185,13 +107,10 @@ class OrganizationSponsorRecipientTests(TestCase):
 
         rep = type("_Rep", (), {"email": "rep@example.com"})()
         with patch("core.membership_notifications.FreeIPAUser.get", return_value=rep):
-            recipient, warning = organization_sponsor_notification_recipient_email(
-                organization=organization,
-                notification_kind="org submitted",
-            )
+            recipient, representative = organization_notification_recipient(organization)
 
         self.assertEqual("rep@example.com", recipient)
-        self.assertIsNone(warning)
+        self.assertIs(representative, rep)
 
     def test_falls_back_to_primary_contact_when_representative_missing_email(self) -> None:
         organization = Organization.objects.create(
@@ -202,15 +121,13 @@ class OrganizationSponsorRecipientTests(TestCase):
 
         rep = type("_Rep", (), {"email": ""})()
         with patch("core.membership_notifications.FreeIPAUser.get", return_value=rep):
-            recipient, warning = organization_sponsor_notification_recipient_email(
-                organization=organization,
-                notification_kind="org expiring-soon",
-            )
+            recipient, representative = organization_notification_recipient(organization)
 
         self.assertEqual("fallback@example.com", recipient)
-        self.assertIsNone(warning)
+        # Still returned: the contact is emailed in the representative's timezone.
+        self.assertIs(representative, rep)
 
-    def test_emits_warning_only_when_no_recipient_after_fallback(self) -> None:
+    def test_logs_a_warning_only_when_no_recipient_after_fallback(self) -> None:
         organization = Organization.objects.create(
             name="No Contact Org",
             representative="org-rep",
@@ -220,26 +137,19 @@ class OrganizationSponsorRecipientTests(TestCase):
         )
 
         rep = type("_Rep", (), {"email": ""})()
-        with patch("core.membership_notifications.FreeIPAUser.get", return_value=rep):
-            recipient, warning = organization_sponsor_notification_recipient_email(
-                organization=organization,
-                notification_kind="org expired-cleanup",
-            )
+        with (
+            patch("core.membership_notifications.FreeIPAUser.get", return_value=rep),
+            self.assertLogs("core.membership_notifications", level="WARNING") as logs,
+        ):
+            recipient, _representative = organization_notification_recipient(organization)
 
         self.assertEqual("", recipient)
-        self.assertIsNotNone(warning)
-        assert warning is not None
-        self.assertIn("organization id", warning)
-        self.assertIn("org expired-cleanup", warning)
+        self.assertIn(f"organization id={organization.pk}", "\n".join(logs.output))
 
 
 class CommitteeRecipientTests(TestCase):
     def test_committee_recipient_lookup_uses_delivery_safe_privacy_override(self) -> None:
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_ADD_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="committee-user",
-        )
+        grant_permission("committee-user", ASTRA_ADD_MEMBERSHIP)
 
         def _get(username: str, **kwargs: object) -> object:
             self.assertFalse(kwargs.get("respect_privacy", True))
@@ -254,3 +164,21 @@ class CommitteeRecipientTests(TestCase):
 
         self.assertEqual(["committee@example.com"], recipients)
         self.assertEqual([], warnings)
+
+
+class AdminGroupEmailsTests(TestCase):
+    def test_private_admins_are_reached_while_a_viewer_is_set(self) -> None:
+        admin_group = type("_Group", (), {"members": ["private-admin"]})()
+        admin_data = {"uid": ["private-admin"], "mail": ["private-admin@example.com"], "fasIsPrivate": ["TRUE"]}
+
+        def _get(username: str, *, respect_privacy: bool = True) -> FreeIPAUser:
+            # Build a real user so a privacy-respecting lookup anonymizes it for the viewer.
+            return FreeIPAUser(username, admin_data, respect_privacy=respect_privacy)
+
+        set_current_viewer_username("someone-else")
+        self.addCleanup(clear_current_viewer_username)
+        with (
+            patch("core.membership_notifications.FreeIPAGroup.get", return_value=admin_group),
+            patch("core.membership_notifications.FreeIPAUser.get", side_effect=_get),
+        ):
+            self.assertEqual(admin_group_emails(), ["private-admin@example.com"])

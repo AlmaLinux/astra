@@ -8,33 +8,32 @@ import sentry_sdk
 from django.conf import settings
 from django.contrib.auth import get_user as django_get_user
 from django.contrib.auth.models import AnonymousUser
-from django.http import HttpResponse, JsonResponse
+from django.core.exceptions import PermissionDenied
+from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect
 from django.utils import timezone
+from django.utils.cache import patch_cache_control
 from django.utils.deprecation import MiddlewareMixin
 from django.utils.functional import SimpleLazyObject
 
 from config.logging_context import RequestLogContext, reset_request_log_context, set_request_log_context
-from core.freeipa.circuit_breaker import _freeipa_circuit_open, _is_freeipa_availability_error
+from core.freeipa.circuit_breaker import _is_freeipa_availability_error, freeipa_breaker
 from core.freeipa.client import (
     clear_current_viewer_username,
     clear_freeipa_service_client_cache,
     set_current_viewer_username,
 )
-from core.freeipa.exceptions import FreeIPAUnavailableError
 from core.freeipa.user import DegradedFreeIPAUser, FreeIPAUser
-from core.ipa_user_attrs import _first
 from core.logging_extras import exception_log_fields
-from core.views_utils import get_username, try_get_username_from_user
+from core.rate_limit import request_client_ip
+from core.views_utils import get_username, json_error, try_get_username_from_user
 
 logger = logging.getLogger(__name__)
 access_logger = logging.getLogger("astra.access")
 _ACCESS_LOG_TEMPLATE = '%({x-forwarded-for}i)s %(l)s %(u)s %(t)s "%(r)s" %(s)s %(b)s "%(f)s" "%(a)s"'
 _TOKEN_REDACTION_LOG_PATHS = frozenset({
     "/password-reset/confirm",
-    "/api/v1/password-reset/confirm/detail",
     "/settings/emails/validate",
-    "/api/v1/settings/emails/validate/detail",
 })
 _PASSWORD_RESET_TOKEN_QUERY_RE = re.compile(r"(^|&)token=[^&]*")
 
@@ -148,15 +147,6 @@ def _build_access_log_atoms(
     return atoms
 
 
-def _get_user_timezone_name(user) -> str | None:
-    # _user_data is optional: only FreeIPA-backed users have it.
-    data = getattr(user, "_user_data", None)
-    if not isinstance(data, dict):
-        return None
-    tz = _first(data, "fasTimezone")
-    return str(tz).strip() or None if tz else None
-
-
 def _wants_json_response(request) -> bool:
     """True when the client expects a JSON response (API call, .json endpoint)."""
     accept = str(request.headers.get("Accept") or "")
@@ -167,17 +157,6 @@ def _wants_json_response(request) -> bool:
         or "application/json" in accept
         or content_type.startswith("application/json")
     )
-
-
-def _request_client_ip(request) -> str | None:
-    forwarded_for = str(request.META.get("HTTP_X_FORWARDED_FOR") or "").strip()
-    if forwarded_for:
-        first_ip = forwarded_for.split(",", maxsplit=1)[0].strip()
-        if first_ip:
-            return first_ip
-
-    remote_addr = str(request.META.get("REMOTE_ADDR") or "").strip()
-    return remote_addr or None
 
 
 def _get_freeipa_or_default_user(request):
@@ -196,7 +175,7 @@ def _get_freeipa_or_default_user(request):
         try:
             freeipa_user = FreeIPAUser.get(username)
         except Exception as exc:
-            if isinstance(exc, FreeIPAUnavailableError) or _is_freeipa_availability_error(exc):
+            if _is_freeipa_availability_error(exc):
                 return DegradedFreeIPAUser(username)
             raise
         return freeipa_user if freeipa_user is not None else AnonymousUser()
@@ -235,7 +214,7 @@ class FreeIPAAuthenticationMiddleware:
             session_username = None
 
         if not upstream_is_authenticated:
-            if session_username and _freeipa_circuit_open():
+            if session_username and freeipa_breaker.is_open():
                 request.user = DegradedFreeIPAUser(session_username)
             else:
                 request.user = SimpleLazyObject(lambda: _get_freeipa_or_default_user(request))
@@ -255,7 +234,7 @@ class FreeIPAAuthenticationMiddleware:
         # (and timezone.localtime) reflect the user's configured FreeIPA timezone.
         activated = False
         try:
-            tz_name = None
+            tz_name = ""
             try:
                 user = request.user
             except Exception as exc:
@@ -265,10 +244,10 @@ class FreeIPAAuthenticationMiddleware:
                 else:
                     raise
 
-            if getattr(user, "is_authenticated", False):
-                if isinstance(user, DegradedFreeIPAUser):
-                    return self.get_response(request)
-                tz_name = _get_user_timezone_name(user)
+            if isinstance(user, DegradedFreeIPAUser):
+                return self.get_response(request)
+            if isinstance(user, FreeIPAUser):
+                tz_name = user.timezone
 
             if not tz_name:
                 tz_name = settings.TIME_ZONE
@@ -318,7 +297,7 @@ class SentryRequestContextMiddleware:
         self.get_response = get_response
 
     def __call__(self, request):
-        client_ip = _request_client_ip(request)
+        client_ip = request_client_ip(request) or None
         request_id = str(request.META.get("HTTP_X_REQUEST_ID") or "").strip() or None
 
         user_id: str | None = None
@@ -402,7 +381,7 @@ class StructuredAccessLogMiddleware:
                 if request_id:
                     extra["request_id"] = request_id
 
-                client_ip = _request_client_ip(request)
+                client_ip = request_client_ip(request)
                 if client_ip:
                     extra["client_ip"] = client_ip
 
@@ -457,13 +436,6 @@ class LoginRequiredMiddleware:
             "/logout",
             "/otp/sync",
             "/password-expired",
-            "/api/v1/password-reset/detail",
-            "/api/v1/password-reset/confirm/detail",
-            "/api/v1/password-expired/detail",
-            "/api/v1/otp/sync/detail",
-            "/api/v1/register/detail",
-            "/api/v1/register/confirm/detail",
-            "/api/v1/register/activate/detail",
             "/robots.txt",
             "/favicon.ico",
             "/healthz",
@@ -484,27 +456,41 @@ class LoginRequiredMiddleware:
         if path.startswith("/elections/") and "/public/" in path and path.endswith(".json"):
             return self.get_response(request)
 
-        if path.startswith("/api/v1/elections/") and "/public/" in path:
-            return self.get_response(request)
-
         if request.user.is_authenticated:
             return self.get_response(request)
 
         # For JSON endpoints, avoid redirecting (clients expect JSON).
         if _wants_json_response(request):
-            return JsonResponse({"ok": False, "error": "Authentication required."}, status=403)
+            return json_error("Authentication required.", status=403)
 
         return redirect(f"{settings.LOGIN_URL}?next={request.get_full_path()}")
+
+
+class ApiJsonErrorMiddleware(MiddlewareMixin):
+    """Answer Http404/PermissionDenied raised by /api/ views with the JSON error body the Vue reads.
+
+    Django's default handlers render HTML, which shared/http.ts can't read.
+    """
+
+    def process_exception(self, request: HttpRequest, exception: Exception) -> HttpResponse | None:
+        if not request.path.startswith("/api/"):
+            return None
+        if isinstance(exception, Http404):
+            response = json_error("Not found.", status=404)
+        elif isinstance(exception, PermissionDenied):
+            response = json_error(str(exception) or "Permission denied.", status=403)
+        else:
+            return None
+        # The exception skipped the view's own cache decorators; per-user errors must not be cached.
+        patch_cache_control(response, private=True, no_cache=True)
+        return response
 
 
 class FreeIPAUnavailableMiddleware(MiddlewareMixin):
     """Render a friendly 503 when FreeIPA is unavailable."""
 
     def process_exception(self, request, exception):
-        if not (
-            isinstance(exception, FreeIPAUnavailableError)
-            or _is_freeipa_availability_error(exception)
-        ):
+        if not _is_freeipa_availability_error(exception):
             return None
 
         logger.warning(
@@ -520,13 +506,7 @@ class FreeIPAUnavailableMiddleware(MiddlewareMixin):
             | exception_log_fields(exception),
         )
         if _wants_json_response(request):
-            return JsonResponse(
-                {
-                    "ok": False,
-                    "error": "AlmaLinux Accounts is temporarily unavailable. Please try again later.",
-                },
-                status=503,
-            )
+            return json_error("AlmaLinux Accounts is temporarily unavailable. Please try again later.", status=503)
 
         html = (
             "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"

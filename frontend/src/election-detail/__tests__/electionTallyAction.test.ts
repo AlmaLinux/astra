@@ -2,10 +2,9 @@ import { mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import ElectionTallyAction from "../ElectionTallyAction.vue";
-import type { ElectionTallyActionBootstrap } from "../types";
 
-const bootstrap: ElectionTallyActionBootstrap = {
-  tallyApiUrl: "/api/v1/elections/1/tally",
+const props = {
+  apiUrl: "/api/v1/elections/1/tally",
   electionName: "Board election",
 };
 
@@ -23,7 +22,7 @@ describe("ElectionTallyAction", () => {
 
   it("opens the modal and requires matching confirmation", async () => {
     const wrapper = mount(ElectionTallyAction, {
-      props: { bootstrap },
+      props,
     });
 
     await wrapper.get("button.btn-primary").trigger("click");
@@ -35,19 +34,14 @@ describe("ElectionTallyAction", () => {
     expect(wrapper.get("#tally-submit").attributes("disabled")).toBeUndefined();
   });
 
-  it("submits to the tally endpoint and reloads on success", async () => {
-    const reload = vi.fn();
-    Object.defineProperty(window, "location", {
-      configurable: true,
-      value: { reload },
-    });
+  it("submits to the tally endpoint and reports the tally", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => new Response(JSON.stringify({ ok: true, message: "Election tallied." }), { status: 200 })),
+      vi.fn(async () => new Response(JSON.stringify({ ok: true, election: { id: 1, status: "tallied" } }), { status: 200 })),
     );
 
     const wrapper = mount(ElectionTallyAction, {
-      props: { bootstrap },
+      props,
     });
 
     await wrapper.get("button.btn-primary").trigger("click");
@@ -60,17 +54,18 @@ describe("ElectionTallyAction", () => {
       "/api/v1/elections/1/tally",
       expect.objectContaining({ method: "POST" }),
     );
-    expect(reload).toHaveBeenCalledTimes(1);
+    expect(wrapper.emitted("tallied")).toHaveLength(1);
+    expect(wrapper.find("#tally-election-modal").exists()).toBe(false);
   });
 
   it("renders generic errors when the tally request fails", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => new Response(JSON.stringify({ ok: false, errors: ["Only closed elections can be tallied."] }), { status: 400 })),
+      vi.fn(async () => new Response(JSON.stringify({ ok: false, error: "Only closed elections can be tallied." }), { status: 400 })),
     );
 
     const wrapper = mount(ElectionTallyAction, {
-      props: { bootstrap },
+      props,
     });
 
     await wrapper.get("button.btn-primary").trigger("click");

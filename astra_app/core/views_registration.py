@@ -1,5 +1,3 @@
-import datetime
-import json
 import logging
 from functools import partial
 from smtplib import SMTPRecipientsRefused
@@ -8,8 +6,7 @@ from urllib.parse import quote
 from django.conf import settings
 from django.contrib import messages
 from django.core import signing
-from django.http import HttpRequest, HttpResponse, JsonResponse
-from django.middleware.csrf import get_token
+from django.http import HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -19,19 +16,18 @@ from core.account_invitation_reconcile import (
     load_account_invitation_from_token,
     reconcile_account_invitation_for_username,
 )
-from core.email_context import system_email_context
+from core.email_context import token_email_context
 from core.form_payloads import TEXT_INPUT_ATTRS, form_field_payload, form_payload
 from core.freeipa.circuit_breaker import _is_freeipa_availability_error
 from core.freeipa.client import _build_freeipa_client, _with_freeipa_service_client_retry
-from core.freeipa.exceptions import FreeIPAUnavailableError
 from core.freeipa.user import FreeIPAUser
+from core.freeipa.utils import _invalidate_users_list_cache
 from core.logging_extras import exception_log_fields
-from core.rate_limit import allow_request
+from core.rate_limit import allow_request, request_client_ip
 from core.templated_email import queue_templated_email
 from core.views_auth import (
     PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY,
     _emit_rate_limit_denial_log,
-    _rate_limit_client_ip,
 )
 from core.views_utils import _normalize_str
 
@@ -173,45 +169,26 @@ def _send_registration_email(
     normalized_invitation_token = _normalize_str(invitation_token)
     if normalized_invitation_token:
         payload["i"] = normalized_invitation_token
-    token = make_registration_activation_token(payload)
-    activate_url = request.build_absolute_uri(reverse("register-activate")) + f"?token={quote(token)}"
-    confirm_url = request.build_absolute_uri(reverse("register-confirm")) + f"?username={quote(username)}"
-
-    ttl_seconds = settings.EMAIL_VALIDATION_TOKEN_TTL_SECONDS
-    ttl_minutes = max(1, int((ttl_seconds + 59) / 60))
-    valid_until = timezone.now() + datetime.timedelta(seconds=ttl_seconds)
-    # Include date + time to avoid ambiguity when expiry rolls into the next day.
-    valid_until_utc = valid_until.astimezone(datetime.UTC).strftime("%Y-%m-%d %H:%M UTC")
-
-    full_name = f"{first_name} {last_name}".strip() or username
-
     queue_templated_email(
         recipients=[email],
         sender=settings.DEFAULT_FROM_EMAIL,
         template_name=settings.REGISTRATION_EMAIL_TEMPLATE_NAME,
         context={
-            **system_email_context(),
             "username": username,
             "email": email,
             "first_name": first_name,
             "last_name": last_name,
-            "full_name": full_name,
-            "activate_url": activate_url,
-            "confirm_url": confirm_url,
-            "ttl_minutes": ttl_minutes,
-            "valid_until_utc": valid_until_utc,
+            "full_name": f"{first_name} {last_name}".strip() or username,
+            "confirm_url": request.build_absolute_uri(reverse("register-confirm")) + f"?username={quote(username)}",
+            **token_email_context(
+                request=request,
+                url_name="register-activate",
+                url_key="activate_url",
+                token=make_registration_activation_token(payload),
+                ttl_seconds=settings.EMAIL_VALIDATION_TOKEN_TTL_SECONDS,
+            ),
         },
     )
-
-
-def _registration_json(value: object) -> str:
-    return json.dumps(value, separators=(",", ":")).replace("</", "<\\/")
-
-
-def _registration_json_response(payload: dict[str, object], *, status: int = 200) -> JsonResponse:
-    response = JsonResponse(payload, status=status)
-    response["Cache-Control"] = "private, no-cache"
-    return response
 
 
 def _register_query_invite_token(request: HttpRequest) -> str:
@@ -280,14 +257,10 @@ def _render_register_page(
         {
             "form": form,
             "registration_open": registration_open,
-            "register_api_url": reverse("api-register-detail"),
             "register_login_url": _build_register_tab_url(route_name="login", invite_token=invite_token),
             "register_register_url": _build_register_tab_url(route_name="register", invite_token=invite_token),
             "register_submit_url": reverse("register"),
-            "register_csrf_token": get_token(request),
-            "register_initial_payload_json": _registration_json(
-                _build_register_payload(form=form, registration_open=registration_open)
-            ),
+            "register_initial_payload": _build_register_payload(form=form, registration_open=registration_open),
         },
         status=status,
     )
@@ -311,12 +284,10 @@ def _render_register_confirm_page(
             "first_name": first_name,
             "last_name": last_name,
             "form": form,
-            "register_confirm_api_url": f'{reverse("api-register-confirm-detail")}?username={quote(username)}',
             "register_confirm_submit_url": request.get_full_path(),
             "register_confirm_login_url": reverse("login"),
-            "register_confirm_csrf_token": get_token(request),
-            "register_confirm_initial_payload_json": _registration_json(
-                _build_register_confirm_payload(username=username, email=email, form=form)
+            "register_confirm_initial_payload": _build_register_confirm_payload(
+                username=username, email=email, form=form
             ),
         },
     )
@@ -328,97 +299,17 @@ def _render_register_activate_page(
     username: str,
     form: PasswordSetForm,
 ) -> HttpResponse:
-    token_string = _normalize_str(request.GET.get("token"))
     return render(
         request,
         "core/register_activate.html",
         {
             "form": form,
             "username": username,
-            "register_activate_api_url": f'{reverse("api-register-activate-detail")}?token={quote(token_string)}',
             "register_activate_submit_url": request.get_full_path(),
             "register_activate_start_over_url": reverse("register"),
-            "register_activate_csrf_token": get_token(request),
-            "register_activate_initial_payload_json": _registration_json(
-                _build_register_activate_payload(username=username, form=form)
-            ),
+            "register_activate_initial_payload": _build_register_activate_payload(username=username, form=form),
         },
     )
-
-
-def register_detail_api(request: HttpRequest) -> JsonResponse:
-    if request.method != "GET":
-        return _registration_json_response({"error": "Method not allowed."}, status=405)
-
-    invitation_token = _load_registration_invitation_token(request)
-    form = RegistrationForm(initial={"invitation_token": invitation_token})
-    return _registration_json_response(
-        _build_register_payload(form=form, registration_open=settings.REGISTRATION_OPEN)
-    )
-
-
-def register_confirm_detail_api(request: HttpRequest) -> JsonResponse:
-    if request.method != "GET":
-        return _registration_json_response({"error": "Method not allowed."}, status=405)
-
-    username = _normalize_str(request.GET.get("username"))
-    if not username:
-        return _registration_json_response({"error": "Username is required."}, status=400)
-
-    try:
-        stage_data = _load_registration_stage_data(username)
-    except Exception as exc:
-        if isinstance(exc, FreeIPAUnavailableError) or _is_freeipa_availability_error(exc):
-            raise
-        return _registration_json_response({"error": "Unable to verify registration."}, status=400)
-
-    email = None
-    if isinstance(stage_data, dict):
-        raw_email = stage_data.get("mail")
-        email = (raw_email[0] if raw_email else None) if isinstance(raw_email, list) else raw_email
-
-    form = ResendRegistrationEmailForm(initial={"username": username})
-    return _registration_json_response(
-        _build_register_confirm_payload(username=username, email=email, form=form)
-    )
-
-
-def register_activate_detail_api(request: HttpRequest) -> JsonResponse:
-    if request.method != "GET":
-        return _registration_json_response({"error": "Method not allowed."}, status=405)
-
-    token_string = _normalize_str(request.GET.get("token"))
-    if not token_string:
-        return _registration_json_response({"error": "Token is required."}, status=400)
-
-    try:
-        token = read_registration_activation_token(token_string)
-    except signing.SignatureExpired:
-        return _registration_json_response({"error": "Token expired."}, status=400)
-    except signing.BadSignature:
-        return _registration_json_response({"error": "Token invalid."}, status=400)
-
-    username = _normalize_str(token.get("u"))
-    token_email = _normalize_str(token.get("e")).lower()
-    try:
-        _client, stage_data = _load_registration_stage_data(username, include_client=True)
-    except Exception as exc:
-        if isinstance(exc, FreeIPAUnavailableError) or _is_freeipa_availability_error(exc):
-            raise
-        return _registration_json_response({"error": "Unable to verify registration."}, status=400)
-
-    if stage_data is None:
-        return _registration_json_response({"error": "User not found."}, status=404)
-
-    user_email = None
-    if isinstance(stage_data, dict):
-        raw_email = stage_data.get("mail")
-        user_email = (raw_email[0] if raw_email else None) if isinstance(raw_email, list) else raw_email
-    if _normalize_str(user_email).lower() != token_email:
-        return _registration_json_response({"error": "Token email mismatch."}, status=400)
-
-    form = PasswordSetForm()
-    return _registration_json_response(_build_register_activate_payload(username=username, form=form))
 
 
 def register(request: HttpRequest) -> HttpResponse:
@@ -434,7 +325,7 @@ def register(request: HttpRequest) -> HttpResponse:
     form = RegistrationForm(request.POST or None, initial={"invitation_token": invitation_token})
 
     if request.method == "POST":
-        client_ip = _rate_limit_client_ip(request)
+        client_ip = request_client_ip(request)
         submitted_username = _normalize_str(request.POST.get("username")).lower()
         submitted_email = _normalize_str(request.POST.get("email")).lower()
 
@@ -618,7 +509,7 @@ def confirm(request: HttpRequest) -> HttpResponse:
     try:
         stage_data = _load_registration_stage_data(username)
     except Exception as exc:
-        if isinstance(exc, FreeIPAUnavailableError) or _is_freeipa_availability_error(exc):
+        if _is_freeipa_availability_error(exc):
             raise
 
         logger.exception(
@@ -713,7 +604,7 @@ def activate(request: HttpRequest) -> HttpResponse:
     try:
         client, stage_data = _load_registration_stage_data(username, include_client=True)
     except Exception as exc:
-        if isinstance(exc, FreeIPAUnavailableError) or _is_freeipa_availability_error(exc):
+        if _is_freeipa_availability_error(exc):
             raise
 
         logger.exception(
@@ -758,6 +649,7 @@ def activate(request: HttpRequest) -> HttpResponse:
         password = form.cleaned_data["password"]
         try:
             _stageuser_activate(client, username)
+            _invalidate_users_list_cache()
 
             # Set password as a privileged client.
             try:

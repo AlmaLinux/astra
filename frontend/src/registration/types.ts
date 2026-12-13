@@ -1,22 +1,10 @@
-type RegistrationWidget = "text" | "email" | "password" | "checkbox" | "hidden";
+import { readDatasetString } from "../shared/dataset";
+import { readJsonScript } from "../shared/jsonScript";
+import { normalizeServerForm, type ServerForm, type ServerFormApiPayload, type ServerFormField } from "../shared/serverForm";
 
-export interface RegistrationFormField {
-  name: string;
-  id: string;
-  widget: RegistrationWidget;
-  value: string;
-  required: boolean;
-  disabled: boolean;
-  errors: string[];
-  attrs: Record<string, string>;
-  checked?: boolean;
-}
+export type RegistrationFormField = ServerFormField<"text" | "email" | "password" | "checkbox" | "hidden">;
 
-export interface RegistrationFormPayload {
-  isBound: boolean;
-  nonFieldErrors: string[];
-  fields: RegistrationFormField[];
-}
+export type RegistrationFormPayload = ServerForm<RegistrationFormField>;
 
 export interface RegisterPagePayload {
   registrationOpen: boolean;
@@ -34,21 +22,7 @@ export interface RegisterActivatePayload {
   form: RegistrationFormPayload;
 }
 
-interface RegistrationFormApiPayload {
-  is_bound: boolean;
-  non_field_errors: string[];
-  fields: Array<{
-    name: string;
-    id: string;
-    widget: RegistrationWidget;
-    value: string;
-    required: boolean;
-    disabled: boolean;
-    errors: string[];
-    attrs: Record<string, string>;
-    checked?: boolean;
-  }>;
-}
+type RegistrationFormApiPayload = ServerFormApiPayload<RegistrationFormField>;
 
 interface RegisterPageApiPayload {
   registration_open: boolean;
@@ -67,166 +41,75 @@ interface RegisterActivateApiPayload {
 }
 
 export interface RegisterPageBootstrap {
-  apiUrl: string;
   loginUrl: string;
   registerUrl: string;
   submitUrl: string;
   csrfToken?: string;
-  initialPayload: RegisterPagePayload | null;
+  payload: RegisterPagePayload;
 }
 
 export interface RegisterConfirmBootstrap {
-  apiUrl: string;
   submitUrl: string;
   loginUrl: string;
   csrfToken?: string;
-  initialPayload: RegisterConfirmPayload | null;
+  payload: RegisterConfirmPayload;
 }
 
 export interface RegisterActivateBootstrap {
-  apiUrl: string;
   submitUrl: string;
   startOverUrl: string;
   csrfToken?: string;
-  initialPayload: RegisterActivatePayload | null;
+  payload: RegisterActivatePayload;
 }
 
-function normalizeFormPayload(payload: RegistrationFormApiPayload): RegistrationFormPayload {
-  return {
-    isBound: payload.is_bound,
-    nonFieldErrors: payload.non_field_errors,
-    fields: payload.fields.map((field) => ({
-      name: field.name,
-      id: field.id,
-      widget: field.widget,
-      value: field.value,
-      required: field.required,
-      disabled: field.disabled,
-      errors: field.errors,
-      attrs: field.attrs,
-      checked: field.checked,
-    })),
-  };
-}
-
-function readInitialPayload<TApiPayload, TPayload>(
-  root: HTMLElement,
-  normalizer: (payload: TApiPayload) => TPayload,
-): TPayload | null {
-  const script = root.querySelector<HTMLScriptElement>("script[data-registration-initial-payload]");
-  if (!script?.textContent) {
-    return null;
-  }
-  return normalizer(JSON.parse(script.textContent) as TApiPayload);
-}
-
-function normalizeRegisterPagePayload(payload: RegisterPageApiPayload): RegisterPagePayload {
-  return {
-    registrationOpen: payload.registration_open,
-    form: normalizeFormPayload(payload.form),
-  };
-}
-
-function normalizeRegisterConfirmPayload(payload: RegisterConfirmApiPayload): RegisterConfirmPayload {
-  return {
-    username: payload.username,
-    email: payload.email,
-    form: normalizeFormPayload(payload.form),
-  };
-}
-
-function normalizeRegisterActivatePayload(payload: RegisterActivateApiPayload): RegisterActivatePayload {
-  return {
-    username: payload.username,
-    form: normalizeFormPayload(payload.form),
-  };
-}
-
-export async function fetchRegisterPagePayload(apiUrl: string): Promise<RegisterPagePayload> {
-  const response = await fetch(apiUrl, {
-    headers: { Accept: "application/json" },
-    credentials: "same-origin",
-  });
-  if (!response.ok) {
-    throw new Error("Unable to load registration page.");
-  }
-  return normalizeRegisterPagePayload((await response.json()) as RegisterPageApiPayload);
-}
-
-export async function fetchRegisterConfirmPayload(apiUrl: string): Promise<RegisterConfirmPayload> {
-  const response = await fetch(apiUrl, {
-    headers: { Accept: "application/json" },
-    credentials: "same-origin",
-  });
-  if (!response.ok) {
-    throw new Error("Unable to load email validation page.");
-  }
-  return normalizeRegisterConfirmPayload((await response.json()) as RegisterConfirmApiPayload);
-}
-
-export async function fetchRegisterActivatePayload(apiUrl: string): Promise<RegisterActivatePayload> {
-  const response = await fetch(apiUrl, {
-    headers: { Accept: "application/json" },
-    credentials: "same-origin",
-  });
-  if (!response.ok) {
-    throw new Error("Unable to load activation page.");
-  }
-  return normalizeRegisterActivatePayload((await response.json()) as RegisterActivateApiPayload);
-}
+const PAYLOAD_SELECTOR = "#registration-initial-payload";
 
 export function readRegisterPageBootstrap(root: HTMLElement): RegisterPageBootstrap | null {
-  const apiUrl = String(root.dataset.registerApiUrl || "").trim();
-  const loginUrl = String(root.dataset.registerLoginUrl || "").trim();
-  const registerUrl = String(root.dataset.registerRegisterUrl || "").trim() || String(root.dataset.registerSubmitUrl || "").trim();
-  const submitUrl = String(root.dataset.registerSubmitUrl || "").trim();
-  const csrfToken = String(root.dataset.registerCsrfToken || "").trim();
-  const initialPayload = readInitialPayload(root, normalizeRegisterPagePayload);
-  if (!loginUrl || !submitUrl || !registerUrl || (!apiUrl && initialPayload === null)) {
+  const loginUrl = readDatasetString(root.dataset.registerLoginUrl);
+  const registerUrl = readDatasetString(root.dataset.registerRegisterUrl);
+  const submitUrl = readDatasetString(root.dataset.registerSubmitUrl);
+  const csrfToken = readDatasetString(root.dataset.registerCsrfToken);
+  const payload = readJsonScript<RegisterPageApiPayload>(root, PAYLOAD_SELECTOR);
+  if (!loginUrl || !submitUrl || !registerUrl || payload === null) {
     return null;
   }
   return {
-    apiUrl,
     loginUrl,
     registerUrl,
     submitUrl,
     csrfToken,
-    initialPayload,
+    payload: { registrationOpen: payload.registration_open, form: normalizeServerForm(payload.form) },
   };
 }
 
 export function readRegisterConfirmBootstrap(root: HTMLElement): RegisterConfirmBootstrap | null {
-  const apiUrl = String(root.dataset.registerConfirmApiUrl || "").trim();
-  const submitUrl = String(root.dataset.registerConfirmSubmitUrl || "").trim();
-  const loginUrl = String(root.dataset.registerConfirmLoginUrl || "").trim();
-  const csrfToken = String(root.dataset.registerConfirmCsrfToken || "").trim();
-  const initialPayload = readInitialPayload(root, normalizeRegisterConfirmPayload);
-  if (!submitUrl || !loginUrl || (!apiUrl && initialPayload === null)) {
+  const submitUrl = readDatasetString(root.dataset.registerConfirmSubmitUrl);
+  const loginUrl = readDatasetString(root.dataset.registerConfirmLoginUrl);
+  const csrfToken = readDatasetString(root.dataset.registerConfirmCsrfToken);
+  const payload = readJsonScript<RegisterConfirmApiPayload>(root, PAYLOAD_SELECTOR);
+  if (!submitUrl || !loginUrl || payload === null) {
     return null;
   }
   return {
-    apiUrl,
     submitUrl,
     loginUrl,
     csrfToken,
-    initialPayload,
+    payload: { username: payload.username, email: payload.email, form: normalizeServerForm(payload.form) },
   };
 }
 
 export function readRegisterActivateBootstrap(root: HTMLElement): RegisterActivateBootstrap | null {
-  const apiUrl = String(root.dataset.registerActivateApiUrl || "").trim();
-  const submitUrl = String(root.dataset.registerActivateSubmitUrl || "").trim();
-  const startOverUrl = String(root.dataset.registerActivateStartOverUrl || "").trim();
-  const csrfToken = String(root.dataset.registerActivateCsrfToken || "").trim();
-  const initialPayload = readInitialPayload(root, normalizeRegisterActivatePayload);
-  if (!submitUrl || !startOverUrl || (!apiUrl && initialPayload === null)) {
+  const submitUrl = readDatasetString(root.dataset.registerActivateSubmitUrl);
+  const startOverUrl = readDatasetString(root.dataset.registerActivateStartOverUrl);
+  const csrfToken = readDatasetString(root.dataset.registerActivateCsrfToken);
+  const payload = readJsonScript<RegisterActivateApiPayload>(root, PAYLOAD_SELECTOR);
+  if (!submitUrl || !startOverUrl || payload === null) {
     return null;
   }
   return {
-    apiUrl,
     submitUrl,
     startOverUrl,
     csrfToken,
-    initialPayload,
+    payload: { username: payload.username, form: normalizeServerForm(payload.form) },
   };
 }

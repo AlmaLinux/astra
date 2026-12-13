@@ -21,7 +21,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.core.cache import cache
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.files.uploadedfile import InMemoryUploadedFile
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, models, transaction
 from django.http import Http404, HttpRequest, HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import redirect
 from django.template.response import TemplateResponse
@@ -33,7 +33,7 @@ from django.utils.translation import gettext_lazy as _
 from import_export.admin import ImportMixin
 from import_export.formats import base_formats
 from post_office.models import Email as PostOfficeEmail
-from python_freeipa import exceptions
+from python_freeipa import ClientMeta, exceptions
 from tablib import Dataset
 
 from core.account_deletion import (
@@ -44,14 +44,14 @@ from core.account_deletion import (
 )
 from core.admin_import_preview_utils import apply_selected_row_numbers_initial, build_result_preview_transport
 from core.agreements import missing_required_agreements_for_user_in_group
-from core.csv_import_utils import get_result_attr
+from core.csv_import_utils import CSVColumnImportForm, get_result_attr
 from core.elections_services import (
     START_TRANSITION_CREDENTIAL_ISSUANCE_ERROR,
     ElectionError,
     close_election,
     tally_election,
 )
-from core.email_context import system_email_context, user_email_delivery_context
+from core.email_context import user_email_context
 from core.form_validators import (
     clean_fas_discussion_url_value,
     clean_fas_irc_channels_value,
@@ -63,17 +63,21 @@ from core.forms_organizations import clean_representative_username
 from core.forms_selfservice import FasProfileCleanMixin
 from core.freeipa.agreement import FreeIPAFASAgreement
 from core.freeipa.circuit_breaker import _is_freeipa_availability_error
-from core.freeipa.client import clear_current_viewer_username, set_current_viewer_username
+from core.freeipa.client import _with_freeipa_service_client_retry, clear_current_viewer_username
 from core.freeipa.exceptions import FreeIPAOperationFailed
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
-from core.freeipa.utils import _invalidate_agreement_cache, _invalidate_agreements_list_cache
+from core.freeipa.utils import (
+    _directory_user_rows,
+    _first_attr_ci,
+    _get_attr_ci,
+    _invalidate_agreement_cache,
+    _invalidate_agreements_list_cache,
+)
 from core.freeipa_directory import search_freeipa_users
 from core.ipa_user_attrs import (
+    _add_change,
     _add_change_list_setattr,
-    _add_change_setattr,
-    _data_get,
-    _first,
     _form_label_for_attr,
     _split_lines,
     _split_list_field,
@@ -84,8 +88,8 @@ from core.ipa_user_attrs import (
 from core.ipa_utils import bool_to_ipa, sync_set_membership
 from core.logging_extras import exception_log_fields
 from core.membership import FreeIPARepresentativeSyncError, terminate_membership
+from core.membership_csv_import import UNMATCHED_CACHE_KEY_PREFIX as MEMBERSHIP_UNMATCHED_CACHE_KEY_PREFIX
 from core.membership_csv_import import (
-    _COLUMN_FIELDS,
     MembershipCSVConfirmImportForm,
     MembershipCSVImportForm,
     MembershipCSVImportResource,
@@ -93,22 +97,23 @@ from core.membership_csv_import import (
 from core.membership_request_workflow import grant_direct_membership, update_direct_membership_dates
 from core.organization_claim import make_organization_claim_token
 from core.organization_csv_import import (
-    _COLUMN_FALLBACK_NORMS,
-    _ORG_COLUMN_FIELDS,
+    COLUMN_FALLBACK_NORMS,
+    ENRICHED_CACHE_KEY_PREFIX,
+    OPTIONAL_CSV_COLUMNS,
+    REQUIRED_CSV_COLUMNS,
     OrganizationCSVConfirmImportForm,
     OrganizationCSVImportForm,
     OrganizationCSVImportResource,
     iter_representative_selection_items,
-    optional_organization_csv_columns,
-    required_organization_csv_columns,
 )
 from core.organization_membership_csv_import import (
-    _ORG_MEMBERSHIP_COLUMN_FIELDS,
+    UNMATCHED_CACHE_KEY_PREFIX as ORGANIZATION_MEMBERSHIP_UNMATCHED_CACHE_KEY_PREFIX,
+)
+from core.organization_membership_csv_import import (
     OrganizationMembershipCSVConfirmImportForm,
     OrganizationMembershipCSVImportForm,
     OrganizationMembershipCSVImportResource,
     optional_organization_membership_csv_columns,
-    organization_membership_csv_column_specs,
     required_organization_membership_csv_columns,
 )
 from core.organization_representative_transition import apply_organization_representative_transition
@@ -321,9 +326,8 @@ class FreeIPAModelAdmin(admin.ModelAdmin):
     # usual Django confirmation flow and wording.
     actions = ("delete_selected_freeipa_objects",)
 
-    # Subclasses should set this to the matching FreeIPA backend class, e.g.
-    # FreeIPAUser / FreeIPAGroup / FreeIPAFASAgreement.
-    freeipa_backend: Any | None = None
+    # The FreeIPA class backing `model` (whose `from_freeipa()` converts its objects).
+    freeipa_backend: type[FreeIPAUser] | type[FreeIPAGroup] | type[FreeIPAFASAgreement]
 
     class Media:
         js = (
@@ -332,47 +336,25 @@ class FreeIPAModelAdmin(admin.ModelAdmin):
 
     @override
     def get_queryset(self, request) -> Any:
-        backend = getattr(self, "freeipa_backend", None)
-        if backend is None:
-            return super().get_queryset(request)
-
-        from_freeipa: Callable[[Any], Any] | None = getattr(self.model, "from_freeipa", None)
-        if not callable(from_freeipa):
-            raise RuntimeError(f"{self.model.__name__} must define a classmethod from_freeipa()")
-
-        items = [from_freeipa(obj) for obj in backend.all()]
-        return _ListBackedQuerySet(self.model, items)
+        return _ListBackedQuerySet(self.model, [self.model.from_freeipa(obj) for obj in self.freeipa_backend.all()])
 
     @override
     def get_object(self, request, object_id, from_field=None) -> Any:
-        backend = getattr(self, "freeipa_backend", None)
-        if backend is None:
-            return super().get_object(request, object_id, from_field=from_field)
-
-        # Prefer the list-backed queryset when available. This preserves
-        # Django's normal admin semantics (and test fixtures that only stub
-        # `.all()`), while still allowing a fallback for cases where the
-        # object isn't present in the listing.
+        # Prefer the list-backed queryset (Django's normal admin semantics), but
+        # fall back to a direct lookup for objects the listing does not include.
         obj = super().get_object(request, object_id, from_field=from_field)
         if obj is not None:
             return obj
 
-        from_freeipa: Callable[[Any], Any] | None = getattr(self.model, "from_freeipa", None)
-        if not callable(from_freeipa):
-            raise RuntimeError(f"{self.model.__name__} must define a classmethod from_freeipa()")
-
-        freeipa_obj = backend.get(object_id)
+        freeipa_obj = self.freeipa_backend.get(object_id)
         if not freeipa_obj:
             return None
-        return from_freeipa(freeipa_obj)
+        return self.model.from_freeipa(freeipa_obj)
 
     @override
     def get_search_results(self, request, queryset, search_term) -> tuple[Any, bool]:
-        # For DB-backed models, defer to Django.
-        if not isinstance(queryset, _ListBackedQuerySet):
-            return super().get_search_results(request, queryset, search_term)
-
-        if not search_term or not getattr(self, "search_fields", None):
+        # Django's implementation builds ORM Q objects; filter the list in memory instead.
+        if not search_term or not self.search_fields:
             return queryset, False
 
         term = search_term.lower()
@@ -413,63 +395,59 @@ class FreeIPAModelAdmin(admin.ModelAdmin):
 
     @override
     def delete_model(self, request, obj) -> None:
-        backend = getattr(self, "freeipa_backend", None)
-        if backend is None:
-            return super().delete_model(request, obj)
-
-        object_id = self._object_key(obj)
-        freeipa_obj = backend.get(object_id)
+        freeipa_obj = self.freeipa_backend.get(self._object_key(obj))
         if freeipa_obj:
             freeipa_obj.delete()
 
     @override
     def delete_queryset(self, request, queryset) -> None:
-        backend = getattr(self, "freeipa_backend", None)
-        if backend is None:
-            return super().delete_queryset(request, queryset)
-
-        # For our list-backed querysets, loop and call delete_model so we don't
-        # rely on `_ListBackedQuerySet.delete()` (which is intentionally minimal
-        # and not model-generic).
         for obj in list(queryset):
             self.delete_model(request, obj)
 
-    @override
-    def changeform_view(self, request, object_id=None, form_url="", extra_context=None) -> Any:
+    def _view_or_error_redirect(
+        self,
+        request: HttpRequest,
+        view: Callable[[], HttpResponse],
+        *,
+        view_name: str,
+        object_id: str | None,
+        error_url: str,
+    ) -> HttpResponse:
+        """Run an admin view, turning FreeIPA failures into an error message + redirect."""
         try:
-            return super().changeform_view(request, object_id, form_url, extra_context)
+            return view()
         except FreeIPAOperationFailed as e:
             self.message_user(request, str(e), level=messages.ERROR)
-            return HttpResponseRedirect(request.path)
         except Exception as e:
             logger.exception(
-                "Unhandled exception in admin changeform_view model=%s object_id=%s",
-                getattr(self.model, "__name__", "?"),
+                "Unhandled exception in admin %s model=%s object_id=%s",
+                view_name,
+                self.model.__name__,
                 object_id,
                 extra=exception_log_fields(e),
             )
             self.message_user(request, str(e), level=messages.ERROR)
-            return HttpResponseRedirect(request.path)
+        return HttpResponseRedirect(error_url)
+
+    @override
+    def changeform_view(self, request, object_id=None, form_url="", extra_context=None) -> Any:
+        return self._view_or_error_redirect(
+            request,
+            lambda: super(FreeIPAModelAdmin, self).changeform_view(request, object_id, form_url, extra_context),
+            view_name="changeform_view",
+            object_id=object_id,
+            error_url=request.path,
+        )
 
     @override
     def delete_view(self, request, object_id, extra_context=None) -> Any:
-        try:
-            return super().delete_view(request, object_id, extra_context)
-        except FreeIPAOperationFailed as e:
-            self.message_user(request, str(e), level=messages.ERROR)
-            return HttpResponseRedirect(self._changelist_url())
-        except Exception as e:
-            logger.exception(
-                "Unhandled exception in admin delete_view model=%s object_id=%s",
-                getattr(self.model, "__name__", "?"),
-                object_id,
-                extra=exception_log_fields(e),
-            )
-            self.message_user(request, str(e), level=messages.ERROR)
-            return HttpResponseRedirect(self._changelist_url())
-
-    def _changelist_url(self) -> str:
-        return reverse(f"admin:{self.opts.app_label}_{self.opts.model_name}_changelist")
+        return self._view_or_error_redirect(
+            request,
+            lambda: super(FreeIPAModelAdmin, self).delete_view(request, object_id, extra_context),
+            view_name="delete_view",
+            object_id=object_id,
+            error_url=reverse(f"admin:{self.opts.app_label}_{self.opts.model_name}_changelist"),
+        )
 
     @override
     def get_actions(self, request):
@@ -492,11 +470,8 @@ class FreeIPAModelAdmin(admin.ModelAdmin):
         return actions
 
     def _object_key(self, obj) -> str:
-        for attr in ("pk", "username", "cn"):
-            value = getattr(obj, attr, None)
-            if value:
-                return str(value)
-        return str(obj)
+        # The FreeIPA-backed models use the FreeIPA name (username/cn) as primary key.
+        return str(obj.pk)
 
     def delete_selected_freeipa_objects(self, request, queryset):
         """Delete action with Django's confirmation flow + per-object failures.
@@ -534,7 +509,7 @@ class FreeIPAModelAdmin(admin.ModelAdmin):
                     failed[key] = str(e)
                     logger.exception(
                         "Failed to delete FreeIPA-backed object model=%s key=%s",
-                        getattr(self.model, "__name__", "?"),
+                        self.model.__name__,
                         key,
                         extra=exception_log_fields(e),
                     )
@@ -549,13 +524,11 @@ class FreeIPAModelAdmin(admin.ModelAdmin):
                     # not have ContentType rows until first use.
                     ContentType.objects.clear_cache()
                     ContentType.objects.get_for_model(self.model, for_concrete_model=False)
-                    log_deletions = getattr(self, "log_deletions", None)
-                    if callable(log_deletions):
-                        log_deletions(request, _ListBackedQuerySet(self.model, deleted_objects))
+                    self.log_deletions(request, _ListBackedQuerySet(self.model, deleted_objects))
                 except Exception as e:
                     logger.exception(
                         "Failed to write admin deletion LogEntry rows model=%s count=%s",
-                        getattr(self.model, "__name__", "?"),
+                        self.model.__name__,
                         len(deleted_objects),
                         extra=exception_log_fields(e),
                     )
@@ -968,16 +941,16 @@ class IPAUserBaseForm(FreeIPAFormMixin, FasProfileCleanMixin, forms.ModelForm):
                 self.initial.setdefault("groups", current)
 
                 # FAS attributes (only when editing an existing FreeIPA user).
-                self.initial.setdefault("fasPronoun", _value_to_csv(_data_get(data, "fasPronoun", [])))
-                self.initial.setdefault("fasLocale", _normalize_str(_first(data, "fasLocale", "")))
-                self.initial.setdefault("fasTimezone", _normalize_str(_first(data, "fasTimezone", "")))
-                self.initial.setdefault("fasWebsiteUrl", _value_to_text(_data_get(data, "fasWebsiteUrl", [])))
-                self.initial.setdefault("fasRssUrl", _value_to_text(_data_get(data, "fasRssUrl", [])))
-                self.initial.setdefault("fasIRCNick", _value_to_text(_data_get(data, "fasIRCNick", [])))
-                self.initial.setdefault("fasGitHubUsername", _normalize_str(_first(data, "fasGitHubUsername", "")))
-                self.initial.setdefault("fasGitLabUsername", _normalize_str(_first(data, "fasGitLabUsername", "")))
-                self.initial.setdefault("fasRHBZEmail", _normalize_str(_first(data, "fasRHBZEmail", "")))
-                self.initial.setdefault("fasGPGKeyId", _value_to_text(_data_get(data, "fasGPGKeyId", [])))
+                self.initial.setdefault("fasPronoun", _value_to_csv(_get_attr_ci(data, "fasPronoun", [])))
+                self.initial.setdefault("fasLocale", _normalize_str(_first_attr_ci(data, "fasLocale", "")))
+                self.initial.setdefault("fasTimezone", _normalize_str(_first_attr_ci(data, "fasTimezone", "")))
+                self.initial.setdefault("fasWebsiteUrl", _value_to_text(_get_attr_ci(data, "fasWebsiteUrl", [])))
+                self.initial.setdefault("fasRssUrl", _value_to_text(_get_attr_ci(data, "fasRssUrl", [])))
+                self.initial.setdefault("fasIRCNick", _value_to_text(_get_attr_ci(data, "fasIRCNick", [])))
+                self.initial.setdefault("fasGitHubUsername", _normalize_str(_first_attr_ci(data, "fasGitHubUsername", "")))
+                self.initial.setdefault("fasGitLabUsername", _normalize_str(_first_attr_ci(data, "fasGitLabUsername", "")))
+                self.initial.setdefault("fasRHBZEmail", _normalize_str(_first_attr_ci(data, "fasRHBZEmail", "")))
+                self.initial.setdefault("fasGPGKeyId", _value_to_text(_get_attr_ci(data, "fasGPGKeyId", [])))
                 self.initial.setdefault("fasIsPrivate", bool(freeipa.fas_is_private))
 
 
@@ -1212,6 +1185,9 @@ class IPAUserAdmin(FreeIPAModelAdmin):
 
     @override
     def get_queryset(self, request):
+        # Every IPAUserAdmin view (changelist, get_object, custom views) loads
+        # users through here; admins must see private profiles unredacted for the
+        # rest of the request. The middleware clears the viewer when it ends.
         clear_current_viewer_username()
 
         search_term = str(request.GET.get("q") or "").strip()
@@ -1238,31 +1214,18 @@ class IPAUserAdmin(FreeIPAModelAdmin):
         if isinstance(cached, list):
             users = cached
         else:
-            result = FreeIPAUser.get_client().user_find(
-                a_criteria=search_term or None,
-                o_all=True,
-                o_no_members=False,
-                o_sizelimit=fetch_limit,
-                o_timelimit=0,
+            result = _with_freeipa_service_client_retry(
+                FreeIPAUser.get_client,
+                lambda client: client.user_find(
+                    a_criteria=search_term or None,
+                    o_all=True,
+                    o_no_members=False,
+                    o_sizelimit=fetch_limit,
+                    o_timelimit=0,
+                ),
             )
-
             raw_rows = result.get("result") if isinstance(result, dict) else []
-            users = []
-            if isinstance(raw_rows, list):
-                for row in raw_rows:
-                    if not isinstance(row, dict):
-                        continue
-
-                    uid = row.get("uid")
-                    if isinstance(uid, list):
-                        username = str(uid[0] if uid else "").strip()
-                    else:
-                        username = str(uid or "").strip()
-                    if not username:
-                        continue
-
-                    users.append(FreeIPAUser(username, row))
-
+            users = [FreeIPAUser(username, row) for username, row in _directory_user_rows(raw_rows)]
             cache.set(
                 cache_key,
                 users,
@@ -1283,14 +1246,8 @@ class IPAUserAdmin(FreeIPAModelAdmin):
 
     @override
     def get_search_results(self, request, queryset, search_term):
-        if isinstance(queryset, _ListBackedQuerySet):
-            return queryset, False
-        return super().get_search_results(request, queryset, search_term)
-
-    @override
-    def get_object(self, request, object_id, from_field=None):
-        clear_current_viewer_username()
-        return super().get_object(request, object_id, from_field=from_field)
+        # get_queryset already searched server-side (user_find criteria).
+        return queryset, False
 
     @override
     def changeform_view(self, request, object_id=None, form_url="", extra_context=None) -> Any:
@@ -1318,15 +1275,7 @@ class IPAUserAdmin(FreeIPAModelAdmin):
                     if freeipa is not None:
                         freeipa_attribute_rows = _freeipa_user_attribute_rows(freeipa)
                     try:
-                        client = FreeIPAUser.get_client()
-                        res = client.otptoken_find(o_ipatokenowner=username, o_all=True)
-                        tokens = res.get("result", []) if isinstance(res, dict) else []
-                        has_otp_tokens = bool(tokens)
-                    except exceptions.NotFound:
-                        has_otp_tokens = False
-                    except AttributeError:
-                        # Some client versions/environments may not expose the OTP API.
-                        has_otp_tokens = False
+                        has_otp_tokens = bool(FreeIPAUser.otp_tokens(username))
                     except Exception:
                         logger.debug("Admin OTP token lookup failed username=%s", username, exc_info=True)
                         has_otp_tokens = False
@@ -1416,35 +1365,13 @@ class IPAUserAdmin(FreeIPAModelAdmin):
                 return _normalize_str(token_id[0]) if token_id else ""
             return _normalize_str(token_id)
 
-        def _token_disabled(token: object) -> bool:
-            if not isinstance(token, dict):
-                return False
-            raw = token.get("ipatokendisabled")
-            if isinstance(raw, list) and raw:
-                return bool(raw[0])
-            return bool(raw)
-
         if request.method != "POST" or not request.POST.get("post"):
             return HttpResponseRedirect(reverse("admin:auth_ipauser_change", args=[object_id]))
 
+        # The retry wrapper logs FreeIPA failures; here they only become admin messages.
         try:
-            client = FreeIPAUser.get_client()
-            res = client.otptoken_find(o_ipatokenowner=username, o_all=True)
-            raw_tokens = res.get("result", []) if isinstance(res, dict) else []
-            tokens = [
-                {
-                    "id": _token_id(t),
-                    "disabled": _token_disabled(t),
-                }
-                for t in raw_tokens
-                if _token_id(t)
-            ]
+            tokens = [token_id for token in FreeIPAUser.otp_tokens(username) if (token_id := _token_id(token))]
         except Exception as e:
-            logger.exception(
-                "Admin OTP token lookup failed username=%s",
-                username,
-                extra=exception_log_fields(e),
-            )
             self.message_user(request, f"Failed to look up OTP tokens: {e}", level=messages.ERROR)
             return HttpResponseRedirect(reverse("admin:auth_ipauser_change", args=[object_id]))
 
@@ -1452,16 +1379,13 @@ class IPAUserAdmin(FreeIPAModelAdmin):
             self.message_user(request, f"No OTP tokens found for {username}.", level=messages.INFO)
             return HttpResponseRedirect(reverse("admin:auth_ipauser_change", args=[object_id]))
 
+        def _disable_all(client: ClientMeta) -> None:
+            for token_id in tokens:
+                client.otptoken_mod(a_ipatokenuniqueid=token_id, o_ipatokendisabled=True)
+
         try:
-            client = FreeIPAUser.get_client()
-            for token in tokens:
-                client.otptoken_mod(a_ipatokenuniqueid=token["id"], o_ipatokendisabled=True)
+            _with_freeipa_service_client_retry(FreeIPAUser.get_client, _disable_all)
         except Exception as e:
-            logger.exception(
-                "Admin OTP disable failed username=%s",
-                username,
-                extra=exception_log_fields(e),
-            )
             self.message_user(request, f"Failed to disable OTP tokens: {e}", level=messages.ERROR)
         else:
             self.message_user(
@@ -1480,6 +1404,7 @@ class IPAUserAdmin(FreeIPAModelAdmin):
 
     @override
     def save_model(self, request, obj, form, change):
+        # The add view never calls get_queryset, so lift privacy redaction here too.
         clear_current_viewer_username()
         username = form.cleaned_data.get("username") or getattr(obj, "username", None)
         if not username:
@@ -1523,21 +1448,21 @@ class IPAUserAdmin(FreeIPAModelAdmin):
                 setattrs=setattrs,
                 delattrs=delattrs,
                 attr="fasPronoun",
-                current_values=_data_get(data, "fasPronoun", []),
+                current_values=_get_attr_ci(data, "fasPronoun", []),
                 new_values=_split_list_field(form.cleaned_data.get("fasPronoun") or ""),
             )
-            _add_change_setattr(
+            _add_change(
                 setattrs=setattrs,
                 delattrs=delattrs,
                 attr="fasLocale",
-                current_value=_first(data, "fasLocale", ""),
+                current_value=_first_attr_ci(data, "fasLocale", ""),
                 new_value=form.cleaned_data.get("fasLocale") or "",
             )
-            _add_change_setattr(
+            _add_change(
                 setattrs=setattrs,
                 delattrs=delattrs,
                 attr="fasTimezone",
-                current_value=_first(data, "fasTimezone", ""),
+                current_value=_first_attr_ci(data, "fasTimezone", ""),
                 new_value=form.cleaned_data.get("fasTimezone") or "",
             )
             _add_change_list_setattr(
@@ -1545,7 +1470,7 @@ class IPAUserAdmin(FreeIPAModelAdmin):
                 setattrs=setattrs,
                 delattrs=delattrs,
                 attr="fasWebsiteUrl",
-                current_values=_data_get(data, "fasWebsiteUrl", []),
+                current_values=_get_attr_ci(data, "fasWebsiteUrl", []),
                 new_values=_split_list_field(form.cleaned_data.get("fasWebsiteUrl") or ""),
             )
             _add_change_list_setattr(
@@ -1553,7 +1478,7 @@ class IPAUserAdmin(FreeIPAModelAdmin):
                 setattrs=setattrs,
                 delattrs=delattrs,
                 attr="fasRssUrl",
-                current_values=_data_get(data, "fasRssUrl", []),
+                current_values=_get_attr_ci(data, "fasRssUrl", []),
                 new_values=_split_list_field(form.cleaned_data.get("fasRssUrl") or ""),
             )
             _add_change_list_setattr(
@@ -1561,28 +1486,28 @@ class IPAUserAdmin(FreeIPAModelAdmin):
                 setattrs=setattrs,
                 delattrs=delattrs,
                 attr="fasIRCNick",
-                current_values=_data_get(data, "fasIRCNick", []),
+                current_values=_get_attr_ci(data, "fasIRCNick", []),
                 new_values=_split_list_field(form.cleaned_data.get("fasIRCNick") or ""),
             )
-            _add_change_setattr(
+            _add_change(
                 setattrs=setattrs,
                 delattrs=delattrs,
                 attr="fasGitHubUsername",
-                current_value=_first(data, "fasGitHubUsername", ""),
+                current_value=_first_attr_ci(data, "fasGitHubUsername", ""),
                 new_value=form.cleaned_data.get("fasGitHubUsername") or "",
             )
-            _add_change_setattr(
+            _add_change(
                 setattrs=setattrs,
                 delattrs=delattrs,
                 attr="fasGitLabUsername",
-                current_value=_first(data, "fasGitLabUsername", ""),
+                current_value=_first_attr_ci(data, "fasGitLabUsername", ""),
                 new_value=form.cleaned_data.get("fasGitLabUsername") or "",
             )
-            _add_change_setattr(
+            _add_change(
                 setattrs=setattrs,
                 delattrs=delattrs,
                 attr="fasRHBZEmail",
-                current_value=_first(data, "fasRHBZEmail", ""),
+                current_value=_first_attr_ci(data, "fasRHBZEmail", ""),
                 new_value=form.cleaned_data.get("fasRHBZEmail") or "",
             )
             _add_change_list_setattr(
@@ -1590,7 +1515,7 @@ class IPAUserAdmin(FreeIPAModelAdmin):
                 setattrs=setattrs,
                 delattrs=delattrs,
                 attr="fasGPGKeyId",
-                current_values=_data_get(data, "fasGPGKeyId", []),
+                current_values=_get_attr_ci(data, "fasGPGKeyId", []),
                 new_values=_split_list_field(form.cleaned_data.get("fasGPGKeyId") or ""),
             )
 
@@ -1810,26 +1735,17 @@ class IPAGroupAdmin(FreeIPAModelAdmin):
                 )
                 usernames |= set(sponsor_group.members)
 
-        request_username = _normalize_str(getattr(request.user, "username", ""))
-
         # This export is an admin-only operation. Admins must be able to export
         # contact data for operational reasons, even when a user opted into a
         # private profile.
-        clear_current_viewer_username()
-        try:
-            emails: set[str] = set()
-            for username in sorted(usernames, key=str.lower):
-                user = FreeIPAUser.get(username)
-                if user is None:
-                    continue
-                email = _normalize_str(user.email).lower()
-                if email:
-                    emails.add(email)
-        finally:
-            if request_username:
-                set_current_viewer_username(request_username)
-            else:
-                clear_current_viewer_username()
+        emails: set[str] = set()
+        for username in sorted(usernames, key=str.lower):
+            user = FreeIPAUser.get(username, respect_privacy=False)
+            if user is None:
+                continue
+            email = _normalize_str(user.email).lower()
+            if email:
+                emails.add(email)
 
         buf = io.StringIO(newline="")
         writer = csv.writer(buf)
@@ -1857,7 +1773,7 @@ class IPAGroupAdmin(FreeIPAModelAdmin):
         if sync_description and freeipa.description != description:
             freeipa.description = description
             changed = True
-        if bool(getattr(freeipa, "fas_group", False)):
+        if freeipa.fas_group:
             irc_list = sorted(fas_irc_channels) if fas_irc_channels else []
             if (freeipa.fas_url or "") != (fas_url or ""):
                 freeipa.fas_url = fas_url or None
@@ -1930,18 +1846,13 @@ class IPAGroupAdmin(FreeIPAModelAdmin):
         # toggle it for existing groups via `group_mod` as many FreeIPA
         # deployments do not support that reliably. If an edit attempted to
         # change this value, ignore it and log at INFO level for visibility.
-        if change:
-            try:
-                current_fas = bool(freeipa.fas_group)
-                if fas_group != current_fas:
-                    logger.info(
-                        "Ignoring fas_group toggle for existing group %s: current=%s requested=%s",
-                        cn,
-                        current_fas,
-                        fas_group,
-                    )
-            except Exception:
-                pass
+        if change and fas_group != freeipa.fas_group:
+            logger.info(
+                "Ignoring fas_group toggle for existing group %s: current=%s requested=%s",
+                cn,
+                freeipa.fas_group,
+                fas_group,
+            )
 
         def _check_group_agreements(u: str) -> None:
             missing = missing_required_agreements_for_user_in_group(u, cn)
@@ -1960,11 +1871,11 @@ class IPAGroupAdmin(FreeIPAModelAdmin):
             freeipa.add_sponsor, freeipa.remove_sponsor,
         )
         sync_set_membership(
-            desired_sponsor_groups, set(getattr(freeipa, "sponsor_groups", []) or []),
+            desired_sponsor_groups, set(freeipa.sponsor_groups),
             freeipa.add_sponsor_group, freeipa.remove_sponsor_group,
         )
         sync_set_membership(
-            desired_member_groups, set(getattr(freeipa, "member_groups", []) or []),
+            desired_member_groups, set(freeipa.member_groups),
             freeipa.add_member_group, freeipa.remove_member_group,
         )
 
@@ -2025,7 +1936,7 @@ class IPAFASAgreementAdmin(FreeIPAModelAdmin):
         except Exception as e:
             logger.exception(
                 "Failed to save FAS agreement cn=%s",
-                getattr(obj, "cn", None) or form.cleaned_data.get("cn"),
+                obj.cn or form.cleaned_data.get("cn"),
                 extra=exception_log_fields(e),
             )
             raise FreeIPAOperationFailed(str(e))
@@ -2630,13 +2541,12 @@ class AccountDeletionRequestAdmin(admin.ModelAdmin):
     list_display = (
         "status",
         "username",
-        "request_source",
         "manual_review_flag",
         "blockers_summary",
         "created_at",
         "updated_at",
     )
-    list_filter = ("status", "request_source", "manual_review_required", "reason_category")
+    list_filter = ("status", "manual_review_required", "reason_category")
     search_fields = ("username", "admin_outcome_notes")
     ordering = ("-created_at", "-pk")
     actions = (
@@ -2647,7 +2557,6 @@ class AccountDeletionRequestAdmin(admin.ModelAdmin):
     )
     readonly_fields = (
         "username",
-        "request_source",
         "status",
         "reason_category",
         "reason_text",
@@ -2661,7 +2570,6 @@ class AccountDeletionRequestAdmin(admin.ModelAdmin):
     )
     fields = (
         "username",
-        "request_source",
         "status",
         "reason_category",
         "reason_text",
@@ -2922,7 +2830,7 @@ class AccountDeletionRequestAdmin(admin.ModelAdmin):
                     context__account_deletion_request_id=deletion_request.pk,
                 ).exists()
                 if not approval_notification_already_queued:
-                    recipient_context = user_email_delivery_context(username=deletion_request.username)
+                    recipient_context = user_email_context(username=deletion_request.username, respect_privacy=False)
                     recipient_email = recipient_context["email"]
                     if not recipient_email:
                         raise RuntimeError(
@@ -2938,7 +2846,6 @@ class AccountDeletionRequestAdmin(admin.ModelAdmin):
                         sender=settings.DEFAULT_FROM_EMAIL,
                         template_name=settings.ACCOUNT_DELETION_APPROVED_EMAIL_TEMPLATE_NAME,
                         context={
-                            **system_email_context(),
                             **recipient_context,
                             "account_deletion_request_id": deletion_request.pk,
                             "requested_at_utc": requested_at_utc,
@@ -3320,8 +3227,15 @@ class MattermostWebhookEndpointAdmin(admin.ModelAdmin):
 
 
 class BaseCsvImportAdmin(ImportMixin, admin.ModelAdmin):
-    """Shared admin behavior for CSV import link models."""
+    """Shared admin behavior for CSV import link models.
 
+    The import form's options and `*_column` choices travel through the confirm form to the
+    resource, as kwargs of the same names (the columns as column_overrides).
+    """
+
+    import_form_class: type[CSVColumnImportForm]
+    # Template context that doesn't depend on the upload, such as the documented CSV columns.
+    import_context: dict[str, Any] = {}
     unmatched_cache_key_prefix: str = ""
     unmatched_download_url_name: str = ""
     unmatched_download_filename: str = "unmatched.csv"
@@ -3476,6 +3390,99 @@ class BaseCsvImportAdmin(ImportMixin, admin.ModelAdmin):
             filename=self.unmatched_download_filename,
         )
 
+    @staticmethod
+    def _keep_download_in_session(
+        request: HttpRequest, download_url: str, cache_key_prefix: str, content: str | None
+    ) -> None:
+        # The cached CSV can be evicted before the admin follows the link; the session copy backs it up.
+        token = download_url.rstrip("/").rsplit("/", 1)[-1]
+        if token and content is not None:
+            request.session[f"{cache_key_prefix}:{token}"] = content
+
+    @staticmethod
+    def _column_overrides(cleaned_data: dict[str, Any]) -> dict[str, str]:
+        return {name: value for name, value in cleaned_data.items() if name.endswith("_column") and value}
+
+    @override
+    def get_confirm_form_initial(self, request: HttpRequest, import_form: forms.Form) -> dict[str, Any]:
+        initial = super().get_confirm_form_initial(request, import_form)
+        # import_form is None when process_import() rebuilds the confirm form from its POST.
+        if import_form is None:
+            return initial
+
+        cleaned_data = import_form.cleaned_data
+        for name in self.import_form_class.option_field_names():
+            if name in cleaned_data:
+                value = cleaned_data[name]
+                initial[name] = value.pk if isinstance(value, models.Model) else value
+        initial.update(self._column_overrides(cleaned_data))
+        return initial
+
+    @override
+    def get_import_resource_kwargs(self, request: HttpRequest, **kwargs: Any) -> dict[str, Any]:
+        form = kwargs["form"]
+        # The import page also builds resources from its unbound GET form, only to list their fields.
+        cleaned_data = form.cleaned_data if hasattr(form, "cleaned_data") else {}
+        resource_kwargs: dict[str, Any] = {
+            "actor_username": get_username(request),
+            "column_overrides": self._column_overrides(cleaned_data),
+            **{
+                name: cleaned_data[name]
+                for name in self.import_form_class.option_field_names()
+                if name in cleaned_data
+            },
+        }
+        membership_type_field = self.import_form_class.base_fields.get("membership_type")
+        if membership_type_field is not None and resource_kwargs.get("membership_type") is None:
+            resource_kwargs["membership_type"] = membership_type_field.queryset.first()
+        return resource_kwargs
+
+    @override
+    def import_action(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
+        response = super().import_action(request, *args, **kwargs)
+        if not isinstance(response, TemplateResponse) or response.context_data is None:
+            return response
+
+        context = response.context_data
+        context.update(self.import_context)
+        result = context.get("result")
+        if result is None:
+            return response
+
+        unmatched_url = get_result_attr(result, "unmatched_download_url", "")
+        if unmatched_url:
+            context["unmatched_download_url"] = unmatched_url
+            self._keep_download_in_session(
+                request,
+                unmatched_url,
+                self.unmatched_cache_key_prefix,
+                get_result_attr(result, "unmatched_csv_content", None),
+            )
+
+        confirm_form = context.get("confirm_form")
+        if confirm_form is None:
+            return response
+
+        preview_transport = build_result_preview_transport(
+            result=result,
+            request_get=request.GET,
+            instance_decision_attr="decision",
+            current_selected_row_numbers=str(confirm_form.initial.get("selected_row_numbers") or ""),
+            fallback_attr_name="rows",
+        )
+        context["preview_summary"] = preview_transport["preview_summary"]
+        context["matches_page_obj"] = preview_transport["matches_page_obj"]
+        context["skipped_page_obj"] = preview_transport["skipped_page_obj"]
+        if preview_transport["all_match_row_numbers_csv"]:
+            context["all_match_row_numbers_csv"] = preview_transport["all_match_row_numbers_csv"]
+        apply_selected_row_numbers_initial(confirm_form, preview_transport["selected_row_numbers"])
+        return response
+
+    @override
+    def changelist_view(self, request: HttpRequest, extra_context: dict[str, Any] | None = None) -> HttpResponse:
+        # Import link models have no rows: their admin entry is the importer.
+        return redirect(f"admin:{self.opts.app_label}_{self.opts.model_name}_import")
+
 
 @admin.register(MembershipCSVImportLink)
 class MembershipCSVImportLinkAdmin(BaseCsvImportAdmin):
@@ -3485,148 +3492,26 @@ class MembershipCSVImportLinkAdmin(BaseCsvImportAdmin):
     confirm_form_class = MembershipCSVConfirmImportForm
     import_template_name = "admin/core/membership_csv_import.html"
     resource_classes = [MembershipCSVImportResource]
-    unmatched_cache_key_prefix = "membership-import-unmatched"
+    unmatched_cache_key_prefix = MEMBERSHIP_UNMATCHED_CACHE_KEY_PREFIX
     unmatched_download_url_name = "core_membershipcsvimportlink_download_unmatched"
     unmatched_download_filename = "unmatched_users.csv"
     unmatched_message_label = "Unmatched users export"
 
     @override
-    def get_confirm_form_initial(self, request: HttpRequest, import_form: forms.Form) -> dict[str, Any]:
-        initial = super().get_confirm_form_initial(request, import_form)
-
-        # During the initial preview request, ImportMixin passes the validated
-        # upload form here so we can persist custom fields into the hidden
-        # confirmation form. During process_import(), this argument is None.
-        if import_form is None:
-            return initial
-
-        membership_type = import_form.cleaned_data.get("membership_type")
-        if membership_type is not None:
-            initial["membership_type"] = membership_type.pk
-
-        for key in _COLUMN_FIELDS:
-            value = import_form.cleaned_data.get(key, "")
-            if value:
-                initial[key] = value
-
-        for key, value in import_form.cleaned_data.items():
-            if (
-                isinstance(key, str)
-                and key.startswith("q_")
-                and key.endswith("_column")
-                and value
-            ):
-                initial[key] = value
-
-        if import_form.cleaned_data.get("enable_name_matching"):
-            initial["enable_name_matching"] = "on"
-        if import_form.cleaned_data.get("skip_existing_active_membership"):
-            initial["skip_existing_active_membership"] = "on"
-        return initial
-
-    @override
-    def get_import_resource_kwargs(self, request: HttpRequest, **kwargs: Any) -> dict[str, Any]:
-        form = kwargs.get("form")
-        if form is None:
-            raise ValueError("Missing import form")
-
-        # ImportMixin.import_action() calls this even for the initial GET /import/
-        # page, where the form is unbound and has not been validated.
-        membership_type = None
-        cleaned_data = getattr(form, "cleaned_data", None)
-        if isinstance(cleaned_data, dict):
-            membership_type = cleaned_data.get("membership_type")
-        if membership_type is None:
-            membership_type = (
-                MembershipType.objects.enabled()
-                .filter(category__is_individual=True)
-                .ordered_for_display()
-                .first()
-            )
-
-        extra: dict[str, Any] = {}
-        if isinstance(cleaned_data, dict):
-            for key in _COLUMN_FIELDS:
-                value = cleaned_data.get(key, "")
-                if value:
-                    extra[key] = value
-
-            raw_enable = cleaned_data.get("enable_name_matching")
-            if isinstance(raw_enable, bool):
-                extra["enable_name_matching"] = raw_enable
-            elif isinstance(raw_enable, str):
-                extra["enable_name_matching"] = raw_enable.strip().lower() in {"1", "y", "yes", "true", "t", "on"}
-
-            raw_skip_existing = cleaned_data.get("skip_existing_active_membership")
-            if isinstance(raw_skip_existing, bool):
-                extra["skip_existing_active_membership"] = raw_skip_existing
-            elif isinstance(raw_skip_existing, str):
-                extra["skip_existing_active_membership"] = raw_skip_existing.strip().lower() in {"1", "y", "yes", "true", "t", "on"}
-
-        question_column_overrides: dict[str, str] = {}
-        if isinstance(cleaned_data, dict):
-            for key, value in cleaned_data.items():
-                if (
-                    isinstance(key, str)
-                    and key.startswith("q_")
-                    and key.endswith("_column")
-                    and isinstance(value, str)
-                    and value
-                ):
-                    question_column_overrides[key] = value
-        if question_column_overrides:
-            extra["question_column_overrides"] = question_column_overrides
-
-        return {
-            "membership_type": membership_type,
-            "actor_username": get_username(request),
-            **extra,
-        }
-
-    @override
     def import_action(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
         response = super().import_action(request, *args, **kwargs)
-        if isinstance(response, TemplateResponse):
-            result = response.context_data.get("result") if response.context_data else None
-            unmatched_url = get_result_attr(result, "unmatched_download_url", "") if result is not None else ""
-            if unmatched_url:
-                response.context_data["unmatched_download_url"] = unmatched_url
-                parsed = urlparse(unmatched_url)
-                token = parsed.path.rstrip("/").split("/")[-1] if parsed.path else ""
-                if token:
-                    cache_key = f"membership-import-unmatched:{token}"
-                    content = cache.get(cache_key)
-                    if content is None and result is not None:
-                        content = get_result_attr(result, "unmatched_csv_content", None)
-                    if content is not None:
-                        request.session[cache_key] = content
-
-            confirm_form = response.context_data.get("confirm_form") if response.context_data else None
-            if result is not None and response.context_data is not None:
-                response.context_data["csv_stats"] = {
-                    "total_records": get_result_attr(result, "csv_total_records", 0),
-                    "matched_by_email": get_result_attr(result, "matched_by_email", 0),
-                    "matched_by_name": get_result_attr(result, "matched_by_name", 0),
-                    "matched_total": get_result_attr(result, "matched_total", 0),
-                    "matched_total_percent": get_result_attr(result, "matched_total_percent", 0.0),
-                }
-
-            if result is not None and confirm_form is not None and response.context_data is not None:
-                preview_transport = build_result_preview_transport(
-                    result=result,
-                    request_get=request.GET,
-                    instance_decision_attr="decision",
-                )
-                response.context_data["matches_page_obj"] = preview_transport["matches_page_obj"]
-                response.context_data["skipped_page_obj"] = preview_transport["skipped_page_obj"]
-                if preview_transport["all_match_row_numbers_csv"]:
-                    response.context_data["all_match_row_numbers_csv"] = preview_transport["all_match_row_numbers_csv"]
-                apply_selected_row_numbers_initial(confirm_form, preview_transport["selected_row_numbers"])
+        if not isinstance(response, TemplateResponse) or response.context_data is None:
+            return response
+        result = response.context_data.get("result")
+        if result is not None:
+            response.context_data["csv_stats"] = {
+                "total_records": get_result_attr(result, "csv_total_records", 0),
+                "matched_by_email": get_result_attr(result, "matched_by_email", 0),
+                "matched_by_name": get_result_attr(result, "matched_by_name", 0),
+                "matched_total": get_result_attr(result, "matched_total", 0),
+                "matched_total_percent": get_result_attr(result, "matched_total_percent", 0.0),
+            }
         return response
-
-    @override
-    def changelist_view(self, request: HttpRequest, extra_context: dict[str, Any] | None = None) -> HttpResponse:
-        return redirect("admin:core_membershipcsvimportlink_import")
 
 
 @admin.register(OrganizationCSVImportLink)
@@ -3641,77 +3526,21 @@ class OrganizationCSVImportLinkAdmin(BaseCsvImportAdmin):
     unmatched_download_url_name = "core_organizationcsvimportlink_download_unmatched"
     unmatched_download_filename = "unmatched_organizations.csv"
     unmatched_message_label = "Unmatched organizations export"
-    enriched_cache_key_prefix = "organization-import-enriched"
+    enriched_cache_key_prefix = ENRICHED_CACHE_KEY_PREFIX
     enriched_download_url_name = "core_organizationcsvimportlink_download_enriched"
     enriched_download_filename = "enriched_organizations.csv"
-
-    @override
-    def get_confirm_form_initial(self, request: HttpRequest, import_form: forms.Form) -> dict[str, Any]:
-        initial = super().get_confirm_form_initial(request, import_form)
-        if import_form is None:
-            return initial
-
-        for key in _ORG_COLUMN_FIELDS:
-            value = import_form.cleaned_data.get(key, "")
-            if value:
-                initial[key] = value
-        return initial
+    import_context = {
+        "required_csv_columns": REQUIRED_CSV_COLUMNS,
+        "optional_csv_columns": OPTIONAL_CSV_COLUMNS,
+        "csv_column_fallback_norms_json": json.dumps(COLUMN_FALLBACK_NORMS),
+    }
 
     @override
     def get_import_resource_kwargs(self, request: HttpRequest, **kwargs: Any) -> dict[str, Any]:
-        form = kwargs.get("form")
-        if form is None:
-            raise ValueError("Missing import form")
-
-        cleaned_data = getattr(form, "cleaned_data", None)
-        extra: dict[str, Any] = {}
-        if isinstance(cleaned_data, dict):
-            for key in _ORG_COLUMN_FIELDS:
-                value = cleaned_data.get(key, "")
-                if value:
-                    extra[key] = value
-
-        representative_selections = iter_representative_selection_items(request.POST.items())
-
         return {
-            "actor_username": get_username(request),
-            "representative_selections": representative_selections,
-            **extra,
+            **super().get_import_resource_kwargs(request, **kwargs),
+            "representative_selections": iter_representative_selection_items(request.POST.items()),
         }
-
-    @override
-    def import_action(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
-        response = super().import_action(request, *args, **kwargs)
-
-        if not isinstance(response, TemplateResponse) or response.context_data is None:
-            return response
-
-        response.context_data["required_csv_columns"] = required_organization_csv_columns()
-        response.context_data["optional_csv_columns"] = optional_organization_csv_columns()
-        response.context_data["csv_column_fallback_norms_json"] = json.dumps(
-            {key: list(values) for key, values in _COLUMN_FALLBACK_NORMS.items()}
-        )
-
-        result = response.context_data.get("result")
-        confirm_form = response.context_data.get("confirm_form")
-        if result is None or confirm_form is None:
-            return response
-
-        preview_transport = build_result_preview_transport(
-            result=result,
-            request_get=request.GET,
-            instance_decision_attr="decision",
-            current_selected_row_numbers=str(confirm_form.initial.get("selected_row_numbers") or ""),
-            fallback_attr_name="rows",
-        )
-        response.context_data["preview_summary"] = preview_transport["preview_summary"]
-        response.context_data["matches_page_obj"] = preview_transport["matches_page_obj"]
-        response.context_data["skipped_page_obj"] = preview_transport["skipped_page_obj"]
-        if preview_transport["all_match_row_numbers_csv"]:
-            response.context_data["all_match_row_numbers_csv"] = preview_transport["all_match_row_numbers_csv"]
-        apply_selected_row_numbers_initial(confirm_form, preview_transport["selected_row_numbers"])
-
-        return response
 
     @override
     def process_result(self, result: Any, request: HttpRequest) -> HttpResponse:
@@ -3719,13 +3548,12 @@ class OrganizationCSVImportLinkAdmin(BaseCsvImportAdmin):
         # our dynamic enriched-download attributes depending on the resource path.
         enriched_url = get_result_attr(result, "enriched_download_url", "")
         if enriched_url:
-            parsed = urlparse(enriched_url)
-            token = parsed.path.rstrip("/").split("/")[-1] if parsed.path else ""
-            # The cached CSV content is attached dynamically to the third-party
-            # Result instance alongside the download URL during after_import().
-            content = get_result_attr(result, "enriched_csv_content", None)
-            if token and content is not None:
-                request.session[f"{self.enriched_cache_key_prefix}:{token}"] = content
+            self._keep_download_in_session(
+                request,
+                enriched_url,
+                self.enriched_cache_key_prefix,
+                get_result_attr(result, "enriched_csv_content", None),
+            )
         return super().process_result(result, request)
 
     @override
@@ -3767,10 +3595,6 @@ class OrganizationCSVImportLinkAdmin(BaseCsvImportAdmin):
             filename=self.enriched_download_filename,
         )
 
-    @override
-    def changelist_view(self, request: HttpRequest, extra_context: dict[str, Any] | None = None) -> HttpResponse:
-        return redirect("admin:core_organizationcsvimportlink_import")
-
 
 @admin.register(OrganizationMembershipCSVImportLink)
 class OrganizationMembershipCSVImportLinkAdmin(BaseCsvImportAdmin):
@@ -3780,142 +3604,14 @@ class OrganizationMembershipCSVImportLinkAdmin(BaseCsvImportAdmin):
     confirm_form_class = OrganizationMembershipCSVConfirmImportForm
     import_template_name = "admin/core/organization_membership_csv_import.html"
     resource_classes = [OrganizationMembershipCSVImportResource]
-    unmatched_cache_key_prefix = "organization-membership-import-unmatched"
+    unmatched_cache_key_prefix = ORGANIZATION_MEMBERSHIP_UNMATCHED_CACHE_KEY_PREFIX
     unmatched_download_url_name = "core_organizationmembershipcsvimportlink_download_unmatched"
     unmatched_download_filename = "unmatched_organizations.csv"
     unmatched_message_label = "Unmatched organizations export"
-
-    @override
-    def get_confirm_form_initial(self, request: HttpRequest, import_form: forms.Form) -> dict[str, Any]:
-        initial = super().get_confirm_form_initial(request, import_form)
-        if import_form is None:
-            return initial
-
-        membership_type = import_form.cleaned_data.get("membership_type")
-        if membership_type is not None:
-            initial["membership_type"] = membership_type.pk
-
-        for key in _ORG_MEMBERSHIP_COLUMN_FIELDS:
-            value = import_form.cleaned_data.get(key, "")
-            if value:
-                initial[key] = value
-
-        for key, value in import_form.cleaned_data.items():
-            if (
-                isinstance(key, str)
-                and key.startswith("q_")
-                and key.endswith("_column")
-                and value
-            ):
-                initial[key] = value
-
-        if import_form.cleaned_data.get("skip_existing_active_membership"):
-            initial["skip_existing_active_membership"] = "on"
-
-        return initial
-
-    @override
-    def get_import_resource_kwargs(self, request: HttpRequest, **kwargs: Any) -> dict[str, Any]:
-        form = kwargs.get("form")
-        if form is None:
-            raise ValueError("Missing import form")
-
-        membership_type = None
-        cleaned_data: dict[str, Any] = {}
-        if hasattr(form, "cleaned_data"):
-            cleaned_data = form.cleaned_data
-        elif hasattr(form, "is_bound") and form.is_bound:
-            form.full_clean()
-            cleaned_data = form.cleaned_data
-        if isinstance(cleaned_data, dict):
-            membership_type = cleaned_data.get("membership_type")
-        if membership_type is None:
-            membership_type = MembershipType.objects.enabled().filter(category__is_organization=True).ordered_for_display().first()
-
-        extra: dict[str, Any] = {}
-        if isinstance(cleaned_data, dict):
-            for key in _ORG_MEMBERSHIP_COLUMN_FIELDS:
-                value = cleaned_data.get(key, "")
-                if value:
-                    extra[key] = value
-
-            raw_skip_existing = cleaned_data.get("skip_existing_active_membership")
-            if isinstance(raw_skip_existing, bool):
-                extra["skip_existing_active_membership"] = raw_skip_existing
-            elif isinstance(raw_skip_existing, str):
-                extra["skip_existing_active_membership"] = raw_skip_existing.strip().lower() in {"1", "y", "yes", "true", "t", "on"}
-
-        question_column_overrides: dict[str, str] = {}
-        if isinstance(cleaned_data, dict):
-            for key, value in cleaned_data.items():
-                if (
-                    isinstance(key, str)
-                    and key.startswith("q_")
-                    and key.endswith("_column")
-                    and isinstance(value, str)
-                    and value
-                ):
-                    question_column_overrides[key] = value
-        if question_column_overrides:
-            extra["question_column_overrides"] = question_column_overrides
-
-        return {
-            "membership_type": membership_type,
-            "actor_username": get_username(request),
-            **extra,
-        }
-
-    @override
-    def import_action(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
-        response = super().import_action(request, *args, **kwargs)
-
-        if not isinstance(response, TemplateResponse) or response.context_data is None:
-            return response
-
-        response.context_data["required_csv_columns"] = required_organization_membership_csv_columns()
-        response.context_data["optional_csv_columns"] = optional_organization_membership_csv_columns()
-        response.context_data["csv_column_specs"] = organization_membership_csv_column_specs()
-
-        result = response.context_data.get("result")
-        if result is None:
-            return response
-
-        unmatched_url = get_result_attr(result, "unmatched_download_url", "")
-        if unmatched_url:
-            response.context_data["unmatched_download_url"] = unmatched_url
-            parsed = urlparse(unmatched_url)
-            token = parsed.path.rstrip("/").split("/")[-1] if parsed.path else ""
-            if token:
-                cache_key = f"organization-membership-import-unmatched:{token}"
-                content = cache.get(cache_key)
-                if content is None:
-                    content = get_result_attr(result, "unmatched_csv_content", None)
-                if content is not None:
-                    request.session[cache_key] = content
-
-        confirm_form = response.context_data.get("confirm_form")
-        if confirm_form is None:
-            return response
-
-        preview_transport = build_result_preview_transport(
-            result=result,
-            request_get=request.GET,
-            instance_decision_attr="decision",
-            current_selected_row_numbers=str(confirm_form.initial.get("selected_row_numbers") or ""),
-            fallback_attr_name="rows",
-        )
-        response.context_data["preview_summary"] = preview_transport["preview_summary"]
-        response.context_data["matches_page_obj"] = preview_transport["matches_page_obj"]
-        response.context_data["skipped_page_obj"] = preview_transport["skipped_page_obj"]
-        if preview_transport["all_match_row_numbers_csv"]:
-            response.context_data["all_match_row_numbers_csv"] = preview_transport["all_match_row_numbers_csv"]
-        apply_selected_row_numbers_initial(confirm_form, preview_transport["selected_row_numbers"])
-
-        return response
-
-    @override
-    def changelist_view(self, request: HttpRequest, extra_context: dict[str, Any] | None = None) -> HttpResponse:
-        return redirect("admin:core_organizationmembershipcsvimportlink_import")
+    import_context = {
+        "required_csv_columns": required_organization_membership_csv_columns(),
+        "optional_csv_columns": optional_organization_membership_csv_columns(),
+    }
 
 
 class OrganizationMembershipInlineForm(forms.ModelForm):

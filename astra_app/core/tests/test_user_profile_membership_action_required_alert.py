@@ -6,14 +6,10 @@ from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
 from core.models import MembershipRequest, MembershipType, Organization
+from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 
 
 class UserProfileMembershipActionRequiredAlertTests(TestCase):
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def test_user_profile_detail_self_profile_shows_action_required_alert_for_on_hold_request(self) -> None:
         MembershipType.objects.update_or_create(
             code="individual",
@@ -43,7 +39,7 @@ class UserProfileMembershipActionRequiredAlertTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=alice),
             patch("core.views_users.FreeIPAGroup.all", return_value=[]),
@@ -62,11 +58,11 @@ class UserProfileMembershipActionRequiredAlertTests(TestCase):
 
         self.assertEqual(resp.status_code, 200)
         payload = resp.json()
-        self.assertTrue(payload["accountSetup"]["requiredIsRfi"])
-        required_actions = {action["id"]: action for action in payload["accountSetup"]["requiredActions"]}
+        self.assertTrue(payload["account_setup"]["required_is_rfi"])
+        required_actions = {action["id"]: action for action in payload["account_setup"]["required_actions"]}
         action = required_actions["membership-action-required-alert"]
-        self.assertEqual(action["requestId"], payload["membership"]["pendingEntries"][0]["requestId"])
-        self.assertEqual(payload["membership"]["pendingEntries"][0]["status"], MembershipRequest.Status.on_hold)
+        self.assertEqual(action["request_id"], payload["membership"]["pending_entries"][0]["request_id"])
+        self.assertEqual(payload["membership"]["pending_entries"][0]["status"], MembershipRequest.Status.on_hold)
 
     def test_user_profile_detail_self_profile_shows_action_required_alert_for_on_hold_org_request(self) -> None:
         MembershipType.objects.update_or_create(
@@ -99,7 +95,7 @@ class UserProfileMembershipActionRequiredAlertTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=alice),
             patch("core.views_users.FreeIPAGroup.all", return_value=[]),
@@ -118,12 +114,12 @@ class UserProfileMembershipActionRequiredAlertTests(TestCase):
 
         self.assertEqual(resp.status_code, 200)
         payload = resp.json()
-        self.assertTrue(payload["accountSetup"]["requiredIsRfi"])
-        required_actions = {action["id"]: action for action in payload["accountSetup"]["requiredActions"]}
+        self.assertTrue(payload["account_setup"]["required_is_rfi"])
+        required_actions = {action["id"]: action for action in payload["account_setup"]["required_actions"]}
         action = required_actions["sponsorship-action-required-alert"]
-        self.assertEqual(action["requestId"], payload["membership"]["pendingEntries"][0]["requestId"])
-        self.assertEqual(payload["membership"]["pendingEntries"][0]["organizationName"], "Example Org")
-        self.assertEqual(payload["membership"]["pendingEntries"][0]["status"], MembershipRequest.Status.on_hold)
+        self.assertEqual(action["request_id"], payload["membership"]["pending_entries"][0]["request_id"])
+        self.assertEqual(payload["membership"]["pending_entries"][0]["organization_name"], "Example Org")
+        self.assertEqual(payload["membership"]["pending_entries"][0]["status"], MembershipRequest.Status.on_hold)
 
     def test_user_profile_detail_other_profile_hides_on_hold_pending_entries(self) -> None:
         MembershipType.objects.update_or_create(
@@ -164,12 +160,9 @@ class UserProfileMembershipActionRequiredAlertTests(TestCase):
             },
         )
 
-        def _get_user(username: str, respect_privacy: bool = True) -> FreeIPAUser | None:
-            return {"alice": alice, "bob": bob}.get(username)
-
-        self._login_as_freeipa_user("bob")
+        login_as_freeipa(self.client, "bob")
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch_freeipa_users(alice, bob),
             patch("core.views_users.FreeIPAGroup.all", return_value=[]),
             patch("core.views_users.has_enabled_agreements", return_value=False),
             patch(
@@ -188,5 +181,5 @@ class UserProfileMembershipActionRequiredAlertTests(TestCase):
         # Pending membership requests are only visible to the user themself or
         # membership reviewers.
         payload = resp.json()
-        self.assertEqual(payload["accountSetup"]["requiredActions"], [])
-        self.assertEqual(payload["membership"]["pendingEntries"], [])
+        self.assertEqual(payload["account_setup"]["required_actions"], [])
+        self.assertEqual(payload["membership"]["pending_entries"], [])

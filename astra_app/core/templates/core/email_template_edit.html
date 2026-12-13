@@ -6,7 +6,6 @@
 
 {% block extra_head %}
   {{ block.super }}
-  {% vite_hmr_client %}
   {% vite_asset 'src/entrypoints/emailTemplateEditor.ts' %}
   {% include 'core/_templated_email_compose_assets_head.html' %}
 {% endblock %}
@@ -18,14 +17,13 @@
 {% block content %}
   <div
     data-email-template-editor-root=""
-    data-email-template-editor-api-url="{{ email_template_editor_api_url }}"
     data-email-template-list-url="{{ email_template_list_url }}"
+    data-email-template-edit-url-template="{{ email_template_edit_url_template }}"
+    data-email-template-editor-api-url="{{ email_template_editor_api_url }}"
     data-email-template-submit-url="{{ email_template_submit_url }}"
     data-email-template-preview-url="{{ email_template_preview_url }}"
     {% if email_template_delete_url %}data-email-template-delete-url="{{ email_template_delete_url }}"{% endif %}
-    data-email-template-csrf-token="{{ csrf_token }}"
   >
-    {{ email_template_editor_initial_payload|json_script:"email-template-editor-initial-payload" }}
     <div class="text-muted">Loading template editor...</div>
   </div>
 {% endblock %}

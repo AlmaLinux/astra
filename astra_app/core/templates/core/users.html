@@ -6,7 +6,6 @@
 
 {% block extra_head %}
   {{ block.super }}
-  {% vite_hmr_client %}
   {% vite_asset 'src/entrypoints/users.ts' %}
 {% endblock %}
 
@@ -15,27 +14,17 @@
 {% endblock %}
 
 {% block content %}
-  <div class="card">
-    <div class="card-header">
-      <div class="card-tools">
-        {% include 'core/_search_form.html' with search_value=q search_placeholder="Search users..." search_aria_label="Search users" search_submit_title="Search users" %}
-      </div>
-    </div>
-
-    <div class="card-body">
-      <div
-        data-users-root
-        data-users-api-url="{% url 'api-users' %}"
-        aria-live="polite"
-      >
-        <div class="d-flex align-items-center text-muted" data-users-loading>
-          <span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
-          <span>Loading users...</span>
-        </div>
-      </div>
-      <noscript>
-        <div class="text-muted mt-2">This page requires JavaScript to load users.</div>
-      </noscript>
+  <div
+    data-users-root
+    data-users-api-url="{% url 'api-users' %}"
+    aria-live="polite"
+  >
+    <div class="d-flex align-items-center text-muted">
+      <span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
+      <span>Loading users...</span>
     </div>
   </div>
+  <noscript>
+    <div class="text-muted mt-2">This page requires JavaScript to load users.</div>
+  </noscript>
 {% endblock %}

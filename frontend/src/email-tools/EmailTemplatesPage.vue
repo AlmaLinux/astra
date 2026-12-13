@@ -1,21 +1,21 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
 
+import ConfirmModal from "../shared/components/ConfirmModal.vue";
 import GuardedButton from "../shared/components/GuardedButton.vue";
-import { fetchEmailTemplatesPayload, replaceTemplateToken, type EmailTemplateListItem, type EmailTemplatesBootstrap, type EmailTemplatesPayload } from "./types";
+import { fillUrlTemplate } from "../shared/urlTemplates";
+import { fetchEmailTemplatesPayload, type EmailTemplateListItem, type EmailTemplatesBootstrap, type EmailTemplatesPayload } from "./types";
 
 const props = defineProps<{
   bootstrap: EmailTemplatesBootstrap;
 }>();
 
-const payload = ref<EmailTemplatesPayload | null>(props.bootstrap.initialPayload);
+const payload = ref<EmailTemplatesPayload | null>(null);
 const loadError = ref("");
 const deleteTarget = ref<EmailTemplateListItem | null>(null);
+const successMessage = ref("");
 
 async function loadPayload(): Promise<void> {
-  if (payload.value !== null || !props.bootstrap.apiUrl) {
-    return;
-  }
   try {
     payload.value = await fetchEmailTemplatesPayload(props.bootstrap.apiUrl);
   } catch {
@@ -24,27 +24,27 @@ async function loadPayload(): Promise<void> {
 }
 
 function editUrl(template: EmailTemplateListItem): string {
-  return replaceTemplateToken(props.bootstrap.editUrlTemplate, template.id);
+  return fillUrlTemplate(props.bootstrap.editUrlTemplate, "__template_id__", template.id);
 }
 
 function deleteUrl(template: EmailTemplateListItem): string {
-  return replaceTemplateToken(props.bootstrap.deleteUrlTemplate, template.id);
+  return fillUrlTemplate(props.bootstrap.deleteUrlTemplate, "__template_id__", template.id);
 }
 
-function openDeleteModal(template: EmailTemplateListItem): void {
-  deleteTarget.value = template;
-}
-
-onMounted(async () => {
+async function onDeleted(): Promise<void> {
+  successMessage.value = `Deleted template: ${deleteTarget.value?.name}.`;
+  deleteTarget.value = null;
   await loadPayload();
-});
+}
+
+onMounted(loadPayload);
 </script>
 
 <template>
   <div data-email-templates-vue-root>
     <div v-if="loadError" class="alert alert-danger" role="alert">{{ loadError }}</div>
-    <div v-else-if="!payload" class="text-muted">Loading templates...</div>
-    <div v-else class="row">
+    <div v-if="successMessage" class="alert alert-success" role="status">{{ successMessage }}</div>
+    <div class="row">
       <div class="col-lg-12">
         <div class="card card-outline card-primary">
           <div class="card-header d-flex align-items-center">
@@ -61,7 +61,12 @@ onMounted(async () => {
                     <th style="width: 18%">Actions</th>
                   </tr>
                 </thead>
-                <tbody>
+                <tbody v-if="payload === null && !loadError">
+                  <tr>
+                    <td colspan="3" class="p-3 text-muted">Loading email templates...</td>
+                  </tr>
+                </tbody>
+                <tbody v-else-if="payload">
                   <tr v-for="template in payload.templates" :key="template.id">
                     <td>
                       <span class="font-monospace">{{ template.name }}</span>
@@ -83,10 +88,8 @@ onMounted(async () => {
                         v-else
                         type="button"
                         class="btn btn-outline-danger btn-sm"
-                        data-bs-toggle="modal"
-                        data-bs-target="#email-template-delete-modal"
                         title="Delete this template"
-                        @click="openDeleteModal(template)"
+                        @click="deleteTarget = template"
                       >
                         Delete
                       </button>
@@ -103,28 +106,18 @@ onMounted(async () => {
       </div>
     </div>
 
-    <div class="modal fade" id="email-template-delete-modal" tabindex="-1" role="dialog" aria-hidden="true" aria-labelledby="email-template-delete-modal-title">
-      <div class="modal-dialog" role="document">
-        <div class="modal-content">
-          <div class="modal-header">
-            <h5 id="email-template-delete-modal-title" class="modal-title">Delete email template?</h5>
-            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close" title="Close dialog"></button>
-          </div>
-          <div class="modal-body">
-            <div class="mb-3">
-              Delete template: <strong>{{ deleteTarget?.name || "" }}</strong>
-              <p>This cannot be undone.</p>
-            </div>
-            <form method="post" :action="deleteTarget ? deleteUrl(deleteTarget) : '#'" class="m-0">
-              <input type="hidden" name="csrfmiddlewaretoken" :value="bootstrap.csrfToken">
-              <div class="d-flex justify-content-between">
-                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" aria-label="Cancel" title="Close dialog without applying changes">Cancel</button>
-                <button type="submit" class="btn btn-danger" title="Confirm and apply this action" :disabled="deleteTarget === null">Delete</button>
-              </div>
-            </form>
-          </div>
-        </div>
-      </div>
-    </div>
+    <ConfirmModal
+      v-if="deleteTarget"
+      id="email-template-delete-modal"
+      title="Delete email template?"
+      confirm-label="Delete"
+      confirm-title="Delete this template"
+      :action-url="deleteUrl(deleteTarget)"
+      @done="onDeleted"
+      @close="deleteTarget = null"
+    >
+      Delete template: <strong>{{ deleteTarget.name }}</strong>
+      <p class="mb-0">This cannot be undone.</p>
+    </ConfirmModal>
   </div>
 </template>

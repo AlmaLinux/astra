@@ -1,18 +1,12 @@
-import json
 from typing import Final, override
 
-from django.core.management.base import BaseCommand, CommandError
 from django.urls import reverse
 
+from core.e2e_reset import E2EResetCommand, ensure_user_grants
 from core.freeipa.agreement import FreeIPAFASAgreement
-from core.freeipa.e2e_registry import (
-    _e2e_group_registry,
-    _write_e2e_group_registry,
-    is_e2e_fake_freeipa_enabled,
-)
+from core.freeipa.e2e_registry import load_e2e_registry, store_e2e_registry
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.utils import _invalidate_group_cache, _invalidate_groups_list_cache
-from core.models import FreeIPAPermissionGrant
 from core.permissions import ASTRA_VIEW_USER_DIRECTORY
 
 ACTOR_PASSWORD: Final[str] = "password"
@@ -167,23 +161,12 @@ def _group_record(definition: dict[str, object]) -> dict[str, object]:
     }
 
 
-class Command(BaseCommand):
+class Command(E2EResetCommand):
     help = "Reset the Wave 5 groups E2E scenario state."
 
     @override
-    def handle(self, *args, **options) -> None:
-        del args, options
-
-        if not is_e2e_fake_freeipa_enabled():
-            raise CommandError(
-                "groups_reset requires ASTRA_E2E_MODE=True and ASTRA_E2E_FAKE_FREEIPA_ENABLED=True."
-            )
-
-        payload = self._seed_groups()
-        self.stdout.write(json.dumps(payload))
-
-    def _seed_groups(self) -> dict[str, object]:
-        existing_registry = _e2e_group_registry()
+    def reset(self) -> dict[str, object]:
+        existing_registry = load_e2e_registry("groups")
         retained_registry = {
             group_cn: record
             for group_cn, record in existing_registry.items()
@@ -202,9 +185,9 @@ class Command(BaseCommand):
                 "detail_url": reverse("group-detail", args=[group_cn]),
             }
 
-        _write_e2e_group_registry(seeded_registry)
+        store_e2e_registry("groups", seeded_registry)
         self._seed_required_agreement()
-        self._ensure_sponsor_directory_permission()
+        ensure_user_grants(SPONSOR_USERNAME, ASTRA_VIEW_USER_DIRECTORY)
         for group_cn in {*existing_registry.keys(), *seeded_registry.keys()}:
             _invalidate_group_cache(group_cn)
         _invalidate_groups_list_cache()
@@ -285,11 +268,3 @@ class Command(BaseCommand):
             agreement.add_user(SPONSOR_USERNAME)
         if DETAIL_DIRECT_MEMBER_USERNAME in agreement.users:
             agreement.remove_user(DETAIL_DIRECT_MEMBER_USERNAME)
-
-    def _ensure_sponsor_directory_permission(self) -> None:
-        FreeIPAPermissionGrant.objects.update_or_create(
-            permission=ASTRA_VIEW_USER_DIRECTORY,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name=SPONSOR_USERNAME,
-            defaults={},
-        )

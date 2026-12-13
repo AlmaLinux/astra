@@ -94,7 +94,7 @@ class ProfileExtraAttributesRenderTests(TestCase):
         # Ensure common attributes render when present.
         self.assertEqual(summary["locale"], "en_US")
         self.assertEqual(
-            summary["ircNicks"],
+            summary["irc_nicks"],
             [
                 "mattermost://alice_mm",
                 "alice_irc",
@@ -103,13 +103,13 @@ class ProfileExtraAttributesRenderTests(TestCase):
                 "alice_irc2",
             ],
         )
-        self.assertEqual(summary["websiteUrls"], ["https://example.com/blog"])
-        self.assertEqual(summary["rssUrls"], ["https://example.com/rss"])
-        self.assertEqual(summary["rhbzEmail"], "alice@rhbz.example")
-        self.assertEqual(summary["githubUsername"], "alicegh")
-        self.assertEqual(summary["gitlabUsername"], "alicegl")
-        self.assertEqual(summary["gpgKeys"], ["0123456789ABCDEF"])
-        self.assertEqual(summary["sshKeys"], ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE... alice@laptop"])
+        self.assertEqual(summary["website_urls"], ["https://example.com/blog"])
+        self.assertEqual(summary["rss_urls"], ["https://example.com/rss"])
+        self.assertEqual(summary["rhbz_email"], "alice@rhbz.example")
+        self.assertEqual(summary["github_username"], "alicegh")
+        self.assertEqual(summary["gitlab_username"], "alicegl")
+        self.assertEqual(summary["gpg_keys"], ["0123456789ABCDEF"])
+        self.assertEqual(summary["ssh_keys"], ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE... alice@laptop"])
 
     def test_profile_detail_returns_raw_social_website_and_rss_data(self) -> None:
         factory = RequestFactory()
@@ -177,14 +177,14 @@ class ProfileExtraAttributesRenderTests(TestCase):
         summary = payload["summary"]
 
         self.assertEqual(
-            summary["socialProfiles"],
+            summary["social_profiles"],
             [
                 {"platform": "bluesky", "urls": [bsky_url, bsky_subdomain_url]},
                 {"platform": "x", "urls": [x_url, x_protocol_relative_url, x_unsafe_scheme_url]},
             ],
         )
-        self.assertEqual(summary["websiteUrls"], [normal_url, schemeless_website_url, unsafe_website_url])
-        self.assertEqual(summary["rssUrls"], [schemeless_rss_url, unsafe_rss_url])
+        self.assertEqual(summary["website_urls"], [normal_url, schemeless_website_url, unsafe_website_url])
+        self.assertEqual(summary["rss_urls"], [schemeless_rss_url, unsafe_rss_url])
 
     def test_user_profile_detail_hides_timezone_when_no_fasTimezone(self) -> None:
         factory = RequestFactory()
@@ -235,7 +235,7 @@ class ProfileExtraAttributesRenderTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         payload = json.loads(response.content)
-        self.assertEqual(payload["summary"]["timezoneName"], "")
+        self.assertEqual(payload["summary"]["timezone_name"], "")
         self.assertNotIn("currentTimeLabel", payload["summary"])
 
     def test_user_profile_detail_hides_pronouns_when_no_pronouns_set(self) -> None:

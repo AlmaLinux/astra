@@ -10,7 +10,6 @@
 
 {% block extra_head %}
   {{ block.super }}
-  {% vite_hmr_client %}
   {% vite_asset 'src/entrypoints/debugSankey.ts' %}
   {% if sankey_flows %}
     <style>
@@ -104,16 +103,6 @@
               <p class="text-muted mb-3">No Sankey data available.</p>
             {% endif %}
           </div>
-        {% block scripts %}
-          {{ block.super }}
-          {% if sankey_flows %}
-            <script src="{% static 'core/vendor/chartjs/chart.umd.min.js' %}"></script>
-            <script src="{% static 'core/vendor/chartjs/chartjs-chart-sankey.js' %}"></script>
-            {{ sankey_flows|json_script:"debug-sankey-data" }}
-            {{ sankey_elected_nodes|json_script:"debug-sankey-elected" }}
-            {{ sankey_eliminated_nodes|json_script:"debug-sankey-eliminated" }}
-          {% endif %}
-        {% endblock %}
         </div>
       </div>
 
@@ -179,5 +168,16 @@
       {% endif %}
     </div>
   </div>
+{% endblock %}
+
+{% block scripts %}
+  {{ block.super }}
+  {% if sankey_flows %}
+    <script src="{% static 'core/vendor/chartjs/chart.umd.min.js' %}"></script>
+    <script src="{% static 'core/vendor/chartjs/chartjs-chart-sankey.js' %}"></script>
+    {{ sankey_flows|json_script:"debug-sankey-data" }}
+    {{ sankey_elected_nodes|json_script:"debug-sankey-elected" }}
+    {{ sankey_eliminated_nodes|json_script:"debug-sankey-eliminated" }}
+  {% endif %}
 {% endblock %}
 

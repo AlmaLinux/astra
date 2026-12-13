@@ -1,9 +1,10 @@
 import re
 from collections.abc import Collection
 
-from django.conf import settings
-
+from core.freeipa.client import _with_freeipa_service_client_retry
+from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
+from core.freeipa.utils import _directory_user_rows, _get_attr_ci
 
 _NAME_SEARCH_SEPARATOR_RE = re.compile(r"[^0-9a-z]+")
 _SNAPSHOT_USER_ATTRS = (
@@ -71,73 +72,71 @@ def user_matches_search_query(
     return trailing_initials.startswith(trailing_initials_query)
 
 
-def _snapshot_username_from_uid(uid: object) -> str:
-    if isinstance(uid, list):
-        return str(uid[0] if uid else "").strip()
-    return str(uid or "").strip()
-
-
 def _snapshot_user_data(*, username: str, user_data: dict[str, object]) -> dict[str, object]:
     snapshot_data: dict[str, object] = {"uid": [username]}
     for key in _SNAPSHOT_USER_ATTRS:
-        if key in user_data:
-            value = user_data[key]
-        elif key == "fasIsPrivate" and "fasisprivate" in user_data:
-            value = user_data["fasisprivate"]
-        else:
-            continue
-
-        snapshot_data[key] = list(value) if isinstance(value, list) else value
+        value = _get_attr_ci(user_data, key)
+        if value is not None:
+            snapshot_data[key] = list(value) if isinstance(value, list) else value
     return snapshot_data
 
 
-def snapshot_freeipa_users(*, respect_privacy: bool = True) -> list[FreeIPAUser]:
+def _user_find_rows(**kwargs: object) -> list[dict[str, object]]:
+    """Run user_find; directory listings degrade to empty instead of failing the page.
+
+    The retry wrapper has already logged the failure and fed the circuit breaker.
+    """
+
     try:
-        client = FreeIPAUser.get_client()
-        result = client.user_find(
-            o_all=False,
-            o_no_members=True,
-            o_sizelimit=0,
-            o_timelimit=0,
+        result = _with_freeipa_service_client_retry(
+            FreeIPAUser.get_client,
+            lambda client: client.user_find(o_all=False, o_no_members=True, o_timelimit=0, **kwargs),
         )
     except Exception:
         return []
+    rows = result.get("result") if isinstance(result, dict) else None
+    return rows if isinstance(rows, list) else []
 
-    if not isinstance(result, dict):
-        return []
 
-    raw_matches = result.get("result")
-    if not isinstance(raw_matches, list):
-        return []
-
-    filtered_usernames = {
-        str(username).strip().lower()
-        for username in settings.FREEIPA_FILTERED_USERNAMES
-        if str(username).strip()
-    }
-
-    users: list[FreeIPAUser] = []
-    for user_data in raw_matches:
-        if not isinstance(user_data, dict):
-            continue
-
-        username = _snapshot_username_from_uid(user_data.get("uid"))
-        if not username:
-            continue
-
-        if username.lower() in filtered_usernames:
-            continue
-
-        users.append(
-            FreeIPAUser(
-                username,
-                _snapshot_user_data(username=username, user_data=user_data),
-                respect_privacy=respect_privacy,
-            )
+def snapshot_freeipa_users(*, respect_privacy: bool = True) -> list[FreeIPAUser]:
+    users = [
+        FreeIPAUser(
+            username,
+            _snapshot_user_data(username=username, user_data=user_data),
+            respect_privacy=respect_privacy,
         )
-
+        for username, user_data in _directory_user_rows(_user_find_rows(o_sizelimit=0))
+    ]
     users.sort(key=lambda user: user.username.lower())
     return users
+
+
+def search_freeipa_groups(
+    query: str,
+    *,
+    fas_only: bool = True,
+    member_usernames: Collection[str] = (),
+) -> list[FreeIPAGroup]:
+    """Groups whose cn or description contains the query, sorted by cn.
+
+    Sorting happens before callers truncate, so a limited result is the alphabetical first N.
+    `member_usernames` also matches the groups those users belong to or sponsor.
+    """
+    q_lower = query.lower()
+    usernames = set(member_usernames)
+    groups = [
+        group
+        for group in FreeIPAGroup.all()
+        if (group.fas_group or not fas_only)
+        and (
+            q_lower in group.cn.lower()
+            or q_lower in group.description.lower()
+            or not usernames.isdisjoint(group.members)
+            or not usernames.isdisjoint(group.sponsors)
+        )
+    ]
+    groups.sort(key=lambda group: group.cn.lower())
+    return groups
 
 
 def search_freeipa_users(
@@ -155,58 +154,16 @@ def search_freeipa_users(
     if fetch_limit <= 0:
         return []
 
-    try:
-        client = FreeIPAUser.get_client()
-        result = client.user_find(
-            a_criteria=normalized_query,
-            o_all=False,
-            o_no_members=True,
-            o_sizelimit=fetch_limit,
-            o_timelimit=0,
-        )
-    except Exception:
-        return []
-
-    if not isinstance(result, dict):
-        return []
-
-    raw_matches = result.get("result")
-    if not isinstance(raw_matches, list):
-        return []
-
-    candidate_rows: list[dict[str, object]] = list(raw_matches)
-    query_tokens = [token for token in normalized_query.split(" ") if token]
+    candidate_rows = _user_find_rows(a_criteria=normalized_query, o_sizelimit=fetch_limit)
+    query_tokens = normalized_query.split(" ")
     if not candidate_rows and len(query_tokens) > 1:
-        try:
-            fallback_result = client.user_find(
-                a_criteria=query_tokens[0],
-                o_all=False,
-                o_no_members=True,
-                o_sizelimit=fetch_limit,
-                o_timelimit=0,
-            )
-        except Exception:
-            fallback_result = None
-
-        if isinstance(fallback_result, dict):
-            fallback_raw_matches = fallback_result.get("result")
-            if isinstance(fallback_raw_matches, list):
-                for user_data in fallback_raw_matches:
-                    if isinstance(user_data, dict):
-                        candidate_rows.append(user_data)
+        # FreeIPA matches the criteria as one substring, so "alex ir" finds
+        # nothing; retry on the first token and filter by full name below.
+        candidate_rows = _user_find_rows(a_criteria=query_tokens[0], o_sizelimit=fetch_limit)
 
     matches: list[FreeIPAUser] = []
     matched_usernames: set[str] = set()
-    for user_data in candidate_rows:
-
-        uid = user_data.get("uid")
-        if isinstance(uid, list):
-            username = str(uid[0] if uid else "").strip()
-        else:
-            username = str(uid or "").strip()
-        if not username:
-            continue
-
+    for username, user_data in _directory_user_rows(candidate_rows):
         if username in matched_usernames:
             continue
 

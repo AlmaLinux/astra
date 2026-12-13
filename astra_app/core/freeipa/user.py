@@ -1,5 +1,5 @@
 import logging
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from concurrent.futures import ThreadPoolExecutor
 
 from django.conf import settings
@@ -14,15 +14,14 @@ from core.freeipa.client import (
 from core.freeipa.exceptions import FreeIPAOperationFailed
 from core.freeipa.utils import (
     _clean_str_list,
-    _compact_repr,
+    _directory_user_rows,
     _first_attr_ci,
-    _invalidate_group_cache,
-    _invalidate_groups_list_cache,
     _invalidate_user_cache,
     _invalidate_users_list_cache,
     _raise_if_freeipa_failed,
     _session_user_id_for_username,
     _user_cache_key,
+    _username_from_row,
     _users_list_cache_key,
 )
 from core.ipa_utils import bool_from_ipa
@@ -67,14 +66,18 @@ class DegradedFreeIPAUser:
         self.gecos = ""
         self.fasstatusnote = ""
         self.groups_list: list[str] = []
-        self.timezone = ""
+        self.timezone: str | None = None
         self.last_login = None
 
     def get_username(self) -> str:
         return self.username
 
-    def get_full_name(self) -> str:
+    @property
+    def full_name(self) -> str:
         return self.displayname or self.username
+
+    def get_full_name(self) -> str:
+        return self.full_name
 
     def get_short_name(self) -> str:
         return self.first_name or self.username
@@ -110,6 +113,19 @@ class FreeIPAManager:
         return iter(self._iterable)
 
 
+def _derived_name_attrs(first_name: str, last_name: str, username: str) -> dict[str, str]:
+    """user_mod options for the name fields FreeIPA keeps in sync with givenname/sn."""
+
+    first = first_name.strip()
+    last = last_name.strip()
+    name = f"{first} {last}".strip() or username
+    attrs = {"o_cn": name, "o_gecos": name, "o_displayname": name}
+    initials = f"{first[:1]}{last[:1]}".upper()
+    if initials:
+        attrs["o_initials"] = initials
+    return attrs
+
+
 class _FreeIPAClientMixin:
     """Shared service-client helpers for FreeIPA-backed model classes."""
 
@@ -117,6 +133,22 @@ class _FreeIPAClientMixin:
     def get_client(cls) -> ClientMeta:
         """Return a FreeIPA client authenticated as the service account."""
         return _get_freeipa_service_client_cached()
+
+    @classmethod
+    def _mutate(cls, fn: Callable[[ClientMeta], object], *, action: str, subject: str) -> object:
+        """Run a FreeIPA write through the retry wrapper, failing on structured errors.
+
+        Membership commands report per-member failures in a `failed` payload
+        instead of raising; checking it inside the wrapper means it logs those
+        once, like any other RPC error.
+        """
+
+        def _call(client: ClientMeta) -> object:
+            result = fn(client)
+            _raise_if_freeipa_failed(result, action=action, subject=subject)
+            return result
+
+        return _with_freeipa_service_client_retry(cls.get_client, _call)
 
     @classmethod
     def _rpc(cls, client: ClientMeta, method: str, args: list[object] | None, params: dict[str, object] | None):
@@ -147,34 +179,22 @@ class FreeIPAUser(_FreeIPAClientMixin):
 
         self.last_login = None
 
-        def _first(key, default=None):
-            value = self._user_data.get(key, default)
-            if isinstance(value, list):
-                return value[0] if value else default
-            return value
+        def _first(key: str) -> str:
+            value = _first_attr_ci(self._user_data, key)
+            return str(value).strip() if value else ""
 
-        self.first_name = _first('givenname') or ""
-        self.last_name = _first('sn') or ""
-        self.commonname = _first("cn") or ""
-        self.displayname = _first("displayname") or ""
-        self.gecos = _first("gecos") or ""
-        self.email = _first('mail') or ""
-
-        krb_last_pwd_change = _first_attr_ci(self._user_data, "krbLastPwdChange", None)
-        self.last_password_change = str(krb_last_pwd_change).strip() if krb_last_pwd_change else ""
-
-        fas_status_note = _first_attr_ci(self._user_data, "fasstatusnote", None)
-        self.fasstatusnote = str(fas_status_note).strip() if fas_status_note else ""
-
-        fas_is_private_raw = _first_attr_ci(self._user_data, "fasIsPrivate", None)
-        if fas_is_private_raw is None:
-            fas_is_private_raw = _first_attr_ci(self._user_data, "fasisprivate", None)
-        self.fas_is_private = bool_from_ipa(fas_is_private_raw, default=False)
-
-        nsaccountlock = self._user_data.get('nsaccountlock', False)
-        if isinstance(nsaccountlock, list):
-            nsaccountlock = nsaccountlock[0] if nsaccountlock else False
-        self.is_active = not bool(nsaccountlock)
+        self.first_name = _first("givenname")
+        self.last_name = _first("sn")
+        self.commonname = _first("cn")
+        self.displayname = _first("displayname")
+        self.gecos = _first("gecos")
+        self.email = _first("mail")
+        self.last_password_change = _first("krbLastPwdChange")
+        self.fasstatusnote = _first("fasstatusnote")
+        # None when unset, so callers fall back to their default zone.
+        self.timezone: str | None = _first("fasTimezone") or None
+        self.fas_is_private = bool_from_ipa(_first_attr_ci(self._user_data, "fasIsPrivate"), default=False)
+        self.is_active = not bool(_first_attr_ci(self._user_data, "nsaccountlock", False))
 
         self.direct_groups_list = _clean_str_list(self._user_data.get("memberof_group", []))
         self.indirect_groups_list = _clean_str_list(self._user_data.get("memberofindirect_group", []))
@@ -247,6 +267,7 @@ class FreeIPAUser(_FreeIPAClientMixin):
         self.displayname = ""
         self.gecos = ""
         self.commonname = ""
+        self.timezone = None
 
         self._user_data = {
             "uid": [self.username],
@@ -278,26 +299,10 @@ class FreeIPAUser(_FreeIPAClientMixin):
             from django.core.cache import cache
 
             users = cache.get_or_set(_users_list_cache_key(), _fetch_users) or []
-            excluded = {str(u).strip().lower() for u in settings.FREEIPA_FILTERED_USERNAMES}
-            out: list[FreeIPAUser] = []
-            for user_data in users:
-                if not isinstance(user_data, dict):
-                    continue
-
-                uid = user_data.get("uid")
-                if isinstance(uid, list):
-                    username = uid[0] if uid else ""
-                else:
-                    username = uid or ""
-                username = str(username).strip()
-                if not username:
-                    continue
-
-                if username.lower() in excluded:
-                    continue
-
-                out.append(cls(username, user_data, respect_privacy=respect_privacy))
-            return out
+            return [
+                cls(username, user_data, respect_privacy=respect_privacy)
+                for username, user_data in _directory_user_rows(users)
+            ]
         except Exception as e:
             logger.exception(
                 f"Failed to list users: {e}",
@@ -332,15 +337,9 @@ class FreeIPAUser(_FreeIPAClientMixin):
         for user_data in users_data:
             if not isinstance(user_data, dict):
                 continue
-            uid = user_data.get("uid")
-            if isinstance(uid, list):
-                username = uid[0] if uid else ""
-            else:
-                username = uid or ""
-            username = str(username).strip()
-            if not username or username.lower() not in wanted:
-                continue
-            cache.set(_user_cache_key(username), user_data)
+            username = _username_from_row(user_data)
+            if username and username.lower() in wanted:
+                cache.set(_user_cache_key(username), user_data)
 
     @classmethod
     def _fetch_full_user(cls, client: ClientMeta, username: str):
@@ -431,12 +430,7 @@ class FreeIPAUser(_FreeIPAClientMixin):
             if not isinstance(first, dict):
                 return None
 
-            uid = first.get("uid")
-            if isinstance(uid, list):
-                username = (uid[0] if uid else "") or ""
-            else:
-                username = uid or ""
-            username = str(username).strip().lower()
+            username = _username_from_row(first).lower()
             if not username:
                 return None
 
@@ -472,16 +466,9 @@ class FreeIPAUser(_FreeIPAClientMixin):
                     if not isinstance(first, dict):
                         continue
 
-                    uid = first.get("uid")
-                    if isinstance(uid, list):
-                        resolved_username = (uid[0] if uid else "") or ""
-                    else:
-                        resolved_username = uid or ""
-                    resolved_username = str(resolved_username).strip().lower()
-                    if not resolved_username:
-                        continue
-
-                    users_by_username[resolved_username] = cls(resolved_username, first)
+                    resolved_username = _username_from_row(first).lower()
+                    if resolved_username:
+                        users_by_username[resolved_username] = cls(resolved_username, first)
 
                 return users_by_username
 
@@ -562,6 +549,21 @@ class FreeIPAUser(_FreeIPAClientMixin):
         return sorted(usernames)
 
     @classmethod
+    def otp_tokens(cls, username: str) -> list[dict[str, object]]:
+        """The user's OTP tokens as FreeIPA returns them.
+
+        Raises on any lookup failure or malformed answer instead of returning [], because the login form
+        must fail closed: "no tokens" there lets a password-only login through.
+        """
+        res = _with_freeipa_service_client_retry(
+            cls.get_client, lambda client: client.otptoken_find(o_ipatokenowner=username, o_all=True)
+        )
+        tokens = res["result"]
+        if not isinstance(tokens, list):
+            raise TypeError(f"Unexpected otptoken_find result for {username}: {tokens!r}")
+        return tokens
+
+    @classmethod
     def create(cls, username, **kwargs):
         """
         Create a new user in FreeIPA.
@@ -573,16 +575,8 @@ class FreeIPAUser(_FreeIPAClientMixin):
             if not givenname or not sn:
                 raise ValueError('FreeIPA user creation requires givenname/first_name and sn/last_name')
 
-            cn = f"{givenname or ''} {sn or ''}".strip() or username
-
-            initials = f"{(str(givenname).strip()[:1] or '').upper()}{(str(sn).strip()[:1] or '').upper()}"
-
-            ipa_kwargs = {}
-
-            ipa_kwargs["o_displayname"] = cn
-            ipa_kwargs["o_gecos"] = cn
-            if initials:
-                ipa_kwargs["o_initials"] = initials
+            ipa_kwargs: dict[str, object] = dict(_derived_name_attrs(str(givenname), str(sn), username))
+            cn = ipa_kwargs.pop("o_cn")
 
             mail = kwargs.pop('mail', None) or kwargs.pop('email', None)
             if mail:
@@ -635,15 +629,7 @@ class FreeIPAUser(_FreeIPAClientMixin):
             updates['o_mail'] = self.email
 
         updates['o_nsaccountlock'] = (not bool(self.is_active))
-
-        desired_name = f"{self.first_name or ''} {self.last_name or ''}".strip() or self.username
-        updates["o_cn"] = desired_name
-        updates["o_gecos"] = desired_name
-        updates["o_displayname"] = desired_name
-
-        initials = f"{self.first_name.strip()[:1]}{self.last_name.strip()[:1]}".upper()
-        if initials:
-            updates["o_initials"] = initials
+        updates |= _derived_name_attrs(self.first_name, self.last_name, self.username)
 
         try:
             if updates:
@@ -697,10 +683,7 @@ class FreeIPAUser(_FreeIPAClientMixin):
         if obj is not None:
             return set()
 
-        try:
-            from core.models import FreeIPAPermissionGrant
-        except Exception:
-            return set()
+        from core.models import FreeIPAPermissionGrant
 
         username = self.username.lower()
         if not username:
@@ -737,12 +720,9 @@ class FreeIPAUser(_FreeIPAClientMixin):
             if group in group_permissions_map:
                 perms.update(group_permissions_map[group])
 
-        try:
-            from core.models import FreeIPAPermissionGrant
-        except Exception:
-            return perms
+        from core.models import FreeIPAPermissionGrant
 
-        groups = [group.lower() for group in self.groups_list]
+        groups =[group.lower() for group in self.groups_list]
         if not groups:
             return perms
 
@@ -764,69 +744,47 @@ class FreeIPAUser(_FreeIPAClientMixin):
     def __hash__(self):
         return hash(self.username)
 
-    def add_to_group(self, group_name):
-        try:
-            res = _with_freeipa_service_client_retry(
-                self.get_client,
-                lambda client: client.group_add_member(group_name, o_user=[self.username]),
-            )
-            _raise_if_freeipa_failed(res, action="group_add_member", subject=f"user={self.username} group={group_name}")
-            _invalidate_user_cache(self.username)
-            _invalidate_group_cache(group_name)
-            _invalidate_groups_list_cache()
-            fresh_user = FreeIPAUser.get(self.username)
-            from core.freeipa.group import FreeIPAGroup
+    def add_to_group(self, group_name: str) -> None:
+        from core.freeipa.group import FreeIPAGroup
 
-            FreeIPAGroup.get(group_name)
-            if not fresh_user:
-                raise FreeIPAOperationFailed(
-                    f"FreeIPA group_add_member reported success but user could not be re-fetched (user={self.username} group={group_name})"
-                )
-            if group_name not in fresh_user.groups_list:
-                raise FreeIPAOperationFailed(
-                    "FreeIPA group_add_member reported success but membership not present after refresh "
-                    f"(user={self.username} group={group_name} response={_compact_repr(res)})"
-                )
-        except Exception:
-            logger.exception(
-                "Failed to add user to group username=%s group=%s",
-                self.username,
-                group_name,
-                extra=current_exception_log_fields(),
-            )
-            raise
+        FreeIPAGroup(group_name).add_member(self.username)
 
-    def remove_from_group(self, group_name):
-        try:
-            res = _with_freeipa_service_client_retry(
-                self.get_client,
-                lambda client: client.group_remove_member(group_name, o_user=[self.username]),
-            )
-            _raise_if_freeipa_failed(res, action="group_remove_member", subject=f"user={self.username} group={group_name}")
-            _invalidate_user_cache(self.username)
-            _invalidate_group_cache(group_name)
-            _invalidate_groups_list_cache()
-            fresh_user = FreeIPAUser.get(self.username)
-            from core.freeipa.group import FreeIPAGroup
+    def remove_from_group(self, group_name: str) -> None:
+        from core.freeipa.group import FreeIPAGroup
 
-            FreeIPAGroup.get(group_name)
-            if not fresh_user:
-                raise FreeIPAOperationFailed(
-                    f"FreeIPA group_remove_member reported success but user could not be re-fetched (user={self.username} group={group_name})"
-                )
-            if group_name in fresh_user.groups_list:
-                raise FreeIPAOperationFailed(
-                    "FreeIPA group_remove_member reported success but membership still present after refresh "
-                    f"(user={self.username} group={group_name} response={_compact_repr(res)})"
-                )
-        except Exception:
-            logger.exception(
-                "Failed to remove user from group username=%s group=%s",
-                self.username,
-                group_name,
-                extra=current_exception_log_fields(),
-            )
-            raise
+        FreeIPAGroup(group_name).remove_member(self.username)
+
+
+class FreeIPAEmailIndex:
+    """Email -> lowercase usernames for bulk admin lookups (CSV imports, invitations).
+
+    Built from one unredacted directory listing: admins must match users who hide
+    their email on their profile. An email the listing misses (a listing cached
+    before the user registered, or a service account that cannot list users) gets
+    one exact-email search, so a bulk lookup never matches fewer users than a
+    per-email lookup would.
+    """
+
+    def __init__(self) -> None:
+        self.users = FreeIPAUser.all(respect_privacy=False)
+        listed: dict[str, set[str]] = {}
+        for user in self.users:
+            email = user.email.strip().lower()
+            username = user.username.strip().lower()
+            if email and username:
+                listed.setdefault(email, set()).add(username)
+        # Also caches the per-email searches, including misses.
+        self._usernames_by_email = {email: sorted(usernames) for email, usernames in listed.items()}
+
+    def usernames_for(self, email: str) -> list[str]:
+        normalized = email.strip().lower()
+        if not normalized:
+            return []
+        usernames = self._usernames_by_email.get(normalized)
+        if usernames is None:
+            usernames = FreeIPAUser.find_usernames_by_email(normalized)
+            self._usernames_by_email[normalized] = usernames
+        return usernames
 
 
 __all__ = [
@@ -836,4 +794,5 @@ __all__ = [
     "FreeIPAManager",
     "_FreeIPAClientMixin",
     "FreeIPAUser",
+    "FreeIPAEmailIndex",
 ]

@@ -1,3 +1,5 @@
+import { plural } from "../shared/plural";
+
 export type MailProgressState = "running" | "done" | "failed" | "stalled";
 
 export interface MailProgress {
@@ -11,8 +13,22 @@ export interface MailProgress {
   updated_at: number;
 }
 
+/**
+ * What went wrong in a finished run, or "" when every recipient was handled. Shown next to the
+ * run's summary so a partial run isn't reported as a plain success once the progress dialog closes.
+ */
+export function mailProgressProblem(progress: MailProgress): string {
+  if (progress.state === "failed" || progress.state === "stalled") {
+    return progress.message;
+  }
+  if (progress.failures > 0) {
+    return `Failed to queue ${progress.failures} ${plural(progress.failures, "email")}.`;
+  }
+  return "";
+}
+
 export interface MailProgressResponse {
   ok: boolean;
-  errors?: string[];
+  error?: string;
   mail_progress?: MailProgress | null;
 }

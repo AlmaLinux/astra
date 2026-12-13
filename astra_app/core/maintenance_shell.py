@@ -39,14 +39,6 @@ def apply_reset_rejected_request(
     )
 
 
-def inspect_cache(*, prefix: str | None = None, key: str | None = None, max_chars: int = 4000) -> dict[str, object]:
-    return inspect_default_cache(prefix=prefix, key=key, max_chars=max_chars)
-
-
-def clear_cache() -> dict[str, object]:
-    return clear_default_cache()
-
-
 def run_send_queued_mail() -> dict[str, object]:
     call_command("send_queued_mail")
     return {"ran": True}
@@ -87,8 +79,8 @@ def build_maintenance_shell_namespace() -> dict[str, object]:
         "get_membership_request": get_membership_request,
         "preview_reset_rejected_request": preview_reset_rejected_request,
         "apply_reset_rejected_request": apply_reset_rejected_request,
-        "inspect_cache": inspect_cache,
-        "clear_cache": clear_cache,
+        "inspect_cache": inspect_default_cache,
+        "clear_cache": clear_default_cache,
         "send_test_email": send_test_email,
         "run_send_queued_mail": run_send_queued_mail,
         "reset_rejected_membership_request_to_pending": reset_rejected_membership_request_to_pending,

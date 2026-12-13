@@ -6,8 +6,6 @@
 
 {% block extra_head %}
   {{ block.super }}
-  <meta name="sentry-replay-disabled" content="true">
-  {% vite_hmr_client %}
   {% vite_asset 'src/entrypoints/settingsEmailValidation.ts' %}
 {% endblock %}
 
@@ -18,16 +16,11 @@
 {% block content %}
   <div
     data-settings-email-validation-root=""
-    data-sentry-replay-disabled=""
-    data-settings-email-validation-api-url="{{ settings_email_validation_api_url }}"
+    data-settings-email-validation-detail-url="{{ settings_email_validation_detail_url }}"
     data-settings-email-validation-submit-url="{{ settings_email_validation_submit_url }}"
-    data-settings-email-validation-cancel-url="{{ settings_email_validation_cancel_url }}"
-    data-settings-email-validation-csrf-token="{{ settings_email_validation_csrf_token }}"
     data-settings-email-validation-username="{{ settings_email_validation_username }}"
   >
-    {{ settings_email_validation_initial_payload|json_script:"settings-email-validation-initial-payload" }}
     {{ settings_email_validation_route_config|json_script:"settings-email-validation-route-config" }}
-    {{ settings_email_validation_tabs|json_script:"settings-email-validation-tabs" }}
     <div class="text-muted">Loading email validation...</div>
   </div>
 {% endblock %}

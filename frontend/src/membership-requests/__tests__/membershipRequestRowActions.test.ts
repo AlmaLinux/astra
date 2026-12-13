@@ -12,25 +12,16 @@ const bootstrap: MembershipRequestsBootstrap = {
   onHoldApiUrl: "/api/v1/membership/requests/on-hold",
   pendingPageSize: 25,
   onHoldPageSize: 10,
-  requestIdSentinel: "123456789",
-  requestDetailTemplate: "/membership/request/123456789/",
-  approveTemplate: "/membership/requests/123456789/approve/",
-  approveOnHoldTemplate: "/membership/requests/123456789/approve-on-hold/",
-  rejectTemplate: "/membership/requests/123456789/reject/",
-  approveCustomEmailTemplate: "/membership/requests/123456789/approve/custom/",
-  rejectCustomEmailTemplate: "/membership/requests/123456789/reject/custom/",
-  requestInfoCustomEmailTemplate: "/membership/requests/123456789/rfi/custom/",
-  requestInfoTemplate: "/membership/requests/123456789/rfi/",
-  ignoreTemplate: "/membership/requests/123456789/ignore/",
-  noteAddTemplate: "/membership/requests/123456789/notes/add/",
-  noteSummaryTemplate: "/api/v1/membership/notes/123456789/summary",
-  noteDetailTemplate: "/api/v1/membership/notes/123456789",
-  userProfileTemplate: "/user/__username__/",
-  organizationDetailTemplate: "/organization/123456789/",
+  approveTemplate: "/membership/requests/__request_id__/approve/",
+  approveOnHoldTemplate: "/membership/requests/__request_id__/approve-on-hold/",
+  rejectTemplate: "/membership/requests/__request_id__/reject/",
+  sendMailUrl: "/email-tools/send-mail/",
+  requestInfoTemplate: "/membership/requests/__request_id__/rfi/",
+  ignoreTemplate: "/membership/requests/__request_id__/ignore/",
+  noteAddTemplate: "/membership/requests/__request_id__/notes/add/",
+  noteSummaryTemplate: "/api/v1/membership/notes/__request_id__/summary",
+  noteDetailTemplate: "/api/v1/membership/notes/__request_id__",
   canRequestInfo: true,
-  notesCanView: true,
-  notesCanWrite: true,
-  notesCanVote: true,
 };
 
 function buildRow(status: "pending" | "on_hold"): MembershipRequestRow {
@@ -41,8 +32,7 @@ function buildRow(status: "pending" | "on_hold"): MembershipRequestRow {
     on_hold_since: status === "on_hold" ? "2026-04-22T10:00:00" : null,
     target: {
       kind: "organization",
-      label: "Acme Org",
-      secondary_label: "sponsor@example.com",
+      name: "Acme Org",
       organization_id: 42,
       deleted: false,
     },
@@ -100,7 +90,7 @@ describe("MembershipRequestRowActions", () => {
       requestStatus: "pending",
       actionUrl: "/membership/requests/51/approve/",
       membershipType: "Sponsor",
-      requestTarget: "sponsor@example.com",
+      requestTarget: "Acme Org",
     });
     expect(events[1]?.[0]).toMatchObject({
       actionKind: "reject",
@@ -117,10 +107,10 @@ describe("MembershipRequestRowActions", () => {
       requestStatus: "pending",
       actionUrl: "/membership/requests/51/ignore/",
     });
-    expect(events[0]?.[0]).toMatchObject({ customEmailUrl: "/membership/requests/51/approve/custom/" });
-    expect(events[1]?.[0]).toMatchObject({ customEmailUrl: "/membership/requests/51/reject/custom/" });
-    expect(events[2]?.[0]).toMatchObject({ customEmailUrl: "/membership/requests/51/rfi/custom/" });
-    expect(events[3]?.[0]).not.toHaveProperty("customEmailUrl");
+    expect(events[0]?.[0]).toMatchObject({ sendMailUrl: "/email-tools/send-mail/" });
+    expect(events[1]?.[0]).toMatchObject({ sendMailUrl: "/email-tools/send-mail/" });
+    expect(events[2]?.[0]).toMatchObject({ sendMailUrl: "/email-tools/send-mail/" });
+    expect(events[3]?.[0]).not.toHaveProperty("sendMailUrl");
 
     expect(approve.attributes("title")).toBe("Approve this request");
     expect(approve.attributes("aria-label")).toBe("Approve");
@@ -155,7 +145,7 @@ describe("MembershipRequestRowActions", () => {
       requestStatus: "on_hold",
       actionUrl: "/membership/requests/51/approve-on-hold/",
       membershipType: "Sponsor",
-      requestTarget: "sponsor@example.com",
+      requestTarget: "Acme Org",
     });
 
     expect(approve.attributes("title")).toBe("Approve this on-hold request with committee override");

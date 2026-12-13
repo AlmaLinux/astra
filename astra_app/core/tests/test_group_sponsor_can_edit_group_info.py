@@ -7,14 +7,10 @@ from django.urls import reverse
 
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
+from core.tests.utils_test_data import login_as_freeipa
 
 
 class GroupSponsorCanEditGroupInfoTests(TestCase):
-    def _login_as_freeipa(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def _group(self, *, sponsors: list[str]) -> FreeIPAGroup:
         return FreeIPAGroup(
             "fas1",
@@ -53,7 +49,7 @@ class GroupSponsorCanEditGroupInfoTests(TestCase):
         },
     )
     def test_sponsor_can_get_edit_route_shell(self) -> None:
-        self._login_as_freeipa("bob")
+        login_as_freeipa(self.client, "bob")
         bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": []})
         group = self._group(sponsors=["bob"])
 
@@ -72,10 +68,9 @@ class GroupSponsorCanEditGroupInfoTests(TestCase):
         self.assertContains(resp, 'data-group-form-chat-irc-default-server="irc.libera.chat"')
         self.assertContains(resp, 'data-group-form-chat-matrix-default-server="matrix.org"')
         self.assertContains(resp, 'src="http://localhost:5173/src/entrypoints/groupForm.ts"')
-        self.assertContains(resp, "core/js/chat_channels_editor.js")
 
     def test_sponsor_can_get_edit_api_prefilled(self) -> None:
-        self._login_as_freeipa("bob")
+        login_as_freeipa(self.client, "bob")
         bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": []})
         group = self._group(sponsors=["bob"])
 
@@ -92,7 +87,7 @@ class GroupSponsorCanEditGroupInfoTests(TestCase):
         self.assertEqual(payload["group"]["fas_irc_channels"], ["#fas1"])
 
     def test_sponsor_group_member_can_get_edit_api_prefilled(self) -> None:
-        self._login_as_freeipa("bob")
+        login_as_freeipa(self.client, "bob")
         bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": ["sponsor-subgroup"]})
         group = FreeIPAGroup(
             "fas1",
@@ -123,7 +118,7 @@ class GroupSponsorCanEditGroupInfoTests(TestCase):
         self.assertEqual(payload["group"]["description"], "FAS Group 1")
 
     def test_sponsor_can_put_updates_via_api(self) -> None:
-        self._login_as_freeipa("bob")
+        login_as_freeipa(self.client, "bob")
         bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": []})
         group = self._group(sponsors=["bob"])
         group.save = MagicMock()
@@ -158,7 +153,7 @@ class GroupSponsorCanEditGroupInfoTests(TestCase):
         group.save.assert_called_once()
 
     def test_sponsor_can_put_mattermost_value_via_api(self) -> None:
-        self._login_as_freeipa("bob")
+        login_as_freeipa(self.client, "bob")
         bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": []})
         group = self._group(sponsors=["bob"])
         group.save = MagicMock()
@@ -189,7 +184,7 @@ class GroupSponsorCanEditGroupInfoTests(TestCase):
         group.save.assert_called_once()
 
     def test_sponsor_invalid_put_returns_validation_errors(self) -> None:
-        self._login_as_freeipa("bob")
+        login_as_freeipa(self.client, "bob")
         bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": []})
         group = self._group(sponsors=["bob"])
         group.save = MagicMock()
@@ -220,7 +215,7 @@ class GroupSponsorCanEditGroupInfoTests(TestCase):
         group.save.assert_not_called()
 
     def test_sponsor_save_connection_error_returns_unavailable_json(self) -> None:
-        self._login_as_freeipa("bob")
+        login_as_freeipa(self.client, "bob")
         bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": []})
         group = self._group(sponsors=["bob"])
         group.save = MagicMock(side_effect=requests.exceptions.ConnectionError())
@@ -250,7 +245,7 @@ class GroupSponsorCanEditGroupInfoTests(TestCase):
         self.assertIn("temporarily unavailable", payload["error"])
 
     def test_non_sponsor_forbidden_on_route_and_api(self) -> None:
-        self._login_as_freeipa("alice")
+        login_as_freeipa(self.client, "alice")
         alice = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": []})
         group = self._group(sponsors=["bob"])
 

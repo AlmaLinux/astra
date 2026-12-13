@@ -1,18 +1,16 @@
 import datetime
-import json
 from typing import override
 
 from django.conf import settings
-from django.core.management.base import BaseCommand, CommandError
-from django.db import transaction
+from django.core.management.base import CommandError
 from django.utils import timezone
 from post_office.models import Email, EmailTemplate
 
-from core.freeipa.agreement import FreeIPAFASAgreement
-from core.freeipa.e2e_registry import get_e2e_service_client, is_e2e_fake_freeipa_enabled
-from core.models import AccountInvitation, AccountInvitationSend, FreeIPAPermissionGrant, Organization
+from core.e2e_reset import E2EResetCommand, ensure_committee_grants
+from core.freeipa.e2e_registry import ensure_e2e_actors
+from core.models import AccountInvitation, AccountInvitationSend, Organization
 from core.permissions import ASTRA_ADD_MEMBERSHIP
-from core.rate_limit import clear_subject_rate_limit
+from core.rate_limit import clear_rate_limit
 
 INVITATION_OPERATOR_USERNAME = "regular01"
 INVITATION_OPERATOR_PASSWORD = "password"
@@ -254,26 +252,16 @@ SCENARIO_ALIAS_MATRIX: dict[str, dict[str, object]] = {
 }
 
 
-class Command(BaseCommand):
+class Command(E2EResetCommand):
     help = "Reset the Wave 3 account invitations E2E scenario state."
 
     @override
-    def handle(self, *args, **options) -> None:
-        del args, options
-
-        if not is_e2e_fake_freeipa_enabled():
-            raise CommandError(
-                "account_invitations_reset requires ASTRA_E2E_MODE=True and ASTRA_E2E_FAKE_FREEIPA_ENABLED=True."
-            )
-
-        with transaction.atomic():
-            template_name = self._require_template_prerequisite()
-            self._ensure_permission_grants()
-            self._ensure_invitation_operator()
-            self._clear_existing_slice()
-            payload = self._seed_slice(template_name=template_name)
-
-        self.stdout.write(json.dumps(payload))
+    def reset(self) -> dict[str, object]:
+        template_name = self._require_template_prerequisite()
+        ensure_committee_grants(ASTRA_ADD_MEMBERSHIP, members=[INVITATION_OPERATOR_USERNAME])
+        ensure_e2e_actors([INVITATION_OPERATOR_USERNAME])
+        self._clear_existing_slice()
+        return self._seed_slice(template_name=template_name)
 
     def _require_template_prerequisite(self) -> str:
         template_name = str(settings.ACCOUNT_INVITE_EMAIL_TEMPLATE_NAME).strip()
@@ -282,29 +270,6 @@ class Command(BaseCommand):
                 f"account_invitations_reset requires the configured invitation template {template_name!r}."
             )
         return template_name
-
-    def _ensure_permission_grants(self) -> None:
-        FreeIPAPermissionGrant.objects.get_or_create(
-            permission=ASTRA_ADD_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.group,
-            principal_name=settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
-        )
-
-    def _ensure_invitation_operator(self) -> None:
-        client = get_e2e_service_client()
-        client.group_add(settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP, o_description="Fake E2E membership committee group")
-        client.user_mod(
-            INVITATION_OPERATOR_USERNAME,
-            memberof_group=["packagers", settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
-            c="US",
-        )
-
-        agreement_cn = settings.COMMUNITY_CODE_OF_CONDUCT_AGREEMENT_CN
-        agreement = FreeIPAFASAgreement.get(agreement_cn)
-        if agreement is None:
-            agreement = FreeIPAFASAgreement.create(agreement_cn, description="CoC")
-        if INVITATION_OPERATOR_USERNAME not in agreement.users:
-            agreement.add_user(INVITATION_OPERATOR_USERNAME)
 
     def _clear_existing_slice(self) -> None:
         slice_emails = [str(definition["email"]) for definition in ALL_INVITATION_DEFINITIONS]
@@ -315,10 +280,12 @@ class Command(BaseCommand):
             if invitation_send.post_office_email_id is not None
         ]
 
+        # The specs resend as the operator, so only the operator's throttles need clearing.
         for invitation in invitations:
-            clear_subject_rate_limit(scope="account_invitation_resend", subject=str(invitation.pk))
-
-        clear_subject_rate_limit(scope="account_invitation_bulk_resend", subject=INVITATION_OPERATOR_USERNAME)
+            clear_rate_limit(
+                scope="account_invitation_resend", key_parts=[INVITATION_OPERATOR_USERNAME, str(invitation.pk)]
+            )
+        clear_rate_limit(scope="account_invitation_bulk_resend", key_parts=[INVITATION_OPERATOR_USERNAME])
 
         if linked_email_ids:
             Email.objects.filter(pk__in=linked_email_ids).delete()

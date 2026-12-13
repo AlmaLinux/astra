@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed } from "vue";
-
+import MembershipResponseAnswer from "../../shared/components/MembershipResponseAnswer.vue";
+import { buildRouteUrl, readPageParam, readRouteParams } from "../../shared/routeQuery";
 import type { MembershipRequestActionIntent, MembershipRequestRow, MembershipRequestsBootstrap, PendingFilterOption } from "../types";
-import { buildMembershipRequestsRouteUrl, inKindDuesSummary, isInKindRenewal, readMembershipRequestsRouteState } from "../types";
+import { inKindDuesSummary, isInKindRenewal } from "../types";
 import RequestsTable from "./RequestsTable.vue";
 import MembershipRequestsFilterBar from "./MembershipRequestsFilterBar.vue";
 
@@ -13,7 +13,6 @@ const props = defineProps<{
   filterOptions: PendingFilterOption[];
   selectedFilter: string;
   currentPage: number;
-  totalPages: number;
   pageSize: number;
   isLoading: boolean;
   error: string;
@@ -26,31 +25,17 @@ const emit = defineEmits<{
   (event: "open-action", payload: MembershipRequestActionIntent): void;
 }>();
 
-const nextUrl = computed(() => {
-  if (props.bootstrap.nextUrl) {
-    return props.bootstrap.nextUrl;
-  }
-  if (typeof window === "undefined") {
-    return "/membership/requests/";
-  }
-  return `${window.location.pathname}${window.location.search}`;
-});
-
-const routeState = computed(() => {
-  const currentUrl = typeof window === "undefined" ? nextUrl.value : `${window.location.pathname}${window.location.search}`;
-  return readMembershipRequestsRouteState(currentUrl);
-});
-
 const columns = [
   { key: "type", label: "Type" },
 ];
 
 function pendingPageHref(pageNumber: number): string {
-  return buildMembershipRequestsRouteUrl({
-    ...routeState.value,
-    filter: props.selectedFilter,
-    pendingPage: pageNumber,
-  });
+  const params = readRouteParams(window.location.href);
+  return buildRouteUrl(
+    window.location.pathname,
+    { filter: props.selectedFilter, pending_page: pageNumber, on_hold_page: readPageParam(params, "on_hold_page") },
+    { defaults: { filter: "all" } },
+  );
 }
 
 function onFilterChange(value: string): void {
@@ -68,7 +53,6 @@ function onPageChange(pageNumber: number): void {
     :rows="rows"
     :count="count"
     :current-page="currentPage"
-    :total-pages="totalPages"
     :is-loading="isLoading"
     :error="error"
     checkbox-class="request-checkbox--pending"
@@ -119,7 +103,7 @@ function onPageChange(pageNumber: number): void {
           <div class="mt-2">
             <div v-for="response in row.responses" :key="response.question">
               <div class="small text-muted fw-bold">{{ response.question }}</div>
-              <div class="small text-break" style="white-space: pre-wrap;" v-html="response.answer_html"></div>
+              <div class="small text-break" style="white-space: pre-wrap;"><MembershipResponseAnswer :segments="response.segments" /></div>
             </div>
           </div>
         </details>

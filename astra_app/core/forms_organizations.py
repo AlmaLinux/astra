@@ -6,30 +6,15 @@ from core.country_codes import is_valid_country_alpha2, normalize_country_alpha2
 from core.forms_base import StyledModelForm
 from core.freeipa.user import FreeIPAUser
 from core.models import Organization
-from core.user_labels import user_choice_from_freeipa
-
-ORGANIZATION_CONTACT_GROUP_DESCRIPTORS = (
-    {
-        "key": "business",
-        "label": "Business",
-        "description": "We will send legal and billing notices to this email address, unless you tell us otherwise.",
-    },
-    {
-        "key": "marketing",
-        "label": "PR and marketing",
-        "description": "We will contact this person about press releases and sponsor marketing benefits.",
-    },
-    {
-        "key": "technical",
-        "label": "Technical",
-        "description": "We will send technical notices to this email address, unless you tell us otherwise.",
-    },
-)
+from core.views_utils import normalize_freeipa_name
 
 
 def clean_representative_username(value: object, *, organization: Organization) -> str:
-    """An existing FreeIPA user who represents no other organization; empty leaves it unclaimed."""
-    username = str(value or "").strip()
+    """An existing FreeIPA user who represents no other organization; empty leaves it unclaimed.
+
+    Stored in FreeIPA's lowercase form, so it compares equal to the representative's session username.
+    """
+    username = normalize_freeipa_name(value)
     if not username:
         return ""
 
@@ -46,16 +31,8 @@ def clean_representative_username(value: object, *, organization: Organization) 
 
 
 class OrganizationEditForm(StyledModelForm):
-    representative = forms.ChoiceField(
-        required=False,
-        widget=forms.Select(
-            attrs={
-                "class": "form-select alx-select2",
-                "data-placeholder": "Search users…",
-            }
-        ),
-        help_text="Select the user who will be the organization's representative.",
-    )
+    # Picked through the representative search; clean_representative() checks the user exists.
+    representative = forms.CharField(required=False)
 
     class Meta:
         model = Organization
@@ -81,36 +58,6 @@ class OrganizationEditForm(StyledModelForm):
             "logo",
         )
 
-        labels = {
-            "business_contact_name": "Name",
-            "business_contact_email": "Email",
-            "business_contact_phone": "Phone",
-            "pr_marketing_contact_name": "Name",
-            "pr_marketing_contact_email": "Email",
-            "pr_marketing_contact_phone": "Phone",
-            "technical_contact_name": "Name",
-            "technical_contact_email": "Email",
-            "technical_contact_phone": "Phone",
-            "name": "Organization name",
-            "website_logo": "Website logo (URL)",
-            "website": "Website URL",
-            "street": "Street",
-            "city": "City",
-            "state": "State / Province / Region",
-            "postal_code": "Postal code",
-            "country_code": "Country code",
-            "billing_notes": "Billing notes",
-            "logo": "Accounts logo (upload)",
-        }
-
-        help_texts = {
-            "name": "This is the name we will display publicly for sponsor recognition.",
-            "website_logo": "Share a direct link to your logo file, or a link to your brand assets.",
-            "website": "Enter the URL you want your logo to link to (homepage or a dedicated landing page).",
-            "country_code": "Use a 2-letter ISO country code, for example US, CA, or DE.",
-            "billing_notes": "Printed on your sponsorship invoices, e.g. a purchase order (PO) number.",
-        }
-
         widgets = {
             "billing_notes": forms.Textarea(attrs={"rows": 3}),
         }
@@ -118,7 +65,6 @@ class OrganizationEditForm(StyledModelForm):
     @override
     def __init__(self, *args, **kwargs) -> None:
         self.can_select_representatives: bool = bool(kwargs.pop("can_select_representatives", False))
-        representative_search_url = kwargs.pop("representative_search_url", "")
         super().__init__(*args, **kwargs)
 
         self.fields["business_contact_name"].required = True
@@ -158,16 +104,8 @@ class OrganizationEditForm(StyledModelForm):
             # Representative is defaulted to the creator; only membership admins can change.
             del self.fields["representative"]
         else:
-            if representative_search_url:
-                self.fields["representative"].widget.attrs["data-ajax-url"] = representative_search_url
-
-            # Select2 uses AJAX, so only include currently-selected value as a choice.
-            current = ""
-            if self.is_bound:
-                current = str(self.data.get("representative") or "").strip()
-            else:
-                current = self.initial.get("representative", "")
-            self.fields["representative"].choices = [user_choice_from_freeipa(current)] if current else []
+            # Not a model field, so ModelForm doesn't take its initial value from the instance.
+            self.initial.setdefault("representative", self.instance.representative)
 
     def clean_country_code(self) -> str:
         normalized = normalize_country_alpha2(self.cleaned_data.get("country_code"))

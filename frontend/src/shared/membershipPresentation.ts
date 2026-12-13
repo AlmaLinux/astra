@@ -5,52 +5,6 @@ const MEMBERSHIP_TIER_CLASSES: Record<string, string> = {
   ruby: "membership-ruby",
 };
 
-function parseDate(value: string | null): Date | null {
-  if (!value) {
-    return null;
-  }
-
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) {
-    return null;
-  }
-
-  return parsed;
-}
-
-function formatUtcOffset(value: Date): string {
-  const timezoneOffsetMinutes = -value.getTimezoneOffset();
-  const offsetSign = timezoneOffsetMinutes >= 0 ? "+" : "-";
-  const absoluteOffsetMinutes = Math.abs(timezoneOffsetMinutes);
-  const offsetHours = String(Math.floor(absoluteOffsetMinutes / 60)).padStart(2, "0");
-  const offsetMinutes = String(absoluteOffsetMinutes % 60).padStart(2, "0");
-
-  return `UTC${offsetSign}${offsetHours}:${offsetMinutes}`;
-}
-
-function safeTimeZone(timezoneName: string): string {
-  return String(timezoneName || "").trim() || "UTC";
-}
-
-function dateTimeParts(value: Date, timezoneName: string, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormatPart[] {
-  return new Intl.DateTimeFormat("en-US", {
-    ...options,
-    timeZone: safeTimeZone(timezoneName),
-  }).formatToParts(value);
-}
-
-function partValue(parts: Intl.DateTimeFormatPart[], type: Intl.DateTimeFormatPartTypes): string {
-  return parts.find((part) => part.type === type)?.value || "";
-}
-
-function dateLabelFromParts(parts: Intl.DateTimeFormatPart[]): string {
-  const month = partValue(parts, "month");
-  const day = partValue(parts, "day");
-  const year = partValue(parts, "year");
-
-  return `${month} ${day} ${year}`;
-}
-
 // One label per MembershipLog.Action.
 const MEMBERSHIP_LOG_ACTION_LABELS: Record<string, string> = {
   requested: "Requested",
@@ -74,6 +28,18 @@ export function membershipLogActionLabel(action: string): string {
   return MEMBERSHIP_LOG_ACTION_LABELS[normalized] || normalized.replace(/_/g, " ");
 }
 
+// Mirrors MembershipTerminationFeedback.ReasonCategory.
+const TERMINATION_REASON_LABELS: Record<string, string> = {
+  privacy: "Privacy",
+  no_longer_needed: "No longer needed",
+  duplicate: "Duplicate membership",
+  other: "Other",
+};
+
+export function terminationReasonLabel(category: string): string {
+  return TERMINATION_REASON_LABELS[category] || category;
+}
+
 export function formatUsd(amount: number): string {
   return `$${amount.toLocaleString("en-US")}`;
 }
@@ -83,95 +49,25 @@ export function duesAmountError(amount: string, defaultUsd: number): string {
   return amount !== "" && Number(amount) > defaultUsd ? `The annual dues can't exceed the standard price of ${formatUsd(defaultUsd)}.` : "";
 }
 
-export function membershipTypeDescription(membershipType: { description: string; annualDuesUsd: number }): string {
-  const { description, annualDuesUsd } = membershipType;
-  if (!(annualDuesUsd > 0)) {
+export function membershipTypeDescription(membershipType: { description: string; annual_dues_usd: number }): string {
+  const { description, annual_dues_usd } = membershipType;
+  if (!(annual_dues_usd > 0)) {
     return description;
   }
 
-  const dues = `Annual dues: ${formatUsd(annualDuesUsd)} USD`;
+  const dues = `Annual dues: ${formatUsd(annual_dues_usd)} USD`;
   return description ? `${description} (${dues})` : dues;
 }
 
+// The badge classes of a held membership, coloured by tier.
 export function membershipTierClass(code: string): string {
-  return MEMBERSHIP_TIER_CLASSES[String(code || "").trim().toLowerCase()] || "membership-standard";
+  const tierClass = MEMBERSHIP_TIER_CLASSES[String(code || "").trim().toLowerCase()] || "membership-standard";
+  return `badge alx-status-badge ${tierClass} alx-status-badge--active`;
 }
 
-export function formatFullDate(value: string | null): string {
-  const parsed = parseDate(value);
-  if (!parsed) {
-    return "";
-  }
-
-  const parts = dateTimeParts(parsed, "UTC", {
-    month: "long",
-    day: "numeric",
-    year: "numeric",
-  });
-  return dateLabelFromParts(parts);
-}
-
-export function formatPreciseDateTime(value: string | null, timezoneName: string): string {
-  const parsed = parseDate(value);
-  if (!parsed) {
-    return "";
-  }
-
-  const parts = dateTimeParts(parsed, timezoneName, {
-    month: "long",
-    day: "numeric",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  });
-  const timeZoneLabel = safeTimeZone(timezoneName);
-  const date = dateLabelFromParts(parts);
-  const hour = partValue(parts, "hour");
-  const minute = partValue(parts, "minute");
-
-  return `${date} ${hour}:${minute} (${timeZoneLabel})`;
-}
-
-export function formatMembershipTimestamp(value: string | null): string {
-  const parsed = parseDate(value);
-  if (!parsed) {
-    return "";
-  }
-
-  const year = String(parsed.getFullYear());
-  const month = String(parsed.getMonth() + 1).padStart(2, "0");
-  const day = String(parsed.getDate()).padStart(2, "0");
-  const hour = String(parsed.getHours()).padStart(2, "0");
-  const minute = String(parsed.getMinutes()).padStart(2, "0");
-  const utcOffset = formatUtcOffset(parsed);
-
-  return `${year}-${month}-${day} ${hour}:${minute} ${utcOffset}`;
-}
-
-export function formatFixedCurrentTime(date: Date, timezoneName: string): string {
-  const parts = dateTimeParts(date, timezoneName, {
-    weekday: "long",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hourCycle: "h23",
-  });
-  const weekday = partValue(parts, "weekday");
-  const hour = partValue(parts, "hour");
-  const minute = partValue(parts, "minute");
-  const second = partValue(parts, "second");
-
-  return `${weekday} ${hour}:${minute}:${second}`;
-}
-
-export function formatDateInputValue(value: string | null): string {
-  const parsed = parseDate(value);
-  if (!parsed) {
-    return "";
-  }
-
-  return parsed.toISOString().slice(0, 10);
+// The membership request form, with the tier pre-selected.
+export function membershipRequestActionUrl(membershipRequestUrl: string, membershipTypeCode: string): string {
+  return `${membershipRequestUrl}?${new URLSearchParams({ membership_type: membershipTypeCode })}`;
 }
 
 export function pendingMembershipBadge(status: string, isOwner: boolean): { label: string; className: string } {

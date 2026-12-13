@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import logging
+from typing import Literal
 
 from django.core.cache import cache
-from python_freeipa import ClientMeta, exceptions
+from python_freeipa import exceptions
 
 from core.freeipa.client import _with_freeipa_service_client_retry
 from core.freeipa.exceptions import FreeIPAOperationFailed
@@ -14,24 +15,11 @@ from core.freeipa.utils import (
     _clean_str_list,
     _invalidate_agreement_cache,
     _invalidate_agreements_list_cache,
-    _raise_if_freeipa_failed,
 )
 from core.ipa_utils import bool_from_ipa
 from core.logging_extras import current_exception_log_fields
 
 logger = logging.getLogger("core.backends")
-
-
-def _normalize_agreement_username(username: str) -> str:
-    return username.strip().lower()
-
-
-def _normalized_agreement_users(users: list[str]) -> set[str]:
-    return {
-        normalized
-        for normalized in (_normalize_agreement_username(user) for user in users)
-        if normalized
-    }
 
 
 class FreeIPAFASAgreement(_FreeIPAClientMixin):
@@ -60,10 +48,14 @@ class FreeIPAFASAgreement(_FreeIPAClientMixin):
             self._agreement_data,
             keys=("member_group", "member", "membergroup"),
         )
-        self.users = self._multi_value_first_present(
-            self._agreement_data,
-            keys=("memberuser_user", "memberuser", "member_user"),
-        )
+        # Lowercased like FreeIPA usernames, so callers can test `username in agreement.users`.
+        self.users = [
+            user.lower()
+            for user in self._multi_value_first_present(
+                self._agreement_data,
+                keys=("memberuser_user", "memberuser", "member_user"),
+            )
+        ]
 
     @staticmethod
     def _multi_value_first_present(source: dict[str, object], *, keys: tuple[str, ...]) -> list[str]:
@@ -218,127 +210,47 @@ class FreeIPAFASAgreement(_FreeIPAClientMixin):
             )
             raise
 
-    def add_group(self, group_cn: str) -> None:
-        try:
-            def _do(client: ClientMeta):
-                try:
-                    return self._rpc(client, "fasagreement_add_group", [self.cn], {"group": group_cn})
-                except Exception:
-                    return self._rpc(client, "fasagreement_add_group", [self.cn], {"groups": group_cn})
+    def _change_membership(self, *, add: bool, kind: Literal["user", "group"], name: str) -> None:
+        """Link a user or group to this agreement (or unlink it) and confirm FreeIPA applied it."""
 
-            res = _with_freeipa_service_client_retry(self.get_client, _do)
-            _raise_if_freeipa_failed(res, action="fasagreement_add_group", subject=f"agreement={self.cn} group={group_cn}")
-            _invalidate_agreement_cache(self.cn)
-            _invalidate_agreements_list_cache()
+        # freeipa-fas names the member option after the member type, singular.
+        action = f"fasagreement_{'add' if add else 'remove'}_{kind}"
+        self._mutate(
+            lambda client: self._rpc(client, action, [self.cn], {kind: name}),
+            action=action,
+            subject=f"agreement={self.cn} {kind}={name}",
+        )
+        _invalidate_agreement_cache(self.cn)
+        _invalidate_agreements_list_cache()
 
-            fresh = type(self).get(self.cn)
-            if not fresh or group_cn not in set(fresh.groups):
-                raise FreeIPAOperationFailed(
-                    f"FreeIPA fasagreement_add_group did not persist (agreement={self.cn} group={group_cn})"
-                )
+        fresh = type(self).get(self.cn)
+        if fresh is None:
+            linked = False
+        elif kind == "user":
+            linked = name.strip().lower() in fresh.users
+        else:
+            linked = name in fresh.groups
+        # A missing agreement only contradicts an add: nothing is linked to it.
+        if linked != add and (fresh is not None or add):
+            message = f"FreeIPA {action} did not persist (agreement={self.cn} {kind}={name})"
+            logger.error(message)
+            raise FreeIPAOperationFailed(message)
 
+        if fresh is not None:
             self.groups = list(fresh.groups)
-        except Exception:
-            logger.exception(
-                "Failed to add group to FAS agreement cn=%s group=%s",
-                self.cn,
-                group_cn,
-                extra=current_exception_log_fields(),
-            )
-            raise
+            self.users = list(fresh.users)
+
+    def add_group(self, group_cn: str) -> None:
+        self._change_membership(add=True, kind="group", name=group_cn)
 
     def remove_group(self, group_cn: str) -> None:
-        try:
-            def _do(client: ClientMeta):
-                try:
-                    return self._rpc(client, "fasagreement_remove_group", [self.cn], {"group": group_cn})
-                except Exception:
-                    return self._rpc(client, "fasagreement_remove_group", [self.cn], {"groups": group_cn})
-
-            res = _with_freeipa_service_client_retry(self.get_client, _do)
-            _raise_if_freeipa_failed(res, action="fasagreement_remove_group", subject=f"agreement={self.cn} group={group_cn}")
-            _invalidate_agreement_cache(self.cn)
-            _invalidate_agreements_list_cache()
-
-            fresh = type(self).get(self.cn)
-            if fresh and group_cn in set(fresh.groups):
-                raise FreeIPAOperationFailed(
-                    f"FreeIPA fasagreement_remove_group did not persist (agreement={self.cn} group={group_cn})"
-                )
-
-            if fresh:
-                self.groups = list(fresh.groups)
-        except Exception:
-            logger.exception(
-                "Failed to remove group from FAS agreement cn=%s group=%s",
-                self.cn,
-                group_cn,
-                extra=current_exception_log_fields(),
-            )
-            raise
+        self._change_membership(add=False, kind="group", name=group_cn)
 
     def add_user(self, username: str) -> None:
-        try:
-            normalized_username = _normalize_agreement_username(username)
-
-            def _do(client: ClientMeta):
-                try:
-                    return self._rpc(client, "fasagreement_add_user", [self.cn], {"user": username})
-                except Exception:
-                    return self._rpc(client, "fasagreement_add_user", [self.cn], {"users": username})
-
-            res = _with_freeipa_service_client_retry(self.get_client, _do)
-            _raise_if_freeipa_failed(res, action="fasagreement_add_user", subject=f"agreement={self.cn} user={username}")
-            _invalidate_agreement_cache(self.cn)
-            _invalidate_agreements_list_cache()
-
-            fresh = type(self).get(self.cn)
-            if not fresh or normalized_username not in _normalized_agreement_users(fresh.users):
-                raise FreeIPAOperationFailed(
-                    f"FreeIPA fasagreement_add_user did not persist (agreement={self.cn} user={username})"
-                )
-
-            self.users = list(fresh.users)
-        except Exception:
-            logger.exception(
-                "Failed to add user to FAS agreement cn=%s user=%s",
-                self.cn,
-                username,
-                extra=current_exception_log_fields(),
-            )
-            raise
+        self._change_membership(add=True, kind="user", name=username)
 
     def remove_user(self, username: str) -> None:
-        try:
-            normalized_username = _normalize_agreement_username(username)
-
-            def _do(client: ClientMeta):
-                try:
-                    return self._rpc(client, "fasagreement_remove_user", [self.cn], {"user": username})
-                except Exception:
-                    return self._rpc(client, "fasagreement_remove_user", [self.cn], {"users": username})
-
-            res = _with_freeipa_service_client_retry(self.get_client, _do)
-            _raise_if_freeipa_failed(res, action="fasagreement_remove_user", subject=f"agreement={self.cn} user={username}")
-            _invalidate_agreement_cache(self.cn)
-            _invalidate_agreements_list_cache()
-
-            fresh = type(self).get(self.cn)
-            if fresh and normalized_username in _normalized_agreement_users(fresh.users):
-                raise FreeIPAOperationFailed(
-                    f"FreeIPA fasagreement_remove_user did not persist (agreement={self.cn} user={username})"
-                )
-
-            if fresh:
-                self.users = list(fresh.users)
-        except Exception:
-            logger.exception(
-                "Failed to remove user from FAS agreement cn=%s user=%s",
-                self.cn,
-                username,
-                extra=current_exception_log_fields(),
-            )
-            raise
+        self._change_membership(add=False, kind="user", name=username)
 
     def delete(self) -> None:
         try:

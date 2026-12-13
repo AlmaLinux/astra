@@ -6,7 +6,6 @@ from django.test import TestCase
 from django.utils import timezone
 
 from core.freeipa.user import FreeIPAUser
-from core.membership import FreeIPACallerMode, FreeIPAMissingUserPolicy
 from core.membership_request_workflow import (
     approve_membership_request,
     ignore_membership_request,
@@ -348,6 +347,4 @@ class MembershipRequestWorkflowRaceConditionTests(TestCase):
                 old_group_cn_to_remove="almalinux-gold",
                 membership_request_id=membership_request.pk,
                 log_prefix="approve_membership_request",
-                caller_mode=FreeIPACallerMode.raise_on_error,
-                missing_user_policy=FreeIPAMissingUserPolicy.treat_as_error,
             )

@@ -1,34 +1,13 @@
 import "vite/modulepreload-polyfill";
 
-import { createApp, type App } from "vue";
+import type { App } from "vue";
 
 import ElectionVotePage from "../election-vote/ElectionVotePage.vue";
-import { readElectionVoteBootstrap, type ElectionVoteBootstrap } from "../election-vote/types";
+import { readElectionVoteBootstrap } from "../election-vote/types";
+import { mountPage, onDomReady } from "../shared/mountPage";
 
 export function mountElectionVotePage(root: HTMLElement | null): App<Element> | null {
-  if (root === null) {
-    return null;
-  }
-
-  const bootstrap = readElectionVoteBootstrap(root);
-  if (bootstrap === null) {
-    return null;
-  }
-
-  const app = createApp(ElectionVotePage, {
-    bootstrap,
-  } satisfies { bootstrap: ElectionVoteBootstrap });
-  app.mount(root);
-  return app;
+  return mountPage(root, ElectionVotePage, readElectionVoteBootstrap);
 }
 
-function mountFromDocument(): void {
-  const root = document.querySelector<HTMLElement>("[data-election-vote-root]");
-  mountElectionVotePage(root);
-}
-
-if (document.readyState === "loading") {
-  document.addEventListener("DOMContentLoaded", mountFromDocument, { once: true });
-} else {
-  mountFromDocument();
-}
+onDomReady(() => mountElectionVotePage(document.querySelector<HTMLElement>("[data-election-vote-root]")));

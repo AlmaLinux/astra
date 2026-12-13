@@ -21,15 +21,13 @@ describe("mountMembershipSponsorsPage", () => {
   it("mounts when required sponsors bootstrap data exists", () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => new Response(JSON.stringify({ draw: 1, recordsTotal: 0, recordsFiltered: 0, data: [] }))),
+      vi.fn(async () => new Response(JSON.stringify({ draw: 1, records_total: 0, records_filtered: 0, data: [] }))),
     );
 
     const root = buildRoot({
       "data-membership-sponsors-api-url": "/api/v1/membership/sponsors",
       "data-membership-sponsors-page-size": "25",
       "data-membership-sponsors-initial-q": "",
-      "data-membership-sponsors-organization-detail-url-template": "/organization/__organization_id__/",
-      "data-membership-sponsors-user-profile-url-template": "/user/__username__/",
     });
 
     const app = mountMembershipSponsorsPage(root);
@@ -41,8 +39,6 @@ describe("mountMembershipSponsorsPage", () => {
   it("does not mount when required bootstrap data is missing", () => {
     const root = buildRoot({
       "data-membership-sponsors-page-size": "25",
-      "data-membership-sponsors-organization-detail-url-template": "/organization/__organization_id__/",
-      "data-membership-sponsors-user-profile-url-template": "/user/__username__/",
     });
 
     const app = mountMembershipSponsorsPage(root);

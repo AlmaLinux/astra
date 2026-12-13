@@ -41,21 +41,12 @@ describe("mountElectionsPage", () => {
       vi.fn(async () =>
         new Response(
           JSON.stringify({
-            can_manage_elections: false,
             items: [],
             pagination: {
               count: 0,
               page: 1,
               num_pages: 1,
-              page_numbers: [1],
-              show_first: false,
-              show_last: false,
-              has_previous: false,
-              has_next: false,
-              previous_page_number: null,
-              next_page_number: null,
-              start_index: 0,
-              end_index: 0,
+              page_size: 30,
             },
           }),
         ),
@@ -65,7 +56,6 @@ describe("mountElectionsPage", () => {
 
     const root = buildRoot({
       "data-elections-api-url": "/api/v1/elections",
-      "data-elections-detail-url-template": "/elections/__election_id__/",
       "data-elections-edit-url-template": "/elections/__election_id__/edit/",
     });
 

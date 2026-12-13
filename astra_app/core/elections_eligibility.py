@@ -1,6 +1,6 @@
 import datetime
 import logging
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from typing import Literal, TypedDict
 
@@ -53,9 +53,11 @@ class CandidateValidationResult:
 
 @dataclass(frozen=True)
 class EligibilityFacts:
+    """What a user's vote-bearing memberships (at least one) mean for an election."""
+
     weight: int
-    term_start_at: datetime.datetime | None
-    has_any_vote_eligible: bool
+    # When the earliest of those memberships started.
+    term_start_at: datetime.datetime
     has_active_vote_eligible_at_reference: bool
 
 
@@ -63,7 +65,8 @@ class EligibilityFacts:
 class VoteWeightLine:
     """A single membership contributing to a voter's weight."""
 
-    label: str
+    membership_type_name: str
+    # The represented organization's name; "" for the voter's own membership.
     org_name: str
     votes: int
 
@@ -96,6 +99,47 @@ def _membership_is_old_enough(*, created_at: datetime.datetime | None, cutoff: d
     return created_at_utc_day <= cutoff
 
 
+def _counts_at(membership: Membership, *, reference_datetime: datetime.datetime, cutoff: datetime.datetime) -> bool:
+    """Whether a vote-bearing membership contributes its votes to an election at this reference time."""
+    return membership.expires_at > reference_datetime and _membership_is_old_enough(
+        created_at=membership.created_at,
+        cutoff=cutoff,
+    )
+
+
+def _vote_bearing_memberships(*, username: str | None = None) -> Iterator[tuple[str, Membership]]:
+    """Yield ``(voter username, membership)`` for every membership whose type carries votes.
+
+    Individual memberships vote through their member and organization memberships through the
+    organization's representative, so a representative's username may be "" (none set).
+    Individual memberships come first; each group is in display order. ``username`` limits
+    the result to one voter.
+    """
+    memberships = (
+        Membership.objects.select_related("membership_type", "target_organization")
+        .filter(membership_type__enabled=True, membership_type__votes__gt=0)
+        .order_by(
+            "membership_type__category__sort_order",
+            "membership_type__sort_order",
+            "membership_type__code",
+            "pk",
+        )
+    )
+    individual = memberships.filter(membership_type__category__is_individual=True).exclude(target_username="")
+    organization = memberships.filter(
+        target_organization__isnull=False,
+        membership_type__category__is_organization=True,
+    )
+    if username is not None:
+        individual = individual.filter(target_username__iexact=username)
+        organization = organization.filter(target_organization__representative__iexact=username)
+
+    for membership in individual:
+        yield membership.target_username.lower(), membership
+    for membership in organization:
+        yield membership.target_organization.representative, membership
+
+
 def _eligibility_facts_cache_key(*, election_id: int, election_state: str) -> str:
     return f"election_eligibility_facts:v1:election:{election_id}:state:{election_state}"
 
@@ -110,86 +154,29 @@ def _compute_eligibility_facts_by_username(*, election: Election) -> dict[str, E
 
     weights_by_username: dict[str, int] = {}
     term_start_by_username: dict[str, datetime.datetime] = {}
-    has_any_vote_eligible: set[str] = set()
     has_active_vote_eligible_at_reference: set[str] = set()
 
-    memberships = Membership.objects.filter(
-        membership_type__category__is_individual=True,
-        membership_type__enabled=True,
-        membership_type__votes__gt=0,
-    ).values("target_username", "created_at", "expires_at", "membership_type__votes")
-    for row in memberships:
-        # Mirror memberships count as individual but may belong to an organization.
-        username = row["target_username"].lower()
+    for username, membership in _vote_bearing_memberships():
         if not username:
             continue
-
-        votes = int(row.get("membership_type__votes") or 0)
-        if votes <= 0:
-            continue
-
-        has_any_vote_eligible.add(username)
-
-        start_at = row.get("created_at")
-        if isinstance(start_at, datetime.datetime):
-            if username not in term_start_by_username or start_at < term_start_by_username[username]:
-                term_start_by_username[username] = start_at
-
-        is_active_at_reference = row["expires_at"] > reference_datetime
-        if is_active_at_reference:
-            has_active_vote_eligible_at_reference.add(username)
-
-        created_at = start_at if isinstance(start_at, datetime.datetime) else None
-        if is_active_at_reference and _membership_is_old_enough(created_at=created_at, cutoff=cutoff):
-            weights_by_username[username] = weights_by_username.get(username, 0) + votes
-
-    org_memberships = (
-        Membership.objects.select_related("target_organization", "membership_type")
-        .filter(
-            target_organization__isnull=False,
-            membership_type__enabled=True,
-            membership_type__votes__gt=0,
-            membership_type__category__is_organization=True,
-        )
-        .only(
-            "target_organization__representative",
-            "membership_type__votes",
-            "created_at",
-            "expires_at",
-        )
-    )
-    for membership in org_memberships:
-        username = membership.target_organization.representative.lower()
-        if not username:
-            continue
-
-        votes = int(membership.membership_type.votes or 0)
-        if votes <= 0:
-            continue
-
-        has_any_vote_eligible.add(username)
 
         start_at = membership.created_at
-        if isinstance(start_at, datetime.datetime):
-            if username not in term_start_by_username or start_at < term_start_by_username[username]:
-                term_start_by_username[username] = start_at
+        if username not in term_start_by_username or start_at < term_start_by_username[username]:
+            term_start_by_username[username] = start_at
 
-        is_active_at_reference = membership.expires_at > reference_datetime
-        if is_active_at_reference:
+        if membership.expires_at > reference_datetime:
             has_active_vote_eligible_at_reference.add(username)
 
-        if is_active_at_reference and _membership_is_old_enough(created_at=start_at, cutoff=cutoff):
-            weights_by_username[username] = weights_by_username.get(username, 0) + votes
+        if _counts_at(membership, reference_datetime=reference_datetime, cutoff=cutoff):
+            weights_by_username[username] = weights_by_username.get(username, 0) + membership.membership_type.votes
 
-    usernames = set(weights_by_username) | set(term_start_by_username) | has_any_vote_eligible | has_active_vote_eligible_at_reference
     return {
         username: EligibilityFacts(
             weight=weights_by_username.get(username, 0),
-            term_start_at=term_start_by_username.get(username),
-            has_any_vote_eligible=username in has_any_vote_eligible,
+            term_start_at=term_start_at,
             has_active_vote_eligible_at_reference=username in has_active_vote_eligible_at_reference,
         )
-        for username in usernames
+        for username, term_start_at in term_start_by_username.items()
     }
 
 
@@ -252,22 +239,6 @@ def _get_required_group(*, group_cn: str, require_fresh: bool, missing_message: 
         _raise_misconfigured(missing_message, exc)
 
 
-def _eligible_voters_from_memberships(*, election: Election, require_fresh: bool = False) -> list[EligibleVoter]:
-    facts_by_username = _eligibility_facts_by_username(
-        election=election,
-        require_fresh=require_fresh,
-    )
-
-    return [
-        EligibleVoter(username=username, weight=weight)
-        for username, weight in sorted(
-            ((username, facts.weight) for username, facts in facts_by_username.items()),
-            key=lambda kv: kv[0].lower(),
-        )
-        if weight > 0
-    ]
-
-
 def _freeipa_group_recursive_member_usernames(
     *,
     group_cn: str,
@@ -301,10 +272,12 @@ def eligible_voters_from_memberships(
     eligible_group_cn: str | None = None,
     require_fresh: bool = False,
 ) -> list[EligibleVoter]:
-    eligible = _eligible_voters_from_memberships(
-        election=election,
-        require_fresh=require_fresh,
-    )
+    facts_by_username = _eligibility_facts_by_username(election=election, require_fresh=require_fresh)
+    eligible = [
+        EligibleVoter(username=username, weight=facts.weight)
+        for username, facts in sorted(facts_by_username.items())
+        if facts.weight > 0
+    ]
 
     group_cn = (election.eligible_group_cn if eligible_group_cn is None else eligible_group_cn).strip()
     if not group_cn:
@@ -333,89 +306,19 @@ def vote_weight_breakdown_for_username(*, election: Election, username: str) -> 
     """
     if not username:
         return []
-    username_lower = username.lower()
 
     reference_datetime = _election_reference_datetime(election=election)
     cutoff = _membership_age_cutoff(reference_datetime=reference_datetime)
 
-    lines: list[VoteWeightLine] = []
-
-    individual_memberships = (
-        Membership.objects.select_related("membership_type")
-        .filter(
-            target_username__iexact=username_lower,
-            membership_type__category__is_individual=True,
-            membership_type__enabled=True,
-            membership_type__votes__gt=0,
+    return [
+        VoteWeightLine(
+            membership_type_name=membership.membership_type.name,
+            org_name=membership.target_organization.name if membership.target_organization is not None else "",
+            votes=membership.membership_type.votes,
         )
-        .order_by(
-            "membership_type__category__sort_order",
-            "membership_type__sort_order",
-            "membership_type__code",
-            "pk",
-        )
-        .only(
-            "created_at",
-            "expires_at",
-            "membership_type__name",
-            "membership_type__votes",
-        )
-    )
-    for membership in individual_memberships:
-        votes = int(membership.membership_type.votes or 0)
-        if votes <= 0:
-            continue
-
-        if membership.expires_at <= reference_datetime:
-            continue
-
-        if not _membership_is_old_enough(created_at=membership.created_at, cutoff=cutoff):
-            continue
-
-        lines.append(VoteWeightLine(label=membership.membership_type.name, org_name="", votes=votes))
-
-    org_memberships = (
-        Membership.objects.select_related("target_organization", "membership_type")
-        .filter(
-            target_organization__isnull=False,
-            target_organization__representative__iexact=username_lower,
-            membership_type__enabled=True,
-            membership_type__votes__gt=0,
-            membership_type__category__is_organization=True,
-        )
-        .order_by(
-            "membership_type__category__sort_order",
-            "membership_type__sort_order",
-            "membership_type__code",
-            "pk",
-        )
-        .only(
-            "target_organization__name",
-            "created_at",
-            "expires_at",
-            "membership_type__name",
-            "membership_type__votes",
-        )
-    )
-    for membership in org_memberships:
-        if membership.target_organization is None:
-            continue
-
-        votes = int(membership.membership_type.votes or 0)
-        if votes <= 0:
-            continue
-
-        if membership.expires_at <= reference_datetime:
-            continue
-
-        if not _membership_is_old_enough(created_at=membership.created_at, cutoff=cutoff):
-            continue
-
-        lines.append(
-            VoteWeightLine(label=membership.membership_type.name, org_name=membership.target_organization.name, votes=votes)
-        )
-
-    return lines
+        for _username, membership in _vote_bearing_memberships(username=username)
+        if _counts_at(membership, reference_datetime=reference_datetime, cutoff=cutoff)
+    ]
 
 
 def election_committee_disqualification(
@@ -440,19 +343,6 @@ def election_committee_disqualification(
     nominator_conflicts = {username for username in nominator_usernames if username.lower() in committee_usernames}
 
     return candidate_conflicts, nominator_conflicts
-
-
-def start_eligible_voters(
-    *,
-    election: Election,
-    eligible_group_cn: str | None = None,
-    require_fresh: bool = False,
-) -> list[EligibleVoter]:
-    return eligible_voters_from_memberships(
-        election=election,
-        eligible_group_cn=eligible_group_cn,
-        require_fresh=require_fresh,
-    )
 
 
 def eligible_candidate_usernames(
@@ -494,32 +384,13 @@ def eligible_nominator_organization_ids(*, election: Election, require_fresh: bo
     reference_datetime = _election_reference_datetime(election=election)
     cutoff = _membership_age_cutoff(reference_datetime=reference_datetime)
 
-    org_memberships = Membership.objects.filter(
-        target_organization__isnull=False,
-        membership_type__enabled=True,
-        membership_type__votes__gt=0,
-        membership_type__category__is_organization=True,
-    ).values("target_organization_id", "created_at", "expires_at")
-
-    organization_ids: set[int] = set()
-    for membership in org_memberships:
-        organization_id_raw = membership.get("target_organization_id")
-        if not isinstance(organization_id_raw, int) or organization_id_raw <= 0:
-            continue
-
-        if membership["expires_at"] <= reference_datetime:
-            continue
-
-        created_at = membership.get("created_at")
-        if not isinstance(created_at, datetime.datetime):
-            continue
-
-        if not _membership_is_old_enough(created_at=created_at, cutoff=cutoff):
-            continue
-
-        organization_ids.add(organization_id_raw)
-
-    return organization_ids
+    # Organizations nominate in their own right, whether or not a representative is set.
+    return {
+        membership.target_organization_id
+        for _username, membership in _vote_bearing_memberships()
+        if membership.target_organization_id is not None
+        and _counts_at(membership, reference_datetime=reference_datetime, cutoff=cutoff)
+    }
 
 
 def validate_candidates_for_election(
@@ -598,29 +469,19 @@ def ineligible_voters_with_reasons(*, election: Election) -> list[IneligibleVote
     - "expired": membership/sponsorship expired before the reference datetime
     - "too_new": membership/sponsorship is too recent to meet the minimum age
     """
-    eligible = _eligible_voters_from_memberships(election=election)
-    eligible_usernames_lower = {v.username.lower() for v in eligible if v.username.strip()}
-
     reference_datetime = _election_reference_datetime(election=election)
     facts_by_username = _eligibility_facts_by_username(election=election)
 
     # Determine the electorate: group members if eligible_group_cn is set, else all FreeIPA users.
     group_cn = election.eligible_group_cn
     if group_cn:
-        electorate = {
-            u.lower()
-            for u in _freeipa_group_recursive_member_usernames(
-                group_cn=group_cn,
-                require_fresh=False,
-                missing_message=ELIGIBLE_GROUP_MISSING_MESSAGE,
-            )
-        }
+        electorate = _freeipa_group_recursive_member_usernames(
+            group_cn=group_cn,
+            require_fresh=False,
+            missing_message=ELIGIBLE_GROUP_MISSING_MESSAGE,
+        )
     else:
         electorate = {u.username.lower() for u in snapshot_freeipa_users() if u.username}
-
-    # Apply the group filter to the eligible set (same as eligible_voters_from_memberships).
-    if group_cn:
-        eligible_usernames_lower = {u for u in eligible_usernames_lower if u in electorate}
 
     min_age_days = int(settings.ELECTION_ELIGIBILITY_MIN_MEMBERSHIP_AGE_DAYS)
     election_start_day = timezone.localtime(election.start_datetime).date()
@@ -628,31 +489,26 @@ def ineligible_voters_with_reasons(*, election: Election) -> list[IneligibleVote
 
     result: list[IneligibleVoter] = []
     for username in sorted(electorate):
-        if username in eligible_usernames_lower:
+        facts = facts_by_username.get(username)
+        if facts is not None and facts.weight > 0:
             continue
 
         term_start_date: str = "Unknown"
         days_at_start: int | Literal[""] = ""
         days_short: int | Literal[""] = ""
 
-        facts = facts_by_username.get(username)
-        start_at = facts.term_start_at if facts is not None else None
-        term_start_day: datetime.date | None = None
-        if isinstance(start_at, datetime.datetime):
-            term_start_day = timezone.localtime(start_at).date()
+        reason: Literal["no_membership", "expired", "too_new"]
+        if facts is None:
+            reason = "no_membership"
+        else:
+            term_start_day = timezone.localtime(facts.term_start_at).date()
             term_start_date = term_start_day.isoformat()
             days_at_start = (election_start_day - term_start_day).days
-
-        reason: Literal["no_membership", "expired", "too_new"]
-        if facts is None or not facts.has_any_vote_eligible:
-            reason = "no_membership"
-        elif not facts.has_active_vote_eligible_at_reference:
-            reason = "expired"
-        else:
-            reason = "too_new"
-            if term_start_day is not None:
-                days_at_reference = (reference_day - term_start_day).days
-                days_short = max(0, min_age_days - days_at_reference)
+            if not facts.has_active_vote_eligible_at_reference:
+                reason = "expired"
+            else:
+                reason = "too_new"
+                days_short = max(0, min_age_days - (reference_day - term_start_day).days)
 
         result.append(
             {

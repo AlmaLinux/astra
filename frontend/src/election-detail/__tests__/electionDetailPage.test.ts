@@ -2,7 +2,7 @@ import { mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import ElectionDetailSummaryPage from "../ElectionDetailSummaryPage.vue";
-import type { ElectionDetailBootstrap } from "../types";
+import type { ElectionDetailBootstrap, ElectionInfoPayload, ElectionManageUrls } from "../types";
 
 function flushPromises(): Promise<void> {
   return new Promise((resolve) => {
@@ -13,19 +13,285 @@ function flushPromises(): Promise<void> {
 const bootstrap: ElectionDetailBootstrap = {
   infoApiUrl: "/api/v1/elections/1/detail",
   candidatesApiUrl: "/api/v1/elections/1/candidates",
-  userProfileUrlTemplate: "/user/__username__/",
+  voteUrl: "/elections/1/vote/",
+  membershipRequestUrl: "/membership/request/",
+  auditLogUrl: "/elections/1/audit/",
+  publicBallotsUrl: "/elections/1/public/ballots.json",
+  publicAuditUrl: "/elections/1/public/audit.json",
+  manage: null,
 };
 
+const emptyCandidatesResponse = {
+  candidates: {
+    items: [],
+    pagination: {
+      count: 0,
+      page: 1,
+      num_pages: 1,
+      page_size: 30,
+    },
+  },
+};
+
+function openElection(overrides: Partial<ElectionInfoPayload> = {}): ElectionInfoPayload {
+  return {
+    id: 1,
+    name: "Board election",
+    description: "",
+    url: "",
+    status: "open",
+    start_datetime: "2026-04-01T10:00:00+00:00",
+    end_datetime: "2026-04-10T10:00:00+00:00",
+    viewer_timezone: "UTC",
+    number_of_seats: 1,
+    quorum: 10,
+    eligible_group_cn: "voters",
+    can_vote: false,
+    viewer_email: null,
+    credential_issued_at: null,
+    eligibility_min_membership_age_days: 30,
+    show_turnout_chart: false,
+    turnout_stats: null,
+    turnout_rows: [],
+    exclusion_groups: [],
+    election_is_finished: false,
+    tally_winners: [],
+    empty_seats: 0,
+    ...overrides,
+  };
+}
+
+const manage: ElectionManageUrls = {
+  extendApiUrl: "/api/v1/elections/1/extend-end",
+  concludeApiUrl: "/api/v1/elections/1/conclude",
+  autoEndApiUrl: "/api/v1/elections/1/auto-end",
+  tallyApiUrl: "/api/v1/elections/1/tally",
+  startApiUrl: "/api/v1/elections/1/start",
+  startPreviewApiUrl: "/api/v1/elections/1/start-preview",
+  startProgressApiUrl: "/api/v1/elections/1/mail-progress?kind=start",
+  autoStartApiUrl: "/api/v1/elections/1/auto-start",
+  completeStartApiUrl: "/api/v1/elections/1/complete-start",
+  reminderProgressApiUrl: "/api/v1/elections/1/mail-progress?kind=reminder",
+  eligibleVotersApiUrl: "/api/v1/elections/1/eligible-voters",
+  ineligibleVotersApiUrl: "/api/v1/elections/1/ineligible-voters",
+  sendMailCredentialsApiUrl: "/api/v1/elections/1/send-mail-credentials",
+  credentialEmailTemplateApiUrl: "/api/v1/elections/1/credential-email-template",
+  credentialEmailPreviewUrl: "/api/v1/elections/1/email-render-preview",
+  templateSaveUrlTemplate: null,
+  templateSaveAsUrl: null,
+};
+
+/** The election API answers with each of `elections` in turn; `others` answers the action endpoints by URL. */
+function stubManagerFetch(elections: ElectionInfoPayload[], others: Record<string, object>) {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url === bootstrap.infoApiUrl) {
+      return new Response(JSON.stringify({ election: elections.length > 1 ? elections.shift() : elections[0] }));
+    }
+    if (url in others) {
+      return new Response(JSON.stringify(others[url]));
+    }
+    if (url.startsWith(manage.eligibleVotersApiUrl)) {
+      return new Response(JSON.stringify({
+        eligible_voters: { items: [], usernames: [], pagination: emptyCandidatesResponse.candidates.pagination, pending_voter_count: 0 },
+      }));
+    }
+    return new Response(JSON.stringify(emptyCandidatesResponse));
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+function infoCallCount(fetchMock: ReturnType<typeof vi.fn>): number {
+  return fetchMock.mock.calls.filter(([input]) => String(input) === bootstrap.infoApiUrl).length;
+}
+
+function actionButton(label: string): HTMLButtonElement {
+  const button = [...document.querySelectorAll<HTMLButtonElement>("[data-election-detail-actions] button")]
+    .find((candidate) => candidate.textContent?.trim() === label);
+  if (button === undefined) {
+    throw new Error(`No "${label}" action.`);
+  }
+  return button;
+}
+
+async function confirmByName(idPrefix: string): Promise<void> {
+  const confirm = document.querySelector<HTMLInputElement>(`#${idPrefix}-confirm`);
+  if (confirm === null) {
+    throw new Error(`The ${idPrefix} modal did not open.`);
+  }
+  confirm.value = "Board election";
+  confirm.dispatchEvent(new Event("input"));
+  await flushPromises();
+  document.querySelector(`#${idPrefix}-election-modal form`)?.dispatchEvent(new Event("submit", { cancelable: true }));
+  await flushPromises();
+  await flushPromises();
+  await flushPromises();
+}
+
+async function mountManagerPage() {
+  const wrapper = mount(ElectionDetailSummaryPage, {
+    props: { bootstrap: { ...bootstrap, manage } },
+    attachTo: document.querySelector<HTMLElement>("[data-test-mount-root]") ?? undefined,
+  });
+  await flushPromises();
+  await flushPromises();
+  return wrapper;
+}
+
+const originalLocation = window.location;
+
 describe("ElectionDetailSummaryPage", () => {
+  let reload: ReturnType<typeof vi.fn>;
+
   beforeEach(() => {
-    document.body.innerHTML = '<div data-test-mount-root></div><div class="row" data-election-detail-wide-sections></div>';
+    document.body.innerHTML = [
+      "<div data-election-detail-interrupted-start></div>",
+      "<div data-test-mount-root></div>",
+      "<div data-election-detail-actions></div>",
+      '<div class="row" data-election-detail-wide-sections></div>',
+      "<div data-election-detail-voters></div>",
+    ].join("");
+    // Lifecycle actions must update the page in place; any reload is a failure.
+    reload = vi.fn();
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { href: "http://localhost/elections/1/", pathname: "/elections/1/", search: "", reload },
+    });
   });
 
   afterEach(() => {
+    Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
     delete (window as Window & { Chart?: unknown }).Chart;
     document.body.innerHTML = "";
     vi.useRealTimers();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it("starts the election and updates the page in place", async () => {
+    const fetchMock = stubManagerFetch(
+      [
+        openElection({ status: "draft", auto_start_enabled: false, auto_end_enabled: false, interrupted_start: null }),
+        openElection({ auto_start_enabled: false, auto_end_enabled: false, interrupted_start: null }),
+      ],
+      {
+        [manage.startPreviewApiUrl]: {
+          ok: true,
+          start_preview: { election_name: "Board election", number_of_seats: 1, candidate_count: 1, eligible_voter_count: 2 },
+        },
+        [manage.startApiUrl]: {
+          ok: true,
+          mail_progress: { state: "done", total: 2, processed: 2, emailed: 2, skipped: 0, failures: 0, message: "", updated_at: 0 },
+        },
+      },
+    );
+    const wrapper = await mountManagerPage();
+    expect(wrapper.text()).toContain("Draft");
+    // Credential emails only go out once the election is open.
+    expect(document.querySelector("[data-election-detail-voters] [data-election-eligible-voters-vue-root]")).not.toBeNull();
+    expect(document.querySelector("[data-election-credential-resend-vue-root]")).toBeNull();
+
+    actionButton("Start Election").click();
+    await flushPromises();
+    document.querySelector<HTMLButtonElement>("#start-election-submit")?.click();
+    await flushPromises();
+    await flushPromises();
+    document.querySelector<HTMLButtonElement>("[data-mail-progress-continue]")?.click();
+    await flushPromises();
+    await flushPromises();
+
+    expect(reload).not.toHaveBeenCalled();
+    expect(infoCallCount(fetchMock)).toBe(2);
+    expect(wrapper.text()).toContain("Open");
+    expect(actionButton("Extend Election")).toBeDefined();
+    expect(document.querySelector("[data-election-detail-voters] [data-election-credential-resend-vue-root]")).not.toBeNull();
+  });
+
+  it("concludes the election and updates the page in place", async () => {
+    const fetchMock = stubManagerFetch(
+      [
+        openElection({ auto_start_enabled: false, auto_end_enabled: false, interrupted_start: null }),
+        openElection({ status: "closed", election_is_finished: true, auto_start_enabled: false, auto_end_enabled: false, interrupted_start: null }),
+      ],
+      { [manage.concludeApiUrl]: { ok: true, election: { id: 1, status: "closed" }, tally_error: null } },
+    );
+    const wrapper = await mountManagerPage();
+
+    actionButton("Conclude Election").click();
+    await flushPromises();
+    await confirmByName("conclude");
+
+    expect(reload).not.toHaveBeenCalled();
+    expect(infoCallCount(fetchMock)).toBe(2);
+    expect(wrapper.text()).toContain("Closed");
+    expect(actionButton("Tally Election")).toBeDefined();
+  });
+
+  it("shows why the tally failed after concluding, and updates the page once the manager continues", async () => {
+    const fetchMock = stubManagerFetch(
+      [
+        openElection({ auto_start_enabled: false, auto_end_enabled: false, interrupted_start: null }),
+        openElection({ status: "closed", election_is_finished: true, auto_start_enabled: false, auto_end_enabled: false, interrupted_start: null }),
+      ],
+      { [manage.concludeApiUrl]: { ok: true, election: { id: 1, status: "closed" }, tally_error: "Quorum was not met." } },
+    );
+    const wrapper = await mountManagerPage();
+
+    actionButton("Conclude Election").click();
+    await flushPromises();
+    await confirmByName("conclude");
+
+    expect(document.querySelector("#conclude-tally-failed-modal")?.textContent).toContain("the tally failed: Quorum was not met.");
+    expect(infoCallCount(fetchMock)).toBe(1);
+
+    document.querySelector<HTMLButtonElement>("[data-election-conclude-continue]")?.click();
+    await flushPromises();
+    await flushPromises();
+
+    expect(reload).not.toHaveBeenCalled();
+    expect(infoCallCount(fetchMock)).toBe(2);
+    expect(wrapper.text()).toContain("Closed");
+    expect(document.querySelector("#conclude-tally-failed-modal")).toBeNull();
+  });
+
+  it("tallies the election and updates the page in place", async () => {
+    const fetchMock = stubManagerFetch(
+      [
+        openElection({ status: "closed", election_is_finished: true, auto_start_enabled: false, auto_end_enabled: false, interrupted_start: null }),
+        openElection({
+          status: "tallied",
+          election_is_finished: true,
+          tally_winners: [{ username: "alice", full_name: "Alice Example" }],
+          auto_start_enabled: false,
+          auto_end_enabled: false,
+          interrupted_start: null,
+        }),
+      ],
+      { [manage.tallyApiUrl]: { ok: true, election: { id: 1, status: "tallied" } } },
+    );
+    const wrapper = await mountManagerPage();
+
+    actionButton("Tally Election").click();
+    await flushPromises();
+    await confirmByName("tally");
+
+    expect(reload).not.toHaveBeenCalled();
+    expect(infoCallCount(fetchMock)).toBe(2);
+    expect(wrapper.text()).toContain("Tallied");
+    expect(document.querySelector("[data-election-detail-wide-sections]")?.textContent).toContain("Alice Example");
+  });
+
+  it("warns election managers about a start that did not finish", async () => {
+    stubManagerFetch(
+      [openElection({ auto_start_enabled: false, auto_end_enabled: false, interrupted_start: { missing_email_count: 3, start_recorded: true } })],
+      {},
+    );
+    await mountManagerPage();
+
+    const warning = document.querySelector("[data-election-detail-interrupted-start]");
+    expect(warning?.textContent).toContain("This election's start did not finish");
+    expect(warning?.textContent).toContain("email 3 eligible voters their voting credentials");
   });
 
   it("loads and renders summary, winners, and candidates", async () => {
@@ -73,7 +339,11 @@ describe("ElectionDetailSummaryPage", () => {
                 {
                   name: "Employees",
                   max_elected: 1,
-                  candidates: [{ username: "alice", full_name: "Alice Example" }],
+                  candidates: [
+                    { username: "alice", full_name: "Alice Example" },
+                    // FreeIPA falls back to the username when there is no full name.
+                    { username: "carol", full_name: "carol" },
+                  ],
                 },
               ],
               election_is_finished: true,
@@ -90,29 +360,31 @@ describe("ElectionDetailSummaryPage", () => {
               {
                 id: 1,
                 username: "alice",
-                has_user: true,
                 full_name: "Alice Example",
                 avatar_url: "/avatars/alice.png",
                 description: "Experienced candidate",
                 url: "https://example.org/alice",
                 nominated_by: "bob",
-                nominator_display_name: "Bob Example",
-                nominator_profile_username: "bob",
+                nominator_kind: "user",
+                nominator_name: "Bob Example",
+              },
+              {
+                id: 2,
+                username: "carol",
+                full_name: "carol",
+                avatar_url: "",
+                description: "",
+                url: "",
+                nominated_by: "org:7",
+                nominator_kind: "organization",
+                nominator_name: "Acme",
               },
             ],
             pagination: {
               count: 1,
               page: 1,
               num_pages: 1,
-              page_numbers: [1],
-              show_first: false,
-              show_last: false,
-              has_previous: false,
-              has_next: false,
-              previous_page_number: null,
-              next_page_number: null,
-              start_index: 1,
-              end_index: 1,
+              page_size: 30,
             },
           },
         }),
@@ -140,10 +412,20 @@ describe("ElectionDetailSummaryPage", () => {
     expect(pageText).toContain("Empty seats: 1");
     expect(pageText).toContain("Ballots submitted over time");
     expect(pageText).toContain(
-      "Alice Example (alice) belong to the Employees exclusion group: only 1 candidate of the group can be elected.",
+      "Alice Example (alice) and carol belong to the Employees exclusion group: only 1 candidate of the group can be elected.",
     );
     expect(document.querySelector('a[href="/user/alice/"]')).not.toBeNull();
     expect(document.querySelector('a[href="/user/bob/"]')).not.toBeNull();
+    const cardText = (card: Element | undefined, selector: string): string =>
+      (card?.querySelector(selector)?.textContent ?? "").replace(/\s+/g, " ").trim();
+    const candidateCards = [...document.querySelectorAll(".card.card-primary.h-100")];
+    expect(cardText(candidateCards[0], ".card-title")).toBe("Alice Example (alice)");
+    expect(cardText(candidateCards[0], "[data-candidate-nominator]")).toBe("Nominated by: Bob Example (bob)");
+    // No "carol (carol)" when FreeIPA has no distinct full name.
+    expect(cardText(candidateCards[1], ".card-title")).toBe("carol");
+    // Organization nominators are named, without a profile link.
+    expect(cardText(candidateCards[1], "[data-candidate-nominator]")).toBe("Nominated by: Acme");
+    expect(candidateCards[1]?.querySelector("[data-candidate-nominator] a")).toBeNull();
     expect(document.querySelector("canvas")).not.toBeNull();
     expect(chartMock).toHaveBeenCalledOnce();
     expect(chartMock).toHaveBeenCalledWith(
@@ -240,15 +522,7 @@ describe("ElectionDetailSummaryPage", () => {
               count: 0,
               page: 1,
               num_pages: 1,
-              page_numbers: [1],
-              show_first: false,
-              show_last: false,
-              has_previous: false,
-              has_next: false,
-              previous_page_number: null,
-              next_page_number: null,
-              start_index: 0,
-              end_index: 0,
+              page_size: 30,
             },
           },
         }),
@@ -338,15 +612,7 @@ describe("ElectionDetailSummaryPage", () => {
               count: 0,
               page: 1,
               num_pages: 1,
-              page_numbers: [1],
-              show_first: false,
-              show_last: false,
-              has_previous: false,
-              has_next: false,
-              previous_page_number: null,
-              next_page_number: null,
-              start_index: 0,
-              end_index: 0,
+              page_size: 30,
             },
           },
         }),
@@ -376,5 +642,69 @@ describe("ElectionDetailSummaryPage", () => {
         }),
       }),
     );
+  });
+
+  it("loads the election once for the summary and the actions", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input) === bootstrap.infoApiUrl) {
+        return new Response(JSON.stringify({ election: openElection() }));
+      }
+      return new Response(JSON.stringify(emptyCandidatesResponse));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    mount(ElectionDetailSummaryPage, { props: { bootstrap } });
+    await flushPromises();
+    await flushPromises();
+
+    const infoCalls = fetchMock.mock.calls.filter(([input]) => String(input) === bootstrap.infoApiUrl);
+    expect(infoCalls).toHaveLength(1);
+    const actions = document.querySelector("[data-election-detail-actions]");
+    expect(actions?.textContent).toContain("You're not eligible to vote in this election.");
+  });
+
+  it("reloads the election after an extension, without reloading the page", async () => {
+    const infoResponses = [
+      openElection({ auto_end_enabled: false, auto_start_enabled: false }),
+      openElection({ auto_end_enabled: false, auto_start_enabled: false, end_datetime: "2026-04-12T10:00:00+00:00" }),
+    ];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === bootstrap.infoApiUrl) {
+        return new Response(JSON.stringify({ election: infoResponses.shift() }));
+      }
+      if (url === manage.extendApiUrl) {
+        return new Response(JSON.stringify({ ok: true, election: { id: 1, end_datetime: "2026-04-12T10:00:00+00:00" } }));
+      }
+      return new Response(JSON.stringify(emptyCandidatesResponse));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const wrapper = mount(ElectionDetailSummaryPage, {
+      props: { bootstrap: { ...bootstrap, manage } },
+      attachTo: document.querySelector<HTMLElement>("[data-test-mount-root]") ?? undefined,
+    });
+    await flushPromises();
+    await flushPromises();
+    expect(wrapper.text()).toContain("2026-04-01 10:00 UTC → 2026-04-10 10:00 UTC");
+
+    const actions = document.querySelector<HTMLElement>("[data-election-detail-actions]");
+    const extendButton = [...(actions?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.trim() === "Extend Election");
+    extendButton?.click();
+    await flushPromises();
+    const confirm = document.querySelector<HTMLInputElement>("#extend-confirm");
+    if (confirm === null) {
+      throw new Error("The extend modal did not open.");
+    }
+    confirm.value = "Board election";
+    confirm.dispatchEvent(new Event("input"));
+    await flushPromises();
+    document.querySelector("#extend-election-modal form")?.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flushPromises();
+    await flushPromises();
+    await flushPromises();
+
+    expect(fetchMock.mock.calls.filter(([input]) => String(input) === bootstrap.infoApiUrl)).toHaveLength(2);
+    expect(wrapper.text()).toContain("2026-04-01 10:00 UTC → 2026-04-12 10:00 UTC");
   });
 });

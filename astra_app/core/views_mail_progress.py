@@ -9,12 +9,11 @@ by the requesting username and never name a scope in the request.
 from dataclasses import asdict
 
 from django.http import HttpRequest, JsonResponse
-from django.views.decorators.http import require_GET, require_POST
 
 from core import mail_progress
 from core.mail_progress import MailRunKind
 from core.permissions import ASTRA_ADD_MEMBERSHIP, ASTRA_ADD_SEND_MAIL, _has_permission
-from core.views_utils import get_username
+from core.views_utils import get_username, json_error, json_get_only, json_post_only
 
 # Each personal run kind is readable by whoever is allowed to start it.
 RUN_KIND_PERMISSIONS: dict[MailRunKind, str] = {
@@ -27,16 +26,16 @@ def _resolve_run(request: HttpRequest) -> tuple[str, MailRunKind] | JsonResponse
     raw_kind = str(request.GET.get("kind") or request.POST.get("kind") or "").strip()
     kind = next((candidate for candidate in RUN_KIND_PERMISSIONS if candidate == raw_kind), None)
     if kind is None:
-        return JsonResponse({"ok": False, "errors": ["Unknown email run."]}, status=400)
+        return json_error("Unknown email run.", status=400)
 
     username = get_username(request)
     if not username or not _has_permission(user=request.user, permission=RUN_KIND_PERMISSIONS[kind]):
-        return JsonResponse({"ok": False, "errors": ["Permission denied."]}, status=403)
+        return json_error("Permission denied.", status=403)
 
     return username, kind
 
 
-@require_GET
+@json_get_only
 def mail_progress_api(request: HttpRequest) -> JsonResponse:
     """Report how far the caller's own bulk email run has got."""
     resolved = _resolve_run(request)
@@ -48,7 +47,7 @@ def mail_progress_api(request: HttpRequest) -> JsonResponse:
     return JsonResponse({"ok": True, "mail_progress": asdict(progress) if progress is not None else None})
 
 
-@require_POST
+@json_post_only
 def mail_progress_ack_api(request: HttpRequest) -> JsonResponse:
     """Drop the caller's finished run once they have seen its outcome."""
     resolved = _resolve_run(request)

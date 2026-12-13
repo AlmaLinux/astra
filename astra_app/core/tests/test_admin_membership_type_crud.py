@@ -8,7 +8,7 @@ from django.urls import reverse
 
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
-from core.tests.utils_test_data import ensure_core_categories
+from core.tests.utils_test_data import ensure_core_categories, login_as_freeipa
 
 
 class AdminMembershipTypeCRUDTests(TestCase):
@@ -16,15 +16,10 @@ class AdminMembershipTypeCRUDTests(TestCase):
         super().setUp()
         ensure_core_categories()
 
-    def _login_as_freeipa_admin(self, username: str = "alice") -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def test_admin_can_create_membership_type_and_is_logged(self) -> None:
         from core.models import MembershipType
 
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
@@ -68,7 +63,7 @@ class AdminMembershipTypeCRUDTests(TestCase):
             enabled=True,
         )
 
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
@@ -83,7 +78,7 @@ class AdminMembershipTypeCRUDTests(TestCase):
     def test_admin_can_set_group(self) -> None:
         from core.models import MembershipType
 
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
         groups = [
             FreeIPAGroup("sponsors", {"cn": ["sponsors"], "description": ["Sponsors"]}),
@@ -120,7 +115,7 @@ class AdminMembershipTypeCRUDTests(TestCase):
             code="platinum",
             defaults={"name": "Platinum Sponsor", "category_id": "sponsorship", "annual_dues_usd": 100000},
         )
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):

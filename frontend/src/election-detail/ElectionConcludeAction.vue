@@ -1,106 +1,54 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 
-import GuardedButton from "../shared/components/GuardedButton.vue";
-import type { ElectionConcludeActionBootstrap } from "./types";
+import VueModal from "../shared/components/VueModal.vue";
+import ConfirmElectionActionModal from "./ConfirmElectionActionModal.vue";
+import ElectionAutomationToggle from "./ElectionAutomationToggle.vue";
+import type { ElectionTurnoutStats } from "./types";
+import { useAutomationToggle } from "./useAutomationToggle";
 
 const props = defineProps<{
-  bootstrap: ElectionConcludeActionBootstrap;
+  electionName: string;
+  turnoutStats: ElectionTurnoutStats | null;
+  autoEndEnabled: boolean;
+  concludeApiUrl: string;
+  autoEndApiUrl: string;
+}>();
+
+const emit = defineEmits<{
+  (event: "update:autoEndEnabled", enabled: boolean): void;
+  // Closing changes the whole page (voter list, emails, artifacts), not just this card.
+  (event: "concluded"): void;
 }>();
 
 const isOpen = ref(false);
-const confirmValue = ref("");
 const skipTally = ref(false);
-const isSubmitting = ref(false);
-const errors = ref<string[]>([]);
-const autoEndEnabled = ref(props.bootstrap.autoEndEnabled);
-const isTogglingAutoEnd = ref(false);
-const autoEndError = ref("");
+// Set when the election was closed but its tally failed. The conclusion is only reported once the
+// manager has read why: the refreshed page no longer shows this card.
+const tallyError = ref("");
+const {
+  busy: isTogglingAutoEnd,
+  error: autoEndError,
+  toggle: toggleAutoEnd,
+} = useAutomationToggle(props.autoEndApiUrl, "auto_end_enabled", (enabled) => emit("update:autoEndEnabled", enabled));
 
-const confirmMatches = computed(() => {
-  return confirmValue.value.trim().toLowerCase() === props.bootstrap.electionName.trim().toLowerCase();
+const quorumShortfall = computed(() => {
+  const stats = props.turnoutStats;
+  return stats !== null && stats.quorum_required && !stats.quorum_met ? stats : null;
 });
 
-// Why the election can't be concluded yet, or "" when it can.
-const blockedReason = computed(() => (confirmMatches.value ? "" : "Type the election name to confirm first."));
-
-const canSubmit = computed(() => !blockedReason.value && !isSubmitting.value);
-
-function readCsrfToken(): string {
-  for (const cookie of document.cookie.split(";")) {
-    const trimmed = cookie.trim();
-    if (trimmed.startsWith("csrftoken=")) {
-      return decodeURIComponent(trimmed.slice("csrftoken=".length));
-    }
-  }
-  return "";
-}
-
-function closeModal(): void {
-  if (isSubmitting.value) {
-    return;
-  }
+function onConcluded(data: Record<string, unknown>): void {
   isOpen.value = false;
-  errors.value = [];
-}
-
-async function submit(): Promise<void> {
-  if (!canSubmit.value) {
+  if (typeof data.tally_error === "string" && data.tally_error) {
+    tallyError.value = data.tally_error;
     return;
   }
-
-  isSubmitting.value = true;
-  errors.value = [];
-
-  try {
-    const response = await fetch(props.bootstrap.concludeApiUrl, {
-      method: "POST",
-      credentials: "same-origin",
-      headers: {
-        Accept: "application/json",
-        "Content-Type": "application/json",
-        "X-CSRFToken": readCsrfToken(),
-      },
-      body: JSON.stringify({
-        confirm: confirmValue.value,
-        skip_tally: skipTally.value,
-      }),
-    });
-
-    if (!response.ok) {
-      const payload = (await response.json().catch(() => ({ errors: ["Unable to conclude the election right now."] }))) as {
-        errors?: string[];
-      };
-      errors.value = payload.errors && payload.errors.length > 0 ? payload.errors : ["Unable to conclude the election right now."];
-      return;
-    }
-
-    window.location.reload();
-  } catch {
-    errors.value = ["Unable to conclude the election right now."];
-  } finally {
-    isSubmitting.value = false;
-  }
+  emit("concluded");
 }
 
-async function toggleAutoEnd(): Promise<void> {
-  isTogglingAutoEnd.value = true;
-  autoEndError.value = "";
-  try {
-    const response = await fetch(props.bootstrap.autoEndApiUrl, {
-      method: "POST", credentials: "same-origin", headers: { Accept: "application/json", "X-CSRFToken": readCsrfToken() },
-    });
-    const payload = await response.json() as { ok: boolean; errors?: string[]; election?: { auto_end_enabled: boolean } };
-    if (!response.ok || !payload.ok) {
-      autoEndError.value = payload.errors?.[0] || "Unable to update automatic end.";
-      return;
-    }
-    autoEndEnabled.value = Boolean(payload.election?.auto_end_enabled);
-  } catch {
-    autoEndError.value = "Unable to update automatic end.";
-  } finally {
-    isTogglingAutoEnd.value = false;
-  }
+function continueAfterTallyError(): void {
+  tallyError.value = "";
+  emit("concluded");
 }
 </script>
 
@@ -109,75 +57,60 @@ async function toggleAutoEnd(): Promise<void> {
     <p v-if="autoEndError" class="alert alert-danger" role="alert">{{ autoEndError }}</p>
     <div class="btn-group w-100" role="group" aria-label="Election end actions">
       <button type="button" class="btn btn-danger" title="Conclude the election and stop voting" @click="isOpen = true">Conclude Election</button>
-      <button type="button" class="btn btn-outline-danger election-automation-toggle" :disabled="isTogglingAutoEnd" :aria-label="autoEndEnabled ? 'Cancel automatic end' : 'Enable automatic end at the scheduled end time'" :aria-pressed="autoEndEnabled" :title="autoEndEnabled ? 'Automatic end is enabled. Click to cancel.' : 'End automatically at the scheduled end time when quorum is met.'" @click="toggleAutoEnd">
-        <i :class="autoEndEnabled ? 'fas fa-pause' : 'fas fa-play'" aria-hidden="true"></i>
-      </button>
+      <ElectionAutomationToggle
+        kind="end"
+        :enabled="autoEndEnabled"
+        :disabled="isTogglingAutoEnd"
+        enable-title="End automatically at the scheduled end time when quorum is met."
+        @toggle="toggleAutoEnd"
+      />
     </div>
 
-    <div v-if="isOpen" class="modal fade show d-block" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="conclude-election-modal-label">
-      <div class="modal-dialog" role="document">
-        <div class="modal-content">
-          <form @submit.prevent="submit">
-            <div class="modal-header">
-              <h5 id="conclude-election-modal-label" class="modal-title">Conclude election?</h5>
-              <button type="button" class="btn-close" aria-label="Close" title="Close dialog" @click="closeModal"></button>
-            </div>
-            <div class="modal-body">
-              <div v-if="errors.length > 0" class="alert alert-danger" role="alert">
-                <p v-for="error in errors" :key="error" class="mb-0">{{ error }}</p>
-              </div>
-
-              <div v-if="bootstrap.quorumWarning" class="alert alert-warning mb-3" role="alert">
-                <strong>Quorum not met:</strong> {{ bootstrap.quorumWarning.replace(/^Quorum not met:\s*/i, "") }}
-              </div>
-              <p class="mb-3">You are about to close this election and end voting.</p>
-
-              <ul class="mb-3">
-                <li>Voting ends and no further ballots can be submitted.</li>
-                <li><strong>Irreversible:</strong> Voting credentials are anonymized and election-related emails are scrubbed.</li>
-                <li>If you tally now, results and public audit artifacts will be published.</li>
-              </ul>
-
-              <div class="form-check">
-                <input id="conclude-skip-tally" v-model="skipTally" type="checkbox" class="form-check-input">
-                <label class="form-check-label" for="conclude-skip-tally">Close election, but do not tally votes</label>
-              </div>
-
-              <hr>
-
-              <div class="mb-0">
-                <label for="conclude-confirm" class="form-label">Type the election name to confirm</label>
-                <div class="text-muted small mb-2">
-                  <strong>Election name:</strong> {{ bootstrap.electionName }}
-                </div>
-                <input
-                  id="conclude-confirm"
-                  v-model="confirmValue"
-                  name="confirm"
-                  type="text"
-                  class="form-control"
-                  :placeholder="bootstrap.electionName"
-                  required
-                >
-              </div>
-            </div>
-            <div class="modal-footer">
-              <button type="button" class="btn btn-outline-secondary" title="Close dialog without concluding" @click="closeModal">Cancel</button>
-              <GuardedButton id="conclude-submit" type="submit" class="btn btn-danger" :blocked-reason="blockedReason" :busy="isSubmitting" title="Conclude the election and stop voting">
-                {{ isSubmitting ? "Concluding..." : "Conclude Election" }}
-              </GuardedButton>
-            </div>
-          </form>
-        </div>
+    <ConfirmElectionActionModal
+      v-if="isOpen"
+      id-prefix="conclude"
+      title="Conclude election?"
+      :election-name="electionName"
+      :api-url="concludeApiUrl"
+      submit-label="Conclude Election"
+      busy-label="Concluding..."
+      submit-title="Conclude the election and stop voting"
+      cancel-title="Close dialog without concluding"
+      button-class="btn btn-danger"
+      failure-message="Unable to conclude the election right now."
+      :extra-body="{ skip_tally: skipTally }"
+      @close="isOpen = false"
+      @done="onConcluded"
+    >
+      <div v-if="quorumShortfall" class="alert alert-warning mb-3" role="alert">
+        <strong>Quorum not met:</strong>
+        {{ quorumShortfall.participating_voter_count }} of {{ quorumShortfall.required_participating_voter_count }}
+        required voters have participated. Concluding now will mark this election as concluded without meeting quorum.
       </div>
-    </div>
+      <p class="mb-3">You are about to close this election and end voting.</p>
 
-    <div v-if="isOpen" class="modal-backdrop fade show"></div>
+      <ul class="mb-3">
+        <li>Voting ends and no further ballots can be submitted.</li>
+        <li><strong>Irreversible:</strong> Voting credentials are anonymized and election-related emails are scrubbed.</li>
+        <li>If you tally now, results and public audit artifacts will be published.</li>
+      </ul>
+
+      <div class="form-check">
+        <input id="conclude-skip-tally" v-model="skipTally" type="checkbox" class="form-check-input">
+        <label class="form-check-label" for="conclude-skip-tally">Close election, but do not tally votes</label>
+      </div>
+
+      <hr>
+    </ConfirmElectionActionModal>
+
+    <VueModal v-if="tallyError" id="conclude-tally-failed-modal" title="Election closed" @close="continueAfterTallyError">
+      <div class="alert alert-warning mb-0" role="alert">
+        The election was closed, but the tally failed: {{ tallyError }}
+        You can tally it again from this page.
+      </div>
+      <template #footer>
+        <button type="button" class="btn btn-primary" data-election-conclude-continue @click="continueAfterTallyError">Continue</button>
+      </template>
+    </VueModal>
   </div>
 </template>
-
-<style scoped>
-.election-automation-toggle {
-  flex: 0 0 42px;
-}
-</style>

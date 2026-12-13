@@ -3,17 +3,31 @@ import { computed, ref } from "vue";
 
 import MailProgressModal from "../mail-progress/MailProgressModal.vue";
 import { useMailProgress } from "../mail-progress/useMailProgress";
+import VueModal from "../shared/components/VueModal.vue";
+import { getJson, postJson } from "../shared/http";
+import { plural } from "../shared/plural";
 import type {
   ElectionStartAutomationBootstrap,
   ElectionStartPreview,
   ElectionStartPreviewResponse,
   ElectionStartResponse,
 } from "./types";
+import ElectionAutomationToggle from "./ElectionAutomationToggle.vue";
+import { useAutomationToggle } from "./useAutomationToggle";
 
-const props = defineProps<{ bootstrap: ElectionStartAutomationBootstrap }>();
-const enabled = ref(props.bootstrap.autoStartEnabled);
+const props = defineProps<{ bootstrap: ElectionStartAutomationBootstrap; autoStartEnabled: boolean }>();
+const emit = defineEmits<{
+  (event: "update:autoStartEnabled", enabled: boolean): void;
+  // Starting opens voting across the whole page (actions, voter lists, emails), not just this card.
+  (event: "started"): void;
+}>();
 const busy = ref(false);
 const error = ref("");
+const {
+  busy: isTogglingAutoStart,
+  error: autoStartError,
+  toggle: toggleAutoStart,
+} = useAutomationToggle(props.bootstrap.autoStartApiUrl, "auto_start_enabled", (enabled) => emit("update:autoStartEnabled", enabled));
 
 const preview = ref<ElectionStartPreview | null>(null);
 const errors = ref<string[]>([]);
@@ -32,50 +46,27 @@ const vacantSeats = computed(() => {
   return current === null ? 0 : Math.max(current.number_of_seats - current.candidate_count, 0);
 });
 
-function csrfToken(): string {
-  return document.cookie.split(";").map((value) => value.trim()).find((value) => value.startsWith("csrftoken="))?.slice(10) || "";
-}
-
 async function post(url: string): Promise<ElectionStartResponse | null> {
-  const response = await fetch(url, { method: "POST", credentials: "same-origin", headers: { Accept: "application/json", "X-CSRFToken": csrfToken() } });
-  const payload = await response.json() as ElectionStartResponse;
-  if (!response.ok || !payload.ok) {
-    errors.value = payload.errors?.length ? payload.errors : ["Unable to update election automation."];
+  const result = await postJson<ElectionStartResponse>(url, undefined, "Unable to start the election.");
+  if (!result.ok) {
+    errors.value = result.errors.__all__ ?? [result.error];
     return null;
   }
-  return payload;
-}
-
-async function toggleAutoStart(): Promise<void> {
-  busy.value = true;
-  error.value = "";
-  try {
-    const response = await fetch(props.bootstrap.autoStartApiUrl, { method: "POST", credentials: "same-origin", headers: { Accept: "application/json", "X-CSRFToken": csrfToken() } });
-    const payload = await response.json() as ElectionStartResponse;
-    if (!response.ok || !payload.ok) {
-      error.value = payload.errors?.[0] || "Unable to update election automation.";
-      return;
-    }
-    enabled.value = Boolean(payload.election?.auto_start_enabled);
-  } catch {
-    error.value = "Unable to update election automation.";
-  } finally {
-    busy.value = false;
-  }
+  return result.data;
 }
 
 async function openConfirmation(): Promise<void> {
   // Repeated clicks while a start is being confirmed or run must do nothing.
-  if (busy.value || starting.value || preview.value !== null) {
+  if (busy.value || isTogglingAutoStart.value || starting.value || preview.value !== null) {
     return;
   }
   busy.value = true;
   error.value = "";
+  autoStartError.value = "";
   errors.value = [];
   try {
-    const response = await fetch(props.bootstrap.startPreviewApiUrl, { credentials: "same-origin", headers: { Accept: "application/json" } });
-    const payload = await response.json() as ElectionStartPreviewResponse;
-    if (!response.ok || !payload.ok || !payload.start_preview) {
+    const payload = await getJson<ElectionStartPreviewResponse>(props.bootstrap.startPreviewApiUrl);
+    if (!payload.ok || !payload.start_preview) {
       error.value = "Unable to prepare the election start.";
       return;
     }
@@ -112,7 +103,7 @@ async function startElection(): Promise<void> {
     }
     if (payload.mail_progress == null) {
       // No delivery to follow (the election was already started elsewhere).
-      window.location.reload();
+      emit("started");
       return;
     }
     track(payload.mail_progress);
@@ -125,54 +116,54 @@ async function startElection(): Promise<void> {
 }
 
 function finish(): void {
-  window.location.reload();
+  emit("started");
 }
 </script>
 
 <template>
   <div data-election-start-automation-vue-root>
-    <p v-if="error" class="alert alert-danger" role="alert">{{ error }}</p>
+    <p v-if="error || autoStartError" class="alert alert-danger" role="alert">{{ error || autoStartError }}</p>
     <div class="btn-group w-100" role="group" aria-label="Election start actions">
-      <button type="button" class="btn btn-success" :disabled="busy || starting" :aria-disabled="busy || starting" title="Start the election now" @click="openConfirmation">
+      <button type="button" class="btn btn-success" :disabled="busy || isTogglingAutoStart || starting" :aria-disabled="busy || isTogglingAutoStart || starting" title="Start the election now" @click="openConfirmation">
         {{ starting ? "Starting..." : "Start Election" }}
       </button>
-      <button type="button" class="btn btn-outline-success election-automation-toggle" :disabled="busy || starting" :aria-label="enabled ? 'Cancel automatic start' : 'Enable automatic start at the scheduled start time'" :aria-pressed="enabled" :title="enabled ? 'Automatic start is enabled. Click to cancel.' : 'Start automatically at the scheduled start time.'" @click="toggleAutoStart">
-        <i :class="enabled ? 'fas fa-pause' : 'fas fa-play'" aria-hidden="true"></i>
-      </button>
+      <ElectionAutomationToggle
+        kind="start"
+        :enabled="autoStartEnabled"
+        :disabled="busy || isTogglingAutoStart || starting"
+        enable-title="Start automatically at the scheduled start time."
+        @toggle="toggleAutoStart"
+      />
     </div>
 
-    <div v-if="preview && !progress" id="start-election-modal" class="modal fade show d-block" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="start-election-modal-label">
-      <div class="modal-dialog" role="document">
-        <div class="modal-content">
-          <div class="modal-header">
-            <h5 id="start-election-modal-label" class="modal-title">Start election?</h5>
-            <button type="button" class="btn-close" aria-label="Close" title="Close dialog" @click="cancelConfirmation"></button>
-          </div>
-          <div class="modal-body">
-            <div v-if="errors.length > 0" class="alert alert-danger" role="alert">
-              <p v-for="message in errors" :key="message" class="mb-0">{{ message }}</p>
-            </div>
-
-            <p class="mb-2">This will open the election and email voting credentials to all eligible voters.</p>
-            <p v-if="vacantSeats > 0" class="text-danger mb-2">
-              <strong>Warning:</strong>
-              This election has {{ preview.number_of_seats }} seat{{ preview.number_of_seats === 1 ? "" : "s" }} but only
-              {{ preview.candidate_count }} candidate{{ preview.candidate_count === 1 ? "" : "s" }}, so it will finish with
-              {{ vacantSeats }} vacant seat{{ vacantSeats === 1 ? "" : "s" }}.
-            </p>
-            <p class="small mb-0">
-              Eligible voters: <strong class="js-eligible-voters-count">{{ preview.eligible_voter_count }}</strong>
-            </p>
-          </div>
-          <div class="modal-footer">
-            <button type="button" class="btn btn-outline-secondary" :disabled="starting" title="Close dialog without starting" @click="cancelConfirmation">Cancel</button>
-            <button id="start-election-submit" type="button" class="btn btn-success" :disabled="busy || starting" :aria-disabled="busy || starting" title="Start the election and send credentials" @click="startElection">
-              Start election &amp; send credentials
-            </button>
-          </div>
-        </div>
+    <VueModal
+      v-if="preview && !progress"
+      id="start-election-modal"
+      title="Start election?"
+      :dismissible="!starting"
+      @close="cancelConfirmation"
+    >
+      <div v-if="errors.length > 0" class="alert alert-danger" role="alert">
+        <p v-for="message in errors" :key="message" class="mb-0">{{ message }}</p>
       </div>
-    </div>
+
+      <p class="mb-2">This will open the election and email voting credentials to all eligible voters.</p>
+      <p v-if="vacantSeats > 0" class="text-danger mb-2">
+        <strong>Warning:</strong>
+        This election has {{ preview.number_of_seats }} {{ plural(preview.number_of_seats, "seat") }} but only
+        {{ preview.candidate_count }} {{ plural(preview.candidate_count, "candidate") }}, so it will finish with
+        {{ vacantSeats }} vacant {{ plural(vacantSeats, "seat") }}.
+      </p>
+      <p class="small mb-0">
+        Eligible voters: <strong class="js-eligible-voters-count">{{ preview.eligible_voter_count }}</strong>
+      </p>
+      <template #footer>
+        <button type="button" class="btn btn-outline-secondary" :disabled="starting" title="Close dialog without starting" @click="cancelConfirmation">Cancel</button>
+        <button id="start-election-submit" type="button" class="btn btn-success" :disabled="busy || starting" :aria-disabled="busy || starting" title="Start the election and send credentials" @click="startElection">
+          Start election &amp; send credentials
+        </button>
+      </template>
+    </VueModal>
 
     <MailProgressModal
       v-if="progress"
@@ -182,19 +173,10 @@ function finish(): void {
       :failed="failed"
       running-title="Starting election..."
       finished-title="Election started"
-      description="The election is open. Voting credentials are being emailed to all eligible voters — this can take a few minutes."
+      description="The election is open. Voting credentials are being emailed to all eligible voters. This can take a few minutes."
       continue-label="Continue"
-      unit-singular="credential email"
-      unit-plural="credential emails"
+      unit="credential email"
       @continue="finish"
     />
-
-    <div v-if="preview && !progress" class="modal-backdrop fade show"></div>
   </div>
 </template>
-
-<style scoped>
-.election-automation-toggle {
-  flex: 0 0 42px;
-}
-</style>

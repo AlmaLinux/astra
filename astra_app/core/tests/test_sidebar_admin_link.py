@@ -5,16 +5,12 @@ from django.test import TestCase
 from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
+from core.tests.utils_test_data import login_as_freeipa
 
 
 class SidebarAdminLinkTests(TestCase):
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def test_sidebar_hides_admin_link_for_non_staff(self) -> None:
-        self._login_as_freeipa_user("viewer")
+        login_as_freeipa(self.client, "viewer")
 
         viewer = FreeIPAUser(
             "viewer",
@@ -32,7 +28,7 @@ class SidebarAdminLinkTests(TestCase):
         self.assertNotContains(resp, f'href="{reverse("admin:index")}"')
 
     def test_sidebar_shows_admin_link_for_staff(self) -> None:
-        self._login_as_freeipa_user("admin")
+        login_as_freeipa(self.client, "admin")
 
         admin = FreeIPAUser(
             "admin",

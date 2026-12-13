@@ -219,34 +219,13 @@ class Command(BaseCommand):
             if not group_cn:
                 continue
 
-            expected: set[str] = set()
-
-            # Individual members: active Membership rows for this type.
-            if membership_type.category.is_individual:
-                active_memberships = Membership.objects.filter(
-                    membership_type=membership_type,
-                ).active(at=now)
-
-                for username in active_memberships.values_list("target_username", flat=True):
-                    # Mirror memberships count as individual but may belong to an organization.
-                    if username:
-                        expected.add(username)
-
-            # Organization members: representatives of orgs with an active
-            # Membership row for this type (source of truth: Membership table).
-            if membership_type.category.is_organization:
-                active_org_memberships = (
-                    Membership.objects.filter(
-                        membership_type=membership_type,
-                        target_organization__isnull=False,
-                    )
-                    .active(at=now)
-                    .select_related("target_organization")
-                )
-                for m in active_org_memberships:
-                    org = m.target_organization
-                    if org is not None and org.representative:
-                        expected.add(org.representative)
+            # Source of truth: whoever holds an active Membership row of this type.
+            expected: set[str] = {
+                membership.group_holder
+                for membership in Membership.objects.filter(membership_type=membership_type)
+                .active(at=now)
+                .select_related("target_organization")
+            } - {""}
 
             if targeted_mode:
                 if target not in expected:
@@ -442,7 +421,7 @@ class Command(BaseCommand):
             logger.info("freeipa_membership_reconcile: no_drift")
             return
 
-        unique_recipients = admin_group_emails(user_getter=get_freeipa_user)
+        unique_recipients = admin_group_emails()
         if not unique_recipients:
             return
 

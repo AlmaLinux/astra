@@ -7,7 +7,6 @@
 {% block header %}<h1 class="m-0">Verify ballot receipt</h1>{% endblock %}
 
 {% block extra_head %}
-  {% vite_hmr_client %}
   {% vite_asset 'src/entrypoints/ballotVerify.ts' %}
 {% endblock %}
 
@@ -18,7 +17,7 @@
     data-ballot-verify-hash-script-url="{% static 'verify-ballot-hash.py' %}"
     data-ballot-verify-chain-script-url="{% static 'verify-ballot-chain.py' %}"
     data-ballot-verify-audit-script-url="{% static 'verify-audit-log.py' %}"
-    data-ballot-verify-election-detail-url-template="{{ election_detail_url_template }}"
     data-ballot-verify-audit-log-url-template="{{ election_audit_log_url_template }}"
+    data-ballot-verify-public-ballots-url-template="{{ election_public_ballots_url_template }}"
   ></div>
 {% endblock %}

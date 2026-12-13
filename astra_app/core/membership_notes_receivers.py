@@ -67,6 +67,55 @@ def record_country_change_notes_for_pending_membership_requests(
             )
 
 
+def _add_embargo_note(
+    *,
+    membership_request: MembershipRequest,
+    subject: str,
+    country_label: str,
+    log_extra: dict[str, object],
+) -> None:
+    try:
+        add_note(
+            membership_request=membership_request,
+            username=CUSTOS,
+            content=f"{subject} declared country, {country_label}, is on the list of embargoed countries.",
+        )
+    except Exception:
+        logger.exception("membership_request.note.error", extra=log_extra)
+
+
+def _note_embargoed_user_country(
+    *,
+    membership_request: MembershipRequest,
+    username: str,
+    subject: str,
+    log_extra: dict[str, object],
+) -> None:
+    """Note on the request when *username*'s declared country is embargoed; *subject* names whose it is."""
+    if not username:
+        return
+    log_extra = {**log_extra, "username": username}
+    try:
+        # Compliance embargo checks must bypass fasIsPrivate redaction: a private
+        # user's country attribute is stripped by anonymize() for other viewers,
+        # which would silently defeat the sanctions/embargo check.
+        freeipa_user = FreeIPAUser.get(username, respect_privacy=False)
+    except Exception:
+        logger.exception("membership_request.note.error", extra=log_extra)
+        return
+    if freeipa_user is None:
+        return
+
+    embargoed_match = embargoed_country_match_from_user_data(user_data=freeipa_user._user_data)
+    if embargoed_match is not None:
+        _add_embargo_note(
+            membership_request=membership_request,
+            subject=subject,
+            country_label=embargoed_match.label,
+            log_extra=log_extra,
+        )
+
+
 def record_embargoed_country_note_for_user_submission(
     sender: object,
     *,
@@ -75,52 +124,12 @@ def record_embargoed_country_note_for_user_submission(
     **kwargs: object,
 ) -> None:
     _ = (sender, actor, kwargs)
-
-    requested_username = membership_request.requested_username
-    if not (isinstance(requested_username, str) and requested_username):
-        return
-
-    try:
-        # Compliance embargo checks must bypass fasIsPrivate redaction: a private
-        # applicant's country attribute is stripped by anonymize() for non-self
-        # viewers, which would silently defeat the sanctions/embargo check.
-        freeipa_user = FreeIPAUser.get(requested_username, respect_privacy=False)
-    except Exception:
-        logger.exception(
-            "membership_request.note.error",
-            extra={
-                "event_key": "membership_request_submitted",
-                "request_id": membership_request.pk,
-                "username": requested_username,
-            },
-        )
-        return
-
-    if freeipa_user is None:
-        return
-
-    embargoed_match = embargoed_country_match_from_user_data(user_data=freeipa_user._user_data)
-    if embargoed_match is None:
-        return
-
-    try:
-        add_note(
-            membership_request=membership_request,
-            username=CUSTOS,
-            content=(
-                "This user's declared country, "
-                f"{embargoed_match.label}, is on the list of embargoed countries."
-            ),
-        )
-    except Exception:
-        logger.exception(
-            "membership_request.note.error",
-            extra={
-                "event_key": "membership_request_submitted",
-                "request_id": membership_request.pk,
-                "username": requested_username,
-            },
-        )
+    _note_embargoed_user_country(
+        membership_request=membership_request,
+        username=membership_request.requested_username,
+        subject="This user's",
+        log_extra={"event_key": "membership_request_submitted", "request_id": membership_request.pk},
+    )
 
 
 def record_embargoed_country_note_for_org_submission(
@@ -169,95 +178,25 @@ def record_embargoed_country_note_for_org_submission(
         )
         return
 
-    try:
-        embargoed_org_country = embargoed_country_match_from_country_code(organization.country_code)
-        if embargoed_org_country is not None:
-            try:
-                add_note(
-                    membership_request=membership_request,
-                    username=CUSTOS,
-                    content=(
-                        "This organization's declared country, "
-                        f"{embargoed_org_country.label}, is on the list of embargoed countries."
-                    ),
-                )
-            except Exception:
-                logger.exception(
-                    "membership_request.note.error",
-                    extra={
-                        "event_key": "organization_membership_request_submitted",
-                        "request_id": membership_request.pk,
-                        "organization_id": organization.pk,
-                    },
-                )
-    except Exception:
-        logger.exception(
-            "membership_request.note.error",
-            extra={
-                "event_key": "organization_membership_request_submitted",
-                "request_id": membership_request.pk,
-                "organization_id": organization.pk,
-            },
+    log_extra: dict[str, object] = {
+        "event_key": "organization_membership_request_submitted",
+        "request_id": membership_request.pk,
+        "organization_id": organization.pk,
+    }
+    embargoed_org_country = embargoed_country_match_from_country_code(organization.country_code)
+    if embargoed_org_country is not None:
+        _add_embargo_note(
+            membership_request=membership_request,
+            subject="This organization's",
+            country_label=embargoed_org_country.label,
+            log_extra=log_extra,
         )
-
-    try:
-        representative_username = organization.representative
-        if not (isinstance(representative_username, str) and representative_username):
-            return
-
-        try:
-            # Bypass fasIsPrivate redaction so the representative's declared
-            # country is always available for the compliance embargo check.
-            representative_user = FreeIPAUser.get(representative_username, respect_privacy=False)
-        except Exception:
-            logger.exception(
-                "membership_request.note.error",
-                extra={
-                    "event_key": "organization_membership_request_submitted",
-                    "request_id": membership_request.pk,
-                    "organization_id": organization.pk,
-                    "username": representative_username,
-                },
-            )
-            return
-
-        if representative_user is None:
-            return
-
-        embargoed_rep_country = embargoed_country_match_from_user_data(
-            user_data=representative_user._user_data,
-        )
-        if embargoed_rep_country is None:
-            return
-
-        try:
-            add_note(
-                membership_request=membership_request,
-                username=CUSTOS,
-                content=(
-                    "This organization's representative's declared country, "
-                    f"{embargoed_rep_country.label}, is on the list of embargoed countries."
-                ),
-            )
-        except Exception:
-            logger.exception(
-                "membership_request.note.error",
-                extra={
-                    "event_key": "organization_membership_request_submitted",
-                    "request_id": membership_request.pk,
-                    "organization_id": organization.pk,
-                    "username": representative_username,
-                },
-            )
-    except Exception:
-        logger.exception(
-            "membership_request.note.error",
-            extra={
-                "event_key": "organization_membership_request_submitted",
-                "request_id": membership_request.pk,
-                "organization_id": organization.pk,
-            },
-        )
+    _note_embargoed_user_country(
+        membership_request=membership_request,
+        username=organization.representative,
+        subject="This organization's representative's",
+        log_extra=log_extra,
+    )
 
 
 @connect_once

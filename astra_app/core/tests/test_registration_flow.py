@@ -1,11 +1,11 @@
-
 import re
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
-from urllib.parse import quote, unquote
+from urllib.parse import unquote
 
 import requests
 from django.contrib.messages import get_messages
+from django.core.cache import cache
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from python_freeipa import exceptions
@@ -13,6 +13,7 @@ from python_freeipa import exceptions
 from core import views_registration
 from core.freeipa.exceptions import FreeIPAUnavailableError
 from core.freeipa.user import FreeIPAUser
+from core.freeipa.utils import _users_list_cache_key
 from core.logging_extras import exception_log_fields
 from core.models import AccountInvitation
 from core.tests.utils_test_data import ensure_email_templates
@@ -337,18 +338,12 @@ class RegistrationFlowTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'data-register-root=""')
-        self.assertContains(response, f'data-register-api-url="{reverse("api-register-detail")}"')
         self.assertContains(response, f'data-register-login-url="{reverse("login")}"')
         self.assertContains(response, f'data-register-register-url="{reverse("register")}"')
         self.assertContains(response, f'data-register-submit-url="{reverse("register")}"')
         self.assertNotContains(response, 'id="id_username"')
 
-    @override_settings(REGISTRATION_OPEN=True)
-    def test_register_detail_api_returns_data_only_payload(self) -> None:
-        response = self.client.get(reverse("api-register-detail"))
-
-        self.assertEqual(response.status_code, 200)
-        payload = response.json()
+        payload = response.context["register_initial_payload"]
         self.assertTrue(payload["registration_open"])
         self.assertFalse(payload["form"]["is_bound"])
         self.assertEqual(payload["form"]["fields"][0]["name"], "username")
@@ -357,33 +352,10 @@ class RegistrationFlowTests(TestCase):
         self.assertNotIn("submit_url", payload)
         self.assertNotIn("step_label", payload)
 
-    @override_settings(REGISTRATION_OPEN=True)
-    def test_registration_detail_endpoints_are_public_but_neighboring_register_api_paths_still_require_auth(self) -> None:
-        token = make_registration_activation_token({"u": "alice", "e": "alice@example.com"})
-        ipa_client = SimpleNamespace()
-        ipa_client.stageuser_show = lambda *args, **kwargs: {
-            "result": {
-                "uid": ["alice"],
-                "mail": ["alice@example.com"],
-            }
-        }
-
-        with patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=ipa_client):
-            register_response = self.client.get(reverse("api-register-detail"), HTTP_ACCEPT="application/json")
-            confirm_response = self.client.get(
-                f'{reverse("api-register-confirm-detail")}?username=alice',
-                HTTP_ACCEPT="application/json",
-            )
-            activate_response = self.client.get(
-                f'{reverse("api-register-activate-detail")}?token={token}',
-                HTTP_ACCEPT="application/json",
-            )
-
+    def test_register_api_paths_require_auth(self) -> None:
+        # The public "/register" prefix must not leak onto API paths.
         blocked_response = self.client.get("/api/v1/register/probe", HTTP_ACCEPT="application/json")
 
-        self.assertEqual(register_response.status_code, 200)
-        self.assertEqual(confirm_response.status_code, 200)
-        self.assertEqual(activate_response.status_code, 200)
         self.assertEqual(blocked_response.status_code, 403)
         self.assertEqual(blocked_response.json(), {"ok": False, "error": "Authentication required."})
 
@@ -404,31 +376,11 @@ class RegistrationFlowTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'data-register-confirm-root=""')
-        self.assertContains(
-            response,
-            f'data-register-confirm-api-url="{reverse("api-register-confirm-detail")}?username=alice"',
-        )
         self.assertContains(response, f'data-register-confirm-submit-url="{reverse("register-confirm")}?username=alice"')
         self.assertContains(response, f'data-register-confirm-login-url="{reverse("login")}"')
         self.assertNotContains(response, 'type="submit" class="btn btn-secondary"')
 
-    @override_settings(REGISTRATION_OPEN=True)
-    def test_confirm_detail_api_returns_data_only_payload(self) -> None:
-        ipa_client = SimpleNamespace()
-        ipa_client.stageuser_show = lambda *args, **kwargs: {
-            "result": {
-                "uid": ["alice"],
-                "givenname": ["Alice"],
-                "sn": ["User"],
-                "mail": ["alice@example.com"],
-            }
-        }
-
-        with patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=ipa_client):
-            response = self.client.get(f'{reverse("api-register-confirm-detail")}?username=alice')
-
-        self.assertEqual(response.status_code, 200)
-        payload = response.json()
+        payload = response.context["register_confirm_initial_payload"]
         self.assertEqual(payload["username"], "alice")
         self.assertEqual(payload["email"], "alice@example.com")
         self.assertFalse(payload["form"]["is_bound"])
@@ -452,10 +404,8 @@ class RegistrationFlowTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'data-register-activate-root=""')
-        self.assertContains(
-            response,
-            f'data-register-activate-api-url="{reverse("api-register-activate-detail")}?token={quote(token)}"',
-        )
+        self.assertContains(response, "src/entrypoints/registration.ts")
+        self.assertContains(response, 'id="registration-initial-payload"')
         self.assertContains(
             response,
             f'data-register-activate-submit-url="{reverse("register-activate")}?token={token}"',
@@ -463,22 +413,7 @@ class RegistrationFlowTests(TestCase):
         self.assertContains(response, f'data-register-activate-start-over-url="{reverse("register")}"')
         self.assertNotContains(response, 'id="id_password"')
 
-    @override_settings(REGISTRATION_OPEN=True)
-    def test_activate_detail_api_returns_data_only_payload(self) -> None:
-        token = make_registration_activation_token({"u": "alice", "e": "alice@example.com"})
-        ipa_client = SimpleNamespace()
-        ipa_client.stageuser_show = lambda *args, **kwargs: {
-            "result": {
-                "uid": ["alice"],
-                "mail": ["alice@example.com"],
-            }
-        }
-
-        with patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=ipa_client):
-            response = self.client.get(f'{reverse("api-register-activate-detail")}?token={token}')
-
-        self.assertEqual(response.status_code, 200)
-        payload = response.json()
+        payload = response.context["register_activate_initial_payload"]
         self.assertEqual(payload["username"], "alice")
         self.assertFalse(payload["form"]["is_bound"])
         self.assertEqual(payload["form"]["fields"][0]["name"], "password")
@@ -802,7 +737,7 @@ class RegistrationFlowTests(TestCase):
 
         self.assertEqual(response.status_code, 302)
         ctx = post_office_send_mock.call_args.kwargs.get("context") or {}
-        self.assertRegex(str(ctx.get("valid_until_utc", "")), r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC$")
+        self.assertRegex(str(ctx.get("valid_until_utc", "")), r"^[A-Z][a-z]{2} \d{2}, \d{4} \d{2}:\d{2} \(UTC\)$")
 
     @override_settings(REGISTRATION_OPEN=True, DEFAULT_FROM_EMAIL="noreply@example.com")
     def test_register_post_requires_over_16_checkbox(self):
@@ -1085,13 +1020,11 @@ class RegistrationFlowTests(TestCase):
             activation_get = client.get(f"/register/activate/?token={token}")
         self.assertEqual(activation_get.status_code, 200)
         self.assertContains(activation_get, 'data-register-activate-root=""')
-        self.assertContains(
-            activation_get,
-            f'data-register-activate-api-url="{reverse("api-register-activate-detail")}?token={token}"',
-        )
         self.assertNotContains(activation_get, 'id="id_password"')
 
         # Activation POST activates stage user and sets password.
+        # A users list cached before activation must not hide the new account.
+        cache.set(_users_list_cache_key(), [{"uid": ["bob"]}])
 
         with patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=ipa_client2):
             with patch("core.views_registration._build_freeipa_client", autospec=True) as mocked_build:
@@ -1106,6 +1039,7 @@ class RegistrationFlowTests(TestCase):
 
         self.assertEqual(activation_post.status_code, 302)
         self.assertEqual(activation_post["Location"], "/login/")
+        self.assertIsNone(cache.get(_users_list_cache_key()))
 
         # Success message is stored in the session.
         follow = client.get(activation_post["Location"])

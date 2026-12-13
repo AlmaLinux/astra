@@ -1,18 +1,14 @@
 <script setup lang="ts">
-import { fillUrlTemplate } from "../shared/urlTemplates";
+import { plural } from "../shared/plural";
+import { fillUrlTemplate, groupDetailUrl } from "../shared/urlTemplates";
 
 import type { UserProfileGroupsBootstrap } from "./types";
 
 const props = defineProps<{
   bootstrap: UserProfileGroupsBootstrap;
-  groupDetailUrlTemplate: string;
   agreementsUrlTemplate: string;
   agreementDetailUrlTemplate: string;
 }>();
-
-function groupDetailUrl(groupName: string): string {
-  return fillUrlTemplate(props.groupDetailUrlTemplate, "__group_name__", groupName);
-}
 
 function agreementSettingsUrl(agreementCn: string): string {
   return fillUrlTemplate(props.agreementsUrlTemplate, "__agreement_cn__", agreementCn);
@@ -27,24 +23,24 @@ function agreementDetailUrl(agreementCn: string): string {
   <ul class="list-group profile-memberships" data-user-profile-groups-root-vue>
     <li class="list-group-item profile-memberships-header text-end">
       <strong>
-        {{ bootstrap.groups.length }} Group{{ bootstrap.groups.length === 1 ? '' : 's' }}
-        <template v-if="bootstrap.agreements.length">, {{ bootstrap.agreements.length }} Signed Agreement{{ bootstrap.agreements.length === 1 ? '' : 's' }}</template>
-        <template v-if="bootstrap.missingAgreements.length">, {{ bootstrap.missingAgreements.length }} Missing Agreement{{ bootstrap.missingAgreements.length === 1 ? '' : 's' }}</template>
+        {{ bootstrap.groups.length }} {{ plural(bootstrap.groups.length, "Group") }}
+        <template v-if="bootstrap.agreements.length">, {{ bootstrap.agreements.length }} Signed {{ plural(bootstrap.agreements.length, "Agreement") }}</template>
+        <template v-if="bootstrap.missing_agreements.length">, {{ bootstrap.missing_agreements.length }} Missing {{ plural(bootstrap.missing_agreements.length, "Agreement") }}</template>
       </strong>
     </li>
 
-    <template v-if="bootstrap.groups.length || bootstrap.agreements.length || bootstrap.missingAgreements.length">
+    <template v-if="bootstrap.groups.length || bootstrap.agreements.length || bootstrap.missing_agreements.length">
       <li
-        v-for="agreement in bootstrap.missingAgreements"
+        v-for="agreement in bootstrap.missing_agreements"
         :key="`missing-${agreement.cn}`"
         class="list-group-item d-flex justify-content-between align-items-center"
       >
         <div class="d-flex align-items-center">
           <i class="fas fa-exclamation-triangle profile-group-icon" />
           <div class="profile-group-name">
-            <a v-if="bootstrap.isSelf" :href="agreementSettingsUrl(agreement.cn)">{{ agreement.cn }}</a>
+            <a v-if="bootstrap.is_self" :href="agreementSettingsUrl(agreement.cn)">{{ agreement.cn }}</a>
             <template v-else>{{ agreement.cn }}</template>
-            <div v-if="agreement.requiredBy.length" class="small text-muted">Required for: {{ agreement.requiredBy.join(', ') }}</div>
+            <div v-if="agreement.required_by.length" class="small text-muted">Required for: {{ agreement.required_by.join(', ') }}</div>
           </div>
         </div>
         <span class="badge text-bg-danger">Required</span>

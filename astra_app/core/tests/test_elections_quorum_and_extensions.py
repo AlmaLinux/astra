@@ -14,14 +14,19 @@ from core.models import (
     Ballot,
     Candidate,
     Election,
-    FreeIPAPermissionGrant,
     Membership,
     MembershipType,
     VotingCredential,
 )
 from core.permissions import ASTRA_ADD_ELECTION
 from core.tests.ballot_chain import compute_chain_hash
-from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories, ensure_email_templates
+from core.tests.utils_test_data import (
+    FAR_FUTURE,
+    ensure_core_categories,
+    ensure_email_templates,
+    grant_permission,
+    login_as_freeipa,
+)
 from core.tokens import election_genesis_chain_hash
 
 
@@ -33,21 +38,9 @@ def setUpModule() -> None:
 class ElectionQuorumAuditTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
-        self._coc_patcher = patch("core.views_elections.vote.has_signed_coc", return_value=True)
+        self._coc_patcher = patch("core.views_utils.has_signed_coc", return_value=True)
         self._coc_patcher.start()
         self.addCleanup(self._coc_patcher.stop)
-
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
-    def _grant_manage_permission(self, username: str) -> None:
-        FreeIPAPermissionGrant.objects.create(
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name=username,
-            permission=ASTRA_ADD_ELECTION,
-        )
 
     def test_quorum_reached_logged_once_when_threshold_met(self) -> None:
         now = timezone.now()
@@ -90,7 +83,7 @@ class ElectionQuorumAuditTests(TestCase):
                 expires_at=FAR_FUTURE,
             )
 
-        self._login_as_freeipa_user("voter1")
+        login_as_freeipa(self.client, "voter1")
         with patch("core.freeipa.user.FreeIPAUser.get") as mocked_get:
             mocked_get.return_value = FreeIPAUser(
                 "voter1",
@@ -103,13 +96,13 @@ class ElectionQuorumAuditTests(TestCase):
             )
             with self.captureOnCommitCallbacks(execute=True):
                 resp = self.client.post(
-                    reverse("election-vote-submit", args=[election.id]),
+                    reverse("api-election-vote-submit", args=[election.id]),
                     {"credential_public_id": "cred-1", "ranking_usernames": "alice"},
                 )
         self.assertEqual(resp.status_code, 200)
         self.assertFalse(AuditLogEntry.objects.filter(election=election, event_type="quorum_reached").exists())
 
-        self._login_as_freeipa_user("voter2")
+        login_as_freeipa(self.client, "voter2")
         with patch("core.freeipa.user.FreeIPAUser.get") as mocked_get:
             mocked_get.return_value = FreeIPAUser(
                 "voter2",
@@ -122,7 +115,7 @@ class ElectionQuorumAuditTests(TestCase):
             )
             with self.captureOnCommitCallbacks(execute=True):
                 resp = self.client.post(
-                    reverse("election-vote-submit", args=[election.id]),
+                    reverse("api-election-vote-submit", args=[election.id]),
                     {"credential_public_id": "cred-2", "ranking_usernames": "alice"},
                 )
         self.assertEqual(resp.status_code, 200)
@@ -132,7 +125,7 @@ class ElectionQuorumAuditTests(TestCase):
         self.assertTrue(reached[0].is_public)
 
         # Submitting again should not create duplicates.
-        self._login_as_freeipa_user("voter2")
+        login_as_freeipa(self.client, "voter2")
         with patch("core.freeipa.user.FreeIPAUser.get") as mocked_get:
             mocked_get.return_value = FreeIPAUser(
                 "voter2",
@@ -145,7 +138,7 @@ class ElectionQuorumAuditTests(TestCase):
             )
             with self.captureOnCommitCallbacks(execute=True):
                 resp = self.client.post(
-                    reverse("election-vote-submit", args=[election.id]),
+                    reverse("api-election-vote-submit", args=[election.id]),
                     {"credential_public_id": "cred-2", "ranking_usernames": "alice"},
                 )
         self.assertEqual(resp.status_code, 200)
@@ -163,8 +156,8 @@ class ElectionQuorumAuditTests(TestCase):
             status=Election.Status.open,
         )
 
-        self._login_as_freeipa_user("admin")
-        self._grant_manage_permission("admin")
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
 
         with patch("core.freeipa.user.FreeIPAUser.get") as mocked_get:
             mocked_get.return_value = FreeIPAUser(
@@ -179,10 +172,11 @@ class ElectionQuorumAuditTests(TestCase):
 
             new_end = now + datetime.timedelta(days=2)
             resp = self.client.post(
-                reverse("election-extend-end", args=[election.id]),
+                reverse("api-election-extend-end", args=[election.id]),
                 {"confirm": election.name, "end_datetime": new_end.strftime("%Y-%m-%dT%H:%M")},
+                content_type="application/json",
             )
-        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp.status_code, 200)
 
         election.refresh_from_db()
         self.assertGreater(election.end_datetime, now + datetime.timedelta(days=1))
@@ -258,7 +252,7 @@ class ElectionQuorumStatusTests(TestCase):
             chain_hash=chain_hash,
         )
 
-    def test_draft_quorum_status_uses_start_eligible_voters_count(self) -> None:
+    def test_draft_quorum_status_uses_eligible_voters_count(self) -> None:
         now = timezone.now()
         election = Election.objects.create(
             name="Draft start electorate",
@@ -271,7 +265,7 @@ class ElectionQuorumStatusTests(TestCase):
         )
 
         with patch(
-            "core.elections_services.start_eligible_voters",
+            "core.elections_services.eligible_voters_from_memberships",
             return_value=[SimpleNamespace(username="eligible", weight=3)],
         ):
             status = election_quorum_status(election=election)

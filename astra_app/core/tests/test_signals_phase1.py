@@ -26,7 +26,6 @@ from core.models import (
     Ballot,
     Candidate,
     Election,
-    FreeIPAPermissionGrant,
     MembershipRequest,
     MembershipType,
     MembershipTypeCategory,
@@ -35,8 +34,15 @@ from core.models import (
 )
 from core.organization_claim import make_organization_claim_token
 from core.permissions import ASTRA_ADD_ELECTION
+from core.signals import send_on_commit
 from core.tests.ballot_chain import compute_chain_hash
-from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories, ensure_email_templates
+from core.tests.utils_test_data import (
+    FAR_FUTURE,
+    ensure_core_categories,
+    ensure_email_templates,
+    grant_permission,
+    login_as_freeipa,
+)
 from core.tokens import election_genesis_chain_hash
 
 
@@ -95,18 +101,6 @@ class Phase1ElectionSignalTests(TestCase):
         super().setUp()
         ensure_core_categories()
         ensure_email_templates()
-
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
-    def _grant_manage_elections(self, username: str) -> None:
-        FreeIPAPermissionGrant.objects.create(
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name=username,
-            permission=ASTRA_ADD_ELECTION,
-        )
 
     def _create_closed_election_with_ballot(self) -> Election:
         now = timezone.now()
@@ -177,8 +171,8 @@ class Phase1ElectionSignalTests(TestCase):
                 expires_at=FAR_FUTURE,
             )
 
-        self._login_as_freeipa_user("admin")
-        self._grant_manage_elections("admin")
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
 
         signal_module = importlib.import_module("core.signals")
 
@@ -663,11 +657,6 @@ class Phase1OrganizationSignalTests(TestCase):
         super().setUp()
         ensure_core_categories()
 
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def _organization_create_payload(self, *, name: str) -> dict[str, str]:
         return {
             "name": name,
@@ -689,7 +678,7 @@ class Phase1OrganizationSignalTests(TestCase):
         organization = Organization.objects.create(name="Claimable")
         token = make_organization_claim_token(organization)
 
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
 
         signal_module = importlib.import_module("core.signals")
         with (
@@ -699,9 +688,9 @@ class Phase1OrganizationSignalTests(TestCase):
             patch.object(signal_module.organization_claimed, "send", autospec=True) as send_mock,
             self.captureOnCommitCallbacks(execute=True),
         ):
-            response = self.client.post(reverse("organization-claim", args=[token]), follow=False)
+            response = self.client.post(reverse("api-organization-claim", args=[token]))
 
-        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.json(), {"ok": True, "organization_id": organization.pk})
         send_mock.assert_called_once()
         kwargs = send_mock.call_args.kwargs
         self.assertEqual(kwargs.get("sender"), Organization)
@@ -709,7 +698,7 @@ class Phase1OrganizationSignalTests(TestCase):
         self.assertEqual(kwargs.get("organization").id, organization.id)
 
     def test_organization_created_signal_emitted_with_expected_kwargs(self) -> None:
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
         signal_module = importlib.import_module("core.signals")
 
         with (
@@ -719,18 +708,53 @@ class Phase1OrganizationSignalTests(TestCase):
             self.captureOnCommitCallbacks(execute=True),
         ):
             response = self.client.post(
-                reverse("organization-create"),
+                reverse("api-organization-create"),
                 data=self._organization_create_payload(name="Created Org"),
                 follow=False,
             )
 
-        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.status_code, 200)
         created = Organization.objects.get(name="Created Org")
         send_mock.assert_called_once()
         kwargs = send_mock.call_args.kwargs
         self.assertEqual(kwargs.get("sender"), Organization)
         self.assertEqual(kwargs.get("actor"), "alice")
         self.assertEqual(kwargs.get("organization").id, created.id)
+
+
+class SendOnCommitTests(TestCase):
+    def test_sends_the_committed_row_after_commit(self) -> None:
+        organization = Organization.objects.create(name="Before")
+        signal = Signal()
+        receiver = Mock()
+        signal.connect(receiver, weak=False)
+
+        with self.captureOnCommitCallbacks(execute=False) as callbacks:
+            send_on_commit(signal, sender=Organization, instance_kwarg="organization", pk=organization.pk, actor="alice")
+            Organization.objects.filter(pk=organization.pk).update(name="After")
+
+        receiver.assert_not_called()
+        callbacks[0]()
+
+        receiver.assert_called_once()
+        kwargs = receiver.call_args.kwargs
+        self.assertEqual(kwargs["sender"], Organization)
+        self.assertEqual(kwargs["actor"], "alice")
+        self.assertEqual(kwargs["organization"].name, "After")
+
+    def test_missing_row_skips_the_signal_and_logs_a_warning(self) -> None:
+        organization = Organization.objects.create(name="Gone")
+        signal = Signal()
+        receiver = Mock()
+        signal.connect(receiver, weak=False)
+
+        with self.assertLogs("core.signals", level="WARNING") as logs:
+            with self.captureOnCommitCallbacks(execute=True):
+                send_on_commit(signal, sender=Organization, instance_kwarg="organization", pk=organization.pk)
+                organization.delete()
+
+        receiver.assert_not_called()
+        self.assertIn("Organization", logs.output[0])
 
 
 @override_settings(DEBUG=True)
@@ -752,13 +776,8 @@ class Phase1SignalDebugInspectorTests(TestCase):
             get_username=lambda: "viewer",
         )
 
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def test_log_endpoint_superuser_returns_200(self) -> None:
-        self._login_as_freeipa_user("admin")
+        login_as_freeipa(self.client, "admin")
         with patch("core.middleware.FreeIPAUser.get", return_value=self.superuser):
             response = self.client.get("/__debug__/signals/log/")
         self.assertEqual(response.status_code, 200)
@@ -768,13 +787,13 @@ class Phase1SignalDebugInspectorTests(TestCase):
         self.assertEqual(response.status_code, 302)
 
     def test_log_endpoint_non_superuser_denied(self) -> None:
-        self._login_as_freeipa_user("viewer")
+        login_as_freeipa(self.client, "viewer")
         with patch("core.middleware.FreeIPAUser.get", return_value=self.user):
             response = self.client.get("/__debug__/signals/log/")
         self.assertIn(response.status_code, {302, 403})
 
     def test_log_ring_buffer_shows_recent_emissions(self) -> None:
-        self._login_as_freeipa_user("admin")
+        login_as_freeipa(self.client, "admin")
 
         signal_module = importlib.import_module("core.signals")
         election = Election.objects.create(
@@ -793,7 +812,7 @@ class Phase1SignalDebugInspectorTests(TestCase):
         self.assertContains(response, "election_opened")
 
     def test_send_endpoint_known_event_returns_200_json(self) -> None:
-        self._login_as_freeipa_user("admin")
+        login_as_freeipa(self.client, "admin")
         with patch("core.middleware.FreeIPAUser.get", return_value=self.superuser):
             response = self.client.post("/__debug__/signals/send/", data={"event_key": "election_opened"})
         self.assertEqual(response.status_code, 200)
@@ -801,7 +820,7 @@ class Phase1SignalDebugInspectorTests(TestCase):
         self.assertEqual(payload.get("event_key"), "election_opened")
 
     def test_send_endpoint_unknown_event_returns_400_json(self) -> None:
-        self._login_as_freeipa_user("admin")
+        login_as_freeipa(self.client, "admin")
         with patch("core.middleware.FreeIPAUser.get", return_value=self.superuser):
             response = self.client.post("/__debug__/signals/send/", data={"event_key": "not_a_real_event"})
         self.assertEqual(response.status_code, 400)
@@ -813,13 +832,13 @@ class Phase1SignalDebugInspectorTests(TestCase):
         self.assertIn(response.status_code, {302, 403})
 
     def test_signals_send_debug_view_non_superuser_denied(self) -> None:
-        self._login_as_freeipa_user("viewer")
+        login_as_freeipa(self.client, "viewer")
         with patch("core.middleware.FreeIPAUser.get", return_value=self.user):
             response = self.client.post("/__debug__/signals/send/", data={"event_key": "election_opened"})
         self.assertIn(response.status_code, {302, 403})
 
     def test_send_endpoint_kwargs_json_merged_and_debug_forced_true(self) -> None:
-        self._login_as_freeipa_user("admin")
+        login_as_freeipa(self.client, "admin")
         signal_module = importlib.import_module("core.signals")
         with patch("core.middleware.FreeIPAUser.get", return_value=self.superuser):
             with patch.object(signal_module.election_opened, "send", autospec=True) as mock_send:
@@ -843,7 +862,7 @@ class Phase1SignalDebugInspectorTests(TestCase):
         self.assertEqual(call_kwargs.get("extra"), "value")
 
     def test_send_endpoint_kwargs_json_invalid_json_returns_400(self) -> None:
-        self._login_as_freeipa_user("admin")
+        login_as_freeipa(self.client, "admin")
         with patch("core.middleware.FreeIPAUser.get", return_value=self.superuser):
             response = self.client.post(
                 "/__debug__/signals/send/",
@@ -857,7 +876,7 @@ class Phase1SignalDebugInspectorTests(TestCase):
         self.assertIn("error", payload)
 
     def test_send_endpoint_kwargs_json_requires_object(self) -> None:
-        self._login_as_freeipa_user("admin")
+        login_as_freeipa(self.client, "admin")
         with patch("core.middleware.FreeIPAUser.get", return_value=self.superuser):
             response = self.client.post(
                 "/__debug__/signals/send/",

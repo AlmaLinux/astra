@@ -12,7 +12,6 @@ function flushPromises(): Promise<void> {
 
 const bootstrap: ElectionsBootstrap = {
   apiUrl: "/api/v1/elections",
-  detailUrlTemplate: "/elections/__election_id__/",
   editUrlTemplate: "/elections/__election_id__/edit/",
 };
 
@@ -25,7 +24,6 @@ describe("ElectionsPage", () => {
     const fetchMock = vi.fn(async () =>
       new Response(
         JSON.stringify({
-          can_manage_elections: true,
           items: [
             {
               id: 1,
@@ -48,15 +46,7 @@ describe("ElectionsPage", () => {
             count: 2,
             page: 1,
             num_pages: 1,
-            page_numbers: [1],
-            show_first: false,
-            show_last: false,
-            has_previous: false,
-            has_next: false,
-            previous_page_number: null,
-            next_page_number: null,
-            start_index: 1,
-            end_index: 2,
+            page_size: 30,
           },
         }),
       ),
@@ -83,13 +73,13 @@ describe("ElectionsPage", () => {
     expect(wrapper.find('[title="Show or hide past elections"]').exists()).toBe(true);
   });
 
-  it("links draft elections to edit for managers", async () => {
+  // The API lists drafts to election managers only.
+  it("links draft elections to edit and labels their status", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () =>
         new Response(
           JSON.stringify({
-            can_manage_elections: true,
             items: [
               {
                 id: 9,
@@ -104,15 +94,7 @@ describe("ElectionsPage", () => {
               count: 1,
               page: 1,
               num_pages: 1,
-              page_numbers: [1],
-              show_first: false,
-              show_last: false,
-              has_previous: false,
-              has_next: false,
-              previous_page_number: null,
-              next_page_number: null,
-              start_index: 1,
-              end_index: 1,
+              page_size: 30,
             },
           }),
         ),
@@ -127,5 +109,52 @@ describe("ElectionsPage", () => {
     await flushPromises();
 
     expect(wrapper.find('a[href="/elections/9/edit/"]').exists()).toBe(true);
+    expect(wrapper.get(".badge").text()).toBe("Draft");
+  });
+
+  it("renders pagination and loads the chosen page", async () => {
+    window.history.replaceState(null, "", "/elections/");
+    const pageItem = (id: number) => ({
+      id,
+      name: `Election ${id}`,
+      description: "",
+      status: "tallied",
+      start_datetime: "2025-04-01T10:00:00+00:00",
+      end_datetime: "2025-04-10T10:00:00+00:00",
+    });
+    const paginationFor = (page: number) => ({
+      count: 31,
+      page,
+      num_pages: 2,
+      page_size: 30,
+    });
+    const fetchMock = vi.fn(async (url: string) => {
+      const page = url.includes("page=2") ? 2 : 1;
+      return new Response(
+        JSON.stringify({
+          items: [pageItem(page === 1 ? 1 : 31)],
+          pagination: paginationFor(page),
+        }),
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const wrapper = mount(ElectionsPage, {
+      props: { bootstrap },
+    });
+
+    await flushPromises();
+    await flushPromises();
+
+    const nextLink = wrapper.get('.pagination a[aria-label="Next"]');
+    expect(nextLink.attributes("href")).toBe("/elections/?page=2");
+
+    await nextLink.trigger("click");
+    await flushPromises();
+    await flushPromises();
+
+    expect(fetchMock).toHaveBeenLastCalledWith("/api/v1/elections?page=2", expect.anything());
+    expect(wrapper.text()).toContain("Election 31");
+    expect(window.location.search).toBe("?page=2");
   });
 });

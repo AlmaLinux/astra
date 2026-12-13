@@ -105,41 +105,6 @@ def _log_identifier_hashes(
         log_payload["smtp_message_id_present"] = False
 
 
-def _log_ses_event(
-    *,
-    ses_event_type: str,
-    mail_obj: dict[str, Any] | None,
-    recipient_domain: str | None,
-    event_source: str,
-) -> None:
-    provider_message_id = _provider_message_id(mail_obj)
-    smtp_message_id = _smtp_message_id(mail_obj)
-    log_payload: dict[str, str | bool] = {
-        "event": "astra.email.ses.event_received",
-        "component": "email",
-        "outcome": "received",
-        "ses_event_type": ses_event_type,
-        "event_source": event_source,
-    }
-
-    _log_identifier_hashes(
-        log_payload,
-        provider_message_id=provider_message_id,
-        smtp_message_id=smtp_message_id,
-        include_generic=True,
-    )
-
-    if recipient_domain:
-        log_payload["recipient_domain"] = recipient_domain
-
-    log_method = logger.warning if ses_event_type in {"bounce", "complaint"} else logger.info
-    log_method(
-        "SES event received ses_event_type=%s",
-        ses_event_type,
-        extra=log_payload,
-    )
-
-
 def _log_ses_event_outcome(
     *,
     ses_event_type: str,
@@ -573,17 +538,37 @@ def _record_post_office_milestone(
     )
 
 
-def _handle_ses_post_office_event(
+def _handle_ses_event(
     *,
     ses_event_type: str,
     mail_obj: dict[str, Any] | None,
-    recipient_domain: str | None,
-    event_source: str,
+    recipients: Iterable[object],
     recipient_delivery_status: int,
     exception_type: str,
     message: str,
     mark_unsent_as_failed: bool = False,
 ) -> None:
+    """Log one django-ses notification and record it in its email's post_office log."""
+    recipient_domain = _first_recipient_domain(recipients)
+    event_source = f"django_ses.{ses_event_type}_received"
+    log_payload: dict[str, str | bool] = {
+        "event": "astra.email.ses.event_received",
+        "component": "email",
+        "outcome": "received",
+        "ses_event_type": ses_event_type,
+        "event_source": event_source,
+    }
+    _log_identifier_hashes(
+        log_payload,
+        provider_message_id=_provider_message_id(mail_obj),
+        smtp_message_id=_smtp_message_id(mail_obj),
+        include_generic=True,
+    )
+    if recipient_domain:
+        log_payload["recipient_domain"] = recipient_domain
+    log_method = logger.warning if ses_event_type in {"bounce", "complaint"} else logger.info
+    log_method("SES event received ses_event_type=%s", ses_event_type, extra=log_payload)
+
     try:
         _record_post_office_milestone(
             ses_event_type=ses_event_type,
@@ -628,20 +613,10 @@ def handle_ses_send_received(
     *args: object,
     **kwargs: object,
 ) -> None:
-    recipient_domain = _first_recipient_domain(
-        (send_obj or {}).get("destination", []) if isinstance(send_obj, dict) else []
-    )
-    _log_ses_event(
+    _handle_ses_event(
         ses_event_type="send",
         mail_obj=mail_obj,
-        recipient_domain=recipient_domain,
-        event_source="django_ses.send_received",
-    )
-    _handle_ses_post_office_event(
-        ses_event_type="send",
-        mail_obj=mail_obj,
-        recipient_domain=recipient_domain,
-        event_source="django_ses.send_received",
+        recipients=(send_obj or {}).get("destination", []),
         recipient_delivery_status=RecipientDeliveryStatus.ACCEPTED,
         exception_type="SESSend",
         message="SES accepted by provider",
@@ -657,20 +632,10 @@ def handle_ses_delivery_received(
     *args: object,
     **kwargs: object,
 ) -> None:
-    recipient_domain = _first_recipient_domain(
-        (delivery_obj or {}).get("recipients", []) if isinstance(delivery_obj, dict) else []
-    )
-    _log_ses_event(
+    _handle_ses_event(
         ses_event_type="delivery",
         mail_obj=mail_obj,
-        recipient_domain=recipient_domain,
-        event_source="django_ses.delivery_received",
-    )
-    _handle_ses_post_office_event(
-        ses_event_type="delivery",
-        mail_obj=mail_obj,
-        recipient_domain=recipient_domain,
-        event_source="django_ses.delivery_received",
+        recipients=(delivery_obj or {}).get("recipients", []),
         recipient_delivery_status=RecipientDeliveryStatus.DELIVERED,
         exception_type="SESDelivery",
         message="SES delivered to destination mail server",
@@ -686,19 +651,8 @@ def handle_ses_bounce_received(
     *args: object,
     **kwargs: object,
 ) -> None:
-    bounced_recipients = (
-        bounce_obj.get("bouncedRecipients", [])
-        if isinstance(bounce_obj, dict)
-        else []
-    )
-    recipient_domain = _first_recipient_domain(bounced_recipients)
-    _log_ses_event(
-        ses_event_type="bounce",
-        mail_obj=mail_obj,
-        recipient_domain=recipient_domain,
-        event_source="django_ses.bounce_received",
-    )
-    bounce_info = bounce_obj if isinstance(bounce_obj, dict) else {}
+    bounce_info = bounce_obj or {}
+    bounced_recipients = bounce_info.get("bouncedRecipients", [])
     bounce_kind = "/".join(
         str(bounce_info[key]).strip() for key in ("bounceType", "bounceSubType") if bounce_info.get(key)
     )
@@ -715,11 +669,10 @@ def handle_ses_bounce_received(
     if recipient_summaries:
         message = f"{message}: {', '.join(recipient_summaries)}"
 
-    _handle_ses_post_office_event(
+    _handle_ses_event(
         ses_event_type="bounce",
         mail_obj=mail_obj,
-        recipient_domain=recipient_domain,
-        event_source="django_ses.bounce_received",
+        recipients=bounced_recipients,
         recipient_delivery_status=_bounce_delivery_status(bounce_obj),
         exception_type="SESBounce",
         message=message,
@@ -736,24 +689,10 @@ def handle_ses_complaint_received(
     *args: object,
     **kwargs: object,
 ) -> None:
-    complained_recipients = (
-        complaint_obj.get("complainedRecipients", [])
-        if isinstance(complaint_obj, dict)
-        else []
-    )
-    recipient_domain = _first_recipient_domain(complained_recipients)
-    _log_ses_event(
+    _handle_ses_event(
         ses_event_type="complaint",
         mail_obj=mail_obj,
-        recipient_domain=recipient_domain,
-        event_source="django_ses.complaint_received",
-    )
-
-    _handle_ses_post_office_event(
-        ses_event_type="complaint",
-        mail_obj=mail_obj,
-        recipient_domain=recipient_domain,
-        event_source="django_ses.complaint_received",
+        recipients=(complaint_obj or {}).get("complainedRecipients", []),
         recipient_delivery_status=RecipientDeliveryStatus.SPAM_COMPLAINT,
         exception_type="SESComplaint",
         message="SES spam complaint received",
@@ -769,20 +708,10 @@ def handle_ses_open_received(
     *args: object,
     **kwargs: object,
 ) -> None:
-    recipient_domain = _first_recipient_domain(
-        (open_obj or {}).get("recipients", []) if isinstance(open_obj, dict) else []
-    )
-    _log_ses_event(
+    _handle_ses_event(
         ses_event_type="open",
         mail_obj=mail_obj,
-        recipient_domain=recipient_domain,
-        event_source="django_ses.open_received",
-    )
-    _handle_ses_post_office_event(
-        ses_event_type="open",
-        mail_obj=mail_obj,
-        recipient_domain=recipient_domain,
-        event_source="django_ses.open_received",
+        recipients=(open_obj or {}).get("recipients", []),
         recipient_delivery_status=RecipientDeliveryStatus.OPENED,
         exception_type="SESOpen",
         message="SES open tracked",
@@ -798,20 +727,10 @@ def handle_ses_click_received(
     *args: object,
     **kwargs: object,
 ) -> None:
-    recipient_domain = _first_recipient_domain(
-        (click_obj or {}).get("recipients", []) if isinstance(click_obj, dict) else []
-    )
-    _log_ses_event(
+    _handle_ses_event(
         ses_event_type="click",
         mail_obj=mail_obj,
-        recipient_domain=recipient_domain,
-        event_source="django_ses.click_received",
-    )
-    _handle_ses_post_office_event(
-        ses_event_type="click",
-        mail_obj=mail_obj,
-        recipient_domain=recipient_domain,
-        event_source="django_ses.click_received",
+        recipients=(click_obj or {}).get("recipients", []),
         recipient_delivery_status=RecipientDeliveryStatus.CLICKED,
         exception_type="SESClick",
         message="SES click tracked",

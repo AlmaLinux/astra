@@ -1,26 +1,14 @@
-export interface SettingsFieldOption {
-  value: string;
-  label: string;
-}
+import type { ChatDefaults } from "../shared/chatListCodec";
+import { readDatasetString } from "../shared/dataset";
+import { getJson } from "../shared/http";
+import { readJsonScript } from "../shared/jsonScript";
+import { normalizeServerForm, type ServerForm, type ServerFormApiPayload, type ServerFormField } from "../shared/serverForm";
 
-export interface SettingsField {
-  name: string;
-  id: string;
-  widget: "hidden" | "password" | "email" | "textarea" | "select" | "checkbox" | "file" | "text";
-  value: string;
-  required: boolean;
-  disabled: boolean;
-  errors: string[];
-  attrs: Record<string, string>;
-  checked?: boolean;
-  options?: SettingsFieldOption[];
-}
+type SettingsWidget = "hidden" | "password" | "email" | "textarea" | "select" | "checkbox" | "file" | "text";
 
-export interface SettingsForm {
-  isBound: boolean;
-  nonFieldErrors: string[];
-  fields: SettingsField[];
-}
+export type SettingsField = ServerFormField<SettingsWidget>;
+
+export type SettingsForm = ServerForm<SettingsField>;
 
 export interface SettingsRouteConfig {
   profileUrl: string;
@@ -31,17 +19,41 @@ export interface SettingsRouteConfig {
   membershipUrl: string;
   agreementsUrl: string;
   userProfileUrl: string;
-  avatarUploadUrl?: string;
-  avatarDeleteUrl?: string;
-  accountDeletionSubmitUrl: string;
-  accountDeletionCancelUrl: string;
+  agreementDetailUrlTemplate: string;
+  // /api/v1/ endpoints the settings forms submit to.
+  profileSubmitUrl: string;
+  emailsSubmitUrl: string;
+  keysSubmitUrl: string;
+  passwordSubmitUrl: string;
+  privacySubmitUrl: string;
+  agreementSignUrl: string;
+  otpAddUrl: string;
+  otpConfirmUrl: string;
   otpEnableUrl: string;
   otpDisableUrl: string;
   otpDeleteUrl: string;
   otpRenameUrl: string;
+  avatarUploadUrl: string;
+  avatarDeleteUrl: string;
+  accountDeletionSubmitUrl: string;
+  accountDeletionCancelUrl: string;
   membershipTerminateUrlTemplate: string;
-  groupDetailUrlTemplate: string;
-  agreementDetailUrlTemplate: string;
+}
+
+/** Response of the profile/emails/keys/privacy save endpoints. */
+export interface SettingsSaveResult {
+  changed: boolean;
+  // Form fields FreeIPA refused to store.
+  skipped_fields: string[];
+  validation_sent?: boolean;
+}
+
+/** Response of the OTP add endpoint: the new token's secret, to be verified by the confirm endpoint. */
+export interface SettingsOtpEnrollment {
+  secret: string;
+  description: string;
+  otp_uri: string;
+  otp_qr_png_b64: string;
 }
 
 export interface SettingsPayload {
@@ -54,12 +66,7 @@ export interface SettingsPayload {
     avatarIsLocal: boolean;
     avatarManageUrl: string;
     highlight: string;
-    chatDefaults: {
-      mattermostServer: string;
-      mattermostTeam: string;
-      ircServer: string;
-      matrixServer: string;
-    };
+    chatDefaults: ChatDefaults;
     localeOptions: string[];
     timezoneOptions: string[];
   };
@@ -74,7 +81,7 @@ export interface SettingsPayload {
     usingOtp: boolean;
     password: { form: SettingsForm };
     otpAdd: { form: SettingsForm };
-    otpConfirm: { form: SettingsForm; otpUri: string | null; otpQrPngB64: string | null };
+    otpConfirm: { form: SettingsForm };
     otpTokens: Array<{ description: string; uniqueId: string; disabled: boolean }>;
   };
   privacy: {
@@ -105,73 +112,31 @@ export interface SettingsPayload {
 
 export interface SettingsBootstrap {
   apiUrl: string;
-  submitUrl: string;
-  csrfToken: string;
   routeConfig: SettingsRouteConfig;
-  initialPayload: SettingsPayload | null;
 }
 
 export interface SettingsEmailValidationPayload {
   email: string;
   emailType: "primary" | "bugzilla";
-  isValid: boolean;
+  // The settings tabs the viewer can open, for the page's tab bar.
+  tabs: string[];
 }
 
 export interface SettingsEmailValidationBootstrap {
-  apiUrl: string;
+  detailUrl: string;
   submitUrl: string;
-  cancelUrl: string;
-  csrfToken: string;
   username: string;
   routeConfig: SettingsRouteConfig;
-  visibleTabs: string[];
-  initialPayload: SettingsEmailValidationPayload | null;
 }
 
-interface SettingsFieldApiPayload {
-  name: string;
-  id: string;
-  widget: SettingsField["widget"];
-  value: string;
-  required: boolean;
-  disabled: boolean;
-  errors: string[];
-  attrs: Record<string, string>;
-  checked?: boolean;
-  options?: SettingsFieldOption[];
-}
+type SettingsFormApiPayload = ServerFormApiPayload<ServerFormField<SettingsWidget, string | string[]>>;
 
-interface SettingsFormApiPayload {
-  is_bound: boolean;
-  non_field_errors: string[];
-  fields: SettingsFieldApiPayload[];
-}
-
-function parseJsonScript<T>(root: HTMLElement, selector: string): T | null {
-  const script = root.querySelector<HTMLScriptElement>(selector);
-  if (!script?.textContent) {
-    return null;
-  }
-  return JSON.parse(script.textContent) as T;
-}
-
+// Multi-value fields arrive as lists and are edited one value per textarea line.
 function normalizeForm(payload: SettingsFormApiPayload): SettingsForm {
-  return {
-    isBound: payload.is_bound,
-    nonFieldErrors: payload.non_field_errors,
-    fields: payload.fields.map((field) => ({
-      name: field.name,
-      id: field.id,
-      widget: field.widget,
-      value: Array.isArray(field.value) ? field.value.join("\n") : String(field.value ?? ""),
-      required: field.required,
-      disabled: field.disabled,
-      errors: field.errors,
-      attrs: field.attrs,
-      checked: field.checked,
-      options: field.options,
-    })),
-  };
+  return normalizeServerForm(payload, (field) => ({
+    ...field,
+    value: Array.isArray(field.value) ? field.value.join("\n") : field.value,
+  }));
 }
 
 function normalizePayload(payload: any): SettingsPayload {
@@ -204,11 +169,7 @@ function normalizePayload(payload: any): SettingsPayload {
       usingOtp: Boolean(payload.security.using_otp),
       password: { form: normalizeForm(payload.security.password.form) },
       otpAdd: { form: normalizeForm(payload.security.otp_add.form) },
-      otpConfirm: {
-        form: normalizeForm(payload.security.otp_confirm.form),
-        otpUri: payload.security.otp_confirm.otp_uri,
-        otpQrPngB64: payload.security.otp_confirm.otp_qr_png_b64,
-      },
+      otpConfirm: { form: normalizeForm(payload.security.otp_confirm.form) },
       otpTokens: (payload.security.otp_tokens || []).map((token: any) => ({
         description: token.description || "",
         uniqueId: token.unique_id || "",
@@ -261,7 +222,7 @@ function normalizeSettingsEmailValidationPayload(payload: any): SettingsEmailVal
   return {
     email: String(payload.email || ""),
     emailType: payload.email_type === "bugzilla" ? "bugzilla" : "primary",
-    isValid: Boolean(payload.is_valid),
+    tabs: payload.tabs || [],
   };
 }
 
@@ -275,80 +236,59 @@ function normalizeRouteConfig(payload: any): SettingsRouteConfig {
     membershipUrl: payload.membership_url,
     agreementsUrl: payload.agreements_url,
     userProfileUrl: payload.user_profile_url,
-    avatarUploadUrl: payload.avatar_upload_url,
-    avatarDeleteUrl: payload.avatar_delete_url,
-    accountDeletionSubmitUrl: payload.account_deletion_submit_url,
-    accountDeletionCancelUrl: payload.account_deletion_cancel_url,
+    agreementDetailUrlTemplate: payload.agreement_detail_url_template,
+    profileSubmitUrl: payload.profile_submit_url,
+    emailsSubmitUrl: payload.emails_submit_url,
+    keysSubmitUrl: payload.keys_submit_url,
+    passwordSubmitUrl: payload.password_submit_url,
+    privacySubmitUrl: payload.privacy_submit_url,
+    agreementSignUrl: payload.agreement_sign_url,
+    otpAddUrl: payload.otp_add_url,
+    otpConfirmUrl: payload.otp_confirm_url,
     otpEnableUrl: payload.otp_enable_url,
     otpDisableUrl: payload.otp_disable_url,
     otpDeleteUrl: payload.otp_delete_url,
     otpRenameUrl: payload.otp_rename_url,
+    avatarUploadUrl: payload.avatar_upload_url,
+    avatarDeleteUrl: payload.avatar_delete_url,
+    accountDeletionSubmitUrl: payload.account_deletion_submit_url,
+    accountDeletionCancelUrl: payload.account_deletion_cancel_url,
     membershipTerminateUrlTemplate: payload.membership_terminate_url_template,
-    groupDetailUrlTemplate: payload.group_detail_url_template,
-    agreementDetailUrlTemplate: payload.agreement_detail_url_template,
   };
 }
 
 export async function fetchSettingsPayload(apiUrl: string): Promise<SettingsPayload> {
-  const response = await fetch(apiUrl, {
-    headers: { Accept: "application/json" },
-    credentials: "same-origin",
-  });
-  if (!response.ok) {
-    throw new Error("Unable to load settings.");
-  }
-  return normalizePayload(await response.json());
+  return normalizePayload(await getJson(apiUrl));
 }
 
-export async function fetchSettingsEmailValidationPayload(apiUrl: string): Promise<SettingsEmailValidationPayload> {
-  const response = await fetch(apiUrl, {
-    headers: { Accept: "application/json" },
-    credentials: "same-origin",
-  });
-  if (!response.ok) {
-    throw new Error("Unable to load email validation.");
-  }
-  return normalizeSettingsEmailValidationPayload(await response.json());
+export async function fetchSettingsEmailValidationPayload(detailUrl: string, token: string): Promise<SettingsEmailValidationPayload> {
+  return normalizeSettingsEmailValidationPayload(await getJson(`${detailUrl}?${new URLSearchParams({ token })}`));
 }
 
 export function readSettingsBootstrap(root: HTMLElement): SettingsBootstrap | null {
-  const apiUrl = String(root.dataset.settingsApiUrl || "").trim();
-  const submitUrl = String(root.dataset.settingsSubmitUrl || "").trim();
-  const csrfToken = String(root.dataset.settingsCsrfToken || "").trim();
-  const initialPayloadRaw = parseJsonScript<any>(root, "#settings-initial-payload");
-  const routeConfigRaw = parseJsonScript<any>(root, "#settings-route-config");
-  if (!submitUrl || routeConfigRaw === null || (!apiUrl && initialPayloadRaw === null)) {
+  const apiUrl = readDatasetString(root.dataset.settingsApiUrl);
+  const routeConfigRaw = readJsonScript<any>(root, "#settings-route-config");
+  if (!apiUrl || routeConfigRaw === null) {
     return null;
   }
   return {
     apiUrl,
-    submitUrl,
-    csrfToken,
     routeConfig: normalizeRouteConfig(routeConfigRaw),
-    initialPayload: initialPayloadRaw ? normalizePayload(initialPayloadRaw) : null,
   };
 }
 
 export function readSettingsEmailValidationBootstrap(root: HTMLElement): SettingsEmailValidationBootstrap | null {
-  const apiUrl = String(root.dataset.settingsEmailValidationApiUrl || "").trim();
-  const submitUrl = String(root.dataset.settingsEmailValidationSubmitUrl || "").trim();
-  const cancelUrl = String(root.dataset.settingsEmailValidationCancelUrl || "").trim();
-  const csrfToken = String(root.dataset.settingsEmailValidationCsrfToken || "").trim();
-  const username = String(root.dataset.settingsEmailValidationUsername || "").trim();
-  const initialPayloadRaw = parseJsonScript<any>(root, "#settings-email-validation-initial-payload");
-  const routeConfigRaw = parseJsonScript<any>(root, "#settings-email-validation-route-config");
-  const visibleTabs = parseJsonScript<string[]>(root, "#settings-email-validation-tabs");
-  if (!submitUrl || !cancelUrl || !username || routeConfigRaw === null || visibleTabs === null || (!apiUrl && initialPayloadRaw === null)) {
+  const detailUrl = readDatasetString(root.dataset.settingsEmailValidationDetailUrl);
+  const submitUrl = readDatasetString(root.dataset.settingsEmailValidationSubmitUrl);
+  const username = readDatasetString(root.dataset.settingsEmailValidationUsername);
+  const routeConfigRaw = readJsonScript<any>(root, "#settings-email-validation-route-config");
+  if (!detailUrl || !submitUrl || !username || routeConfigRaw === null) {
     return null;
   }
   return {
-    apiUrl,
+    detailUrl,
     submitUrl,
-    cancelUrl,
-    csrfToken,
     username,
     routeConfig: normalizeRouteConfig(routeConfigRaw),
-    visibleTabs,
-    initialPayload: initialPayloadRaw ? normalizeSettingsEmailValidationPayload(initialPayloadRaw) : null,
   };
 }

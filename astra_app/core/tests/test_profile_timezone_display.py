@@ -74,5 +74,5 @@ class ProfileTimezoneDisplayTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         payload = json.loads(response.content)
-        self.assertEqual(payload["summary"]["timezoneName"], "Europe/Paris")
+        self.assertEqual(payload["summary"]["timezone_name"], "Europe/Paris")
         self.assertNotIn("currentTimeLabel", payload["summary"])

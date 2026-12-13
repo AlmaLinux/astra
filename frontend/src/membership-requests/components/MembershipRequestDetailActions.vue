@@ -1,15 +1,8 @@
 <script setup lang="ts">
 import { ref } from "vue";
 
-import type { MembershipRequestActionIntent, MembershipRequestDues } from "../types";
+import type { MembershipActionSuccessEventDetail, MembershipRequestActionIntent, MembershipRequestDues } from "../types";
 import MembershipRequestActionModal from "./MembershipRequestActionModal.vue";
-
-interface MembershipActionSuccessEventDetail {
-  actionUrl?: string;
-  requestStatus?: string;
-  actionKind?: string;
-  payload?: unknown;
-}
 
 const props = defineProps<{
   requestId: number;
@@ -21,12 +14,10 @@ const props = defineProps<{
   rejectUrl: string;
   rfiUrl: string;
   ignoreUrl: string;
-  approveCustomEmailUrl?: string;
-  rejectCustomEmailUrl?: string;
-  rfiCustomEmailUrl?: string;
+  // Send Mail, for actions taken with a custom email instead of the standard one.
+  sendMailUrl?: string;
   canRequestInfo: boolean;
   showOnHoldApprove: boolean;
-  csrfToken: string;
   // Only for approvers who may set dues.
   dues?: MembershipRequestDues | null;
 }>();
@@ -40,7 +31,8 @@ const activeAction = ref<MembershipRequestActionIntent | null>(null);
 function openAction(
   actionKind: MembershipRequestActionIntent["actionKind"],
   actionUrl: string,
-  customEmailUrl?: string,
+  // Only actions that send an email can swap it for a custom one.
+  sendsEmail = false,
 ): void {
   activeAction.value = {
     requestId: props.requestId,
@@ -49,7 +41,7 @@ function openAction(
     actionUrl,
     requestTarget: props.requestTarget,
     membershipType: props.membershipTypeName,
-    ...(customEmailUrl ? { customEmailUrl } : {}),
+    ...(sendsEmail && props.sendMailUrl ? { sendMailUrl: props.sendMailUrl } : {}),
     ...(actionKind === "approve" && props.dues ? { dues: props.dues } : {}),
   };
 }
@@ -72,7 +64,7 @@ function onActionSuccess(payload: MembershipActionSuccessEventDetail): void {
       class="btn btn-sm btn-success"
       title="Approve this request"
       aria-label="Approve"
-      @click="openAction('approve', approveUrl, approveCustomEmailUrl)"
+      @click="openAction('approve', approveUrl, true)"
     >Approve</button>
 
     <button
@@ -90,7 +82,7 @@ function onActionSuccess(payload: MembershipActionSuccessEventDetail): void {
       class="btn btn-sm btn-danger"
       title="Reject this request"
       aria-label="Reject"
-      @click="openAction('reject', rejectUrl, rejectCustomEmailUrl)"
+      @click="openAction('reject', rejectUrl, true)"
     >Reject</button>
 
     <button
@@ -99,7 +91,7 @@ function onActionSuccess(payload: MembershipActionSuccessEventDetail): void {
       class="btn btn-sm btn-outline-primary"
       title="Request information and put on hold"
       aria-label="Request for Information"
-      @click="openAction('rfi', rfiUrl, rfiCustomEmailUrl)"
+      @click="openAction('rfi', rfiUrl, true)"
     >RFI</button>
 
     <button
@@ -113,7 +105,6 @@ function onActionSuccess(payload: MembershipActionSuccessEventDetail): void {
 
     <MembershipRequestActionModal
       :action="activeAction"
-      :csrf-token="csrfToken"
       @close="closeActionModal"
       @success="onActionSuccess"
     />

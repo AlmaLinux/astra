@@ -1,7 +1,8 @@
+import { readDatasetString } from "../shared/dataset";
+
 export interface ElectionsTurnoutReportBootstrap {
   apiUrl: string;
   electionsUrl: string;
-  electionDetailUrlTemplate: string;
 }
 
 export interface ElectionsTurnoutReportRow {
@@ -28,13 +29,12 @@ export interface ElectionsTurnoutReportResponse {
 }
 
 export function readElectionsTurnoutReportBootstrap(root: HTMLElement): ElectionsTurnoutReportBootstrap | null {
-  const apiUrl = String(root.dataset.electionsTurnoutReportApiUrl || "").trim();
-  const electionsUrl = String(root.dataset.electionsTurnoutReportElectionsUrl || "").trim();
-  const electionDetailUrlTemplate = String(root.dataset.electionsTurnoutReportElectionDetailUrlTemplate || "").trim();
+  const apiUrl = readDatasetString(root.dataset.electionsTurnoutReportApiUrl);
+  const electionsUrl = readDatasetString(root.dataset.electionsTurnoutReportElectionsUrl);
 
-  if (!apiUrl || !electionsUrl || !electionDetailUrlTemplate) {
+  if (!apiUrl || !electionsUrl) {
     return null;
   }
 
-  return { apiUrl, electionsUrl, electionDetailUrlTemplate };
+  return { apiUrl, electionsUrl };
 }

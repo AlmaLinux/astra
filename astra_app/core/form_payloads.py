@@ -3,6 +3,7 @@
 from collections.abc import Callable, Collection
 
 from django import forms
+from django.http import JsonResponse
 
 # Widget attrs safe to hand to the browser for plain text-like inputs.
 TEXT_INPUT_ATTRS = frozenset(
@@ -53,6 +54,9 @@ def form_field_payload(bound_field: forms.BoundField, *, allowed_attrs: Collecti
     if isinstance(widget, forms.widgets.ChoiceWidget) and not widget.allow_multiple_selected:
         # Choice widgets render a list of selected values; a single choice has at most one.
         value = value[0] if value else ""
+    elif kind == "file":
+        # A stored file renders as its FieldFile, and browsers can't prefill a file input anyway.
+        value = None
     attrs = widget.attrs if allowed_attrs is None else {k: v for k, v in rendered["attrs"].items() if k in allowed_attrs}
 
     payload: dict[str, object] = {
@@ -70,6 +74,16 @@ def form_field_payload(bound_field: forms.BoundField, *, allowed_attrs: Collecti
     elif kind in {"select", "select-multiple"}:
         payload["options"] = [{"value": str(option_value), "label": str(label)} for option_value, label in field.choices]
     return payload
+
+
+def form_errors(form: forms.BaseForm) -> dict[str, list[str]]:
+    """The form's errors by field name, "__all__" for form-wide ones: the shape shared/http.ts reads."""
+    return {name: [str(error) for error in field_errors] for name, field_errors in form.errors.items()}
+
+
+def form_errors_response(form: forms.BaseForm, *, status: int = 400) -> JsonResponse:
+    """Reject an /api/v1/ form submission with the form's errors."""
+    return JsonResponse({"ok": False, "errors": form_errors(form)}, status=status)
 
 
 def form_payload(

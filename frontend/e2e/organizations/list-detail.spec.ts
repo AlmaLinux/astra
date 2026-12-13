@@ -1,9 +1,11 @@
 import { readFileSync } from "node:fs";
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 
 import { readOrganizationsResetState } from "./resetState";
+import { loginViaForm } from "../support/auth";
+import { cardByHeading, cardWithCount, selectableRow, selectionCheckbox } from "../support/ui";
 
 // The E2E stack prints the bank details from this file (see docker-compose.yml).
 const PAYMENT_DETAILS_FILE = new URL("../../../docker/invoice-payment-details.example.txt", import.meta.url);
@@ -19,20 +21,11 @@ async function pdfText(data: Buffer): Promise<string> {
   return pages.join(" ").replace(/\s+/g, " ");
 }
 
-async function loginViaForm(page: Page, username: string, password: string): Promise<void> {
-  await page.goto("/login/");
-  await page.getByLabel("Username", { exact: true }).fill(username);
-  await page.getByLabel("Password", { exact: true }).fill(password);
-  await page.getByRole("button", { name: /log in/i }).click();
-}
-
 // As a user, I can browse organizations, search sponsor and mirror cards independently, paginate both lists, and create my own organization if none exists.
 test("organizations-list-shell renders the real organizations shell with deterministic sponsor and mirror cards", async ({ page }) => {
   const resetState = readOrganizationsResetState();
   const observer = resetState.actors.representative_observer;
-  const myOrganizationCard = page.locator(".card").filter({
-    has: page.getByRole("heading", { name: "My Organization", exact: true }),
-  }).first();
+  const myOrganizationCard = cardByHeading(page, /^My Organization$/);
 
   await loginViaForm(page, observer.username, observer.password);
 
@@ -88,7 +81,7 @@ test("organizations-detail-membership-state shows active membership metadata and
   // Header actions live in the shared membership-card actions slot.
   await expect(
     page.locator("[data-membership-card-root]").getByRole("link", { name: "History", exact: true }),
-  ).toHaveAttribute("href", `/membership/log/org/${resetState.organizations.detail_focus_org.organization_id}/`);
+  ).toHaveAttribute("href", `/membership/log/?organization=${resetState.organizations.detail_focus_org.organization_id}`);
   // The membership title names the tier; there is no duplicate tier badge.
   await expect(page.locator("[data-membership-card-root]").getByText("Gold Sponsor", { exact: true })).toHaveCount(1);
   await expect(
@@ -120,8 +113,8 @@ test("organizations-mirror-search-stability narrows the mirror card without coll
 test("organizations-list-pagination-and-create-cta paginates sponsor and mirror cards independently for a user without an organization", async ({ page }) => {
   const resetState = readOrganizationsResetState();
   const actor = resetState.actors.no_org_actor;
-  const sponsorCard = page.locator(".card").filter({ has: page.getByRole("heading", { name: /AlmaLinux Sponsor Members/ }) }).first();
-  const mirrorCard = page.locator(".card").filter({ has: page.getByRole("heading", { name: /Mirror Sponsor Members/ }) }).first();
+  const sponsorCard = cardByHeading(page, /AlmaLinux Sponsor Members/);
+  const mirrorCard = cardByHeading(page, /Mirror Sponsor Members/);
 
   await loginViaForm(page, actor.username, actor.password);
   await page.goto("/organizations/");
@@ -214,7 +207,7 @@ test("organizations-detail-sponsorship-actions expose tier-change and typed term
 
   await page.getByRole("button", { name: "Edit membership", exact: true }).click();
 
-  const managementModal = page.locator(".modal.show").filter({ hasText: `Manage membership: Gold Sponsor for ${orgName}` }).first();
+  const managementModal = page.locator(".modal.d-block").filter({ hasText: `Manage membership: Gold Sponsor for ${orgName}` }).first();
   await expect(managementModal).toBeVisible();
   await expect(managementModal.getByRole("button", { name: "Save changes", exact: true })).toBeVisible();
   await expect(managementModal.getByRole("button", { name: /^Terminate membership/ }).first()).toBeVisible();
@@ -228,6 +221,8 @@ test("organizations-detail-sponsorship-actions expose tier-change and typed term
   await expect(terminateButton).toBeEnabled();
 
   await managementModal.getByRole("button", { name: "Cancel termination", exact: true }).click();
+  await expect(terminateInput).toHaveCount(0);
+  await managementModal.getByRole("button", { name: /^Terminate membership/ }).first().click();
   await expect(terminateInput).toHaveValue("");
 });
 
@@ -310,7 +305,7 @@ test("organizations-detail-delete-modal exposes destructive confirmation copy wi
   await expect(deleteModal).toBeVisible();
   await expect(deleteModal.getByText(`Delete organization ${orgName}? This will terminate the membership and remove the representative from the member group. This cannot be undone. After deletion, you will be redirected to the organizations list.`)).toBeVisible();
   await deleteModal.getByRole("button", { name: "Cancel", exact: true }).click();
-  await expect(deleteModal).not.toHaveClass(/show/);
+  await expect(deleteModal).toHaveCount(0);
   await expect(page.locator("[data-organization-detail-root]")).toBeVisible();
   await expect(page.getByRole("heading", { name: orgName, exact: true })).toBeVisible();
 });
@@ -329,11 +324,11 @@ test("organizations-detail-invoice lets the representative generate download and
 
   // A fresh reset has no invoice yet; a rerun without a reset may already have one.
   await representativeActions.getByRole("button", { name: /^(Generate|Regenerate) invoice$/ }).click();
-  const modal = page.locator(".modal.show").filter({ hasText: "will be rebuilt" });
+  const modal = page.locator(".modal.d-block").filter({ hasText: "will be rebuilt" });
   await expect(modal).toBeVisible();
   await modal.getByRole("button", { name: /^(Generate|Regenerate) invoice$/ }).click();
 
-  await expect(page.getByText("Invoice generated.", { exact: true })).toBeVisible();
+  await expect(page.locator("#main").getByText("Invoice generated.", { exact: true })).toBeVisible();
   const download = page.getByRole("link", { name: /Download invoice \d{4}-\d{4}-\d{6}$/ });
   await expect(download).toBeVisible();
   const pdf = await page.request.get((await download.getAttribute("href")) ?? "");
@@ -374,7 +369,7 @@ test("organizations-edit-billing-notes saves billing notes shown on the detail p
   await page.getByRole("link", { name: /Edit details$/ }).click();
   await expect(page.locator("[data-organization-form-root]")).toBeVisible();
 
-  await page.getByLabel("Billing notes:", { exact: true }).fill("PO: 4500012345");
+  await page.getByLabel("Billing notes", { exact: true }).fill("PO: 4500012345");
   await page.getByRole("button", { name: "Save", exact: true }).click();
 
   await expect(page.locator("[data-organization-detail-root]")).toBeVisible();
@@ -394,16 +389,16 @@ test("organizations-invoice-pdf-content prints billing details notes price and p
   await loginViaForm(page, observer.username, observer.password);
   await page.goto(detailTarget);
   await page.getByRole("link", { name: /Edit details$/ }).click();
-  await page.getByLabel("Billing notes:", { exact: true }).fill(billingNotes);
+  await page.getByLabel("Billing notes", { exact: true }).fill(billingNotes);
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.locator("[data-organization-detail-root]")).toBeVisible();
 
   // Regenerate (or generate) so the stored PDF reflects the notes just saved.
   const representativeActions = page.locator('[data-membership-actions="representative"]');
   await representativeActions.getByRole("button", { name: /^(Generate|Regenerate) invoice$/ }).click();
-  const modal = page.locator(".modal.show").filter({ hasText: "will be rebuilt" });
+  const modal = page.locator(".modal.d-block").filter({ hasText: "will be rebuilt" });
   await modal.getByRole("button", { name: /^(Generate|Regenerate) invoice$/ }).click();
-  await expect(page.getByText("Invoice generated.", { exact: true })).toBeVisible();
+  await expect(page.locator("#main").getByText("Invoice generated.", { exact: true })).toBeVisible();
 
   const download = page.getByRole("link", { name: /Download invoice \d{4}-\d{4}-\d{6}$/ });
   const invoiceNumber = ((await download.textContent()) ?? "").match(/\d{4}-\d{4}-\d{6}/)?.[0] ?? "";
@@ -438,7 +433,7 @@ test("organizations-inkind-dues-invoice lets the committee discount dues and pri
   await expect(page.locator("[data-organization-detail-root]")).toBeVisible();
 
   await page.locator('[data-membership-actions="committee"]').getByRole("button", { name: "Edit membership", exact: true }).click();
-  const managementModal = page.locator(".modal.show").filter({ hasText: "Manage membership: Gold Sponsor" }).first();
+  const managementModal = page.locator(".modal.d-block").filter({ hasText: "Manage membership: Gold Sponsor" }).first();
   const save = managementModal.getByRole("button", { name: "Save changes", exact: true });
   const duesInput = managementModal.getByLabel("Annual dues (USD)", { exact: true });
   // Nothing to save until something changes.
@@ -454,13 +449,13 @@ test("organizations-inkind-dues-invoice lets the committee discount dues and pri
   await expect(save).toBeEnabled();
   await save.click();
 
-  await expect(page.getByText("Sponsorship updated.", { exact: true })).toBeVisible();
+  await expect(page.locator("#main").getByText("Sponsorship updated.", { exact: true })).toBeVisible();
   await expect(page.locator('[data-membership-dues="gold"]')).toHaveText("Annual dues: $5,000 (discounted from $20,000)");
 
   await page.locator('[data-membership-actions="representative"]').getByRole("button", { name: /^(Generate|Regenerate) invoice$/ }).click();
-  const invoiceModal = page.locator(".modal.show").filter({ hasText: "will be rebuilt" });
+  const invoiceModal = page.locator(".modal.d-block").filter({ hasText: "will be rebuilt" });
   await invoiceModal.getByRole("button", { name: /^(Generate|Regenerate) invoice$/ }).click();
-  await expect(page.getByText("Invoice generated.", { exact: true })).toBeVisible();
+  await expect(page.locator("#main").getByText("Invoice generated.", { exact: true })).toBeVisible();
 
   const download = page.getByRole("link", { name: /Download invoice \d{4}-\d{4}-\d{6}$/ });
   const response = await page.request.get((await download.getAttribute("href")) ?? "");
@@ -480,11 +475,11 @@ test("organizations-inkind-renewal-review keeps discounted renewals out of bulk 
 
   await loginViaForm(page, observer.username, observer.password);
   await page.goto("/membership/requests/?filter=sponsorships");
-  const pending = page.locator(".card").filter({ hasText: /Pending:\s*\d+/ }).first();
-  const row = pending.locator(`tbody tr:has(input[type="checkbox"][name="selected"][value="${requestId}"])`);
+  const pending = cardWithCount(page, "Pending");
+  const row = selectableRow(pending, requestId);
   await expect(row.getByText("In-kind", { exact: true })).toHaveAttribute("title", "Pays $5,000 of $20,000");
 
-  await row.locator('input[type="checkbox"][name="selected"]').check();
+  await selectionCheckbox(pending, requestId).check();
   await pending.locator('select[name="bulk_action"]').selectOption("accept");
   await pending.getByRole("button", { name: "Apply", exact: true }).click();
   await expect(pending.getByText(`Skipped 1 discounted renewal (#${requestId})`)).toBeVisible();
@@ -511,18 +506,19 @@ test("organizations-inkind-representative sees the discount but cannot change or
 
   await loginViaForm(page, representative.username, representative.password);
   await page.goto(organization.detail_url);
-  const root = page.locator("[data-organization-detail-root]");
   await expect(page.locator('[data-membership-dues="gold"]')).toHaveText(discount);
   await expect(page.locator('[data-membership-actions="committee"]')).toHaveCount(0);
   await expect(page.locator('input[name="dues_usd"]')).toHaveCount(0);
 
   // Posting straight to the committee endpoints changes nothing.
-  const headers = { "X-CSRFToken": (await root.getAttribute("data-organization-detail-csrf-token")) ?? "" };
+  const csrfCookie = (await page.context().cookies()).find((cookie) => cookie.name === "csrftoken");
+  const headers = { "X-CSRFToken": csrfCookie?.value ?? "" };
   const detail = await (await page.request.get(`/api/v1/organizations/${organization.organization_id}/detail`)).json();
-  await page.request.post(`/membership/${detail.organization.memberships[0].id}/update/`, {
+  const update = await page.request.post(`/api/v1/membership/${detail.organization.memberships[0].id}/update`, {
     headers,
     form: { expires_on: "2099-12-31", dues_usd: "0", dues_reason: "We would like a discount" },
   });
+  expect(update.status()).toBe(403);
   const approve = await page.request.post(`/api/v1/membership/request/${requestId}/approve`, {
     headers,
     form: { dues_usd: "0", dues_reason: "We would like a discount" },

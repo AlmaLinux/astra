@@ -7,26 +7,16 @@ from django.core.management.base import BaseCommand
 from django.utils import timezone
 
 from core import signals as astra_signals
-from core.email_context import (
-    organization_email_context_from_organization,
-    organization_sponsor_email_context,
-    user_email_context_from_user,
-)
 from core.freeipa.user import FreeIPAUser
-from core.ipa_user_attrs import _get_freeipa_timezone_name
 from core.membership import (
-    FreeIPACallerMode,
-    FreeIPAGroupRemovalOutcome,
     FreeIPAMissingUserPolicy,
     memberships_with_open_request,
-    remove_user_from_group,
-    remove_user_from_group_if_present,
+    revoke_membership_group_access,
 )
 from core.membership_notifications import (
-    organization_membership_request_url,
-    organization_sponsor_notification_recipient_email,
+    log_membership_notification_outcome,
     send_membership_notification,
-    would_queue_membership_notification,
+    send_organization_sponsor_notification,
 )
 from core.models import Membership
 from core.operations import add_force_and_dry_run_arguments
@@ -121,72 +111,45 @@ class Command(BaseCommand):
                 continue
 
             group_cn = membership.membership_type.group_cn
-            if group_cn:
-                if dry_run:
+            if dry_run:
+                if group_cn:
                     logger.info(
                         "[dry-run] Would remove user %s from group %s.",
                         membership.target_username,
                         group_cn,
                     )
-                else:
-                    if not remove_user_from_group(
-                        username=membership.target_username,
-                        group_cn=group_cn,
-                    ):
-                        failed += 1
-                        logger.error(
-                            "membership_expired_cleanup_failure user=%s membership_type=%s group_cn=%s reason=freeipa_remove_failed",
-                            membership.target_username,
-                            membership.membership_type_id,
-                            group_cn,
-                        )
-                        continue
-                    logger.info(
-                        "membership_expired_cleanup: removed user %s from group %s",
-                        membership.target_username,
-                        group_cn,
-                    )
+            elif not revoke_membership_group_access(
+                membership, missing_user_policy=FreeIPAMissingUserPolicy.treat_as_noop
+            ):
+                failed += 1
+                logger.error(
+                    "membership_expired_cleanup_failure user=%s membership_type=%s group_cn=%s reason=freeipa_remove_failed",
+                    membership.target_username,
+                    membership.membership_type_id,
+                    group_cn,
+                )
+                continue
 
             if fu.email:
-                if dry_run:
-                    would_queue = would_queue_membership_notification(
-                        force=force,
-                        template_name=settings.MEMBERSHIP_EXPIRED_EMAIL_TEMPLATE_NAME,
-                        recipient_email=fu.email,
-                        membership_type=membership.membership_type,
-                    )
-
-                    if would_queue:
-                        logger.info(
-                            "[dry-run] Would queue %s to %s.",
-                            settings.MEMBERSHIP_EXPIRED_EMAIL_TEMPLATE_NAME,
-                            fu.email,
-                        )
-                        emailed += 1
-                    else:
-                        logger.info("[dry-run] Would skip email for %s; already queued today.", fu.email)
-                        skipped += 1
-                else:
-                    did_queue = send_membership_notification(
-                        recipient_email=fu.email,
-                        membership_type=membership.membership_type,
-                        template_name=settings.MEMBERSHIP_EXPIRED_EMAIL_TEMPLATE_NAME,
-                        expires_at=membership.expires_at,
-                        username=membership.target_username,
-                        force=force,
-                        tz_name=_get_freeipa_timezone_name(fu),
-                        extra_context=user_email_context_from_user(user=fu),
-                    )
-                    if did_queue:
-                        emailed += 1
-                        logger.info(
-                            "membership_expired_cleanup: queued %s to %s",
-                            settings.MEMBERSHIP_EXPIRED_EMAIL_TEMPLATE_NAME,
-                            fu.email,
-                        )
-                    else:
-                        skipped += 1
-                        logger.info("membership_expired_cleanup: skipped email for %s; already queued today.", fu.email)
+                did_queue = send_membership_notification(
+                    recipient_email=fu.email,
+                    membership_type=membership.membership_type,
+                    template_name=settings.MEMBERSHIP_EXPIRED_EMAIL_TEMPLATE_NAME,
+                    expires_at=membership.expires_at,
+                    username=membership.target_username,
+                    force=force,
+                    dry_run=dry_run,
+                    tz_name=fu.timezone,
+                )
+                emailed += did_queue
+                skipped += not did_queue
+                log_membership_notification_outcome(
+                    logger,
+                    dry_run=dry_run,
+                    queued=did_queue,
+                    template_name=settings.MEMBERSHIP_EXPIRED_EMAIL_TEMPLATE_NAME,
+                    recipient_email=fu.email,
+                )
 
             if dry_run:
                 logger.info(
@@ -223,7 +186,6 @@ class Command(BaseCommand):
 
             group_cn = membership_type.group_cn
             rep_username = org.representative
-            removal_failed = False
 
             logger.info(
                 "membership_expired_cleanup: processing expired sponsorship org_id=%s membership_type=%s representative=%s",
@@ -232,54 +194,26 @@ class Command(BaseCommand):
                 rep_username,
             )
 
-            rep = None
-            if group_cn and rep_username:
-                rep = FreeIPAUser.get(rep_username, respect_privacy=False)
-                if rep is None:
-                    sponsorship_failed += 1
-                    removal_failed = True
-                    logger.warning(
-                        "organization_sponsorship_expired_cleanup_failure org_id=%s membership_type=%s group_cn=%s representative=%s reason=freeipa_user_missing",
-                        org.pk,
-                        membership_type.code,
-                        group_cn,
-                        rep_username,
-                    )
-                elif group_cn in rep.groups_list:
-                    if dry_run:
-                        logger.info(
-                            "[dry-run] Would remove representative %s from group %s.",
-                            rep_username,
-                            group_cn,
-                        )
-                    else:
-                        outcome = remove_user_from_group_if_present(
-                            username=rep_username,
-                            group_cn=group_cn,
-                            caller_mode=FreeIPACallerMode.best_effort,
-                            missing_user_policy=FreeIPAMissingUserPolicy.treat_as_error,
-                        )
-                        if outcome == FreeIPAGroupRemovalOutcome.failed:
-                            sponsorship_failed += 1
-                            removal_failed = True
-                            logger.error(
-                                "organization_sponsorship_expired_cleanup_failure org_id=%s membership_type=%s group_cn=%s representative=%s reason=freeipa_remove_failed",
-                                org.pk,
-                                membership_type.code,
-                                group_cn,
-                                rep_username,
-                            )
-                        else:
-                            logger.info(
-                                "membership_expired_cleanup: removed representative %s from group %s",
-                                rep_username,
-                                group_cn,
-                            )
+            rep = FreeIPAUser.get(rep_username, respect_privacy=False) if group_cn and rep_username else None
+            if dry_run:
+                # The same outcome as the treat_as_error policy below: a representative
+                # missing from FreeIPA blocks the cleanup.
+                removal_failed = bool(group_cn and rep_username and rep is None)
+                if rep is not None:
+                    logger.info("[dry-run] Would remove representative %s from group %s.", rep_username, group_cn)
+            else:
+                removal_failed = not revoke_membership_group_access(
+                    sponsorship, missing_user_policy=FreeIPAMissingUserPolicy.treat_as_error
+                )
 
             if removal_failed:
-                logger.info(
-                    "Skipping expired sponsorship cleanup for org %s; FreeIPA removal failed.",
+                sponsorship_failed += 1
+                logger.error(
+                    "organization_sponsorship_expired_cleanup_failure org_id=%s membership_type=%s group_cn=%s representative=%s",
                     org.pk,
+                    membership_type.code,
+                    group_cn,
+                    rep_username,
                 )
                 # Posted on every retry: the sponsor keeps its access until someone fixes FreeIPA.
                 if not dry_run:
@@ -291,72 +225,16 @@ class Command(BaseCommand):
                     )
                 continue
 
-            sponsor_context: dict[str, str]
-            if rep is not None:
-                sponsor_context = (
-                    organization_email_context_from_organization(organization=org)
-                    | user_email_context_from_user(user=rep)
-                )
-            else:
-                sponsor_context = organization_sponsor_email_context(organization=org)
-
-            recipient_email, recipient_warning = organization_sponsor_notification_recipient_email(
-                organization=org,
-                notification_kind="organization sponsorship expired-cleanup",
+            sponsor_notified, did_queue = send_organization_sponsor_notification(
+                sponsorship=sponsorship,
+                template_name=settings.ORGANIZATION_SPONSORSHIP_EXPIRED_EMAIL_TEMPLATE_NAME,
+                command_logger=logger,
+                force=force,
+                dry_run=dry_run,
             )
-            if recipient_warning:
-                logger.warning("%s", recipient_warning)
-            if recipient_email:
-                request_url = organization_membership_request_url(
-                    organization_id=org.pk,
-                    membership_type_code=membership_type.code,
-                    base_url=settings.PUBLIC_BASE_URL,
-                )
-
-                if dry_run:
-                    would_queue = would_queue_membership_notification(
-                        force=force,
-                        template_name=settings.ORGANIZATION_SPONSORSHIP_EXPIRED_EMAIL_TEMPLATE_NAME,
-                        recipient_email=recipient_email,
-                        membership_type=membership_type,
-                        organization=org,
-                    )
-
-                    if would_queue:
-                        logger.info(
-                            "[dry-run] Would queue %s to %s.",
-                            settings.ORGANIZATION_SPONSORSHIP_EXPIRED_EMAIL_TEMPLATE_NAME,
-                            recipient_email,
-                        )
-                        sponsorship_emailed += 1
-                    else:
-                        logger.info("[dry-run] Would skip email for %s; already queued today.", recipient_email)
-                        sponsorship_skipped += 1
-                else:
-                    did_queue = send_membership_notification(
-                        recipient_email=recipient_email,
-                        membership_type=membership_type,
-                        template_name=settings.ORGANIZATION_SPONSORSHIP_EXPIRED_EMAIL_TEMPLATE_NAME,
-                        expires_at=sponsorship.expires_at,
-                        organization=org,
-                        membership=sponsorship,
-                        force=force,
-                        tz_name=None if rep is None else _get_freeipa_timezone_name(rep),
-                        extra_context=sponsor_context | {"extend_url": request_url},
-                    )
-                    if did_queue:
-                        sponsorship_emailed += 1
-                        logger.info(
-                            "membership_expired_cleanup: queued %s to %s",
-                            settings.ORGANIZATION_SPONSORSHIP_EXPIRED_EMAIL_TEMPLATE_NAME,
-                            recipient_email,
-                        )
-                    else:
-                        sponsorship_skipped += 1
-                        logger.info(
-                            "membership_expired_cleanup: skipped email for %s; already queued today.",
-                            recipient_email,
-                        )
+            if sponsor_notified:
+                sponsorship_emailed += did_queue
+                sponsorship_skipped += not did_queue
 
             if dry_run:
                 logger.info(
@@ -376,7 +254,7 @@ class Command(BaseCommand):
                 astra_signals.organization_membership_expired.send(
                     sender=astra_signals.MembershipExpirationCommand,
                     membership=sponsorship,
-                    sponsor_notified=bool(recipient_email),
+                    sponsor_notified=sponsor_notified,
                     cleanup_failed=False,
                 )
 

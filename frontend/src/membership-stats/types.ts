@@ -94,11 +94,6 @@ export interface TimePoint {
   y: number;
 }
 
-export interface DecisionDataset {
-  label: string;
-  data: TimePoint[];
-}
-
 export interface TimeSeriesDataset {
   label: string;
   data: TimePoint[];

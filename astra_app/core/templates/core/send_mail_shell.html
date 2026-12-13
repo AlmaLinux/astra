@@ -7,7 +7,6 @@
 
 {% block extra_head %}
   {{ block.super }}
-  {% vite_hmr_client %}
   {% vite_asset 'src/entrypoints/sendMail.ts' %}
   <link rel="stylesheet" href="{% static 'admin/css/vendor/select2/select2.css' %}">
   <link rel="stylesheet" href="{% static 'core/css/select2_overrides.css' %}">
@@ -21,15 +20,16 @@
 {% block content %}
   <div
     data-send-mail-root=""
-    data-send-mail-api-url="{{ send_mail_api_url }}"
-    data-send-mail-submit-url="{{ send_mail_submit_url }}"
-    data-send-mail-preview-url="{{ send_mail_preview_url }}"
-    data-send-mail-attachments-upload-url="{{ send_mail_attachments_upload_url }}"
+    data-send-mail-detail-url="{% url 'api-send-mail-detail' %}"
+    data-send-mail-recipients-url="{% url 'api-send-mail-recipients' %}"
+    data-send-mail-send-url="{% url 'api-send-mail-send' %}"
+    data-send-mail-preview-url="{% url 'api-send-mail-render-preview' %}"
+    data-send-mail-template-save-url-template="{{ email_template_save_url_template }}"
+    data-send-mail-template-save-as-url="{% url 'api-email-template-create' %}"
+    data-send-mail-attachments-upload-url="{% url 'api-send-mail-attachments' %}"
     data-send-mail-progress-api-url="{% url 'api-mail-progress' %}?kind=send_mail"
     data-send-mail-progress-ack-api-url="{% url 'api-mail-progress-ack' %}"
-    data-send-mail-csrf-token="{{ csrf_token }}"
   >
-    {{ send_mail_initial_payload|json_script:"send-mail-initial-payload" }}
     <div class="text-muted">Loading send mail...</div>
   </div>
 {% endblock %}
@@ -38,5 +38,4 @@
   {{ block.super }}
   <script src="{% static 'admin/js/vendor/select2/select2.full.js' %}"></script>
   {% include 'core/_templated_email_compose_assets_scripts.html' %}
-  <script src="{% static 'core/js/send_mail.js' %}"></script>
 {% endblock %}

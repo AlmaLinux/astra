@@ -1,18 +1,15 @@
 import datetime
-import json
 from typing import override
 
 from django.conf import settings
-from django.core.management.base import BaseCommand, CommandError
-from django.db import transaction
 from django.db.models import Q
 from django.urls import reverse
 from django.utils import timezone
 
 from core.e2e_membership_request_reset import seed_membership_request_workflow
-from core.freeipa.agreement import FreeIPAFASAgreement
-from core.freeipa.e2e_registry import get_e2e_service_client, is_e2e_fake_freeipa_enabled
-from core.models import FreeIPAPermissionGrant, Membership, MembershipLog, MembershipRequest, MembershipType, Note
+from core.e2e_reset import E2EResetCommand, ensure_committee_grants
+from core.freeipa.e2e_registry import ensure_e2e_actors, get_e2e_service_client
+from core.models import Membership, MembershipLog, MembershipRequest, MembershipType, Note
 from core.permissions import ASTRA_ADD_MEMBERSHIP, ASTRA_ADD_SEND_MAIL
 
 COMMITTEE_REVIEWER_USERNAME = "regular01"
@@ -225,33 +222,14 @@ SCENARIO_ALIAS_MATRIX: dict[str, dict[str, object]] = {
 }
 
 
-class Command(BaseCommand):
+class Command(E2EResetCommand):
     help = "Reset the Wave 2 membership committee E2E scenario state."
 
     @override
-    def handle(self, *args, **options) -> None:
-        del args, options
-
-        if not is_e2e_fake_freeipa_enabled():
-            raise CommandError(
-                "membership_committee_reset requires ASTRA_E2E_MODE=True and ASTRA_E2E_FAKE_FREEIPA_ENABLED=True."
-            )
-
-        with transaction.atomic():
-            self._ensure_permission_grants()
-            self._clear_existing_slice()
-            self._ensure_committee_actor()
-            payload = self._seed_slice()
-
-        self.stdout.write(json.dumps(payload))
-
-    def _ensure_permission_grants(self) -> None:
-        for permission in (ASTRA_ADD_MEMBERSHIP, ASTRA_ADD_SEND_MAIL):
-            FreeIPAPermissionGrant.objects.get_or_create(
-                permission=permission,
-                principal_type=FreeIPAPermissionGrant.PrincipalType.group,
-                principal_name=settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
-            )
+    def reset(self) -> dict[str, object]:
+        self._clear_existing_slice()
+        self._ensure_committee_actor()
+        return self._seed_slice()
 
     def _clear_existing_slice(self) -> None:
         membership_type_codes = ["individual", "mirror"]
@@ -284,28 +262,13 @@ class Command(BaseCommand):
         ).delete()
 
     def _ensure_committee_actor(self) -> None:
+        ensure_committee_grants(ASTRA_ADD_MEMBERSHIP, ASTRA_ADD_SEND_MAIL, members=[COMMITTEE_REVIEWER_USERNAME])
         client = get_e2e_service_client()
-        country_attr = settings.SELF_SERVICE_ADDRESS_COUNTRY_ATTR
-        embargoed_country_code = settings.MEMBERSHIP_EMBARGOED_COUNTRY_CODES[0]
-
-        client.group_add(settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP, o_description="Fake E2E membership committee group")
         for group_cn in MembershipType.objects.filter(code__in=["individual", "mirror"]).values_list("group_cn", flat=True):
             client.group_add(group_cn, o_description=f"Fake E2E {group_cn} membership group")
-        client.user_mod(
-            COMMITTEE_REVIEWER_USERNAME,
-            memberof_group=["packagers", settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
-            **{country_attr: "US"},
-        )
-        for username in COMMITTEE_REQUEST_USERNAMES:
-            client.user_mod(username, **{country_attr: "US"})
-        client.user_mod("regular06", **{country_attr: embargoed_country_code})
-
-        agreement_cn = settings.COMMUNITY_CODE_OF_CONDUCT_AGREEMENT_CN
-        agreement = FreeIPAFASAgreement.get(agreement_cn)
-        if agreement is None:
-            agreement = FreeIPAFASAgreement.create(agreement_cn, description="CoC")
-        if COMMITTEE_REVIEWER_USERNAME not in agreement.users:
-            agreement.add_user(COMMITTEE_REVIEWER_USERNAME)
+        ensure_e2e_actors([COMMITTEE_REVIEWER_USERNAME])
+        ensure_e2e_actors(COMMITTEE_REQUEST_USERNAMES, sign_coc=False)
+        ensure_e2e_actors(["regular06"], country=settings.MEMBERSHIP_EMBARGOED_COUNTRY_CODES[0], sign_coc=False)
 
     def _seed_slice(self) -> dict[str, object]:
         alias_payloads: dict[str, dict[str, object]] = {}

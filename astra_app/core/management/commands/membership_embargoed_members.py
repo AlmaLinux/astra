@@ -6,19 +6,14 @@ from django.core.management.base import BaseCommand
 from django.utils import timezone
 
 from core.country_codes import (
+    country_name_from_code,
     embargoed_country_codes_from_settings,
     embargoed_country_match_from_user_data,
 )
-from core.email_context import membership_committee_email_context
 from core.freeipa.user import FreeIPAUser
-from core.membership_notifications import (
-    already_sent_today,
-    committee_recipient_emails_for_permission_graceful,
-)
+from core.membership_notifications import already_sent_today, queue_committee_digest
 from core.models import Membership
 from core.operations import add_force_and_dry_run_arguments
-from core.permissions import ASTRA_ADD_MEMBERSHIP
-from core.templated_email import queue_templated_email
 
 logger = logging.getLogger(__name__)
 
@@ -73,14 +68,12 @@ class Command(BaseCommand):
             if embargoed_match is None:
                 continue
 
-            full_name = user.full_name
-            country_name = embargoed_match.label.rsplit(" (", maxsplit=1)[0]
             embargoed_members.append(
                 {
                     "username": username,
-                    "full_name": full_name or username,
+                    "full_name": user.full_name or username,
                     "country_code": embargoed_match.code,
-                    "country_name": country_name,
+                    "country_name": country_name_from_code(embargoed_match.code),
                 }
             )
 
@@ -88,51 +81,27 @@ class Command(BaseCommand):
             logger.info("No active members from embargoed countries.")
             return
 
-        recipients, recipient_warnings = committee_recipient_emails_for_permission_graceful(
-            permission=ASTRA_ADD_MEMBERSHIP,
-        )
-        for warning in recipient_warnings:
-            logger.warning("%s", warning)
-        if not recipients:
-            if dry_run:
-                logger.info("[dry-run] Would skip; no recipients resolved.")
-            else:
-                logger.info("Skipped; no recipients resolved.")
-            return
-
-        if not force:
-            already_sent = already_sent_today(
-                template_name=settings.MEMBERSHIP_COMMITTEE_EMBARGOED_MEMBERS_EMAIL_TEMPLATE_NAME,
-            )
-            if already_sent:
-                if dry_run:
-                    logger.info("[dry-run] Would skip; email already queued today.")
-                else:
-                    logger.info("Skipped; email already queued today.")
-                return
-
-        embargoed_members.sort(key=lambda row: (row.get("country_code") or "", row.get("username") or ""))
-
-        if dry_run:
+        template_name = settings.MEMBERSHIP_COMMITTEE_EMBARGOED_MEMBERS_EMAIL_TEMPLATE_NAME
+        if not force and already_sent_today(template_name=template_name):
             logger.info(
-                "[dry-run] Would queue 1 email to %s recipient(s): %s.",
-                len(recipients),
-                ", ".join(recipients),
+                "[dry-run] Would skip; email already queued today." if dry_run else "Skipped; email already queued today."
             )
-            logger.info("[dry-run] Would include %s embargoed member(s).", len(embargoed_members))
             return
 
-        queue_templated_email(
-            recipients=recipients,
-            sender=settings.DEFAULT_FROM_EMAIL,
-            template_name=settings.MEMBERSHIP_COMMITTEE_EMBARGOED_MEMBERS_EMAIL_TEMPLATE_NAME,
+        embargoed_members.sort(key=lambda row: (row["country_code"], row["username"]))
+
+        queued = queue_committee_digest(
+            template_name=template_name,
             context={
-                **membership_committee_email_context(),
                 "embargoed_count": len(embargoed_members),
                 "embargoed_members": embargoed_members,
             },
-            reply_to=[settings.MEMBERSHIP_COMMITTEE_EMAIL],
+            dry_run=dry_run,
+            command_logger=logger,
         )
-
-        logger.info("Queued 1 email to %s recipient(s).", len(recipients))
-        logger.info("Included %s embargoed member(s).", len(embargoed_members))
+        if queued:
+            logger.info(
+                "%s %s embargoed member(s).",
+                "[dry-run] Would include" if dry_run else "Included",
+                len(embargoed_members),
+            )

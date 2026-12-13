@@ -1,19 +1,13 @@
-from pathlib import Path
 from unittest.mock import patch
 
-from django.conf import settings
 from django.test import TestCase
 from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
+from core.tests.utils_test_data import login_as_freeipa
 
 
 class BaseBrandingShellTests(TestCase):
-    def _login_as_freeipa(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def test_public_shell_uses_icon_logo_and_account_services_label(self) -> None:
         response = self.client.get(reverse("privacy-policy"))
 
@@ -34,7 +28,7 @@ class BaseBrandingShellTests(TestCase):
 
     def test_authenticated_shell_uses_icon_logo_and_account_services_label(self) -> None:
         username = "admin"
-        self._login_as_freeipa(username)
+        login_as_freeipa(self.client, username)
 
         freeipa_user = FreeIPAUser(
             username,
@@ -55,19 +49,26 @@ class BaseBrandingShellTests(TestCase):
         self.assertNotContains(response, 'class="brand-image img-circle"')
         self.assertContains(response, "Powered by AlmaLinux Astra")
 
-    def test_shell_templates_load_base_css_that_enforces_montserrat_heading_and_nav_typography(self) -> None:
+    def test_shell_publishes_site_url_templates_for_vue_links(self) -> None:
+        # Vue links to these pages from everywhere (shared/urlTemplates.ts), so base.html carries them once.
+        response = self.client.get(reverse("privacy-policy"))
+
+        self.assertEqual(
+            response.context["site_url_templates"],
+            {
+                "user_profile": "/user/__username__/",
+                "organization_detail": "/organization/__organization_id__/",
+                "membership_request_detail": "/membership/request/__request_id__/",
+                "group_detail": "/group/__group_name__/",
+                "election_detail": "/elections/__election_id__/",
+                "email_template_content": "/api/v1/email-tools/templates/__template_id__/content",
+                "logo": "/static/core/images/almalinux-logo.svg",
+            },
+        )
+        self.assertContains(response, '<script id="site-url-templates" type="application/json">')
+
+    def test_shell_templates_load_base_css(self) -> None:
         public_response = self.client.get(reverse("privacy-policy"))
 
         self.assertEqual(public_response.status_code, 200)
         self.assertContains(public_response, 'href="/static/core/css/base.css"')
-
-        css_path = Path(settings.BASE_DIR) / "core" / "static" / "core" / "css" / "base.css"
-        css_text = css_path.read_text(encoding="utf-8")
-        self.assertIn(
-            'h1,\nh2,\nh3,\nh4,\nh5,\nh6 {\n  font-family: Montserrat, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;',
-            css_text,
-        )
-        self.assertIn(
-            '.app-header .nav-link,\n.app-header .navbar-nav .nav-link,\n.app-header .navbar-brand,\n.alx-brand-product {\n  font-family: Montserrat, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;',
-            css_text,
-        )

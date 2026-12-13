@@ -4,24 +4,29 @@ import { computed, ref } from "vue";
 import MailProgressModal from "../mail-progress/MailProgressModal.vue";
 import { useMailProgress } from "../mail-progress/useMailProgress";
 import type { MailProgress } from "../mail-progress/types";
-import { readCsrfToken } from "../shared/csrf";
-import type { ElectionInterruptedStartBootstrap } from "./types";
+import { postJson } from "../shared/http";
+import { plural } from "../shared/plural";
 
-const props = defineProps<{ bootstrap: ElectionInterruptedStartBootstrap }>();
+const props = defineProps<{
+  missingCount: number;
+  startRecorded: boolean;
+  completeApiUrl: string;
+  progressApiUrl: string;
+}>();
 
 // A start issues credentials, emails every voter, then records and announces
 // itself. Anything that kills the run part way leaves the last steps undone.
-const missingCount = ref(props.bootstrap.missingCount);
-const startRecorded = ref(props.bootstrap.startRecorded);
+// Seeded from the election API, then kept up to date by the run this card starts.
+const missingCount = ref(props.missingCount);
+const startRecorded = ref(props.startRecorded);
 const busy = ref(false);
 const error = ref("");
 
 const { progress, percent, finished, failed, track, reset: resetProgress } = useMailProgress(
-  props.bootstrap.progressApiUrl,
+  props.progressApiUrl,
   () => finish(),
 );
 
-const voterLabel = computed(() => (missingCount.value === 1 ? "voter" : "voters"));
 const outstanding = computed(() => missingCount.value > 0 || !startRecorded.value);
 
 async function completeStart(): Promise<void> {
@@ -31,27 +36,22 @@ async function completeStart(): Promise<void> {
   busy.value = true;
   error.value = "";
 
-  try {
-    const response = await fetch(props.bootstrap.completeApiUrl, {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { Accept: "application/json", "X-CSRFToken": readCsrfToken() },
-    });
-    const payload = await response.json() as { ok: boolean; errors?: string[]; mail_progress?: MailProgress | null };
-    if (!response.ok || !payload.ok) {
-      error.value = payload.errors?.[0] || "Unable to finish the interrupted start.";
-      return;
-    }
-    if (payload.mail_progress == null) {
-      finish();
-      return;
-    }
-    track(payload.mail_progress);
-  } catch {
-    error.value = "Unable to finish the interrupted start.";
-  } finally {
-    busy.value = false;
+  const result = await postJson<{ mail_progress?: MailProgress | null }>(
+    props.completeApiUrl,
+    undefined,
+    "Unable to finish the interrupted start.",
+  );
+  busy.value = false;
+  if (!result.ok) {
+    error.value = result.error;
+    return;
   }
+  const mailProgress = result.data?.mail_progress;
+  if (mailProgress == null) {
+    finish();
+    return;
+  }
+  track(mailProgress);
 }
 
 function finish(): void {
@@ -81,8 +81,8 @@ function finish(): void {
       <p class="mb-2">Voting is open, but the run that started it was interrupted before it could:</p>
       <ul class="mb-2">
         <li v-if="missingCount > 0">
-          email <strong>{{ missingCount }}</strong> eligible {{ voterLabel }} their voting credentials
-          &mdash; {{ missingCount === 1 ? "that voter" : "those voters" }} cannot vote yet
+          email <strong>{{ missingCount }}</strong> eligible {{ plural(missingCount, "voter") }} their voting credentials
+          &mdash; {{ plural(missingCount, "that voter", "those voters") }} cannot vote yet
         </li>
         <li v-if="!startRecorded">
           record the start in the public audit log, so the election was never announced either
@@ -90,7 +90,7 @@ function finish(): void {
       </ul>
       <p class="small mb-3">
         Finishing picks up where the run stopped: only the
-        <template v-if="missingCount > 0">{{ missingCount }} affected {{ voterLabel }} are emailed, and nobody who already received their credentials is emailed again</template>
+        <template v-if="missingCount > 0">{{ missingCount }} affected {{ plural(missingCount, "voter") }} are emailed, and nobody who already received their credentials is emailed again</template>
         <template v-else>outstanding steps are run</template>.
       </p>
 
@@ -117,10 +117,9 @@ function finish(): void {
       :failed="failed"
       running-title="Finishing the interrupted start..."
       finished-title="Start finished"
-      description="Picking up where the interrupted run stopped — only the voters it never reached are being emailed."
+      description="Picking up where the interrupted run stopped: only the voters it never reached are being emailed."
       continue-label="Done"
-      unit-singular="credential email"
-      unit-plural="credential emails"
+      unit="credential email"
       @continue="finish"
     />
   </div>

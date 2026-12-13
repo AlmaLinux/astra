@@ -1,11 +1,13 @@
-import { mountMailImagesPage } from "./emailTools";
+import "vite/modulepreload-polyfill";
 
-function mountFromDocument(): void {
-  mountMailImagesPage(document.querySelector<HTMLElement>("[data-mail-images-root]"));
+import type { App } from "vue";
+
+import MailImagesPage from "../email-tools/MailImagesPage.vue";
+import { readMailImagesBootstrap } from "../email-tools/types";
+import { mountPage, onDomReady } from "../shared/mountPage";
+
+export function mountMailImagesPage(root: HTMLElement | null): App<Element> | null {
+  return mountPage(root, MailImagesPage, readMailImagesBootstrap, { childRootAttribute: "data-mail-images-vue-root" });
 }
 
-if (document.readyState === "loading") {
-  document.addEventListener("DOMContentLoaded", mountFromDocument, { once: true });
-} else {
-  mountFromDocument();
-}
+onDomReady(() => mountMailImagesPage(document.querySelector<HTMLElement>("[data-mail-images-root]")));

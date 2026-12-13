@@ -1,26 +1,24 @@
+import datetime
 import json
 from unittest.mock import patch
 
 from django.test import TestCase, override_settings
-from django.urls import NoReverseMatch, reverse
+from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
+from core.membership import MembershipPanel, MembershipPanelEntry
 from core.models import (
-    FreeIPAPermissionGrant,
+    Membership,
     MembershipRequest,
     MembershipType,
     MembershipTypeCategory,
     Organization,
 )
 from core.permissions import ASTRA_CHANGE_MEMBERSHIP, ASTRA_DELETE_MEMBERSHIP, ASTRA_VIEW_MEMBERSHIP
+from core.tests.utils_test_data import grant_permission, login_as_freeipa
 
 
 class OrganizationDetailVueTests(TestCase):
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def _ensure_sponsor_type(self) -> MembershipType:
         MembershipTypeCategory.objects.update_or_create(
             pk="sponsorship",
@@ -55,29 +53,23 @@ class OrganizationDetailVueTests(TestCase):
     def test_organization_detail_page_renders_vue_shell_contract(self) -> None:
         organization = Organization.objects.create(name="Acme Org", representative="alice")
         for permission in (ASTRA_VIEW_MEMBERSHIP, ASTRA_CHANGE_MEMBERSHIP, ASTRA_DELETE_MEMBERSHIP):
-            FreeIPAPermissionGrant.objects.create(
-                permission=permission,
-                principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-                principal_name="alice",
-            )
-        self._login_as_freeipa_user("alice")
+            grant_permission("alice", permission)
+        login_as_freeipa(self.client, "alice")
         user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=user),
-            patch("core.views_organizations._build_organization_detail_page_context") as build_context,
+            patch("core.views_organizations.membership_panel") as build_panel,
         ):
             response = self.client.get(reverse("organization-detail", args=[organization.pk]))
 
         self.assertEqual(response.status_code, 200)
-        build_context.assert_not_called()
+        build_panel.assert_not_called()
         self.assertContains(response, "data-organization-detail-root")
         self.assertContains(
             response,
             f'data-organization-detail-api-url="{reverse("api-organization-detail-page", args=[organization.pk])}"',
         )
-        self.assertContains(response, 'data-organization-detail-membership-request-detail-template="/membership/request/__request_id__/"')
-        self.assertContains(response, 'data-organization-detail-user-profile-url-template="/user/__username__/"')
         self.assertContains(response, 'data-organization-detail-send-mail-url-template="/email-tools/send-mail/?type=manual&amp;to=__email__"')
         self.assertContains(
             response,
@@ -97,81 +89,58 @@ class OrganizationDetailVueTests(TestCase):
         )
         self.assertContains(
             response,
-            'data-organization-detail-membership-update-url-template="/membership/__membership_id__/update/"',
+            'data-organization-detail-membership-update-url-template="/api/v1/membership/__membership_id__/update"',
         )
         self.assertContains(
             response,
-            'data-organization-detail-membership-terminate-url-template="/membership/__membership_id__/terminate/"',
-        )
-        self.assertContains(response, 'data-organization-detail-csrf-token="')
-        self.assertContains(
-            response,
-            f'data-organization-detail-next-url="{reverse("organization-detail", args=[organization.pk])}"',
+            'data-organization-detail-membership-terminate-url-template="/api/v1/membership/__membership_id__/terminate"',
         )
         self.assertContains(response, 'src="http://localhost:5173/src/entrypoints/organizationDetail.ts"')
-        self.assertNotContains(response, '<strong>Membership</strong>', html=True)
-
-    def test_organization_detail_api_route_is_retired(self) -> None:
-        self.assertEqual(reverse("api-organization-detail-page", args=[1]), "/api/v1/organizations/1/detail")
-
-        with self.assertRaises(NoReverseMatch):
-            reverse("api-organization-detail", args=[1])
 
     def test_organization_detail_page_api_returns_data_only_payload(self) -> None:
         sponsor_type = self._ensure_sponsor_type()
         organization = Organization.objects.create(name="Acme Org", representative="alice")
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
 
-        context = {
-            "organization": organization,
-            "sponsorships": [],
-            "sponsorship_entries": [
-                {
-                    "membership_id": 42,
-                    "sponsorship": {
-                        "membership_type": sponsor_type,
-                    },
-                    "request_id": None,
-                    "created_at": "2024-01-15T12:00:00+00:00",
-                    "expires_at": "2026-04-30T00:00:00+00:00",
-                    "is_expiring_soon": True,
-                    "can_request_tier_change": True,
-                    "tier_change_membership_type_code": "ruby",
-                    "has_pending_request_in_category": False,
-                    "invoice": None,
-                }
+        panel = MembershipPanel(
+            entries=[
+                MembershipPanelEntry(
+                    membership=Membership(
+                        pk=42,
+                        target_organization=organization,
+                        membership_type=sponsor_type,
+                        created_at=datetime.datetime(2024, 1, 15, 12, tzinfo=datetime.UTC),
+                        expires_at=datetime.datetime(2026, 4, 30, tzinfo=datetime.UTC),
+                    ),
+                    request_id=None,
+                    is_expiring_soon=True,
+                    has_pending_request_in_category=False,
+                    can_request_tier_change=True,
+                    tier_change_membership_type_code="ruby",
+                )
             ],
-            "pending_requests": [
-                {
-                    "request_id": 17,
-                    "status": "on_hold",
-                    "membership_type": sponsor_type,
-                }
+            pending_requests=[
+                MembershipRequest(
+                    pk=17,
+                    requested_organization=organization,
+                    membership_type=sponsor_type,
+                    status="on_hold",
+                )
             ],
-            "representative_username": "alice",
-            "representative_full_name": "Alice Example",
-            "contact_display_groups": [
-                {
-                    "key": "business",
-                    "label": "Business",
-                    "name": "Business Person",
-                    "email": "biz@example.com",
-                    "phone": "",
-                }
-            ],
-            "is_representative": True,
-            "can_request_membership": True,
-            "membership_can_request_any": True,
-        }
+            can_request_any=True,
+        )
+        alice = FreeIPAUser("alice", {"uid": ["alice"], "givenname": ["Alice"], "sn": ["Example"]})
 
         with (
-            patch("core.views_organizations._build_organization_detail_page_context", return_value=context),
+            patch("core.views_organizations.membership_panel", return_value=panel),
+            patch("core.views_organizations.FreeIPAUser.get", return_value=alice),
             patch(
                 "core.views_organizations.membership_review_permissions",
                 return_value={
                     "membership_can_view": True,
                     "membership_can_change": True,
                     "membership_can_delete": True,
+                    "membership_can_manage": True,
                 },
             ),
         ):
@@ -183,11 +152,11 @@ class OrganizationDetailVueTests(TestCase):
         membership = payload["organization"]["memberships"][0]
         pending_membership = payload["organization"]["pending_memberships"][0]
         self.assertEqual(membership["id"], 42)
-        self.assertEqual(membership["membershipType"]["code"], sponsor_type.code)
-        self.assertEqual(membership["createdAt"], "2024-01-15T12:00:00+00:00")
-        self.assertEqual(membership["expiresAt"], "2026-04-30T00:00:00+00:00")
-        self.assertTrue(membership["isExpiringSoon"])
-        self.assertTrue(membership["canRenew"])
+        self.assertEqual(membership["membership_type"]["code"], sponsor_type.code)
+        self.assertEqual(membership["created_at"], "2024-01-15T12:00:00+00:00")
+        self.assertEqual(membership["expires_at"], "2026-04-30T00:00:00+00:00")
+        self.assertTrue(membership["is_expiring_soon"])
+        self.assertTrue(membership["can_renew"])
         self.assertNotIn("label", membership)
         self.assertNotIn("class_name", membership)
         self.assertNotIn("member_since_label", membership)
@@ -207,13 +176,9 @@ class OrganizationDetailVueTests(TestCase):
             membership_type=sponsor_type,
             status=MembershipRequest.Status.on_hold,
         )
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_VIEW_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="bob",
-        )
+        grant_permission("bob", ASTRA_VIEW_MEMBERSHIP)
 
-        self._login_as_freeipa_user("bob")
+        login_as_freeipa(self.client, "bob")
 
         with patch(
             "core.freeipa.user.FreeIPAUser.get",
@@ -232,20 +197,20 @@ class OrganizationDetailVueTests(TestCase):
         self.assertEqual(response.status_code, 200)
         payload = json.loads(response.content)
         self.assertFalse(payload["organization"]["is_representative"])
-        request_id = payload["organization"]["pending_memberships"][0]["requestId"]
+        request_id = payload["organization"]["pending_memberships"][0]["request_id"]
         self.assertEqual(payload["organization"]["pending_memberships"], [
             {
                 "kind": "pending",
                 "key": f"pending-{request_id}",
-                "requestId": request_id,
+                "request_id": request_id,
                 "status": "on_hold",
-                "membershipType": {
+                "membership_type": {
                     "name": sponsor_type.name,
                     "code": sponsor_type.code,
                     "description": sponsor_type.description,
-                    "annualDuesUsd": sponsor_type.annual_dues_usd,
+                    "annual_dues_usd": sponsor_type.annual_dues_usd,
                 },
-                "organizationName": "",
+                "organization_name": "",
             }
         ])
 

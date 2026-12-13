@@ -1,3 +1,6 @@
+import { readDatasetString } from "../shared/dataset";
+import type { PaginationPayload } from "../shared/pagination";
+
 export interface ElectionAuditBootstrap {
   apiUrl: string;
   summaryApiUrl: string;
@@ -5,7 +8,6 @@ export interface ElectionAuditBootstrap {
   algorithmUrl: string;
   publicBallotsUrl: string;
   publicAuditUrl: string;
-  userProfileUrlTemplate: string;
   name: string;
   status: string;
   startDatetime: string;
@@ -15,19 +17,6 @@ export interface ElectionAuditBootstrap {
   algorithmVersion: string;
 }
 
-export interface ElectionAuditPagination {
-  count: number;
-  page: number;
-  num_pages: number;
-  page_numbers: number[];
-  has_previous: boolean;
-  has_next: boolean;
-  previous_page_number: number | null;
-  next_page_number: number | null;
-  start_index: number;
-  end_index: number;
-}
-
 export interface ElectionAuditWinnerItem {
   username: string;
   full_name: string;
@@ -35,8 +24,8 @@ export interface ElectionAuditWinnerItem {
 
 export interface ElectionAuditRoundRow {
   candidate_id: number;
+  // "" when the candidate no longer exists.
   candidate_username: string;
-  candidate_label: string;
   retained_total: string;
   retention_factor: string;
   is_elected: boolean;
@@ -52,10 +41,6 @@ export interface ElectionAuditBallotEntry {
 export interface ElectionAuditItem {
   timestamp: string | null;
   event_type: string;
-  title: string;
-  icon: string;
-  icon_bg: string;
-  anchor: string | null;
   payload: Record<string, unknown>;
   ballot_date?: string;
   ballots_count?: number;
@@ -73,9 +58,66 @@ export interface ElectionAuditItem {
 export interface ElectionAuditLogResponse {
   audit_log: {
     items: ElectionAuditItem[];
-    pagination: ElectionAuditPagination;
-    jump_links: Array<{ anchor: string; label: string }>;
+    pagination: PaginationPayload;
   };
+}
+
+const EVENT_PRESENTATION: Record<string, { title: string; icon: string }> = {
+  election_started: { title: "Election started", icon: "fas fa-play text-bg-success" },
+  ballot_submitted: { title: "Ballot submitted", icon: "fas fa-vote-yea text-bg-primary" },
+  ballots_submitted_summary: { title: "Ballots submitted", icon: "fas fa-layer-group text-bg-primary" },
+  quorum_reached: { title: "Quorum reached", icon: "fas fa-check-circle text-bg-success" },
+  election_end_extended: { title: "Election end extended", icon: "fas fa-calendar-plus text-bg-warning" },
+  election_closed: { title: "Election closed", icon: "fas fa-lock text-bg-warning" },
+  election_anonymized: { title: "Election anonymized", icon: "fas fa-user-secret text-bg-dark" },
+  tally_round: { title: "Tally round", icon: "fas fa-calculator text-bg-info" },
+  tally_completed: { title: "Tally completed", icon: "fas fa-flag-checkered text-bg-success" },
+};
+
+export function auditEventIcon(item: ElectionAuditItem): string {
+  return EVENT_PRESENTATION[item.event_type]?.icon ?? "fas fa-info-circle text-bg-secondary";
+}
+
+export function auditEventTitle(item: ElectionAuditItem): string {
+  if (item.event_type === "tally_round") {
+    const round = item.payload.round;
+    const iteration = item.payload.iteration;
+    if (typeof round === "number" && typeof iteration === "number" && round !== iteration) {
+      return `Tally round ${round} (iteration ${iteration})`;
+    }
+    if (typeof round === "number") {
+      return `Tally round ${round}`;
+    }
+    if (typeof iteration === "number") {
+      return `Tally iteration ${iteration}`;
+    }
+  }
+  return EVENT_PRESENTATION[item.event_type]?.title ?? item.event_type.replaceAll("_", " ");
+}
+
+// Event types the timeline offers a "jump to" link for, in display order of their labels.
+const JUMP_TARGETS: Record<string, { anchor: string; label: string }> = {
+  election_closed: { anchor: "jump-election-closed", label: "Election closed" },
+  tally_round: { anchor: "jump-tally-rounds", label: "Tally rounds" },
+  tally_completed: { anchor: "jump-tally-completed", label: "Results" },
+};
+
+export interface AuditJumpLink {
+  anchor: string;
+  label: string;
+  item: ElectionAuditItem;
+}
+
+/** One jump link per jumpable event type on the page, pointing at its first (newest) item. */
+export function auditJumpLinks(items: ElectionAuditItem[]): AuditJumpLink[] {
+  const links: AuditJumpLink[] = [];
+  for (const item of items) {
+    const target = JUMP_TARGETS[item.event_type];
+    if (target && !links.some((link) => link.anchor === target.anchor)) {
+      links.push({ ...target, item });
+    }
+  }
+  return links;
 }
 
 export interface ElectionAuditSummaryResponse {
@@ -91,28 +133,22 @@ export interface ElectionAuditSummaryResponse {
   };
 }
 
-export interface ElectionAuditRouteState {
-  pathname: string;
-  page: number;
-}
-
 export function readElectionAuditBootstrap(root: HTMLElement): ElectionAuditBootstrap | null {
-  const apiUrl = String(root.dataset.electionAuditLogApiUrl || "").trim();
-  const summaryApiUrl = String(root.dataset.electionAuditSummaryApiUrl || "").trim();
-  const detailUrl = String(root.dataset.electionAuditDetailUrl || "").trim();
-  const algorithmUrl = String(root.dataset.electionAuditAlgorithmUrl || "").trim();
-  const publicBallotsUrl = String(root.dataset.electionAuditPublicBallotsUrl || "").trim();
-  const publicAuditUrl = String(root.dataset.electionAuditPublicAuditUrl || "").trim();
-  const userProfileUrlTemplate = String(root.dataset.electionAuditUserProfileUrlTemplate || "").trim();
-  const name = String(root.dataset.electionAuditElectionName || "").trim();
-  const status = String(root.dataset.electionAuditElectionStatus || "").trim();
-  const startDatetime = String(root.dataset.electionAuditStartDatetime || "").trim();
-  const endDatetime = String(root.dataset.electionAuditEndDatetime || "").trim();
-  const algorithmName = String(root.dataset.electionAuditAlgorithmName || "").trim();
-  const algorithmVersion = String(root.dataset.electionAuditAlgorithmVersion || "").trim();
+  const apiUrl = readDatasetString(root.dataset.electionAuditLogApiUrl);
+  const summaryApiUrl = readDatasetString(root.dataset.electionAuditSummaryApiUrl);
+  const detailUrl = readDatasetString(root.dataset.electionAuditDetailUrl);
+  const algorithmUrl = readDatasetString(root.dataset.electionAuditAlgorithmUrl);
+  const publicBallotsUrl = readDatasetString(root.dataset.electionAuditPublicBallotsUrl);
+  const publicAuditUrl = readDatasetString(root.dataset.electionAuditPublicAuditUrl);
+  const name = readDatasetString(root.dataset.electionAuditElectionName);
+  const status = readDatasetString(root.dataset.electionAuditElectionStatus);
+  const startDatetime = readDatasetString(root.dataset.electionAuditStartDatetime);
+  const endDatetime = readDatasetString(root.dataset.electionAuditEndDatetime);
+  const algorithmName = readDatasetString(root.dataset.electionAuditAlgorithmName);
+  const algorithmVersion = readDatasetString(root.dataset.electionAuditAlgorithmVersion);
   const numberOfSeats = Number.parseInt(String(root.dataset.electionAuditNumberOfSeats || "0"), 10);
 
-  if (!apiUrl || !summaryApiUrl || !detailUrl || !algorithmUrl || !publicBallotsUrl || !publicAuditUrl || !userProfileUrlTemplate || !name) {
+  if (!apiUrl || !summaryApiUrl || !detailUrl || !algorithmUrl || !publicBallotsUrl || !publicAuditUrl || !name) {
     return null;
   }
 
@@ -123,7 +159,6 @@ export function readElectionAuditBootstrap(root: HTMLElement): ElectionAuditBoot
     algorithmUrl,
     publicBallotsUrl,
     publicAuditUrl,
-    userProfileUrlTemplate,
     name,
     status,
     startDatetime,
@@ -132,21 +167,4 @@ export function readElectionAuditBootstrap(root: HTMLElement): ElectionAuditBoot
     algorithmName,
     algorithmVersion,
   };
-}
-
-export function readElectionAuditRouteState(currentUrl: string): ElectionAuditRouteState {
-  const url = new URL(currentUrl, "https://example.test");
-  const page = Number.parseInt(url.searchParams.get("page") || "1", 10);
-  return {
-    pathname: url.pathname,
-    page: Number.isNaN(page) || page < 1 ? 1 : page,
-  };
-}
-
-export function buildElectionAuditRouteUrl(state: ElectionAuditRouteState): string {
-  const url = new URL(state.pathname, "https://example.test");
-  if (state.page > 1) {
-    url.searchParams.set("page", String(state.page));
-  }
-  return `${url.pathname}${url.search}`;
 }

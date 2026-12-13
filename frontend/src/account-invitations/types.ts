@@ -1,9 +1,8 @@
-import { formatDjangoDateTime } from "../shared/djangoDateFormatting";
-
 /**
- * Types and bootstrap configuration for account invitations table.
- * Mirrors the membership requests structure for consistency.
+ * Types and bootstrap readers for the account invitations pages.
  */
+
+import { readDatasetPositiveInt, readDatasetString } from "../shared/dataset";
 
 export interface AccountInvitationRow {
   invitation_id: number;
@@ -14,7 +13,7 @@ export interface AccountInvitationRow {
   invited_at: string | null;
   send_count: number;
   last_sent_at: string | null;
-  status: "pending" | "accepted" | "dismissed";
+  status: "pending" | "accepted";
   // Accepted-specific
   accepted_at?: string;
   accepted_username?: string;
@@ -25,7 +24,7 @@ export interface AccountInvitationRow {
 }
 
 export interface AccountInvitationsBootstrap {
-  // API URLs (templates with token replacement)
+  // API URLs; resend and dismiss carry __invitation_id__ in place of the invitation id.
   pendingApiUrl: string;
   acceptedApiUrl: string;
   refreshApiUrl: string;
@@ -33,158 +32,65 @@ export interface AccountInvitationsBootstrap {
   dismissApiUrl: string;
   bulkApiUrl: string;
   mailProgressApiUrl: string;
-  uploadApiUrl?: string;
-  previewApiUrl?: string;
-  sendApiUrl?: string;
-
-  // UI URLs
-  listPageUrl: string;
-  uploadPageUrl?: string;
-
-  // Pagination
   pageSize: number;
-
-  // Permissions
-  canManageInvitations: boolean;
-  canRefresh: boolean;
-  canResend: boolean;
-  canDismiss: boolean;
-  canBulkAction: boolean;
-
-  // Sentinel token for URL building
-  sentinelToken: string;
-
-  // CSRF token
-  csrfToken: string;
 }
 
-export interface DataTablesQuery {
-  draw: number;
-  start: number;
-  length: number;
-  "search[value]": string;
-  "search[regex]": string;
-  "order[0][column]": number;
-  "order[0][dir]": string;
-  "order[0][name]": string;
-  "columns[0][data]": string;
-  "columns[0][name]": string;
-  "columns[0][searchable]": string;
-  "columns[0][orderable]": string;
-  "columns[0][search][value]": string;
-  "columns[0][search][regex]": string;
-}
-
-export interface DataTablesResponse<T = AccountInvitationRow> {
-  draw: number;
-  recordsTotal: number;
-  recordsFiltered: number;
-  data: T[];
-}
-
-export interface ApiErrorResponse {
-  ok: false;
-  error: string;
-}
-
-export interface ApiSuccessResponse {
-  ok: true;
-  message: string;
-}
-
-export type ApiActionResponse = ApiSuccessResponse | ApiErrorResponse;
-
-/**
- * Helper to read bootstrap configuration from data-* attributes.
- */
-export function readAccountInvitationsBootstrap(): AccountInvitationsBootstrap | null {
-  const root = document.querySelector("[data-account-invitations-root]");
-  if (!root) {
+export function readAccountInvitationsBootstrap(root: HTMLElement): AccountInvitationsBootstrap | null {
+  const bootstrap = {
+    pendingApiUrl: readDatasetString(root.dataset.accountInvitationsPendingApiUrl),
+    acceptedApiUrl: readDatasetString(root.dataset.accountInvitationsAcceptedApiUrl),
+    refreshApiUrl: readDatasetString(root.dataset.accountInvitationsRefreshApiUrl),
+    resendApiUrl: readDatasetString(root.dataset.accountInvitationsResendApiUrl),
+    dismissApiUrl: readDatasetString(root.dataset.accountInvitationsDismissApiUrl),
+    bulkApiUrl: readDatasetString(root.dataset.accountInvitationsBulkApiUrl),
+    mailProgressApiUrl: readDatasetString(root.dataset.accountInvitationsMailProgressApiUrl),
+  };
+  const pageSize = readDatasetPositiveInt(root.dataset.accountInvitationsPageSize);
+  if (pageSize === null || Object.values(bootstrap).some((value) => !value)) {
     return null;
   }
+  return { ...bootstrap, pageSize };
+}
 
-  const requiredAttrs = [
-    "pendingApiUrl",
-    "acceptedApiUrl",
-    "listPageUrl",
-  ];
+export interface AccountInvitationsUploadBootstrap {
+  uploadApiUrl: string;
+  sendApiUrl: string;
+}
 
-  // Check required attributes
-  for (const attr of requiredAttrs) {
-    const key = `data-account-invitations-${camelCaseToKebabCase(attr)}`;
-    if (!root.hasAttribute(key)) {
-      console.error(`Missing required attribute: ${key}`);
-      return null;
-    }
+export function readAccountInvitationsUploadBootstrap(root: HTMLElement): AccountInvitationsUploadBootstrap | null {
+  const uploadApiUrl = readDatasetString(root.dataset.uploadApiUrl);
+  const sendApiUrl = readDatasetString(root.dataset.sendApiUrl);
+  if (!uploadApiUrl || !sendApiUrl) {
+    return null;
   }
-
-  const bootstrap: AccountInvitationsBootstrap = {
-    pendingApiUrl: root.getAttribute("data-account-invitations-pending-api-url") || "",
-    acceptedApiUrl: root.getAttribute("data-account-invitations-accepted-api-url") || "",
-    refreshApiUrl: root.getAttribute("data-account-invitations-refresh-api-url") || "",
-    resendApiUrl: root.getAttribute("data-account-invitations-resend-api-url") || "",
-    dismissApiUrl: root.getAttribute("data-account-invitations-dismiss-api-url") || "",
-    bulkApiUrl: root.getAttribute("data-account-invitations-bulk-api-url") || "",
-    mailProgressApiUrl: root.getAttribute("data-account-invitations-mail-progress-api-url") || "",
-    uploadApiUrl: root.getAttribute("data-account-invitations-upload-api-url") || undefined,
-    previewApiUrl: root.getAttribute("data-account-invitations-preview-api-url") || undefined,
-    sendApiUrl: root.getAttribute("data-account-invitations-send-api-url") || undefined,
-    listPageUrl: root.getAttribute("data-account-invitations-list-page-url") || "",
-    uploadPageUrl: root.getAttribute("data-account-invitations-upload-page-url") || undefined,
-    pageSize: parseInt(root.getAttribute("data-account-invitations-page-size") || "50", 10),
-    canManageInvitations: root.getAttribute("data-account-invitations-can-manage") === "true",
-    canRefresh: root.getAttribute("data-account-invitations-can-refresh") === "true",
-    canResend: root.getAttribute("data-account-invitations-can-resend") === "true",
-    canDismiss: root.getAttribute("data-account-invitations-can-dismiss") === "true",
-    canBulkAction: root.getAttribute("data-account-invitations-can-bulk-action") === "true",
-    sentinelToken: root.getAttribute("data-account-invitations-sentinel-token") || "123456789",
-    csrfToken: root.getAttribute("data-account-invitations-csrf-token") || "",
-  };
-
-  return bootstrap;
+  return { uploadApiUrl, sendApiUrl };
 }
 
-/**
- * Convert camelCase to kebab-case.
- */
-function camelCaseToKebabCase(str: string): string {
-  return str.replace(/([a-z0-9]|(?=[A-Z]))([A-Z])/g, "$1-$2").toLowerCase();
+export type InvitationPreviewStatus = "new" | "resend" | "existing" | "invalid" | "duplicate";
+
+export interface InvitationPreviewRow {
+  email: string;
+  full_name: string;
+  note: string;
+  status: InvitationPreviewStatus;
+  /** Why a row is invalid, duplicate or existing; empty for new and resend rows. */
+  reason: "" | "missing_email" | "invalid_email" | "duplicate_email" | "has_account" | "accepted_invitation";
+  freeipa_usernames: string[];
 }
 
-/**
- * Replace template token in URL.
- */
-export function replaceTemplateToken(url: string, token: string): (id: number | string) => string {
-  return (id) => url.replace(token, String(id));
+export interface InvitationPreview {
+  rows: InvitationPreviewRow[];
+  counts: Record<InvitationPreviewStatus, number>;
+  email_templates: Array<{ name: string; description: string }>;
 }
 
-/**
- * Format a raw ISO date string using the current Django DATETIME_FORMAT parity.
- */
-export function formatDateTime(dateStr: string | null): string {
-  return formatDjangoDateTime(dateStr);
-}
-
-/**
- * Format a date string to relative format (e.g., "2 hours ago").
- */
-export function formatRelativeTime(dateStr: string | null): string {
-  if (!dateStr) return "";
-  try {
-    const date = new Date(dateStr);
-    const now = new Date();
-    const diffMs = now.getTime() - date.getTime();
-    const diffMins = Math.floor(diffMs / 60000);
-    const diffHours = Math.floor(diffMs / 3600000);
-    const diffDays = Math.floor(diffMs / 86400000);
-
-    if (diffMins < 1) return "just now";
-    if (diffMins < 60) return `${diffMins}m ago`;
-    if (diffHours < 24) return `${diffHours}h ago`;
-    if (diffDays < 7) return `${diffDays}d ago`;
-
-    return formatDateTime(dateStr);
-  } catch {
-    return dateStr;
-  }
+/** What the send step did with each previewed row. */
+export interface InvitationSendSummary {
+  queued: number;
+  existing: number;
+  invalid: number;
+  duplicate: number;
+  skipped_org_linked: number;
+  config_error: number;
+  failed: number;
 }

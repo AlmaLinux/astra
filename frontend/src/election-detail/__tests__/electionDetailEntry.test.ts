@@ -1,6 +1,53 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { mountElectionDetailPage } from "../../entrypoints/electionDetail";
+import { readElectionDetailBootstrap } from "../types";
+
+const pageAttributes = {
+  "data-election-detail-info-api-url": "/api/v1/elections/1/detail",
+  "data-election-detail-candidates-api-url": "/api/v1/elections/1/candidates",
+  "data-election-vote-url": "/elections/1/vote/",
+  "data-election-membership-request-url": "/membership/request/",
+  "data-election-audit-log-url": "/elections/1/audit/",
+  "data-election-public-ballots-url": "/elections/1/public/ballots.json",
+  "data-election-public-audit-url": "/elections/1/public/audit.json",
+};
+
+const manageAttributes = {
+  "data-election-extend-api-url": "/api/v1/elections/1/extend-end",
+  "data-election-conclude-api-url": "/api/v1/elections/1/conclude",
+  "data-election-auto-end-api-url": "/api/v1/elections/1/auto-end",
+  "data-election-tally-api-url": "/api/v1/elections/1/tally",
+  "data-election-start-api-url": "/api/v1/elections/1/start",
+  "data-election-start-preview-api-url": "/api/v1/elections/1/start-preview",
+  "data-election-start-progress-api-url": "/api/v1/elections/1/mail-progress?kind=start",
+  "data-election-auto-start-api-url": "/api/v1/elections/1/auto-start",
+  "data-election-complete-start-api-url": "/api/v1/elections/1/complete-start",
+  "data-election-reminder-progress-api-url": "/api/v1/elections/1/mail-progress?kind=reminder",
+  "data-election-eligible-voters-api-url": "/api/v1/elections/1/eligible-voters",
+  "data-election-ineligible-voters-api-url": "/api/v1/elections/1/ineligible-voters",
+  "data-election-send-mail-credentials-api-url": "/api/v1/elections/1/send-mail-credentials",
+  "data-election-credential-email-template-api-url": "/api/v1/elections/1/credential-email-template",
+  "data-election-email-render-preview-url": "/api/v1/elections/1/email-render-preview",
+};
+
+const manageUrls = {
+  extendApiUrl: "/api/v1/elections/1/extend-end",
+  concludeApiUrl: "/api/v1/elections/1/conclude",
+  autoEndApiUrl: "/api/v1/elections/1/auto-end",
+  tallyApiUrl: "/api/v1/elections/1/tally",
+  startApiUrl: "/api/v1/elections/1/start",
+  startPreviewApiUrl: "/api/v1/elections/1/start-preview",
+  startProgressApiUrl: "/api/v1/elections/1/mail-progress?kind=start",
+  autoStartApiUrl: "/api/v1/elections/1/auto-start",
+  completeStartApiUrl: "/api/v1/elections/1/complete-start",
+  reminderProgressApiUrl: "/api/v1/elections/1/mail-progress?kind=reminder",
+  eligibleVotersApiUrl: "/api/v1/elections/1/eligible-voters",
+  ineligibleVotersApiUrl: "/api/v1/elections/1/ineligible-voters",
+  sendMailCredentialsApiUrl: "/api/v1/elections/1/send-mail-credentials",
+  credentialEmailTemplateApiUrl: "/api/v1/elections/1/credential-email-template",
+  credentialEmailPreviewUrl: "/api/v1/elections/1/email-render-preview",
+};
 
 function buildRoot(attributes: Record<string, string>): HTMLDivElement {
   const root = document.createElement("div");
@@ -19,71 +66,36 @@ describe("mountElectionDetailPage", () => {
   });
 
   it("mounts when required election detail bootstrap data exists", () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input) => {
-        const url = String(input);
-        if (url.includes("/detail")) {
-          return new Response(
-            JSON.stringify({
-              election: {
-                id: 1,
-                name: "Board election",
-                description: "",
-                url: "",
-                status: "open",
-                start_datetime: "2026-04-01T10:00:00+00:00",
-                end_datetime: "2026-04-10T10:00:00+00:00",
-                viewer_timezone: "UTC",
-                number_of_seats: 2,
-                quorum: 10,
-                eligible_group_cn: "board-voters",
-                can_vote: true,
-                credential_issued_at: null,
-                show_turnout_chart: false,
-                turnout_stats: {},
-                turnout_chart_data: { labels: [], counts: [] },
-                exclusion_groups: [],
-                election_is_finished: false,
-                tally_winners: [],
-                empty_seats: 0,
-              },
-            }),
-          );
-        }
-        return new Response(
-          JSON.stringify({
-            candidates: {
-              items: [],
-              pagination: {
-                count: 0,
-                page: 1,
-                num_pages: 1,
-                page_numbers: [1],
-                show_first: false,
-                show_last: false,
-                has_previous: false,
-                has_next: false,
-                previous_page_number: null,
-                next_page_number: null,
-                start_index: 0,
-                end_index: 0,
-              },
-            },
-          }),
-        );
-      }),
-    );
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
 
-    const root = buildRoot({
-      "data-election-detail-info-api-url": "/api/v1/elections/1/detail",
-      "data-election-detail-candidates-api-url": "/api/v1/elections/1/candidates",
-      "data-election-detail-user-profile-url-template": "/user/__username__/",
-    });
-
+    const root = buildRoot(pageAttributes);
     const app = mountElectionDetailPage(root);
 
     expect(app).not.toBeNull();
     expect(root.querySelector("[data-election-detail-vue-root]")).not.toBeNull();
+  });
+
+  it("reads the management URLs only when the page gives all of them", () => {
+    expect(readElectionDetailBootstrap(buildRoot(pageAttributes))?.manage).toBeNull();
+    expect(readElectionDetailBootstrap(buildRoot({ ...pageAttributes, ...manageAttributes }))?.manage).toEqual({
+      ...manageUrls,
+      templateSaveUrlTemplate: null,
+      templateSaveAsUrl: null,
+    });
+  });
+
+  it("reads the template save URLs for operators who may save email templates", () => {
+    const root = buildRoot({
+      ...pageAttributes,
+      ...manageAttributes,
+      "data-election-template-save-url-template": "/api/v1/email-tools/templates/__template_id__/edit",
+      "data-election-template-save-as-url": "/api/v1/email-tools/templates/create",
+    });
+
+    expect(readElectionDetailBootstrap(root)?.manage).toEqual({
+      ...manageUrls,
+      templateSaveUrlTemplate: "/api/v1/email-tools/templates/__template_id__/edit",
+      templateSaveAsUrl: "/api/v1/email-tools/templates/create",
+    });
   });
 });

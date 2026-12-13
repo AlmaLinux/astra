@@ -20,7 +20,8 @@ from core.forms_selfservice import (
     _normalize_profile_handle,
     normalize_locale_tag,
 )
-from core.ipa_user_attrs import _data_get, _first, _value_to_text
+from core.freeipa.utils import _first_attr_ci, _get_attr_ci
+from core.ipa_user_attrs import _value_to_text
 from core.profanity import validate_no_profanity_or_hate_speech
 from core.views_utils import _normalize_str
 
@@ -80,7 +81,7 @@ def audit_fas_user_attributes(
         )
 
     # --- fasLocale ---
-    raw_locale = _normalize_str(_first(user_data, "fasLocale", ""))
+    raw_locale = _normalize_str(_first_attr_ci(user_data, "fasLocale", ""))
     normalized_locale = normalize_locale_tag(raw_locale)
     if raw_locale and normalized_locale and raw_locale != normalized_locale:
         _add_non_canonical(
@@ -95,7 +96,7 @@ def audit_fas_user_attributes(
         _add_invalid("fasLocale", raw_locale, "Locale must be a valid locale short-code")
 
     # --- fasTimezone ---
-    raw_timezone = _normalize_str(_first(user_data, "fasTimezone", ""))
+    raw_timezone = _normalize_str(_first_attr_ci(user_data, "fasTimezone", ""))
     if len(raw_timezone) > 64:
         _add_invalid("fasTimezone", raw_timezone, "Timezone must be at most 64 characters")
     elif raw_timezone:
@@ -118,7 +119,7 @@ def audit_fas_user_attributes(
                 )
 
     # --- fasGitHubUsername ---
-    raw_github = _normalize_str(_first(user_data, "fasGitHubUsername", ""))
+    raw_github = _normalize_str(_first_attr_ci(user_data, "fasGitHubUsername", ""))
     normalized_github = _normalize_profile_handle(raw_github, expected_host="github.com")
     if raw_github and normalized_github and raw_github != normalized_github:
         _add_non_canonical(
@@ -131,7 +132,7 @@ def audit_fas_user_attributes(
         _add_invalid("fasGitHubUsername", raw_github, "GitHub username is not valid")
 
     # --- fasGitLabUsername ---
-    raw_gitlab = _normalize_str(_first(user_data, "fasGitLabUsername", ""))
+    raw_gitlab = _normalize_str(_first_attr_ci(user_data, "fasGitLabUsername", ""))
     normalized_gitlab = _normalize_profile_handle(raw_gitlab, expected_host="gitlab.com")
     if raw_gitlab and normalized_gitlab and raw_gitlab != normalized_gitlab:
         _add_non_canonical(
@@ -144,7 +145,7 @@ def audit_fas_user_attributes(
         _add_invalid("fasGitLabUsername", raw_gitlab, "GitLab username is not valid")
 
     # --- fasWebsiteUrl / fasRssUrl ---
-    raw_website = _value_to_text(_data_get(user_data, "fasWebsiteUrl", []))
+    raw_website = _value_to_text(_get_attr_ci(user_data, "fasWebsiteUrl", []))
     try:
         normalized_website = validate_http_urls(raw_website, field_label="Website URL")
         if raw_website and raw_website != normalized_website:
@@ -157,7 +158,7 @@ def audit_fas_user_attributes(
     except forms.ValidationError as exc:
         _add_invalid("fasWebsiteUrl", raw_website, str(exc))
 
-    raw_rss = _value_to_text(_data_get(user_data, "fasRssUrl", []))
+    raw_rss = _value_to_text(_get_attr_ci(user_data, "fasRssUrl", []))
     try:
         normalized_rss = validate_http_urls(raw_rss, field_label="RSS URL")
         if raw_rss and raw_rss != normalized_rss:
@@ -171,7 +172,7 @@ def audit_fas_user_attributes(
         _add_invalid("fasRssUrl", raw_rss, str(exc))
 
     # --- fasIRCNick ---
-    raw_chat = _value_to_text(_data_get(user_data, "fasIRCNick", []))
+    raw_chat = _value_to_text(_get_attr_ci(user_data, "fasIRCNick", []))
     try:
         normalized_chat = normalize_chat_nicknames_text(raw_chat, max_item_len=64)
         if raw_chat and raw_chat != normalized_chat:
@@ -185,7 +186,7 @@ def audit_fas_user_attributes(
         _add_invalid("fasIRCNick", raw_chat, str(exc))
 
     # --- fasPronoun ---
-    raw_pronoun = _value_to_text(_data_get(user_data, "fasPronoun", []))
+    raw_pronoun = _value_to_text(_get_attr_ci(user_data, "fasPronoun", []))
     try:
         normalized_pronoun = ProfileForm._validate_multivalued_maxlen(
             raw_pronoun,
@@ -203,7 +204,7 @@ def audit_fas_user_attributes(
         _add_invalid("fasPronoun", raw_pronoun, str(exc))
 
     # --- fasGPGKeyId ---
-    raw_gpg = _value_to_text(_data_get(user_data, "fasGPGKeyId", []))
+    raw_gpg = _value_to_text(_get_attr_ci(user_data, "fasGPGKeyId", []))
     try:
         normalized_gpg = ProfileForm._validate_gpg_key_ids(raw_gpg)
         if raw_gpg and raw_gpg != normalized_gpg:
@@ -217,7 +218,7 @@ def audit_fas_user_attributes(
         _add_invalid("fasGPGKeyId", raw_gpg, str(exc))
 
     # --- fasRHBZEmail ---
-    raw_rhbz = _normalize_str(_first(user_data, "fasRHBZEmail", "")).lower()
+    raw_rhbz = _normalize_str(_first_attr_ci(user_data, "fasRHBZEmail", "")).lower()
     if raw_rhbz:
         try:
             forms.EmailField(required=False, max_length=255).clean(raw_rhbz)

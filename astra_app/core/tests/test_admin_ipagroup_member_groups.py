@@ -6,16 +6,12 @@ from django.urls import reverse
 
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
+from core.tests.utils_test_data import login_as_freeipa
 
 
 class AdminIPAGroupMemberGroupsTests(TestCase):
-    def _login_as_freeipa_admin(self, username: str = "alice") -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def test_admin_can_edit_member_groups(self) -> None:
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
 
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
         existing_group = FreeIPAGroup(
@@ -80,7 +76,7 @@ class AdminIPAGroupMemberGroupsTests(TestCase):
         self.assertTrue(hasattr(existing_group, "sponsor_groups"))
 
     def test_admin_change_form_uses_team_leads_language(self) -> None:
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
 
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
         existing_group = FreeIPAGroup(

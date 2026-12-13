@@ -6,7 +6,6 @@
 
 {% block extra_head %}
   {{ block.super }}
-  {% vite_hmr_client %}
   {% vite_asset 'src/entrypoints/membershipRequestForm.ts' %}
 {% endblock %}
 
@@ -20,11 +19,7 @@
     data-membership-request-form-submit-url="{{ membership_request_form_submit_url }}"
     data-membership-request-form-page-title="{{ membership_request_form_title }}"
     data-membership-request-form-privacy-policy-url="{{ membership_request_form_privacy_policy_url }}"
-    data-membership-request-form-csrf-token="{{ membership_request_form_csrf_token }}"
   >
-    {% if membership_request_form_initial_payload_json %}
-      <script type="application/json" data-membership-request-form-initial-payload>{{ membership_request_form_initial_payload_json|safe }}</script>
-    {% endif %}
     <div class="text-muted">Loading membership request form...</div>
   </div>
 {% endblock %}

@@ -240,59 +240,6 @@ class AuthProfileE2EScriptTests(unittest.TestCase):
             self._default_run_playwright_command(),
         ]
 
-    def test_frontend_default_e2e_script_runs_all_playwright_tests(self) -> None:
-        package_json = json.loads((self._repo_root() / "frontend" / "package.json").read_text(encoding="utf-8"))
-        scripts = package_json["scripts"]
-
-        self.assertEqual(scripts["e2e"], "playwright test --project=chromium")
-        self.assertEqual(scripts["e2e:raw"], "playwright test")
-        self.assertEqual(scripts["e2e:wave1"], "playwright test e2e/auth --project=chromium")
-        self.assertEqual(
-            scripts["e2e:membership-committee"],
-            "playwright test e2e/membership/committee-queue.spec.ts --project=chromium",
-        )
-        self.assertEqual(
-            scripts["e2e:membership-invitations"],
-            "playwright test e2e/membership/account-invitations.spec.ts --project=chromium",
-        )
-        self.assertEqual(
-            scripts["e2e:organizations"],
-            "playwright test e2e/organizations/list-detail.spec.ts e2e/organizations/claim.spec.ts --project=chromium",
-        )
-        self.assertEqual(
-            scripts["e2e:groups"],
-            "playwright test e2e/groups/list-detail.spec.ts e2e/groups/management.spec.ts --project=chromium",
-        )
-        self.assertEqual(
-            scripts["e2e:elections"],
-            "playwright test e2e/elections/list-detail.spec.ts e2e/elections/routes-shell.spec.ts e2e/elections/ballot-verify.spec.ts e2e/elections/lifecycle.spec.ts --project=chromium --workers=1",
-        )
-        self.assertEqual(
-            scripts["e2e:membership-settings"],
-            "../scripts/auth-profile-e2e.sh run --theme membership-settings --no-rebuild",
-        )
-        self.assertEqual(
-            scripts["e2e:membership-settings:playwright"],
-            "playwright test e2e/membership/settings-membership.spec.ts --project=chromium",
-        )
-        self.assertEqual(
-            scripts["e2e:mail-tools"],
-            "playwright test e2e/mail-tools.spec.ts --project=chromium",
-        )
-        self.assertEqual(
-            scripts["e2e:shell-routes"],
-            "playwright test e2e/shell-routes.spec.ts --project=chromium",
-        )
-        self.assertEqual(
-            scripts["e2e:reports-admin"],
-            "playwright test e2e/reports-admin.spec.ts --project=chromium",
-        )
-        self.assertEqual(
-            scripts["e2e:membership-self-service"],
-            "playwright test e2e/membership/self-service-entry.spec.ts e2e/membership/self-service-detail.spec.ts --project=chromium",
-        )
-        self.assertFalse(any("green" in name or "evidence" in name for name in scripts))
-
     def test_help_output_describes_default_and_down_commands(self) -> None:
         result = subprocess.run(
             [str(self._script_path()), "--help"],

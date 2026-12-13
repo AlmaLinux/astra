@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 
+import { getChartConstructor } from "../shared/browserGlobals";
 import { buildSankeyChart } from "../shared/sankeyChart";
-import { readJsonScript, type DebugSankeyBootstrap, type DebugSankeyFlow } from "./types";
+import { readJsonScript } from "../shared/jsonScript";
+import type { DebugSankeyBootstrap, DebugSankeyFlow } from "./types";
 
 const props = defineProps<{
   bootstrap: DebugSankeyBootstrap;
@@ -13,10 +15,6 @@ const electedNodes = ref<string[]>([]);
 const eliminatedNodes = ref<string[]>([]);
 const chartCanvas = ref<HTMLCanvasElement | null>(null);
 let sankeyChart: { destroy?: () => void } | null = null;
-
-type ChartConstructor = new (...args: unknown[]) => { destroy?: () => void };
-type WindowWithChart = Window & typeof globalThis & { Chart?: ChartConstructor };
-type GlobalWithChart = typeof globalThis & { Chart?: ChartConstructor };
 
 function destroySankeyChart(): void {
   sankeyChart?.destroy?.();
@@ -31,7 +29,7 @@ async function renderSankeyChart(): Promise<void> {
 
   await nextTick();
 
-  const chartFactory = (window as WindowWithChart).Chart ?? (globalThis as GlobalWithChart).Chart;
+  const chartFactory = getChartConstructor();
   const canvas = chartCanvas.value;
   if (!chartFactory || !canvas) {
     return;
@@ -41,9 +39,9 @@ async function renderSankeyChart(): Promise<void> {
 }
 
 onMounted(() => {
-  flows.value = readJsonScript<DebugSankeyFlow[]>(props.bootstrap.flowsJsonId, []);
-  electedNodes.value = readJsonScript<string[]>(props.bootstrap.electedJsonId, []);
-  eliminatedNodes.value = readJsonScript<string[]>(props.bootstrap.eliminatedJsonId, []);
+  flows.value = readJsonScript<DebugSankeyFlow[]>(document, `#${props.bootstrap.flowsJsonId}`) ?? [];
+  electedNodes.value = readJsonScript<string[]>(document, `#${props.bootstrap.electedJsonId}`) ?? [];
+  eliminatedNodes.value = readJsonScript<string[]>(document, `#${props.bootstrap.eliminatedJsonId}`) ?? [];
   void renderSankeyChart();
 });
 

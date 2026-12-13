@@ -4,11 +4,10 @@
 
 {% block extra_head %}
   {{ block.super }}
-  {% vite_hmr_client %}
   {% vite_asset 'src/entrypoints/electionDetail.ts' %}
   <link rel="stylesheet" href="{% static 'admin/css/vendor/select2/select2.css' %}">
   <link rel="stylesheet" href="{% static 'core/css/select2_overrides.css' %}">
-  {% if can_send_election_email %}
+  {% if can_manage_elections %}
     {% include 'core/_templated_email_compose_assets_head.html' %}
   {% endif %}
   <style>
@@ -50,14 +49,15 @@
 {% endblock %}
 
 {% block content %}
-  {% if interrupted_start %}
-    <div
-      data-election-interrupted-start-root
-      data-election-interrupted-start-missing-count="{{ interrupted_start.missing_email_count }}"
-      data-election-interrupted-start-recorded="{% if interrupted_start.start_recorded %}true{% else %}false{% endif %}"
-      data-election-interrupted-start-api-url="{% url 'api-election-complete-start' election.id %}"
-      data-election-interrupted-start-progress-api-url="{% url 'api-election-mail-progress' election.id %}?kind=reminder"
-    ></div>
+  {% comment %}
+    One Vue app renders the summary and teleports the actions card body, the wide sections and,
+    for election managers, the interrupted-start warning and the voter lists. Everything follows
+    the election API's status, so lifecycle actions update the page in place: nothing here may
+    depend on the status. Only election managers get the management URLs.
+    The public artifact routes redirect to the stored files once the tally has written them.
+  {% endcomment %}
+  {% if can_manage_elections %}
+    <div data-election-detail-interrupted-start></div>
   {% endif %}
 
   <div class="row">
@@ -66,7 +66,32 @@
         data-election-detail-root
         data-election-detail-info-api-url="{% url 'api-election-detail-page' election.id %}"
         data-election-detail-candidates-api-url="{% url 'api-election-detail-candidates' election.id %}"
-        data-election-detail-user-profile-url-template="{% url 'user-profile' '__username__' %}"
+        data-election-vote-url="{% url 'election-vote' election.id %}"
+        data-election-membership-request-url="{% url 'membership-request' %}"
+        data-election-audit-log-url="{% url 'election-audit-log' election.id %}"
+        data-election-public-ballots-url="{% url 'election-public-ballots' election.id %}"
+        data-election-public-audit-url="{% url 'election-public-audit' election.id %}"
+        {% if can_manage_elections %}
+          data-election-extend-api-url="{% url 'api-election-extend-end' election.id %}"
+          data-election-conclude-api-url="{% url 'api-election-conclude' election.id %}"
+          data-election-auto-end-api-url="{% url 'api-election-auto-end' election.id %}"
+          data-election-tally-api-url="{% url 'api-election-tally' election.id %}"
+          data-election-start-api-url="{% url 'api-election-start' election.id %}"
+          data-election-start-preview-api-url="{% url 'api-election-start-preview' election.id %}"
+          data-election-start-progress-api-url="{% url 'api-election-mail-progress' election.id %}?kind=start"
+          data-election-auto-start-api-url="{% url 'api-election-auto-start' election.id %}"
+          data-election-complete-start-api-url="{% url 'api-election-complete-start' election.id %}"
+          data-election-reminder-progress-api-url="{% url 'api-election-mail-progress' election.id %}?kind=reminder"
+          data-election-eligible-voters-api-url="{% url 'api-election-detail-eligible-voters' election.id %}"
+          data-election-ineligible-voters-api-url="{% url 'api-election-detail-ineligible-voters' election.id %}"
+          data-election-send-mail-credentials-api-url="{% url 'api-election-send-mail-credentials' election.id %}"
+          data-election-credential-email-template-api-url="{% url 'api-election-credential-email-template' election.id %}"
+          data-election-email-render-preview-url="{% url 'api-election-email-render-preview' election.id %}"
+          {% if send_mail_can_add %}
+            data-election-template-save-url-template="{{ email_template_save_url_template }}"
+            data-election-template-save-as-url="{% url 'api-email-template-create' %}"
+          {% endif %}
+        {% endif %}
       ></div>
     </div>
 
@@ -75,58 +100,7 @@
         <div class="card-header">
           <h3 class="card-title">Actions</h3>
         </div>
-        <div class="card-body">
-          <div
-            data-election-detail-action-root
-            data-election-detail-info-api-url="{% url 'api-election-detail-page' election.id %}"
-            data-election-vote-url="{% url 'election-vote' election.id %}"
-            data-election-membership-request-url="{% url 'membership-request' %}"
-            data-election-audit-log-url="{% url 'election-audit-log' election.id %}"
-            data-election-public-ballots-url="{% if election.public_ballots_file %}{{ election.public_ballots_file.url }}{% else %}{% url 'election-public-ballots' election.id %}{% endif %}"
-            data-election-public-audit-url="{% if election.public_audit_file %}{{ election.public_audit_file.url }}{% else %}{% url 'election-public-audit' election.id %}{% endif %}"
-          ></div>
-
-          {% if can_manage_elections and election.status == 'open' %}
-            <hr class="my-3" />
-
-            <div
-              data-election-extend-action-root
-              data-election-extend-api-url="{% url 'api-election-extend-end' election.id %}"
-              data-election-name="{{ election.name }}"
-              data-election-current-end-datetime-value="{{ election.end_datetime|date:'Y-m-d\\TH:i' }}"
-              data-election-current-end-datetime-display="{{ election.end_datetime|date:'Y-m-d H:i T' }}"
-            ></div>
-
-            <div
-              data-election-conclude-action-root
-              data-election-conclude-api-url="{% url 'api-election-conclude' election.id %}"
-              data-election-name="{{ election.name }}"
-              data-election-conclude-quorum-warning=""
-              data-election-auto-end-api-url="{% url 'api-election-auto-end' election.id %}"
-              data-election-auto-end-enabled="{% if election.auto_end_enabled %}true{% else %}false{% endif %}"
-            ></div>
-          {% elif can_manage_elections and election.status == 'draft' %}
-            <hr class="my-3" />
-            <div
-              data-election-start-automation-root
-              data-election-start-api-url="{% url 'api-election-start' election.id %}"
-              data-election-start-preview-api-url="{% url 'api-election-start-preview' election.id %}"
-              data-election-start-progress-api-url="{% url 'api-election-mail-progress' election.id %}?kind=start"
-              data-election-auto-start-api-url="{% url 'api-election-auto-start' election.id %}"
-              data-election-auto-start-enabled="{% if election.auto_start_enabled %}true{% else %}false{% endif %}"
-            ></div>
-          {% elif can_manage_elections and election.status == 'closed' %}
-            <hr class="my-3" />
-
-            <div
-              data-election-tally-action-root
-              data-election-tally-api-url="{% url 'api-election-tally' election.id %}"
-              data-election-name="{{ election.name }}"
-            >
-              <button type="button" class="btn btn-primary w-100" disabled>Tally Election</button>
-            </div>
-          {% endif %}
-        </div>
+        <div class="card-body" data-election-detail-actions></div>
       </div>
     </div>
   </div>
@@ -162,16 +136,7 @@
   </div>
 
   {% if can_manage_elections %}
-    <div
-      data-election-eligible-voters-root
-      data-election-eligible-voters-api-url="{% url 'api-election-detail-eligible-voters' election.id %}"
-      data-election-ineligible-voters-api-url="{% url 'api-election-detail-ineligible-voters' election.id %}"
-      {% if can_send_election_email %}data-election-status="{{ election.status }}"{% endif %}
-      {% if can_send_election_email %}data-election-send-mail-credentials-api-url="{% url 'api-election-send-mail-credentials' election.id %}"{% endif %}
-      {% if can_send_election_email %}data-election-credential-email-template-api-url="{% url 'api-election-credential-email-template' election.id %}"{% endif %}
-      {% if can_send_election_email %}data-election-email-render-preview-url="{% url 'election-email-render-preview' election.id %}"{% endif %}
-      {% if can_send_election_email %}data-election-reminder-progress-api-url="{% url 'api-election-mail-progress' election.id %}?kind=reminder"{% endif %}
-    ></div>
+    <div data-election-detail-voters></div>
   {% endif %}
 {% endblock %}
 
@@ -179,7 +144,7 @@
   {{ block.super }}
   <script src="{% static 'core/vendor/chartjs/chart.umd.min.js' %}"></script>
   <script src="{% static 'admin/js/vendor/select2/select2.full.js' %}"></script>
-  {% if can_send_election_email %}
+  {% if can_manage_elections %}
     {% include 'core/_templated_email_compose_assets_scripts.html' %}
   {% endif %}
 {% endblock %}

@@ -7,7 +7,7 @@ from django.urls import reverse
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
 from core.models import MembershipType
-from core.tests.utils_test_data import ensure_core_categories
+from core.tests.utils_test_data import ensure_core_categories, login_as_freeipa
 
 
 class AdminProtectedIPAGroupTests(TestCase):
@@ -15,13 +15,8 @@ class AdminProtectedIPAGroupTests(TestCase):
         super().setUp()
         ensure_core_categories()
 
-    def _login_as_freeipa_admin(self, username: str = "alice") -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def test_cannot_delete_group_referenced_by_settings(self) -> None:
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
 
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
         protected_group = FreeIPAGroup("admins", {"cn": ["admins"], "description": ["d"], "member": []})
@@ -48,7 +43,7 @@ class AdminProtectedIPAGroupTests(TestCase):
         self.assertContains(resp, "cannot be deleted")
 
     def test_cannot_delete_committee_group_configured_in_settings(self) -> None:
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
 
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
         committee_group = FreeIPAGroup(
@@ -77,7 +72,7 @@ class AdminProtectedIPAGroupTests(TestCase):
         self.assertContains(resp, "cannot be deleted")
 
     def test_cannot_delete_group_referenced_by_membership_type(self) -> None:
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
 
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
 

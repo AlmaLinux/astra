@@ -8,7 +8,7 @@ from django.urls import reverse
 from core.freeipa.user import FreeIPAUser
 from core.models import FreeIPAPermissionGrant, MembershipRequest, MembershipType
 from core.permissions import ASTRA_ADD_MEMBERSHIP, ASTRA_VIEW_USER_DIRECTORY
-from core.tests.utils_test_data import ensure_core_categories
+from core.tests.utils_test_data import ensure_core_categories, grant_permission, login_as_freeipa
 
 
 class MembershipNotificationsDropdownSplitTests(TestCase):
@@ -16,21 +16,16 @@ class MembershipNotificationsDropdownSplitTests(TestCase):
         super().setUp()
         ensure_core_categories()
 
-        FreeIPAPermissionGrant.objects.get_or_create(
-            permission=ASTRA_ADD_MEMBERSHIP,
+        grant_permission(
+            settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
+            ASTRA_ADD_MEMBERSHIP,
             principal_type=FreeIPAPermissionGrant.PrincipalType.group,
-            principal_name=settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
         )
-        FreeIPAPermissionGrant.objects.get_or_create(
-            permission=ASTRA_VIEW_USER_DIRECTORY,
+        grant_permission(
+            settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
+            ASTRA_VIEW_USER_DIRECTORY,
             principal_type=FreeIPAPermissionGrant.PrincipalType.group,
-            principal_name=settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
         )
-
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
 
     def test_notifications_dropdown_splits_pending_and_awaiting_action(self) -> None:
         MembershipType.objects.update_or_create(
@@ -64,7 +59,7 @@ class MembershipNotificationsDropdownSplitTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
             patch("core.views_users.FreeIPAUser.all", autospec=True, return_value=[]),

@@ -31,7 +31,7 @@ describe("mountElectionAuditLogPage", () => {
         }
         return new Response(
           JSON.stringify({
-            audit_log: { items: [], pagination: { count: 0, page: 1, num_pages: 1, page_numbers: [1], has_previous: false, has_next: false, previous_page_number: null, next_page_number: null, start_index: 0, end_index: 0 }, jump_links: [] },
+            audit_log: { items: [], pagination: { count: 0, page: 1, num_pages: 1, page_size: 60 } },
           }),
         );
       }),
@@ -44,7 +44,6 @@ describe("mountElectionAuditLogPage", () => {
       "data-election-audit-algorithm-url": "/elections/algorithm/",
       "data-election-audit-public-ballots-url": "/elections/1/public/ballots.json",
       "data-election-audit-public-audit-url": "/elections/1/public/audit.json",
-      "data-election-audit-user-profile-url-template": "/user/__username__/",
       "data-election-audit-election-name": "Board election",
       "data-election-audit-election-status": "tallied",
       "data-election-audit-start-datetime": "2026-04-01T10:00:00+00:00",

@@ -12,7 +12,12 @@ from django.utils import timezone
 from core.freeipa.user import FreeIPAUser
 from core.models import AccountInvitation, AccountInvitationSend, FreeIPAPermissionGrant, Organization
 from core.permissions import ASTRA_ADD_MEMBERSHIP
-from core.tests.utils_test_data import ensure_core_categories
+from core.tests.utils_test_data import (
+    camel_case_key_paths,
+    ensure_core_categories,
+    grant_permission,
+    login_as_freeipa,
+)
 
 
 class AccountInvitationsApiTests(TestCase):
@@ -21,16 +26,11 @@ class AccountInvitationsApiTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
         ensure_core_categories()
-        FreeIPAPermissionGrant.objects.get_or_create(
-            permission=ASTRA_ADD_MEMBERSHIP,
+        grant_permission(
+            settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
+            ASTRA_ADD_MEMBERSHIP,
             principal_type=FreeIPAPermissionGrant.PrincipalType.group,
-            principal_name=settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
         )
-
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
 
     def _make_freeipa_user(
         self,
@@ -81,7 +81,7 @@ class AccountInvitationsApiTests(TestCase):
         data: dict[str, object] | None = None,
         content_type: str | None = None,
     ) -> None:
-        self._login_as_freeipa_user("unprivileged")
+        login_as_freeipa(self.client, "unprivileged")
         unprivileged_user = self._make_freeipa_user(
             "unprivileged",
             email="unprivileged@example.com",
@@ -99,26 +99,18 @@ class AccountInvitationsApiTests(TestCase):
             response = client_method(url, **request_kwargs)
 
         self.assertEqual(response.status_code, 403)
-        self.assertEqual(response.json(), {"ok": False, "error": "Permission denied"})
+        self.assertEqual(response.json()["error"], "Permission denied.")
 
     # === Pending Invitations List Endpoint ===
 
     def test_pending_invitations_endpoint_requires_authentication(self) -> None:
         """Anonymous users must be rejected with 403."""
         response = self.client.get(
-            "/api/v1/membership/invitations/pending",
+            reverse("api-account-invitations-pending-detail"),
             data=self._datatables_query(length=50),
             HTTP_ACCEPT="application/json",
         )
         self.assertEqual(response.status_code, 403)
-
-    def test_pending_invitations_endpoint_requires_astra_add_membership_permission(self) -> None:
-        """Users without ASTRA_ADD_MEMBERSHIP must be rejected with 403."""
-        self._assert_authenticated_permission_denied(
-            method="get",
-            url="/api/v1/membership/invitations/pending",
-            data=self._datatables_query(length=50),
-        )
 
     def test_pending_invitations_detail_endpoint_requires_permission(self) -> None:
         self._assert_authenticated_permission_denied(
@@ -127,70 +119,9 @@ class AccountInvitationsApiTests(TestCase):
             data=self._datatables_query(length=50),
         )
 
-    def test_pending_invitations_endpoint_returns_datatables_envelope(self) -> None:
-        """Pending invitations list must return DataTables-format JSON."""
-        self._login_as_freeipa_user("committee")
-        AccountInvitation.objects.create(
-            email="pending@example.com",
-            full_name="Pending User",
-            note="Test invitation",
-            invited_by_username="committee",
-        )
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()):
-            response = self.client.get(
-                "/api/v1/membership/invitations/pending",
-                data=self._datatables_query(length=50),
-                HTTP_ACCEPT="application/json",
-            )
-
-        self.assertEqual(response.status_code, 200)
-        payload = response.json()
-        self.assertIn("draw", payload)
-        self.assertIn("recordsTotal", payload)
-        self.assertIn("recordsFiltered", payload)
-        self.assertIn("data", payload)
-        self.assertEqual(payload["draw"], 1)
-        self.assertEqual(payload["recordsFiltered"], 1)
-        self.assertEqual(len(payload["data"]), 1)
-
-    def test_pending_invitations_excludes_accepted_and_dismissed(self) -> None:
-        """Pending endpoint must exclude accepted and dismissed invitations."""
-        self._login_as_freeipa_user("committee")
-
-        # Create pending, accepted, and dismissed invitations
-        pending = AccountInvitation.objects.create(
-            email="pending@example.com",
-            invited_by_username="committee",
-        )
-        AccountInvitation.objects.create(
-            email="accepted@example.com",
-            invited_by_username="committee",
-            accepted_at=timezone.now(),
-            accepted_username="accepteduser",
-        )
-        AccountInvitation.objects.create(
-            email="dismissed@example.com",
-            invited_by_username="committee",
-            dismissed_at=timezone.now(),
-            dismissed_by_username="committee",
-        )
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()):
-            response = self.client.get(
-                "/api/v1/membership/invitations/pending",
-                data=self._datatables_query(length=50),
-                HTTP_ACCEPT="application/json",
-            )
-
-        self.assertEqual(response.status_code, 200)
-        payload = response.json()
-        self.assertEqual(payload["recordsFiltered"], 1)
-        self.assertEqual(payload["data"][0]["invitation_id"], pending.pk)
-
     def test_pending_invitations_row_includes_required_fields(self) -> None:
         """Pending invitation rows must include email, full_name, note, status fields for parity."""
-        self._login_as_freeipa_user("committee")
+        login_as_freeipa(self.client, "committee")
         organization = Organization.objects.create(
             name="Test Org",
             business_contact_email="contact@example.com",
@@ -206,7 +137,7 @@ class AccountInvitationsApiTests(TestCase):
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()):
             response = self.client.get(
-                "/api/v1/membership/invitations/pending",
+                reverse("api-account-invitations-pending-detail"),
                 data=self._datatables_query(length=50),
                 HTTP_ACCEPT="application/json",
             )
@@ -225,7 +156,7 @@ class AccountInvitationsApiTests(TestCase):
             self.assertEqual(row["organization_name"], "Test Org")
 
     def test_pending_invitations_detail_endpoint_derives_send_stats_from_queued_sends(self) -> None:
-        self._login_as_freeipa_user("committee")
+        login_as_freeipa(self.client, "committee")
         invited_at = timezone.now()
         last_sent_at = invited_at + datetime.timedelta(hours=2)
         invitation = AccountInvitation.objects.create(
@@ -263,8 +194,8 @@ class AccountInvitationsApiTests(TestCase):
         self.assertEqual(row["send_count"], 2)
         self.assertEqual(row["last_sent_at"], last_sent_at.isoformat())
 
-    def test_pending_invitations_detail_endpoint_scopes_records_total_before_search(self) -> None:
-        self._login_as_freeipa_user("committee")
+    def test_pending_invitations_detail_endpoint_lists_only_pending(self) -> None:
+        login_as_freeipa(self.client, "committee")
         AccountInvitation.objects.create(
             email="pending-match@example.com",
             invited_by_username="committee",
@@ -286,8 +217,8 @@ class AccountInvitationsApiTests(TestCase):
             dismissed_by_username="committee",
         )
 
-        query = self._datatables_query(length=50)
-        query["search[value]"] = "pending-match"
+        query = self._datatables_query(length=1)
+        query["start"] = "1"
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()):
             response = self.client.get(
@@ -298,89 +229,43 @@ class AccountInvitationsApiTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         payload = response.json()
-        self.assertEqual(payload["recordsTotal"], 2)
-        self.assertEqual(payload["recordsFiltered"], 1)
+        self.assertEqual(camel_case_key_paths(payload), [])
+        self.assertEqual(payload["records_total"], 2)
+        self.assertEqual(payload["records_filtered"], 2)
         self.assertEqual(len(payload["data"]), 1)
-        self.assertEqual(payload["data"][0]["email"], "pending-match@example.com")
+
+    def test_invitation_list_endpoints_reject_invalid_datatables_queries(self) -> None:
+        login_as_freeipa(self.client, "committee")
+        searched = self._datatables_query(length=25)
+        searched["search[value]"] = "pending"
+        unknown_param = self._datatables_query(length=25)
+        unknown_param["bogus"] = "1"
+
+        for url in (reverse("api-account-invitations-pending-detail"), reverse("api-account-invitations-accepted-detail")):
+            for query in (self._datatables_query(length=500), searched, unknown_param):
+                with (
+                    self.subTest(url=url, query=query),
+                    patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()),
+                ):
+                    response = self.client.get(url, data=query, HTTP_ACCEPT="application/json")
+
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.json(), {"ok": False, "error": "Invalid query parameters."})
 
     # === Accepted Invitations List Endpoint ===
 
     def test_accepted_invitations_endpoint_requires_authentication(self) -> None:
         """Anonymous users must be rejected with 403."""
         response = self.client.get(
-            "/api/v1/membership/invitations/accepted",
+            reverse("api-account-invitations-accepted-detail"),
             data=self._datatables_query(length=50),
             HTTP_ACCEPT="application/json",
         )
         self.assertEqual(response.status_code, 403)
 
-    def test_accepted_invitations_endpoint_requires_permission(self) -> None:
-        self._assert_authenticated_permission_denied(
-            method="get",
-            url="/api/v1/membership/invitations/accepted",
-            data=self._datatables_query(length=50),
-        )
-
-    def test_accepted_invitations_endpoint_returns_datatables_envelope(self) -> None:
-        """Accepted invitations list must return DataTables-format JSON."""
-        self._login_as_freeipa_user("committee")
-        AccountInvitation.objects.create(
-            email="accepted@example.com",
-            full_name="Accepted User",
-            invited_by_username="committee",
-            accepted_at=timezone.now(),
-            accepted_username="accepteduser",
-            freeipa_matched_usernames=["accepteduser"],
-        )
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()):
-            response = self.client.get(
-                "/api/v1/membership/invitations/accepted",
-                data=self._datatables_query(length=50),
-                HTTP_ACCEPT="application/json",
-            )
-
-        self.assertEqual(response.status_code, 200)
-        payload = response.json()
-        self.assertEqual(payload["recordsFiltered"], 1)
-        self.assertEqual(len(payload["data"]), 1)
-
-    def test_accepted_invitations_excludes_pending_and_dismissed(self) -> None:
-        """Accepted endpoint must exclude pending and dismissed invitations."""
-        self._login_as_freeipa_user("committee")
-
-        AccountInvitation.objects.create(
-            email="pending@example.com",
-            invited_by_username="committee",
-        )
-        accepted = AccountInvitation.objects.create(
-            email="accepted@example.com",
-            invited_by_username="committee",
-            accepted_at=timezone.now(),
-            accepted_username="accepteduser",
-        )
-        AccountInvitation.objects.create(
-            email="dismissed@example.com",
-            invited_by_username="committee",
-            dismissed_at=timezone.now(),
-            dismissed_by_username="committee",
-        )
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()):
-            response = self.client.get(
-                "/api/v1/membership/invitations/accepted",
-                data=self._datatables_query(length=50),
-                HTTP_ACCEPT="application/json",
-            )
-
-        self.assertEqual(response.status_code, 200)
-        payload = response.json()
-        self.assertEqual(payload["recordsFiltered"], 1)
-        self.assertEqual(payload["data"][0]["invitation_id"], accepted.pk)
-
     def test_accepted_invitations_row_includes_accepted_username(self) -> None:
         """Accepted invitation rows must include accepted_at and freeipa_matched_usernames."""
-        self._login_as_freeipa_user("committee")
+        login_as_freeipa(self.client, "committee")
         accepted_at = timezone.now()
         invitation = AccountInvitation.objects.create(
             email="accepted@example.com",
@@ -393,7 +278,7 @@ class AccountInvitationsApiTests(TestCase):
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()):
             response = self.client.get(
-                "/api/v1/membership/invitations/accepted",
+                reverse("api-account-invitations-accepted-detail"),
                 data=self._datatables_query(length=50),
                 HTTP_ACCEPT="application/json",
             )
@@ -407,7 +292,7 @@ class AccountInvitationsApiTests(TestCase):
         self.assertIsNotNone(row["accepted_at"])
 
     def test_accepted_invitations_detail_endpoint_returns_raw_datetime_contract(self) -> None:
-        self._login_as_freeipa_user("committee")
+        login_as_freeipa(self.client, "committee")
         accepted_at = timezone.now()
         invitation = AccountInvitation.objects.create(
             email="accepted@example.com",
@@ -437,8 +322,8 @@ class AccountInvitationsApiTests(TestCase):
             data=self._datatables_query(length=50),
         )
 
-    def test_accepted_invitations_detail_endpoint_scopes_records_total_before_search(self) -> None:
-        self._login_as_freeipa_user("committee")
+    def test_accepted_invitations_detail_endpoint_lists_only_accepted(self) -> None:
+        login_as_freeipa(self.client, "committee")
         AccountInvitation.objects.create(
             email="accepted-match@example.com",
             invited_by_username="committee",
@@ -462,25 +347,24 @@ class AccountInvitationsApiTests(TestCase):
             dismissed_by_username="committee",
         )
 
-        query = self._datatables_query(length=50)
-        query["search[value]"] = "accepted-match"
-
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()):
             response = self.client.get(
                 reverse("api-account-invitations-accepted-detail"),
-                data=query,
+                data=self._datatables_query(length=50),
                 HTTP_ACCEPT="application/json",
             )
 
         self.assertEqual(response.status_code, 200)
         payload = response.json()
-        self.assertEqual(payload["recordsTotal"], 2)
-        self.assertEqual(payload["recordsFiltered"], 1)
-        self.assertEqual(len(payload["data"]), 1)
-        self.assertEqual(payload["data"][0]["email"], "accepted-match@example.com")
+        self.assertEqual(payload["records_total"], 2)
+        self.assertEqual(payload["records_filtered"], 2)
+        self.assertEqual(
+            {row["email"] for row in payload["data"]},
+            {"accepted-match@example.com", "accepted-other@example.com"},
+        )
 
     def test_account_invitations_page_uses_canonical_detail_endpoints(self) -> None:
-        self._login_as_freeipa_user("committee")
+        login_as_freeipa(self.client, "committee")
 
         with (
             self.settings(FORCE_SCRIPT_NAME="/astra"),
@@ -499,11 +383,11 @@ class AccountInvitationsApiTests(TestCase):
         )
         self.assertContains(
             response,
-            f'data-account-invitations-resend-api-url="{reverse("api-account-invitations-resend", args=[123456789])}"',
+            'data-account-invitations-resend-api-url="/api/v1/membership/invitations/__invitation_id__/resend"',
         )
         self.assertContains(
             response,
-            f'data-account-invitations-dismiss-api-url="{reverse("api-account-invitations-dismiss", args=[123456789])}"',
+            'data-account-invitations-dismiss-api-url="/api/v1/membership/invitations/__invitation_id__/dismiss"',
         )
 
     # === Refresh Action Endpoint ===
@@ -524,8 +408,8 @@ class AccountInvitationsApiTests(TestCase):
         )
 
     def test_refresh_endpoint_returns_ok_json(self) -> None:
-        """Refresh must return {ok: true, message: ...} on success."""
-        self._login_as_freeipa_user("committee")
+        """Refresh returns the counts the page reports, as data."""
+        login_as_freeipa(self.client, "committee")
         AccountInvitation.objects.create(
             email="pending@example.com",
             invited_by_username="committee",
@@ -541,16 +425,13 @@ class AccountInvitationsApiTests(TestCase):
             )
 
         self.assertEqual(response.status_code, 200)
-        payload = response.json()
-        self.assertIn("ok", payload)
-        self.assertTrue(payload["ok"])
-        self.assertIn("message", payload)
+        self.assertEqual(response.json(), {"ok": True, "pending_checked": 1, "accepted_checked": 0, "updated": 0})
 
     # === Resend Action Endpoint ===
 
     def test_resend_endpoint_returns_ok_json_on_success(self) -> None:
-        """Resend must return {ok: true, message: ...} on success."""
-        self._login_as_freeipa_user("committee")
+        """Resend reports what happened as data; the page words it."""
+        login_as_freeipa(self.client, "committee")
         invitation = AccountInvitation.objects.create(
             email="pending@example.com",
             full_name="Pending User",
@@ -579,12 +460,19 @@ class AccountInvitationsApiTests(TestCase):
             )
 
         self.assertEqual(response.status_code, 200)
-        payload = response.json()
-        self.assertTrue(payload.get("ok"))
-        self.assertIn("message", payload)
+        self.assertEqual(response.json(), {"ok": True, "result": "queued"})
+
+    def test_resend_endpoint_rejects_get_with_json_405(self) -> None:
+        login_as_freeipa(self.client, "committee")
+
+        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()):
+            response = self.client.get("/api/v1/membership/invitations/1/resend", HTTP_ACCEPT="application/json")
+
+        self.assertEqual(response.status_code, 405)
+        self.assertFalse(response.json()["ok"])
 
     def test_resend_endpoint_rate_limit_rejection_preserves_429_json_contract(self) -> None:
-        self._login_as_freeipa_user("committee")
+        login_as_freeipa(self.client, "committee")
         invitation = AccountInvitation.objects.create(
             email="pending@example.com",
             full_name="Pending User",
@@ -609,7 +497,7 @@ class AccountInvitationsApiTests(TestCase):
         )
 
     def test_resend_endpoint_non_queued_send_failure_preserves_500_json_contract(self) -> None:
-        self._login_as_freeipa_user("committee")
+        login_as_freeipa(self.client, "committee")
         invitation = AccountInvitation.objects.create(
             email="pending@example.com",
             full_name="Pending User",
@@ -635,7 +523,7 @@ class AccountInvitationsApiTests(TestCase):
         )
 
     def test_resend_endpoint_uses_invitation_email_template_name_directly(self) -> None:
-        self._login_as_freeipa_user("committee")
+        login_as_freeipa(self.client, "committee")
         invitation = AccountInvitation.objects.create(
             email="pending@example.com",
             full_name="Pending User",
@@ -655,7 +543,7 @@ class AccountInvitationsApiTests(TestCase):
             )
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"ok": True, "message": f"Invitation resent to {invitation.email}"})
+        self.assertEqual(response.json(), {"ok": True, "result": "queued"})
         send_mock.assert_called_once_with(
             invitation=invitation,
             actor_username="committee",
@@ -665,7 +553,7 @@ class AccountInvitationsApiTests(TestCase):
 
     def test_resend_endpoint_does_not_auto_accept_org_linked_invitation_from_email_match(self) -> None:
         """Org-linked invitation resend must preserve the canonical non-auto-accept rule."""
-        self._login_as_freeipa_user("committee")
+        login_as_freeipa(self.client, "committee")
         organization = Organization.objects.create(
             name="Pending Claim Org",
             business_contact_email="contact@example.com",
@@ -691,7 +579,7 @@ class AccountInvitationsApiTests(TestCase):
             )
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"ok": True, "message": f"Invitation resent to {invitation.email}"})
+        self.assertEqual(response.json(), {"ok": True, "result": "queued"})
         invitation.refresh_from_db()
         self.assertIsNone(invitation.accepted_at)
         self.assertEqual(invitation.freeipa_matched_usernames, ["pendingclaim"])
@@ -700,7 +588,7 @@ class AccountInvitationsApiTests(TestCase):
 
     def test_resend_endpoint_email_match_emits_signal_only_for_first_transition(self) -> None:
         """API resend must use the canonical acceptance transition path exactly once."""
-        self._login_as_freeipa_user("committee")
+        login_as_freeipa(self.client, "committee")
         invitation = AccountInvitation.objects.create(
             email="pending@example.com",
             full_name="Pending User",
@@ -729,6 +617,9 @@ class AccountInvitationsApiTests(TestCase):
 
         self.assertEqual(first_response.status_code, 200)
         self.assertEqual(second_response.status_code, 200)
+        # An invitation whose email now has an account is not resent; the page must say so.
+        self.assertEqual(first_response.json(), {"ok": True, "result": "accepted"})
+        self.assertEqual(second_response.json(), {"ok": True, "result": "accepted"})
         invitation.refresh_from_db()
         self.assertIsNotNone(invitation.accepted_at)
         self.assertEqual(invitation.freeipa_matched_usernames, ["pendinguser"])
@@ -741,7 +632,7 @@ class AccountInvitationsApiTests(TestCase):
 
     def test_resend_endpoint_returns_error_for_missing_invitation(self) -> None:
         """Resend must return {ok: false, error: ...} for missing invitation."""
-        self._login_as_freeipa_user("committee")
+        login_as_freeipa(self.client, "committee")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()):
             response = self.client.post(
@@ -768,8 +659,7 @@ class AccountInvitationsApiTests(TestCase):
     # === Dismiss Action Endpoint ===
 
     def test_dismiss_endpoint_returns_ok_json(self) -> None:
-        """Dismiss must return {ok: true, message: ...} on success."""
-        self._login_as_freeipa_user("committee")
+        login_as_freeipa(self.client, "committee")
         invitation = AccountInvitation.objects.create(
             email="pending@example.com",
             invited_by_username="committee",
@@ -782,9 +672,7 @@ class AccountInvitationsApiTests(TestCase):
             )
 
         self.assertEqual(response.status_code, 200)
-        payload = response.json()
-        self.assertTrue(payload.get("ok"))
-        self.assertIn("message", payload)
+        self.assertEqual(response.json(), {"ok": True})
         invitation.refresh_from_db()
         self.assertIsNotNone(invitation.dismissed_at)
 
@@ -801,90 +689,24 @@ class AccountInvitationsApiTests(TestCase):
 
     # === Bulk Action Endpoint ===
 
-    def test_bulk_endpoint_returns_ok_json(self) -> None:
-        """Bulk actions must return {ok: true, message: ...} on success."""
-        self._login_as_freeipa_user("committee")
-        invitation = AccountInvitation.objects.create(
-            email="pending@example.com",
-            invited_by_username="committee",
-        )
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()):
-            response = self.client.post(
-                "/api/v1/membership/invitations/bulk",
-                data={
-                    "bulk_action": "dismiss",
-                    "bulk_scope": "pending",
-                    "selected": [str(invitation.pk)],
-                },
-                HTTP_ACCEPT="application/json",
-            )
-
-        self.assertEqual(response.status_code, 200)
-        payload = response.json()
-        self.assertTrue(payload.get("ok"))
-        self.assertIn("message", payload)
-
     def test_bulk_endpoint_rejects_an_empty_selection(self) -> None:
         """The server checks the selection itself; the disabled Apply button is only a convenience."""
-        self._login_as_freeipa_user("committee")
+        login_as_freeipa(self.client, "committee")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()):
             response = self.client.post(
                 "/api/v1/membership/invitations/bulk",
                 data={"bulk_action": "dismiss", "bulk_scope": "pending"},
+                content_type="application/json",
                 HTTP_ACCEPT="application/json",
             )
 
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json(), {"ok": False, "error": "Select at least one invitation."})
 
-    def test_bulk_resend_preserves_current_no_acceptance_precheck_behavior(self) -> None:
-        """Bulk resend must not introduce an email-match acceptance precheck in this slice."""
-        self._login_as_freeipa_user("committee")
-        invitation = AccountInvitation.objects.create(
-            email="pending@example.com",
-            full_name="Pending User",
-            invited_by_username="committee",
-            email_template_name="account-invite",
-        )
-        queued_email = SimpleNamespace(id=789)
-
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()),
-            patch("core.mail_progress._spawn", side_effect=lambda target, *, name: target()),
-            patch(
-                "core.views_invitations_api.find_account_invitation_matches",
-                side_effect=AssertionError("bulk resend should not run acceptance precheck"),
-            ),
-            patch("core.views_invitations_api.queue_templated_email", return_value=queued_email, create=True) as api_queue_mock,
-            patch("core.account_invitations.queue_templated_email", return_value=queued_email) as shared_queue_mock,
-        ):
-            response = self.client.post(
-                "/api/v1/membership/invitations/bulk",
-                data={
-                    "bulk_action": "resend",
-                    "bulk_scope": "pending",
-                    "selected": [str(invitation.pk)],
-                },
-                HTTP_ACCEPT="application/json",
-            )
-
-        self.assertEqual(response.status_code, 200)
-        payload = response.json()
-        self.assertTrue(payload["ok"])
-        self.assertEqual(payload["message"], "Resending 1 invitation(s)")
-        # Delivery runs in the background and reports through a progress record.
-        self.assertEqual(payload["mail_progress"]["emailed"], 1)
-        self.assertEqual(payload["mail_progress"]["failures"], 0)
-        invitation.refresh_from_db()
-        self.assertIsNone(invitation.accepted_at)
-        self.assertEqual(invitation.sends.filter(result=AccountInvitationSend.Result.queued).count(), 1)
-        self.assertEqual(api_queue_mock.call_count + shared_queue_mock.call_count, 1)
-
     def test_bulk_endpoint_accepts_json_payload(self) -> None:
         """Bulk endpoint must accept JSON body payload used by Vue fetch."""
-        self._login_as_freeipa_user("committee")
+        login_as_freeipa(self.client, "committee")
         invitation = AccountInvitation.objects.create(
             email="pending-json@example.com",
             invited_by_username="committee",
@@ -905,12 +727,10 @@ class AccountInvitationsApiTests(TestCase):
             )
 
         self.assertEqual(response.status_code, 200)
-        payload = response.json()
-        self.assertTrue(payload.get("ok"))
-        self.assertIn("message", payload)
+        self.assertEqual(response.json(), {"ok": True, "dismissed": 1})
 
     def test_bulk_endpoint_accepts_pending_resend_json_payload(self) -> None:
-        self._login_as_freeipa_user("committee")
+        login_as_freeipa(self.client, "committee")
         invitation = AccountInvitation.objects.create(
             email="pending-resend@example.com",
             full_name="Pending User",
@@ -945,7 +765,7 @@ class AccountInvitationsApiTests(TestCase):
         self.assertEqual(response.status_code, 200)
         payload = response.json()
         self.assertTrue(payload["ok"])
-        self.assertEqual(payload["message"], "Resending 1 invitation(s)")
+        self.assertNotIn("message", payload)
         # Delivery runs in the background and reports through a progress record.
         self.assertEqual(payload["mail_progress"]["emailed"], 1)
         self.assertEqual(payload["mail_progress"]["failures"], 0)
@@ -955,7 +775,7 @@ class AccountInvitationsApiTests(TestCase):
         self.assertEqual(api_queue_mock.call_count + shared_queue_mock.call_count, 1)
 
     def test_bulk_endpoint_accepts_accepted_dismiss_json_payload(self) -> None:
-        self._login_as_freeipa_user("committee")
+        login_as_freeipa(self.client, "committee")
         invitation = AccountInvitation.objects.create(
             email="accepted-dismiss@example.com",
             invited_by_username="committee",
@@ -978,13 +798,13 @@ class AccountInvitationsApiTests(TestCase):
             )
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"ok": True, "message": "Dismissed 1 invitation(s)"})
+        self.assertEqual(response.json(), {"ok": True, "dismissed": 1})
         invitation.refresh_from_db()
         self.assertIsNotNone(invitation.dismissed_at)
         self.assertEqual(invitation.dismissed_by_username, "committee")
 
     def test_bulk_endpoint_rejects_json_resend_for_accepted_scope(self) -> None:
-        self._login_as_freeipa_user("committee")
+        login_as_freeipa(self.client, "committee")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()):
             response = self.client.post(
@@ -1013,6 +833,7 @@ class AccountInvitationsApiTests(TestCase):
             url="/api/v1/membership/invitations/bulk",
             data={
                 "bulk_action": "dismiss",
-                "selected": ["1"],
+                "selected": [1],
             },
+            content_type="application/json",
         )

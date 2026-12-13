@@ -32,10 +32,6 @@ class NormalizedMembershipResponses:
                 return answer
         return default
 
-    def contains_question(self, question_name: str) -> bool:
-        wanted_question_name = canonicalize_membership_response_question(question_name)
-        return any(entry_question_name == wanted_question_name for entry_question_name, _ in self.entries)
-
 
 def canonicalize_membership_response_question(question_name: object) -> str:
     normalized_question_name = str(question_name or "").strip()
@@ -47,7 +43,6 @@ def canonicalize_membership_response_question(question_name: object) -> str:
 def normalize_membership_request_responses(
     *,
     responses: list[dict[str, str]] | None,
-    is_mirror_membership: bool,
 ) -> NormalizedMembershipResponses:
     answers_by_question: dict[str, str] = {}
     question_order: list[str] = []

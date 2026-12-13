@@ -6,19 +6,15 @@ from django.urls import reverse
 
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
+from core.tests.utils_test_data import login_as_freeipa
 
 
 class AdminPermissionGrantPrincipalsEndpointTests(TestCase):
-    def _login_as_freeipa_admin(self, username: str = "alice") -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def test_principals_endpoint_returns_users_for_user_type(self) -> None:
         admin_username = "alice"
         freeipa_admin = FreeIPAUser(admin_username, {"uid": [admin_username], "memberof_group": ["admins"]})
 
-        self._login_as_freeipa_admin(admin_username)
+        login_as_freeipa(self.client, admin_username)
 
         url = reverse("admin:core_freeipapermissiongrant_principals")
 
@@ -47,7 +43,7 @@ class AdminPermissionGrantPrincipalsEndpointTests(TestCase):
         admin_username = "alice"
         freeipa_admin = FreeIPAUser(admin_username, {"uid": [admin_username], "memberof_group": ["admins"]})
 
-        self._login_as_freeipa_admin(admin_username)
+        login_as_freeipa(self.client, admin_username)
 
         url = reverse("admin:core_freeipapermissiongrant_principals")
 

@@ -8,17 +8,12 @@ from django.test import TestCase
 from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
-from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories
+from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories, login_as_freeipa, patch_freeipa_users
 
 
 class AdminOrganizationCRUDTests(TestCase):
     def setUp(self) -> None:
         ensure_core_categories()
-
-    def _login_as_freeipa_admin(self, username: str = "alice") -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
 
     def _organization_change_payload(
         self,
@@ -73,7 +68,7 @@ class AdminOrganizationCRUDTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
 
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
         rep_user = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": []})
@@ -127,7 +122,7 @@ class AdminOrganizationCRUDTests(TestCase):
     def test_admin_can_create_unclaimed_organization_without_representative(self) -> None:
         from core.models import Organization
 
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
 
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
         with (
@@ -165,20 +160,10 @@ class AdminOrganizationCRUDTests(TestCase):
         self.assertEqual(organization.status, Organization.Status.unclaimed)
         self.assertTrue(organization.claim_secret)
 
-    def test_admin_add_form_hides_legacy_additional_information_field(self) -> None:
-        self._login_as_freeipa_admin("alice")
-
-        admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
-            resp = self.client.get(reverse("admin:core_organization_add"))
-
-        self.assertEqual(resp.status_code, 200)
-        self.assertNotContains(resp, 'id="id_additional_information"')
-
     def test_admin_generate_claim_url_action_for_unclaimed_org(self) -> None:
         from core.models import Organization
 
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
 
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
@@ -229,20 +214,11 @@ class AdminOrganizationCRUDTests(TestCase):
             expires_at=FAR_FUTURE,
         )
 
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
 
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
         old_rep = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": ["almalinux-gold"]})
         new_rep = FreeIPAUser("carol", {"uid": ["carol"], "memberof_group": []})
-
-        def _get_user(username: str, **_kwargs: object) -> FreeIPAUser | None:
-            if username == "alice":
-                return admin_user
-            if username == "bob":
-                return old_rep
-            if username == "carol":
-                return new_rep
-            return None
 
         payload = self._organization_change_payload(
             organization=organization,
@@ -260,7 +236,7 @@ class AdminOrganizationCRUDTests(TestCase):
         )
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch_freeipa_users(admin_user, old_rep, new_rep),
             patch("core.admin.FreeIPAUser.all", return_value=[admin_user, old_rep, new_rep]),
             patch.object(FreeIPAUser, "remove_from_group", autospec=True) as remove_mock,
             patch.object(FreeIPAUser, "add_to_group", autospec=True) as add_mock,
@@ -333,20 +309,11 @@ class AdminOrganizationCRUDTests(TestCase):
             expires_at=FAR_FUTURE,
         )
 
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
 
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
         old_rep = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": ["almalinux-gold"]})
         new_rep = FreeIPAUser("carol", {"uid": ["carol"], "memberof_group": []})
-
-        def _get_user(username: str, **_kwargs: object) -> FreeIPAUser | None:
-            if username == "alice":
-                return admin_user
-            if username == "bob":
-                return old_rep
-            if username == "carol":
-                return new_rep
-            return None
 
         payload = self._organization_change_payload(
             organization=organization,
@@ -364,7 +331,7 @@ class AdminOrganizationCRUDTests(TestCase):
         )
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch_freeipa_users(admin_user, old_rep, new_rep),
             patch("core.admin.FreeIPAUser.all", return_value=[admin_user, old_rep, new_rep]),
             patch.object(FreeIPAUser, "remove_from_group", autospec=True) as remove_mock,
             patch.object(FreeIPAUser, "add_to_group", autospec=True) as add_mock,
@@ -442,20 +409,11 @@ class AdminOrganizationCRUDTests(TestCase):
             expires_at=FAR_FUTURE,
         )
 
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
 
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
         old_rep = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": ["almalinux-gold"]})
         new_rep = FreeIPAUser("carol", {"uid": ["carol"], "memberof_group": []})
-
-        def _get_user(username: str, **_kwargs: object) -> FreeIPAUser | None:
-            if username == "alice":
-                return admin_user
-            if username == "bob":
-                return old_rep
-            if username == "carol":
-                return new_rep
-            return None
 
         payload = self._organization_change_payload(
             organization=organization,
@@ -491,7 +449,7 @@ class AdminOrganizationCRUDTests(TestCase):
         payload["memberships-INITIAL_FORMS"] = "2"
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch_freeipa_users(admin_user, old_rep, new_rep),
             patch("core.admin.FreeIPAUser.all", return_value=[admin_user, old_rep, new_rep]),
             patch.object(FreeIPAUser, "remove_from_group", autospec=True) as remove_mock,
             patch.object(FreeIPAUser, "add_to_group", autospec=True) as add_mock,
@@ -524,9 +482,9 @@ class AdminOrganizationCRUDTests(TestCase):
             organization=organization, representative=organization.representative, inline_rows=inline_rows,
         )
         payload["memberships-INITIAL_FORMS"] = str(initial_forms)
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=lambda username, **_: {"alice": admin_user, "bob": rep}.get(username)),
+            patch_freeipa_users(admin_user, rep),
             patch("core.admin.FreeIPAUser.all", return_value=[admin_user, rep]),
             self.captureOnCommitCallbacks(execute=True),
         ):

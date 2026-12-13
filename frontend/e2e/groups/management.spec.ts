@@ -1,5 +1,8 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
+import { loginViaForm, logoutViaForm } from "../support/auth";
+import { cardByHeading, selectFromSelect2 } from "../support/ui";
+
 const VIEWER = {
   username: "regular16",
   password: "password",
@@ -22,64 +25,12 @@ const USERS = {
 
 const REQUIRED_AGREEMENT = "wave5-group-access-agreement";
 
-async function loginViaForm(page: Page, username: string, password: string): Promise<void> {
-  await page.goto("/login/");
-  await page.getByLabel("Username", { exact: true }).fill(username);
-  await page.getByLabel("Password", { exact: true }).fill(password);
-  await page.getByRole("button", { name: /log in/i }).click();
-}
-
-async function selectOptionFromSelect2(page: Page, fieldName: string, searchTerm: string, optionText: string): Promise<void> {
-  const select = page.locator(`select[name="${fieldName}"]`);
-  await expect(select).toHaveCount(1);
-  const ajaxUrl = await select.getAttribute("data-ajax-url");
-  if (!ajaxUrl) {
-    throw new Error(`Select2 field ${fieldName} is missing data-ajax-url`);
-  }
-  const ajaxPath = new URL(ajaxUrl, "http://127.0.0.1").pathname;
-
-  const select2Container = select.locator("xpath=following-sibling::span[contains(@class, 'select2')]");
-  await expect(select2Container).toBeVisible();
-  // The page disables its controls until an action's refresh finishes; a disabled select2 won't open.
-  await expect(select).toBeEnabled();
-  await select2Container.click();
-
-  const searchResponse = page.waitForResponse((response) => {
-    const responseUrl = new URL(response.url());
-    return responseUrl.pathname === ajaxPath
-      && responseUrl.searchParams.get("q") === searchTerm
-      && response.request().method() === "GET";
-  });
-
-  const searchInput = page.locator(".select2-container--open .select2-search__field");
-  await searchInput.fill("");
-  await searchInput.pressSequentially(searchTerm);
-  const response = await searchResponse;
-  if (!response.ok()) {
-    throw new Error(`Select2 search for ${fieldName} returned ${response.status()}: ${await response.text()}`);
-  }
-
-  const result = page.locator(".select2-results__option").filter({ hasText: optionText }).first();
-  await expect(result).toBeVisible();
-  await result.click();
-  await expect(select).toHaveValue(searchTerm);
-}
-
-async function logoutViaForm(page: Page): Promise<void> {
-  await page.locator('form[action="/logout/"] button').click();
-  await expect(page).toHaveURL(/\/login\/?$/);
-}
-
 function groupDetailUrl(groupName: string): string {
   return `/group/${groupName}/`;
 }
 
 function groupActionUrl(groupName: string): string {
   return `/api/v1/groups/${groupName}/action`;
-}
-
-function cardByHeading(page: Page, headingName: RegExp): Locator {
-  return page.locator(".card").filter({ has: page.getByRole("heading", { name: headingName }) }).first();
 }
 
 function userCard(page: Page, container: Locator, username: string): Locator {
@@ -107,9 +58,12 @@ async function signRequiredAgreement(page: Page): Promise<void> {
   await loginViaForm(page, USERS.detailDirectMember, SPONSOR.password);
   await page.goto(`/settings/?tab=agreements&agreement=${encodeURIComponent(REQUIRED_AGREEMENT)}`);
   const signButton = page.getByRole("button", { name: /^sign$/i });
+  const signedBadge = page.getByText("Signed", { exact: true }).first();
+  // Settings loads its data after mount: wait for either state before deciding whether to sign.
+  await expect(signButton.or(signedBadge).first()).toBeVisible();
   if (await signButton.isVisible()) {
     await signButton.click();
-    await expect(page.getByText("Signed", { exact: true }).first()).toBeVisible();
+    await expect(signedBadge).toBeVisible();
   }
   await logoutViaForm(page);
 }
@@ -126,8 +80,8 @@ test("groups-detail-team-membership-controls expose select2 member and group pic
 
   await expect(memberSelect).toHaveCount(1);
   await expect(groupSelect).toHaveCount(1);
-  await expect(memberSelect).toHaveAttribute("data-ajax-url", /\/groups\/member-users\/search\/$/);
-  await expect(groupSelect).toHaveAttribute("data-ajax-url", /\/groups\/member-groups\/search\/$/);
+  await expect(memberSelect).toHaveAttribute("data-ajax-url", /\/api\/v1\/groups\/member-users\/search$/);
+  await expect(groupSelect).toHaveAttribute("data-ajax-url", /\/api\/v1\/groups\/member-groups\/search$/);
 
   const memberContainer = memberSelect.locator("xpath=following-sibling::span[contains(@class, 'select2')]");
   const groupContainer = groupSelect.locator("xpath=following-sibling::span[contains(@class, 'select2')]");
@@ -139,7 +93,7 @@ test("groups-detail-team-membership-controls expose select2 member and group pic
   await expect(page.getByRole("button", { name: "Add group", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Stop being a Team Lead", exact: true })).toBeVisible();
 
-  await selectOptionFromSelect2(page, "username", VIEWER.username, VIEWER.username);
+  await selectFromSelect2(page, "username", VIEWER.username);
   await expect(page.getByText("wave5-group-access-agreement (Signed)", { exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Settings → Agreements", exact: true })).toBeVisible();
   await expect(page.getByText("Users must have signed required agreements before being added.", { exact: true })).toBeVisible();
@@ -255,7 +209,7 @@ test("groups-detail-team-lead-manages-member-actions", async ({ page }) => {
   await expect(userCard(page, teamLeadsCard, USERS.detailDirectMember)).toHaveCount(0);
 
   const addMemberResponse = actionResponse(page, "add_member");
-  await selectOptionFromSelect2(page, "username", USERS.detailDirectMember, USERS.detailDirectMember);
+  await selectFromSelect2(page, "username", USERS.detailDirectMember);
   await page.getByRole("button", { name: "Add", exact: true }).click();
   await addMemberResponse;
   membersCard = cardByHeading(page, /^Members$/);

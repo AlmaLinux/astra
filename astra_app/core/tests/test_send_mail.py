@@ -1,7 +1,6 @@
 
 import io
 import json
-import re
 from unittest.mock import patch
 from urllib.parse import parse_qs, quote, urlsplit
 
@@ -15,6 +14,7 @@ from core.freeipa.user import FreeIPAUser
 from core.mail_progress import MailRunKind, MailRunProgress
 from core.models import AccountInvitation, AccountInvitationSend, FreeIPAPermissionGrant, Organization
 from core.permissions import ASTRA_ADD_SEND_MAIL
+from core.tests.utils_test_data import grant_permission, login_as_freeipa, patch_freeipa_users
 from core.views_send_mail import _CSV_SESSION_KEY, _PREVIEW_CONTEXT_SESSION_KEY, SendMailForm, _parse_csv_upload
 
 
@@ -60,17 +60,12 @@ def _deliver_send_mail_inline(test_case) -> None:
 
 
 class SendMailTests(TestCase):
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def setUp(self) -> None:
         super().setUp()
-        FreeIPAPermissionGrant.objects.get_or_create(
-            permission=ASTRA_ADD_SEND_MAIL,
+        grant_permission(
+            settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
+            ASTRA_ADD_SEND_MAIL,
             principal_type=FreeIPAPermissionGrant.PrincipalType.group,
-            principal_name=settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
         )
         _deliver_send_mail_inline(self)
 
@@ -80,14 +75,9 @@ class SendMailTests(TestCase):
         return progress
 
     def _send_mail_initial_payload(self, response) -> dict[str, object]:
-        html = response.content.decode("utf-8")
-        match = re.search(
-            r'<script id="send-mail-initial-payload" type="application/json">(?P<payload>.*?)</script>',
-            html,
-            re.DOTALL,
-        )
-        self.assertIsNotNone(match)
-        return json.loads(match.group("payload"))
+        """The send-mail detail API's answer: the page's starting state."""
+        self.assertEqual(response.status_code, 200)
+        return response.json()
 
     def test_parse_csv_upload_supports_cr_separated_rows_with_multiline_quoted_fields(self) -> None:
         csv_file = io.BytesIO(b'Email,Display Name\ruser@example.com,"Alice\rUser"\r')
@@ -99,7 +89,7 @@ class SendMailTests(TestCase):
         self.assertEqual(header_to_var, {"Email": "email", "Display Name": "display_name"})
 
     def test_requires_permission(self) -> None:
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
 
         alice = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": []})
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=alice):
@@ -108,7 +98,7 @@ class SendMailTests(TestCase):
         self.assertEqual(resp.status_code, 302)
 
     def test_send_mail_get_renders_vue_shell_contract(self) -> None:
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser(
             "reviewer",
             {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]},
@@ -123,16 +113,65 @@ class SendMailTests(TestCase):
 
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, 'data-send-mail-root=""')
-        self.assertContains(resp, 'data-send-mail-api-url="/api/v1/email-tools/send-mail/detail"')
-        self.assertContains(resp, f'data-send-mail-submit-url="{reverse("send-mail")}"')
-        self.assertContains(resp, f'data-send-mail-preview-url="{reverse("send-mail-render-preview")}"')
+        self.assertContains(resp, 'data-send-mail-recipients-url="/api/v1/email-tools/send-mail/recipients"')
+        self.assertContains(resp, 'data-send-mail-send-url="/api/v1/email-tools/send-mail/send"')
+        self.assertContains(resp, 'data-send-mail-preview-url="/api/v1/email-tools/send-mail/render-preview"')
+        self.assertContains(resp, 'data-send-mail-attachments-upload-url="/api/v1/email-tools/send-mail/attachments"')
         self.assertContains(resp, "Loading send mail...")
         self.assertNotContains(resp, 'id="send-mail-form"')
 
-    def test_send_mail_detail_api_returns_data_only_payload(self) -> None:
+    def test_send_mail_page_is_a_get_only_shell(self) -> None:
+        login_as_freeipa(self.client, "reviewer")
+        reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
+
+        with (
+            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch("core.views_send_mail.queue_composed_email") as queue_mock,
+        ):
+            resp = self.client.post(
+                reverse("send-mail"),
+                data={"recipient_mode": "manual", "manual_to": "jim@example.com", "action": "send", "subject": "Hi"},
+            )
+
+        self.assertEqual(resp.status_code, 405)
+        queue_mock.assert_not_called()
+
+    def test_send_mail_apis_require_permission_and_post(self) -> None:
+        login_as_freeipa(self.client, "alice")
+        alice = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": []})
+        data = {"recipient_mode": "manual", "manual_to": "jim@example.com", "subject": "Hi", "text_content": "Hi"}
+
+        with (
+            patch("core.freeipa.user.FreeIPAUser.get", return_value=alice),
+            patch("core.views_send_mail.queue_composed_email") as queue_mock,
+        ):
+            denied = [
+                self.client.post(reverse("api-send-mail-recipients"), data=data),
+                self.client.post(reverse("api-send-mail-send"), data=data),
+                self.client.post(reverse("api-send-mail-render-preview"), data=data),
+            ]
+
+        self.assertEqual([resp.status_code for resp in denied], [403, 403, 403])
+        queue_mock.assert_not_called()
+
+        login_as_freeipa(self.client, "reviewer")
+        reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
+        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+            wrong_method = [
+                self.client.get(reverse("api-send-mail-recipients")),
+                self.client.get(reverse("api-send-mail-send")),
+                self.client.get(reverse("api-send-mail-render-preview")),
+                self.client.get(reverse("api-send-mail-attachments")),
+            ]
+
+        for resp in wrong_method:
+            self.assertEqual(resp.status_code, 405)
+            self.assertEqual(resp.json(), {"ok": False, "error": "Method not allowed."})
+
+    def test_send_mail_get_embeds_data_only_payload(self) -> None:
         from post_office.models import EmailTemplate
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser(
             "reviewer",
             {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]},
@@ -151,10 +190,10 @@ class SendMailTests(TestCase):
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
             patch("core.freeipa.user.FreeIPAUser.all", return_value=[]),
         ):
-            resp = self.client.get("/api/v1/email-tools/send-mail/detail")
+            resp = self.client.get(reverse("api-send-mail-detail"))
 
         self.assertEqual(resp.status_code, 200)
-        payload = resp.json()
+        payload = self._send_mail_initial_payload(resp)
         self.assertEqual(payload["selected_recipient_mode"], "")
         self.assertEqual(payload["action_status"], "")
         self.assertTrue(payload["templates"])
@@ -184,8 +223,6 @@ class SendMailTests(TestCase):
                 "subject",
                 "html_content",
                 "text_content",
-                "action",
-                "save_as_name",
                 "invitation_action",
                 "invitation_org_id",
                 "extra_context_json",
@@ -196,6 +233,7 @@ class SendMailTests(TestCase):
             {"subject": "", "html": "", "text": ""},
         )
         self.assertNotIn("submit_url", payload)
+        self.assertNotIn("created_template_id", payload)
         self.assertNotIn("preview_url", payload)
         self.assertNotIn("back_url", payload)
         self.assertNotIn("page_title", payload)
@@ -203,7 +241,7 @@ class SendMailTests(TestCase):
         self.assertNotIn("options", recipient_mode_field)
 
     def test_group_recipients_show_variables_and_count(self) -> None:
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
@@ -237,43 +275,53 @@ class SendMailTests(TestCase):
             },
         )
 
-        def _get_user(username: str, **_kwargs):
-            if username == "reviewer":
-                return reviewer
-            if username == "alice":
-                return alice
-            if username == "bob":
-                return bob
-            return None
-
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch_freeipa_users(reviewer, alice, bob),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=_FakeGroup()),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[_FakeGroup()]),
         ):
             resp = self.client.post(
-                reverse("send-mail"),
+                reverse("api-send-mail-recipients"),
                 data={
                     "recipient_mode": "group",
                     "group_cn": "example-group",
                 },
-                follow=True,
             )
 
         self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, 'data-send-mail-root=""')
-        self.assertNotContains(resp, 'id="send-mail-form"')
-
-        payload = self._send_mail_initial_payload(resp)
-        self.assertEqual(payload["selected_recipient_mode"], "group")
+        payload = resp.json()
+        self.assertEqual(set(payload), {"ok", "recipient_preview"})
+        self.assertTrue(payload["ok"])
         self.assertEqual(payload["recipient_preview"]["recipient_count"], 2)
+        self.assertEqual(payload["recipient_preview"]["skipped_count"], 0)
         self.assertIn(
             {"name": "full_name", "example": "Alice User"},
             payload["recipient_preview"]["variables"],
         )
+        # Template previews render against the first recipient from now on.
+        self.assertEqual(self.client.session[_PREVIEW_CONTEXT_SESSION_KEY]["full_name"], "Alice User")
+
+    def test_recipients_api_reports_why_no_recipients_were_loaded(self) -> None:
+        login_as_freeipa(self.client, "reviewer")
+        reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
+
+        with (
+            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[]),
+        ):
+            no_mode = self.client.post(reverse("api-send-mail-recipients"), data={})
+            no_csv = self.client.post(reverse("api-send-mail-recipients"), data={"recipient_mode": "csv"})
+            no_manual = self.client.post(reverse("api-send-mail-recipients"), data={"recipient_mode": "manual"})
+
+        self.assertEqual(no_mode.status_code, 400)
+        self.assertEqual(no_mode.json(), {"ok": False, "error": "Choose Group, Users, CSV, or Manual recipients."})
+        self.assertEqual(no_csv.json(), {"ok": False, "error": "Upload a CSV."})
+        self.assertEqual(no_manual.json(), {"ok": False, "error": "Add one or more recipient email addresses."})
+        self.assertNotIn(_PREVIEW_CONTEXT_SESSION_KEY, self.client.session)
 
     def test_csv_recipients_show_header_variables(self) -> None:
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         csv_bytes = b"Email,Display Name,Company\nalice@example.com,Alice User,Acme\n"
@@ -282,18 +330,20 @@ class SendMailTests(TestCase):
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
             resp = self.client.post(
-                reverse("send-mail"),
+                reverse("api-send-mail-recipients"),
                 data={
                     "recipient_mode": "csv",
                     "csv_file": csv_file,
                 },
-                follow=True,
             )
 
         self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, 'data-send-mail-root=""')
-        payload = self._send_mail_initial_payload(resp)
-        self.assertEqual(payload["selected_recipient_mode"], "csv")
+        payload = resp.json()
+        # The upload is kept so later requests can reuse it without the file.
+        self.assertEqual(
+            self.client.session[_CSV_SESSION_KEY]["recipients"],
+            [{"email": "alice@example.com", "display_name": "Alice User", "company": "Acme"}],
+        )
         self.assertEqual(payload["recipient_preview"]["recipient_count"], 1)
         self.assertIn({"name": "email", "example": "alice@example.com"}, payload["recipient_preview"]["variables"])
         self.assertIn(
@@ -303,7 +353,7 @@ class SendMailTests(TestCase):
         self.assertIn({"name": "company", "example": "Acme"}, payload["recipient_preview"]["variables"])
 
     def test_manual_recipients_show_variables_and_count(self) -> None:
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         with (
@@ -311,23 +361,20 @@ class SendMailTests(TestCase):
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
         ):
             resp = self.client.post(
-                reverse("send-mail"),
+                reverse("api-send-mail-recipients"),
                 data={
                     "recipient_mode": "manual",
                     "manual_to": "jim@example.com, bob@example.com",
                 },
-                follow=True,
             )
 
         self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, 'data-send-mail-root=""')
-        payload = self._send_mail_initial_payload(resp)
-        self.assertEqual(payload["selected_recipient_mode"], "manual")
+        payload = resp.json()
         self.assertEqual(payload["recipient_preview"]["recipient_count"], 2)
         self.assertIn({"name": "email", "example": "jim@example.com"}, payload["recipient_preview"]["variables"])
 
     def test_get_prefills_group_recipients_from_query_params(self) -> None:
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         class _FakeGroup:
@@ -360,21 +407,12 @@ class SendMailTests(TestCase):
             },
         )
 
-        def _get_user(username: str, **_kwargs):
-            if username == "reviewer":
-                return reviewer
-            if username == "alice":
-                return alice
-            if username == "bob":
-                return bob
-            return None
-
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch_freeipa_users(reviewer, alice, bob),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=_FakeGroup()),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[_FakeGroup()]),
         ):
-            resp = self.client.get(reverse("send-mail") + "?type=group&to=example-group")
+            resp = self.client.get(reverse("api-send-mail-detail") + "?type=group&to=example-group")
 
         self.assertEqual(resp.status_code, 200)
         payload = self._send_mail_initial_payload(resp)
@@ -386,11 +424,11 @@ class SendMailTests(TestCase):
         self.assertEqual(group_field["value"], "example-group")
 
     def test_get_prefills_cc_from_query_params(self) -> None:
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         cc_raw = "cc1@example.com,cc2@example.com"
-        url = reverse("send-mail") + f"?cc={quote(cc_raw)}"
+        url = reverse("api-send-mail-detail") + f"?cc={quote(cc_raw)}"
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
@@ -405,11 +443,11 @@ class SendMailTests(TestCase):
         self.assertEqual(cc_field["value"], cc_raw)
 
     def test_get_prefills_reply_to_from_query_params(self) -> None:
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         reply_to_raw = "replies@example.com,support@example.com"
-        url = reverse("send-mail") + f"?reply_to={quote(reply_to_raw)}"
+        url = reverse("api-send-mail-detail") + f"?reply_to={quote(reply_to_raw)}"
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
@@ -424,11 +462,11 @@ class SendMailTests(TestCase):
         self.assertEqual(reply_to_field["value"], reply_to_raw)
 
     def test_get_prefills_bcc_from_query_params_and_does_not_treat_bcc_as_extra_context(self) -> None:
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         bcc_raw = "bcc1@example.com"
-        url = reverse("send-mail") + f"?bcc={quote(bcc_raw)}"
+        url = reverse("api-send-mail-detail") + f"?bcc={quote(bcc_raw)}"
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
@@ -445,13 +483,11 @@ class SendMailTests(TestCase):
 
         extra_context_raw = next(
             field["value"] for field in payload["form"]["fields"] if field["name"] == "extra_context_json"
-        ).strip()
-        self.assertTrue(extra_context_raw)
-        extra_context = json.loads(extra_context_raw)
-        self.assertNotIn("bcc", extra_context)
+        )
+        self.assertNotIn("bcc", json.loads(extra_context_raw or "{}"))
 
     def test_empty_group_still_shows_placeholder_variable_examples(self) -> None:
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         class _EmptyGroup:
@@ -466,7 +502,7 @@ class SendMailTests(TestCase):
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=_EmptyGroup()),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[_EmptyGroup()]),
         ):
-            resp = self.client.get(reverse("send-mail") + "?type=group&to=empty-group")
+            resp = self.client.get(reverse("api-send-mail-detail") + "?type=group&to=empty-group")
 
         self.assertEqual(resp.status_code, 200)
         payload = self._send_mail_initial_payload(resp)
@@ -478,14 +514,14 @@ class SendMailTests(TestCase):
         self.assertIn({"name": "full_name", "example": "-full_name-"}, payload["recipient_preview"]["variables"])
 
     def test_get_prefills_manual_recipients_from_query_params(self) -> None:
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
         ):
-            resp = self.client.get(reverse("send-mail") + "?type=manual&to=jim@example.com")
+            resp = self.client.get(reverse("api-send-mail-detail") + "?type=manual&to=jim@example.com")
 
         self.assertEqual(resp.status_code, 200)
         payload = self._send_mail_initial_payload(resp)
@@ -495,15 +531,31 @@ class SendMailTests(TestCase):
         manual_to_field = next(field for field in payload["form"]["fields"] if field["name"] == "manual_to")
         self.assertEqual(manual_to_field["value"], "jim@example.com")
 
-    def test_get_shows_membership_action_notice(self) -> None:
-        self._login_as_freeipa_user("reviewer")
+    def test_get_with_an_invalid_manual_recipient_loads_no_recipients(self) -> None:
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
         ):
-            resp = self.client.get(reverse("send-mail") + "?type=manual&to=alice@example.com&action_status=approved")
+            resp = self.client.get(reverse("api-send-mail-detail") + "?type=manual&to=not-an-email")
+
+        self.assertEqual(resp.status_code, 200)
+        payload = self._send_mail_initial_payload(resp)
+        self.assertEqual(payload["selected_recipient_mode"], "manual")
+        self.assertEqual(payload["recipient_preview"]["recipient_count"], 0)
+        self.assertEqual(payload["load_errors"], [{"code": "invalid_manual_recipients", "value": "not-an-email"}])
+
+    def test_get_shows_membership_action_notice(self) -> None:
+        login_as_freeipa(self.client, "reviewer")
+        reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
+
+        with (
+            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
+        ):
+            resp = self.client.get(reverse("api-send-mail-detail") + "?type=manual&to=alice@example.com&action_status=approved")
 
         self.assertEqual(resp.status_code, 200)
         payload = self._send_mail_initial_payload(resp)
@@ -512,8 +564,8 @@ class SendMailTests(TestCase):
         manual_to_field = next(field for field in payload["form"]["fields"] if field["name"] == "manual_to")
         self.assertEqual(manual_to_field["value"], "alice@example.com")
 
-    def test_post_send_clears_membership_action_notice(self) -> None:
-        self._login_as_freeipa_user("reviewer")
+    def test_send_api_reports_how_many_emails_are_being_sent(self) -> None:
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         with (
@@ -524,26 +576,46 @@ class SendMailTests(TestCase):
         ):
             queue_mock.return_value = type("_QueuedEmail", (), {"id": 1})()
             resp = self.client.post(
-                reverse("send-mail"),
+                reverse("api-send-mail-send"),
                 data={
                     "recipient_mode": "manual",
                     "manual_to": "alice@example.com",
-                    "action": "send",
                     "subject": "Hello {{ email }}",
                     "html_content": "",
                     "text_content": "Hi {{ email }}",
                     "action_status": "approved",
                 },
-                follow=True,
             )
 
         self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, "Sending 1 email")
-        self.assertNotContains(resp, "already been approved")
-        self.assertNotContains(resp, "No email has been sent yet")
+        self.assertEqual(resp.json(), {"ok": True, "sent": 1})
+        queue_mock.assert_called_once()
+
+    def test_send_api_refuses_when_there_are_no_recipients(self) -> None:
+        login_as_freeipa(self.client, "reviewer")
+        reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
+
+        session = self.client.session
+        session[_CSV_SESSION_KEY] = {"header_to_var": {"Email": "email"}, "recipients": []}
+        session.save()
+
+        with (
+            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[]),
+            patch("core.views_send_mail.queue_composed_email") as queue_mock,
+        ):
+            resp = self.client.post(
+                reverse("api-send-mail-send"),
+                data={"recipient_mode": "csv", "subject": "Hello", "text_content": "Hi"},
+            )
+
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(resp.json(), {"ok": False, "error": "No recipients to send to."})
+        queue_mock.assert_not_called()
 
     def test_get_extra_query_params_are_added_to_context(self) -> None:
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         with (
@@ -551,7 +623,7 @@ class SendMailTests(TestCase):
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
         ):
             resp = self.client.get(
-                reverse("send-mail") + "?type=manual&to=jim@example.com&foo=bar&project-name=Atomic+SIG"
+                reverse("api-send-mail-detail") + "?type=manual&to=jim@example.com&foo=bar&project-name=Atomic+SIG"
             )
 
         self.assertEqual(resp.status_code, 200)
@@ -562,7 +634,7 @@ class SendMailTests(TestCase):
         self.assertEqual(payload["recipient_preview"]["first_context"]["project_name"], "Atomic SIG")
 
     def test_get_prefills_users_recipients_from_query_params(self) -> None:
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         reviewer = FreeIPAUser(
             "reviewer",
@@ -593,21 +665,12 @@ class SendMailTests(TestCase):
             },
         )
 
-        def _get_user(username: str, **_kwargs):
-            if username == "reviewer":
-                return reviewer
-            if username == "alice":
-                return alice
-            if username == "bob":
-                return bob
-            return None
-
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch_freeipa_users(reviewer, alice, bob),
             patch("core.freeipa.user.FreeIPAUser.all", return_value=[alice, bob]),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
         ):
-            resp = self.client.get(reverse("send-mail") + "?type=users&to=alice,bob")
+            resp = self.client.get(reverse("api-send-mail-detail") + "?type=users&to=alice,bob")
 
         self.assertEqual(resp.status_code, 200)
         payload = self._send_mail_initial_payload(resp)
@@ -618,7 +681,7 @@ class SendMailTests(TestCase):
         self.assertEqual(user_field["value"], ["alice", "bob"])
 
     def test_get_prefills_users_includes_private_profile_recipient_email(self) -> None:
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         reviewer = FreeIPAUser(
             "reviewer",
@@ -670,7 +733,7 @@ class SendMailTests(TestCase):
             patch("core.freeipa.user.FreeIPAUser.all", return_value=[private_user_redacted]),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
         ):
-            resp = self.client.get(reverse("send-mail") + "?type=users&to=bob")
+            resp = self.client.get(reverse("api-send-mail-detail") + "?type=users&to=bob")
 
         self.assertEqual(resp.status_code, 200)
         payload = self._send_mail_initial_payload(resp)
@@ -679,7 +742,7 @@ class SendMailTests(TestCase):
         self.assertIn({"name": "email", "example": "bob@example.com"}, payload["recipient_preview"]["variables"])
 
     def test_get_prefills_users_logs_warning_when_selected_user_has_no_email(self) -> None:
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         reviewer = FreeIPAUser(
             "reviewer",
@@ -698,20 +761,13 @@ class SendMailTests(TestCase):
             },
         )
 
-        def _get_user(username: str, **_kwargs):
-            if username == "reviewer":
-                return reviewer
-            if username == "bob":
-                return missing_email_user
-            return None
-
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch_freeipa_users(reviewer, missing_email_user),
             patch("core.freeipa.user.FreeIPAUser.all", return_value=[missing_email_user]),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
             self.assertLogs("core.views_send_mail", level="WARNING") as captured,
         ):
-            resp = self.client.get(reverse("send-mail") + "?type=users&to=bob")
+            resp = self.client.get(reverse("api-send-mail-detail") + "?type=users&to=bob")
 
         self.assertEqual(resp.status_code, 200)
         payload = self._send_mail_initial_payload(resp)
@@ -721,7 +777,7 @@ class SendMailTests(TestCase):
         self.assertTrue(any("skipped recipients" in line.lower() for line in captured.output))
 
     def test_variable_examples_choose_best_context_and_placeholder_missing(self) -> None:
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
@@ -752,21 +808,12 @@ class SendMailTests(TestCase):
             },
         )
 
-        def _get_user(username: str, **_kwargs):
-            if username == "reviewer":
-                return reviewer
-            if username == "alice":
-                return alice
-            if username == "bob":
-                return bob
-            return None
-
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch_freeipa_users(reviewer, alice, bob),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=_FakeGroup()),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[_FakeGroup()]),
         ):
-            resp = self.client.get(reverse("send-mail") + "?type=group&to=example-group")
+            resp = self.client.get(reverse("api-send-mail-detail") + "?type=group&to=example-group")
 
         self.assertEqual(resp.status_code, 200)
         payload = self._send_mail_initial_payload(resp)
@@ -776,7 +823,7 @@ class SendMailTests(TestCase):
     def test_get_prefills_email_template_from_query_param(self) -> None:
         from post_office.models import EmailTemplate
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         tpl = EmailTemplate.objects.create(
@@ -790,7 +837,7 @@ class SendMailTests(TestCase):
             patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
         ):
-            resp = self.client.get(reverse("send-mail") + "?type=manual&to=jim@example.com&template=send-mail-prefill")
+            resp = self.client.get(reverse("api-send-mail-detail") + "?type=manual&to=jim@example.com&template=send-mail-prefill")
 
         self.assertEqual(resp.status_code, 200)
         payload = self._send_mail_initial_payload(resp)
@@ -807,57 +854,43 @@ class SendMailTests(TestCase):
         self.assertEqual(payload["compose"]["preview"]["text"], "Text body for jim@example.com")
         self.assertEqual(payload["compose"]["preview"]["html"], "<p>HTML body for jim@example.com</p>")
 
-    def test_invalid_post_preserves_selected_template_and_derivable_manual_preview(self) -> None:
-        from post_office.models import EmailTemplate
-
-        self._login_as_freeipa_user("reviewer")
+    def test_invalid_address_lists_are_rejected_with_field_errors(self) -> None:
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser(
             "reviewer",
             {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]},
         )
-
-        tpl = EmailTemplate.objects.create(
-            name="send-mail-invalid-post-template",
-            subject="Hello {{ email }}",
-            content="Text body for {{ email }}",
-            html_content="<p>HTML body for {{ email }}</p>",
-        )
+        data = {
+            "recipient_mode": "manual",
+            "manual_to": "jim@example.com",
+            "subject": "Hello {{ email }}",
+            "text_content": "Text body for {{ email }}",
+            "reply_to": "not-an-email",
+        }
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[]),
+            patch("core.views_send_mail.queue_composed_email") as queue_mock,
         ):
-            resp = self.client.post(
-                reverse("send-mail"),
-                data={
-                    "recipient_mode": "manual",
-                    "manual_to": "jim@example.com",
-                    "email_template_id": str(tpl.pk),
-                    "subject": "Hello {{ email }}",
-                    "text_content": "Text body for {{ email }}",
-                    "html_content": "<p>HTML body for {{ email }}</p>",
-                    "reply_to": "not-an-email",
-                },
-                follow=True,
-            )
+            responses = [
+                self.client.post(reverse("api-send-mail-recipients"), data=data),
+                self.client.post(reverse("api-send-mail-send"), data=data),
+            ]
 
-        self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, 'data-send-mail-root=""')
-        payload = self._send_mail_initial_payload(resp)
-        self.assertEqual(payload["selected_recipient_mode"], "manual")
-        self.assertEqual(payload["recipient_preview"]["recipient_count"], 1)
-        self.assertIn({"name": "email", "example": "jim@example.com"}, payload["recipient_preview"]["variables"])
-        self.assertEqual(payload["compose"]["selected_template_id"], tpl.pk)
-        self.assertEqual(payload["compose"]["preview"]["subject"], "Hello jim@example.com")
-        self.assertEqual(payload["compose"]["preview"]["text"], "Text body for jim@example.com")
-        self.assertEqual(payload["compose"]["preview"]["html"], "<p>HTML body for jim@example.com</p>")
-        template_field = next(field for field in payload["form"]["fields"] if field["name"] == "email_template_id")
-        self.assertEqual(template_field["value"], str(tpl.pk))
+        for resp in responses:
+            self.assertEqual(resp.status_code, 400)
+            self.assertEqual(
+                resp.json(),
+                {"ok": False, "errors": {"reply_to": ["Invalid Reply-To address list: ['Enter a valid email address.']"]}},
+            )
+        queue_mock.assert_not_called()
 
     def test_csv_mode_hides_org_claim_template_choice(self) -> None:
         from post_office.models import EmailTemplate
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         EmailTemplate.objects.update_or_create(
@@ -882,16 +915,16 @@ class SendMailTests(TestCase):
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
             patch("core.freeipa.user.FreeIPAUser.all", return_value=[]),
         ):
-            resp = self.client.get(reverse("send-mail") + "?type=csv")
+            resp = self.client.get(reverse("api-send-mail-detail") + "?type=csv")
 
-        self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, "account-invite")
-        self.assertNotContains(resp, settings.ORG_CLAIM_INVITATION_EMAIL_TEMPLATE_NAME)
+        template_names = [template["name"] for template in self._send_mail_initial_payload(resp)["templates"]]
+        self.assertIn("account-invite", template_names)
+        self.assertNotIn(settings.ORG_CLAIM_INVITATION_EMAIL_TEMPLATE_NAME, template_names)
 
     def test_csv_mode_send_rejects_org_claim_template_even_if_posted(self) -> None:
         from post_office.models import EmailTemplate
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         template = EmailTemplate.objects.create(
@@ -902,12 +935,10 @@ class SendMailTests(TestCase):
         )
 
         session = self.client.session
-        session["send_mail_csv_payload_v1"] = json.dumps(
-            {
-                "header_to_var": {"Email": "email"},
-                "recipients": [{"email": "alice@example.com"}],
-            }
-        )
+        session[_CSV_SESSION_KEY] = {
+            "header_to_var": {"Email": "email"},
+            "recipients": [{"email": "alice@example.com"}],
+        }
         session.save()
 
         with (
@@ -917,44 +948,38 @@ class SendMailTests(TestCase):
             patch("core.views_send_mail.queue_composed_email") as queue_mock,
         ):
             resp = self.client.post(
-                reverse("send-mail"),
+                reverse("api-send-mail-send"),
                 data={
                     "recipient_mode": "csv",
                     "email_template_id": str(template.pk),
                     "subject": "Hello",
                     "html_content": "<p>Hello</p>",
                     "text_content": "Hello",
-                    "action": "send",
                 },
-                follow=True,
             )
 
-        self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, "cannot be used with CSV recipients")
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("cannot be used with CSV recipients", resp.json()["error"])
         queue_mock.assert_not_called()
 
     def test_send_clears_csv_and_preview_session_data_after_success(self) -> None:
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         session = self.client.session
-        session[_CSV_SESSION_KEY] = json.dumps(
-            {
-                "header_to_var": {"Email": "email"},
-                "recipients": [
-                    {
-                        "email": "alice@example.com",
-                        "credential_public_id": "CRED-123",
-                    }
-                ],
-            }
-        )
-        session[_PREVIEW_CONTEXT_SESSION_KEY] = json.dumps(
-            {
-                "email": "alice@example.com",
-                "credential_public_id": "CRED-123",
-            }
-        )
+        session[_CSV_SESSION_KEY] = {
+            "header_to_var": {"Email": "email"},
+            "recipients": [
+                {
+                    "email": "alice@example.com",
+                    "credential_public_id": "CRED-123",
+                }
+            ],
+        }
+        session[_PREVIEW_CONTEXT_SESSION_KEY] = {
+            "email": "alice@example.com",
+            "credential_public_id": "CRED-123",
+        }
         session.save()
 
         with (
@@ -965,19 +990,17 @@ class SendMailTests(TestCase):
         ):
             queue_mock.return_value = type("_QueuedEmail", (), {"id": 1})()
             response = self.client.post(
-                reverse("send-mail"),
+                reverse("api-send-mail-send"),
                 data={
                     "recipient_mode": "csv",
                     "subject": "Credential notice {{ credential_public_id }}",
                     "text_content": "Credential {{ credential_public_id }}",
                     "html_content": "<p>Credential {{ credential_public_id }}</p>",
-                    "action": "send",
                 },
-                follow=True,
             )
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Sending 1 email")
+        self.assertEqual(response.json(), {"ok": True, "sent": 1})
 
         updated_session = self.client.session
         self.assertNotIn(_CSV_SESSION_KEY, updated_session)
@@ -986,24 +1009,22 @@ class SendMailTests(TestCase):
     def test_send_mail_election_credential_resend_tags_email_context(self) -> None:
         from post_office.models import Email
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         session = self.client.session
-        session[_CSV_SESSION_KEY] = json.dumps(
-            {
-                "header_to_var": {
-                    "Email": "email",
-                    "Election ID": "election_id",
-                },
-                "recipients": [
-                    {
-                        "email": "alice@example.com",
-                        "election_id": "5",
-                    }
-                ],
-            }
-        )
+        session[_CSV_SESSION_KEY] = {
+            "header_to_var": {
+                "Email": "email",
+                "Election ID": "election_id",
+            },
+            "recipients": [
+                {
+                    "email": "alice@example.com",
+                    "election_id": "5",
+                }
+            ],
+        }
         session.save()
 
         def _queue_email(**kwargs):
@@ -1024,15 +1045,13 @@ class SendMailTests(TestCase):
             patch("core.views_send_mail.queue_composed_email", side_effect=_queue_email),
         ):
             response = self.client.post(
-                reverse("send-mail"),
+                reverse("api-send-mail-send"),
                 data={
                     "recipient_mode": "csv",
                     "subject": "Credential notice",
                     "text_content": "Credential text",
                     "html_content": "<p>Credential html</p>",
-                    "action": "send",
                 },
-                follow=True,
             )
 
         self.assertEqual(response.status_code, 200)
@@ -1046,205 +1065,11 @@ class SendMailTests(TestCase):
         self.assertEqual(ctx.get("election_id"), 5)
         self.assertIsInstance(ctx.get("election_id"), int)
 
-    def test_compose_shows_html_to_text_button_and_variables_card(self) -> None:
-        self._login_as_freeipa_user("reviewer")
-
-        reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
-
-        class _FakeGroup:
-            cn = "example-group"
-            description = ""
-
-            def member_usernames_recursive(self) -> set[str]:
-                return {"alice"}
-
-        alice = FreeIPAUser(
-            "alice",
-            {
-                "uid": ["alice"],
-                "givenname": ["Alice"],
-                "sn": ["User"],
-                "displayname": ["Alice User"],
-                "mail": ["alice@example.com"],
-                "memberof_group": [],
-            },
-        )
-
-        def _get_user(username: str, **_kwargs):
-            if username == "reviewer":
-                return reviewer
-            if username == "alice":
-                return alice
-            return None
-
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
-            patch("core.freeipa.group.FreeIPAGroup.get", return_value=_FakeGroup()),
-            patch("core.freeipa.group.FreeIPAGroup.all", return_value=[_FakeGroup()]),
-        ):
-            resp = self.client.post(
-                reverse("send-mail"),
-                data={
-                    "recipient_mode": "group",
-                    "group_cn": "example-group",
-                },
-                follow=True,
-            )
-
-        self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, 'data-send-mail-root=""')
-        payload = self._send_mail_initial_payload(resp)
-        self.assertEqual(payload["selected_recipient_mode"], "group")
-        self.assertEqual(payload["recipient_preview"]["recipient_count"], 1)
-        self.assertIn(
-            {"name": "full_name", "example": "Alice User"},
-            payload["recipient_preview"]["variables"],
-        )
-
-    def test_save_as_template_appears_and_is_selected(self) -> None:
-        from post_office.models import EmailTemplate
-
-        self._login_as_freeipa_user("reviewer")
-
-        reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
-
-        class _FakeGroup:
-            cn = "example-group"
-            description = ""
-
-            def member_usernames_recursive(self) -> set[str]:
-                return {"alice"}
-
-        alice = FreeIPAUser(
-            "alice",
-            {
-                "uid": ["alice"],
-                "givenname": ["Alice"],
-                "sn": ["User"],
-                "displayname": ["Alice User"],
-                "mail": ["alice@example.com"],
-                "memberof_group": [],
-            },
-        )
-
-        def _get_user(username: str, **_kwargs):
-            if username == "reviewer":
-                return reviewer
-            if username == "alice":
-                return alice
-            return None
-
-        original = EmailTemplate.objects.create(
-            name="Original Send Mail Template",
-            subject="Original subject",
-            content="Original text",
-            html_content="<p>Original html</p>",
-        )
-
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
-            patch("core.freeipa.group.FreeIPAGroup.get", return_value=_FakeGroup()),
-            patch("core.freeipa.group.FreeIPAGroup.all", return_value=[_FakeGroup()]),
-        ):
-            resp = self.client.post(
-                reverse("send-mail"),
-                data={
-                    "recipient_mode": "group",
-                    "group_cn": "example-group",
-                    "email_template_id": str(original.pk),
-                    "subject": "Hello {{ full_name }}",
-                    "text_content": "Hi {{ full_name }}",
-                    "html_content": "<p>Hi {{ full_name }}</p>",
-                    "action": "save_as",
-                    "save_as_name": "New Send Mail Template",
-                },
-                follow=True,
-            )
-
-        self.assertEqual(resp.status_code, 200)
-        tpl = EmailTemplate.objects.get(name="New Send Mail Template")
-        self.assertContains(resp, 'data-send-mail-root=""')
-        payload = self._send_mail_initial_payload(resp)
-        self.assertIn({"id": tpl.pk, "name": "New Send Mail Template"}, payload["templates"])
-        self.assertEqual(payload["created_template_id"], tpl.pk)
-        self.assertEqual(payload["compose"]["selected_template_id"], tpl.pk)
-        self.assertNotEqual(payload["compose"]["selected_template_id"], original.pk)
-
-    def test_save_existing_template_keeps_selection_and_updates_snapshot(self) -> None:
-        from post_office.models import EmailTemplate
-
-        self._login_as_freeipa_user("reviewer")
-
-        reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
-
-        class _FakeGroup:
-            cn = "example-group"
-            description = ""
-
-            def member_usernames_recursive(self) -> set[str]:
-                return {"alice"}
-
-        alice = FreeIPAUser(
-            "alice",
-            {
-                "uid": ["alice"],
-                "givenname": ["Alice"],
-                "sn": ["User"],
-                "displayname": ["Alice User"],
-                "mail": ["alice@example.com"],
-                "memberof_group": [],
-            },
-        )
-
-        def _get_user(username: str, **_kwargs):
-            if username == "reviewer":
-                return reviewer
-            if username == "alice":
-                return alice
-            return None
-
-        existing = EmailTemplate.objects.create(
-            name="Existing Send Mail Template",
-            subject="Original subject",
-            content="Original text",
-            html_content="<p>Original html</p>",
-        )
-
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
-            patch("core.freeipa.group.FreeIPAGroup.get", return_value=_FakeGroup()),
-            patch("core.freeipa.group.FreeIPAGroup.all", return_value=[_FakeGroup()]),
-        ):
-            resp = self.client.post(
-                reverse("send-mail"),
-                data={
-                    "recipient_mode": "group",
-                    "group_cn": "example-group",
-                    "email_template_id": str(existing.pk),
-                    "subject": "Updated {{ full_name }}",
-                    "text_content": "Updated text for {{ full_name }}",
-                    "html_content": "<p>Updated html for {{ full_name }}</p>",
-                    "action": "save",
-                },
-                follow=True,
-            )
-
-        self.assertEqual(resp.status_code, 200)
-        existing.refresh_from_db()
-        self.assertEqual(existing.subject, "Updated {{ full_name }}")
-        self.assertEqual(existing.content, "Updated text for {{ full_name }}")
-        self.assertEqual(existing.html_content, "<p>Updated html for {{ full_name }}</p>")
-
-        payload = self._send_mail_initial_payload(resp)
-        self.assertEqual(payload["created_template_id"], None)
-        self.assertEqual(payload["compose"]["selected_template_id"], existing.pk)
-        self.assertIn({"id": existing.pk, "name": "Existing Send Mail Template"}, payload["templates"])
-
     def test_send_emails_renders_per_recipient(self) -> None:
         from django.conf import settings
         from post_office.models import EmailTemplate
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         class _FakeGroup:
@@ -1265,13 +1090,6 @@ class SendMailTests(TestCase):
                 "memberof_group": [],
             },
         )
-
-        def _get_user(username: str, **_kwargs):
-            if username == "reviewer":
-                return reviewer
-            if username == "alice":
-                return alice
-            return None
 
         EmailTemplate.objects.create(
             name="send-mail-test",
@@ -1281,25 +1099,23 @@ class SendMailTests(TestCase):
         )
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch_freeipa_users(reviewer, alice),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=_FakeGroup()),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[_FakeGroup()]),
             patch("core.views_send_mail.queue_composed_email") as queue_mock,
         ):
             queue_mock.return_value = type("_QueuedEmail", (), {"id": 1})()
             resp = self.client.post(
-                reverse("send-mail"),
+                reverse("api-send-mail-send"),
                 data={
                     "recipient_mode": "group",
                     "group_cn": "example-group",
                     "subject": "Hello {{ first_name }}",
                     "text_content": "Hi {{ full_name }}",
                     "html_content": "<p>Hi {{ full_name }}</p>",
-                    "action": "send",
                     "cc": "cc1@example.com, cc2@example.com",
                     "bcc": "bcc1@example.com",
                 },
-                follow=True,
             )
 
         self.assertEqual(resp.status_code, 200)
@@ -1318,7 +1134,7 @@ class SendMailTests(TestCase):
     def test_send_emails_accepts_whitespace_separated_cc_bcc(self) -> None:
         from post_office.models import EmailTemplate
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         class _FakeGroup:
@@ -1340,13 +1156,6 @@ class SendMailTests(TestCase):
             },
         )
 
-        def _get_user(username: str, **_kwargs):
-            if username == "reviewer":
-                return reviewer
-            if username == "alice":
-                return alice
-            return None
-
         EmailTemplate.objects.create(
             name="send-mail-test",
             subject="Hello {{ first_name }}",
@@ -1355,25 +1164,23 @@ class SendMailTests(TestCase):
         )
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch_freeipa_users(reviewer, alice),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=_FakeGroup()),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[_FakeGroup()]),
             patch("core.views_send_mail.queue_composed_email") as queue_mock,
         ):
             queue_mock.return_value = type("_QueuedEmail", (), {"id": 1})()
             resp = self.client.post(
-                reverse("send-mail"),
+                reverse("api-send-mail-send"),
                 data={
                     "recipient_mode": "group",
                     "group_cn": "example-group",
                     "subject": "Hello {{ first_name }}",
                     "text_content": "Hi {{ full_name }}",
                     "html_content": "<p>Hi {{ full_name }}</p>",
-                    "action": "send",
                     "cc": "cc1@example.com\ncc2@example.com; cc3@example.com",
                     "bcc": "bcc1@example.com\n bcc2@example.com",
                 },
-                follow=True,
             )
 
         self.assertEqual(resp.status_code, 200)
@@ -1385,7 +1192,7 @@ class SendMailTests(TestCase):
     def test_send_emails_sets_reply_to_header(self) -> None:
         from post_office.models import EmailTemplate
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         class _FakeGroup:
@@ -1407,13 +1214,6 @@ class SendMailTests(TestCase):
             },
         )
 
-        def _get_user(username: str, **_kwargs):
-            if username == "reviewer":
-                return reviewer
-            if username == "alice":
-                return alice
-            return None
-
         EmailTemplate.objects.create(
             name="send-mail-test",
             subject="Hello {{ first_name }}",
@@ -1422,24 +1222,22 @@ class SendMailTests(TestCase):
         )
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch_freeipa_users(reviewer, alice),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=_FakeGroup()),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[_FakeGroup()]),
             patch("core.views_send_mail.queue_composed_email") as queue_mock,
         ):
             queue_mock.return_value = type("_QueuedEmail", (), {"id": 1})()
             resp = self.client.post(
-                reverse("send-mail"),
+                reverse("api-send-mail-send"),
                 data={
                     "recipient_mode": "group",
                     "group_cn": "example-group",
                     "subject": "Hello {{ first_name }}",
                     "text_content": "Hi {{ full_name }}",
                     "html_content": "<p>Hi {{ full_name }}</p>",
-                    "action": "send",
                     "reply_to": "replies@example.com, support@example.com",
                 },
-                follow=True,
             )
 
         self.assertEqual(resp.status_code, 200)
@@ -1448,7 +1246,7 @@ class SendMailTests(TestCase):
         self.assertEqual(kwargs["reply_to"], ["replies@example.com", "support@example.com"])
 
     def test_send_emails_renders_extra_context_vars(self) -> None:
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         with (
@@ -1458,7 +1256,7 @@ class SendMailTests(TestCase):
         ):
             queue_mock.return_value = type("_QueuedEmail", (), {"id": 1})()
             resp = self.client.post(
-                reverse("send-mail"),
+                reverse("api-send-mail-send"),
                 data={
                     "recipient_mode": "manual",
                     "manual_to": "jim@example.com",
@@ -1466,9 +1264,7 @@ class SendMailTests(TestCase):
                     "text_content": "Hi",
                     "html_content": "<p>Hi</p>",
                     "extra_context_json": json.dumps({"project": "Atomic"}),
-                    "action": "send",
                 },
-                follow=True,
             )
 
         self.assertEqual(resp.status_code, 200)
@@ -1478,7 +1274,7 @@ class SendMailTests(TestCase):
 
     @override_settings(PUBLIC_BASE_URL="https://astra.almalinux.org")
     def test_send_emails_renders_system_context_vars(self) -> None:
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         with (
@@ -1488,16 +1284,14 @@ class SendMailTests(TestCase):
         ):
             queue_mock.return_value = type("_QueuedEmail", (), {"id": 1})()
             resp = self.client.post(
-                reverse("send-mail"),
+                reverse("api-send-mail-send"),
                 data={
                     "recipient_mode": "manual",
                     "manual_to": "jim@example.com",
                     "subject": "Join {{ register_url }}",
                     "text_content": "Hi",
                     "html_content": "<p>Hi</p>",
-                    "action": "send",
                 },
-                follow=True,
             )
 
         self.assertEqual(resp.status_code, 200)
@@ -1506,7 +1300,7 @@ class SendMailTests(TestCase):
         self.assertEqual(kwargs["context"]["register_url"], "https://astra.almalinux.org/register/")
 
     def test_send_mail_delegates_inline_image_semantics_to_ssot_helper(self) -> None:
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         with (
@@ -1516,16 +1310,14 @@ class SendMailTests(TestCase):
         ):
             queue_mock.return_value = type("_QueuedEmail", (), {"id": 1})()
             resp = self.client.post(
-                reverse("send-mail"),
+                reverse("api-send-mail-send"),
                 data={
                     "recipient_mode": "manual",
                     "manual_to": "jim@example.com",
                     "subject": "SUBJ",
                     "text_content": "TEXT",
                     "html_content": "<p>HTML</p>",
-                    "action": "send",
                 },
-                follow=True,
             )
 
         self.assertEqual(resp.status_code, 200)
@@ -1537,7 +1329,7 @@ class SendMailTests(TestCase):
         # In DEBUG mode, django-post-office's inline_image tag raises if it can't
         # resolve the file. This matches local/dev behavior where the current bug
         # is most visible.
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         image_url = "http://localhost:9000/astra-media/mail-images/logo.png"
@@ -1558,28 +1350,24 @@ class SendMailTests(TestCase):
         ):
             queue_mock.return_value = type("_QueuedEmail", (), {"id": 1})()
             resp = self.client.post(
-                reverse("send-mail"),
+                reverse("api-send-mail-send"),
                 data={
                     "recipient_mode": "manual",
                     "manual_to": "jim@example.com",
                     "subject": "SUBJ",
                     "text_content": "TEXT",
                     "html_content": html,
-                    "action": "send",
                 },
-                follow=True,
             )
 
         self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, "Sending 1 email")
-        self.assertNotContains(resp, "Failed to queue")
+        self.assertEqual(resp.json(), {"ok": True, "sent": 1})
         self.assertEqual(self._send_mail_progress().failures, 0)
-        self.assertNotContains(resp, "Template error")
 
     def test_send_uses_ssot_queue_helper_with_best_effort_partial_failure(self) -> None:
         from post_office.models import Email
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         first_error = ValueError("render failed")
@@ -1602,23 +1390,21 @@ class SendMailTests(TestCase):
             ) as queue_mock,
         ):
             resp = self.client.post(
-                reverse("send-mail"),
+                reverse("api-send-mail-send"),
                 data={
                     "recipient_mode": "manual",
                     "manual_to": "alice@example.com, bob@example.com",
                     "subject": "Hello {{ email }}",
                     "text_content": "Hi {{ email }}",
                     "html_content": "<p>Hi {{ email }}</p>",
-                    "action": "send",
                 },
-                follow=True,
             )
 
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(queue_mock.call_count, 2)
         # Both recipients were attempted; the failure is reported by the run,
         # which the operator watches instead of reading a flashed summary.
-        self.assertContains(resp, "Sending 2 emails")
+        self.assertEqual(resp.json(), {"ok": True, "sent": 2})
         progress = self._send_mail_progress()
         self.assertEqual(progress.emailed, 1)
         self.assertEqual(progress.failures, 1)
@@ -1626,7 +1412,7 @@ class SendMailTests(TestCase):
     def test_send_mail_org_claim_action_creates_account_invitation_on_send(self) -> None:
         from types import SimpleNamespace
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
         organization = Organization.objects.create(name="Org Claim", business_contact_email="contact@example.com")
 
@@ -1637,22 +1423,20 @@ class SendMailTests(TestCase):
             patch("core.account_invitations.queue_templated_email", return_value=SimpleNamespace(id=777)),
         ):
             response = self.client.post(
-                reverse("send-mail"),
+                reverse("api-send-mail-send"),
                 data={
                     "recipient_mode": "manual",
                     "manual_to": "contact@example.com",
                     "subject": "Claim invitation",
                     "text_content": "Claim {{ organization_name }}",
                     "html_content": "<p>Claim {{ organization_name }}</p>",
-                    "action": "send",
                     "invitation_action": "org_claim",
                     "invitation_org_id": str(organization.pk),
                 },
-                follow=True,
             )
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Queued 1 email")
+        self.assertEqual(response.json(), {"ok": True, "sent": 1})
         queue_composed_mock.assert_not_called()
 
         invitation = AccountInvitation.objects.get(email="contact@example.com")
@@ -1669,7 +1453,7 @@ class SendMailTests(TestCase):
     def test_send_mail_org_claim_action_forwards_cc_bcc_reply_to_to_templated_email(self) -> None:
         from types import SimpleNamespace
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser(
             "reviewer",
             {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]},
@@ -1683,7 +1467,7 @@ class SendMailTests(TestCase):
             patch("core.account_invitations.queue_templated_email", return_value=SimpleNamespace(id=777)) as queue_mock,
         ):
             response = self.client.post(
-                reverse("send-mail"),
+                reverse("api-send-mail-send"),
                 data={
                     "recipient_mode": "manual",
                     "manual_to": "contact@example.com",
@@ -1693,15 +1477,13 @@ class SendMailTests(TestCase):
                     "subject": "Claim invitation",
                     "text_content": "Claim {{ organization_name }}",
                     "html_content": "<p>Claim {{ organization_name }}</p>",
-                    "action": "send",
                     "invitation_action": "org_claim",
                     "invitation_org_id": str(organization.pk),
                 },
-                follow=True,
             )
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Queued 1 email")
+        self.assertEqual(response.json(), {"ok": True, "sent": 1})
         queue_composed_mock.assert_not_called()
 
         forwarded = queue_mock.call_args.kwargs
@@ -1710,7 +1492,7 @@ class SendMailTests(TestCase):
         self.assertEqual(forwarded.get("reply_to"), ["reply@example.com"])
 
     def test_send_mail_org_claim_action_applies_rate_limit(self) -> None:
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
         organization = Organization.objects.create(name="Rate Limited Org", business_contact_email="contact@example.com")
 
@@ -1722,28 +1504,26 @@ class SendMailTests(TestCase):
             patch("core.account_invitations.queue_templated_email") as queue_templated_mock,
         ):
             response = self.client.post(
-                reverse("send-mail"),
+                reverse("api-send-mail-send"),
                 data={
                     "recipient_mode": "manual",
                     "manual_to": "contact@example.com",
                     "subject": "Claim invitation",
                     "text_content": "Claim {{ organization_name }}",
                     "html_content": "<p>Claim {{ organization_name }}</p>",
-                    "action": "send",
                     "invitation_action": "org_claim",
                     "invitation_org_id": str(organization.pk),
                 },
-                follow=True,
             )
 
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Too many invitation send attempts")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("Too many invitation send attempts", response.json()["error"])
         queue_composed_mock.assert_not_called()
         queue_templated_mock.assert_not_called()
         self.assertFalse(AccountInvitation.objects.filter(email="contact@example.com").exists())
 
     def test_send_mail_org_claim_action_rejects_conflict_with_other_organization(self) -> None:
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
         target_organization = Organization.objects.create(name="Target Org", business_contact_email="contact@example.com")
         other_organization = Organization.objects.create(name="Other Org", business_contact_email="other@example.com")
@@ -1761,22 +1541,20 @@ class SendMailTests(TestCase):
             patch("core.account_invitations.queue_templated_email") as queue_templated_mock,
         ):
             response = self.client.post(
-                reverse("send-mail"),
+                reverse("api-send-mail-send"),
                 data={
                     "recipient_mode": "manual",
                     "manual_to": "contact@example.com",
                     "subject": "Claim invitation",
                     "text_content": "Claim {{ organization_name }}",
                     "html_content": "<p>Claim {{ organization_name }}</p>",
-                    "action": "send",
                     "invitation_action": "org_claim",
                     "invitation_org_id": str(target_organization.pk),
                 },
-                follow=True,
             )
 
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "linked to a different organization")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("linked to a different organization", response.json()["error"])
         queue_composed_mock.assert_not_called()
         queue_templated_mock.assert_not_called()
 
@@ -1785,7 +1563,7 @@ class SendMailTests(TestCase):
         self.assertFalse(invitation.sends.filter(result=AccountInvitationSend.Result.queued).exists())
 
     def test_send_mail_org_claim_action_rejects_invalid_manual_email(self) -> None:
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
         organization = Organization.objects.create(name="Invalid Email Org", business_contact_email="contact@example.com")
 
@@ -1796,22 +1574,20 @@ class SendMailTests(TestCase):
             patch("core.account_invitations.queue_templated_email") as queue_templated_mock,
         ):
             response = self.client.post(
-                reverse("send-mail"),
+                reverse("api-send-mail-send"),
                 data={
                     "recipient_mode": "manual",
                     "manual_to": "invalid-email",
                     "subject": "Claim invitation",
                     "text_content": "Claim {{ organization_name }}",
                     "html_content": "<p>Claim {{ organization_name }}</p>",
-                    "action": "send",
                     "invitation_action": "org_claim",
                     "invitation_org_id": str(organization.pk),
                 },
-                follow=True,
             )
 
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Fix the form errors and try again")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("manual_to", response.json()["errors"])
         queue_composed_mock.assert_not_called()
         queue_templated_mock.assert_not_called()
         self.assertFalse(AccountInvitation.objects.filter(email="invalid-email").exists())
@@ -1819,7 +1595,7 @@ class SendMailTests(TestCase):
     def test_send_mail_org_claim_action_requires_manual_recipient_mode(self) -> None:
         import io
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
         organization = Organization.objects.create(name="Non-Manual Mode Org", business_contact_email="contact@example.com")
 
@@ -1835,32 +1611,30 @@ class SendMailTests(TestCase):
             patch("core.account_invitations.queue_templated_email") as queue_templated_mock,
         ):
             response = self.client.post(
-                reverse("send-mail"),
+                reverse("api-send-mail-send"),
                 data={
                     "recipient_mode": "csv",
                     "csv_file": csv_file,
                     "subject": "Claim invitation",
                     "text_content": "Claim {{ organization_name }}",
                     "html_content": "<p>Claim {{ organization_name }}</p>",
-                    "action": "send",
                     "invitation_action": "org_claim",
                     "invitation_org_id": str(organization.pk),
                 },
-                follow=True,
             )
 
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Organization claim invitations require manual recipients")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json(), {"ok": False, "error": "Organization claim invitations require manual recipients."})
         queue_composed_mock.assert_not_called()
         queue_templated_mock.assert_not_called()
         self.assertFalse(AccountInvitation.objects.filter(email="contact@example.com").exists())
 
     def test_get_prefills_org_claim_invitation_hidden_fields_from_query_params(self) -> None:
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         url = (
-            reverse("send-mail")
+            reverse("api-send-mail-detail")
             + "?type=manual&to=contact@example.com&invitation_action=org_claim&invitation_org_id=123"
         )
         with (
@@ -1879,27 +1653,22 @@ class SendMailTests(TestCase):
 
 
 class UnifiedEmailPreviewSendMailTests(TestCase):
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def setUp(self) -> None:
         super().setUp()
-        FreeIPAPermissionGrant.objects.get_or_create(
-            permission=ASTRA_ADD_SEND_MAIL,
+        grant_permission(
+            settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
+            ASTRA_ADD_SEND_MAIL,
             principal_type=FreeIPAPermissionGrant.PrincipalType.group,
-            principal_name=settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
         )
         _deliver_send_mail_inline(self)
 
     def test_unified_preview_requires_loaded_recipients(self) -> None:
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
             resp = self.client.post(
-                reverse("send-mail-render-preview"),
+                reverse("api-send-mail-render-preview"),
                 data={
                     "subject": "Hello {{ full_name }}",
                     "html_content": "<p>{{ full_name }}</p>",
@@ -1911,11 +1680,11 @@ class UnifiedEmailPreviewSendMailTests(TestCase):
         self.assertIn("Load recipients", resp.json().get("error", ""))
 
     def test_unified_preview_renders_inline_image_tag_as_url_in_html(self) -> None:
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         session = self.client.session
-        session["send_mail_preview_first_context_v1"] = json.dumps({"full_name": "Preview User"})
+        session[_PREVIEW_CONTEXT_SESSION_KEY] = {"full_name": "Preview User"}
         session.save()
 
         image_url = "http://localhost:9000/astra-media/mail-images/logo.png"
@@ -1923,7 +1692,7 @@ class UnifiedEmailPreviewSendMailTests(TestCase):
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
             resp = self.client.post(
-                reverse("send-mail-render-preview"),
+                reverse("api-send-mail-render-preview"),
                 data={
                     "subject": "Hello",
                     "html_content": html,
@@ -1937,11 +1706,11 @@ class UnifiedEmailPreviewSendMailTests(TestCase):
         self.assertNotIn("{% inline_image", payload.get("html", ""))
 
     def test_unified_preview_renders_unquoted_inline_image_tag_as_url_in_html(self) -> None:
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         session = self.client.session
-        session["send_mail_preview_first_context_v1"] = json.dumps({"full_name": "Preview User"})
+        session[_PREVIEW_CONTEXT_SESSION_KEY] = {"full_name": "Preview User"}
         session.save()
 
         image_url = "http://localhost:9000/astra-media/mail-images/logo.png"
@@ -1949,7 +1718,7 @@ class UnifiedEmailPreviewSendMailTests(TestCase):
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
             resp = self.client.post(
-                reverse("send-mail-render-preview"),
+                reverse("api-send-mail-render-preview"),
                 data={
                     "subject": "Hello",
                     "html_content": html,
@@ -1963,11 +1732,11 @@ class UnifiedEmailPreviewSendMailTests(TestCase):
         self.assertNotIn("{% inline_image", payload.get("html", ""))
 
     def test_unified_preview_with_load_post_office_and_inline_image_tag(self) -> None:
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         session = self.client.session
-        session["send_mail_preview_first_context_v1"] = json.dumps({"full_name": "Preview User"})
+        session[_PREVIEW_CONTEXT_SESSION_KEY] = {"full_name": "Preview User"}
         session.save()
 
         image_url = "http://localhost:9000/astra-media/mail-images/logo.png"
@@ -1979,7 +1748,7 @@ class UnifiedEmailPreviewSendMailTests(TestCase):
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
             resp = self.client.post(
-                reverse("send-mail-render-preview"),
+                reverse("api-send-mail-render-preview"),
                 data={
                     "subject": "Hello",
                     "html_content": html,

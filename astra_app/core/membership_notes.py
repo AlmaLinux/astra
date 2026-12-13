@@ -1,8 +1,7 @@
-import datetime
 from collections.abc import Iterable
 from typing import Any
 
-from core.models import MembershipRequest, MembershipTerminationFeedback, Note
+from core.models import MembershipRequest, Note
 
 # Internal username used for system-authored membership-request notes.
 CUSTOS: str = "-"
@@ -64,102 +63,3 @@ def last_votes(notes: Iterable[Note]) -> dict[str, str]:
         last_vote_by_user[note.username.lower()] = value_norm
 
     return last_vote_by_user
-
-
-# Maps action_type -> (label, icon).  Vote sub-logic is handled inline.
-_ACTION_DISPLAY: dict[str, tuple[str, str]] = {
-    "request_created": ("Request created", "fa-hand"),
-    "request_approved": ("Request approved", "fa-circle-check"),
-    "request_rejected": ("Request rejected", "fa-circle-xmark"),
-    "request_ignored": ("Request ignored", "fa-ghost"),
-    "request_reopened": ("Request reopened", "fa-rotate-left"),
-    "request_on_hold": ("Request on hold", "fa-circle-pause"),
-    "request_resubmitted": ("Request resubmitted", "fa-rotate-right"),
-    "request_rescinded": ("Request rescinded", "fa-ban"),
-    "on_hold_override_approved": ("Request approved (on hold override)", "fa-circle-check"),
-    "contacted": ("User contacted", "fa-envelope"),
-    "dues_waiver_review": ("Dues waiver to review", "fa-hand-holding-dollar"),
-    # The old/new usernames are serialized separately so the UI can link their profiles.
-    "representative_changed": ("Representative changed", "fa-user-check"),
-}
-
-_VOTE_LABELS: dict[str, str] = {"approve": "Voted approve", "disapprove": "Voted disapprove"}
-_VOTE_ICONS: dict[str, str] = {"approve": "fa-thumbs-up", "disapprove": "fa-thumbs-down"}
-
-_CONTACTED_LABELS: dict[str, str] = {
-    "approved": "Approval email sent",
-    "accepted": "Approval email sent",
-    "rejected": "Rejection email sent",
-    "rfi": "RFI email sent",
-    "on_hold": "RFI email sent",
-}
-
-
-def _note_date(value: str | None) -> str:
-    """The UTC date of an ISO timestamp stored in a note action; expiries are end-of-day UTC."""
-    if not value:
-        return ""
-    return datetime.datetime.fromisoformat(value).astimezone(datetime.UTC).date().isoformat()
-
-
-def note_action_label(action: dict[str, Any]) -> str:
-    """Human label for a Note.action payload.
-
-    This is used by templates; keep it conservative for unknown action payloads.
-    """
-    action_type = action.get("type")
-
-    if action_type == "vote":
-        value = str(action.get("value") or "").strip().lower()
-        return _VOTE_LABELS.get(value, "Voted")
-
-    if action_type == "contacted":
-        kind = str(action.get("kind") or "").strip().lower()
-        return _CONTACTED_LABELS.get(kind, "User contacted")
-
-    if action_type == "dues_changed":
-        new = int(action.get("new_dues_usd") or 0)
-        default = int(action.get("default_dues_usd") or 0)
-        if new == default:
-            return f"Dues set to the default ${default:,}"
-        return f"Dues set to ${new:,} of ${default:,} ({action.get('discount_percent')}% in-kind discount)"
-
-    if action_type == "expiry_changed":
-        new = _note_date(action.get("new_expires_at"))
-        old = _note_date(action.get("old_expires_at"))
-        if old:
-            return f"Expiration changed from {old} to {new}"
-        return f"Expiration set to {new}"
-
-    if action_type == "terminated":
-        reason_category = action.get("reason_category")
-        if reason_category:
-            return f"Membership terminated by member ({MembershipTerminationFeedback.ReasonCategory(reason_category).label})"
-        expires_on = _note_date(action.get("expires_at"))
-        if expires_on:
-            return f"Membership terminated (was due to expire {expires_on})"
-        return "Membership terminated"
-
-    label, _ = _ACTION_DISPLAY.get(action_type, (None, None))
-    return label or str(action_type or "Action")
-
-
-def note_action_icon(action: dict[str, Any]) -> str:
-    """Font Awesome icon class (without style prefix) for a Note.action payload."""
-    action_type = action.get("type")
-
-    if action_type == "vote":
-        value = str(action.get("value") or "").strip().lower()
-        return _VOTE_ICONS.get(value, "fa-thumbs-up")
-
-    if action_type == "dues_changed":
-        return "fa-hand-holding-dollar"
-
-    if action_type == "expiry_changed":
-        return "fa-calendar-days"
-
-    if action_type == "terminated":
-        return "fa-user-slash"
-
-    _, icon = _ACTION_DISPLAY.get(action_type, (None, None))
-    return icon or "fa-bolt"

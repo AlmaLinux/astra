@@ -2,11 +2,10 @@
 
 {% load django_vite %}
 
-{% block title %}{{ membership_request_detail_title }}{% endblock %}
+{% block title %}{% if viewer_mode == 'self_service' %}Your {% endif %}Membership Request #{{ membership_request.pk }}{% endblock %}
 
 {% block extra_head %}
   {{ block.super }}
-  {% vite_hmr_client %}
   {% vite_asset 'src/entrypoints/membershipRequestDetail.ts' %}
 {% endblock %}
 
@@ -16,34 +15,19 @@
   <div
     data-membership-request-detail-root=""
     data-membership-request-detail-api-url="{{ membership_request_detail_api_url }}"
-    data-membership-request-detail-csrf-token="{{ csrf_token }}"
-    data-membership-request-detail-page-title="{{ page_title }}"
     data-membership-request-detail-back-link-url="{{ back_link_url }}"
-    data-membership-request-detail-back-link-label="{{ back_link_label }}"
-    data-membership-request-detail-user-profile-url-template="{{ user_profile_url_template }}"
-    data-membership-request-detail-organization-detail-url-template="{{ organization_detail_url_template }}"
-    data-membership-request-detail-contact-url="{{ contact_url }}"
     data-membership-request-detail-reopen-url="{{ reopen_url }}"
     data-membership-request-detail-note-summary-url="{{ note_summary_url }}"
     data-membership-request-detail-note-detail-url="{{ note_detail_url }}"
     data-membership-request-detail-note-add-url="{{ note_add_url }}"
-    data-membership-request-detail-note-next-url="{{ note_next_url }}"
-    data-membership-request-detail-notes-can-view="{{ notes_can_view|yesno:'true,false' }}"
     data-membership-request-detail-notes-can-write="{{ notes_can_write|yesno:'true,false' }}"
-    data-membership-request-detail-notes-can-vote="{{ notes_can_vote|yesno:'true,false' }}"
     data-membership-request-detail-approve-url="{{ approve_url }}"
     data-membership-request-detail-approve-on-hold-url="{{ approve_on_hold_url }}"
     data-membership-request-detail-reject-url="{{ reject_url }}"
     data-membership-request-detail-rfi-url="{{ rfi_url }}"
     data-membership-request-detail-ignore-url="{{ ignore_url }}"
-    data-membership-request-detail-approve-custom-email-url="{{ approve_custom_email_url }}"
-    data-membership-request-detail-reject-custom-email-url="{{ reject_custom_email_url }}"
-    data-membership-request-detail-rfi-custom-email-url="{{ rfi_custom_email_url }}"
+    data-membership-request-detail-send-mail-url="{{ send_mail_url }}"
     data-membership-request-detail-rescind-url="{{ rescind_url }}"
-    data-membership-request-detail-form-action-url="{{ form_action_url }}"
-  >
-    {% if membership_request_detail_initial_payload_json %}
-      <script type="application/json" data-membership-request-detail-initial-payload>{{ membership_request_detail_initial_payload_json|safe }}</script>
-    {% endif %}
-  </div>
+    data-membership-request-detail-resubmit-url="{{ resubmit_url }}"
+  ></div>
 {% endblock %}

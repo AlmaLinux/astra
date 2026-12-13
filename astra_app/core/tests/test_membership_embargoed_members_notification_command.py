@@ -10,6 +10,7 @@ from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
 from core.models import FreeIPAPermissionGrant, Membership, MembershipType, MembershipTypeCategory
 from core.permissions import ASTRA_ADD_MEMBERSHIP
+from core.tests.utils_test_data import grant_permission, patch_freeipa_users
 
 
 class MembershipEmbargoedMembersNotificationCommandTests(TestCase):
@@ -17,10 +18,10 @@ class MembershipEmbargoedMembersNotificationCommandTests(TestCase):
         super().setUp()
         from post_office.models import EmailTemplate
 
-        FreeIPAPermissionGrant.objects.get_or_create(
-            permission=ASTRA_ADD_MEMBERSHIP,
+        grant_permission(
+            settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
+            ASTRA_ADD_MEMBERSHIP,
             principal_type=FreeIPAPermissionGrant.PrincipalType.group,
-            principal_name=settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
         )
         EmailTemplate.objects.update_or_create(
             name=settings.MEMBERSHIP_COMMITTEE_EMBARGOED_MEMBERS_EMAIL_TEMPLATE_NAME,
@@ -100,10 +101,6 @@ class MembershipEmbargoedMembersNotificationCommandTests(TestCase):
             {"uid": ["bob"], "mail": ["bob@example.com"], "memberof_group": []},
         )
 
-        def _get_user(username: str, *, respect_privacy: bool = True) -> FreeIPAUser | None:
-            del respect_privacy
-            return {"member1": member1, "alice": alice, "bob": bob}.get(username)
-
         with patch("django.utils.timezone.now", return_value=frozen_now):
             with self.assertLogs(
                 "core.management.commands.membership_embargoed_members",
@@ -111,7 +108,7 @@ class MembershipEmbargoedMembersNotificationCommandTests(TestCase):
             ) as logs:
                 with patch("core.freeipa.group.FreeIPAGroup.get", return_value=committee_group):
                     with patch("core.freeipa.user.FreeIPAUser.all", return_value=[member1, alice, bob]):
-                        with patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user):
+                        with patch_freeipa_users(member1, alice, bob):
                             call_command("membership_embargoed_members")
 
         from post_office.models import Email
@@ -176,14 +173,10 @@ class MembershipEmbargoedMembersNotificationCommandTests(TestCase):
             {"uid": ["alice"], "mail": ["alice@example.com"], "memberof_group": []},
         )
 
-        def _get_user(username: str, *, respect_privacy: bool = True) -> FreeIPAUser | None:
-            del respect_privacy
-            return {"member1": member1, "member2": member2, "alice": alice}.get(username)
-
         with patch("django.utils.timezone.now", return_value=frozen_now):
             with patch("core.freeipa.group.FreeIPAGroup.get", return_value=committee_group):
                 with patch("core.freeipa.user.FreeIPAUser.all", return_value=[member1, member2, alice]):
-                    with patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user):
+                    with patch_freeipa_users(member1, member2, alice):
                         call_command("membership_embargoed_members")
 
         from post_office.models import Email
@@ -228,14 +221,10 @@ class MembershipEmbargoedMembersNotificationCommandTests(TestCase):
             {"uid": ["alice"], "mail": ["alice@example.com"], "memberof_group": []},
         )
 
-        def _get_user(username: str, *, respect_privacy: bool = True) -> FreeIPAUser | None:
-            del respect_privacy
-            return {"member1": member1, "alice": alice}.get(username)
-
         with patch("django.utils.timezone.now", return_value=frozen_now):
             with patch("core.freeipa.group.FreeIPAGroup.get", return_value=committee_group):
                 with patch("core.freeipa.user.FreeIPAUser.all", return_value=[member1, alice]):
-                    with patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user):
+                    with patch_freeipa_users(member1, alice):
                         call_command("membership_embargoed_members")
 
         from post_office.models import Email
@@ -276,14 +265,10 @@ class MembershipEmbargoedMembersNotificationCommandTests(TestCase):
             {"uid": ["alice"], "mail": ["alice@example.com"], "memberof_group": []},
         )
 
-        def _get_user(username: str, *, respect_privacy: bool = True) -> FreeIPAUser | None:
-            del respect_privacy
-            return {"member1": member1, "alice": alice}.get(username)
-
         with patch("django.utils.timezone.now", return_value=frozen_now):
             with patch("core.freeipa.group.FreeIPAGroup.get", return_value=committee_group):
                 with patch("core.freeipa.user.FreeIPAUser.all", return_value=[member1, alice]):
-                    with patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user):
+                    with patch_freeipa_users(member1, alice):
                         call_command("membership_embargoed_members", "--dry-run")
 
         from post_office.models import Email
@@ -324,16 +309,12 @@ class MembershipEmbargoedMembersNotificationCommandTests(TestCase):
             {"uid": ["alice"], "mail": ["alice@example.com"], "memberof_group": []},
         )
 
-        def _get_user(username: str, *, respect_privacy: bool = True) -> FreeIPAUser | None:
-            del respect_privacy
-            return {"member1": member1, "alice": alice}.get(username)
-
         from post_office.models import Email
 
         with patch("django.utils.timezone.now", return_value=frozen_now):
             with patch("core.freeipa.group.FreeIPAGroup.get", return_value=committee_group):
                 with patch("core.freeipa.user.FreeIPAUser.all", return_value=[member1, alice]):
-                    with patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user):
+                    with patch_freeipa_users(member1, alice):
                         call_command("membership_embargoed_members")
                         first_count = Email.objects.count()
                         call_command("membership_embargoed_members")
@@ -371,16 +352,12 @@ class MembershipEmbargoedMembersNotificationCommandTests(TestCase):
             {"uid": ["alice"], "mail": ["alice@example.com"], "memberof_group": []},
         )
 
-        def _get_user(username: str, *, respect_privacy: bool = True) -> FreeIPAUser | None:
-            del respect_privacy
-            return {"member1": member1, "alice": alice}.get(username)
-
         from post_office.models import Email
 
         with patch("django.utils.timezone.now", return_value=frozen_now):
             with patch("core.freeipa.group.FreeIPAGroup.get", return_value=committee_group):
                 with patch("core.freeipa.user.FreeIPAUser.all", return_value=[member1, alice]):
-                    with patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user):
+                    with patch_freeipa_users(member1, alice):
                         call_command("membership_embargoed_members")
                         first_count = Email.objects.count()
                         call_command("membership_embargoed_members", "--force")

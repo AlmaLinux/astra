@@ -1,21 +1,9 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 
 import { readAuthResetState } from "./resetState";
 
 const authResetState = readAuthResetState();
-const RESET_PASSWORD = "Reset-password-123!";
 const ACTIVATED_PASSWORD = "Activated-password-123!";
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-async function loginViaForm(page: Page, username: string, password: string): Promise<void> {
-  await page.goto(authResetState.routes.login);
-  await page.getByLabel("Username", { exact: true }).fill(username);
-  await page.getByLabel("Password", { exact: true }).fill(password);
-  await page.getByRole("button", { name: /log in/i }).click();
-}
 
 // As an anonymous visitor, I can request a password reset.
 test("public-auth-password-reset-request shell renders", async ({ page }) => {

@@ -45,23 +45,15 @@ describe("mountOrganizationDetailPage", () => {
 
     const root = buildRoot({
       "data-organization-detail-api-url": "/api/v1/organizations/1/detail",
-      "data-organization-detail-membership-request-detail-template": "/membership/request/__request_id__/",
       "data-organization-detail-membership-request-url": "/organization/1/membership/request/",
       "data-organization-detail-membership-history-url": "/membership/log/org/1/",
       "data-organization-detail-membership-update-url-template": "/membership/__membership_id__/update/",
       "data-organization-detail-membership-terminate-url-template": "/membership/__membership_id__/terminate/",
-      "data-organization-detail-sponsorship-invoice-regenerate-url-template": "/organization/1/sponsorship/__membership_type_code__/invoice/regenerate/",
-      "data-organization-detail-csrf-token": "csrf-token",
-      "data-organization-detail-next-url": "/organization/1/",
-      "data-organization-detail-expiry-min-date": "2026-04-01",
-      "data-organization-detail-user-profile-url-template": "/user/__username__/",
+      "data-organization-detail-sponsorship-invoice-regenerate-url-template": "/api/v1/organizations/1/sponsorship/__membership_type_code__/invoice/regenerate",
       "data-organization-detail-send-mail-url-template": "/email-tools/send-mail/?type=manual&to=__email__",
       "data-organization-detail-membership-notes-summary-url": "/api/v1/membership/notes/aggregate/summary?target_type=org&target=1",
       "data-organization-detail-membership-notes-detail-url": "/api/v1/membership/notes/aggregate?target_type=org&target=1",
       "data-organization-detail-membership-notes-add-url": "/api/v1/membership/notes/aggregate/add",
-      "data-organization-detail-membership-notes-csrf-token": "csrf",
-      "data-organization-detail-membership-notes-next-url": "/organization/1/",
-      "data-organization-detail-membership-notes-can-view": "true",
       "data-organization-detail-membership-notes-can-write": "false",
     });
 

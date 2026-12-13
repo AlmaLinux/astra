@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 
-import { formatFixedCurrentTime } from "../shared/membershipPresentation";
+import { useLatestRequest } from "../shared/composables/useLatestRequest";
+import { formatFixedCurrentTime } from "../shared/dateFormatting";
+import { getJson } from "../shared/http";
 import UserProfileGroupsPanel from "./UserProfileGroupsPanel.vue";
 import UserProfileMembershipPanel from "./UserProfileMembershipPanel.vue";
 import UserProfileSummary from "./UserProfileSummary.vue";
-import { fillUrlTemplate } from "../shared/urlTemplates";
+import { fillUrlTemplate, membershipRequestDetailUrl } from "../shared/urlTemplates";
 import type { UserProfileActionItem, UserProfileBootstrap, UserProfileResponse, UserProfileSummaryBootstrap } from "./types";
 
 const props = defineProps<{
@@ -13,10 +15,10 @@ const props = defineProps<{
 }>();
 
 const payload = ref<UserProfileResponse | null>(null);
-const error = ref("");
-const isLoading = ref(false);
+const { isLoading, error, run } = useLatestRequest();
 const currentTimeLabel = ref("");
 const recommendedDismissed = ref(false);
+const actionMessage = ref("");
 let clockIntervalId: number | null = null;
 
 const summary = computed<UserProfileSummaryBootstrap | null>(() => {
@@ -39,7 +41,7 @@ const ACTION_COPY: Record<string, { label: string; urlLabel: string }> = {
 };
 
 function updateCurrentTime(): void {
-  const timezoneName = payload.value?.summary.timezoneName || "";
+  const timezoneName = payload.value?.summary.timezone_name || "";
   if (!timezoneName) {
     return;
   }
@@ -56,13 +58,19 @@ function startClock(): void {
     window.clearInterval(clockIntervalId);
   }
   updateCurrentTime();
-  if (payload.value?.summary.timezoneName) {
+  if (payload.value?.summary.timezone_name) {
     clockIntervalId = window.setInterval(updateCurrentTime, 1000);
   }
 }
 
+// Dismissal is remembered per profile in this browser.
+const recommendedDismissKey = computed(() => {
+  const username = payload.value?.summary.username || "";
+  return username ? `astra:profile-recommended-dismissed:${username}` : "";
+});
+
 function loadRecommendedDismissalState(): void {
-  const dismissKey = payload.value?.accountSetup.recommendedDismissKey || "";
+  const dismissKey = recommendedDismissKey.value;
   if (!dismissKey) {
     recommendedDismissed.value = false;
     return;
@@ -76,7 +84,7 @@ function loadRecommendedDismissalState(): void {
 }
 
 function dismissRecommended(): void {
-  const dismissKey = payload.value?.accountSetup.recommendedDismissKey || "";
+  const dismissKey = recommendedDismissKey.value;
   recommendedDismissed.value = true;
   if (!dismissKey) {
     return;
@@ -90,28 +98,15 @@ function dismissRecommended(): void {
 }
 
 async function load(): Promise<void> {
-  isLoading.value = true;
-  error.value = "";
-
-  try {
-    const response = await fetch(props.bootstrap.apiUrl, {
-      headers: {
-        Accept: "application/json",
-      },
-      credentials: "same-origin",
-    });
-    if (!response.ok) {
-      error.value = "Unable to load profile right now.";
-      return;
-    }
-    payload.value = (await response.json()) as UserProfileResponse;
-    startClock();
-    loadRecommendedDismissalState();
-  } catch {
-    error.value = "Unable to load profile right now.";
-  } finally {
-    isLoading.value = false;
-  }
+  await run(
+    () => getJson<UserProfileResponse>(props.bootstrap.apiUrl),
+    (data) => {
+      payload.value = data;
+      startClock();
+      loadRecommendedDismissalState();
+    },
+    "Unable to load profile right now.",
+  );
 }
 
 function actionKey(action: UserProfileActionItem): string {
@@ -129,8 +124,8 @@ function actionUrlLabel(action: UserProfileActionItem): string {
 function actionHref(action: UserProfileActionItem): string {
   switch (action.id) {
     case "coc-not-signed-alert":
-      return action.agreementCn
-        ? fillUrlTemplate(props.bootstrap.agreementsUrlTemplate, "__agreement_cn__", action.agreementCn)
+      return action.agreement_cn
+        ? fillUrlTemplate(props.bootstrap.agreementsUrlTemplate, "__agreement_cn__", action.agreement_cn)
         : "";
     case "country-code-missing-alert":
       return props.bootstrap.settingsCountryCodeUrl;
@@ -138,14 +133,19 @@ function actionHref(action: UserProfileActionItem): string {
       return props.bootstrap.settingsEmailsUrl;
     case "membership-action-required-alert":
     case "sponsorship-action-required-alert":
-      return typeof action.requestId === "number"
-        ? fillUrlTemplate(props.bootstrap.membershipRequestDetailUrlTemplate, "__request_id__", action.requestId)
+      return typeof action.request_id === "number"
+        ? membershipRequestDetailUrl(action.request_id)
         : "";
     case "membership-request-recommended-alert":
       return props.bootstrap.membershipRequestUrl;
     default:
       return "";
   }
+}
+
+async function onMembershipChanged(message: string): Promise<void> {
+  actionMessage.value = message;
+  await load();
 }
 
 onMounted(async () => {
@@ -164,16 +164,17 @@ onBeforeUnmount(() => {
     <div v-if="error" class="text-muted mb-3">{{ error }}</div>
     <div v-else-if="isLoading && !payload" class="text-muted mb-3">Loading profile...</div>
     <template v-else-if="payload && summary">
+      <div v-if="actionMessage" class="alert alert-success mb-3" role="status" data-test="user-profile-action-message">{{ actionMessage }}</div>
       <div
-        v-if="payload.accountSetup.requiredActions.length"
+        v-if="payload.account_setup.required_actions.length"
         id="account-setup-required-alert"
         class="alert mb-3"
-        :class="payload.accountSetup.requiredIsRfi ? 'alert-warning' : 'alert-danger'"
+        :class="payload.account_setup.required_is_rfi ? 'alert-warning' : 'alert-danger'"
         role="alert"
       >
         <div class="fw-bold mb-1">Action required</div>
         <ul class="mb-0 ps-3">
-          <li v-for="action in payload.accountSetup.requiredActions" :key="actionKey(action)">
+          <li v-for="action in payload.account_setup.required_actions" :key="actionKey(action)">
             {{ actionLabel(action) }}
             <a :href="actionHref(action)">{{ actionUrlLabel(action) }}</a>
           </li>
@@ -181,16 +182,15 @@ onBeforeUnmount(() => {
       </div>
 
       <div
-        v-if="payload.accountSetup.recommendedActions.length && !recommendedDismissed"
+        v-if="payload.account_setup.recommended_actions.length && !recommendedDismissed"
         id="account-setup-recommended-alert"
         class="alert alert-info alert-dismissible fade show mb-3"
-        :data-dismiss-key="payload.accountSetup.recommendedDismissKey"
         role="alert"
       >
         <button type="button" class="btn-close" aria-label="Close" data-bs-dismiss="alert" @click="dismissRecommended"></button>
         <div class="fw-bold mb-1">Recommended</div>
         <ul class="mb-0 ps-3">
-          <li v-for="action in payload.accountSetup.recommendedActions" :key="actionKey(action)">
+          <li v-for="action in payload.account_setup.recommended_actions" :key="actionKey(action)">
             {{ actionLabel(action) }}
             <a :href="actionHref(action)">{{ actionUrlLabel(action) }}</a>
           </li>
@@ -209,16 +209,15 @@ onBeforeUnmount(() => {
         <div class="col-md-8">
           <UserProfileMembershipPanel
             :membership="payload.membership"
-            :timezone-name="summary.timezoneName"
+            :timezone-name="summary.timezone_name"
             :membership-history-url-template="bootstrap.membershipHistoryUrlTemplate"
             :membership-request-url="bootstrap.membershipRequestUrl"
-            :membership-request-detail-url-template="bootstrap.membershipRequestDetailUrlTemplate"
             :membership-management="bootstrap.membershipManagement"
             :membership-notes="bootstrap.membershipNotes"
+            @membership-changed="onMembershipChanged"
           />
           <UserProfileGroupsPanel
             :bootstrap="payload.groups"
-            :group-detail-url-template="bootstrap.groupDetailUrlTemplate"
             :agreements-url-template="bootstrap.agreementsUrlTemplate"
             :agreement-detail-url-template="bootstrap.agreementDetailUrlTemplate"
           />

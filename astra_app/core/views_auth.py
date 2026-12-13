@@ -13,8 +13,7 @@ from django.contrib.auth import views as auth_views
 from django.core import signing
 from django.core.cache import cache
 from django.forms.forms import NON_FIELD_ERRORS
-from django.http import HttpRequest, HttpResponse, JsonResponse
-from django.middleware.csrf import get_token
+from django.http import HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -25,11 +24,10 @@ from core.account_invitation_reconcile import (
     reconcile_account_invitation_for_username,
 )
 from core.form_payloads import TEXT_INPUT_ATTRS, form_field_payload, form_payload
-from core.freeipa.client import _build_freeipa_client
+from core.freeipa.client import _build_freeipa_client, _with_freeipa_service_client_retry
 from core.freeipa.user import FreeIPAUser
 from core.logging_extras import exception_log_fields
-from core.middleware import _request_client_ip
-from core.rate_limit import allow_request
+from core.rate_limit import allow_request, request_client_ip
 from core.tokens import make_password_reset_token, read_password_reset_token
 from core.views_utils import _normalize_str, get_username
 
@@ -49,16 +47,6 @@ from .password_reset import (
 
 logger = logging.getLogger(__name__)
 PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY = "pending_account_invitation_token"
-
-
-def _auth_recovery_json(value: object) -> str:
-    return signing.json.dumps(value, separators=(",", ":")).replace("</", "<\\/")
-
-
-def _auth_recovery_json_response(payload: dict[str, object], *, status: int = 200) -> JsonResponse:
-    response = JsonResponse(payload, status=status)
-    response["Cache-Control"] = "private, no-cache"
-    return response
 
 
 def _serialize_auth_recovery_form(
@@ -108,13 +96,9 @@ def _render_password_reset_request_page(
         "core/password_reset_request.html",
         {
             "form": form,
-            "auth_recovery_password_reset_api_url": reverse("api-password-reset-detail"),
             "auth_recovery_password_reset_submit_url": reverse("password-reset"),
             "auth_recovery_password_reset_login_url": reverse("login"),
-            "auth_recovery_password_reset_csrf_token": get_token(request),
-            "auth_recovery_password_reset_initial_payload_json": _auth_recovery_json(
-                _build_password_reset_request_payload(form=form)
-            ),
+            "auth_recovery_password_reset_initial_payload": _build_password_reset_request_payload(form=form),
         },
         status=status,
     )
@@ -139,15 +123,11 @@ def _render_password_reset_confirm_page(
             "form": form,
             "username": username,
             "token": token_string,
-            "auth_recovery_password_reset_confirm_api_url": (
-                f'{reverse("api-password-reset-confirm-detail")}?token={quote(token_string)}'
-            ),
             "auth_recovery_password_reset_confirm_submit_url": _password_reset_confirm_submit_url(token_string=token_string),
             "auth_recovery_password_reset_confirm_login_url": reverse("login"),
-            "auth_recovery_password_reset_confirm_csrf_token": get_token(request),
             "auth_recovery_password_reset_confirm_token": token_string,
-            "auth_recovery_password_reset_confirm_initial_payload_json": _auth_recovery_json(
-                _build_password_reset_confirm_payload(username=username, has_otp=has_otp, form=form)
+            "auth_recovery_password_reset_confirm_initial_payload": _build_password_reset_confirm_payload(
+                username=username, has_otp=has_otp, form=form
             ),
         },
     )
@@ -164,13 +144,9 @@ def _render_password_expired_page(
         "core/password_expired.html",
         {
             "form": form,
-            "auth_recovery_password_expired_api_url": reverse("api-password-expired-detail"),
             "auth_recovery_password_expired_submit_url": reverse("password-expired"),
             "auth_recovery_password_expired_login_url": reverse("login"),
-            "auth_recovery_password_expired_csrf_token": get_token(request),
-            "auth_recovery_password_expired_initial_payload_json": _auth_recovery_json(
-                _build_password_expired_payload(form=form)
-            ),
+            "auth_recovery_password_expired_initial_payload": _build_password_expired_payload(form=form),
         },
         status=status,
     )
@@ -187,29 +163,12 @@ def _render_otp_sync_page(
         "core/sync_token.html",
         {
             "form": form,
-            "auth_recovery_otp_sync_api_url": reverse("api-otp-sync-detail"),
             "auth_recovery_otp_sync_submit_url": reverse("otp-sync"),
             "auth_recovery_otp_sync_login_url": reverse("login"),
-            "auth_recovery_otp_sync_csrf_token": get_token(request),
-            "auth_recovery_otp_sync_initial_payload_json": _auth_recovery_json(_build_otp_sync_payload(form=form)),
+            "auth_recovery_otp_sync_initial_payload": _build_otp_sync_payload(form=form),
         },
         status=status,
     )
-
-
-def _password_reset_confirm_has_otp_tokens(username: str) -> bool:
-    try:
-        svc = FreeIPAUser.get_client()
-        res = svc.otptoken_find(o_ipatokenowner=username, o_all=True)
-        tokens = res.get("result", []) if isinstance(res, dict) else []
-        return bool(tokens)
-    except exceptions.NotFound:
-        return False
-    except AttributeError:
-        return False
-    except Exception:
-        logger.debug("Password reset: OTP token lookup failed username=%s", username, exc_info=True)
-        return False
 
 
 def _load_password_reset_confirm_state(
@@ -277,71 +236,19 @@ def _load_password_reset_confirm_state(
         )
         return None, (400, "Your password has changed since you requested this link. Please request a new password reset email.")
 
+    try:
+        has_otp = bool(FreeIPAUser.otp_tokens(username))
+    except Exception:
+        # The OTP field only appears when tokens are known to exist; FreeIPA rejects a missing OTP anyway.
+        logger.debug("Password reset: OTP token lookup failed username=%s", username, exc_info=True)
+        has_otp = False
+
     return {
         "token": token,
         "username": username,
         "user_email": user_email,
-        "has_otp": _password_reset_confirm_has_otp_tokens(username),
+        "has_otp": has_otp,
     }, None
-
-
-def password_reset_detail_api(request: HttpRequest) -> JsonResponse:
-    if request.method != "GET":
-        return _auth_recovery_json_response({"error": "Method not allowed."}, status=405)
-
-    form = PasswordResetRequestForm()
-    return _auth_recovery_json_response(_build_password_reset_request_payload(form=form))
-
-
-def password_reset_confirm_detail_api(request: HttpRequest) -> JsonResponse:
-    if request.method != "GET":
-        return _auth_recovery_json_response({"error": "Method not allowed."}, status=405)
-
-    rate_limit_error = _password_reset_confirm_rate_limit_error(request, token_string=request.GET.get("token") or "")
-    if rate_limit_error is not None:
-        return _auth_recovery_json_response({"error": rate_limit_error[1]}, status=rate_limit_error[0])
-
-    state, error = _load_password_reset_confirm_state(request.GET.get("token") or "")
-    if error is not None:
-        return _auth_recovery_json_response({"error": error[1]}, status=error[0])
-
-    if state is None:
-        return _auth_recovery_json_response({"error": "Unable to load password reset form."}, status=400)
-
-    form = PasswordResetSetForm(require_otp=bool(state["has_otp"]))
-    return _auth_recovery_json_response(
-        _build_password_reset_confirm_payload(
-            username=str(state["username"]),
-            has_otp=bool(state["has_otp"]),
-            form=form,
-        )
-    )
-
-
-def password_expired_detail_api(request: HttpRequest) -> JsonResponse:
-    if request.method != "GET":
-        return _auth_recovery_json_response({"error": "Method not allowed."}, status=405)
-
-    initial_username = None
-    try:
-        initial_username = request.session.get("_freeipa_pwexp_username")
-    except Exception:
-        initial_username = None
-
-    form = ExpiredPasswordChangeForm(initial={"username": initial_username} if initial_username else None)
-    return _auth_recovery_json_response(_build_password_expired_payload(form=form))
-
-
-def otp_sync_detail_api(request: HttpRequest) -> JsonResponse:
-    if request.method != "GET":
-        return _auth_recovery_json_response({"error": "Method not allowed."}, status=405)
-
-    form = SyncTokenForm()
-    return _auth_recovery_json_response(_build_otp_sync_payload(form=form))
-
-
-def _rate_limit_client_ip(request: HttpRequest) -> str:
-    return _normalize_str(_request_client_ip(request))
 
 
 def _login_style_rate_limit_error(
@@ -353,7 +260,7 @@ def _login_style_rate_limit_error(
     message: str,
 ) -> tuple[int, str] | None:
     normalized_subject = _normalize_str(subject).lower()
-    client_ip = _rate_limit_client_ip(request)
+    client_ip = request_client_ip(request)
 
     limit = settings.AUTH_RATE_LIMIT_LOGIN_LIMIT
     window_seconds = settings.AUTH_RATE_LIMIT_LOGIN_WINDOW_SECONDS
@@ -383,7 +290,7 @@ def _emit_rate_limit_denial_log(
     window_seconds: int,
     subject: str,
 ) -> None:
-    client_ip = _rate_limit_client_ip(request)
+    client_ip = request_client_ip(request)
 
     log_payload: dict[str, str | int | bool] = {
         "event": "astra.security.rate_limit.denied",
@@ -430,7 +337,7 @@ def _password_reset_confirm_rate_limit_error(
     if not normalized_token:
         return None
 
-    client_ip = _rate_limit_client_ip(request)
+    client_ip = request_client_ip(request)
     limit = settings.AUTH_RATE_LIMIT_PASSWORD_RESET_LIMIT
     window_seconds = settings.AUTH_RATE_LIMIT_PASSWORD_RESET_WINDOW_SECONDS
     scope = "auth.password_reset_confirm_post" if request.method == "POST" else "auth.password_reset_confirm_get"
@@ -495,7 +402,7 @@ class FreeIPALoginView(auth_views.LoginView):
 
     @override
     def post(self, request: HttpRequest, *args, **kwargs) -> HttpResponse:
-        client_ip = _rate_limit_client_ip(request)
+        client_ip = request_client_ip(request)
         submitted_username = _normalize_str(request.POST.get("username")).lower()
 
         limit = settings.AUTH_RATE_LIMIT_LOGIN_LIMIT
@@ -632,7 +539,7 @@ def password_reset_request(request: HttpRequest) -> HttpResponse:
 
     form = PasswordResetRequestForm(request.POST or None)
     if request.method == "POST":
-        client_ip = _rate_limit_client_ip(request)
+        client_ip = request_client_ip(request)
         submitted_identifier = _normalize_str(request.POST.get("username_or_email")).lower()
 
         limit = settings.AUTH_RATE_LIMIT_PASSWORD_RESET_LIMIT
@@ -764,11 +671,10 @@ def password_reset_confirm(request: HttpRequest) -> HttpResponse:
             return redirect("password-reset")
 
         try:
-            svc = FreeIPAUser.get_client()
-            try:
-                svc.user_mod(username, o_userpassword=temp_password)
-            except TypeError:
-                svc.user_mod(a_uid=username, o_userpassword=temp_password)
+            _with_freeipa_service_client_retry(
+                FreeIPAUser.get_client,
+                lambda svc: svc.user_mod(username, o_userpassword=temp_password),
+            )
 
             client = _build_freeipa_client()
             # python-freeipa signature: change_password(username, new_password, old_password, otp=None)

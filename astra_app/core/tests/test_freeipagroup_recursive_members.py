@@ -1,9 +1,49 @@
 
 from unittest.mock import patch
 
+from django.core.cache import cache
 from django.test import TestCase
 
 from core.freeipa.group import FreeIPAGroup
+from core.freeipa.utils import _group_cache_key, _user_cache_key
+
+
+class _NestedGroupClient:
+    """Fake service client: membership RPCs succeed, refetches find nothing."""
+
+    def group_add_member(self, cn: str, **_kwargs: object) -> dict[str, object]:
+        return {"completed": 1, "failed": {"member": {"user": [], "group": []}}}
+
+    def group_remove_member(self, cn: str, **_kwargs: object) -> dict[str, object]:
+        return {"completed": 1, "failed": {"member": {"user": [], "group": []}}}
+
+    def group_find(self, **_kwargs: object) -> dict[str, object]:
+        return {"count": 0, "result": []}
+
+
+class FreeIPAGroupNestedMembershipCacheTests(TestCase):
+    """Nesting a group changes memberofindirect_group of every user below it."""
+
+    def setUp(self) -> None:
+        cache.set(_group_cache_key("parent"), {"cn": ["parent"], "member_user": [], "member_group": []})
+        cache.set(_group_cache_key("child"), {"cn": ["child"], "member_user": ["bob"], "member_group": []})
+        cache.set(_user_cache_key("bob"), {"uid": ["bob"], "memberof_group": ["child"]})
+
+    def _assert_child_and_its_users_invalidated(self) -> None:
+        self.assertIsNone(cache.get(_group_cache_key("child")))
+        self.assertIsNone(cache.get(_user_cache_key("bob")))
+
+    def test_add_member_group_invalidates_child_group_and_its_users(self) -> None:
+        with patch("core.freeipa.group.FreeIPAGroup.get_client", return_value=_NestedGroupClient()):
+            FreeIPAGroup("parent").add_member_group("child")
+
+        self._assert_child_and_its_users_invalidated()
+
+    def test_remove_member_group_invalidates_child_group_and_its_users(self) -> None:
+        with patch("core.freeipa.group.FreeIPAGroup.get_client", return_value=_NestedGroupClient()):
+            FreeIPAGroup("parent").remove_member_group("child")
+
+        self._assert_child_and_its_users_invalidated()
 
 
 class FreeIPAGroupRecursiveMembersTests(TestCase):

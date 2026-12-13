@@ -8,9 +8,6 @@
   if (!window.TemplatedEmailComposeRegistry) {
     window.TemplatedEmailComposeRegistry = {
       instances: [],
-      getDefault: function () {
-        return this.instances.length ? this.instances[0] : null;
-      },
       getAll: function () {
         return this.instances.slice();
       }
@@ -508,22 +505,6 @@
       updateUnsavedBadge();
     }
 
-    function getCsrfToken() {
-      var el = document.querySelector('input[name=csrfmiddlewaretoken]');
-      if (el) return String(el.value || '');
-
-      // Fall back to the csrftoken cookie (used by pages that don't have a
-      // Django form with {% csrf_token %}, e.g. Vue-rendered modals).
-      var cookies = String(document.cookie || '').split(';');
-      for (var i = 0; i < cookies.length; i++) {
-        var c = cookies[i].trim();
-        if (c.indexOf('csrftoken=') === 0) {
-          return decodeURIComponent(c.substring('csrftoken='.length));
-        }
-      }
-      return '';
-    }
-
     function getTemplateSelectEl() {
       return q(container, 'select[name="email_template_id"]');
     }
@@ -545,7 +526,9 @@
       if (!templateId) return;
 
       try {
-        var url = '/email-tools/templates/' + encodeURIComponent(templateId) + '/json/';
+        // base.html renders the route (core.context_processors.site_url_templates).
+        var urlTemplates = JSON.parse(document.getElementById('site-url-templates').textContent);
+        var url = urlTemplates.email_template_content.split('__template_id__').join(encodeURIComponent(templateId));
         var resp = await window.fetch(url, { headers: { 'Accept': 'application/json' } });
         if (!resp.ok) throw new Error('HTTP ' + resp.status);
         var payload = await resp.json();
@@ -673,7 +656,6 @@
       restoreBaseline: restoreBaseline,
       setRestoreEnabled: setRestoreEnabled,
       loadTemplateJson: loadTemplateJson,
-      getCsrfToken: getCsrfToken,
       getTemplateSelectEl: getTemplateSelectEl,
       getTemplateId: getTemplateId,
       setTemplateId: setTemplateId,
@@ -747,33 +729,16 @@
     return api;
   }
 
+  // The Vue pages call this once they have rendered their ComposeCard.
   function initAll(root) {
-    var scope = root || document;
-    var containers = scope.querySelectorAll('[data-templated-email-compose]');
-    if (!containers || !containers.length) return;
-
+    var containers = (root || document).querySelectorAll('[data-templated-email-compose]');
     for (var i = 0; i < containers.length; i++) {
       var instance = initCompose(containers[i]);
-      if (!instance) continue;
-
-      window.TemplatedEmailComposeRegistry.instances.push(instance);
-
-      // Backward-compatible default instance for existing page JS.
-      if (!window.TemplatedEmailCompose) {
-        window.TemplatedEmailCompose = instance;
-      }
+      if (instance) window.TemplatedEmailComposeRegistry.instances.push(instance);
     }
   }
 
   window.TemplatedEmailComposeRegistry.initAll = initAll;
-
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', function () {
-      initAll(document);
-    });
-  } else {
-    initAll(document);
-  }
 })(window, document);
 
 (function (window, document) {
@@ -786,8 +751,19 @@
   var previewRequestVersions = new WeakMap();
 
   function getComposeFromEvent(e) {
-    if (e && e.detail && e.detail.instance) return e.detail.instance;
-    return window.TemplatedEmailCompose || null;
+    return e && e.detail ? e.detail.instance : null;
+  }
+
+  // Same as frontend/src/shared/csrf.ts readCsrfToken(); this static script can't import it.
+  function readCsrfToken() {
+    var cookies = String(document.cookie || '').split(';');
+    for (var i = 0; i < cookies.length; i++) {
+      var c = cookies[i].trim();
+      if (c.indexOf('csrftoken=') === 0) {
+        return decodeURIComponent(c.substring('csrftoken='.length));
+      }
+    }
+    return '';
   }
 
   function getPreviewBox(compose, kind) {
@@ -951,14 +927,6 @@
     return String(compose.container.getAttribute('data-compose-preview-url') || '').trim();
   }
 
-  function shouldSkipInitialPreviewRefresh(compose) {
-    if (!compose || !compose.container) return false;
-
-    // Some shells already hydrate the first preview server-side and only need
-    // the shared preview helper for subsequent edits.
-    return compose.container.getAttribute('data-compose-skip-initial-preview-refresh') === '1';
-  }
-
   async function refreshPreview(compose) {
     if (!compose) return;
 
@@ -1018,7 +986,7 @@
     try {
       var resp = await window.fetch(url, {
         method: 'POST',
-        headers: { 'X-CSRFToken': compose.getCsrfToken(), 'Accept': 'application/json' },
+        headers: { 'X-CSRFToken': readCsrfToken(), 'Accept': 'application/json' },
         body: data
       });
 
@@ -1072,18 +1040,7 @@
     document.addEventListener('templated-email-compose:template-loaded', function (e) {
       schedulePreviewRefresh(getComposeFromEvent(e), 0);
     });
-
-    // Initial refresh for already-initialized compose widgets.
-    window.setTimeout(function () {
-      var reg = window.TemplatedEmailComposeRegistry;
-      if (!reg || typeof reg.getAll !== 'function') return;
-
-      var instances = reg.getAll();
-      for (var i = 0; i < instances.length; i++) {
-        if (shouldSkipInitialPreviewRefresh(instances[i])) continue;
-        schedulePreviewRefresh(instances[i], 0);
-      }
-    }, 0);
+    // Vue mounts every compose card after this script runs, so the pages render their own first preview.
   }
 
   window.TemplatedEmailComposePreview = {

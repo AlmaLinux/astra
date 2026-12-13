@@ -2,9 +2,8 @@ import { mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import ElectionInterruptedStartWarning from "../ElectionInterruptedStartWarning.vue";
-import { readElectionInterruptedStartBootstrap, type ElectionInterruptedStartBootstrap } from "../types";
 
-const bootstrap: ElectionInterruptedStartBootstrap = {
+const props = {
   missingCount: 37,
   startRecorded: true,
   completeApiUrl: "/api/v1/elections/1/complete-start",
@@ -31,14 +30,6 @@ function flushPromises(): Promise<void> {
   });
 }
 
-function rootWith(dataset: Record<string, string>): HTMLElement {
-  const root = document.createElement("div");
-  for (const [key, value] of Object.entries(dataset)) {
-    root.dataset[key] = value;
-  }
-  return root;
-}
-
 describe("ElectionInterruptedStartWarning", () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -46,7 +37,7 @@ describe("ElectionInterruptedStartWarning", () => {
   });
 
   it("offers an unmistakable button rather than styling it into the alert", () => {
-    const wrapper = mount(ElectionInterruptedStartWarning, { props: { bootstrap } });
+    const wrapper = mount(ElectionInterruptedStartWarning, { props });
 
     const button = wrapper.get("[data-election-interrupted-start-complete]");
     expect(button.classes()).toContain("btn");
@@ -57,7 +48,7 @@ describe("ElectionInterruptedStartWarning", () => {
   });
 
   it("names the voters who were never emailed", () => {
-    const wrapper = mount(ElectionInterruptedStartWarning, { props: { bootstrap } });
+    const wrapper = mount(ElectionInterruptedStartWarning, { props });
 
     const alert = wrapper.get(".alert-warning");
     expect(alert.text()).toContain("This election's start did not finish");
@@ -68,7 +59,7 @@ describe("ElectionInterruptedStartWarning", () => {
 
   it("names the missing audit entry and announcement when that is what was lost", () => {
     const wrapper = mount(ElectionInterruptedStartWarning, {
-      props: { bootstrap: { ...bootstrap, missingCount: 0, startRecorded: false } },
+      props: { ...props, missingCount: 0, startRecorded: false },
     });
 
     const alert = wrapper.get(".alert-warning");
@@ -79,7 +70,7 @@ describe("ElectionInterruptedStartWarning", () => {
 
   it("reports both when both were lost", () => {
     const wrapper = mount(ElectionInterruptedStartWarning, {
-      props: { bootstrap: { ...bootstrap, missingCount: 2, startRecorded: false } },
+      props: { ...props, missingCount: 2, startRecorded: false },
     });
 
     expect(wrapper.findAll(".alert-warning li")).toHaveLength(2);
@@ -92,7 +83,7 @@ describe("ElectionInterruptedStartWarning", () => {
     )));
 
     const wrapper = mount(ElectionInterruptedStartWarning, {
-      props: { bootstrap: { ...bootstrap, startRecorded: false } },
+      props: { ...props, startRecorded: false },
     });
     await wrapper.get("[data-election-interrupted-start-complete]").trigger("click");
     await flushPromises();
@@ -111,7 +102,7 @@ describe("ElectionInterruptedStartWarning", () => {
       { status: 200 },
     )));
 
-    const wrapper = mount(ElectionInterruptedStartWarning, { props: { bootstrap } });
+    const wrapper = mount(ElectionInterruptedStartWarning, { props });
     await wrapper.get("[data-election-interrupted-start-complete]").trigger("click");
     await flushPromises();
     await wrapper.get("[data-mail-progress-continue]").trigger("click");
@@ -123,11 +114,11 @@ describe("ElectionInterruptedStartWarning", () => {
 
   it("surfaces a refusal from the server", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(
-      JSON.stringify({ ok: false, errors: ["This election's start already finished."] }),
+      JSON.stringify({ ok: false, error: "This election's start already finished." }),
       { status: 400 },
     )));
 
-    const wrapper = mount(ElectionInterruptedStartWarning, { props: { bootstrap } });
+    const wrapper = mount(ElectionInterruptedStartWarning, { props });
     await wrapper.get("[data-election-interrupted-start-complete]").trigger("click");
     await flushPromises();
 
@@ -142,28 +133,14 @@ describe("ElectionInterruptedStartWarning", () => {
     ));
     vi.stubGlobal("fetch", fetchMock);
 
-    const wrapper = mount(ElectionInterruptedStartWarning, { props: { bootstrap } });
+    const wrapper = mount(ElectionInterruptedStartWarning, { props });
     const button = wrapper.get("[data-election-interrupted-start-complete]");
     await button.trigger("click");
     await flushPromises();
     await button.trigger("click");
     await flushPromises();
 
-    expect(fetchMock.mock.calls.filter((call) => call[0] === bootstrap.completeApiUrl)).toHaveLength(1);
+    expect(fetchMock.mock.calls.filter((call) => call[0] === props.completeApiUrl)).toHaveLength(1);
     expect(button.attributes("disabled")).toBeDefined();
-  });
-
-  it("does not mount for a start that finished cleanly", () => {
-    const dataset = {
-      electionInterruptedStartMissingCount: "0",
-      electionInterruptedStartRecorded: "true",
-      electionInterruptedStartApiUrl: bootstrap.completeApiUrl,
-      electionInterruptedStartProgressApiUrl: bootstrap.progressApiUrl,
-    };
-
-    expect(readElectionInterruptedStartBootstrap(rootWith(dataset))).toBeNull();
-    expect(
-      readElectionInterruptedStartBootstrap(rootWith({ ...dataset, electionInterruptedStartRecorded: "false" })),
-    ).not.toBeNull();
   });
 });

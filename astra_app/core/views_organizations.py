@@ -1,43 +1,36 @@
 import logging
 import secrets
 from collections.abc import Collection
-from typing import cast
-from urllib.parse import urlencode
+from functools import partial
 
 from django.conf import settings
-from django.contrib import messages
-from django.contrib.auth.decorators import login_required
 from django.core import signing
 from django.core.files.storage import default_storage
-from django.core.paginator import Page, Paginator
 from django.db import IntegrityError, transaction
 from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
-from django.middleware.csrf import get_token
-from django.shortcuts import get_object_or_404, redirect, render
+from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
 from django.utils import timezone
-from django.utils.html import format_html
-from django.views.decorators.http import require_GET
+from django.views.decorators.http import require_GET, require_safe
 
 from core import signals as astra_signals
 from core.account_invitation_reconcile import schedule_account_invitation_accepted_signal
-from core.api_pagination import serialize_pagination
-from core.forms_organizations import ORGANIZATION_CONTACT_GROUP_DESCRIPTORS, OrganizationEditForm
+from core.api_pagination import paginate
+from core.form_payloads import TEXT_INPUT_ATTRS, form_errors_response, form_field_payload, form_payload
+from core.forms_organizations import OrganizationEditForm
 from core.freeipa.user import FreeIPAUser
 from core.freeipa_directory import search_freeipa_users
 from core.logging_extras import current_exception_log_fields
 from core.membership import (
+    FreeIPAMissingUserPolicy,
     FreeIPARepresentativeSyncError,
-    build_pending_request_context,
-    compute_membership_requestability_context,
     expiring_soon_cutoff,
-    get_membership_request_eligibility,
     get_valid_memberships,
     get_valid_memberships_by_organization_ids,
-    resolve_request_ids_by_membership_type,
+    membership_panel,
     revoke_membership_group_access,
-    suggest_tier_change_membership_type_code,
+    terminate_membership,
 )
 from core.membership_dues import effective_dues_usd
 from core.membership_payloads import (
@@ -49,8 +42,6 @@ from core.membership_request_workflow import ignore_open_membership_requests_for
 from core.models import (
     AccountInvitation,
     Membership,
-    MembershipLog,
-    MembershipRequest,
     MembershipType,
     Organization,
 )
@@ -72,6 +63,7 @@ from core.permissions import (
     membership_review_permissions,
 )
 from core.rate_limit import allow_request
+from core.signals import send_on_commit
 from core.sponsorship_invoices import (
     InvoiceTerm,
     get_or_create_invoice_pdf,
@@ -79,101 +71,32 @@ from core.sponsorship_invoices import (
     invoice_number,
     invoice_storage_key,
 )
-from core.templatetags.core_dict import membership_tier_class
+from core.views_membership.committee import membership_notes_bootstrap
 from core.views_utils import (
+    BlockedAction,
     _normalize_str,
     block_action_without_coc,
     block_action_without_country_code,
-    build_page_url_prefix,
     get_username,
-    paginate_and_build_context,
-    post_only_404,
+    json_error,
+    json_get_only,
+    json_post_only,
     send_mail_url,
+    url_template,
 )
 
 logger = logging.getLogger(__name__)
 
 
-def _build_organization_form_contact_groups(form: OrganizationEditForm) -> list[dict[str, object]]:
-    return [
-        {
-            **ORGANIZATION_CONTACT_GROUP_DESCRIPTORS[0],
-            "name_field": form["business_contact_name"],
-            "email_field": form["business_contact_email"],
-            "phone_field": form["business_contact_phone"],
-            "has_errors": bool(
-                form["business_contact_name"].errors
-                or form["business_contact_email"].errors
-                or form["business_contact_phone"].errors
-            ),
-        },
-        {
-            **ORGANIZATION_CONTACT_GROUP_DESCRIPTORS[1],
-            "name_field": form["pr_marketing_contact_name"],
-            "email_field": form["pr_marketing_contact_email"],
-            "phone_field": form["pr_marketing_contact_phone"],
-            "has_errors": bool(
-                form["pr_marketing_contact_name"].errors
-                or form["pr_marketing_contact_email"].errors
-                or form["pr_marketing_contact_phone"].errors
-            ),
-        },
-        {
-            **ORGANIZATION_CONTACT_GROUP_DESCRIPTORS[2],
-            "name_field": form["technical_contact_name"],
-            "email_field": form["technical_contact_email"],
-            "phone_field": form["technical_contact_phone"],
-            "has_errors": bool(
-                form["technical_contact_name"].errors
-                or form["technical_contact_email"].errors
-                or form["technical_contact_phone"].errors
-            ),
-        },
-    ]
-
-
-def _build_organization_contact_display_groups(organization: Organization) -> list[dict[str, str]]:
-    return [
-        {
-            **ORGANIZATION_CONTACT_GROUP_DESCRIPTORS[0],
-            "name": organization.business_contact_name,
-            "email": organization.business_contact_email,
-            "phone": organization.business_contact_phone,
-        },
-        {
-            **ORGANIZATION_CONTACT_GROUP_DESCRIPTORS[1],
-            "name": organization.pr_marketing_contact_name,
-            "email": organization.pr_marketing_contact_email,
-            "phone": organization.pr_marketing_contact_phone,
-        },
-        {
-            **ORGANIZATION_CONTACT_GROUP_DESCRIPTORS[2],
-            "name": organization.technical_contact_name,
-            "email": organization.technical_contact_email,
-            "phone": organization.technical_contact_phone,
-        },
-    ]
-
-
-def _resolve_organization_form_active_contact(
-    form: OrganizationEditForm,
-    *,
-    contact_groups: list[dict[str, object]],
-) -> str:
-    if "representative" in form.fields and form["representative"].errors:
-        return "representative"
-
-    for group in contact_groups:
-        if bool(group["has_errors"]):
-            return str(group["key"])
-
-    if "representative" in form.fields:
-        return "representative"
-    return "business"
+def _already_represent_message(action: str) -> str:
+    return (
+        f"You already represent an organization and cannot {action} another. Contact the Membership "
+        f"Committee ({settings.MEMBERSHIP_COMMITTEE_EMAIL}) if you need to create an additional organization."
+    )
 
 
 def _build_organization_representative_search_url(*, organization: Organization | None = None) -> str:
-    search_url = reverse("organization-representatives-search")
+    search_url = reverse("api-organization-representatives-search")
     if organization is None:
         return search_url
     return f"{search_url}?organization_id={organization.pk}"
@@ -184,11 +107,9 @@ def _build_claim_invitation_context(
     *,
     organization: Organization,
 ) -> dict[str, str | bool]:
-    claim_url = ""
     can_send_claim_invitation = False
     send_claim_invitation_url = ""
     if organization.status == Organization.Status.unclaimed:
-        claim_url = build_organization_claim_url(organization=organization, request=request)
         recipient_email = organization.primary_contact_email()
         if request.user.has_perm(ASTRA_ADD_SEND_MAIL) and recipient_email:
             can_send_claim_invitation = True
@@ -200,53 +121,34 @@ def _build_claim_invitation_context(
                     "invitation_action": "org_claim",
                     "invitation_org_id": str(organization.pk),
                     "organization_name": organization.name,
-                    "claim_url": claim_url,
+                    "claim_url": build_organization_claim_url(organization=organization, request=request),
                 },
                 reply_to=settings.MEMBERSHIP_COMMITTEE_EMAIL,
             )
 
     return {
-        "claim_url": claim_url,
         "can_send_claim_invitation": can_send_claim_invitation,
         "send_claim_invitation_url": send_claim_invitation_url,
     }
 
 
-def _render_organization_claim_page(
-    request: HttpRequest,
-    *,
-    state: str,
-    organization: Organization | None = None,
-) -> HttpResponse:
-    return render(
-        request,
-        "core/organization_claim.html",
-        {
-            "state": state,
-            "organization": organization,
-            "membership_committee_email": settings.MEMBERSHIP_COMMITTEE_EMAIL,
-        },
-    )
-
-
-@login_required
-def organization_claim(request: HttpRequest, token: str) -> HttpResponse:
-    username = get_username(request)
-    if not username:
-        raise Http404
-
+def _resolve_organization_claim(token: str) -> tuple[str, Organization | None, str]:
+    """A claim link's state ("invalid", "already_claimed" or "ready"), its organization and its claim secret."""
     try:
         payload = read_organization_claim_token(token)
     except (signing.BadSignature, signing.SignatureExpired):
-        return _render_organization_claim_page(request, state="invalid")
+        return "invalid", None, ""
 
     organization = Organization.objects.filter(pk=payload.organization_id).first()
     if organization is None:
-        return _render_organization_claim_page(request, state="invalid")
-
+        return "invalid", None, ""
     if organization.status != Organization.Status.unclaimed:
-        return _render_organization_claim_page(request, state="already_claimed")
+        return "already_claimed", organization, payload.claim_secret
+    return "ready", organization, payload.claim_secret
 
+
+def _organization_claim_blocked(request: HttpRequest, *, username: str) -> BlockedAction | None:
+    """What a claimant must fix first (sign the CoC or set a country), if anything."""
     blocked = block_action_without_coc(
         request,
         username=username,
@@ -256,36 +158,58 @@ def organization_claim(request: HttpRequest, token: str) -> HttpResponse:
         return blocked
 
     user = FreeIPAUser.get(username)
-    blocked = block_action_without_country_code(
+    return block_action_without_country_code(
         request,
         user_data=user._user_data if user is not None else None,
         action_label="claim this organization",
     )
+
+
+@require_GET
+def organization_claim(request: HttpRequest, token: str) -> HttpResponse:
+    username = get_username(request)
+    state, organization, _claim_secret = _resolve_organization_claim(token)
+    if state == "ready":
+        blocked = _organization_claim_blocked(request, username=username)
+        if blocked is not None:
+            return blocked.page_response(request)
+
+    return render(
+        request,
+        "core/organization_claim.html",
+        {
+            "state": state,
+            "organization": organization if state == "ready" else None,
+            "membership_committee_email": settings.MEMBERSHIP_COMMITTEE_EMAIL,
+            "claim_api_url": reverse("api-organization-claim", args=[token]),
+        },
+    )
+
+
+@json_post_only
+def organization_claim_api(request: HttpRequest, token: str) -> JsonResponse:
+    username = get_username(request)
+    state, organization, claim_secret = _resolve_organization_claim(token)
+    if state == "invalid":
+        return JsonResponse({"ok": False, "state": "invalid"}, status=400)
+    if state == "already_claimed":
+        return JsonResponse({"ok": False, "state": "already_claimed"}, status=409)
+    blocked = _organization_claim_blocked(request, username=username)
     if blocked is not None:
-        return blocked
-
-    if request.method != "POST":
-        return _render_organization_claim_page(request, state="ready", organization=organization)
-
-    try:
-        refreshed_payload = read_organization_claim_token(token)
-    except (signing.BadSignature, signing.SignatureExpired):
-        return _render_organization_claim_page(request, state="invalid")
+        return json_error(blocked.reason, status=403)
 
     try:
         claim_completed_at = timezone.now()
         normalized_username = _normalize_str(username).lower()
         with transaction.atomic():
-            locked_organization = Organization.objects.select_for_update().get(pk=refreshed_payload.organization_id)
+            locked_organization = Organization.objects.select_for_update().get(pk=organization.pk)
 
+            # Another claim may have won the race since the link was resolved.
             if locked_organization.status != Organization.Status.unclaimed:
-                return _render_organization_claim_page(
-                    request,
-                    state="already_claimed",
-                )
+                return JsonResponse({"ok": False, "state": "already_claimed"}, status=409)
 
-            if locked_organization.claim_secret != refreshed_payload.claim_secret:
-                return _render_organization_claim_page(request, state="invalid")
+            if locked_organization.claim_secret != claim_secret:
+                return JsonResponse({"ok": False, "state": "invalid"}, status=400)
 
             rotated_claim_secret = secrets.token_urlsafe(32)
             accepted_invitation_ids: list[int] = []
@@ -312,36 +236,23 @@ def organization_claim(request: HttpRequest, token: str) -> HttpResponse:
                 caller_label="organization_claim",
                 actor_username=username,
                 persist_changes=persist_claimed_organization,
-            ).organization
+            )
 
-            claimed_organization_id = committed_organization.id
-
-            def _send_organization_claimed_signal() -> None:
-                committed_organization = Organization.objects.get(pk=claimed_organization_id)
-                astra_signals.organization_claimed.send(
-                    sender=Organization,
-                    organization=committed_organization,
-                    actor=username,
-                )
-                for invitation_id in accepted_invitation_ids:
-                    schedule_account_invitation_accepted_signal(invitation_id=invitation_id, actor=normalized_username)
-
-            transaction.on_commit(_send_organization_claimed_signal)
+            send_on_commit(
+                astra_signals.organization_claimed,
+                sender=Organization,
+                instance_kwarg="organization",
+                pk=committed_organization.id,
+                actor=username,
+            )
+            for invitation_id in accepted_invitation_ids:
+                schedule_account_invitation_accepted_signal(invitation_id=invitation_id, actor=normalized_username)
     except FreeIPARepresentativeSyncError:
-        messages.error(request, "Failed to update FreeIPA group membership for the representative.")
-        return _render_organization_claim_page(request, state="ready", organization=organization)
+        return json_error("Failed to update FreeIPA group membership for the representative.", status=500)
     except IntegrityError:
-        messages.error(
-            request,
-            format_html(
-                'You already represent an organization and cannot claim another. <a href="mailto:{}">Contact the Membership Committee</a> if you need to create an additional organization.',
-                settings.MEMBERSHIP_COMMITTEE_EMAIL,
-            ),
-        )
-        return _render_organization_claim_page(request, state="ready", organization=organization)
+        return json_error(_already_represent_message("claim"), status=409)
 
-    messages.success(request, "You are now the representative for this organization.")
-    return redirect("organization-detail", organization_id=organization.pk)
+    return JsonResponse({"ok": True, "organization_id": organization.pk})
 
 
 def _is_representative(request: HttpRequest, organization: Organization) -> bool:
@@ -406,37 +317,68 @@ def _require_organization_access(request: HttpRequest, organization: Organizatio
         raise Http404
 
 
-def _require_representative(request: HttpRequest, organization: Organization) -> None:
-    if not _is_representative(request, organization):
-        raise Http404
-
-
 def _require_organization_edit_access(request: HttpRequest, organization: Organization) -> None:
     if not _can_edit_organization(request, organization):
         raise Http404
 
 
-def _render_org_form(
+def _organization_form(
     request: HttpRequest,
-    form: OrganizationEditForm,
-    *,
     organization: Organization | None,
-    is_create: bool,
-) -> HttpResponse:
-    contact_groups = _build_organization_form_contact_groups(form)
-    active_contact = _resolve_organization_form_active_contact(form, contact_groups=contact_groups)
+    data: object = None,
+    files: object = None,
+) -> OrganizationEditForm:
+    """The create (organization None) or edit form; membership admins also pick the representative."""
+    if organization is None:
+        return OrganizationEditForm(data, files, can_select_representatives=request.user.has_perm(ASTRA_ADD_MEMBERSHIP))
+    return OrganizationEditForm(
+        data,
+        files,
+        instance=organization,
+        can_select_representatives=request.user.has_perm(ASTRA_CHANGE_MEMBERSHIP),
+    )
+
+
+def _organization_create_blocked(request: HttpRequest, *, username: str) -> BlockedAction | None:
+    """What stops this user creating an organization: an unsigned CoC, or already representing one.
+
+    Membership admins may create organizations for others whatever they represent themselves.
+    """
+    blocked = block_action_without_coc(request, username=username, action_label="create an organization")
+    if blocked is not None:
+        return blocked
+    if not request.user.has_perm(ASTRA_ADD_MEMBERSHIP) and Organization.objects.filter(representative=username).exists():
+        return BlockedAction(reason=_already_represent_message("create"), fix_url=reverse("organizations"))
+    return None
+
+
+def _render_organization_form_shell(request: HttpRequest, *, organization: Organization | None) -> HttpResponse:
+    form = _organization_form(request, organization)
+    show_representatives = "representative" in form.fields
+    if organization is None:
+        api_url = reverse("api-organization-create-detail")
+        submit_url = reverse("api-organization-create")
+        cancel_url = reverse("organizations")
+        membership_request_url_template = url_template("organization-membership-request", organization_id="organization_id")
+    else:
+        api_url = reverse("api-organization-edit-detail", args=[organization.pk])
+        submit_url = reverse("api-organization-edit", args=[organization.pk])
+        cancel_url = reverse("organization-detail", args=[organization.pk])
+        membership_request_url_template = ""
 
     return render(
         request,
         "core/organization_form.html",
         {
-            "form": form,
-            "cancel_url": reverse("organizations") if is_create else "",
-            "is_create": is_create,
             "organization": organization,
-            "show_representatives": "representative" in form.fields,
-            "contact_groups": contact_groups,
-            "active_contact": active_contact,
+            "show_representatives": show_representatives,
+            "api_url": api_url,
+            "submit_url": submit_url,
+            "cancel_url": cancel_url,
+            "membership_request_url_template": membership_request_url_template,
+            "representative_search_url": (
+                _build_organization_representative_search_url(organization=organization) if show_representatives else ""
+            ),
         },
     )
 
@@ -503,59 +445,33 @@ def _filter_organization_queryset_by_search(
     return orgs
 
 
-def _build_organization_membership_card_context(
-    *,
+def _organization_card_page(
     card_orgs: QuerySet[Organization],
-    request_query: object,
-    query_param_value: str,
-    page_param_value: str | None,
-    page_param_name: str,
+    *,
+    q: str,
+    page: str,
     can_manage_memberships: bool,
-    link_to_detail: bool,
-    matched_representative_usernames: Collection[str] | None = None,
-) -> dict[str, object]:
+    matched_representative_usernames: Collection[str],
+) -> tuple[list[Organization], dict[str, object]]:
+    """One organizations card's matches on the requested page, and its pagination payload."""
     filtered_orgs = _filter_organization_queryset_by_search(
         card_orgs,
-        q=query_param_value,
+        q=q,
         can_manage_memberships=can_manage_memberships,
         matched_representative_usernames=matched_representative_usernames,
     )
-    _, page_url_prefix = build_page_url_prefix(request_query, page_param=page_param_name)
-    page_ctx = paginate_and_build_context(
-        filtered_orgs,
-        page_param_value,
-        24,
-        page_url_prefix=page_url_prefix,
-    )
-
-    organizations = list(page_ctx["page_obj"].object_list)
-    grid_items = [
-        {
-            "kind": "organization",
-            "organization": organization,
-            "link_to_detail": link_to_detail,
-        }
-        for organization in organizations
-    ]
-    return {
-        "organizations": organizations,
-        "grid_items": grid_items,
-        "q": query_param_value,
-        "paginator": page_ctx["paginator"],
-        "page_obj": page_ctx["page_obj"],
-        "is_paginated": page_ctx["is_paginated"],
-        "page_numbers": page_ctx["page_numbers"],
-        "show_first": page_ctx["show_first"],
-        "show_last": page_ctx["show_last"],
-        "page_url_prefix": page_ctx["page_url_prefix"],
-    }
+    page_obj, pagination = paginate(filtered_orgs, page, 24)
+    return list(page_obj.object_list), pagination
 
 
-def _build_organizations_page_context(request: HttpRequest) -> dict[str, object]:
+@require_GET
+def organizations(request: HttpRequest) -> HttpResponse:
+    return render(request, "core/organizations.html")
+
+
+@json_get_only
+def organizations_api(request: HttpRequest) -> JsonResponse:
     username = get_username(request)
-    if not username and not request.user.is_authenticated:
-        raise Http404
-
     can_manage_memberships = has_any_membership_permission(request.user)
     active_memberships = Membership.objects.filter(target_organization_id=OuterRef("pk")).active()
 
@@ -574,45 +490,13 @@ def _build_organizations_page_context(request: HttpRequest) -> dict[str, object]
         else None
     )
 
-    if can_manage_memberships:
-        lower_section_link_to_detail = True
-        mirror_empty_label = "No mirror sponsor members or organizations without memberships found."
-    else:
+    if not can_manage_memberships:
         orgs = orgs.filter(has_active_memberships=True).exclude(representative="")
-        lower_section_link_to_detail = False
-        mirror_empty_label = "No mirror sponsor members found."
 
     q_sponsor = _normalize_str(request.GET.get("q_sponsor"))
-    if not q_sponsor:
-        # Keep historical deep links working while new per-card params are preferred.
-        q_sponsor = _normalize_str(request.GET.get("q"))
     q_mirror = _normalize_str(request.GET.get("q_mirror"))
-
     page_sponsor = _normalize_str(request.GET.get("page_sponsor"))
-    if not page_sponsor:
-        # Keep historical deep links working while new per-card params are preferred.
-        page_sponsor = _normalize_str(request.GET.get("page"))
-    page_mirror = _normalize_str(request.GET.get("page_mirror")) or None
-
-    normalized_query = request.GET.copy()
-    normalized_query.pop("q", None)
-    normalized_query.pop("page", None)
-    if q_sponsor:
-        normalized_query["q_sponsor"] = q_sponsor
-    else:
-        normalized_query.pop("q_sponsor", None)
-    if page_sponsor:
-        normalized_query["page_sponsor"] = page_sponsor
-    else:
-        normalized_query.pop("page_sponsor", None)
-    if q_mirror:
-        normalized_query["q_mirror"] = q_mirror
-    else:
-        normalized_query.pop("q_mirror", None)
-    if page_mirror:
-        normalized_query["page_mirror"] = page_mirror
-    else:
-        normalized_query.pop("page_mirror", None)
+    page_mirror = _normalize_str(request.GET.get("page_mirror"))
 
     representative_matches_by_query: dict[str, set[str]] = {}
     if can_view_user_directory(request.user):
@@ -626,206 +510,63 @@ def _build_organizations_page_context(request: HttpRequest) -> dict[str, object]
                 user.username for user in search_freeipa_users(query=search_query, limit=100) if user.username
             }
 
-    sponsor_card_context = _build_organization_membership_card_context(
-        card_orgs=orgs.filter(has_sponsorship_memberships=True),
-        request_query=normalized_query,
-        query_param_value=q_sponsor,
-        page_param_value=page_sponsor,
-        page_param_name="page_sponsor",
+    sponsor_orgs, sponsor_pagination = _organization_card_page(
+        orgs.filter(has_sponsorship_memberships=True),
+        q=q_sponsor,
+        page=page_sponsor,
         can_manage_memberships=can_manage_memberships,
-        link_to_detail=lower_section_link_to_detail,
         matched_representative_usernames=representative_matches_by_query.get(q_sponsor, set()),
     )
-    mirror_card_context = _build_organization_membership_card_context(
-        card_orgs=orgs.filter(has_sponsorship_memberships=False),
-        request_query=normalized_query,
-        query_param_value=q_mirror,
-        page_param_value=page_mirror,
-        page_param_name="page_mirror",
+    mirror_orgs, mirror_pagination = _organization_card_page(
+        orgs.filter(has_sponsorship_memberships=False),
+        q=q_mirror,
+        page=page_mirror,
         can_manage_memberships=can_manage_memberships,
-        link_to_detail=lower_section_link_to_detail,
         matched_representative_usernames=representative_matches_by_query.get(q_mirror, set()),
     )
 
-    visible_org_ids = {
-        organization.pk
-        for organization in (
-            cast(list[Organization], sponsor_card_context["organizations"])
-            + cast(list[Organization], mirror_card_context["organizations"])
-            + ([my_organization] if my_organization is not None else [])
-        )
-    }
-    organization_memberships_by_id = get_valid_memberships_by_organization_ids(
-        organization_ids=visible_org_ids,
+    my_organizations = [my_organization] if my_organization is not None else []
+    memberships_by_id = get_valid_memberships_by_organization_ids(
+        organization_ids={organization.pk for organization in [*sponsor_orgs, *mirror_orgs, *my_organizations]},
     )
 
-    return {
-        "sponsor_organizations": sponsor_card_context["organizations"],
-        "mirror_organizations": mirror_card_context["organizations"],
-        "sponsor_grid_items": sponsor_card_context["grid_items"],
-        "mirror_grid_items": mirror_card_context["grid_items"],
-        "my_organization": my_organization,
-        "organization_create_url": reverse("organization-create"),
-        "organization_detail_url_template": reverse("organization-detail", args=[123456789]).replace(
-            "123456789", "__organization_id__"
-        ),
-        "q_sponsor": sponsor_card_context["q"],
-        "q_mirror": mirror_card_context["q"],
-        "sponsor_paginator": sponsor_card_context["paginator"],
-        "sponsor_page_obj": sponsor_card_context["page_obj"],
-        "sponsor_is_paginated": sponsor_card_context["is_paginated"],
-        "sponsor_page_numbers": sponsor_card_context["page_numbers"],
-        "sponsor_show_first": sponsor_card_context["show_first"],
-        "sponsor_show_last": sponsor_card_context["show_last"],
-        "sponsor_page_url_prefix": sponsor_card_context["page_url_prefix"],
-        "mirror_paginator": mirror_card_context["paginator"],
-        "mirror_page_obj": mirror_card_context["page_obj"],
-        "mirror_is_paginated": mirror_card_context["is_paginated"],
-        "mirror_page_numbers": mirror_card_context["page_numbers"],
-        "mirror_show_first": mirror_card_context["show_first"],
-        "mirror_show_last": mirror_card_context["show_last"],
-        "mirror_page_url_prefix": mirror_card_context["page_url_prefix"],
-        "sponsor_empty_label": "No AlmaLinux sponsor members found.",
-        "mirror_empty_label": mirror_empty_label,
-        "organization_memberships_by_id": organization_memberships_by_id,
-    }
-
-
-def organizations(request: HttpRequest) -> HttpResponse:
-    return render(
-        request,
-        "core/organizations.html",
-        _build_organizations_page_context(request),
-    )
-
-
-def _serialize_organization_membership_badge(membership: Membership) -> dict[str, str | None]:
-    return {
-        "label": membership.membership_type.name,
-        "class_name": membership_tier_class(membership.membership_type.code),
-        "request_url": None,
-    }
-
-
-def _serialize_organization_card_item(
-    *,
-    grid_item: dict[str, object],
-    organization_memberships_by_id: dict[int, list[Membership]],
-) -> dict[str, object]:
-    organization = grid_item["organization"]
-    if not isinstance(organization, Organization):
-        raise TypeError("Expected organization grid item")
-
-    memberships = organization_memberships_by_id.get(organization.pk, [])
-    logo_url = organization.logo.url if organization.logo else ""
-    return {
-        "id": organization.pk,
-        "name": organization.name,
-        "status": organization.status,
-        "logo_url": logo_url,
-        "link_to_detail": bool(grid_item.get("link_to_detail", True)),
-        "memberships": [_serialize_organization_membership_badge(membership) for membership in memberships],
-    }
-
-
-def _serialize_organizations_card(
-    *,
-    title: str,
-    q: str,
-    grid_items: list[dict[str, object]],
-    paginator: Paginator,
-    page_obj: Page,
-    page_numbers: list[int],
-    show_first: bool,
-    show_last: bool,
-    empty_label: str,
-    organization_memberships_by_id: dict[int, list[Membership]],
-) -> dict[str, object]:
-    items_payload = [
-        _serialize_organization_card_item(
-            grid_item=grid_item,
-            organization_memberships_by_id=organization_memberships_by_id,
-        )
-        for grid_item in grid_items
-    ]
-
-    pagination = serialize_pagination(
-        {
-            "paginator": paginator,
-            "page_obj": page_obj,
-            "page_numbers": page_numbers,
-            "show_first": show_first,
-            "show_last": show_last,
-        }
-    )
-
-    return {
-        "title": title,
-        "q": q,
-        "items": items_payload,
-        "empty_label": empty_label,
-        "pagination": pagination,
-    }
-
-
-@require_GET
-def organizations_api(request: HttpRequest) -> JsonResponse:
-    context = _build_organizations_page_context(request)
-    organization_memberships_by_id = context["organization_memberships_by_id"]
-    if not isinstance(organization_memberships_by_id, dict):
-        raise TypeError("Expected organization memberships mapping")
-
-    my_organization_payload: dict[str, object] | None = None
-    my_organization = context["my_organization"]
-    if isinstance(my_organization, Organization):
-        my_organization_payload = {
-            "id": my_organization.pk,
-            "name": my_organization.name,
-            "status": my_organization.status,
-            "logo_url": my_organization.logo.url if my_organization.logo else "",
-            "link_to_detail": True,
+    def card_item(organization: Organization, *, link_to_detail: bool) -> dict[str, object]:
+        return {
+            "id": organization.pk,
+            "name": organization.name,
+            "status": organization.status,
+            "logo_url": organization.logo.url if organization.logo else "",
+            "link_to_detail": link_to_detail,
             "memberships": [
-                _serialize_organization_membership_badge(membership)
-                for membership in organization_memberships_by_id.get(my_organization.pk, [])
+                {"code": membership.membership_type.code, "name": membership.membership_type.name}
+                for membership in memberships_by_id.get(organization.pk, [])
             ],
         }
 
-    payload = {
-        "my_organization": my_organization_payload,
-        "sponsor_card": _serialize_organizations_card(
-            title="AlmaLinux Sponsor Members",
-            q=cast(str, context["q_sponsor"]),
-            grid_items=cast(list[dict[str, object]], context["sponsor_grid_items"]),
-            paginator=cast(Paginator, context["sponsor_paginator"]),
-            page_obj=cast(Page, context["sponsor_page_obj"]),
-            page_numbers=cast(list[int], context["sponsor_page_numbers"]),
-            show_first=cast(bool, context["sponsor_show_first"]),
-            show_last=cast(bool, context["sponsor_show_last"]),
-            empty_label=str(context["sponsor_empty_label"]),
-            organization_memberships_by_id=organization_memberships_by_id,
-        ),
-        "mirror_card": _serialize_organizations_card(
-            title="Mirror Sponsor Members",
-            q=cast(str, context["q_mirror"]),
-            grid_items=cast(list[dict[str, object]], context["mirror_grid_items"]),
-            paginator=cast(Paginator, context["mirror_paginator"]),
-            page_obj=cast(Page, context["mirror_page_obj"]),
-            page_numbers=cast(list[int], context["mirror_page_numbers"]),
-            show_first=cast(bool, context["mirror_show_first"]),
-            show_last=cast(bool, context["mirror_show_last"]),
-            empty_label=str(context["mirror_empty_label"]),
-            organization_memberships_by_id=organization_memberships_by_id,
-        ),
-    }
-    return JsonResponse(payload)
+    # Only the membership committee opens other organizations' pages from the cards.
+    return JsonResponse(
+        {
+            # The committee also sees organizations without memberships in the mirror card.
+            "can_manage_memberships": can_manage_memberships,
+            "my_organization": card_item(my_organization, link_to_detail=True) if my_organization is not None else None,
+            "sponsor_card": {
+                "q": q_sponsor,
+                "items": [card_item(org, link_to_detail=can_manage_memberships) for org in sponsor_orgs],
+                "pagination": sponsor_pagination,
+            },
+            "mirror_card": {
+                "q": q_mirror,
+                "items": [card_item(org, link_to_detail=can_manage_memberships) for org in mirror_orgs],
+                "pagination": mirror_pagination,
+            },
+        }
+    )
 
 
-def _build_organization_detail_page_context(
-    request: HttpRequest,
-    *,
-    organization: Organization,
-) -> dict[str, object]:
-    is_representative = _is_representative(request, organization)
+@json_get_only
+def organization_detail_page_api(request: HttpRequest, organization_id: int) -> JsonResponse:
+    organization = get_object_or_404(Organization, pk=organization_id)
+    _require_organization_access(request, organization)
 
     representative_username = _normalize_str(organization.representative)
     representative_full_name = ""
@@ -834,312 +575,167 @@ def _build_organization_detail_page_context(
         if representative_user is not None:
             representative_full_name = representative_user.full_name
 
-    sponsorships = get_valid_memberships(organization=organization)
-    expiring_soon_by = expiring_soon_cutoff()
-
-    pending_requests = list(
-        MembershipRequest.objects.select_related("membership_type")
-        .filter(
-            requested_organization=organization,
-            status__in=[MembershipRequest.Status.pending, MembershipRequest.Status.on_hold],
-        )
-        .order_by("-requested_at", "-pk")
-    )
-    pending_request_context = build_pending_request_context(
-        pending_requests,
-        is_organization=True,
-    )
-    pending_request_entries = pending_request_context.entries
-
-    eligibility = get_membership_request_eligibility(organization=organization)
-    requestability_context = compute_membership_requestability_context(
-        organization=organization,
-        eligibility=eligibility,
-        held_category_ids={sponsorship.membership_type.category_id for sponsorship in sponsorships},
-    )
-    requestable_codes_by_category = requestability_context.requestable_codes_by_category
-
-    sponsorship_request_id_by_type = resolve_request_ids_by_membership_type(
-        organization=organization,
-        membership_type_ids={s.membership_type_id for s in sponsorships},
-    )
-
-    sponsorship_entries: list[dict[str, object]] = []
-    for sponsorship in sponsorships:
-        sponsorship_category_id = sponsorship.membership_type.category_id
-        has_pending_request_in_category = sponsorship_category_id in pending_request_context.category_ids
-        suggested_tier_code = suggest_tier_change_membership_type_code(
-            current_membership_type=sponsorship.membership_type,
-            requestable_codes=requestable_codes_by_category.get(sponsorship_category_id, set()),
-        )
-        sponsorship_entries.append({
-            "membership_id": sponsorship.pk,
-            "sponsorship": sponsorship,
-            "badge_text": str(sponsorship.membership_type_id).replace("_", " ").title(),
-            "is_expiring_soon": sponsorship.expires_at <= expiring_soon_by,
-            "pending_request": pending_request_context.by_category.get(sponsorship_category_id),
-            "can_request_tier_change": (
-                any(
-                    code != sponsorship.membership_type.code
-                    for code in requestable_codes_by_category.get(sponsorship_category_id, set())
-                )
-                and not has_pending_request_in_category
-            ),
-            "tier_change_membership_type_code": suggested_tier_code,
-            "has_pending_request_in_category": has_pending_request_in_category,
-            "request_id": sponsorship_request_id_by_type.get(sponsorship.membership_type_id),
-            "invoice": _serialize_sponsorship_invoice(request, organization, sponsorship),
-        })
-
-    can_edit_organization = _can_edit_organization(request, organization)
-    can_delete_organization = _can_delete_organization(request, organization)
+    is_representative = _is_representative(request, organization)
     can_request_membership = is_representative or request.user.has_perm(ASTRA_ADD_MEMBERSHIP)
-    membership_can_request_any = False
-    if can_request_membership:
-        membership_can_request_any = requestability_context.membership_can_request_any
-
-    contact_display_groups = _build_organization_contact_display_groups(organization)
-    claim_invitation_context = _build_claim_invitation_context(request, organization=organization)
-
-    return {
-        "organization": organization,
-        "representative_username": representative_username,
-        "representative_full_name": representative_full_name,
-        "pending_requests": pending_request_entries,
-        "sponsorship_entries": sponsorship_entries,
-        "sponsorships": sponsorships,
-        "is_representative": is_representative,
-        "can_request_membership": can_request_membership,
-        "membership_can_request_any": membership_can_request_any,
-        "can_edit_organization": can_edit_organization,
-        "can_delete_organization": can_delete_organization,
-        "contact_display_groups": contact_display_groups,
-        **claim_invitation_context,
-    }
-
-
-
-
-def _serialize_organization_detail_page_membership_entry(
-    entry: dict[str, object],
-    *,
-    can_request_membership: bool,
-    can_view: bool,
-    can_manage: bool,
-) -> dict[str, object]:
-    sponsorship = entry["sponsorship"]
-    dues_usd: int | None = None
-    if isinstance(sponsorship, Membership):
-        membership_type = sponsorship.membership_type
-        created_at = sponsorship.created_at
-        expires_at = sponsorship.expires_at
-        dues_usd = effective_dues_usd(sponsorship)
-    else:
-        sponsorship_data = cast(dict[str, object], sponsorship)
-        membership_type = cast(MembershipType | dict[str, object], sponsorship_data["membership_type"])
-        created_at = entry.get("created_at")
-        expires_at = entry.get("expires_at")
-
-    return serialize_membership_entry(
-        membership_id=cast(int, entry["membership_id"]),
-        membership_type=membership_type,
-        created_at=created_at,
-        expires_at=expires_at,
-        request_id=entry["request_id"],
-        is_expiring_soon=bool(entry["is_expiring_soon"]),
-        has_pending_request_in_category=bool(entry["has_pending_request_in_category"]),
-        can_request_tier_change=bool(entry["can_request_tier_change"]),
-        # The organization page suggests a neighbouring tier to move to.
-        tier_change_membership_type_code=str(entry["tier_change_membership_type_code"]),
-        can_act=can_request_membership,
-        can_view=can_view,
-        can_manage=can_manage,
-        invoice=entry["invoice"],
-        dues_usd=dues_usd,
-    )
-
-
-
-def _serialize_organization_detail_page_payload(
-    context: dict[str, object],
-    *,
-    can_view: bool,
-    can_manage: bool,
-) -> dict[str, object]:
-    organization = context["organization"]
-    if not isinstance(organization, Organization):
-        raise TypeError("Expected organization in detail context")
-
-    pending_requests = cast(list[dict[str, object]], context["pending_requests"])
-    representative_username = cast(str, context["representative_username"])
-    representative_full_name = cast(str, context["representative_full_name"])
-    contact_display_groups = cast(list[dict[str, object]], context["contact_display_groups"])
-    can_request_membership = bool(context["can_request_membership"])
-    return {
-        "organization": {
-            "id": organization.pk,
-            "name": organization.name,
-            "status": organization.status,
-            "is_representative": bool(context["is_representative"]),
-            "website": organization.website,
-            "logo_url": organization.logo.url if organization.logo else "",
-            # Header actions, mirroring the user profile membership card.
-            "can_view_history": can_view,
-            "can_request_any": bool(context["membership_can_request_any"]),
-            "can_request_membership": can_request_membership,
-            "memberships": [
-                _serialize_organization_detail_page_membership_entry(
-                    entry,
-                    can_request_membership=can_request_membership,
-                    can_view=can_view,
-                    can_manage=can_manage,
-                )
-                for entry in cast(list[dict[str, object]], context["sponsorship_entries"])
-            ],
-            "pending_memberships": [
-                serialize_pending_membership_entry(
-                    membership_type=cast(MembershipType | dict[str, object], entry["membership_type"]),
-                    request_id=entry["request_id"],
-                    status=str(entry["status"]),
-                )
-                for entry in pending_requests
-            ],
-            "representative": {
-                "username": representative_username,
-                "full_name": representative_full_name or representative_username,
-            },
-            "contact_groups": [
-                {
-                    "key": str(group["key"]),
-                    "name": str(group["name"]),
-                    "email": str(group["email"]),
-                    "phone": str(group["phone"]),
-                }
-                for group in contact_display_groups
-            ],
-            "address": {
-                "street": organization.street,
-                "city": organization.city,
-                "state": organization.state,
-                "postal_code": organization.postal_code,
-                "country_code": organization.country_code,
-            },
-            "billing_notes": organization.billing_notes,
-        },
-    }
-
-
-@require_GET
-def organization_detail_page_api(request: HttpRequest, organization_id: int) -> JsonResponse:
-    organization = get_object_or_404(Organization, pk=organization_id)
-    _require_organization_access(request, organization)
-    context = _build_organization_detail_page_context(request, organization=organization)
     review_permissions = membership_review_permissions(request.user)
     can_view = bool(review_permissions["membership_can_view"])
-    can_manage = bool(review_permissions["membership_can_change"] and review_permissions["membership_can_delete"])
-    payload = _serialize_organization_detail_page_payload(context, can_view=can_view, can_manage=can_manage)
-    return JsonResponse(payload)
+    can_manage = review_permissions["membership_can_manage"]
+    panel = membership_panel(organization=organization)
 
-
-def organization_create(request: HttpRequest) -> HttpResponse:
-    username = get_username(request)
-    if not username:
-        raise Http404
-
-    blocked = block_action_without_coc(
-        request,
-        username=username,
-        action_label="create an organization",
+    return JsonResponse(
+        {
+            "organization": {
+                "id": organization.pk,
+                "name": organization.name,
+                "status": organization.status,
+                "is_representative": is_representative,
+                "website": organization.website,
+                "logo_url": organization.logo.url if organization.logo else "",
+                # Header actions, mirroring the user profile membership card.
+                "can_view_history": can_view,
+                "can_request_any": can_request_membership and panel.can_request_any,
+                "can_request_membership": can_request_membership,
+                "memberships": [
+                    serialize_membership_entry(
+                        entry,
+                        can_act=can_request_membership,
+                        can_view=can_view,
+                        can_manage=can_manage,
+                        invoice=_serialize_sponsorship_invoice(request, organization, entry.membership),
+                        dues_usd=effective_dues_usd(entry.membership),
+                    )
+                    for entry in panel.entries
+                ],
+                # Newest first, unlike the user profile.
+                "pending_memberships": [
+                    serialize_pending_membership_entry(membership_request)
+                    for membership_request in reversed(panel.pending_requests)
+                ],
+                "representative": {
+                    "username": representative_username,
+                    "full_name": representative_full_name or representative_username,
+                },
+                "contact_groups": [
+                    {
+                        "key": "business",
+                        "name": organization.business_contact_name,
+                        "email": organization.business_contact_email,
+                        "phone": organization.business_contact_phone,
+                    },
+                    {
+                        "key": "marketing",
+                        "name": organization.pr_marketing_contact_name,
+                        "email": organization.pr_marketing_contact_email,
+                        "phone": organization.pr_marketing_contact_phone,
+                    },
+                    {
+                        "key": "technical",
+                        "name": organization.technical_contact_name,
+                        "email": organization.technical_contact_email,
+                        "phone": organization.technical_contact_phone,
+                    },
+                ],
+                "address": {
+                    "street": organization.street,
+                    "city": organization.city,
+                    "state": organization.state,
+                    "postal_code": organization.postal_code,
+                    "country_code": organization.country_code,
+                },
+                "billing_notes": organization.billing_notes,
+            },
+        }
     )
-    if blocked is not None:
-        return blocked
-
-    can_select_representatives = request.user.has_perm(ASTRA_ADD_MEMBERSHIP)
-
-    if not can_select_representatives and Organization.objects.filter(representative=username).exists():
-        messages.error(
-            request,
-            format_html(
-                'You already represent an organization and cannot create another. <a href="mailto:{}">Contact the Membership Committee</a> if you need to create an additional organization.',
-                settings.MEMBERSHIP_COMMITTEE_EMAIL,
-            ),
-        )
-        return redirect("organizations")
-
-    if request.method == "POST":
-        form = OrganizationEditForm(
-            request.POST,
-            request.FILES,
-            can_select_representatives=can_select_representatives,
-            representative_search_url=_build_organization_representative_search_url(),
-        )
-        if form.is_valid():
-            organization = form.save(commit=False)
-
-            if can_select_representatives:
-                selected = form.cleaned_data.get("representative") or ""
-                if not selected and Organization.objects.filter(representative=username).exists():
-                    form.add_error(
-                        "representative",
-                        "You already represent an organization. Select a different representative.",
-                    )
-                    return _render_org_form(request, form, organization=None, is_create=True)
-
-                organization.representative = selected or username
-            else:
-                organization.representative = username
-
-            try:
-                organization.save()
-            except IntegrityError:
-                if can_select_representatives and "representative" in form.fields:
-                    form.add_error(
-                        "representative",
-                        "That user is already the representative of another organization.",
-                    )
-                else:
-                    form.add_error(
-                        None,
-                        format_html(
-                            'You already represent an organization and cannot create another. <a href="mailto:{}">Contact the Membership Committee</a> if you need to create an additional organization.',
-                            settings.MEMBERSHIP_COMMITTEE_EMAIL,
-                        ),
-                    )
-                return _render_org_form(request, form, organization=None, is_create=True)
-
-            created_organization_id = organization.id
-
-            def _send_organization_created_signal() -> None:
-                committed_organization = Organization.objects.get(pk=created_organization_id)
-                astra_signals.organization_created.send(
-                    sender=Organization,
-                    organization=committed_organization,
-                    actor=username,
-                )
-
-            transaction.on_commit(_send_organization_created_signal)
-
-            messages.success(request, "Organization created.")
-            if organization.representative == username:
-                return redirect("organization-membership-request", organization_id=organization.pk)
-
-            messages.info(request, "Membership requests must be submitted by the organization's representative.")
-            return redirect("organization-detail", organization_id=organization.pk)
-    else:
-        form = OrganizationEditForm(
-            can_select_representatives=can_select_representatives,
-            representative_search_url=_build_organization_representative_search_url(),
-        )
-
-    return _render_org_form(request, form, organization=None, is_create=True)
 
 
 @require_GET
+def organization_create(request: HttpRequest) -> HttpResponse:
+    blocked = _organization_create_blocked(request, username=get_username(request))
+    if blocked is not None:
+        return blocked.page_response(request)
+    return _render_organization_form_shell(request, organization=None)
+
+
+@json_get_only
+def organization_form_detail_api(request: HttpRequest, organization_id: int | None = None) -> JsonResponse:
+    """The create form (no organization_id) or an organization's edit form, with its current values."""
+    if organization_id is None:
+        blocked = _organization_create_blocked(request, username=get_username(request))
+        if blocked is not None:
+            return json_error(blocked.reason, status=403)
+        organization = None
+    else:
+        organization = get_object_or_404(Organization, pk=organization_id)
+        _require_organization_edit_access(request, organization)
+
+    form = _organization_form(request, organization)
+    representative_full_name = ""
+    if "representative" in form.fields and organization is not None and organization.representative:
+        representative_user = FreeIPAUser.get(organization.representative)
+        if representative_user is not None:
+            representative_full_name = representative_user.full_name
+
+    return JsonResponse(
+        {
+            "logo_url": organization.logo.url if organization is not None and organization.logo else "",
+            "representative_full_name": representative_full_name,
+            "form": form_payload(form, partial(form_field_payload, allowed_attrs=TEXT_INPUT_ATTRS)),
+        }
+    )
+
+
+@json_post_only
+def organization_create_api(request: HttpRequest) -> JsonResponse:
+    username = get_username(request)
+    blocked = _organization_create_blocked(request, username=username)
+    if blocked is not None:
+        return json_error(blocked.reason, status=403)
+
+    form = _organization_form(request, None, request.POST, request.FILES)
+    if not form.is_valid():
+        return form_errors_response(form)
+
+    organization = form.save(commit=False)
+    can_select_representatives = "representative" in form.fields
+    if can_select_representatives:
+        selected = form.cleaned_data["representative"]
+        if not selected and Organization.objects.filter(representative=username).exists():
+            form.add_error("representative", "You already represent an organization. Select a different representative.")
+            return form_errors_response(form)
+        organization.representative = selected or username
+    else:
+        organization.representative = username
+
+    try:
+        organization.save()
+    except IntegrityError:
+        # Lost a race with another save of the same representative.
+        if can_select_representatives:
+            form.add_error("representative", "That user is already the representative of another organization.")
+        else:
+            form.add_error(None, _already_represent_message("create"))
+        return form_errors_response(form)
+
+    send_on_commit(
+        astra_signals.organization_created,
+        sender=Organization,
+        instance_kwarg="organization",
+        pk=organization.id,
+        actor=username,
+    )
+
+    # Only the representative can request a membership, so the page sends them on to do so.
+    return JsonResponse(
+        {"ok": True, "id": organization.pk, "is_representative": organization.representative == username}
+    )
+
+
+@json_get_only
 @json_permission_required_any({ASTRA_ADD_MEMBERSHIP, ASTRA_CHANGE_MEMBERSHIP})
-def organization_representatives_search(request: HttpRequest) -> HttpResponse:
+def organization_representatives_search_api(request: HttpRequest) -> HttpResponse:
     q = _normalize_str(request.GET.get("q"))
     if not q:
-        return JsonResponse({"results": []})
+        return JsonResponse({"users": []})
 
     taken_representatives = set(
         Organization.objects.exclude(representative="").values_list("representative", flat=True)
@@ -1153,49 +749,19 @@ def organization_representatives_search(request: HttpRequest) -> HttpResponse:
             if current_rep:
                 taken_representatives.discard(current_rep)
 
-    results: list[dict[str, str]] = []
-    for user in search_freeipa_users(
-        query=q,
-        limit=20,
-        exclude_usernames=taken_representatives,
-    ):
-        username = str(user.username)
-        full_name = str(user.full_name)
-
-        text = username
-        if full_name and full_name != username:
-            text = f"{full_name} ({username})"
-
-        results.append({"id": username, "text": text})
-
-    return JsonResponse({"results": results})
+    users = search_freeipa_users(query=q, limit=20, exclude_usernames=taken_representatives)
+    return JsonResponse({"users": [{"username": user.username, "full_name": user.full_name} for user in users]})
 
 
+@require_safe
 def organization_detail(request: HttpRequest, organization_id: int) -> HttpResponse:
     organization = get_object_or_404(Organization, pk=organization_id)
     _require_organization_access(request, organization)
-    membership_request_id_sentinel = 123456789
-    membership_type_code_sentinel = "__membership_type_code__sentinel__"
-    username_sentinel = "__username__sentinel__"
-    email_sentinel = "__email__"
     is_representative = _is_representative(request, organization)
     review_permissions = membership_review_permissions(request.user)
     membership_notes = None
     if review_permissions["membership_can_view"]:
-        target_params = urlencode({"target_type": "org", "target": str(organization.pk)})
-        membership_notes = {
-            "summary_url": f"{reverse('api-membership-notes-aggregate-summary')}?{target_params}",
-            "detail_url": f"{reverse('api-membership-notes-aggregate')}?{target_params}",
-            "add_url": reverse("api-membership-notes-aggregate-add"),
-            "csrf_token": get_token(request),
-            "next_url": request.get_full_path(),
-            "can_view": True,
-            "can_write": bool(
-                review_permissions["membership_can_add"]
-                or review_permissions["membership_can_change"]
-                or review_permissions["membership_can_delete"]
-            ),
-        }
+        membership_notes = membership_notes_bootstrap(request, target_type="org", target=str(organization.pk))
     claim_invitation_context = _build_claim_invitation_context(request, organization=organization)
 
     return render(
@@ -1208,101 +774,77 @@ def organization_detail(request: HttpRequest, organization_id: int) -> HttpRespo
             "is_representative": is_representative,
             "can_send_claim_invitation": claim_invitation_context["can_send_claim_invitation"],
             "send_claim_invitation_url": claim_invitation_context["send_claim_invitation_url"],
-            "membership_request_detail_template": reverse(
-                "membership-request-detail",
-                args=[membership_request_id_sentinel],
-            ).replace(str(membership_request_id_sentinel), "__request_id__"),
             "membership_request_url": reverse("organization-membership-request", args=[organization.pk]),
-            "membership_history_url": reverse("membership-audit-log-organization", args=[organization.pk]),
+            "membership_history_url": f"{reverse('membership-audit-log')}?organization={organization.pk}",
             **membership_action_url_templates(),
-            "sponsorship_invoice_regenerate_url_template": reverse(
-                "organization-sponsorship-invoice-regenerate",
-                args=[organization.pk, membership_type_code_sentinel],
-            ).replace(membership_type_code_sentinel, "__membership_type_code__"),
-            "csrf_token": get_token(request),
-            "next_url": reverse("organization-detail", args=[organization.pk]),
-            "user_profile_url_template": reverse("user-profile", args=[username_sentinel]).replace(
-                username_sentinel,
-                "__username__",
+            "sponsorship_invoice_regenerate_url_template": url_template(
+                "api-organization-sponsorship-invoice-regenerate",
+                fixed={"organization_id": organization.pk},
+                membership_type_code="membership_type_code",
             ),
-            "send_mail_url_template": f"{reverse('send-mail')}?type=manual&to={email_sentinel}",
-            "expiry_min_date": timezone.now().date().isoformat(),
+            "send_mail_url_template": f"{reverse('send-mail')}?type=manual&to=__email__",
             "membership_notes": membership_notes,
         },
     )
 
 
 
-@post_only_404
-def organization_delete(request: HttpRequest, organization_id: int) -> HttpResponse:
+@json_post_only
+def organization_delete_api(request: HttpRequest, organization_id: int) -> JsonResponse:
     organization = get_object_or_404(Organization, pk=organization_id)
+    # Organizations the viewer can't delete are reported as missing so their existence isn't leaked.
     if not _can_delete_organization(request, organization):
         raise Http404
 
-    # Remove representative from ALL active membership FreeIPA groups before
-    # deleting. CASCADE on Membership.target_organization handles DB cleanup.
-    active_memberships = list(
-        Membership.objects.select_related("membership_type", "target_organization")
-        .filter(target_organization=organization)
-    )
-    for membership in active_memberships:
-        if not revoke_membership_group_access(membership):
-            messages.error(request, "Failed to remove the representative from the FreeIPA group.")
-            return redirect("organization-detail", organization_id=organization.pk)
-
+    # Each membership is revoked and then logged, so a later FreeIPA failure leaves no revoked
+    # membership unrecorded. CASCADE on Membership.target_organization deletes the rows.
     actor_username = get_username(request)
-    with transaction.atomic():
-        for membership in active_memberships:
-            MembershipLog.create_for_termination(
-                actor_username=actor_username,
-                target_organization=organization,
-                membership_type=membership.membership_type,
-            )
+    now = timezone.now()
+    for membership in Membership.objects.select_related("membership_type", "target_organization").filter(
+        target_organization=organization
+    ):
+        # An expired row still grants FreeIPA access until membership_expired_cleanup runs, and
+        # that cleanup can't run once the row is deleted; it ended already, so it isn't "terminated".
+        if membership.expires_at > now:
+            ended = terminate_membership(membership=membership, actor_username=actor_username) is not None
+        else:
+            ended = revoke_membership_group_access(membership, missing_user_policy=FreeIPAMissingUserPolicy.treat_as_noop)
+        if not ended:
+            return json_error("Failed to remove the representative from the FreeIPA group.", status=502)
 
+    with transaction.atomic():
         ignore_open_membership_requests_for_target(
             organization=organization,
             actor_username=actor_username,
         )
 
         organization.delete()
-    messages.success(request, "Organization deleted.")
-    return redirect("organizations")
+    return JsonResponse({"ok": True})
 
 
-@post_only_404
-def organization_sponsorship_extend(request: HttpRequest, organization_id: int) -> HttpResponse:
-    organization = get_object_or_404(Organization, pk=organization_id)
-    _require_representative(request, organization)
-
-    membership_type_code = str(request.POST.get("membership_type", "") or "").strip()
-    if not membership_type_code:
-        messages.error(request, "Select a membership to extend.")
-        return redirect("organization-detail", organization_id=organization.pk)
-
-    request_path = reverse("organization-membership-request", kwargs={"organization_id": organization.pk})
-    return redirect(f"{request_path}?{urlencode({'membership_type': membership_type_code})}")
-
-
-@post_only_404
-def organization_sponsorship_invoice_regenerate(
+@json_post_only
+def organization_sponsorship_invoice_regenerate_api(
     request: HttpRequest,
     organization_id: int,
     membership_type_code: str,
-) -> HttpResponse:
-    organization = get_object_or_404(Organization, pk=organization_id)
-    membership = next(
-        (
-            membership
-            for membership in get_valid_memberships(organization=organization)
-            if membership.membership_type_id == membership_type_code
-        ),
-        None,
+) -> JsonResponse:
+    organization = Organization.objects.filter(pk=organization_id).first()
+    membership = (
+        next(
+            (
+                membership
+                for membership in get_valid_memberships(organization=organization)
+                if membership.membership_type_id == membership_type_code
+            ),
+            None,
+        )
+        if organization is not None
+        else None
     )
     term = _organization_page_invoice_term(request, organization, membership) if membership is not None else None
     if term is None:
-        raise Http404("Not found")
+        raise Http404
 
-    detail_redirect = redirect("organization-detail", organization_id=organization.pk)
     # Rendering is CPU-heavy, so cap how often one user can trigger it.
     if not allow_request(
         scope="sponsorship_invoice_regenerate",
@@ -1310,8 +852,7 @@ def organization_sponsorship_invoice_regenerate(
         limit=settings.SPONSORSHIP_INVOICE_REGENERATE_LIMIT,
         window_seconds=settings.SPONSORSHIP_INVOICE_REGENERATE_WINDOW_SECONDS,
     ):
-        messages.error(request, "Too many invoice regenerations. Please try again later.")
-        return detail_redirect
+        return json_error("Too many invoice regenerations. Please try again later.", status=429)
 
     try:
         get_or_create_invoice_pdf(membership, term, actor_username=get_username(request), regenerate=True)
@@ -1322,91 +863,73 @@ def organization_sponsorship_invoice_regenerate(
             membership.pk,
             extra=current_exception_log_fields(),
         )
-        messages.error(request, "The invoice could not be generated. Please try again later.")
-    else:
-        messages.success(request, "Invoice generated.")
-    return detail_redirect
+        return json_error("The invoice could not be generated. Please try again later.", status=500)
+    return JsonResponse({"ok": True})
 
 
+@require_GET
 def organization_edit(request: HttpRequest, organization_id: int) -> HttpResponse:
     organization = get_object_or_404(Organization, pk=organization_id)
-    old_country_code = organization.country_code
+    _require_organization_edit_access(request, organization)
+    return _render_organization_form_shell(request, organization=organization)
+
+
+@json_post_only
+def organization_edit_api(request: HttpRequest, organization_id: int) -> JsonResponse:
+    organization = get_object_or_404(Organization, pk=organization_id)
     _require_organization_edit_access(request, organization)
 
-    can_select_representatives = request.user.has_perm(ASTRA_CHANGE_MEMBERSHIP)
+    # Validation copies the posted values onto the instance, so remember the old country first.
+    old_country_code = organization.country_code
+    form =_organization_form(request, organization, request.POST, request.FILES)
+    if not form.is_valid():
+        return form_errors_response(form)
 
-    initial: dict[str, object] = {}
-    if can_select_representatives and organization.representative:
-        initial["representative"] = organization.representative
+    updated_org = form.save(commit=False)
+    changed_fields = list(form.changed_data)
+    actor_username = get_username(request)
+    persisted_organization = updated_org
 
-    form = OrganizationEditForm(
-        request.POST or None,
-        request.FILES or None,
-        instance=organization,
-        can_select_representatives=can_select_representatives,
-        initial=initial,
-        representative_search_url=_build_organization_representative_search_url(organization=organization),
-    )
+    try:
+        if "representative" in form.fields:
+            def persist_edited_organization(locked_organization: Organization) -> None:
+                for field_name in changed_fields:
+                    if field_name == "representative":
+                        continue
+                    setattr(locked_organization, field_name, getattr(updated_org, field_name))
+                locked_organization.save()
 
-    if request.method == "POST" and form.is_valid():
-        updated_org = form.save(commit=False)
-        changed_fields = list(form.changed_data)
-        actor_username = get_username(request) or ""
-        persisted_organization = updated_org
-
-        try:
-            if can_select_representatives and "representative" in form.fields:
-                representative = form.cleaned_data["representative"]
-
-                def persist_edited_organization(locked_organization: Organization) -> None:
-                    for field_name in changed_fields:
-                        if field_name == "representative":
-                            continue
-                        setattr(locked_organization, field_name, getattr(updated_org, field_name))
-                    locked_organization.save()
-
-                persisted_organization = apply_organization_representative_transition(
-                    organization_id=organization.pk,
-                    new_representative=representative,
-                    caller_label="organization_edit",
-                    actor_username=actor_username,
-                    persist_changes=persist_edited_organization,
-                ).organization
-            else:
-                updated_org.save()
-        except IntegrityError:
-            form.add_error(
-                "representative",
-                "That user is already the representative of another organization.",
+            persisted_organization = apply_organization_representative_transition(
+                organization_id=organization.pk,
+                new_representative=form.cleaned_data["representative"],
+                caller_label="organization_edit",
+                actor_username=actor_username,
+                persist_changes=persist_edited_organization,
             )
-            return _render_org_form(request, form, organization=organization, is_create=False)
-        except FreeIPARepresentativeSyncError:
-            logger.exception(
-                "organization_edit: failed to sync representative groups org_id=%s old=%r new=%r",
-                organization.pk,
-                organization.representative,
-                form.cleaned_data.get("representative") or "",
-                extra=current_exception_log_fields(),
-            )
-            form.add_error(None, "Failed to update FreeIPA group membership for the representative.")
-            return _render_org_form(request, form, organization=organization, is_create=False)
+        else:
+            updated_org.save()
+    except IntegrityError:
+        form.add_error("representative", "That user is already the representative of another organization.")
+        return form_errors_response(form)
+    except FreeIPARepresentativeSyncError:
+        logger.exception(
+            "organization_edit: failed to sync representative groups org_id=%s old=%r new=%r",
+            organization.pk,
+            organization.representative,
+            form.cleaned_data["representative"],
+            extra=current_exception_log_fields(),
+        )
+        return json_error("Failed to update FreeIPA group membership for the representative.", status=502)
 
-        if "country_code" in changed_fields:
-            _actor = actor_username
-            _old = old_country_code
-            _new = persisted_organization.country_code
-            transaction.on_commit(
-                lambda: astra_signals.organization_country_changed.send(
-                    sender=Organization,
-                    organization=Organization.objects.get(pk=persisted_organization.pk),
-                    old_country=_old,
-                    new_country=_new,
-                    actor=_actor,
-                )
-            )
+    if "country_code" in changed_fields:
+        send_on_commit(
+            astra_signals.organization_country_changed,
+            sender=Organization,
+            instance_kwarg="organization",
+            pk=persisted_organization.pk,
+            old_country=old_country_code,
+            new_country=persisted_organization.country_code,
+            actor=actor_username,
+        )
 
-        messages.success(request, "Organization details updated.")
-
-        return redirect("organization-detail", organization_id=organization.pk)
-
-    return _render_org_form(request, form, organization=organization, is_create=False)
+    return JsonResponse({"ok": True, "id": organization.pk})

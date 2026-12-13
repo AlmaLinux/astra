@@ -9,9 +9,9 @@ from django.urls import reverse
 from django.utils import timezone
 
 from core.freeipa.exceptions import FreeIPAMisconfiguredError
-from core.models import Candidate, Election, FreeIPAPermissionGrant, Membership, MembershipType, Organization
+from core.models import Candidate, Election, Membership, MembershipType, Organization
 from core.permissions import ASTRA_ADD_ELECTION
-from core.tests.utils_test_data import ensure_core_categories
+from core.tests.utils_test_data import ensure_core_categories, grant_permission, login_as_freeipa
 
 
 def _group_lookup_by_cn(*groups: SimpleNamespace):
@@ -31,18 +31,6 @@ class ElectionEligibleGroupUiAndNominationTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
         ensure_core_categories()
-
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
-    def _grant_election_manager(self, username: str) -> None:
-        FreeIPAPermissionGrant.objects.create(
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name=username,
-            permission=ASTRA_ADD_ELECTION,
-        )
 
     def _make_membership(self, *, election: Election, username: str) -> None:
         mt = MembershipType.objects.create(
@@ -77,8 +65,8 @@ class ElectionEligibleGroupUiAndNominationTests(TestCase):
         return organization
 
     def test_eligible_users_search_count_only_respects_eligible_group_override(self) -> None:
-        self._login_as_freeipa_user("admin")
-        self._grant_election_manager("admin")
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
 
         now = timezone.now()
         election = Election.objects.create(
@@ -114,15 +102,15 @@ class ElectionEligibleGroupUiAndNominationTests(TestCase):
             "core.elections_eligibility.get_freeipa_group_for_elections",
             side_effect=_group_lookup_by_cn(restricted_group, committee_group),
         ):
-            url = reverse("election-eligible-users-search", args=[election.id])
+            url = reverse("api-election-eligible-users-search", args=[election.id])
             resp = self.client.get(url, {"count_only": "1", "eligible_group_cn": "restricted"})
 
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.json(), {"count": 1})
 
     def test_eligible_users_search_count_only_allows_clearing_group_override(self) -> None:
-        self._login_as_freeipa_user("admin")
-        self._grant_election_manager("admin")
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
 
         now = timezone.now()
         election = Election.objects.create(
@@ -158,15 +146,15 @@ class ElectionEligibleGroupUiAndNominationTests(TestCase):
             "core.elections_eligibility.get_freeipa_group_for_elections",
             side_effect=_group_lookup_by_cn(restricted_group, committee_group),
         ):
-            url = reverse("election-eligible-users-search", args=[election.id])
+            url = reverse("api-election-eligible-users-search", args=[election.id])
             resp = self.client.get(url, {"count_only": "1", "eligible_group_cn": ""})
 
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.json(), {"count": 2})
 
     def test_save_draft_allows_nominations_outside_voting_group(self) -> None:
-        self._login_as_freeipa_user("admin")
-        self._grant_election_manager("admin")
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
 
         now = timezone.now()
         election = Election.objects.create(
@@ -204,7 +192,6 @@ class ElectionEligibleGroupUiAndNominationTests(TestCase):
         end_local = timezone.localtime(election.end_datetime).replace(tzinfo=None)
 
         post_data: dict[str, str] = {
-            "action": "save_draft",
             "name": election.name,
             "description": "",
             "url": "",
@@ -234,16 +221,16 @@ class ElectionEligibleGroupUiAndNominationTests(TestCase):
             "core.elections_eligibility.get_freeipa_group_for_elections",
             side_effect=_group_lookup_by_cn(restricted_group, committee_group),
         ):
-            resp = self.client.post(reverse("election-edit", args=[election.id]), data=post_data)
+            resp = self.client.post(reverse("api-election-save-draft", args=[election.id]), data=post_data)
 
-        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp.status_code, 200)
         self.assertTrue(
             Candidate.objects.filter(election=election, freeipa_username="alice", nominated_by="bob").exists()
         )
 
     def test_save_draft_accepts_valid_organization_nominator_identifier(self) -> None:
-        self._login_as_freeipa_user("admin")
-        self._grant_election_manager("admin")
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
 
         now = timezone.now()
         election = Election.objects.create(
@@ -277,7 +264,6 @@ class ElectionEligibleGroupUiAndNominationTests(TestCase):
 
         organization_nominator_id = f"org:{org.id}"
         post_data: dict[str, str] = {
-            "action": "save_draft",
             "name": election.name,
             "description": "",
             "url": "",
@@ -307,9 +293,9 @@ class ElectionEligibleGroupUiAndNominationTests(TestCase):
             "core.elections_eligibility.get_freeipa_group_for_elections",
             side_effect=_group_lookup_by_cn(committee_group),
         ):
-            resp = self.client.post(reverse("election-edit", args=[election.id]), data=post_data)
+            resp = self.client.post(reverse("api-election-save-draft", args=[election.id]), data=post_data)
 
-        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp.status_code, 200)
         self.assertTrue(
             Candidate.objects.filter(
                 election=election,
@@ -319,8 +305,8 @@ class ElectionEligibleGroupUiAndNominationTests(TestCase):
         )
 
     def test_save_draft_rejects_invalid_organization_nominator_identifier(self) -> None:
-        self._login_as_freeipa_user("admin")
-        self._grant_election_manager("admin")
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
 
         now = timezone.now()
         election = Election.objects.create(
@@ -349,7 +335,6 @@ class ElectionEligibleGroupUiAndNominationTests(TestCase):
 
         invalid_organization_nominator_id = "org:999999"
         post_data: dict[str, str] = {
-            "action": "save_draft",
             "name": election.name,
             "description": "",
             "url": "",
@@ -379,10 +364,13 @@ class ElectionEligibleGroupUiAndNominationTests(TestCase):
             "core.elections_eligibility.get_freeipa_group_for_elections",
             side_effect=_group_lookup_by_cn(committee_group),
         ):
-            resp = self.client.post(reverse("election-edit", args=[election.id]), data=post_data)
+            resp = self.client.post(reverse("api-election-save-draft", args=[election.id]), data=post_data)
 
-        self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, "Selected nominator is not eligible for this election.")
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(
+            resp.json()["candidate_errors"][0]["nominated_by"],
+            ["Selected nominator is not eligible for this election."],
+        )
         self.assertFalse(
             Candidate.objects.filter(
                 election=election,

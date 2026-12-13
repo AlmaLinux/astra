@@ -11,7 +11,13 @@ from core import elections_services
 from core.freeipa.user import FreeIPAUser
 from core.models import AuditLogEntry, Ballot, Candidate, Election, Membership, MembershipType, VotingCredential
 from core.tests.ballot_chain import compute_chain_hash
-from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories, ensure_email_templates
+from core.tests.utils_test_data import (
+    FAR_FUTURE,
+    ensure_core_categories,
+    ensure_email_templates,
+    login_as_freeipa,
+    patch_freeipa_users,
+)
 from core.tokens import election_genesis_chain_hash
 
 
@@ -21,13 +27,8 @@ class AdminElectionLifecycleActionTests(TestCase):
         ensure_core_categories()
         ensure_email_templates()
 
-    def _login_as_freeipa_admin(self, username: str = "alice") -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def test_admin_add_allows_zero_candidate_draft_creation(self) -> None:
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
 
         now = timezone.now()
@@ -76,7 +77,7 @@ class AdminElectionLifecycleActionTests(TestCase):
             status=Election.Status.draft,
         )
 
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
@@ -129,7 +130,7 @@ class AdminElectionLifecycleActionTests(TestCase):
             weight=1,
         )
 
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
@@ -170,7 +171,7 @@ class AdminElectionLifecycleActionTests(TestCase):
             weight=1,
         )
 
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
@@ -223,7 +224,7 @@ class AdminElectionLifecycleActionTests(TestCase):
             chain_hash=chain_hash,
         )
 
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
@@ -298,18 +299,11 @@ class AdminElectionLifecycleActionTests(TestCase):
             expires_at=FAR_FUTURE,
         )
 
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
         voter_user = FreeIPAUser("voter1", {"uid": ["voter1"], "memberof_group": [], "mail": ["voter1@example.com"]})
 
-        def get_user(username: str):
-            if username == "alice":
-                return admin_user
-            if username == "voter1":
-                return voter_user
-            return None
-
-        with patch("core.freeipa.user.FreeIPAUser.get", side_effect=get_user):
+        with patch_freeipa_users(admin_user, voter_user):
             url = reverse("admin:core_election_changelist")
             resp = self.client.post(
                 url,
@@ -335,7 +329,7 @@ class AdminElectionLifecycleActionTests(TestCase):
             status=Election.Status.draft,
         )
 
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):

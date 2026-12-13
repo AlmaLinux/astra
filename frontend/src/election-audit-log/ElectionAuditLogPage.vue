@@ -2,18 +2,24 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 
 import {
-  buildElectionAuditRouteUrl,
-  readElectionAuditRouteState,
+  auditEventIcon,
+  auditEventTitle,
+  auditJumpLinks,
   type ElectionAuditBallotEntry,
   type ElectionAuditBootstrap,
   type ElectionAuditItem,
   type ElectionAuditLogResponse,
-  type ElectionAuditRouteState,
   type ElectionAuditSummaryResponse,
 } from "./types";
+import { getChartConstructor } from "../shared/browserGlobals";
 import { copyToClipboard } from "../shared/clipboard";
+import { useLatestRequest } from "../shared/composables/useLatestRequest";
+import { formatUtcDate, formatUtcDateTime, parseDate } from "../shared/dateFormatting";
+import { plural } from "../shared/plural";
+import { getJson } from "../shared/http";
+import { buildRouteUrl, readPageParam, readRouteParams, routeQuery, syncHistory } from "../shared/routeQuery";
 import { buildSankeyChart, type SankeyFlow } from "../shared/sankeyChart";
-import { fillUrlTemplate } from "../shared/urlTemplates";
+import { userProfileUrl } from "../shared/urlTemplates";
 
 const props = defineProps<{
   bootstrap: ElectionAuditBootstrap;
@@ -21,22 +27,17 @@ const props = defineProps<{
 
 const items = ref<ElectionAuditItem[]>([]);
 const pagination = ref<ElectionAuditLogResponse["audit_log"]["pagination"] | null>(null);
-const jumpLinks = ref<ElectionAuditLogResponse["audit_log"]["jump_links"]>([]);
+const jumpLinks = computed(() => auditJumpLinks(items.value));
 const summary = ref<ElectionAuditSummaryResponse["summary"] | null>(null);
 const currentPage = ref(1);
-const auditLoading = ref(false);
-const error = ref("");
+const { isLoading: auditLoading, error, run } = useLatestRequest();
 const copyError = ref("");
-const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const sankeyRenderRetryDelayMs = 50;
 const sankeyRenderMaxAttempts = 20;
 let sankeyChart: { destroy?: () => void } | null = null;
 let sankeyRenderTimeoutId: number | null = null;
 let sankeyRenderAttempt = 0;
 
-type ChartConstructor = new (...args: unknown[]) => { destroy?: () => void };
-type WindowWithChart = Window & typeof globalThis & { Chart?: ChartConstructor };
-type GlobalWithChart = typeof globalThis & { Chart?: ChartConstructor };
 
 const groupedItems = computed(() => {
   const groups: Array<{ dateLabel: string; items: ElectionAuditItem[] }> = [];
@@ -52,60 +53,20 @@ const groupedItems = computed(() => {
   return groups;
 });
 
-function currentRouteState(): ElectionAuditRouteState {
-  return {
-    pathname: window.location.pathname,
-    page: currentPage.value,
-  };
+const hasNewer = computed(() => pagination.value !== null && pagination.value.page > 1);
+const hasOlder = computed(() => pagination.value !== null && pagination.value.page < pagination.value.num_pages);
+
+function pageUrl(pageNumber: number = currentPage.value): string {
+  return buildRouteUrl(window.location.pathname, { page: pageNumber });
 }
 
-function applyRouteState(routeState: ElectionAuditRouteState): void {
-  currentPage.value = routeState.page;
-}
-
-function syncUrl(pushState: boolean): void {
-  const nextBaseUrl = buildElectionAuditRouteUrl(currentRouteState());
-  const nextUrl = pushState ? nextBaseUrl : `${nextBaseUrl}${window.location.hash}`;
-  if (pushState) {
-    window.history.pushState(null, "", nextUrl);
-    return;
-  }
-  window.history.replaceState(null, "", nextUrl);
-}
-
-function profileUrl(username: string): string {
-  return fillUrlTemplate(props.bootstrap.userProfileUrlTemplate, "__username__", username);
-}
-
-function pageUrl(pageNumber: number | null): string {
-  return buildElectionAuditRouteUrl({ pathname: window.location.pathname, page: pageNumber || 1 });
-}
-
-function formatDateTime(value: string | null | undefined): string {
-  if (!value) {
-    return "";
-  }
-  return value.replace("T", " ").replace(/([+-]\d\d:\d\d|Z)$/, "").slice(0, 19);
-}
-
+// Audit times and day headings are in UTC, like the election window shown above them.
 function formatTime(value: string | null | undefined): string {
-  return formatDateTime(value).slice(11, 19);
+  return parseDate(value)?.toISOString().slice(11, 19) ?? "";
 }
 
 function formatDateLabel(value: string | null | undefined): string {
-  if (!value) {
-    return "Unknown";
-  }
-  const year = value.slice(0, 4);
-  const monthIndex = Number.parseInt(value.slice(5, 7), 10) - 1;
-  const day = Number.parseInt(value.slice(8, 10), 10);
-  return `${day} ${monthNames[monthIndex] || value.slice(5, 7)} ${year}`;
-}
-
-function formatStaticDateTime(value: string): string {
-  const compact = value.replace("T", " ").replace(/([+-]\d\d:\d\d|Z)$/, "").slice(0, 16);
-  const timezoneLabel = value.endsWith("Z") || value.endsWith("+00:00") ? " UTC" : "";
-  return `${compact}${timezoneLabel}`;
+  return formatUtcDate(value) || "Unknown";
 }
 
 function formatNumber4(value: number | string | null | undefined): string {
@@ -114,10 +75,6 @@ function formatNumber4(value: number | string | null | undefined): string {
   }
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed.toFixed(4) : String(value);
-}
-
-function pluralize(count: number | undefined, singular: string, plural: string): string {
-  return count === 1 ? singular : plural;
 }
 
 function payloadValue(item: ElectionAuditItem, key: string): string {
@@ -207,7 +164,7 @@ async function renderSankeyChart(): Promise<void> {
   await nextTick();
 
   const canvas = document.getElementById("tally-sankey-chart") as HTMLCanvasElement | null;
-  const chartFactory = (window as WindowWithChart).Chart ?? (globalThis as GlobalWithChart).Chart;
+  const chartFactory = getChartConstructor();
   if (!canvas || !canvas.getContext || !chartFactory) {
     queueSankeyChartRender(false);
     return;
@@ -227,70 +184,30 @@ async function renderSankeyChart(): Promise<void> {
   queueSankeyChartRender(false);
 }
 
-async function loadSummary(): Promise<boolean> {
-  try {
-    const response = await fetch(props.bootstrap.summaryApiUrl, {
-      headers: { Accept: "application/json" },
-      credentials: "same-origin",
-    });
-    if (!response.ok) {
-      return false;
-    }
-    const payload = (await response.json()) as ElectionAuditSummaryResponse;
-    summary.value = payload.summary;
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function loadAuditLog(pushState: boolean): Promise<boolean> {
-  try {
-    const query = currentPage.value > 1 ? `?page=${currentPage.value}` : "";
-    const response = await fetch(`${props.bootstrap.apiUrl}${query}`, {
-      headers: { Accept: "application/json" },
-      credentials: "same-origin",
-    });
-    if (!response.ok) {
-      return false;
-    }
-    const payload = (await response.json()) as ElectionAuditLogResponse;
-    items.value = payload.audit_log.items;
-    pagination.value = payload.audit_log.pagination;
-    jumpLinks.value = payload.audit_log.jump_links;
-    currentPage.value = payload.audit_log.pagination.page;
-    syncUrl(pushState);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 async function load(pushState: boolean, includeSummary = false): Promise<void> {
-  auditLoading.value = true;
-  error.value = "";
-
   if (includeSummary) {
-    void loadSummary().then((summaryOk) => {
-      if (summaryOk) {
+    // The summary only feeds the optional flow chart, so a failure leaves the chart out quietly.
+    void getJson<ElectionAuditSummaryResponse>(props.bootstrap.summaryApiUrl).then(
+      (payload) => {
+        summary.value = payload.summary;
         queueSankeyChartRender();
-      }
-    });
+      },
+      () => undefined,
+    );
   }
 
-  try {
-    const auditOk = await loadAuditLog(pushState);
-    if (!auditOk) {
-      error.value = "Unable to load the election audit log right now.";
-      return;
-    }
-  } catch {
-    error.value = "Unable to load the election audit log right now.";
-  } finally {
-    auditLoading.value = false;
-  }
-
-  if (summary.value) {
+  const auditOk = await run(
+    () => getJson<ElectionAuditLogResponse>(`${props.bootstrap.apiUrl}${routeQuery(pageUrl())}`),
+    (payload) => {
+      items.value = payload.audit_log.items;
+      pagination.value = payload.audit_log.pagination;
+      currentPage.value = payload.audit_log.pagination.page;
+      // A reload keeps the jump-link anchor; paging starts the new page at its top.
+      syncHistory(pushState ? pageUrl() : `${pageUrl()}${window.location.hash}`, pushState);
+    },
+    "Unable to load the election audit log right now.",
+  );
+  if (auditOk && summary.value) {
     queueSankeyChartRender();
   }
 }
@@ -299,25 +216,26 @@ function jumpToAnchor(anchor: string): void {
   if (!anchor) {
     return;
   }
-  window.history.pushState(null, "", `${buildElectionAuditRouteUrl(currentRouteState())}#${encodeURIComponent(anchor)}`);
+  window.history.pushState(null, "", `${pageUrl()}#${encodeURIComponent(anchor)}`);
   document.getElementById(anchor)?.scrollIntoView({ block: "start", behavior: "smooth" });
 }
 
-async function onPageChange(pageNumber: number | null): Promise<void> {
-  if (!pageNumber) {
-    return;
-  }
+async function onPageChange(pageNumber: number): Promise<void> {
   currentPage.value = pageNumber;
   await load(true);
 }
 
+function applyRoute(): void {
+  currentPage.value = readPageParam(readRouteParams(window.location.href));
+}
+
 function onPopState(): void {
-  applyRouteState(readElectionAuditRouteState(window.location.href));
+  applyRoute();
   void load(false);
 }
 
 onMounted(async () => {
-  applyRouteState(readElectionAuditRouteState(window.location.href));
+  applyRoute();
   window.addEventListener("popstate", onPopState);
   await load(false, true);
 });
@@ -347,7 +265,7 @@ onBeforeUnmount(() => {
               <dt class="col-sm-5">Status</dt>
               <dd class="col-sm-7">{{ bootstrap.status }}</dd>
               <dt class="col-sm-5">Voting window</dt>
-              <dd class="col-sm-7">{{ formatStaticDateTime(bootstrap.startDatetime) }} → {{ formatStaticDateTime(bootstrap.endDatetime) }}</dd>
+              <dd class="col-sm-7">{{ formatUtcDateTime(bootstrap.startDatetime) }} → {{ formatUtcDateTime(bootstrap.endDatetime) }}</dd>
               <dt class="col-sm-5">Seats</dt>
               <dd class="col-sm-7">{{ bootstrap.numberOfSeats }}</dd>
               <dt class="col-sm-5">Unique voters</dt>
@@ -381,7 +299,7 @@ onBeforeUnmount(() => {
               <p class="mb-2"><strong>Elected:</strong></p>
               <ul class="ps-3 ms-2">
                 <li v-for="winner in summary.tally_elected_users" :key="winner.username">
-                  {{ winner.full_name }} (<a :href="profileUrl(winner.username)">{{ winner.username }}</a>)
+                  {{ winner.full_name }} (<a :href="userProfileUrl(winner.username)">{{ winner.username }}</a>)
                 </li>
               </ul>
               <p v-if="summary.empty_seats > 0"><strong>Empty seats:</strong> {{ summary.empty_seats }}</p>
@@ -402,9 +320,9 @@ onBeforeUnmount(() => {
                 <a v-for="jump in jumpLinks" :key="jump.anchor" class="btn btn-outline-secondary" :href="`#${jump.anchor}`" :title="`Jump to ${jump.label}`" @click.prevent="jumpToAnchor(jump.anchor)">{{ jump.label }}</a>
               </div>
 
-              <div v-if="pagination && (pagination.has_previous || pagination.has_next)" class="btn-group btn-group-sm mb-2" role="group" aria-label="Timeline navigation">
-                <a v-if="pagination.has_previous" class="btn btn-outline-secondary" :href="pageUrl(pagination.previous_page_number)" title="Show newer timeline events" @click.prevent="onPageChange(pagination.previous_page_number)">Newer</a>
-                <a v-if="pagination.has_next" class="btn btn-outline-secondary" :href="pageUrl(pagination.next_page_number)" title="Load older timeline events" @click.prevent="onPageChange(pagination.next_page_number)">Load older</a>
+              <div v-if="hasNewer || hasOlder" class="btn-group btn-group-sm mb-2" role="group" aria-label="Timeline navigation">
+                <a v-if="hasNewer" class="btn btn-outline-secondary" :href="pageUrl(currentPage - 1)" title="Show newer timeline events" @click.prevent="onPageChange(currentPage - 1)">Newer</a>
+                <a v-if="hasOlder" class="btn btn-outline-secondary" :href="pageUrl(currentPage + 1)" title="Load older timeline events" @click.prevent="onPageChange(currentPage + 1)">Load older</a>
               </div>
             </div>
 
@@ -415,11 +333,11 @@ onBeforeUnmount(() => {
                   <div class="time-label">
                     <span class="text-bg-success">{{ group.dateLabel }}</span>
                   </div>
-                  <div v-for="item in group.items" :key="`${item.event_type}-${item.timestamp}-${item.title}`">
-                  <i :class="`timeline-icon ${item.icon} ${item.icon_bg}`"></i>
-                  <div class="timeline-item" :id="item.anchor || undefined">
+                  <div v-for="(item, itemIndex) in group.items" :key="`${item.event_type}-${item.timestamp}-${itemIndex}`">
+                  <i :class="`timeline-icon ${auditEventIcon(item)}`"></i>
+                  <div class="timeline-item" :id="jumpLinks.find((jump) => jump.item === item)?.anchor">
                     <span class="time"><i class="fas fa-clock"></i> {{ formatTime(item.timestamp) }}</span>
-                    <h3 class="timeline-header">{{ item.title }}</h3>
+                    <h3 class="timeline-header">{{ auditEventTitle(item) }}</h3>
                     <div class="timeline-body">
                       <template v-if="item.event_type === 'tally_round'">
                         <p v-if="item.summary_text" class="mb-2">
@@ -430,7 +348,7 @@ onBeforeUnmount(() => {
                       </template>
 
                       <template v-else-if="item.event_type === 'ballots_submitted_summary'">
-                        <p class="mb-2"><strong>{{ item.ballots_count }}</strong> {{ pluralize(item.ballots_count, "ballot", "ballots") }} submitted.</p>
+                        <p class="mb-2"><strong>{{ item.ballots_count }}</strong> {{ plural(item.ballots_count ?? 0, "ballot") }} submitted.</p>
                         <p v-if="item.first_timestamp && item.last_timestamp" class="text-muted small mb-2">{{ formatTime(item.first_timestamp) }} → {{ formatTime(item.last_timestamp) }}</p>
 
                         <details class="mb-2">
@@ -452,7 +370,7 @@ onBeforeUnmount(() => {
                           </ul>
 
                           <p v-if="item.ballots_preview_truncated" class="text-muted small mb-2">
-                            Showing first {{ item.ballots_preview_limit }} {{ pluralize(item.ballots_preview_limit, "ballot", "ballots") }}.
+                            Showing first {{ item.ballots_preview_limit }} {{ plural(item.ballots_preview_limit ?? 0, "ballot") }}.
                           </p>
                         </details>
                       </template>
@@ -531,7 +449,7 @@ onBeforeUnmount(() => {
                           <p class="mb-2"><strong>Elected:</strong></p>
                           <ul class="ps-3 ms-2">
                             <li v-for="winner in item.elected_users" :key="winner.username">
-                              {{ winner.full_name }} (<a :href="profileUrl(winner.username)">{{ winner.username }}</a>)
+                              {{ winner.full_name }} (<a :href="userProfileUrl(winner.username)">{{ winner.username }}</a>)
                             </li>
                           </ul>
                         </template>
@@ -574,8 +492,8 @@ onBeforeUnmount(() => {
                           <tbody>
                             <tr v-for="row in item.round_rows" :key="row.candidate_id">
                               <td>
-                                <a v-if="row.candidate_username" :href="profileUrl(row.candidate_username)">{{ row.candidate_label }}</a>
-                                <span v-else>{{ row.candidate_label }}</span>
+                                <a v-if="row.candidate_username" :href="userProfileUrl(row.candidate_username)">{{ row.candidate_username }}</a>
+                                <span v-else>{{ row.candidate_id }}</span>
                               </td>
                               <td class="text-end">{{ formatNumber4(row.retained_total) }}</td>
                               <td class="text-end">{{ formatNumber4(row.retention_factor) }}</td>
@@ -595,7 +513,7 @@ onBeforeUnmount(() => {
                       </div>
                       <ul v-if="item.event_type !== 'tally_completed' && item.elected_users && item.elected_users.length > 0" class="ps-3">
                         <li v-for="winner in item.elected_users" :key="winner.username">
-                          {{ winner.full_name }} (<a :href="profileUrl(winner.username)">{{ winner.username }}</a>)
+                          {{ winner.full_name }} (<a :href="userProfileUrl(winner.username)">{{ winner.username }}</a>)
                         </li>
                       </ul>
                     </div>
@@ -613,9 +531,9 @@ onBeforeUnmount(() => {
             <div class="d-flex flex-wrap align-items-center justify-content-between mt-3">
               <a class="btn btn-link px-0" href="#timeline-top" title="Jump to the top of the timeline" @click.prevent="jumpToAnchor('timeline-top')">Back to top</a>
 
-              <div v-if="pagination && (pagination.has_previous || pagination.has_next)" class="btn-group btn-group-sm" role="group" aria-label="Timeline navigation">
-                <a v-if="pagination.has_previous" class="btn btn-outline-secondary" :href="pageUrl(pagination.previous_page_number)" title="Show newer timeline events" @click.prevent="onPageChange(pagination.previous_page_number)">Newer</a>
-                <a v-if="pagination.has_next" class="btn btn-outline-secondary" :href="pageUrl(pagination.next_page_number)" title="Load older timeline events" @click.prevent="onPageChange(pagination.next_page_number)">Load older</a>
+              <div v-if="hasNewer || hasOlder" class="btn-group btn-group-sm" role="group" aria-label="Timeline navigation">
+                <a v-if="hasNewer" class="btn btn-outline-secondary" :href="pageUrl(currentPage - 1)" title="Show newer timeline events" @click.prevent="onPageChange(currentPage - 1)">Newer</a>
+                <a v-if="hasOlder" class="btn btn-outline-secondary" :href="pageUrl(currentPage + 1)" title="Load older timeline events" @click.prevent="onPageChange(currentPage + 1)">Load older</a>
               </div>
             </div>
           </div>

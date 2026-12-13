@@ -18,7 +18,7 @@ from core.models import (
     Organization,
 )
 from core.permissions import ASTRA_CHANGE_MEMBERSHIP, ASTRA_DELETE_MEMBERSHIP
-from core.tests.utils_test_data import ensure_core_categories
+from core.tests.utils_test_data import ensure_core_categories, login_as_freeipa
 
 
 class OrganizationsResetCommandTests(TestCase):
@@ -26,11 +26,6 @@ class OrganizationsResetCommandTests(TestCase):
     def setUpTestData(cls) -> None:
         super().setUpTestData()
         ensure_core_categories()
-
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
 
     @override_settings(ASTRA_E2E_MODE=False, ASTRA_E2E_FAKE_FREEIPA_ENABLED=False)
     def test_command_rejects_runs_outside_fake_freeipa_e2e_mode(self) -> None:
@@ -235,7 +230,7 @@ class OrganizationsResetCommandTests(TestCase):
         self.assertGreaterEqual(len(payload["organizations"]), 9)
         self.assertIn("organizations-list-pagination-and-create-cta", payload["scenarios"])
 
-        self._login_as_freeipa_user(no_org_actor["username"])
+        login_as_freeipa(self.client, no_org_actor["username"])
         sponsor_page_two_response = self.client.get(
             "/api/v1/organizations",
             {"page_sponsor": "2"},
@@ -284,7 +279,7 @@ class OrganizationsResetCommandTests(TestCase):
         )
         self.assertTrue(MembershipType.objects.filter(code="ruby", category_id="sponsorship", enabled=True).exists())
 
-        self._login_as_freeipa_user(observer_username)
+        login_as_freeipa(self.client, observer_username)
         detail_response = self.client.get(
             reverse("api-organization-detail-page", args=[detail_org_id]),
             HTTP_ACCEPT="application/json",
@@ -294,13 +289,13 @@ class OrganizationsResetCommandTests(TestCase):
         detail_payload = detail_response.json()["organization"]
         self.assertTrue(detail_payload["memberships"])
         first_membership = detail_payload["memberships"][0]
-        self.assertTrue(first_membership["canRequestTierChange"])
+        self.assertTrue(first_membership["can_request_tier_change"])
         # In the seeded tier order, the next tier above gold is platinum.
-        self.assertEqual(first_membership["tierChangeMembershipTypeCode"], "platinum")
-        self.assertTrue(first_membership["canManage"])
+        self.assertEqual(first_membership["tier_change_membership_type_code"], "platinum")
+        self.assertTrue(first_membership["can_manage"])
         # detail_focus_org expires outside the expiring-soon window, so no renewal CTA here.
-        self.assertFalse(first_membership["isExpiringSoon"])
-        self.assertFalse(first_membership["canRenew"])
+        self.assertFalse(first_membership["is_expiring_soon"])
+        self.assertFalse(first_membership["can_renew"])
 
     @override_settings(ASTRA_E2E_MODE=True, ASTRA_E2E_FAKE_FREEIPA_ENABLED=True)
     def test_command_seeds_an_expiring_sponsorship_that_offers_renewal(self) -> None:
@@ -312,7 +307,7 @@ class OrganizationsResetCommandTests(TestCase):
         renewal_username = payload["actors"]["renewal_representative"]["username"]
         renewal_org_id = payload["organizations"]["renewal_focus_org"]["organization_id"]
 
-        self._login_as_freeipa_user(renewal_username)
+        login_as_freeipa(self.client, renewal_username)
         detail_response = self.client.get(
             reverse("api-organization-detail-page", args=[renewal_org_id]),
             HTTP_ACCEPT="application/json",
@@ -322,9 +317,9 @@ class OrganizationsResetCommandTests(TestCase):
         memberships = detail_response.json()["organization"]["memberships"]
         self.assertTrue(memberships)
         membership = memberships[0]
-        self.assertEqual(membership["membershipType"]["code"], "gold")
-        self.assertTrue(membership["isExpiringSoon"])
-        self.assertTrue(membership["canRenew"])
+        self.assertEqual(membership["membership_type"]["code"], "gold")
+        self.assertTrue(membership["is_expiring_soon"])
+        self.assertTrue(membership["can_renew"])
 
     @override_settings(ASTRA_E2E_MODE=True, ASTRA_E2E_FAKE_FREEIPA_ENABLED=True)
     def test_command_seeds_a_discounted_renewal_for_the_committee_actor_to_review(self) -> None:
@@ -341,13 +336,13 @@ class OrganizationsResetCommandTests(TestCase):
             5000,
         )
 
-        self._login_as_freeipa_user(payload["actors"]["representative_observer"]["username"])
+        login_as_freeipa(self.client, payload["actors"]["representative_observer"]["username"])
         detail = self.client.get(reverse("api-membership-request-detail", args=[request_payload["request_id"]]))
 
         self.assertEqual(detail.status_code, 200)
         self.assertEqual(detail.json()["request"]["status"], "pending")
         self.assertEqual(detail.json()["committee"]["dues"], {"default_usd": 20000, "current_usd": 5000})
-        self.assertTrue(detail.json()["committee"]["actions"]["canSetDues"])
+        self.assertTrue(detail.json()["committee"]["actions"]["can_set_dues"])
 
     @override_settings(ASTRA_E2E_MODE=True, ASTRA_E2E_FAKE_FREEIPA_ENABLED=True)
     def test_command_keeps_shell_and_search_aliases_visible_on_first_card_pages(self) -> None:
@@ -358,7 +353,7 @@ class OrganizationsResetCommandTests(TestCase):
 
         observer_username = payload["actors"]["representative_observer"]["username"]
 
-        self._login_as_freeipa_user(observer_username)
+        login_as_freeipa(self.client, observer_username)
         response = self.client.get(
             reverse("api-organizations"),
             HTTP_ACCEPT="application/json",

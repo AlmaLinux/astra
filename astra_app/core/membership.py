@@ -7,12 +7,20 @@ from enum import StrEnum
 
 from django.conf import settings
 from django.core.cache import cache
-from django.db.models import Case, IntegerField, QuerySet, Value, When
+from django.db.models import QuerySet
 from django.utils import timezone
 
 from core.freeipa.user import FreeIPAUser
 from core.logging_extras import current_exception_log_fields
-from core.models import Membership, MembershipLog, MembershipRequest, MembershipType, Organization
+from core.membership_targets import MembershipTargetIdentity, MembershipTargetKind
+from core.models import (
+    Membership,
+    MembershipLog,
+    MembershipRequest,
+    MembershipType,
+    MembershipTypeQuerySet,
+    Organization,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -23,30 +31,36 @@ _MEMBERSHIP_REVIEW_BADGE_COUNTS_TTL_SECONDS = 60
 
 @dataclass(frozen=True, slots=True)
 class MembershipRequestEligibility:
-    valid_membership_type_codes: set[str]
-    extendable_membership_type_codes: set[str]
     blocked_membership_type_codes: set[str]
     pending_membership_category_ids: set[str]
 
 
 @dataclass(frozen=True, slots=True)
-class PendingRequestContext:
-    entries: list[dict[str, object]]
-    by_category: dict[str, dict[str, object]]
-    category_ids: set[str]
-
-
-@dataclass(frozen=True, slots=True)
 class MembershipRequestabilityContext:
     requestable_codes_by_category: dict[str, set[str]]
-    requestable_rows: list[tuple[str, str]]
     membership_can_request_any: bool
 
 
-class FreeIPACallerMode(StrEnum):
-    raise_on_error = "raise_on_error"
-    log_and_continue = "log_and_continue"
-    best_effort = "best_effort"
+@dataclass(frozen=True, slots=True)
+class MembershipPanelEntry:
+    """A held membership and what its target may request for it next."""
+
+    membership: Membership
+    request_id: int | None
+    is_expiring_soon: bool
+    has_pending_request_in_category: bool
+    can_request_tier_change: bool
+    tier_change_membership_type_code: str
+
+
+@dataclass(frozen=True, slots=True)
+class MembershipPanel:
+    """The membership panel of a user profile or an organization page."""
+
+    entries: list[MembershipPanelEntry]
+    # Oldest first.
+    pending_requests: list[MembershipRequest]
+    can_request_any: bool
 
 
 class FreeIPAMissingUserPolicy(StrEnum):
@@ -64,40 +78,36 @@ class FreeIPAGroupRemovalOutcome(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class FreeIPARepresentativeSyncJournal:
-    targeted_group_cns: tuple[str, ...]
-    skipped_group_cns: tuple[str, ...]
+    """The group changes a representative sync made, so they can be rolled back."""
+
     old_removed_group_cns: tuple[str, ...]
     new_added_group_cns: tuple[str, ...]
 
 
-@dataclass(frozen=True, slots=True)
-class FreeIPARepresentativeSyncResult:
-    journal: FreeIPARepresentativeSyncJournal
-    failed_group_cns: tuple[str, ...]
-    failure_details: dict[str, str]
-
-
 class FreeIPARepresentativeSyncError(RuntimeError):
-    def __init__(self, result: FreeIPARepresentativeSyncResult) -> None:
-        self.result = result
-        details = ", ".join(f"{group_cn}: {message}" for group_cn, message in result.failure_details.items())
+    def __init__(self, *, journal: FreeIPARepresentativeSyncJournal, failure_details: dict[str, str]) -> None:
+        self.journal = journal
+        self.failure_details = failure_details
+        details = ", ".join(f"{group_cn}: {message}" for group_cn, message in failure_details.items())
         super().__init__(f"FreeIPA representative group sync failed: {details}")
 
 
-def membership_target_filter(
+def membership_target_identity(
     *,
     username: str | None = None,
     organization: Organization | None = None,
-) -> dict[str, object] | None:
+) -> MembershipTargetIdentity | None:
+    """The target named by exactly one of *username* or *organization*; None for a blank username."""
     if (username is None) == (organization is None):
         raise ValueError("Provide exactly one of username or organization.")
 
     if username is not None:
-        if not username:
-            return None
-        return {"target_username": username}
+        return MembershipTargetIdentity.for_user(username) if username else None
 
-    return {"target_organization": organization}
+    return MembershipTargetIdentity.for_organization(
+        organization_id=organization.pk,
+        organization_display_name=organization.name,
+    )
 
 
 def membership_request_queryset() -> QuerySet[MembershipRequest]:
@@ -106,28 +116,14 @@ def membership_request_queryset() -> QuerySet[MembershipRequest]:
 
 def latest_membership_request_for_target(
     *,
-    username: str | None = None,
-    organization: Organization | None = None,
-    organization_id: int | None = None,
+    target: MembershipTargetIdentity,
     membership_category_id: str | None = None,
     statuses: Iterable[str] | None = None,
 ) -> MembershipRequest | None:
-    has_username = username is not None
-    has_organization = organization is not None
-    has_organization_id = organization_id is not None
-    if sum([has_username, has_organization, has_organization_id]) != 1:
-        raise ValueError("Provide exactly one of username, organization, or organization_id.")
+    if not target.identifier:
+        return None
 
-    queryset = membership_request_queryset()
-    if has_username:
-        if not username:
-            return None
-        queryset = queryset.filter(requested_username=username)
-    elif has_organization:
-        queryset = queryset.filter(requested_organization=organization)
-    else:
-        queryset = queryset.filter(requested_organization_id=organization_id)
-
+    queryset = membership_request_queryset().filter(**target.for_membership_request_filter())
     if membership_category_id:
         queryset = queryset.filter(membership_type__category_id=membership_category_id)
 
@@ -147,86 +143,94 @@ def term_membership_request(
     lifecycle history. Every membership has one, even when granted directly
     (see create_approved_membership_request)."""
     return latest_membership_request_for_target(
-        username=None if target_organization is not None else target_username,
-        organization=target_organization,
+        target=MembershipTargetIdentity.from_target_fields(username=target_username, organization=target_organization),
         membership_category_id=membership_type.category_id,
         statuses=[MembershipRequest.Status.approved],
     )
-
-
-def _group_cns(group_cns: Iterable[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    targeted_group_cns: list[str] = []
-    skipped_group_cns: list[str] = []
-    seen: set[str] = set()
-
-    for group_cn in group_cns:
-        if not group_cn:
-            skipped_group_cns.append(group_cn)
-            continue
-        if group_cn in seen:
-            continue
-        seen.add(group_cn)
-        targeted_group_cns.append(group_cn)
-
-    return tuple(targeted_group_cns), tuple(skipped_group_cns)
-
-
-def _should_raise_for_failure(caller_mode: FreeIPACallerMode) -> bool:
-    return caller_mode == FreeIPACallerMode.raise_on_error
 
 
 def compute_membership_requestability_context(
     *,
     username: str | None = None,
     organization: Organization | None = None,
-    eligibility: MembershipRequestEligibility | None = None,
-    held_category_ids: set[str] | None = None,
+    eligibility: MembershipRequestEligibility,
+    held_category_ids: set[str],
 ) -> MembershipRequestabilityContext:
-    target_filter = membership_target_filter(username=username, organization=organization)
-    if target_filter is None:
-        return MembershipRequestabilityContext(
-            requestable_codes_by_category={},
-            requestable_rows=[],
-            membership_can_request_any=False,
-        )
-
-    resolved_eligibility = (
-        eligibility
-        if eligibility is not None
-        else get_membership_request_eligibility(username=username, organization=organization)
-    )
-    requestable_rows: list[tuple[str, str]] = list(
-        requestable_membership_types_for_target(
-            username=username,
-            organization=organization,
-            eligibility=resolved_eligibility,
-        ).values_list("category_id", "code")
-    )
-
     requestable_codes_by_category: dict[str, set[str]] = {}
-    for category_id, code in requestable_rows:
+    for category_id, code in requestable_membership_types_for_target(
+        username=username,
+        organization=organization,
+        eligibility=eligibility,
+    ).values_list("category_id", "code"):
         requestable_codes_by_category.setdefault(category_id, set()).add(code)
-
-    resolved_held_category_ids = (
-        held_category_ids
-        if held_category_ids is not None
-        else {
-            membership.membership_type.category_id
-            for membership in get_valid_memberships(username=username, organization=organization)
-        }
-    )
 
     # Other tiers of a held category are offered by the tier-change CTA, so the generic
     # "Request membership" action only counts categories the target does not hold yet.
-    membership_can_request_any = any(
-        category_id not in resolved_held_category_ids
-        for category_id, _code in requestable_rows
-    )
-
     return MembershipRequestabilityContext(
         requestable_codes_by_category=requestable_codes_by_category,
-        requestable_rows=requestable_rows,
-        membership_can_request_any=membership_can_request_any,
+        membership_can_request_any=any(
+            category_id not in held_category_ids for category_id in requestable_codes_by_category
+        ),
+    )
+
+
+def membership_panel(*, username: str | None = None, organization: Organization | None = None) -> MembershipPanel:
+    """The held memberships and open requests of a user or organization, with what it may request next."""
+    target = membership_target_identity(username=username, organization=organization)
+    if target is None:
+        return MembershipPanel(entries=[], pending_requests=[], can_request_any=False)
+
+    memberships = get_valid_memberships(username=username, organization=organization)
+    pending_requests = list(
+        MembershipRequest.objects.open()
+        .filter(**target.for_membership_request_filter())
+        .select_related("membership_type")
+        .order_by("requested_at", "pk")
+    )
+    pending_category_ids = {pending_request.membership_type.category_id for pending_request in pending_requests}
+    requestability = compute_membership_requestability_context(
+        username=username,
+        organization=organization,
+        eligibility=get_membership_request_eligibility(
+            username=username,
+            organization=organization,
+            memberships=memberships,
+        ),
+        held_category_ids={membership.membership_type.category_id for membership in memberships},
+    )
+    request_id_by_membership_type_id = resolve_request_ids_by_membership_type(
+        username=username,
+        organization=organization,
+        membership_type_ids={membership.membership_type_id for membership in memberships},
+    )
+    expiring_soon_by = expiring_soon_cutoff()
+
+    entries: list[MembershipPanelEntry] = []
+    for membership in memberships:
+        membership_type = membership.membership_type
+        requestable_codes = requestability.requestable_codes_by_category.get(membership_type.category_id, set())
+        has_pending_request_in_category = membership_type.category_id in pending_category_ids
+        entries.append(
+            MembershipPanelEntry(
+                membership=membership,
+                request_id=request_id_by_membership_type_id.get(membership.membership_type_id),
+                is_expiring_soon=membership.expires_at <= expiring_soon_by,
+                has_pending_request_in_category=has_pending_request_in_category,
+                can_request_tier_change=(
+                    any(code != membership_type.code for code in requestable_codes)
+                    and not has_pending_request_in_category
+                ),
+                tier_change_membership_type_code=suggest_tier_change_membership_type_code(
+                    current_membership_type=membership_type,
+                    requestable_codes=requestable_codes,
+                ),
+            )
+        )
+
+    return MembershipPanel(
+        entries=entries,
+        pending_requests=pending_requests,
+        can_request_any=requestability.membership_can_request_any,
     )
 
 
@@ -235,11 +239,12 @@ def sync_organization_representative_groups(
     old_representative: str,
     new_representative: str,
     group_cns: tuple[str, ...],
-    caller_mode: FreeIPACallerMode,
-    missing_user_policy: FreeIPAMissingUserPolicy,
-) -> FreeIPARepresentativeSyncResult:
-    targeted_group_cns, skipped_group_cns = _group_cns(group_cns)
+) -> FreeIPARepresentativeSyncJournal:
+    """Move *group_cns* from the old representative to the new one (either may be blank).
 
+    Raises FreeIPARepresentativeSyncError, carrying what was already changed, when any
+    group fails or a named representative is not in FreeIPA.
+    """
     old_user = FreeIPAUser.get(old_representative, respect_privacy=False) if old_representative else None
     new_user = FreeIPAUser.get(new_representative, respect_privacy=False) if new_representative else None
     old_groups = set(old_user.groups_list) if old_user is not None else set()
@@ -247,63 +252,35 @@ def sync_organization_representative_groups(
 
     old_removed_group_cns: list[str] = []
     new_added_group_cns: list[str] = []
-    failed_group_cns: list[str] = []
     failure_details: dict[str, str] = {}
 
-    for group_cn in targeted_group_cns:
+    for group_cn in group_cns:
         try:
             if old_representative:
                 if old_user is None:
-                    if missing_user_policy == FreeIPAMissingUserPolicy.treat_as_error:
-                        raise RuntimeError(f"old representative not found in FreeIPA: {old_representative}")
-                elif group_cn in old_groups:
+                    raise RuntimeError(f"old representative not found in FreeIPA: {old_representative}")
+                if group_cn in old_groups:
                     old_user.remove_from_group(group_name=group_cn)
                     old_groups.discard(group_cn)
                     old_removed_group_cns.append(group_cn)
 
             if new_representative:
                 if new_user is None:
-                    if missing_user_policy == FreeIPAMissingUserPolicy.treat_as_error:
-                        raise RuntimeError(f"new representative not found in FreeIPA: {new_representative}")
-                elif group_cn not in new_groups:
+                    raise RuntimeError(f"new representative not found in FreeIPA: {new_representative}")
+                if group_cn not in new_groups:
                     new_user.add_to_group(group_name=group_cn)
                     new_groups.add(group_cn)
                     new_added_group_cns.append(group_cn)
         except Exception as exc:
-            failed_group_cns.append(group_cn)
             failure_details[group_cn] = str(exc)
 
-    result = FreeIPARepresentativeSyncResult(
-        journal=FreeIPARepresentativeSyncJournal(
-            targeted_group_cns=targeted_group_cns,
-            skipped_group_cns=skipped_group_cns,
-            old_removed_group_cns=tuple(old_removed_group_cns),
-            new_added_group_cns=tuple(new_added_group_cns),
-        ),
-        failed_group_cns=tuple(failed_group_cns),
-        failure_details=failure_details,
+    journal = FreeIPARepresentativeSyncJournal(
+        old_removed_group_cns=tuple(old_removed_group_cns),
+        new_added_group_cns=tuple(new_added_group_cns),
     )
-
-    if failed_group_cns and _should_raise_for_failure(caller_mode):
-        raise FreeIPARepresentativeSyncError(result)
-
-    if failed_group_cns and caller_mode == FreeIPACallerMode.log_and_continue:
-        logger.warning(
-            "sync_organization_representative_groups completed with failures old=%r new=%r failed=%r",
-            old_representative,
-            new_representative,
-            failed_group_cns,
-        )
-
-    return result
-
-
-def is_freeipa_noop_error(*, error: Exception, is_add: bool) -> bool:
-    """Whether FreeIPA rejected a group change because it was already in effect."""
-    text = str(error).lower()
-    if is_add:
-        return "already" in text and "member" in text
-    return "not" in text and "member" in text
+    if failure_details:
+        raise FreeIPARepresentativeSyncError(journal=journal, failure_details=failure_details)
+    return journal
 
 
 def sync_organization_representative_membership_groups(
@@ -313,84 +290,43 @@ def sync_organization_representative_membership_groups(
     old_group_cn_to_remove: str | None,
     membership_request_id: int | None,
     log_prefix: str,
-    caller_mode: FreeIPACallerMode,
-    missing_user_policy: FreeIPAMissingUserPolicy,
 ) -> None:
     """Apply representative-group side effects for an org membership transition.
 
-    This keeps the old-group cleanup and new-group sync semantics aligned
-    between the approval workflow and importer without merging their broader
-    policy differences.
+    Runs after commit, so failures are logged for the reconcile command to repair
+    rather than raised.
     """
 
     if old_group_cn_to_remove:
-        try:
-            old_outcome = remove_user_from_group_if_present(
-                username=representative_username,
-                group_cn=old_group_cn_to_remove,
-                caller_mode=caller_mode,
-                missing_user_policy=missing_user_policy,
+        old_outcome = remove_user_from_group_if_present(
+            username=representative_username,
+            group_cn=old_group_cn_to_remove,
+        )
+        if old_outcome in {FreeIPAGroupRemovalOutcome.failed, FreeIPAGroupRemovalOutcome.user_not_found}:
+            logger.error(
+                "%s: on_commit old-group cleanup failed request_id=%s org_rep=%r group_cn=%r outcome=%s",
+                log_prefix,
+                membership_request_id,
+                representative_username,
+                old_group_cn_to_remove,
+                old_outcome,
             )
-        except Exception as exc:
-            if is_freeipa_noop_error(error=exc, is_add=False):
-                logger.info(
-                    "astra.membership.freeipa_group.not_member group_cn=%r outcome=noop",
-                    old_group_cn_to_remove,
-                    extra={
-                        "event": "astra.freeipa.group.mutation",
-                        "component": "membership",
-                        "outcome": "not_member",
-                    },
-                )
-            else:
-                logger.exception(
-                    "%s: on_commit old-group cleanup failed request_id=%s org_rep=%r group_cn=%r",
-                    log_prefix,
-                    membership_request_id,
-                    representative_username,
-                    old_group_cn_to_remove,
-                    extra=current_exception_log_fields(),
-                )
-        else:
-            if old_outcome == FreeIPAGroupRemovalOutcome.failed:
-                logger.error(
-                    "%s: on_commit old-group cleanup returned failed request_id=%s org_rep=%r group_cn=%r",
-                    log_prefix,
-                    membership_request_id,
-                    representative_username,
-                    old_group_cn_to_remove,
-                )
 
     try:
         sync_organization_representative_groups(
             old_representative="",
             new_representative=representative_username,
             group_cns=group_cns,
-            caller_mode=caller_mode,
-            missing_user_policy=missing_user_policy,
         )
-    except Exception as exc:
-        if is_freeipa_noop_error(error=exc, is_add=True) or is_freeipa_noop_error(error=exc, is_add=False):
-            noop_outcome = "already_member" if is_freeipa_noop_error(error=exc, is_add=True) else "not_member"
-            logger.info(
-                "astra.membership.freeipa_group.%s group_cn=%r outcome=noop",
-                noop_outcome,
-                ",".join(group_cns),
-                extra={
-                    "event": "astra.freeipa.group.mutation",
-                    "component": "membership",
-                    "outcome": noop_outcome,
-                },
-            )
-        else:
-            logger.exception(
-                "%s: on_commit representative sync failed request_id=%s org_rep=%r group_cn=%r",
-                log_prefix,
-                membership_request_id,
-                representative_username,
-                ",".join(group_cns),
-                extra=current_exception_log_fields(),
-            )
+    except Exception:
+        logger.exception(
+            "%s: on_commit representative sync failed request_id=%s org_rep=%r group_cn=%r",
+            log_prefix,
+            membership_request_id,
+            representative_username,
+            ",".join(group_cns),
+            extra=current_exception_log_fields(),
+        )
 
 
 def rollback_organization_representative_groups(
@@ -432,63 +368,20 @@ def rollback_organization_representative_groups(
             )
 
 
-def remove_user_from_group_if_present(
-    *,
-    username: str,
-    group_cn: str,
-    caller_mode: FreeIPACallerMode,
-    missing_user_policy: FreeIPAMissingUserPolicy,
-) -> FreeIPAGroupRemovalOutcome:
-    """Remove *username* from *group_cn* if they are in it.
-
-    Only representative sync uses the raising caller modes, so their failures are
-    reported as ``FreeIPARepresentativeSyncError``.
-    """
+def remove_user_from_group_if_present(*, username: str, group_cn: str) -> FreeIPAGroupRemovalOutcome:
+    """Remove *username* from *group_cn* if they are in it. FreeIPA errors are logged and
+    reported as ``failed``, never raised: callers decide what a failure means for them."""
     if not username or not group_cn:
         return FreeIPAGroupRemovalOutcome.noop_blank_input
 
-    user = FreeIPAUser.get(username, respect_privacy=False)
-    if user is None:
-        outcome = FreeIPAGroupRemovalOutcome.user_not_found
-        if (
-            missing_user_policy == FreeIPAMissingUserPolicy.treat_as_error
-            and _should_raise_for_failure(caller_mode)
-        ):
-            raise FreeIPARepresentativeSyncError(
-                FreeIPARepresentativeSyncResult(
-                    journal=FreeIPARepresentativeSyncJournal(
-                        targeted_group_cns=(group_cn,),
-                        skipped_group_cns=(),
-                        old_removed_group_cns=(),
-                        new_added_group_cns=(),
-                    ),
-                    failed_group_cns=(group_cn,),
-                    failure_details={
-                        group_cn: f"user not found in FreeIPA: {username}",
-                    },
-                )
-            )
-        return outcome
-
-    if group_cn not in user.groups_list:
-        return FreeIPAGroupRemovalOutcome.already_not_member
-
     try:
+        user = FreeIPAUser.get(username, respect_privacy=False)
+        if user is None:
+            return FreeIPAGroupRemovalOutcome.user_not_found
+        if group_cn not in user.groups_list:
+            return FreeIPAGroupRemovalOutcome.already_not_member
         user.remove_from_group(group_name=group_cn)
-    except Exception as exc:
-        if _should_raise_for_failure(caller_mode):
-            raise FreeIPARepresentativeSyncError(
-                FreeIPARepresentativeSyncResult(
-                    journal=FreeIPARepresentativeSyncJournal(
-                        targeted_group_cns=(group_cn,),
-                        skipped_group_cns=(),
-                        old_removed_group_cns=(),
-                        new_added_group_cns=(),
-                    ),
-                    failed_group_cns=(group_cn,),
-                    failure_details={group_cn: str(exc)},
-                )
-            ) from exc
+    except Exception:
         logger.exception(
             "remove_user_from_group_if_present failed username=%s group_cn=%s",
             username,
@@ -500,22 +393,24 @@ def remove_user_from_group_if_present(
     return FreeIPAGroupRemovalOutcome.removed
 
 
-def revoke_membership_group_access(membership: Membership) -> bool:
-    """Remove whoever holds *membership* in FreeIPA from its tier's group: the member, or the
-    organization's representative. False only when FreeIPA failed.
+def revoke_membership_group_access(
+    membership: Membership,
+    *,
+    missing_user_policy: FreeIPAMissingUserPolicy,
+) -> bool:
+    """Remove the membership's group holder from its tier's group. False only when FreeIPA
+    failed, or when the holder is not in FreeIPA and *missing_user_policy* treats that as an
+    error.
 
-    Nothing to revoke (a tier without a group, a holder not in FreeIPA or already out of the
-    group) is a success, so the membership can still be terminated.
+    Otherwise nothing to revoke (a tier without a group, a holder already out of the group) is a
+    success, so the membership can still be ended.
     """
-    organization = membership.target_organization
-    holder = organization.representative if organization is not None else membership.target_username
-    outcome = remove_user_from_group_if_present(
-        username=holder,
-        group_cn=membership.membership_type.group_cn,
-        caller_mode=FreeIPACallerMode.best_effort,
-        missing_user_policy=FreeIPAMissingUserPolicy.treat_as_noop,
-    )
-    if outcome == FreeIPAGroupRemovalOutcome.failed:
+    holder = membership.group_holder
+    outcome = remove_user_from_group_if_present(username=holder, group_cn=membership.membership_type.group_cn)
+    if outcome == FreeIPAGroupRemovalOutcome.failed or (
+        outcome == FreeIPAGroupRemovalOutcome.user_not_found
+        and missing_user_policy == FreeIPAMissingUserPolicy.treat_as_error
+    ):
         logger.error(
             "revoke_membership_group_access failed membership_id=%s holder=%r group_cn=%r",
             membership.pk,
@@ -526,21 +421,27 @@ def revoke_membership_group_access(membership: Membership) -> bool:
     return True
 
 
-def terminate_membership(*, membership: Membership, actor_username: str) -> bool:
+def terminate_membership(
+    *,
+    membership: Membership,
+    actor_username: str,
+    reason_category: str = "",
+) -> MembershipLog | None:
     """Revoke the membership's FreeIPA access, then log and note its termination.
 
-    False, with nothing recorded, when FreeIPA failed: a termination recorded while
-    FreeIPA still grants access would be a lie.
+    None, with nothing recorded, when FreeIPA failed: a termination recorded while
+    FreeIPA still grants access would be a lie. *reason_category* is the member's own
+    reason when they leave.
     """
-    if not revoke_membership_group_access(membership):
-        return False
-    MembershipLog.create_for_termination(
+    if not revoke_membership_group_access(membership, missing_user_policy=FreeIPAMissingUserPolicy.treat_as_noop):
+        return None
+    return MembershipLog.create_for_termination(
         actor_username=actor_username,
         membership_type=membership.membership_type,
         target_username=membership.target_username,
         target_organization=membership.target_organization,
+        reason_category=reason_category,
     )
-    return True
 
 
 def get_valid_memberships(
@@ -550,30 +451,11 @@ def get_valid_memberships(
 ) -> list[Membership]:
     """Return the current unexpired active memberships for a user or organization."""
 
-    search = membership_target_filter(username=username, organization=organization)
-    if search is None:
+    target = membership_target_identity(username=username, organization=organization)
+    if target is None:
         return []
 
-    memberships = (
-        Membership.objects.select_related("membership_type", "membership_type__category")
-        .filter(**search)
-        .active()
-        .order_by(
-            Case(
-                When(membership_type__category_id="sponsorship", then=Value(0)),
-                When(membership_type__category_id="mirror", then=Value(1)),
-                default=Value(2),
-                output_field=IntegerField(),
-            ),
-            "membership_type__category__sort_order",
-            "membership_type__category__name",
-            "membership_type__sort_order",
-            "membership_type__code",
-            "membership_type__pk",
-        )
-    )
-
-    return list(memberships)
+    return list(Membership.objects.filter(**target.for_membership_filter()).active().ordered_for_display())
 
 
 def get_valid_memberships_by_organization_ids(*, organization_ids: Iterable[int]) -> dict[int, list[Membership]]:
@@ -583,25 +465,7 @@ def get_valid_memberships_by_organization_ids(*, organization_ids: Iterable[int]
     if not normalized_org_ids:
         return {}
 
-    memberships = (
-        Membership.objects.select_related("membership_type", "membership_type__category")
-        .filter(target_organization_id__in=normalized_org_ids)
-        .active()
-        .order_by(
-            "target_organization_id",
-            Case(
-                When(membership_type__category_id="sponsorship", then=Value(0)),
-                When(membership_type__category_id="mirror", then=Value(1)),
-                default=Value(2),
-                output_field=IntegerField(),
-            ),
-            "membership_type__category__sort_order",
-            "membership_type__category__name",
-            "membership_type__sort_order",
-            "membership_type__code",
-            "membership_type__pk",
-        )
-    )
+    memberships = Membership.objects.filter(target_organization_id__in=normalized_org_ids).active().ordered_for_display()
 
     memberships_by_organization_id: dict[int, list[Membership]] = defaultdict(list)
     for membership in memberships:
@@ -613,33 +477,6 @@ def get_valid_memberships_by_organization_ids(*, organization_ids: Iterable[int]
     }
 
 
-def remove_user_from_group(*, username: str, group_cn: str) -> bool:
-    if not username or not group_cn:
-        return False
-
-    user = FreeIPAUser.get(username, respect_privacy=False)
-    if user is None:
-        logger.warning(
-            "remove_user_from_group: user not found username=%s group_cn=%s",
-            username,
-            group_cn,
-        )
-        return False
-
-    try:
-        user.remove_from_group(group_name=group_cn)
-    except Exception:
-        logger.exception(
-            "remove_user_from_group: failed to remove user from group username=%s group_cn=%s",
-            username,
-            group_cn,
-            extra=current_exception_log_fields(),
-        )
-        return False
-
-    return True
-
-
 def resolve_request_ids_by_membership_type(
     *,
     username: str | None = None,
@@ -648,9 +485,10 @@ def resolve_request_ids_by_membership_type(
 ) -> dict[str, int]:
     """Resolve approved request IDs for each membership type for a user or organization."""
 
-    target_filter = membership_target_filter(username=username, organization=organization)
-    if target_filter is None:
+    target = membership_target_identity(username=username, organization=organization)
+    if target is None:
         return {}
+    target_filter = target.for_membership_filter()
 
     if membership_type_ids is None:
         membership_type_ids = Membership.objects.filter(**target_filter).values_list("membership_type_id", flat=True)
@@ -680,17 +518,12 @@ def resolve_request_ids_by_membership_type(
 
     missing = membership_type_id_set - request_id_by_membership_type_id.keys()
     if missing:
-        request_filters: dict[str, object] = {
-            "membership_type_id__in": missing,
-            "status": MembershipRequest.Status.approved,
-        }
-        if "target_username" in target_filter:
-            request_filters["requested_username"] = target_filter["target_username"]
-        else:
-            request_filters["requested_organization"] = target_filter["target_organization"]
-
         approved_requests = (
-            MembershipRequest.objects.filter(**request_filters)
+            MembershipRequest.objects.filter(
+                **target.for_membership_request_filter(),
+                membership_type_id__in=missing,
+                status=MembershipRequest.Status.approved,
+            )
             .only("pk", "membership_type_id", "decided_at", "requested_at")
             .order_by("-decided_at", "-requested_at", "-pk")
         )
@@ -698,63 +531,6 @@ def resolve_request_ids_by_membership_type(
             request_id_by_membership_type_id.setdefault(req.membership_type_id, int(req.pk))
 
     return request_id_by_membership_type_id
-
-
-def index_pending_requests_by_category(
-    pending_requests: Iterable[MembershipRequest],
-) -> dict[str, MembershipRequest]:
-    """Index pending requests by category with deterministic first-wins semantics.
-
-    Callers must order ``pending_requests`` explicitly for their chosen behavior.
-    For example, order newest-first to select the most recent request per category.
-    """
-    indexed: dict[str, MembershipRequest] = {}
-    for pending_request in pending_requests:
-        category_id = pending_request.membership_type.category_id
-        if category_id not in indexed:
-            indexed[category_id] = pending_request
-    return indexed
-
-
-def pending_request_context_entry(
-    pending_request: MembershipRequest,
-    *,
-    is_organization: bool,
-) -> dict[str, object]:
-    return {
-        "membership_type": pending_request.membership_type,
-        "requested_at": pending_request.requested_at,
-        "pk": pending_request.pk,
-        "request_id": pending_request.pk,
-        "status": pending_request.status,
-        "on_hold_at": pending_request.on_hold_at,
-        "is_organization": is_organization,
-        "organization_name": pending_request.organization_display_name if is_organization else "",
-    }
-
-
-def build_pending_request_context(
-    pending_requests: Iterable[MembershipRequest],
-    *,
-    is_organization: bool,
-) -> PendingRequestContext:
-    """Build the canonical pending-request display context used by profile-like pages."""
-
-    ordered_pending_requests = list(pending_requests)
-    entries = [
-        pending_request_context_entry(pending_request, is_organization=is_organization)
-        for pending_request in ordered_pending_requests
-    ]
-    by_category_requests = index_pending_requests_by_category(ordered_pending_requests)
-    by_category = {
-        category_id: pending_request_context_entry(pending_request, is_organization=is_organization)
-        for category_id, pending_request in by_category_requests.items()
-    }
-    return PendingRequestContext(
-        entries=entries,
-        by_category=by_category,
-        category_ids=set(by_category),
-    )
 
 
 def _normalize_live_usernames(
@@ -914,8 +690,7 @@ def memberships_with_open_request(memberships: Iterable[Membership]) -> dict[int
     """The oldest pending or on-hold request in the same category, by pk of each of *memberships* that has one."""
     memberships = list(memberships)
     open_requests = (
-        MembershipRequest.objects.filter(
-            status__in=[MembershipRequest.Status.pending, MembershipRequest.Status.on_hold],
+        MembershipRequest.objects.open().filter(
             membership_type__category_id__in={membership.membership_type.category_id for membership in memberships},
         )
         .select_related("membership_type")
@@ -977,37 +752,33 @@ def get_membership_request_eligibility(
     *,
     username: str | None = None,
     organization: Organization | None = None,
+    memberships: list[Membership] | None = None,
 ) -> MembershipRequestEligibility:
-    """Return request-eligibility sets for a user or organization target."""
+    """Return request-eligibility sets for a user or organization target.
 
-    memberships = get_valid_memberships(username=username, organization=organization)
-    valid_membership_type_codes = {membership.membership_type_id for membership in memberships}
+    *memberships* are the target's valid memberships, when the caller has already loaded them.
+    """
+
+    if memberships is None:
+        memberships = get_valid_memberships(username=username, organization=organization)
+    # A held tier can only be requested again (renewed) once it is expiring soon.
     expiring_soon_by = expiring_soon_cutoff()
-    extendable_membership_type_codes = {
-        membership.membership_type_id
-        for membership in memberships
-        if membership.expires_at <= expiring_soon_by
+    blocked_membership_type_codes = {
+        membership.membership_type_id for membership in memberships if membership.expires_at > expiring_soon_by
     }
-    blocked_membership_type_codes = valid_membership_type_codes - extendable_membership_type_codes
 
-    target_filter = membership_target_filter(username=username, organization=organization)
-    if target_filter is None:
-        pending_membership_category_ids: set[str] = set()
-    else:
-        pending_filters: dict[str, object] = {
-            "status__in": [MembershipRequest.Status.pending, MembershipRequest.Status.on_hold],
-        }
-        if "target_username" in target_filter:
-            pending_filters["requested_username"] = target_filter["target_username"]
-        else:
-            pending_filters["requested_organization"] = target_filter["target_organization"]
-        pending_membership_category_ids = set(
-            MembershipRequest.objects.filter(**pending_filters).values_list("membership_type__category_id", flat=True)
+    target = membership_target_identity(username=username, organization=organization)
+    pending_membership_category_ids: set[str] = (
+        set(
+            MembershipRequest.objects.open()
+            .filter(**target.for_membership_request_filter())
+            .values_list("membership_type__category_id", flat=True)
         )
+        if target is not None
+        else set()
+    )
 
     return MembershipRequestEligibility(
-        valid_membership_type_codes=valid_membership_type_codes,
-        extendable_membership_type_codes=extendable_membership_type_codes,
         blocked_membership_type_codes=blocked_membership_type_codes,
         pending_membership_category_ids=pending_membership_category_ids,
     )
@@ -1017,28 +788,22 @@ def requestable_membership_types_for_target(
     *,
     username: str | None = None,
     organization: Organization | None = None,
-    eligibility: MembershipRequestEligibility | None = None,
-):
+    eligibility: MembershipRequestEligibility,
+) -> MembershipTypeQuerySet:
     """Return membership types currently requestable for the selected target."""
 
-    target_filter = membership_target_filter(username=username, organization=organization)
-    if target_filter is None:
+    target = membership_target_identity(username=username, organization=organization)
+    if target is None:
         return MembershipType.objects.none()
 
-    resolved_eligibility = (
-        eligibility
-        if eligibility is not None
-        else get_membership_request_eligibility(username=username, organization=organization)
-    )
-
     base = MembershipType.objects.filter(enabled=True)
-    if "target_username" in target_filter:
+    if target.kind == MembershipTargetKind.user:
         base = base.filter(category__is_individual=True)
     else:
         base = base.filter(category__is_organization=True)
 
     return (
-        base.exclude(code__in=resolved_eligibility.blocked_membership_type_codes)
-        .exclude(category_id__in=resolved_eligibility.pending_membership_category_ids)
+        base.exclude(code__in=eligibility.blocked_membership_type_codes)
+        .exclude(category_id__in=eligibility.pending_membership_category_ids)
         .exclude(group_cn="")
     )

@@ -6,7 +6,6 @@
 
 {% block extra_head %}
   {{ block.super }}
-  {% vite_hmr_client %}
   {% vite_asset 'src/entrypoints/registration.ts' %}
 {% endblock %}
 
@@ -15,12 +14,11 @@
 {% block content %}
 <div
   data-register-confirm-root=""
-  data-register-confirm-api-url="{{ register_confirm_api_url }}"
   data-register-confirm-submit-url="{{ register_confirm_submit_url }}"
   data-register-confirm-login-url="{{ register_confirm_login_url }}"
-  data-register-confirm-csrf-token="{{ register_confirm_csrf_token }}"
+  data-register-confirm-csrf-token="{{ csrf_token }}"
 >
-  <script type="application/json" data-registration-initial-payload>{{ register_confirm_initial_payload_json|safe }}</script>
+  {{ register_confirm_initial_payload|json_script:"registration-initial-payload" }}
   <div class="text-muted">Loading email validation details...</div>
 </div>
 {% endblock %}

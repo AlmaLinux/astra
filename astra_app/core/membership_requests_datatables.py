@@ -1,11 +1,7 @@
 from collections.abc import Callable, Mapping, Sequence
-from datetime import datetime
 from typing import NotRequired, TypedDict
 
 from django.db.models import Prefetch, Q, QuerySet
-from django.templatetags.static import static
-from django.utils.formats import date_format
-from django.utils.timezone import localtime
 
 from core.avatar_providers import resolve_avatar_urls_for_users
 from core.freeipa.user import FreeIPAUser
@@ -14,18 +10,15 @@ from core.membership_constants import MembershipCategoryCode
 from core.membership_dues import request_dues_payloads
 from core.membership_notes import CUSTOS, last_votes
 from core.membership_notes_timeline import (
-    EmailModal,
     TimelineEntry,
-    TimelineGroup,
-    _avatar_users_by_username,
-    _email_id_from_action,
-    _email_modals_for_notes,
     _group_timeline_entries,
     _normalize_response_snapshot,
     _request_resubmitted_new_snapshots_by_note_id,
     _timeline_entries_for_notes,
+    contacted_emails_for_notes,
+    note_email_id,
 )
-from core.membership_response_display import membership_response_value
+from core.membership_response_display import membership_request_response_items
 from core.models import Membership, MembershipLog, MembershipRequest, Note, Organization
 from core.views_utils import _normalize_str
 
@@ -44,12 +37,6 @@ class MembershipRequestRow(TypedDict):
     # Added for the pending and on-hold queues.
     is_renewal: NotRequired[bool]
     dues: NotRequired[dict[str, int | None] | None]
-
-
-def _format_membership_timestamp_display(value: datetime | None) -> str:
-    if value is None:
-        return ""
-    return date_format(localtime(value), "Y-m-d H:i")
 
 
 def resolve_requested_by(
@@ -235,13 +222,7 @@ def _load_active_membership_target_sets(
 
 
 def _build_filter_options(*, filter_counts: Mapping[str, int]) -> list[dict[str, object]]:
-    return [
-        {"value": "all", "label": "All", "count": filter_counts["all"]},
-        {"value": "renewals", "label": "Renewals", "count": filter_counts["renewals"]},
-        {"value": "sponsorships", "label": "Sponsorships", "count": filter_counts["sponsorships"]},
-        {"value": "individuals", "label": "Individuals", "count": filter_counts["individuals"]},
-        {"value": "mirrors", "label": "Mirrors", "count": filter_counts["mirrors"]},
-    ]
+    return [{"value": value, "count": count} for value, count in filter_counts.items()]
 
 
 def build_pending_membership_request_queue(
@@ -359,25 +340,6 @@ def build_on_hold_membership_request_queue(
     }
 
 
-def build_datatables_payload(
-    *,
-    rows: Sequence[MembershipRequestRow],
-    records_total: int,
-    draw: int,
-) -> dict[str, object]:
-    return {
-        "draw": draw,
-        "recordsTotal": records_total,
-        "recordsFiltered": len(rows),
-        "data": [
-            serialize_membership_request_row(
-                row=row,
-            )
-            for row in rows
-        ],
-    }
-
-
 def serialize_membership_request_row(
     *,
     row: MembershipRequestRow,
@@ -412,7 +374,7 @@ def serialize_membership_request_row(
         },
         "is_renewal": row.get("is_renewal", False),
         "dues": row.get("dues"),
-        "responses": build_response_items(membership_request=membership_request),
+        "responses": membership_request_response_items(membership_request),
     }
 
 
@@ -420,22 +382,17 @@ def build_target_payload(*, row: MembershipRequestRow) -> dict[str, object]:
     membership_request = row["r"]
     if membership_request.is_organization_target:
         organization = row.get("organization")
-        organization_name = membership_request.organization_display_name or "(unknown organization)"
         return {
             "kind": "organization",
-            "label": organization_name,
-            "secondary_label": "",
+            "name": membership_request.organization_display_name,
             "organization_id": organization.pk if organization is not None else None,
             "deleted": organization is None,
         }
 
-    requested_username = membership_request.requested_username
-    full_name = row["full_name"]
     return {
         "kind": "user",
-        "label": full_name or requested_username,
-        "secondary_label": requested_username if full_name else "",
-        "username": requested_username,
+        "username": membership_request.requested_username,
+        "full_name": row["full_name"],
         # User rows are only built for users still in FreeIPA.
         "deleted": False,
     }
@@ -447,29 +404,7 @@ def build_on_hold_state(*, membership_request: MembershipRequest) -> str | None:
     return membership_request.on_hold_at.isoformat()
 
 
-def build_response_items(*, membership_request: MembershipRequest) -> list[dict[str, str]]:
-    items: list[dict[str, str]] = []
-    for response_row in _normalize_response_snapshot(membership_request.responses):
-        for question, value in response_row.items():
-            items.append(
-                {
-                    "question": question,
-                    "answer_html": str(membership_response_value(value, question)),
-                }
-            )
-    return items
-
-
-def build_note_summary(
-    *,
-    notes: Sequence[Note],
-    current_username: str,
-    review_permissions: Mapping[str, bool],
-) -> dict[str, object] | None:
-    can_view = bool(review_permissions.get("membership_can_view", False))
-    if not can_view:
-        return None
-
+def build_note_summary(*, notes: Sequence[Note], current_username: str) -> dict[str, object]:
     votes_by_user = last_votes(notes)
     approvals = sum(1 for vote in votes_by_user.values() if vote == "approve")
     disapprovals = sum(1 for vote in votes_by_user.values() if vote == "disapprove")
@@ -487,32 +422,24 @@ def build_note_details(
     *,
     notes: list[Note],
     current_username: str,
-    review_permissions: Mapping[str, bool],
-    membership_request: MembershipRequest | None = None,
-    current_responses_by_request_id: Mapping[int, list[dict[str, str]]] | None = None,
-) -> dict[str, object] | None:
-    can_view = bool(review_permissions.get("membership_can_view", False))
-    if not can_view:
-        return None
+    membership_request_id: int | None,
+) -> dict[str, object]:
+    """The notes timeline of one request, or (membership_request_id None) of all a target's requests."""
+    responses_by_request_id = {
+        pk: _normalize_response_snapshot(responses)
+        for pk, responses in MembershipRequest.objects.filter(
+            pk__in={note.membership_request_id for note in notes}
+        ).values_list("pk", "responses")
+    }
 
-    include_membership_request_links = membership_request is None
-
-    responses_by_request_id = dict(current_responses_by_request_id or {})
-    if membership_request is not None:
-        responses_by_request_id[int(membership_request.pk)] = _normalize_response_snapshot(membership_request.responses)
-    if not responses_by_request_id:
-        request_ids = sorted({int(note.membership_request_id) for note in notes if note.membership_request_id is not None})
-        if request_ids:
-            for membership_request_id, responses in MembershipRequest.objects.filter(pk__in=request_ids).values_list("pk", "responses"):
-                responses_by_request_id[int(membership_request_id)] = _normalize_response_snapshot(responses)
-
-    author_usernames = {note.username.lower() for note in notes if note.username and note.username != CUSTOS}
-    if membership_request is None:
-        users_by_username = FreeIPAUser.find_lightweight_by_usernames(author_usernames)
+    author_usernames = {note.username for note in notes if note.username and note.username != CUSTOS}
+    # FreeIPAUser.get is cached and one request has few authors; a target's history batches the lookup.
+    if membership_request_id is None:
+        authors = list(FreeIPAUser.find_lightweight_by_usernames(author_usernames).values())
     else:
-        users_by_username = _avatar_users_by_username(notes)
+        authors = [user for username in author_usernames if (user := FreeIPAUser.get(username)) is not None]
     avatar_url_by_username, _avatar_resolution_count, _avatar_fallback_count = resolve_avatar_urls_for_users(
-        list(users_by_username.values()),
+        authors,
         width=40,
         height=40,
     )
@@ -524,114 +451,41 @@ def build_note_details(
             notes,
             current_responses_by_request_id=responses_by_request_id,
         ),
-        avatar_users_by_username=users_by_username,
     )
-    groups = _group_timeline_entries(entries)
-    contacted_email_by_id = {modal["email_id"]: modal for modal in _email_modals_for_notes(notes)}
+    contacted_emails = contacted_emails_for_notes(notes)
+
+    groups: list[dict[str, object]] = []
+    for group in _group_timeline_entries(entries):
+        header_entry = group["header_entry"]
+        group_payload: dict[str, object] = {
+            "username": header_entry["note"].username,
+            "is_self": group["is_self"],
+            "is_custos": header_entry["is_custos"],
+            "timestamp": header_entry["note"].timestamp.isoformat(),
+            "entries": [_serialize_note_entry(entry, contacted_emails) for entry in group["entries"]],
+        }
+        # A target's history spans requests, so each group links to its own.
+        if membership_request_id is None:
+            group_payload["membership_request_id"] = group["membership_request_id"]
+        groups.append(group_payload)
 
     return {
-        "groups": [
-            serialize_note_group(
-                group=group,
-                include_membership_request_links=include_membership_request_links,
-                avatar_url_by_username=avatar_url_by_username,
-                contacted_email_by_id=contacted_email_by_id,
-            )
-            for group in groups
-        ],
+        "groups": groups,
+        "avatar_urls": {username.lower(): url for username, url in avatar_url_by_username.items() if url},
     }
 
 
-def serialize_note_group(
-    *,
-    group: TimelineGroup,
-    include_membership_request_links: bool,
-    avatar_url_by_username: dict[str, str],
-    contacted_email_by_id: dict[int, EmailModal],
-) -> dict[str, object]:
-    header_entry = group["header_entry"]
-    note = header_entry["note"]
-    username = note.username
-    normalized_username = username.lower()
-    avatar_url = ""
-    avatar_kind = "default"
-    if header_entry["is_custos"]:
-        avatar_kind = "custos"
-        avatar_url = static("core/images/almalinux-logo.svg")
-    elif normalized_username and normalized_username in avatar_url_by_username:
-        avatar_kind = "user"
-        avatar_url = avatar_url_by_username[normalized_username]
-
-    payload: dict[str, object] = {
-        "username": username,
-        "display_username": header_entry["display_username"],
-        "is_self": group["is_self"],
-        "is_custos": header_entry["is_custos"],
-        "avatar_kind": avatar_kind,
-        "avatar_url": avatar_url,
-        "timestamp": note.timestamp.isoformat(),
-        "timestamp_display": _format_membership_timestamp_display(note.timestamp),
-        "entries": [
-            serialize_note_entry(entry=entry, contacted_email_by_id=contacted_email_by_id)
-            for entry in group["entries"]
-        ],
-    }
-    if include_membership_request_links:
-        payload["membership_request_id"] = header_entry["membership_request_id"]
-    return payload
-
-
-def _serialize_contacted_email_detail(email_modal: EmailModal) -> dict[str, object]:
-    return {
-        "email_id": email_modal["email_id"],
-        "from_email": email_modal["from_email"],
-        "to": email_modal["to"],
-        "cc": email_modal["cc"],
-        "bcc": email_modal["bcc"],
-        "reply_to": email_modal["reply_to"],
-        "headers": [list(header) for header in email_modal["headers"]],
-        "subject": email_modal["subject"],
-        "html": email_modal["html"],
-        "text": email_modal["text"],
-        "recipient_delivery_summary": email_modal["recipient_delivery_summary"],
-        "recipient_delivery_summary_note": email_modal["recipient_delivery_summary_note"],
-        "logs": [
-            {
-                "date": log["date"].isoformat(),
-                "date_display": _format_membership_timestamp_display(log["date"]),
-                "status": log["status"],
-                "message": log["message"],
-                "exception_type": log["exception_type"],
-            }
-            for log in email_modal["logs"]
-        ],
-    }
-
-
-def serialize_note_entry(
-    *,
-    entry: TimelineEntry,
-    contacted_email_by_id: dict[int, EmailModal],
-) -> dict[str, object]:
+def _serialize_note_entry(entry: TimelineEntry, contacted_emails: Mapping[int, dict[str, object]]) -> dict[str, object]:
     note = entry["note"]
-    payload: dict[str, object] = {
-        "kind": entry["kind"],
-        # None means the viewer's own bubble, which uses the default colours.
-        "bubble_style": entry["bubble_style"] or "",
-    }
-    if entry["kind"] == "action":
-        payload["label"] = entry["label"]
-        payload["icon"] = entry["icon"]
-        payload["request_resubmitted_diff_rows"] = entry.get("request_resubmitted_diff_rows", [])
-        payload["note_id"] = note.pk
-        if note.action["type"] == "representative_changed":
-            payload["representative"] = {"old": note.action["old"], "new": note.action["new"]}
-        email_id = _email_id_from_action(note.action)
-        if email_id is not None and email_id in contacted_email_by_id:
-            payload["contacted_email"] = _serialize_contacted_email_detail(contacted_email_by_id[email_id])
+    payload: dict[str, object] = {"kind": entry["kind"], "note_id": note.pk}
+    if entry["kind"] == "message":
+        payload["rendered_html"] = entry["rendered_content"]
         return payload
 
-    payload["rendered_html"] = entry["rendered_content"]
-    payload["is_self"] = entry["is_self"]
-    payload["is_custos"] = entry["is_custos"]
+    # The UI words the action; the replaced answers reach it as diff rows instead.
+    payload["action"] = {key: value for key, value in note.action.items() if key != "old_responses"}
+    payload["request_resubmitted_diff_rows"] = entry.get("request_resubmitted_diff_rows", [])
+    email_id = note_email_id(note)
+    if email_id in contacted_emails:
+        payload["contacted_email"] = contacted_emails[email_id]
     return payload

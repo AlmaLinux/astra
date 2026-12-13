@@ -1,4 +1,4 @@
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import MembershipRequestActionModal from "../components/MembershipRequestActionModal.vue";
@@ -18,7 +18,6 @@ describe("MembershipRequestActionModal", () => {
     const wrapper = mount(MembershipRequestActionModal, {
       props: {
         action: rejectAction,
-        csrfToken: "csrf-token",
       },
     });
 
@@ -39,6 +38,7 @@ describe("MembershipRequestActionModal", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   function buttonByText(wrapper: ReturnType<typeof mount>, text: string) {
@@ -60,7 +60,6 @@ describe("MembershipRequestActionModal", () => {
     const wrapper = mount(MembershipRequestActionModal, {
       props: {
         action: { ...rejectAction, requestStatus: "on_hold", actionKind: "approve_on_hold", actionUrl: "/api/v1/membership/request/42/approve-on-hold" },
-        csrfToken: "csrf-token",
       },
     });
 
@@ -73,33 +72,105 @@ describe("MembershipRequestActionModal", () => {
     expect(wrapper.find('[role="alert"]').exists()).toBe(false);
   });
 
-  it("submits the action as a form post when the committee chooses a custom email", async () => {
-    const submit = vi.spyOn(HTMLFormElement.prototype, "submit").mockImplementation(() => undefined);
+  // The action API's answer to a custom-email action: what Send Mail needs to write it.
+  const sendMail = {
+    type: "users",
+    to: "alice",
+    template: "membership-request-rejected",
+    context: { membership_type: "Individual", rejection_reason: "Not eligible" },
+    reply_to: "committee@example.com",
+    cc: ["billing@example.com", "rep@example.com"],
+    action_status: "rejected",
+    attachments: ["tok-1", "tok-2"],
+  };
+
+  function stubCustomEmailAction(payload: object) {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify(payload)));
+    vi.stubGlobal("fetch", fetchMock);
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign });
+    return { fetchMock, assign };
+  }
+
+  it("acts through the API without the standard email, then opens Send Mail pre-filled", async () => {
+    const { fetchMock, assign } = stubCustomEmailAction({ ok: true, send_mail: sendMail });
     const wrapper = mount(MembershipRequestActionModal, {
       props: {
-        action: { ...rejectAction, customEmailUrl: "/membership/requests/42/reject/" },
-        csrfToken: "csrf-token",
+        action: { ...rejectAction, sendMailUrl: "/email-tools/send-mail/" },
       },
     });
 
     await wrapper.get("#membership-request-action-text").setValue("  Not eligible  ");
     await buttonByText(wrapper, "Reject with custom email")!.trigger("click");
+    await flushPromises();
 
-    expect(submit).toHaveBeenCalledTimes(1);
-    const form = wrapper.get('form[action="/membership/requests/42/reject/"]');
-    expect(form.attributes("method")).toBe("post");
-    const fields = Object.fromEntries(
-      form.findAll("input").map((input) => [input.attributes("name"), (input.element as HTMLInputElement).value]),
-    );
-    expect(fields).toEqual({ csrfmiddlewaretoken: "csrf-token", custom_email: "1", reason: "Not eligible" });
+    expect(wrapper.find("form").exists()).toBe(false);
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("/api/v1/membership/request/42/reject");
+    expect((init.headers as Record<string, string>)["X-CSRFToken"]).toBe("csrf-token");
+    expect(Object.fromEntries((init.body as FormData).entries())).toEqual({ reason: "Not eligible", custom_email: "1" });
+
+    const sendMailLink = new URL(assign.mock.calls[0][0] as string, "http://localhost");
+    expect(sendMailLink.pathname).toBe("/email-tools/send-mail/");
+    expect([...sendMailLink.searchParams.entries()]).toEqual([
+      ["type", "users"],
+      ["to", "alice"],
+      ["template", "membership-request-rejected"],
+      ["membership_type", "Individual"],
+      ["rejection_reason", "Not eligible"],
+      ["reply_to", "committee@example.com"],
+      ["action_status", "rejected"],
+      ["cc", "billing@example.com, rep@example.com"],
+      ["attachment", "tok-1"],
+      ["attachment", "tok-2"],
+    ]);
+    expect(wrapper.emitted("success")).toBeUndefined();
+  });
+
+  it("reports the action done when no custom email can follow", async () => {
+    const { assign } = stubCustomEmailAction({
+      ok: true,
+      message: "Rejected request for Unreachable Org.",
+      warning: "No recipient is available for a custom email.",
+    });
+    const wrapper = mount(MembershipRequestActionModal, {
+      props: {
+        action: { ...rejectAction, sendMailUrl: "/email-tools/send-mail/" },
+      },
+    });
+
+    await buttonByText(wrapper, "Reject with custom email")!.trigger("click");
+    await flushPromises();
+
+    expect(assign).not.toHaveBeenCalled();
+    expect(wrapper.emitted("success")?.[0]?.[0]).toMatchObject({
+      actionKind: "reject",
+      payload: { warning: "No recipient is available for a custom email." },
+    });
+    expect(wrapper.emitted("close")).toHaveLength(1);
+  });
+
+  it("shows a refused custom-email action", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: false, error: "Request not found." }), { status: 404 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const wrapper = mount(MembershipRequestActionModal, {
+      props: {
+        action: { ...rejectAction, sendMailUrl: "/email-tools/send-mail/" },
+      },
+    });
+
+    await buttonByText(wrapper, "Reject with custom email")!.trigger("click");
+    await flushPromises();
+
+    expect(wrapper.get('[role="alert"]').text()).toBe("Request not found.");
+    expect(wrapper.emitted("close")).toBeUndefined();
   });
 
   it("labels the custom-email option for approvals and RFIs", () => {
     for (const [actionKind, label] of [["approve", "Approve with custom email"], ["rfi", "Send RFI with custom email"]] as const) {
       const wrapper = mount(MembershipRequestActionModal, {
         props: {
-          action: { ...rejectAction, actionKind, customEmailUrl: `/membership/requests/42/${actionKind}/` },
-          csrfToken: "csrf-token",
+          action: { ...rejectAction, actionKind, sendMailUrl: "/email-tools/send-mail/" },
         },
       });
       expect(buttonByText(wrapper, label)).toBeDefined();
@@ -107,11 +178,10 @@ describe("MembershipRequestActionModal", () => {
   });
 
   it("requires the RFI message for the standard email but not for a custom one", async () => {
-    const submit = vi.spyOn(HTMLFormElement.prototype, "submit").mockImplementation(() => undefined);
+    const { fetchMock } = stubCustomEmailAction({ ok: true, send_mail: { ...sendMail, cc: [], attachments: [] } });
     const wrapper = mount(MembershipRequestActionModal, {
       props: {
-        action: { ...rejectAction, actionKind: "rfi", customEmailUrl: "/membership/requests/42/rfi/" },
-        csrfToken: "csrf-token",
+        action: { ...rejectAction, actionKind: "rfi", sendMailUrl: "/email-tools/send-mail/" },
       },
     });
 
@@ -124,14 +194,14 @@ describe("MembershipRequestActionModal", () => {
     // Submitting disables every button, so the custom-email path is checked last.
     await wrapper.get("#membership-request-action-text").setValue("");
     await buttonByText(wrapper, "Send RFI with custom email")!.trigger("click");
-    expect(submit).toHaveBeenCalledTimes(1);
-    const fields = wrapper.get('form[action="/membership/requests/42/rfi/"]').findAll("input").map((input) => input.attributes("name"));
-    expect(fields).not.toContain("rfi_message");
+    await flushPromises();
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(Object.fromEntries((init.body as FormData).entries())).toEqual({ custom_email: "1" });
   });
 
-  it("offers no custom email without a custom-email URL or for bulk actions", () => {
-    for (const action of [rejectAction, { ...rejectAction, customEmailUrl: "/membership/requests/42/reject/", requestCount: 3 }]) {
-      const wrapper = mount(MembershipRequestActionModal, { props: { action, csrfToken: "csrf-token" } });
+  it("offers no custom email without a Send Mail URL or for bulk actions", () => {
+    for (const action of [rejectAction, { ...rejectAction, sendMailUrl: "/email-tools/send-mail/", requestCount: 3 }]) {
+      const wrapper = mount(MembershipRequestActionModal, { props: { action } });
       expect(wrapper.text()).not.toContain("with custom email");
     }
   });
@@ -144,7 +214,7 @@ describe("MembershipRequestActionModal", () => {
       actionUrl: "/api/v1/membership/request/7/approve",
       requestTarget: "Acme Org",
       membershipType: "Gold Sponsor Member",
-      customEmailUrl: "/membership/requests/7/approve/",
+      sendMailUrl: "/email-tools/send-mail/",
       dues: { default_usd: 20000, current_usd: 5000 },
     };
 
@@ -160,7 +230,7 @@ describe("MembershipRequestActionModal", () => {
 
     it("keeps a renewal's in-kind discount unless the committee changes it", async () => {
       const fetchMock = mockApproveFetch();
-      const wrapper = mount(MembershipRequestActionModal, { props: { action: approveAction, csrfToken: "csrf-token" } });
+      const wrapper = mount(MembershipRequestActionModal, { props: { action: approveAction } });
 
       expect(wrapper.text()).toContain("Pays $5,000 of $20,000 under an in-kind agreement");
       expect((wrapper.get("#membership-request-action-dues").element as HTMLInputElement).value).toBe("5000");
@@ -175,7 +245,7 @@ describe("MembershipRequestActionModal", () => {
     it("requires a reason when the committee changes the dues", async () => {
       const fetchMock = mockApproveFetch();
       const wrapper = mount(MembershipRequestActionModal, {
-        props: { action: { ...approveAction, dues: { default_usd: 20000, current_usd: null } }, csrfToken: "csrf-token" },
+        props: { action: { ...approveAction, dues: { default_usd: 20000, current_usd: null } } },
       });
 
       expect((wrapper.get("#membership-request-action-dues").element as HTMLInputElement).value).toBe("");
@@ -190,24 +260,26 @@ describe("MembershipRequestActionModal", () => {
       expect(sentBody(fetchMock).get("dues_reason")).toBe("Mirror bandwidth in kind");
     });
 
-    it("carries changed dues through the custom-email form", async () => {
-      vi.spyOn(HTMLFormElement.prototype, "submit").mockImplementation(() => undefined);
-      const wrapper = mount(MembershipRequestActionModal, { props: { action: approveAction, csrfToken: "csrf-token" } });
+    it("carries changed dues through a custom-email approval", async () => {
+      const fetchMock = mockApproveFetch();
+      vi.stubGlobal("location", { ...window.location, assign: vi.fn() });
+      const wrapper = mount(MembershipRequestActionModal, { props: { action: approveAction } });
 
       await wrapper.get("#membership-request-action-dues").setValue("20000");
       await wrapper.get("#membership-request-action-dues-reason").setValue("In-kind agreement ended");
       await buttonByText(wrapper, "Approve with custom email")!.trigger("click");
+      await flushPromises();
 
-      const fields = Object.fromEntries(
-        wrapper.get('form[action="/membership/requests/7/approve/"]').findAll("input")
-          .map((input) => [input.attributes("name"), (input.element as HTMLInputElement).value]),
-      );
-      expect(fields).toMatchObject({ dues_usd: "20000", dues_reason: "In-kind agreement ended" });
+      expect(Object.fromEntries(sentBody(fetchMock).entries())).toEqual({
+        dues_usd: "20000",
+        dues_reason: "In-kind agreement ended",
+        custom_email: "1",
+      });
     });
 
     it("charges the standard price when the committee empties a renewal's discounted dues", async () => {
       const fetchMock = mockApproveFetch();
-      const wrapper = mount(MembershipRequestActionModal, { props: { action: approveAction, csrfToken: "csrf-token" } });
+      const wrapper = mount(MembershipRequestActionModal, { props: { action: approveAction } });
 
       await wrapper.get("#membership-request-action-dues").setValue("");
       expectBlocked(wrapper, "Approve", "Give a reason for the dues change first.");
@@ -220,7 +292,7 @@ describe("MembershipRequestActionModal", () => {
     });
 
     it("refuses dues above the standard price before contacting the server", async () => {
-      const wrapper = mount(MembershipRequestActionModal, { props: { action: approveAction, csrfToken: "csrf-token" } });
+      const wrapper = mount(MembershipRequestActionModal, { props: { action: approveAction } });
 
       await wrapper.get("#membership-request-action-dues").setValue("25000");
       await wrapper.get("#membership-request-action-dues-reason").setValue("Typo");
@@ -231,7 +303,7 @@ describe("MembershipRequestActionModal", () => {
 
     it("has no dues field for approvers who cannot set dues", () => {
       const { dues: _dues, ...withoutDues } = approveAction;
-      const wrapper = mount(MembershipRequestActionModal, { props: { action: withoutDues, csrfToken: "csrf-token" } });
+      const wrapper = mount(MembershipRequestActionModal, { props: { action: withoutDues } });
 
       expect(wrapper.find("#membership-request-action-dues").exists()).toBe(false);
     });

@@ -10,7 +10,6 @@ Required context:
 - submit_label: str
 
 Optional:
-- next_url: str
 - submit_class: str (default: btn-primary)
 - submit_button_class: str (default: matches submit_class)
 - cancel_label: str (default: Cancel)
@@ -44,7 +43,6 @@ Alternative body rendering (use instead of `body` when you need one emphasized v
 
         <form method="post" action="{{ action_url }}" class="m-0">
           {% csrf_token %}
-          {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}" />{% endif %}
 
           {% if form_fields_template %}
             {% include form_fields_template %}

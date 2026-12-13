@@ -5,7 +5,6 @@ from urllib.parse import quote, unquote
 
 from django.conf import settings
 from django.contrib.sessions.models import Session
-from django.core.cache import cache
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import TestCase, override_settings
@@ -23,12 +22,7 @@ from core.models import (
     Organization,
 )
 from core.permissions import ASTRA_CHANGE_MEMBERSHIP, ASTRA_DELETE_MEMBERSHIP, ASTRA_VIEW_MEMBERSHIP
-from core.rate_limit import (
-    _rate_limit_cache_key,
-    _rate_limit_subject_index_key,
-    allow_request,
-    clear_subject_rate_limit,
-)
+from core.rate_limit import allow_request
 from core.tests.utils_test_data import FAR_FUTURE
 from core.tokens import (
     read_password_reset_token,
@@ -162,40 +156,6 @@ class AuthProfileResetCommandTests(TestCase):
                 scope="auth.login",
                 key_parts=[client_ip, "regular01"],
                 limit=2,
-                window_seconds=60,
-            )
-        )
-
-    @override_settings(ASTRA_E2E_MODE=True, ASTRA_E2E_FAKE_FREEIPA_ENABLED=True)
-    def test_command_clears_legacy_unindexed_login_rate_limit_state(self) -> None:
-        client_ip = "203.0.113.11"
-
-        self.assertTrue(
-            allow_request(
-                scope="auth.login",
-                key_parts=[client_ip, "admin"],
-                limit=1,
-                window_seconds=60,
-            )
-        )
-        self.assertFalse(
-            allow_request(
-                scope="auth.login",
-                key_parts=[client_ip, "admin"],
-                limit=1,
-                window_seconds=60,
-            )
-        )
-
-        cache.delete(_rate_limit_subject_index_key("auth.login", "admin"))
-
-        call_command("auth_profile_reset")
-
-        self.assertTrue(
-            allow_request(
-                scope="auth.login",
-                key_parts=[client_ip, "admin"],
-                limit=1,
                 window_seconds=60,
             )
         )
@@ -368,7 +328,6 @@ class AuthProfileResetCommandTests(TestCase):
         )
         AccountDeletionRequest.objects.create(
             username="regular08",
-            request_source=AccountDeletionRequest.RequestSource.user_settings,
             reason_category=AccountDeletionRequest.ReasonCategory.privacy,
             status=AccountDeletionRequest.Status.pending_review,
         )
@@ -421,37 +380,3 @@ class AuthProfileResetCommandTests(TestCase):
                 principal_name="regular01",
             ).exists()
         )
-
-    def test_subject_index_key_hashes_long_email_subject_without_exposing_raw_value(self) -> None:
-        subject = f"{'very-long-local-part-' * 12}@example.test"
-
-        index_key = _rate_limit_subject_index_key("auth.register", subject)
-
-        self.assertTrue(index_key.startswith("astra:rl-index:auth.register:"))
-        self.assertNotIn(subject.lower(), index_key)
-        self.assertLessEqual(len(index_key), 128)
-
-    def test_clear_subject_rate_limit_uses_hashed_subject_index_for_long_email(self) -> None:
-        subject = f"{'signup-user-' * 16}@example.test"
-        client_ip = "203.0.113.12"
-        cache.clear()
-
-        self.assertTrue(
-            allow_request(
-                scope="auth.register",
-                key_parts=[client_ip, subject],
-                limit=1,
-                window_seconds=60,
-            )
-        )
-
-        cache_key = _rate_limit_cache_key("auth.register", [client_ip, subject])
-        index_key = _rate_limit_subject_index_key("auth.register", subject)
-
-        self.assertEqual(cache.get(index_key), [cache_key])
-        self.assertEqual(cache.get(cache_key), 1)
-
-        clear_subject_rate_limit(scope="auth.register", subject=subject)
-
-        self.assertIsNone(cache.get(index_key))
-        self.assertIsNone(cache.get(cache_key))

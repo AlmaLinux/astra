@@ -12,7 +12,7 @@ from python_freeipa import exceptions
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
 from core.models import Election, FreeIPAPermissionGrant, MembershipType
-from core.tests.utils_test_data import ensure_core_categories
+from core.tests.utils_test_data import ensure_core_categories, login_as_freeipa
 
 
 class _FakeClient:
@@ -108,12 +108,7 @@ class AdminIPAGroupRenameTests(TestCase):
             {"cn": ["marketing-sig"], "description": ["Marketing SIG"], "member_user": ["bob"]},
         )
         self.fake_client = _FakeClient()
-        self._login("alice")
-
-    def _login(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
+        login_as_freeipa(self.client, "alice")
 
     def _request(self, method: str, group: FreeIPAGroup, data: dict[str, str] | None = None, *, viewer: FreeIPAUser | None = None):
         old_cn = group.cn
@@ -337,7 +332,7 @@ class AdminIPAGroupRenameTests(TestCase):
         self.assertEqual(self.fake_client.group_mod_calls, [])
 
     def test_non_admin_cannot_rename(self) -> None:
-        self._login("bob")
+        login_as_freeipa(self.client, "bob")
         bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": []})
 
         resp = self._request("post", self.group, {"new_cn": "promo-sig"}, viewer=bob)

@@ -1,6 +1,7 @@
 import datetime
 import logging
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, override
 
@@ -12,27 +13,32 @@ from tablib import Dataset
 from core.agreements import missing_required_agreements_for_user_in_group
 from core.csv_import_utils import (
     TERM_COLUMN_ALIASES,
+    CSVColumnConfirmImportForm,
     CSVColumnImportForm,
-    MembershipCSVImportLoggingMixin,
-    QuestionColumnsConfirmImportForm,
+    MembershipCSVImportMixin,
     attach_unmatched_csv_to_result,
     norm_csv_header,
     normalize_csv_email,
     normalize_csv_name,
     parse_csv_bool,
-    parse_csv_date,
-    resolve_column_header,
+    parse_csv_datetime_utc,
     sanitize_csv_cell,
 )
-from core.forms_membership import MembershipRequestForm
-from core.freeipa.user import FreeIPAUser
+from core.freeipa.user import FreeIPAEmailIndex
 from core.logging_extras import current_exception_log_fields
 from core.membership_notes import add_note
-from core.membership_request_workflow import approve_membership_request, record_membership_request_created
+from core.membership_request_workflow import (
+    approve_membership_request,
+    previous_expires_at_for_extension,
+    record_membership_request_created,
+    update_direct_membership_dates,
+)
 from core.models import Membership, MembershipLog, MembershipRequest, MembershipType, Note
 from core.views_utils import _normalize_str
 
 logger = logging.getLogger(__name__)
+
+UNMATCHED_CACHE_KEY_PREFIX = "membership-import-unmatched"
 
 
 @dataclass(frozen=True)
@@ -46,24 +52,16 @@ class _RowDecision:
     row_note: str
     responses: list[dict[str, str]]
 
-# Column-mapping field names shared between MembershipCSVImportForm,
-# MembershipCSVConfirmImportForm, and the admin's get_confirm_form_initial /
-# get_import_resource_kwargs.  Adding a new column requires a single edit here.
-_COLUMN_FIELDS = (
-    "email_column",
-    "name_column",
-    "active_member_column",
-    "membership_start_date_column",
-    "membership_end_date_column",
-    "committee_notes_column",
-    "membership_type_column",
-)
 
-_USER_IMPORT_MEMBERSHIP_TYPES = (
-    MembershipType.objects.enabled()
-    .filter(category__is_individual=True)
-    .ordered_for_display()
-)
+# Header aliases each logical column is auto-detected from.
+_COLUMN_ALIASES: dict[str, tuple[str, ...]] = {
+    "email": ("email", "emailaddress", "mail"),
+    "name": ("name", "fullname"),
+    "active_member": ("activemember", "active", "status"),
+    **TERM_COLUMN_ALIASES,
+    "committee_notes": ("committeenotes", "committeenote", "fasstatusnote", "note", "notes"),
+    "membership_type": ("membershiptype", "type"),
+}
 
 
 def _membership_type_matches(value: str, membership_type: MembershipType) -> bool:
@@ -77,55 +75,19 @@ def _membership_type_matches(value: str, membership_type: MembershipType) -> boo
     return candidate == membership_type.name.strip().lower()
 
 
-def _strip_csv_text(value: object) -> str:
-    if value is None:
-        return ""
-    return str(value).strip()
-
 class MembershipCSVImportForm(CSVColumnImportForm):
-    column_field_names = _COLUMN_FIELDS
+    column_fields = {
+        f"{name}_column": (
+            f"Optional: select the CSV header for the {name.replace('_', ' ')} column. Leave as Auto-detect to infer."
+        )
+        for name in _COLUMN_ALIASES
+    }
     with_question_columns = True
 
     membership_type = forms.ModelChoiceField(
-        queryset=_USER_IMPORT_MEMBERSHIP_TYPES,
+        queryset=MembershipType.objects.enabled().filter(category__is_individual=True).ordered_for_display(),
         required=True,
         help_text="Membership type to grant for all Active Member rows.",
-    )
-
-    email_column = forms.ChoiceField(
-        required=False,
-        choices=[("", "Auto-detect")],
-        help_text="Optional: select the CSV header for the email column. Leave as Auto-detect to infer.",
-    )
-    name_column = forms.ChoiceField(
-        required=False,
-        choices=[("", "Auto-detect")],
-        help_text="Optional: select the CSV header for the name column. Leave as Auto-detect to infer.",
-    )
-    active_member_column = forms.ChoiceField(
-        required=False,
-        choices=[("", "Auto-detect")],
-        help_text="Optional: select the CSV header for the active/status column. Leave as Auto-detect to infer.",
-    )
-    membership_start_date_column = forms.ChoiceField(
-        required=False,
-        choices=[("", "Auto-detect")],
-        help_text="Optional: select the CSV header for the membership start date column. Leave as Auto-detect to infer.",
-    )
-    membership_end_date_column = forms.ChoiceField(
-        required=False,
-        choices=[("", "Auto-detect")],
-        help_text="Optional: select the CSV header for the membership end date column. Leave as Auto-detect to infer.",
-    )
-    committee_notes_column = forms.ChoiceField(
-        required=False,
-        choices=[("", "Auto-detect")],
-        help_text="Optional: select the CSV header for the committee notes column. Leave as Auto-detect to infer.",
-    )
-    membership_type_column = forms.ChoiceField(
-        required=False,
-        choices=[("", "Auto-detect")],
-        help_text="Optional: select the CSV header for the membership type column. Leave as Auto-detect to infer.",
     )
 
     enable_name_matching = forms.BooleanField(
@@ -145,27 +107,13 @@ class MembershipCSVImportForm(CSVColumnImportForm):
     )
 
 
-class MembershipCSVConfirmImportForm(QuestionColumnsConfirmImportForm):
-    membership_type = forms.ModelChoiceField(
-        queryset=_USER_IMPORT_MEMBERSHIP_TYPES,
-        required=True,
-        widget=forms.HiddenInput,
-    )
+class MembershipCSVConfirmImportForm(CSVColumnConfirmImportForm):
+    import_form_class = MembershipCSVImportForm
 
-    email_column = forms.CharField(required=False, widget=forms.HiddenInput)
-    name_column = forms.CharField(required=False, widget=forms.HiddenInput)
-    active_member_column = forms.CharField(required=False, widget=forms.HiddenInput)
-    membership_start_date_column = forms.CharField(required=False, widget=forms.HiddenInput)
-    membership_end_date_column = forms.CharField(required=False, widget=forms.HiddenInput)
-    committee_notes_column = forms.CharField(required=False, widget=forms.HiddenInput)
-    membership_type_column = forms.CharField(required=False, widget=forms.HiddenInput)
-
-    enable_name_matching = forms.CharField(required=False, widget=forms.HiddenInput)
-    skip_existing_active_membership = forms.CharField(required=False, widget=forms.HiddenInput)
     selected_row_numbers = forms.CharField(required=False, widget=forms.HiddenInput)
 
 
-class MembershipCSVImportResource(MembershipCSVImportLoggingMixin, resources.ModelResource):
+class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResource):
     """Import memberships from a CSV using django-import-export's preview/confirm flow.
 
     The import follows the same workflow as the user-facing site:
@@ -197,44 +145,26 @@ class MembershipCSVImportResource(MembershipCSVImportLoggingMixin, resources.Mod
     def __init__(
         self,
         *,
-        membership_type: MembershipType | None = None,
+        membership_type: MembershipType,
         actor_username: str = "",
+        column_overrides: Mapping[str, str] | None = None,
         enable_name_matching: bool = False,
         skip_existing_active_membership: bool = True,
-        email_column: str = "",
-        name_column: str = "",
-        active_member_column: str = "",
-        membership_start_date_column: str = "",
-        membership_end_date_column: str = "",
-        committee_notes_column: str = "",
-        membership_type_column: str = "",
-        question_column_overrides: dict[str, str] | None = None,
     ) -> None:
         super().__init__()
         self._membership_type = membership_type
         self._actor_username = actor_username
+        self._column_overrides = column_overrides or {}
 
-        self._enable_name_matching = bool(enable_name_matching)
-        self._skip_existing_active_membership = bool(skip_existing_active_membership)
+        self._enable_name_matching = enable_name_matching
+        self._skip_existing_active_membership = skip_existing_active_membership
 
-        self._column_overrides: dict[str, str] = {
-            "email": email_column,
-            "name": name_column,
-            "active_member": active_member_column,
-            "membership_start_date": membership_start_date_column,
-            "membership_end_date": membership_end_date_column,
-            "committee_notes": committee_notes_column,
-            "membership_type": membership_type_column,
-        }
-        self._question_column_overrides = question_column_overrides or {}
+        self._headers = []
+        self._resolved_headers = {}
+        self._question_header_by_name = {}
+        # import-export runs several hooks per row; the decision (several DB queries) is computed once per row.
+        self._cached_decision: tuple[Any, _RowDecision] | None = None
 
-        self._headers: list[str] = []
-        self._resolved_headers: dict[str, str | None] = {}
-
-        self._question_header_by_name: dict[str, str | None] = {}
-
-        self._email_to_usernames: dict[str, set[str]] = {}
-        self._email_lookup_cache: dict[str, set[str]] = {}
         self._unmatched: list[dict[str, str]] = []
 
         self._name_to_usernames: dict[str, set[str]] = {}
@@ -333,11 +263,10 @@ class MembershipCSVImportResource(MembershipCSVImportLoggingMixin, resources.Mod
 
     @override
     def before_import(self, dataset: Dataset, **kwargs: Any) -> None:
-        if self._membership_type is None:
-            raise ValueError("membership_type is required")
         self._unmatched = []
         self._decision_counts = {}
         self._skip_reason_counts = {}
+        self._cached_decision = None
 
         try:
             self._csv_total_records = len(dataset)
@@ -346,76 +275,29 @@ class MembershipCSVImportResource(MembershipCSVImportLoggingMixin, resources.Mod
         self._matched_by_email = 0
         self._matched_by_name = 0
 
-        headers = list(dataset.headers or [])
-        if not headers:
-            raise ValueError("CSV has no headers")
-
-        self._headers = headers
-        header_by_norm = {norm_csv_header(h): h for h in headers if h}
-
-        column_aliases: dict[str, tuple[str, ...]] = {
-            "email": ("email", "emailaddress", "mail"),
-            "name": ("name", "fullname"),
-            "active_member": ("activemember", "active", "status"),
-            **TERM_COLUMN_ALIASES,
-            "committee_notes": ("committeenotes", "committeenote", "fasstatusnote", "note", "notes"),
-            "membership_type": ("membershiptype", "type"),
-        }
-        self._resolved_headers = {
-            name: resolve_column_header(name, headers, header_by_norm, self._column_overrides, *aliases)
-            for name, aliases in column_aliases.items()
-        }
-
-        membership_type = self._membership_type
-        if membership_type is None:
-            raise ValueError("membership_type is required")
-
-        self._question_header_by_name = {}
-        for spec in MembershipRequestForm.question_specs_for_membership_type(membership_type):
-            key = f"{spec.field_name}_column"
-            resolved = resolve_column_header(
-                key,
-                headers,
-                header_by_norm,
-                self._question_column_overrides,
-                spec.name,
-                *spec.csv_header_aliases,
-                spec.field_name,
-                spec.field_name.removeprefix("q_"),
-            )
-            self._question_header_by_name[spec.name] = resolved
+        self._resolve_headers(dataset, _COLUMN_ALIASES)
+        self._resolve_question_headers()
 
         if self._resolved_headers.get("email") is None:
             raise ValueError("CSV must include an Email column")
 
-        self._email_lookup_cache = {}
-
-        # Prefer a full (cached) directory scan for large imports, but fall
-        # back to per-email search if listing is unavailable in this deployment.
-        self._email_to_usernames = {}
+        self._email_index = FreeIPAEmailIndex()
         self._name_to_usernames = {}
-        # Admin imports need the directory's real display names and emails;
-        # profile redaction is a user-facing concern, not an admin lookup rule.
-        users = FreeIPAUser.all(respect_privacy=False)
+        users = self._email_index.users
         if not users:
             logger.warning(
                 "Membership CSV import: FreeIPAUser.all() returned 0 users; email matching will use per-email search"
             )
-        for user in users:
-            email = normalize_csv_email(user.email)
-            username = _normalize_str(user.username)
-            if not email or not username:
-                continue
-            self._email_to_usernames.setdefault(email, set()).add(username)
-
-            if self._enable_name_matching:
+        if self._enable_name_matching:
+            for user in users:
+                username = _normalize_str(user.username).lower()
                 key = normalize_csv_name(user.full_name)
-                if key:
+                if username and key:
                     self._name_to_usernames.setdefault(key, set()).add(username)
 
         logger.info(
-            "Membership CSV import: headers=%d email_header=%r name_header=%r active_header=%r start_header=%r end_header=%r note_header=%r type_header=%r freeipa_users=%d unique_emails=%d",
-            len(headers),
+            "Membership CSV import: headers=%d email_header=%r name_header=%r active_header=%r start_header=%r end_header=%r note_header=%r type_header=%r freeipa_users=%d",
+            len(self._headers),
             self._resolved_headers.get("email"),
             self._resolved_headers.get("name"),
             self._resolved_headers.get("active_member"),
@@ -424,68 +306,18 @@ class MembershipCSVImportResource(MembershipCSVImportLoggingMixin, resources.Mod
             self._resolved_headers.get("committee_notes"),
             self._resolved_headers.get("membership_type"),
             len(users),
-            len(self._email_to_usernames),
         )
 
-        question_columns = {name: header for name, header in self._question_header_by_name.items() if header}
-        if question_columns:
+        if self._question_header_by_name:
             logger.info(
                 "Membership CSV import: question_columns=%r",
-                question_columns,
+                self._question_header_by_name,
             )
 
         if self._resolved_headers.get("active_member") is None:
             logger.warning(
                 "Membership CSV import: no Active/Status column detected; all rows are treated as active"
             )
-
-    def _usernames_for_email(self, email: str) -> set[str]:
-        normalized = (email or "").strip().lower()
-        if not normalized:
-            return set()
-
-        cached = self._email_lookup_cache.get(normalized)
-        if cached is not None:
-            return cached
-
-        # If the directory listing worked, use it.
-        if self._email_to_usernames:
-            usernames = set(self._email_to_usernames.get(normalized, set()))
-            if usernames:
-                self._email_lookup_cache[normalized] = usernames
-                # Email is PII; keep this at DEBUG level.
-                logger.debug(
-                    "Membership CSV import: email lookup via directory email=%r matches=%r",
-                    normalized,
-                    sorted(usernames),
-                )
-                return usernames
-
-            # Fall back to a targeted lookup if the directory listing missed
-            # the email (stale cache or incomplete attribute set).
-            user = FreeIPAUser.find_by_email(normalized)
-            usernames = {user.username} if user and user.username else set()
-            self._email_lookup_cache[normalized] = usernames
-            # Email is PII; keep this at DEBUG level.
-            logger.debug(
-                "Membership CSV import: email lookup via directory+find_by_email email=%r match=%r",
-                normalized,
-                next(iter(usernames), ""),
-            )
-            return usernames
-
-        # Fallback: do a targeted lookup (robust when the service account
-        # lacks permission to list all users).
-        user = FreeIPAUser.find_by_email(normalized)
-        usernames = {user.username} if user and user.username else set()
-        self._email_lookup_cache[normalized] = usernames
-        # Email is PII; keep this at DEBUG level.
-        logger.debug(
-            "Membership CSV import: email lookup via find_by_email email=%r match=%r",
-            normalized,
-            next(iter(usernames), ""),
-        )
-        return usernames
 
     def _usernames_for_name(self, name: str) -> set[str]:
         if not self._enable_name_matching:
@@ -503,7 +335,7 @@ class MembershipCSVImportResource(MembershipCSVImportLoggingMixin, resources.Mod
         """
 
         email = self._row_email(row)
-        usernames = self._usernames_for_email(email)
+        usernames = self._email_index.usernames_for(email)
         if usernames:
             if len(usernames) > 1:
                 return ("", "email", f"Ambiguous email (matches {len(usernames)} users)")
@@ -523,15 +355,6 @@ class MembershipCSVImportResource(MembershipCSVImportLoggingMixin, resources.Mod
             return ("", "name", f"Ambiguous name (matches {len(usernames)} users)")
         return (next(iter(usernames)), "name", "")
 
-    def _row_value(self, row: Any, logical_name: str) -> str:
-        header = self._resolved_headers.get(logical_name)
-        if not header:
-            return ""
-        try:
-            return _strip_csv_text(row.get(header, ""))
-        except AttributeError:
-            return ""
-
     def _row_email(self, row: Any) -> str:
         return normalize_csv_email(self._row_value(row, "email"))
 
@@ -546,25 +369,6 @@ class MembershipCSVImportResource(MembershipCSVImportLoggingMixin, resources.Mod
             return True
         return parse_csv_bool(self._row_value(row, "active_member"))
 
-    def _row_approved_at(self, row: Any) -> datetime.datetime | None:
-        if self._resolved_headers.get("membership_start_date") is None:
-            return None
-        start_date = parse_csv_date(self._row_value(row, "membership_start_date"))
-        if start_date is None:
-            return None
-        return datetime.datetime.combine(start_date, datetime.time(0, 0, 0), tzinfo=datetime.UTC)
-
-    def _row_expires_at(self, row: Any) -> datetime.datetime | None:
-        if self._resolved_headers.get("membership_end_date") is None:
-            return None
-        end_date = parse_csv_date(self._row_value(row, "membership_end_date"))
-        if end_date is None:
-            return None
-        return datetime.datetime.combine(end_date, datetime.time(0, 0, 0), tzinfo=datetime.UTC)
-
-    def _row_has_expiry_value(self, row: Any) -> bool:
-        return bool(self._row_value(row, "membership_end_date"))
-
     def _row_note(self, row: Any) -> str:
         return self._row_value(row, "committee_notes")
 
@@ -572,12 +376,16 @@ class MembershipCSVImportResource(MembershipCSVImportLoggingMixin, resources.Mod
         return self._row_value(row, "membership_type")
 
     def _decision_for_row(self, row: Any) -> _RowDecision:
-        membership_type = self._membership_type
-        if membership_type is None:
-            raise ValueError("membership_type is required")
+        # import-export passes the same row object to every hook of that row.
+        if self._cached_decision is None or self._cached_decision[0] is not row:
+            self._cached_decision = (row, self._evaluate_row(row))
+        return self._cached_decision[1]
 
-        start_at = self._row_approved_at(row)
-        end_at = self._row_expires_at(row)
+    def _evaluate_row(self, row: Any) -> _RowDecision:
+        membership_type = self._membership_type
+        start_at = parse_csv_datetime_utc(self._row_value(row, "membership_start_date"))
+        raw_end = self._row_value(row, "membership_end_date")
+        end_at = parse_csv_datetime_utc(raw_end)
         row_note = self._row_note(row)
         responses = self._row_responses(row)
 
@@ -627,7 +435,7 @@ class MembershipCSVImportResource(MembershipCSVImportLoggingMixin, resources.Mod
                 match_method=match_method,
             )
 
-        if self._row_has_expiry_value(row) and end_at is None:
+        if raw_end and end_at is None:
             return row_decision(
                 decision="SKIP",
                 reason="Invalid membership end date",
@@ -672,14 +480,8 @@ class MembershipCSVImportResource(MembershipCSVImportLoggingMixin, resources.Mod
         has_updates = (bool(row_note) and not note_exists) or responses_have_new
 
         open_request = (
-            MembershipRequest.objects.filter(
-                requested_username=username,
-                membership_type=membership_type,
-                status__in=[
-                    MembershipRequest.Status.pending,
-                    MembershipRequest.Status.on_hold,
-                ],
-            )
+            MembershipRequest.objects.open()
+            .filter(requested_username=username, membership_type=membership_type)
             .only("status")
             .first()
         )
@@ -780,56 +582,19 @@ class MembershipCSVImportResource(MembershipCSVImportLoggingMixin, resources.Mod
         instance.decision = row_decision.decision
         instance.decision_reason = row_decision.reason
 
+    @override
     def _row_responses(self, row: Any) -> list[dict[str, str]]:
-        if not self._headers:
-            return []
-
-        membership_type = self._membership_type
-        if membership_type is None:
-            raise ValueError("membership_type is required")
-
-        question_responses: list[dict[str, str]] = []
-        used_norms: set[str] = set()
-        for spec in MembershipRequestForm.question_specs_for_membership_type(membership_type):
-            header = self._question_header_by_name.get(spec.name)
-            if not header:
-                continue
-            used_norms.add(norm_csv_header(header))
-            try:
-                value = _strip_csv_text(row.get(header, ""))
-            except AttributeError:
-                value = ""
-            if value or spec.required:
-                question_responses.append({spec.name: value})
-
-        reserved_norms = {
-            norm_csv_header(self._resolved_headers["email"]) if self._resolved_headers.get("email") else "",
-            norm_csv_header(self._resolved_headers["name"]) if self._resolved_headers.get("name") else "",
-            norm_csv_header(self._resolved_headers["active_member"]) if self._resolved_headers.get("active_member") else "",
-            norm_csv_header(self._resolved_headers["membership_start_date"])
-            if self._resolved_headers.get("membership_start_date")
-            else "",
-            norm_csv_header(self._resolved_headers["membership_end_date"])
-            if self._resolved_headers.get("membership_end_date")
-            else "",
-            norm_csv_header(self._resolved_headers["committee_notes"])
-            if self._resolved_headers.get("committee_notes")
-            else "",
-            norm_csv_header(self._resolved_headers["membership_type"])
-            if self._resolved_headers.get("membership_type")
-            else "",
+        """The question answers plus every other unmapped, non-empty cell, so no roster data is lost."""
+        responses = super()._row_responses(row)
+        mapped_norms = {
+            norm_csv_header(header)
+            for header in (*self._resolved_headers.values(), *self._question_header_by_name.values())
+            if header
         }
-
-        reserved_norms |= used_norms
-
-        responses: list[dict[str, str]] = list(question_responses)
         for header in self._headers:
-            if not header or norm_csv_header(header) in reserved_norms:
+            if not header or norm_csv_header(header) in mapped_norms:
                 continue
-            try:
-                value = _strip_csv_text(row.get(header, ""))
-            except AttributeError:
-                value = ""
+            value = _normalize_str(row.get(header))
             if value:
                 responses.append({header: value})
         return responses
@@ -839,14 +604,7 @@ class MembershipCSVImportResource(MembershipCSVImportLoggingMixin, resources.Mod
         return username
 
     def _record_unmatched(self, *, row: Any, reason: str) -> None:
-        item: dict[str, str] = {}
-        for header in self._headers:
-            if not header:
-                continue
-            try:
-                item[header] = _strip_csv_text(row.get(header, ""))
-            except AttributeError:
-                item[header] = ""
+        item = {header: _normalize_str(row.get(header)) for header in self._headers if header}
         item["reason"] = reason
         self._unmatched.append(item)
 
@@ -926,9 +684,6 @@ class MembershipCSVImportResource(MembershipCSVImportLoggingMixin, resources.Mod
             return
 
         membership_type = self._membership_type
-        if membership_type is None:
-            raise ValueError("membership_type is required")
-
         username = row_decision.username
         if not username:
             return
@@ -936,14 +691,8 @@ class MembershipCSVImportResource(MembershipCSVImportLoggingMixin, resources.Mod
         responses = row_decision.responses
 
         existing_open = (
-            MembershipRequest.objects.filter(
-                requested_username=username,
-                membership_type=membership_type,
-                status__in=[
-                    MembershipRequest.Status.pending,
-                    MembershipRequest.Status.on_hold,
-                ],
-            )
+            MembershipRequest.objects.open()
+            .filter(requested_username=username, membership_type=membership_type)
             # When re-using an existing request, we must carry over requested_at.
             # Otherwise, the import-export save() call will issue an UPDATE with
             # requested_at=NULL (because this Resource starts from a fresh instance
@@ -976,31 +725,6 @@ class MembershipCSVImportResource(MembershipCSVImportLoggingMixin, resources.Mod
         if existing_open is None:
             instance.status = MembershipRequest.Status.pending
         instance.responses = merged_responses
-
-    def _previous_expires_at(
-        self,
-        *,
-        username: str,
-        approved_at: datetime.datetime,
-    ) -> datetime.datetime | None:
-        membership_type = self._membership_type
-        if membership_type is None:
-            raise ValueError("membership_type is required")
-
-        existing_membership = (
-            Membership.objects.filter(
-                target_username=username,
-                membership_type=membership_type,
-            )
-            .only("expires_at")
-            .first()
-        )
-        if (
-            existing_membership is None
-            or existing_membership.expires_at <= approved_at
-        ):
-            return None
-        return existing_membership.expires_at
 
     def _apply_row(
         self,
@@ -1095,17 +819,15 @@ class MembershipCSVImportResource(MembershipCSVImportLoggingMixin, resources.Mod
             # (or now if none was provided).
             MembershipRequest.objects.filter(pk=instance.pk).update(requested_at=start_at)
 
-            membership_qs = Membership.objects.filter(
-                target_username=instance.requested_username,
-                membership_type=instance.membership_type,
+            # The approval starts or extends the term now; the CSV start date backdates it, and its end
+            # date sets the expiry. Without one, an active membership keeps its expiry instead of extending.
+            update_direct_membership_dates(
+                actor_username=self._actor_username,
+                membership=Membership.objects.get(target_username=username, membership_type=self._membership_type),
+                starts_at=start_at,
+                expires_at=end_at or previous_expires_at,
+                membership_request=instance,
             )
-            # The approval starts the term now; backfill the membership start date from the CSV.
-            membership_qs.update(created_at=start_at)
-
-            if end_at is not None and end_at > start_at:
-                membership_qs.update(expires_at=end_at)
-            elif previous_expires_at is not None:
-                membership_qs.update(expires_at=previous_expires_at)
 
             if self._import_batch_id is not None:
                 imported_logs = MembershipLog.objects.filter(membership_request=instance)
@@ -1165,7 +887,9 @@ class MembershipCSVImportResource(MembershipCSVImportLoggingMixin, resources.Mod
         # Use "now" for approval/expiry when the start date is in the past,
         # while still backfilling created/request times from the CSV.
         decided_at = max(start_at, now)
-        previous_expires_at = self._previous_expires_at(username=username, approved_at=now)
+        previous_expires_at = previous_expires_at_for_extension(
+            membership_request=instance, membership_type=self._membership_type
+        )
 
         self._apply_row(
             instance=instance,
@@ -1270,6 +994,6 @@ class MembershipCSVImportResource(MembershipCSVImportLoggingMixin, resources.Mod
         attach_unmatched_csv_to_result(
             result,
             unmatched_dataset,
-            "membership-import-unmatched",
+            UNMATCHED_CACHE_KEY_PREFIX,
             "admin:core_membershipcsvimportlink_download_unmatched",
         )

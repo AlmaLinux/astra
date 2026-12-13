@@ -68,7 +68,6 @@ class MembershipTargetIdentitySSOTTests(TestCase):
         self.assertEqual(user_identity.identifier, "alice")
         self.assertEqual(user_identity.for_membership_request_filter(), {"requested_username": "alice"})
         self.assertEqual(user_identity.for_membership_filter(), {"target_username": "alice"})
-        self.assertEqual(user_identity.for_membership_log_filter(), {"target_username": "alice"})
 
         org_identity = MembershipTargetIdentity.for_organization(
             organization_id=42,
@@ -84,10 +83,6 @@ class MembershipTargetIdentitySSOTTests(TestCase):
         )
         self.assertEqual(
             org_identity.for_membership_filter(),
-            {"target_organization_id": 42},
-        )
-        self.assertEqual(
-            org_identity.for_membership_log_filter(),
             {"target_organization_id": 42},
         )
 

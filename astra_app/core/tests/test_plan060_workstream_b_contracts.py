@@ -9,7 +9,6 @@ from django.utils import timezone
 from core.freeipa.user import FreeIPAUser
 from core.membership_request_workflow import approve_membership_request
 from core.models import (
-    FreeIPAPermissionGrant,
     Membership,
     MembershipLog,
     MembershipRequest,
@@ -22,21 +21,10 @@ from core.permissions import (
     ASTRA_DELETE_MEMBERSHIP,
     ASTRA_VIEW_USER_DIRECTORY,
 )
+from core.tests.utils_test_data import grant_permission, login_as_freeipa, patch_freeipa_users
 
 
 class Plan060WorkstreamBContractTests(TestCase):
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
-    def _grant_user_permission(self, username: str, permission: str) -> None:
-        FreeIPAPermissionGrant.objects.update_or_create(
-            permission=permission,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name=username,
-        )
-
     def _create_membership_type(self, code: str, category_id: str, group_cn: str) -> MembershipType:
         MembershipTypeCategory.objects.update_or_create(
             pk=category_id,
@@ -59,7 +47,7 @@ class Plan060WorkstreamBContractTests(TestCase):
         )
         return membership_type
 
-    def test_org_committee_routes_are_post_only_and_redirect_as_specified(self) -> None:
+    def test_org_committee_apis_are_post_only_and_answer_with_json(self) -> None:
         gold = self._create_membership_type(code="gold", category_id="sponsorship", group_cn="sponsor-group")
         org = Organization.objects.create(name="Acme", representative="bob")
         sponsorship = Membership.objects.create(
@@ -68,9 +56,9 @@ class Plan060WorkstreamBContractTests(TestCase):
             expires_at=timezone.now() + datetime.timedelta(days=30),
         )
 
-        self._grant_user_permission("reviewer", ASTRA_CHANGE_MEMBERSHIP)
-        self._grant_user_permission("reviewer", ASTRA_DELETE_MEMBERSHIP)
-        self._login_as_freeipa_user("reviewer")
+        grant_permission("reviewer", ASTRA_CHANGE_MEMBERSHIP)
+        grant_permission("reviewer", ASTRA_DELETE_MEMBERSHIP)
+        login_as_freeipa(self.client, "reviewer")
 
         reviewer = FreeIPAUser(
             "reviewer",
@@ -81,48 +69,32 @@ class Plan060WorkstreamBContractTests(TestCase):
             {"uid": ["bob"], "mail": ["bob@example.com"], "memberof_group": ["sponsor-group"]},
         )
 
-        def _get_user(username: str, **_kwargs: object) -> FreeIPAUser | None:
-            if username == "reviewer":
-                return reviewer
-            if username == "bob":
-                return representative
-            return None
+        update_url = reverse("api-membership-update", args=[sponsorship.pk])
+        terminate_url = reverse("api-membership-terminate", args=[sponsorship.pk])
 
-        update_url = reverse("membership-update", args=[sponsorship.pk])
-        terminate_url = reverse("membership-terminate", args=[sponsorship.pk])
-
-        with patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user):
+        with patch_freeipa_users(reviewer, representative):
             get_expiry = self.client.get(update_url)
             get_terminate = self.client.get(terminate_url)
-        self.assertEqual(get_expiry.status_code, 404)
-        self.assertEqual(get_terminate.status_code, 404)
+        self.assertEqual(get_expiry.status_code, 405)
+        self.assertEqual(get_terminate.status_code, 405)
 
-        referer_target = "/organizations/?from=contract"
-        with patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user):
+        with patch_freeipa_users(reviewer, representative):
             update_response = self.client.post(
                 update_url,
                 data={"expires_on": (timezone.now() + datetime.timedelta(days=45)).date().isoformat()},
-                HTTP_REFERER=referer_target,
-                follow=False,
             )
-        self.assertEqual(update_response.status_code, 302)
-        self.assertEqual(update_response["Location"], referer_target)
+        self.assertEqual(update_response.json(), {"ok": True, "changed": True})
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch_freeipa_users(reviewer, representative),
             patch.object(FreeIPAUser, "remove_from_group", autospec=True) as remove_from_group,
         ):
             # The expiry change replaced the row; the reloaded page carries its new id.
             terminate_response = self.client.post(
-                reverse("membership-terminate", args=[Membership.objects.get(target_organization=org).pk]),
+                reverse("api-membership-terminate", args=[Membership.objects.get(target_organization=org).pk]),
                 data={"confirm": org.name},
-                follow=False,
             )
-        self.assertEqual(terminate_response.status_code, 302)
-        self.assertEqual(
-            terminate_response["Location"],
-            reverse("organization-detail", kwargs={"organization_id": org.pk}),
-        )
+        self.assertEqual(terminate_response.json(), {"ok": True})
         remove_from_group.assert_called_once_with(representative, group_name="sponsor-group")
 
     def test_user_expiry_before_today_utc_is_rejected_and_membership_remains_active(self) -> None:
@@ -137,9 +109,9 @@ class Plan060WorkstreamBContractTests(TestCase):
             expires_at=timezone.now() + datetime.timedelta(days=30),
         )
 
-        self._grant_user_permission("reviewer", ASTRA_CHANGE_MEMBERSHIP)
-        self._grant_user_permission("reviewer", ASTRA_DELETE_MEMBERSHIP)
-        self._login_as_freeipa_user("reviewer")
+        grant_permission("reviewer", ASTRA_CHANGE_MEMBERSHIP)
+        grant_permission("reviewer", ASTRA_DELETE_MEMBERSHIP)
+        login_as_freeipa(self.client, "reviewer")
 
         reviewer = FreeIPAUser(
             "reviewer",
@@ -154,13 +126,6 @@ class Plan060WorkstreamBContractTests(TestCase):
             },
         )
 
-        def _get_user(username: str, **_kwargs: object) -> FreeIPAUser | None:
-            if username == "reviewer":
-                return reviewer
-            if username == "alice":
-                return alice
-            return None
-
         original_expiry = Membership.objects.get(
             target_username="alice", membership_type_id="individual"
         ).expires_at
@@ -169,17 +134,16 @@ class Plan060WorkstreamBContractTests(TestCase):
         yesterday_utc = timezone.now().astimezone(datetime.UTC).date() - datetime.timedelta(days=1)
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch_freeipa_users(reviewer, alice),
             patch.object(FreeIPAUser, "remove_from_group", autospec=True) as remove_from_group,
         ):
             response = self.client.post(
-                reverse("membership-update", args=[target.pk]),
+                reverse("api-membership-update", args=[target.pk]),
                 data={"expires_on": yesterday_utc.isoformat()},
-                follow=False,
             )
 
-        self.assertEqual(response.status_code, 302)
-        self.assertEqual(response["Location"], reverse("user-profile", kwargs={"username": "alice"}))
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(list(response.json()["errors"]), ["expires_on"])
         membership = Membership.objects.filter(target_username="alice", membership_type_id="individual").first()
         self.assertIsNotNone(membership)
         self.assertIsNotNone(membership.expires_at)
@@ -206,9 +170,9 @@ class Plan060WorkstreamBContractTests(TestCase):
             expires_at=timezone.now() + datetime.timedelta(days=30),
         )
 
-        self._grant_user_permission("reviewer", ASTRA_CHANGE_MEMBERSHIP)
-        self._grant_user_permission("reviewer", ASTRA_DELETE_MEMBERSHIP)
-        self._login_as_freeipa_user("reviewer")
+        grant_permission("reviewer", ASTRA_CHANGE_MEMBERSHIP)
+        grant_permission("reviewer", ASTRA_DELETE_MEMBERSHIP)
+        login_as_freeipa(self.client, "reviewer")
 
         reviewer = FreeIPAUser(
             "reviewer",
@@ -219,13 +183,6 @@ class Plan060WorkstreamBContractTests(TestCase):
             {"uid": ["bob"], "mail": ["bob@example.com"], "memberof_group": ["sponsor-group"]},
         )
 
-        def _get_user(username: str, **_kwargs: object) -> FreeIPAUser | None:
-            if username == "reviewer":
-                return reviewer
-            if username == "bob":
-                return bob
-            return None
-
         original_expiry = Membership.objects.get(
             target_organization=org, membership_type_id="gold"
         ).expires_at
@@ -234,16 +191,16 @@ class Plan060WorkstreamBContractTests(TestCase):
         yesterday_utc = timezone.now().astimezone(datetime.UTC).date() - datetime.timedelta(days=1)
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch_freeipa_users(reviewer, bob),
             patch.object(FreeIPAUser, "remove_from_group", autospec=True) as remove_from_group,
         ):
             response = self.client.post(
-                reverse("membership-update", args=[target.pk]),
+                reverse("api-membership-update", args=[target.pk]),
                 data={"expires_on": yesterday_utc.isoformat()},
-                follow=False,
             )
 
-        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(list(response.json()["errors"]), ["expires_on"])
         membership = Membership.objects.filter(target_organization=org, membership_type_id="gold").first()
         self.assertIsNotNone(membership)
         self.assertIsNotNone(membership.expires_at)
@@ -273,9 +230,9 @@ class Plan060WorkstreamBContractTests(TestCase):
             expires_at=timezone.now() + datetime.timedelta(days=30),
         )
 
-        self._grant_user_permission("reviewer", ASTRA_CHANGE_MEMBERSHIP)
-        self._grant_user_permission("reviewer", ASTRA_DELETE_MEMBERSHIP)
-        self._login_as_freeipa_user("reviewer")
+        grant_permission("reviewer", ASTRA_CHANGE_MEMBERSHIP)
+        grant_permission("reviewer", ASTRA_DELETE_MEMBERSHIP)
+        login_as_freeipa(self.client, "reviewer")
 
         reviewer = FreeIPAUser(
             "reviewer",
@@ -290,27 +247,18 @@ class Plan060WorkstreamBContractTests(TestCase):
             },
         )
 
-        def _get_user(username: str, **_kwargs: object) -> FreeIPAUser | None:
-            if username == "reviewer":
-                return reviewer
-            if username == "alice":
-                return alice
-            return None
-
         today_utc = timezone.now().astimezone(datetime.UTC).date()
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch_freeipa_users(reviewer, alice),
             patch.object(FreeIPAUser, "remove_from_group", autospec=True) as remove_from_group,
         ):
             response = self.client.post(
-                reverse("membership-update", args=[target.pk]),
+                reverse("api-membership-update", args=[target.pk]),
                 data={"expires_on": today_utc.isoformat()},
-                follow=False,
             )
 
-        self.assertEqual(response.status_code, 302)
-        self.assertEqual(response["Location"], reverse("user-profile", kwargs={"username": "alice"}))
+        self.assertEqual(response.json(), {"ok": True, "changed": True})
 
         membership = Membership.objects.filter(target_username="alice", membership_type_id="individual").first()
         self.assertIsNotNone(membership)
@@ -338,9 +286,9 @@ class Plan060WorkstreamBContractTests(TestCase):
             expires_at=timezone.now() + datetime.timedelta(days=30),
         )
 
-        self._grant_user_permission("reviewer", ASTRA_CHANGE_MEMBERSHIP)
-        self._grant_user_permission("reviewer", ASTRA_DELETE_MEMBERSHIP)
-        self._login_as_freeipa_user("reviewer")
+        grant_permission("reviewer", ASTRA_CHANGE_MEMBERSHIP)
+        grant_permission("reviewer", ASTRA_DELETE_MEMBERSHIP)
+        login_as_freeipa(self.client, "reviewer")
 
         reviewer = FreeIPAUser(
             "reviewer",
@@ -351,26 +299,18 @@ class Plan060WorkstreamBContractTests(TestCase):
             {"uid": ["bob"], "mail": ["bob@example.com"], "memberof_group": ["sponsor-group"]},
         )
 
-        def _get_user(username: str, **_kwargs: object) -> FreeIPAUser | None:
-            if username == "reviewer":
-                return reviewer
-            if username == "bob":
-                return bob
-            return None
-
         today_utc = timezone.now().astimezone(datetime.UTC).date()
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch_freeipa_users(reviewer, bob),
             patch.object(FreeIPAUser, "remove_from_group", autospec=True) as remove_from_group,
         ):
             response = self.client.post(
-                reverse("membership-update", args=[target.pk]),
+                reverse("api-membership-update", args=[target.pk]),
                 data={"expires_on": today_utc.isoformat()},
-                follow=False,
             )
 
-        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.json(), {"ok": True, "changed": True})
 
         membership = Membership.objects.filter(target_organization=org, membership_type_id="gold").first()
         self.assertIsNotNone(membership)
@@ -401,9 +341,9 @@ class Plan060WorkstreamBContractTests(TestCase):
             expires_at=timezone.now() + datetime.timedelta(days=30),
         )
 
-        self._grant_user_permission("reviewer", ASTRA_CHANGE_MEMBERSHIP)
-        self._grant_user_permission("reviewer", ASTRA_DELETE_MEMBERSHIP)
-        self._login_as_freeipa_user("reviewer")
+        grant_permission("reviewer", ASTRA_CHANGE_MEMBERSHIP)
+        grant_permission("reviewer", ASTRA_DELETE_MEMBERSHIP)
+        login_as_freeipa(self.client, "reviewer")
 
         reviewer = FreeIPAUser(
             "reviewer",
@@ -418,38 +358,28 @@ class Plan060WorkstreamBContractTests(TestCase):
             },
         )
 
-        def _get_user(username: str, **_kwargs: object) -> FreeIPAUser | None:
-            if username == "reviewer":
-                return reviewer
-            if username == "alice":
-                return alice
-            return None
-
         yesterday_utc = timezone.now().astimezone(datetime.UTC).date() - datetime.timedelta(days=1)
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch_freeipa_users(reviewer, alice),
             patch.object(FreeIPAUser, "remove_from_group", autospec=True) as remove_from_group,
         ):
             first_expiry = self.client.post(
-                reverse("membership-update", args=[target.pk]),
+                reverse("api-membership-update", args=[target.pk]),
                 data={"expires_on": yesterday_utc.isoformat()},
-                follow=False,
             )
             second_expiry = self.client.post(
-                reverse("membership-update", args=[target.pk]),
+                reverse("api-membership-update", args=[target.pk]),
                 data={"expires_on": yesterday_utc.isoformat()},
-                follow=False,
             )
             retry_terminate = self.client.post(
-                reverse("membership-terminate", args=[target.pk]),
+                reverse("api-membership-terminate", args=[target.pk]),
                 data={"confirm": "alice"},
-                follow=False,
             )
 
-        self.assertEqual(first_expiry.status_code, 302)
-        self.assertEqual(second_expiry.status_code, 302)
-        self.assertEqual(retry_terminate.status_code, 302)
+        self.assertEqual(first_expiry.status_code, 400)
+        self.assertEqual(second_expiry.status_code, 400)
+        self.assertEqual(retry_terminate.status_code, 200)
 
         actions = list(
             MembershipLog.objects.filter(target_username="alice", membership_type_id="individual")
@@ -471,9 +401,9 @@ class Plan060WorkstreamBContractTests(TestCase):
             expires_at=timezone.now() + datetime.timedelta(days=30),
         )
 
-        self._grant_user_permission("reviewer", ASTRA_CHANGE_MEMBERSHIP)
-        self._grant_user_permission("reviewer", ASTRA_DELETE_MEMBERSHIP)
-        self._login_as_freeipa_user("reviewer")
+        grant_permission("reviewer", ASTRA_CHANGE_MEMBERSHIP)
+        grant_permission("reviewer", ASTRA_DELETE_MEMBERSHIP)
+        login_as_freeipa(self.client, "reviewer")
 
         reviewer = FreeIPAUser(
             "reviewer",
@@ -484,38 +414,28 @@ class Plan060WorkstreamBContractTests(TestCase):
             {"uid": ["bob"], "mail": ["bob@example.com"], "memberof_group": ["sponsor-group"]},
         )
 
-        def _get_user(username: str, **_kwargs: object) -> FreeIPAUser | None:
-            if username == "reviewer":
-                return reviewer
-            if username == "bob":
-                return bob
-            return None
-
         yesterday_utc = timezone.now().astimezone(datetime.UTC).date() - datetime.timedelta(days=1)
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch_freeipa_users(reviewer, bob),
             patch.object(FreeIPAUser, "remove_from_group", autospec=True) as remove_from_group,
         ):
             first_expiry = self.client.post(
-                reverse("membership-update", args=[target.pk]),
+                reverse("api-membership-update", args=[target.pk]),
                 data={"expires_on": yesterday_utc.isoformat()},
-                follow=False,
             )
             second_expiry = self.client.post(
-                reverse("membership-update", args=[target.pk]),
+                reverse("api-membership-update", args=[target.pk]),
                 data={"expires_on": yesterday_utc.isoformat()},
-                follow=False,
             )
             retry_terminate = self.client.post(
-                reverse("membership-terminate", args=[target.pk]),
+                reverse("api-membership-terminate", args=[target.pk]),
                 data={"confirm": org.name},
-                follow=False,
             )
 
-        self.assertEqual(first_expiry.status_code, 302)
-        self.assertEqual(second_expiry.status_code, 302)
-        self.assertEqual(retry_terminate.status_code, 302)
+        self.assertEqual(first_expiry.status_code, 400)
+        self.assertEqual(second_expiry.status_code, 400)
+        self.assertEqual(retry_terminate.status_code, 200)
 
         actions = list(
             MembershipLog.objects.filter(target_organization=org, membership_type_id="gold")
@@ -569,7 +489,7 @@ class Plan060WorkstreamBContractTests(TestCase):
         self.assertEqual(membership_request.status, MembershipRequest.Status.approved)
 
     def test_users_directory_requires_explicit_view_user_directory_permission_grant(self) -> None:
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         reviewer = FreeIPAUser(
             "reviewer",
@@ -583,7 +503,7 @@ class Plan060WorkstreamBContractTests(TestCase):
             denied = self.client.get(reverse("users"))
         self.assertEqual(denied.status_code, 404)
 
-        self._grant_user_permission("reviewer", ASTRA_VIEW_USER_DIRECTORY)
+        grant_permission("reviewer", ASTRA_VIEW_USER_DIRECTORY)
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),

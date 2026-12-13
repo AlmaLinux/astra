@@ -8,6 +8,7 @@ from django.urls import reverse
 from core.freeipa.agreement import FreeIPAFASAgreement
 from core.freeipa.user import FreeIPAUser
 from core.models import MembershipRequest, MembershipType, MembershipTypeCategory
+from core.tests.utils_test_data import login_as_freeipa
 
 
 class ProfileAccountSetupAlertTests(TestCase):
@@ -17,11 +18,6 @@ class ProfileAccountSetupAlertTests(TestCase):
             pk="individual",
             defaults={"is_individual": True, "is_organization": False, "sort_order": 0},
         )
-
-    def _login_as_freeipa(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
 
     def test_user_profile_detail_shows_coc_required_action_when_not_signed(self) -> None:
         coc_cn = "AlmaLinux Community Code of Conduct"
@@ -46,7 +42,7 @@ class ProfileAccountSetupAlertTests(TestCase):
             },
         )
 
-        self._login_as_freeipa("bob")
+        login_as_freeipa(self.client, "bob")
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=bob),
             patch("core.freeipa.agreement.FreeIPAFASAgreement.all", return_value=[agreement]),
@@ -69,11 +65,11 @@ class ProfileAccountSetupAlertTests(TestCase):
             resp = self.client.get(reverse("api-user-profile-detail", kwargs={"username": "bob"}))
 
         self.assertEqual(resp.status_code, 200)
-        account_setup = resp.json()["accountSetup"]
-        self.assertFalse(account_setup["requiredIsRfi"])
-        self.assertEqual(account_setup["requiredActions"][0]["id"], "coc-not-signed-alert")
-        self.assertEqual(account_setup["requiredActions"][0]["agreementCn"], coc_cn)
-        self.assertEqual(set(account_setup["requiredActions"][0].keys()), {"id", "agreementCn"})
+        account_setup = resp.json()["account_setup"]
+        self.assertFalse(account_setup["required_is_rfi"])
+        self.assertEqual(account_setup["required_actions"][0]["id"], "coc-not-signed-alert")
+        self.assertEqual(account_setup["required_actions"][0]["agreement_cn"], coc_cn)
+        self.assertEqual(set(account_setup["required_actions"][0].keys()), {"id", "agreement_cn"})
 
     def test_user_profile_detail_shows_recommended_membership_request_when_no_individual_membership(self) -> None:
         bob = FreeIPAUser(
@@ -97,7 +93,7 @@ class ProfileAccountSetupAlertTests(TestCase):
             },
         )
 
-        self._login_as_freeipa("bob")
+        login_as_freeipa(self.client, "bob")
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=bob),
             patch("core.freeipa.agreement.FreeIPAFASAgreement.all", return_value=[]),
@@ -119,7 +115,7 @@ class ProfileAccountSetupAlertTests(TestCase):
             resp = self.client.get(reverse("api-user-profile-detail", kwargs={"username": "bob"}))
 
         self.assertEqual(resp.status_code, 200)
-        recommended = resp.json()["accountSetup"]["recommendedActions"]
+        recommended = resp.json()["account_setup"]["recommended_actions"]
         self.assertEqual(recommended, [{"id": "membership-request-recommended-alert"}])
 
     def test_user_profile_detail_does_not_recommend_membership_when_request_already_pending(self) -> None:
@@ -150,7 +146,7 @@ class ProfileAccountSetupAlertTests(TestCase):
             status=MembershipRequest.Status.pending,
         )
 
-        self._login_as_freeipa("bob")
+        login_as_freeipa(self.client, "bob")
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=bob),
             patch("core.freeipa.agreement.FreeIPAFASAgreement.all", return_value=[]),
@@ -172,4 +168,4 @@ class ProfileAccountSetupAlertTests(TestCase):
             resp = self.client.get(reverse("api-user-profile-detail", kwargs={"username": "bob"}))
 
         self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.json()["accountSetup"]["recommendedActions"], [])
+        self.assertEqual(resp.json()["account_setup"]["recommended_actions"], [])

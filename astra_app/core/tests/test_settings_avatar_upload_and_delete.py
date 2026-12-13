@@ -1,11 +1,11 @@
 
+import json
 from io import BytesIO
 from pathlib import Path
 from tempfile import mkdtemp
 from types import SimpleNamespace
+from unittest.mock import patch
 
-from django.contrib.messages.storage.fallback import FallbackStorage
-from django.contrib.sessions.middleware import SessionMiddleware
 from django.core.cache import cache
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -16,16 +16,24 @@ from PIL import Image
 from core import views_settings
 from core.avatar_storage import avatar_path_handler
 
+_TEST_MEDIA_ROOT = Path(mkdtemp(prefix="alx_test_media_avatars_"))
+
+_LOCAL_AVATAR_SETTINGS = {
+    "STORAGES": {
+        "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+        "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+    },
+    "MEDIA_ROOT": _TEST_MEDIA_ROOT,
+    "AVATAR_STORAGE_DIR": "avatars",
+    "AVATAR_PROVIDERS": (
+        "core.avatar_providers.LocalS3AvatarProvider",
+        "avatar.providers.GravatarAvatarProvider",
+        "avatar.providers.DefaultAvatarProvider",
+    ),
+}
+
 
 class SettingsAvatarUploadAndDeleteTests(TestCase):
-    _test_media_root = Path(mkdtemp(prefix="alx_test_media_avatars_"))
-
-    def _add_session_and_messages(self, request):
-        SessionMiddleware(lambda r: None).process_request(request)
-        request.session.save()
-        setattr(request, "_messages", FallbackStorage(request))
-        return request
-
     def _auth_user(self, username: str = "alice", email: str = "alice@example.org"):
         return SimpleNamespace(
             is_authenticated=True,
@@ -48,67 +56,79 @@ class SettingsAvatarUploadAndDeleteTests(TestCase):
             content_type="image/png",
         )
 
-    @override_settings(
-        STORAGES={
-            "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
-            "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
-        },
-        MEDIA_ROOT=_test_media_root,
-        AVATAR_STORAGE_DIR="avatars",
-        AVATAR_PROVIDERS=(
-            "core.avatar_providers.LocalS3AvatarProvider",
-            "avatar.providers.GravatarAvatarProvider",
-            "avatar.providers.DefaultAvatarProvider",
-        ),
-    )
-    def test_avatar_upload_overwrites_previous_upload(self) -> None:
-        upload_url = reverse("settings-avatar-upload")
-        delete_url = reverse("settings-avatar-delete")
+    def _upload(self, user, data: dict[str, object]):
+        request = RequestFactory().post(reverse("api-settings-avatar-upload"), data=data)
+        request.user = user
+        return views_settings.settings_avatar_upload_api(request)
 
+    def _delete(self, user):
+        request = RequestFactory().post(reverse("api-settings-avatar-delete"))
+        request.user = user
+        return views_settings.settings_avatar_delete_api(request)
+
+    @override_settings(**_LOCAL_AVATAR_SETTINGS)
+    def test_avatar_upload_overwrites_previous_upload(self) -> None:
         user = self._auth_user("alice", "alice@example.org")
 
         key = avatar_path_handler(instance=SimpleNamespace(user=user), ext="png")
         full_path = Path(default_storage.path(key))
 
-        factory = RequestFactory()
-
-        req1 = factory.post(upload_url, data={"avatar": self._make_upload(color=(10, 20, 30))})
-        req1.user = user
-        self._add_session_and_messages(req1)
-        resp1 = views_settings.avatar_upload(req1)
-        self.assertEqual(resp1.status_code, 302)
+        resp1 = self._upload(user, {"avatar": self._make_upload(color=(10, 20, 30))})
+        self.assertEqual(resp1.status_code, 200)
+        self.assertEqual(json.loads(resp1.content), {"ok": True})
         self.assertTrue(full_path.exists())
         first_bytes = full_path.read_bytes()
 
-        req2 = factory.post(upload_url, data={"avatar": self._make_upload(color=(200, 10, 10))})
-        req2.user = user
-        self._add_session_and_messages(req2)
-        resp2 = views_settings.avatar_upload(req2)
-        self.assertEqual(resp2.status_code, 302)
+        resp2 = self._upload(user, {"avatar": self._make_upload(color=(200, 10, 10))})
+        self.assertEqual(resp2.status_code, 200)
         self.assertTrue(full_path.exists())
         second_bytes = full_path.read_bytes()
         self.assertNotEqual(first_bytes, second_bytes)
 
-        req3 = factory.post(delete_url)
-        req3.user = user
-        self._add_session_and_messages(req3)
-        resp3 = views_settings.avatar_delete(req3)
-        self.assertEqual(resp3.status_code, 302)
+        resp3 = self._delete(user)
+        self.assertEqual(resp3.status_code, 200)
+        self.assertEqual(json.loads(resp3.content), {"ok": True})
         self.assertFalse(full_path.exists())
 
-    @override_settings(
-        STORAGES={
-            "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
-            "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
-        },
-        MEDIA_ROOT=_test_media_root,
-        AVATAR_STORAGE_DIR="avatars",
-        AVATAR_PROVIDERS=(
-            "core.avatar_providers.LocalS3AvatarProvider",
-            "avatar.providers.GravatarAvatarProvider",
-            "avatar.providers.DefaultAvatarProvider",
-        ),
-    )
+    @override_settings(**_LOCAL_AVATAR_SETTINGS)
+    def test_avatar_upload_rejects_missing_and_invalid_files(self) -> None:
+        # A user no other test uploads for, so the shared media root starts without their avatar.
+        user = self._auth_user("bob", "bob@example.org")
+        not_an_image = SimpleUploadedFile("avatar.png", b"not an image", content_type="image/png")
+
+        for data, error in (
+            ({}, "No avatar file provided."),
+            ({"avatar": not_an_image}, "Invalid image file."),
+        ):
+            with self.subTest(error=error):
+                response = self._upload(user, data)
+
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(json.loads(response.content), {"ok": False, "error": error})
+
+        key = avatar_path_handler(instance=SimpleNamespace(user=user), ext="png")
+        self.assertFalse(default_storage.exists(key))
+
+    @override_settings(**_LOCAL_AVATAR_SETTINGS)
+    def test_avatar_delete_reports_storage_failure(self) -> None:
+        with patch("core.views_settings.default_storage.delete", side_effect=OSError("storage down")):
+            response = self._delete(self._auth_user())
+
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(json.loads(response.content), {"ok": False, "error": "Failed to delete avatar."})
+
+    def test_avatar_apis_reject_get(self) -> None:
+        for view in (views_settings.settings_avatar_upload_api, views_settings.settings_avatar_delete_api):
+            with self.subTest(view=view.__name__):
+                request = RequestFactory().get("/api/v1/settings/avatar/")
+                request.user = self._auth_user()
+
+                response = view(request)
+
+                self.assertEqual(response.status_code, 405)
+                self.assertEqual(json.loads(response.content), {"ok": False, "error": "Method not allowed."})
+
+    @override_settings(**_LOCAL_AVATAR_SETTINGS)
     def test_detect_avatar_provider_prefers_local_when_present(self) -> None:
         user = self._auth_user("alice", "alice@example.org")
 
@@ -119,74 +139,33 @@ class SettingsAvatarUploadAndDeleteTests(TestCase):
         self.assertEqual(provider_path, "core.avatar_providers.LocalS3AvatarProvider")
         self.assertTrue(avatar_url)
 
-    @override_settings(
-        STORAGES={
-            "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
-            "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
-        },
-        MEDIA_ROOT=_test_media_root,
-        AVATAR_STORAGE_DIR="avatars",
-        AVATAR_PROVIDERS=(
-            "core.avatar_providers.LocalS3AvatarProvider",
-            "avatar.providers.GravatarAvatarProvider",
-            "avatar.providers.DefaultAvatarProvider",
-        ),
-        AVATAR_CACHE_ENABLED=True,
-        AVATAR_CACHE_TIMEOUT=3600,
-    )
+    @override_settings(**_LOCAL_AVATAR_SETTINGS, AVATAR_CACHE_ENABLED=True, AVATAR_CACHE_TIMEOUT=3600)
     def test_avatar_upload_invalidates_django_avatar_cache(self) -> None:
         from avatar.templatetags.avatar_tags import avatar_url
 
         cache.clear()
 
-        upload_url = reverse("settings-avatar-upload")
         user = self._auth_user("alice", "alice@example.org")
 
         before = avatar_url(user, 50, 50)
         self.assertTrue(before)
 
-        factory = RequestFactory()
-        req = factory.post(upload_url, data={"avatar": self._make_upload(color=(10, 20, 30))})
-        req.user = user
-        self._add_session_and_messages(req)
-        resp = views_settings.avatar_upload(req)
-        self.assertEqual(resp.status_code, 302)
+        resp = self._upload(user, {"avatar": self._make_upload(color=(10, 20, 30))})
+        self.assertEqual(resp.status_code, 200)
 
         after = avatar_url(user, 50, 50)
         self.assertTrue(after)
         self.assertNotEqual(before, after)
 
-    @override_settings(
-        STORAGES={
-            "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
-            "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
-        },
-        MEDIA_ROOT=_test_media_root,
-        AVATAR_STORAGE_DIR="avatars",
-        AVATAR_PROVIDERS=(
-            "core.avatar_providers.LocalS3AvatarProvider",
-            "avatar.providers.GravatarAvatarProvider",
-            "avatar.providers.DefaultAvatarProvider",
-        ),
-    )
+    @override_settings(**_LOCAL_AVATAR_SETTINGS)
     def test_avatar_upload_resizes_large_images(self) -> None:
-        upload_url = reverse("settings-avatar-upload")
-
         user = self._auth_user("alice", "alice@example.org")
 
         key = avatar_path_handler(instance=SimpleNamespace(user=user), ext="png")
         full_path = Path(default_storage.path(key))
 
-        factory = RequestFactory()
-
-        req = factory.post(
-            upload_url,
-            data={"avatar": self._make_upload(color=(10, 20, 30), size=(2400, 1600))},
-        )
-        req.user = user
-        self._add_session_and_messages(req)
-        resp = views_settings.avatar_upload(req)
-        self.assertEqual(resp.status_code, 302)
+        resp = self._upload(user, {"avatar": self._make_upload(color=(10, 20, 30), size=(2400, 1600))})
+        self.assertEqual(resp.status_code, 200)
         self.assertTrue(full_path.exists())
 
         with Image.open(full_path) as stored:

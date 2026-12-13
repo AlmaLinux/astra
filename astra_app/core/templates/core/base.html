@@ -20,6 +20,8 @@
   {% if not request.user.is_authenticated %}
     <link rel="stylesheet" href="{% static 'core/css/login.css' %}" />
   {% endif %}
+  {{ site_url_templates|json_script:"site-url-templates" }}
+  {% vite_hmr_client %}
   {% block extra_head %}{% endblock %}
   {% if sentry_browser_bundle_src and sentry_browser_config %}
     {% if sentry_trace %}<meta name="sentry-trace" content="{{ sentry_trace }}">{% endif %}
@@ -38,7 +40,6 @@
         }
 
         var config = JSON.parse(configElement.textContent);
-        var replayDisabled = document.querySelector('meta[name="sentry-replay-disabled"][content="true"]') !== null;
         var integrations = [
           window.Sentry.browserTracingIntegration(),
           window.Sentry.browserSessionIntegration(),
@@ -57,8 +58,9 @@
           );
         }
 
+        {# Pages where people type secrets empty this block to drop replay. #}
         {% block sentry_replay_integration %}
-        if (!replayDisabled && typeof window.Sentry.replayIntegration === "function") {
+        if (typeof window.Sentry.replayIntegration === "function") {
           integrations.push(
             window.Sentry.replayIntegration({
               maskAllText: false,
@@ -89,7 +91,6 @@
           sendDefaultPii: config.sendDefaultPii === true,
           initialScope: {
             tags: {
-              sentry_replay_disabled: replayDisabled ? "true" : "false",
               thin_shell_path: window.location.pathname,
             },
           },
@@ -270,14 +271,12 @@
               </a>
             </li>
 
-            {% if has_organizations %}
-              <li class="nav-item">
-                <a href="{% url 'organizations' %}" class="nav-link {% if current_url_name == 'organizations' or current_url_name == 'organization-detail' or current_url_name == 'organization-edit' %}active{% endif %}">
-                  <i class="nav-icon fas fa-building"></i>
-                  <p>Organizations</p>
-                </a>
-              </li>
-            {% endif %}
+            <li class="nav-item">
+              <a href="{% url 'organizations' %}" class="nav-link {% if current_url_name == 'organizations' or current_url_name == 'organization-detail' or current_url_name == 'organization-edit' %}active{% endif %}">
+                <i class="nav-icon fas fa-building"></i>
+                <p>Organizations</p>
+              </a>
+            </li>
 
             <li class="nav-item">
               <a
@@ -318,7 +317,7 @@
                     </li>
 
                     <li class="nav-item">
-                      <a href="{% url 'account-invitations' %}" class="nav-link {% if current_url_name == 'account-invitations' or current_url_name == 'account-invitations-upload' or current_url_name == 'account-invitations-send' %}active{% endif %}">
+                      <a href="{% url 'account-invitations' %}" class="nav-link {% if current_url_name == 'account-invitations' or current_url_name == 'account-invitations-upload' %}active{% endif %}">
                         <i class="nav-icon fas fa-user-plus"></i>
                         <p class="d-flex align-items-start justify-content-between">
                           <span class="me-2">Invitations</span>
@@ -339,7 +338,7 @@
 
                   {% if membership_can_view %}
                     <li class="nav-item">
-                      <a href="{% url 'membership-audit-log' %}" class="nav-link {% if current_url_name == 'membership-audit-log' or current_url_name == 'membership-audit-log-user' %}active{% endif %}">
+                      <a href="{% url 'membership-audit-log' %}" class="nav-link {% if current_url_name == 'membership-audit-log' %}active{% endif %}">
                         <i class="nav-icon fas fa-clipboard-list"></i>
                         <p>Audit Log</p>
                       </a>
@@ -477,7 +476,17 @@
 <script src="{% static 'vendor/bootstrap/js/bootstrap.bundle.min.js' %}"></script>
 <script src="{% static 'vendor/adminlte/js/adminlte.min.js' %}"></script>
 <script src="{% static 'core/js/character_count.js' %}"></script>
-<script src="{% static 'core/js/form_validation_bootstrap44.js' %}"></script>
+<script>
+  // AdminLTE's accessibility init (a DOMContentLoaded handler registered by adminlte.min.js above,
+  // so it runs first) appends " (required)" to the label of every required control. Our forms show
+  // their own marker and the required attribute is already announced, so drop the extra text,
+  // which would also rename every field.
+  document.addEventListener("DOMContentLoaded", () => {
+    for (const indicator of document.querySelectorAll("label > .required-indicator")) {
+      indicator.remove();
+    }
+  });
+</script>
 <script type="application/json" id="global-search-config">{"hasDirectoryAccess": {% if perms.astra.view_user_directory %}true{% else %}false{% endif %}}</script>
 <script src="{% static 'core/js/global_search.js' %}"></script>
 {% endblock %}

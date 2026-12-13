@@ -1,0 +1,444 @@
+import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import ElectionEditPage from "../ElectionEditPage.vue";
+import { eligibilityCutoffDate, type ElectionEditBootstrap, type ElectionEditPayload } from "../types";
+
+const editBootstrap: ElectionEditBootstrap = {
+  apiUrl: "/api/v1/elections/5/edit",
+  saveApiUrl: "/api/v1/elections/5/edit/save",
+  deleteApiUrl: "/api/v1/elections/5/delete",
+  eligibleUsersSearchApiUrl: "/api/v1/elections/5/eligible-users/search",
+  nominationUsersSearchApiUrl: "/api/v1/elections/5/nomination-users/search",
+  groupsSearchApiUrl: "/api/v1/elections/eligible-groups/search",
+  emailTemplateApiUrl: "/api/v1/elections/5/credential-email-template",
+  emailPreviewApiUrl: "/api/v1/elections/5/email/render-preview",
+  templateSaveUrlTemplate: "/api/v1/email-tools/templates/__template_id__/edit",
+  templateSaveAsUrl: "/api/v1/email-tools/templates/create",
+  startApiUrl: "/api/v1/elections/5/start",
+  startPreviewApiUrl: "/api/v1/elections/5/start-preview",
+  startProgressApiUrl: "/api/v1/elections/5/mail-progress?kind=start",
+  autoStartApiUrl: "/api/v1/elections/5/auto-start",
+  editUrlTemplate: "/elections/__election_id__/edit/",
+  electionsUrl: "/elections/",
+};
+
+const createBootstrap: ElectionEditBootstrap = {
+  ...editBootstrap,
+  apiUrl: "/api/v1/elections/0/edit",
+  saveApiUrl: "/api/v1/elections/0/edit/save",
+  deleteApiUrl: null,
+  emailTemplateApiUrl: "/api/v1/elections/0/credential-email-template",
+  startApiUrl: null,
+  startPreviewApiUrl: null,
+  startProgressApiUrl: null,
+  autoStartApiUrl: null,
+};
+
+function editPayload(overrides: Partial<ElectionEditPayload> = {}): ElectionEditPayload {
+  return {
+    ok: true,
+    election: {
+      id: 5,
+      name: "Board election",
+      description: "",
+      url: "",
+      start_datetime: "2026-06-04T15:42:00+00:00",
+      end_datetime: "2026-06-11T15:42:00+00:00",
+      number_of_seats: 3,
+      quorum: 10,
+      eligible_group_cn: "",
+      auto_start_enabled: false,
+    },
+    candidates: [
+      {
+        id: 11,
+        freeipa_username: "alice",
+        full_name: "Alice A",
+        nominated_by: "org:3",
+        nominator_kind: "organization",
+        nominator_name: "Acme",
+        description: "Blurb",
+        url: "",
+      },
+    ],
+    exclusion_groups: [{ id: 21, name: "Acme staff", max_elected: 1, candidate_usernames: ["alice"] }],
+    min_membership_age_days: 1,
+    ...overrides,
+  };
+}
+
+const emailPayload = {
+  subject: "Saved subject",
+  html_content: "<p>Saved</p>",
+  text_content: "Saved",
+  variables: [{ name: "election_name", example: "Board election" }],
+  template_options: [{ id: 1, name: "default" }, { id: 2, name: "other" }],
+  selected_template_id: 1,
+};
+
+type Route = (url: string, init?: RequestInit) => { status?: number; body: unknown } | undefined;
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+}
+
+/** A fetch mock answering the editor's loads, with per-test overrides tried first. */
+function stubFetch(bootstrap: ElectionEditBootstrap, payload: ElectionEditPayload, route?: Route) {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const custom = route?.(url, init);
+    if (custom !== undefined) {
+      return json(custom.body, custom.status ?? 200);
+    }
+    if (url === bootstrap.apiUrl) {
+      return json(payload);
+    }
+    if (url === bootstrap.emailTemplateApiUrl) {
+      return json(emailPayload);
+    }
+    if (url.startsWith(bootstrap.eligibleUsersSearchApiUrl) && url.includes("count_only=1")) {
+      return json({ count: 7 });
+    }
+    return json({ ok: false, error: `unexpected ${url}` }, 500);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+function makeCompose() {
+  const container = document.createElement("div");
+  return {
+    container,
+    setTemplateId: vi.fn(),
+    setValues: vi.fn(),
+    markBaseline: vi.fn(),
+    setRestoreEnabled: vi.fn(),
+  };
+}
+
+/** templated_email.js stand-in: registers one compose instance for the rendered card. */
+function stubComposeRegistry() {
+  const compose = makeCompose();
+  const schedulePreviewRefresh = vi.fn();
+  const win = window as Window & { TemplatedEmailComposeRegistry?: unknown; TemplatedEmailComposePreview?: unknown };
+  win.TemplatedEmailComposeRegistry = {
+    initAll: () => {
+      const card = document.querySelector<HTMLElement>("[data-templated-email-compose]");
+      card?.appendChild(compose.container);
+    },
+    getAll: () => [compose],
+  };
+  win.TemplatedEmailComposePreview = { schedulePreviewRefresh };
+  return { compose, schedulePreviewRefresh };
+}
+
+async function mountPage(bootstrap: ElectionEditBootstrap): Promise<VueWrapper> {
+  const wrapper = mount(ElectionEditPage, { props: { bootstrap }, attachTo: document.body });
+  await flushPromises();
+  return wrapper;
+}
+
+function formData(wrapper: VueWrapper): FormData {
+  return new FormData(wrapper.get("form#election-edit-form").element as HTMLFormElement);
+}
+
+function postedBody(fetchMock: ReturnType<typeof stubFetch>, url: string): FormData {
+  const call = fetchMock.mock.calls.find(([input, init]) => String(input) === url && init?.method === "POST");
+  return call![1]!.body as FormData;
+}
+
+async function pickOption(select: HTMLSelectElement, value: string, label: string): Promise<void> {
+  select.append(new Option(label, value));
+  select.value = value;
+  select.dispatchEvent(new Event("change", { bubbles: true }));
+  await flushPromises();
+}
+
+describe("ElectionEditPage", () => {
+  let wrapper: VueWrapper | null = null;
+
+  beforeEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  afterEach(() => {
+    wrapper?.unmount();
+    wrapper = null;
+    vi.unstubAllGlobals();
+    const win = window as Window & { TemplatedEmailComposeRegistry?: unknown; TemplatedEmailComposePreview?: unknown };
+    delete win.TemplatedEmailComposeRegistry;
+    delete win.TemplatedEmailComposePreview;
+  });
+
+  it("renders the saved draft, its candidates and groups, and the eligible member count", async () => {
+    const fetchMock = stubFetch(editBootstrap, editPayload());
+    const { compose, schedulePreviewRefresh } = stubComposeRegistry();
+    wrapper = await mountPage(editBootstrap);
+
+    expect((wrapper.get("#id_name").element as HTMLInputElement).value).toBe("Board election");
+    expect((wrapper.get("#id_start_datetime").element as HTMLInputElement).value).toBe("2026-06-04T15:42");
+    expect(wrapper.get("[data-election-edit-start-cutoff-help]").text()).toBe("Eligibility cutoff date: 2026-06-03 00:00 UTC.");
+
+    const candidate = wrapper.get('select[name="candidates-0-freeipa_username"]').element as HTMLSelectElement;
+    expect(candidate.value).toBe("alice");
+    expect(candidate.selectedOptions[0]?.textContent).toBe("Alice A (alice)");
+    expect(candidate.dataset.ajaxUrl).toBe(editBootstrap.eligibleUsersSearchApiUrl);
+    const nominator = wrapper.get('select[name="candidates-0-nominated_by"]').element as HTMLSelectElement;
+    expect(nominator.selectedOptions[0]?.textContent).toBe("Acme (organization)");
+
+    const group = wrapper.get('select[name="groups-0-candidate_usernames"]').element as HTMLSelectElement;
+    expect(Array.from(group.selectedOptions, (option) => option.value)).toEqual(["alice"]);
+
+    expect(wrapper.get(".js-eligible-voters-count").text()).toBe("7");
+    const countCall = fetchMock.mock.calls.map(([input]) => String(input)).find((url) => url.includes("count_only=1"));
+    expect(countCall).toContain("start_datetime=2026-06-04T15%3A42");
+    expect(countCall).toContain("eligible_group_cn=");
+
+    // The compose card shows the saved email and refreshes its preview once rendered.
+    expect(compose.setValues).toHaveBeenCalledWith({ subject: "Saved subject", html: "<p>Saved</p>", text: "Saved" });
+    expect(schedulePreviewRefresh).toHaveBeenCalledWith(compose, 0);
+    expect(wrapper.find("[data-election-start-automation-vue-root]").exists()).toBe(true);
+  });
+
+  it("shows the API's error when the election can no longer be edited", async () => {
+    stubFetch(editBootstrap, editPayload(), (url) => (url === editBootstrap.apiUrl
+      ? { status: 400, body: { ok: false, error: "Only draft elections can be edited." } }
+      : undefined));
+    wrapper = await mountPage(editBootstrap);
+
+    expect(wrapper.get(".alert-danger").text()).toBe("Only draft elections can be edited.");
+    expect(wrapper.find("form").exists()).toBe(false);
+  });
+
+  it("numbers formset rows for Django: saved rows first, removed saved rows flagged, removed new rows dropped", async () => {
+    stubFetch(editBootstrap, editPayload());
+    wrapper = await mountPage(editBootstrap);
+
+    await wrapper.get("#candidates-add-row").trigger("click");
+    await wrapper.get("#candidates-add-row").trigger("click");
+    let data = formData(wrapper);
+    expect(data.get("candidates-TOTAL_FORMS")).toBe("3");
+    expect(data.get("candidates-INITIAL_FORMS")).toBe("1");
+    expect(data.get("candidates-0-id")).toBe("11");
+    expect(data.get("candidates-2-id")).toBe("");
+
+    const removeButtons = wrapper.findAll("#candidates-formset-body .election-edit-remove-row");
+    await removeButtons[1]!.trigger("click");
+    await removeButtons[0]!.trigger("click");
+    data = formData(wrapper);
+    expect(data.get("candidates-TOTAL_FORMS")).toBe("2");
+    expect(data.get("candidates-0-DELETE")).toBe("on");
+    expect(data.get("candidates-1-DELETE")).toBe("");
+    expect((wrapper.findAll("#candidates-formset-body tr")[0]!.element as HTMLElement).style.display).toBe("none");
+
+    // A removed candidate can no longer be part of an exclusion group.
+    const group = wrapper.get('select[name="groups-0-candidate_usernames"]').element as HTMLSelectElement;
+    expect(Array.from(group.options, (option) => option.value)).toEqual([]);
+    expect(data.getAll("groups-0-candidate_usernames")).toEqual([]);
+  });
+
+  it("offers picked candidates to exclusion groups and clears a nominator who is the candidate", async () => {
+    stubFetch(editBootstrap, editPayload({ candidates: [], exclusion_groups: [] }));
+    wrapper = await mountPage(editBootstrap);
+
+    await wrapper.get("#candidates-add-row").trigger("click");
+    await wrapper.get("#groups-add-row").trigger("click");
+    const nominator = wrapper.get('select[name="candidates-0-nominated_by"]').element as HTMLSelectElement;
+    await pickOption(nominator, "Bob", "Bob B (Bob)");
+    const candidate = wrapper.get('select[name="candidates-0-freeipa_username"]').element as HTMLSelectElement;
+    await pickOption(candidate, "bob", "Bob B (bob)");
+
+    expect(nominator.value).toBe("");
+    const group = wrapper.get('select[name="groups-0-candidate_usernames"]').element as HTMLSelectElement;
+    expect(Array.from(group.options, (option) => [option.value, option.textContent])).toEqual([["bob", "Bob B (bob)"]]);
+  });
+
+  it("recounts eligible members and drops candidates outside a newly picked eligible group", async () => {
+    const fetchMock = stubFetch(editBootstrap, editPayload({ exclusion_groups: [] }), (url) => {
+      if (url.includes("count_only=1") && url.includes("eligible_group_cn=board")) {
+        return { body: { count: 2 } };
+      }
+      if (url.includes("q=alice")) {
+        return { body: { users: [{ username: "alicia", full_name: "" }] } };
+      }
+      return undefined;
+    });
+    wrapper = await mountPage(editBootstrap);
+
+    const groupSelect = wrapper.get("#id_eligible_group_cn").element as HTMLSelectElement;
+    await pickOption(groupSelect, "board", "board");
+
+    expect(wrapper.get(".js-eligible-voters-count").text()).toBe("2");
+    expect((wrapper.get('select[name="candidates-0-freeipa_username"]').element as HTMLSelectElement).value).toBe("");
+    expect(fetchMock.mock.calls.some(([input]) => String(input).includes("q=alice") && String(input).includes("eligible_group_cn=board"))).toBe(true);
+  });
+
+  it("saves an existing draft in place: posts the form, reloads the editor and resets the compose baseline", async () => {
+    let saved = false;
+    const fetchMock = stubFetch(editBootstrap, editPayload(), (url, init) => {
+      if (url === editBootstrap.saveApiUrl && init?.method === "POST") {
+        saved = true;
+        return { body: { ok: true, election: { id: 5 } } };
+      }
+      if (url === editBootstrap.apiUrl && saved) {
+        return { body: editPayload({ election: { ...editPayload().election, name: "Renamed" } }) };
+      }
+      return undefined;
+    });
+    const { compose } = stubComposeRegistry();
+    wrapper = await mountPage(editBootstrap);
+    compose.markBaseline.mockClear();
+
+    await wrapper.get("#id_name").setValue("Renamed");
+    await wrapper.get("form#election-edit-form").trigger("submit");
+    await flushPromises();
+
+    const body = postedBody(fetchMock, editBootstrap.saveApiUrl);
+    expect(body.get("name")).toBe("Renamed");
+    expect(body.get("email_template_id")).toBe("1");
+    expect(body.get("email_save_mode")).toBe("");
+    expect(wrapper.get(".alert-success").text()).toBe("Draft saved.");
+    expect((wrapper.get("#id_name").element as HTMLInputElement).value).toBe("Renamed");
+    expect(compose.setTemplateId).toHaveBeenLastCalledWith("1");
+    expect(compose.markBaseline).toHaveBeenCalled();
+  });
+
+  it("opens the new draft's editor after the first save", async () => {
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign });
+    stubFetch(createBootstrap, editPayload({
+      election: { ...editPayload().election, id: null, name: "", start_datetime: null, end_datetime: null },
+      candidates: [],
+      exclusion_groups: [],
+    }), (url, init) => (url === createBootstrap.saveApiUrl && init?.method === "POST"
+      ? { body: { ok: true, election: { id: 9 } } }
+      : undefined));
+    wrapper = await mountPage(createBootstrap);
+
+    expect(wrapper.text()).toContain("Save the draft to enable starting the election.");
+    expect(wrapper.find("[data-election-start-automation-vue-root]").exists()).toBe(false);
+    expect(wrapper.text()).not.toContain("Delete Draft");
+
+    await wrapper.get("form#election-edit-form").trigger("submit");
+    await flushPromises();
+
+    expect(assign).toHaveBeenCalledWith("/elections/9/edit/");
+  });
+
+  it("puts save rejections on the fields and rows they belong to", async () => {
+    stubFetch(editBootstrap, editPayload(), (url, init) => (url === editBootstrap.saveApiUrl && init?.method === "POST"
+      ? {
+        status: 400,
+        body: {
+          ok: false,
+          errors: { name: ["This field is required."] },
+          candidate_errors: [{ freeipa_username: ["User is not eligible."] }],
+          group_errors: [{ name: ["Group name taken."] }],
+        },
+      }
+      : undefined));
+    wrapper = await mountPage(editBootstrap);
+
+    await wrapper.get("form#election-edit-form").trigger("submit");
+    await flushPromises();
+
+    expect(wrapper.get(".alert-danger").text()).toBe("Please correct the errors below.");
+    expect(wrapper.get("#id_name").classes()).toContain("is-invalid");
+    expect(wrapper.text()).toContain("This field is required.");
+    expect(wrapper.get("#candidates-formset-body").text()).toContain("User is not eligible.");
+    expect(wrapper.get("#groups-formset-body").text()).toContain("Group name taken.");
+    // Rejected groups are shown even if the operator never opened the section.
+    expect(wrapper.get("#exclusion-groups-collapse").classes()).toContain("show");
+  });
+
+  it("asks how to save the email when the template selection changed, and posts the choice", async () => {
+    const fetchMock = stubFetch(editBootstrap, editPayload(), (url, init) => (url === editBootstrap.saveApiUrl && init?.method === "POST"
+      ? { body: { ok: true, election: { id: 5 } } }
+      : undefined));
+    wrapper = await mountPage(editBootstrap);
+
+    await wrapper.get('select[name="email_template_id"]').setValue("2");
+    await wrapper.get("form#election-edit-form").trigger("submit");
+    await flushPromises();
+
+    expect(wrapper.get("#edit-template-changed-modal").text()).toContain("You changed the email template selection.");
+    expect(fetchMock.mock.calls.some(([input]) => String(input) === editBootstrap.saveApiUrl)).toBe(false);
+
+    await wrapper.get("#edit-keep-existing-email-btn").trigger("click");
+    await flushPromises();
+
+    expect(wrapper.find("#edit-template-changed-modal").exists()).toBe(false);
+    expect(postedBody(fetchMock, editBootstrap.saveApiUrl).get("email_save_mode")).toBe("keep_existing");
+  });
+
+  it("does not ask about the email for a nested compose modal form submit", async () => {
+    const fetchMock = stubFetch(editBootstrap, editPayload());
+    wrapper = await mountPage(editBootstrap);
+
+    await wrapper.get('[data-compose-modal="save-as"] form').trigger("submit");
+    await flushPromises();
+
+    expect(fetchMock.mock.calls.some(([input]) => String(input) === editBootstrap.saveApiUrl)).toBe(false);
+  });
+
+  it("deletes the draft from a confirmation modal and returns to the elections list", async () => {
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign });
+    const fetchMock = stubFetch(editBootstrap, editPayload(), (url, init) => (url === editBootstrap.deleteApiUrl && init?.method === "POST"
+      ? { body: { ok: true } }
+      : undefined));
+    wrapper = await mountPage(editBootstrap);
+
+    await wrapper.findAll("button").find((button) => button.text() === "Delete Draft")!.trigger("click");
+    const modal = wrapper.get("#delete-draft-election-modal");
+    expect(modal.text()).toContain("Delete this draft election?");
+    await modal.findAll("button").find((button) => button.text() === "Delete draft")!.trigger("click");
+    await flushPromises();
+
+    expect(fetchMock.mock.calls.some(([input, init]) => String(input) === editBootstrap.deleteApiUrl && init?.method === "POST")).toBe(true);
+    expect(assign).toHaveBeenCalledWith("/elections/");
+  });
+
+  it("leaves the editor once the election has started", async () => {
+    const reload = vi.fn();
+    vi.stubGlobal("location", { ...window.location, reload });
+    stubFetch(editBootstrap, editPayload(), (url) => {
+      if (url === editBootstrap.startPreviewApiUrl) {
+        return { body: { ok: true, start_preview: { election_name: "Board", number_of_seats: 1, candidate_count: 1, eligible_voter_count: 3 } } };
+      }
+      return url === editBootstrap.startApiUrl ? { body: { ok: true, mail_progress: null } } : undefined;
+    });
+    wrapper = await mountPage(editBootstrap);
+
+    await wrapper.findAll("button").find((button) => button.text() === "Start Election")!.trigger("click");
+    await flushPromises();
+    await wrapper.get("#start-election-submit").trigger("click");
+    await flushPromises();
+
+    // A started election can no longer be edited: its edit route leads to the election's page.
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the delete modal open with the error when deleting fails", async () => {
+    stubFetch(editBootstrap, editPayload(), (url) => (url === editBootstrap.deleteApiUrl
+      ? { status: 400, body: { ok: false, error: "Only draft elections can be deleted." } }
+      : undefined));
+    wrapper = await mountPage(editBootstrap);
+
+    await wrapper.findAll("button").find((button) => button.text() === "Delete Draft")!.trigger("click");
+    await wrapper.get("#delete-draft-election-modal .btn-danger").trigger("click");
+    await flushPromises();
+
+    expect(wrapper.get("#delete-draft-election-modal .alert-danger").text()).toBe("Only draft elections can be deleted.");
+  });
+});
+
+describe("eligibilityCutoffDate", () => {
+  it("counts back from the start's UTC day", () => {
+    expect(eligibilityCutoffDate("2026-06-04T15:42", 1)).toBe("2026-06-03");
+    expect(eligibilityCutoffDate("2026-06-10T00:15", 1)).toBe("2026-06-09");
+    expect(eligibilityCutoffDate("2026-03-01T23:30+02:00", 1)).toBe("2026-02-28");
+    expect(eligibilityCutoffDate("", 1)).toBeNull();
+  });
+});

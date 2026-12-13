@@ -1,6 +1,12 @@
 {% extends 'core/base.html' %}
+{% load django_vite %}
 
 {% block title %}Upload Account Invitations{% endblock %}
+
+{% block extra_head %}
+  {{ block.super }}
+  {% vite_asset 'src/entrypoints/accountInvitationsUpload.ts' %}
+{% endblock %}
 
 {% block header %}
   <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
@@ -10,15 +16,9 @@
 {% endblock %}
 
 {% block content %}
-  <div class="card">
-    <div class="card-body">
-      <form method="post" enctype="multipart/form-data">
-        {% csrf_token %}
-
-        {% include "core/_form_field.html" with field=form.csv_file help_text_override='Columns: email, full_name, note.' %}
-
-        <button type="submit" class="btn btn-primary" title="Preview invitations before sending">Preview invitations</button>
-      </form>
-    </div>
-  </div>
+  <div
+    data-account-invitations-upload-root
+    data-upload-api-url="{% url 'api-account-invitations-upload' %}"
+    data-send-api-url="{% url 'api-account-invitations-send' %}"
+  ></div>
 {% endblock %}

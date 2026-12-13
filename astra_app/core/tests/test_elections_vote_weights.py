@@ -28,24 +28,20 @@ from core.models import (
     Organization,
     VotingCredential,
 )
-from core.tests.utils_test_data import FAR_FUTURE
+from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories, login_as_freeipa, patch_freeipa_users
 
 
 @override_settings(ELECTION_ELIGIBILITY_MIN_MEMBERSHIP_AGE_DAYS=1)
 class ElectionVoteWeightsTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
-        self._coc_patcher = patch("core.views_elections.vote.has_signed_coc", return_value=True)
+        ensure_core_categories()
+        self._coc_patcher = patch("core.views_utils.has_signed_coc", return_value=True)
         self._coc_patcher.start()
         self.addCleanup(self._coc_patcher.stop)
         self._coc_block_patcher = patch("core.views_elections.vote.block_action_without_coc", return_value=None)
         self._coc_block_patcher.start()
         self.addCleanup(self._coc_block_patcher.stop)
-
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
 
     def _make_weighted_voter(self, *, election: Election, username: str) -> int:
         now = timezone.now()
@@ -174,7 +170,7 @@ class ElectionVoteWeightsTests(TestCase):
         Membership.objects.filter(target_organization__isnull=False).delete()
         Organization.objects.all().delete()
 
-        self._login_as_freeipa_user("voter1")
+        login_as_freeipa(self.client, "voter1")
         voter1 = FreeIPAUser(
             "voter1",
             {
@@ -187,7 +183,7 @@ class ElectionVoteWeightsTests(TestCase):
         )
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=voter1):
             resp = self.client.post(
-                reverse("election-vote-submit", args=[election.id]),
+                reverse("api-election-vote-submit", args=[election.id]),
                 data=json.dumps({"credential_public_id": str(cred.public_id), "ranking": [c1.id, c2.id]}),
                 content_type="application/json",
             )
@@ -217,7 +213,7 @@ class ElectionVoteWeightsTests(TestCase):
         issued = issue_credentials_at_start_transition(election=election)
         cred = next(c for c in issued if c.freeipa_username == "voter1")
 
-        self._login_as_freeipa_user("voter1")
+        login_as_freeipa(self.client, "voter1")
         voter1 = FreeIPAUser(
             "voter1",
             {
@@ -231,7 +227,7 @@ class ElectionVoteWeightsTests(TestCase):
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=voter1):
             resp = self.client.post(
-                reverse("election-vote-submit", args=[election.id]),
+                reverse("api-election-vote-submit", args=[election.id]),
                 data=json.dumps({"credential_public_id": str(cred.public_id), "ranking": [c1.id, c2.id]}),
                 content_type="application/json",
             )
@@ -310,7 +306,7 @@ class ElectionVoteWeightsTests(TestCase):
         cred = next(c for c in issued if c.freeipa_username == "voter1")
         self.assertEqual(int(cred.weight), expected)
 
-        self._login_as_freeipa_user("voter1")
+        login_as_freeipa(self.client, "voter1")
 
         voter1 = FreeIPAUser(
             "voter1",
@@ -334,14 +330,7 @@ class ElectionVoteWeightsTests(TestCase):
             },
         )
 
-        def _get_user(username: str):
-            if username == "voter1":
-                return voter1
-            if username == "alice":
-                return alice
-            return None
-
-        with patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user):
+        with patch_freeipa_users(voter1, alice):
             resp = self.client.get(reverse("election-vote", args=[election.id]))
             api_resp = self.client.get(
                 reverse("api-election-vote", args=[election.id]),
@@ -458,7 +447,7 @@ class ElectionVoteWeightsTests(TestCase):
 
         breakdown = vote_weight_breakdown_for_username(election=election, username="alice")
 
-        self.assertEqual([line.label for line in breakdown], ["Old weight"])
+        self.assertEqual([line.membership_type_name for line in breakdown], ["Old weight"])
         self.assertEqual(sum(line.votes for line in breakdown), 3)
 
     def test_eligible_voter_weight_matches_breakdown_sum_for_real_memberships(self) -> None:
@@ -506,7 +495,7 @@ class ElectionVoteWeightsTests(TestCase):
         self._make_weighted_voter(election=election, username="voter1")
         issue_credentials_at_start_transition(election=election)
 
-        self._login_as_freeipa_user("voter1")
+        login_as_freeipa(self.client, "voter1")
         voter1_ipa = FreeIPAUser("voter1", {"uid": ["voter1"], "memberof_group": []})
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=voter1_ipa):
             resp = self.client.get(reverse("election-vote", args=[election.id]))

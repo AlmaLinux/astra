@@ -1,0 +1,115 @@
+import { readCsrfToken } from "./csrf";
+
+/**
+ * The JSON contract of the /api/v1/ mutation endpoints: `{ok: true, ...data}` on success,
+ * `{ok: false, error?, errors?}` on failure. `errors` maps form field names (`__all__` for
+ * form-wide errors) to messages.
+ */
+export interface ApiFormResult<T> {
+  ok: boolean;
+  data: T | null;
+  error: string;
+  errors: Record<string, string[]>;
+}
+
+type ApiFormPayload = { ok?: boolean; error?: string; errors?: Record<string, string[]> };
+
+/** A non-2xx answer from `getJson`, carrying the parsed JSON error payload when there was one. */
+export class HttpError extends Error {
+  constructor(
+    readonly status: number,
+    readonly payload: unknown,
+  ) {
+    super(`HTTP ${status}`);
+  }
+}
+
+/**
+ * A failure payload's `error` message. Takes the payload or what `getJson` threw; anything
+ * else (e.g. a network error) gives `fallback`.
+ */
+export function errorMessage(failure: unknown, fallback: string): string {
+  const payload = failure instanceof HttpError ? failure.payload : failure;
+  if (payload !== null && typeof payload === "object" && !(payload instanceof Error)) {
+    const { error } = payload as { error?: unknown };
+    if (typeof error === "string" && error) {
+      return error;
+    }
+  }
+  return fallback;
+}
+
+/** GET a JSON API; a non-2xx answer throws `HttpError`, network and parse failures throw as-is. */
+export async function getJson<T>(url: string): Promise<T> {
+  const response = await fetch(url, { headers: { Accept: "application/json" }, credentials: "same-origin" });
+  if (!response.ok) {
+    throw new HttpError(response.status, await response.json().catch(() => null));
+  }
+  return (await response.json()) as T;
+}
+
+async function send<T>(
+  method: "POST" | "PUT",
+  url: string,
+  body: BodyInit | undefined,
+  headers: Record<string, string>,
+  fallbackError: string,
+): Promise<ApiFormResult<T>> {
+  let response: Response;
+  let payload: (T & ApiFormPayload) | null;
+  try {
+    response = await fetch(url, {
+      method,
+      body,
+      headers: { Accept: "application/json", "X-CSRFToken": readCsrfToken(), ...headers },
+      credentials: "same-origin",
+    });
+    payload = await (response.json() as Promise<T & ApiFormPayload>).catch(() => null);
+  } catch {
+    return { ok: false, data: null, error: fallbackError, errors: {} };
+  }
+
+  if (response.ok && payload !== null && payload.ok !== false) {
+    return { ok: true, data: payload, error: "", errors: {} };
+  }
+  const fieldErrors = payload?.errors ?? null;
+  return {
+    ok: false,
+    data: payload,
+    // Field errors already explain a rejection, so the fallback is only for bare failures.
+    error: fieldErrors ? (payload?.error ?? "") : errorMessage(payload, fallbackError),
+    errors: fieldErrors ?? {},
+  };
+}
+
+export function postForm<T = Record<string, unknown>>(
+  url: string,
+  body: FormData | URLSearchParams,
+  fallbackError = "Something went wrong. Please try again.",
+): Promise<ApiFormResult<T>> {
+  return send<T>("POST", url, body, {}, fallbackError);
+}
+
+/**
+ * POST (or PUT) `body` JSON-encoded, or an empty body when it is undefined; same result contract
+ * as `postForm`.
+ */
+export function postJson<T = Record<string, unknown>>(
+  url: string,
+  body: unknown,
+  fallbackError = "Something went wrong. Please try again.",
+  method: "POST" | "PUT" = "POST",
+): Promise<ApiFormResult<T>> {
+  if (body === undefined) {
+    return send<T>(method, url, undefined, {}, fallbackError);
+  }
+  return send<T>(method, url, JSON.stringify(body), { "Content-Type": "application/json" }, fallbackError);
+}
+
+/** Put an API rejection's errors on a server-described form's fields; returns the form-wide errors. */
+export function applyFieldErrors(fields: Array<{ name: string; errors: string[] }>, errors: Record<string, string[]>): string[] {
+  for (const field of fields) {
+    field.errors = [...(errors[field.name] ?? [])];
+  }
+  return [...(errors.__all__ ?? [])];
+}

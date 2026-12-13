@@ -1,8 +1,9 @@
 <script setup lang="ts">
-export interface WidgetOrganizationMembershipBadge {
-  label: string;
-  class_name: string;
-  request_url: string | null;
+import { membershipTierClass } from "../membershipPresentation";
+
+export interface WidgetOrganizationMembership {
+  code: string;
+  name: string;
 }
 
 const props = defineProps<{
@@ -11,7 +12,7 @@ const props = defineProps<{
   detailUrl: string;
   logoUrl?: string;
   linkToDetail: boolean;
-  memberships: WidgetOrganizationMembershipBadge[];
+  memberships: WidgetOrganizationMembership[];
 }>();
 </script>
 
@@ -64,17 +65,11 @@ const props = defineProps<{
           <template v-else>{{ props.name }}</template>
         </div>
         <div class="mt-1 organization-widget-memberships">
-          <template v-for="membership in props.memberships" :key="`${props.name}-${membership.label}`">
-            <a
-              v-if="membership.request_url"
-              :href="membership.request_url"
-              :class="`badge alx-status-badge rounded-pill p-2 ${membership.class_name} alx-status-badge--active organization-widget-badge`"
-            >{{ membership.label }}</a>
-            <span
-              v-else
-              :class="`badge alx-status-badge rounded-pill p-2 ${membership.class_name} alx-status-badge--active organization-widget-badge`"
-            >{{ membership.label }}</span>
-          </template>
+          <span
+            v-for="membership in props.memberships"
+            :key="membership.code"
+            :class="[membershipTierClass(membership.code), 'rounded-pill p-2 organization-widget-badge']"
+          >{{ membership.name }}</span>
         </div>
       </div>
     </div>

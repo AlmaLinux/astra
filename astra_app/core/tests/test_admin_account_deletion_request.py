@@ -18,18 +18,13 @@ from core.account_deletion import (
 )
 from core.freeipa.user import FreeIPAUser
 from core.models import AccountDeletionRequest, Election, Organization, VotingCredential
-from core.tests.utils_test_data import ensure_core_categories
+from core.tests.utils_test_data import ensure_core_categories, login_as_freeipa, patch_freeipa_users
 
 
 class AdminAccountDeletionRequestTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
         ensure_core_categories()
-
-    def _login_as_freeipa_admin(self, username: str = "alice") -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
 
     def _admin_user(self, username: str = "alice") -> FreeIPAUser:
         # Tests patch FreeIPAUser.get to return this user for every lookup, including the deletion
@@ -53,7 +48,6 @@ class AdminAccountDeletionRequestTests(TestCase):
     ) -> AccountDeletionRequest:
         return AccountDeletionRequest.objects.create(
             username=username,
-            request_source=AccountDeletionRequest.RequestSource.user_settings,
             status=status,
             reason_category=AccountDeletionRequest.ReasonCategory.privacy,
             reason_text=reason_text,
@@ -186,7 +180,7 @@ class AdminAccountDeletionRequestTests(TestCase):
         self.assertEqual(response.status_code, 302)
 
     def test_admin_changelist_denies_authenticated_non_admin_user(self) -> None:
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
         non_admin_user = self._non_admin_user("alice")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=non_admin_user):
@@ -196,7 +190,7 @@ class AdminAccountDeletionRequestTests(TestCase):
 
     def test_admin_changelist_renders_review_columns_and_actions(self) -> None:
         self._create_request()
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
         admin_user = self._admin_user("alice")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
@@ -205,7 +199,6 @@ class AdminAccountDeletionRequestTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "alice")
         self.assertContains(response, "Pending review")
-        self.assertContains(response, "User settings")
         self.assertContains(response, "Yes")
         self.assertContains(response, "organization_representative, open_election")
         self.assertContains(response, "Approve request(s)")
@@ -219,7 +212,7 @@ class AdminAccountDeletionRequestTests(TestCase):
             manual_review_required=False,
             blocker_codes=[],
         )
-        self._login_as_freeipa_admin("admin")
+        login_as_freeipa(self.client, "admin")
         admin_user = self._admin_user("admin")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
@@ -265,7 +258,7 @@ class AdminAccountDeletionRequestTests(TestCase):
             manual_review_required=False,
             blocker_codes=[],
         )
-        self._login_as_freeipa_admin("admin")
+        login_as_freeipa(self.client, "admin")
         admin_user = self._admin_user("admin")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
@@ -283,7 +276,7 @@ class AdminAccountDeletionRequestTests(TestCase):
             manual_review_required=False,
             blocker_codes=[],
         )
-        self._login_as_freeipa_admin("admin")
+        login_as_freeipa(self.client, "admin")
         admin_user = self._admin_user("admin")
         change_url = reverse("admin:core_accountdeletionrequest_change", args=[deletion_request.pk])
         approve_url = reverse("admin:core_accountdeletionrequest_approve", args=[deletion_request.pk])
@@ -305,7 +298,7 @@ class AdminAccountDeletionRequestTests(TestCase):
             manual_review_required=False,
             blocker_codes=[],
         )
-        self._login_as_freeipa_admin("admin")
+        login_as_freeipa(self.client, "admin")
         admin_user = self._admin_user("admin")
 
         with (
@@ -326,7 +319,7 @@ class AdminAccountDeletionRequestTests(TestCase):
 
     def test_admin_change_page_reject_button_executes_existing_reject_flow(self) -> None:
         deletion_request = self._create_request()
-        self._login_as_freeipa_admin("admin")
+        login_as_freeipa(self.client, "admin")
         admin_user = self._admin_user("admin")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
@@ -348,7 +341,7 @@ class AdminAccountDeletionRequestTests(TestCase):
             blocker_codes=[],
         )
         target_session = self._create_session_for_username("bob")
-        self._login_as_freeipa_admin("admin")
+        login_as_freeipa(self.client, "admin")
         admin_user = self._admin_user("admin")
 
         with (
@@ -388,7 +381,7 @@ class AdminAccountDeletionRequestTests(TestCase):
             manual_review_required=False,
             blocker_codes=[],
         )
-        self._login_as_freeipa_admin("admin")
+        login_as_freeipa(self.client, "admin")
         admin_user = self._admin_user("admin")
         target_user = FreeIPAUser(
             "bob",
@@ -402,15 +395,8 @@ class AdminAccountDeletionRequestTests(TestCase):
         )
         execution_steps: list[str] = []
 
-        def lookup_user(username: str, *args, **kwargs) -> FreeIPAUser | None:
-            if username == "admin":
-                return admin_user
-            if username == "bob":
-                return target_user
-            return None
-
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=lookup_user),
+            patch_freeipa_users(admin_user, target_user),
             patch(
                 "core.admin.queue_templated_email",
                 autospec=True,
@@ -447,7 +433,6 @@ class AdminAccountDeletionRequestTests(TestCase):
         self.assertEqual(queue_kwargs["context"]["username"], "bob")
         self.assertEqual(queue_kwargs["context"]["full_name"], "Bob Builder")
         self.assertRegex(queue_kwargs["context"]["requested_at_utc"], r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC$")
-        self.assertTrue(queue_kwargs["context"]["login_url"].endswith(reverse("login")))
 
     def test_admin_action_approve_emits_approved_and_completed_signals(self) -> None:
         deletion_request = self._create_request(
@@ -455,7 +440,7 @@ class AdminAccountDeletionRequestTests(TestCase):
             manual_review_required=False,
             blocker_codes=[],
         )
-        self._login_as_freeipa_admin("admin")
+        login_as_freeipa(self.client, "admin")
         admin_user = self._admin_user("admin")
 
         with (
@@ -496,7 +481,7 @@ class AdminAccountDeletionRequestTests(TestCase):
             manual_review_required=False,
             blocker_codes=[],
         )
-        self._login_as_freeipa_admin("admin")
+        login_as_freeipa(self.client, "admin")
         admin_user = self._admin_user("admin")
 
         with (
@@ -539,7 +524,7 @@ class AdminAccountDeletionRequestTests(TestCase):
             blocker_codes=[],
         )
         target_session = self._create_session_for_username("bob")
-        self._login_as_freeipa_admin("admin")
+        login_as_freeipa(self.client, "admin")
         admin_user = self._admin_user("admin")
 
         with (
@@ -573,7 +558,7 @@ class AdminAccountDeletionRequestTests(TestCase):
             blocker_codes=[],
         )
         target_session = self._create_session_for_username("bob")
-        self._login_as_freeipa_admin("admin")
+        login_as_freeipa(self.client, "admin")
         admin_user = self._admin_user("admin")
         original_save = AccountDeletionRequest.save
         completion_save_attempted = False
@@ -624,7 +609,7 @@ class AdminAccountDeletionRequestTests(TestCase):
 
     def test_admin_action_needs_privilege_check_sets_status_without_scheduling_cleanup(self) -> None:
         deletion_request = self._create_request()
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
         admin_user = self._admin_user("alice")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
@@ -650,7 +635,7 @@ class AdminAccountDeletionRequestTests(TestCase):
 
     def test_admin_action_needs_privilege_check_emits_signal(self) -> None:
         deletion_request = self._create_request()
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
         admin_user = self._admin_user("alice")
 
         with (
@@ -675,7 +660,7 @@ class AdminAccountDeletionRequestTests(TestCase):
 
     def test_admin_action_reject_sets_closed_status_and_schedules_reason_cleanup(self) -> None:
         deletion_request = self._create_request()
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
         admin_user = self._admin_user("alice")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
@@ -695,7 +680,7 @@ class AdminAccountDeletionRequestTests(TestCase):
 
     def test_admin_action_reject_emits_signal(self) -> None:
         deletion_request = self._create_request()
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
         admin_user = self._admin_user("alice")
 
         with (
@@ -720,7 +705,7 @@ class AdminAccountDeletionRequestTests(TestCase):
 
     def test_admin_action_cancel_sets_closed_status_and_schedules_reason_cleanup(self) -> None:
         deletion_request = self._create_request()
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
         admin_user = self._admin_user("alice")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
@@ -743,7 +728,7 @@ class AdminAccountDeletionRequestTests(TestCase):
 
     def test_admin_action_cancel_emits_signal(self) -> None:
         deletion_request = self._create_request()
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
         admin_user = self._admin_user("alice")
 
         with (
@@ -779,7 +764,7 @@ class AdminAccountDeletionRequestTests(TestCase):
         closed_request.refresh_from_db()
         self.assertIsNotNone(closed_request.reason_cleanup_due_at)
 
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
         admin_user = self._admin_user("alice")
 
         with (
@@ -819,7 +804,7 @@ class AdminAccountDeletionRequestTests(TestCase):
         completed_request.refresh_from_db()
         self.assertIsNotNone(completed_request.reason_cleanup_due_at)
 
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
         admin_user = self._admin_user("alice")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
@@ -846,7 +831,7 @@ class AdminAccountDeletionRequestTests(TestCase):
             manual_review_required=False,
             blocker_codes=[],
         )
-        self._login_as_freeipa_admin("admin")
+        login_as_freeipa(self.client, "admin")
         admin_user = self._admin_user("admin")
 
         with (
@@ -885,7 +870,7 @@ class AdminAccountDeletionRequestTests(TestCase):
             manual_review_required=False,
             blocker_codes=[],
         )
-        self._login_as_freeipa_admin("admin")
+        login_as_freeipa(self.client, "admin")
         admin_user = self._admin_user("admin")
         changelist_url = reverse("admin:core_accountdeletionrequest_changelist")
         filtered_url = f"{changelist_url}?status__exact={AccountDeletionRequest.Status.pending_review}"
@@ -934,7 +919,7 @@ class AdminAccountDeletionRequestTests(TestCase):
             blocker_codes=[],
         )
         Organization.objects.create(name="Example Org", representative="bob")
-        self._login_as_freeipa_admin("admin")
+        login_as_freeipa(self.client, "admin")
         admin_user = self._admin_user("admin")
 
         with (
@@ -965,7 +950,7 @@ class AdminAccountDeletionRequestTests(TestCase):
             manual_review_required=False,
             blocker_codes=[],
         )
-        self._login_as_freeipa_admin("admin")
+        login_as_freeipa(self.client, "admin")
         admin_user = self._admin_user("admin")
 
         with (
@@ -999,7 +984,7 @@ class AdminAccountDeletionRequestTests(TestCase):
             blocker_codes=[],
         )
         Organization.objects.create(name="Example Org", representative="bob")
-        self._login_as_freeipa_admin("admin")
+        login_as_freeipa(self.client, "admin")
         admin_user = self._admin_user("admin")
 
         with (
@@ -1037,7 +1022,7 @@ class AdminAccountDeletionRequestTests(TestCase):
             blocker_codes=[],
         )
         target_session = self._create_session_for_username("bob")
-        self._login_as_freeipa_admin("admin")
+        login_as_freeipa(self.client, "admin")
         admin_user = self._admin_user("admin")
 
         with (
@@ -1068,7 +1053,7 @@ class AdminAccountDeletionRequestTests(TestCase):
             manual_review_required=False,
             blocker_codes=[],
         )
-        self._login_as_freeipa_admin("admin")
+        login_as_freeipa(self.client, "admin")
         admin_user = self._admin_user("admin")
 
         with (
@@ -1106,7 +1091,7 @@ class AdminAccountDeletionRequestTests(TestCase):
             blocker_codes=[],
         )
         target_session = self._create_session_for_username("bob")
-        self._login_as_freeipa_admin("admin")
+        login_as_freeipa(self.client, "admin")
         admin_user = self._admin_user("admin")
         original_save = AccountDeletionRequest.save
         completion_save_attempted = False

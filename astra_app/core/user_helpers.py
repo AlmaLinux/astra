@@ -1,22 +1,43 @@
-def try_get_full_name(user: object) -> str:
-    """Extract full name from a user-like object (FreeIPAUser, Django User, test stubs).
+from collections.abc import Collection, Sequence
 
-    Uses feature detection because callers pass different user-like objects with
-    varying attribute shapes.
+from core.avatar_providers import resolve_avatar_urls_for_users
+from core.freeipa.user import FreeIPAUser
+
+
+def full_names_by_username(usernames: Collection[str]) -> dict[str, str]:
+    """Full names of the users FreeIPA knows, keyed by lowercase username, in one batched lookup.
+
+    Users FreeIPA doesn't return (deleted, or the service is down) are absent, so callers pick their own fallback.
     """
-    full_name = getattr(user, "full_name", None)
-    if isinstance(full_name, str):
-        return full_name.strip()
-    if full_name is not None:
-        try:
-            return str(full_name).strip()
-        except Exception:
-            return ""
+    return {
+        username: user.full_name
+        for username, user in FreeIPAUser.find_lightweight_by_usernames(usernames).items()
+    }
 
-    get_full_name = getattr(user, "get_full_name", None)
-    if callable(get_full_name):
-        try:
-            return str(get_full_name()).strip()
-        except Exception:
-            return ""
-    return ""
+
+def user_list_items(users: Sequence[FreeIPAUser]) -> list[dict[str, str]]:
+    """The `{username, full_name, avatar_url}` items of the paged user lists."""
+    avatar_url_by_username, _resolved, _fallbacks = resolve_avatar_urls_for_users(list(users), width=50, height=50)
+    return [
+        {
+            "username": user.username,
+            "full_name": user.full_name,
+            # The avatar map is keyed by the normalized (lowercase) username.
+            "avatar_url": avatar_url_by_username.get(user.username.lower(), ""),
+        }
+        for user in users
+    ]
+
+
+def user_list_items_for_usernames(usernames: Sequence[str]) -> list[dict[str, str]]:
+    """`user_list_items` in `usernames` order; users FreeIPA no longer knows keep a blank name and avatar."""
+    FreeIPAUser.warm_user_cache(usernames)
+    users_by_username = {username: FreeIPAUser.get(username) for username in usernames}
+    items_by_username = {
+        item["username"]: item
+        for item in user_list_items([user for user in users_by_username.values() if user is not None])
+    }
+    return [
+        items_by_username.get(username, {"username": username, "full_name": "", "avatar_url": ""})
+        for username in usernames
+    ]

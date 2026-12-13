@@ -1,22 +1,26 @@
-"""Election user-search and email preview endpoints."""
+"""Election editor pickers (eligible users, nominators, groups) and the credential email preview."""
+
+import datetime
 
 from django.http import Http404, HttpRequest, JsonResponse
 from django.utils import timezone
-from django.views.decorators.http import require_GET, require_POST
 
 from core import elections_eligibility
-from core.election_nominators import organization_nominator_identifier, organization_nominator_label
+from core.election_nominators import organization_nominator_identifier
 from core.elections_eligibility import ElectionEligibilityError
 from core.forms_elections import parse_datetime_local_value
-from core.freeipa.user import FreeIPAUser
+from core.freeipa_directory import search_freeipa_groups
 from core.models import Election, Organization
 from core.permissions import ASTRA_ADD_ELECTION, json_permission_required
 from core.templated_email import render_templated_email_preview_response
-from core.user_labels import user_label
+from core.user_helpers import full_names_by_username
 from core.views_elections._helpers import _election_email_preview_context, _get_active_election
+from core.views_utils import json_error, json_get_only, json_post_only
+
+_SEARCH_LIMIT = 20
 
 
-def _parse_search_start_datetime(request: HttpRequest):
+def _parse_search_start_datetime(request: HttpRequest) -> datetime.datetime | None:
     """Parse start_datetime from GET params, defaulting to now. Returns None for invalid dates."""
     raw = str(request.GET.get("start_datetime") or "").strip()
     if not raw:
@@ -24,32 +28,17 @@ def _parse_search_start_datetime(request: HttpRequest):
     return parse_datetime_local_value(raw)
 
 
-def _build_user_search_results(
-    eligible_usernames: set[str], q: str, *, limit: int = 20,
-) -> list[dict[str, str]]:
-    """Build sorted, filtered user search results with FreeIPA full-name lookups.
-
-    Degrades gracefully when FreeIPA is unavailable by returning usernames
-    without full names.
-    """
+def _user_search_results(eligible_usernames: set[str], q: str) -> list[dict[str, str]]:
     q_lower = q.lower()
-    results: list[dict[str, str]] = []
-    for username in sorted(eligible_usernames, key=str.lower):
-        if q_lower and q_lower not in username.lower():
-            continue
-        try:
-            user = FreeIPAUser.get(username)
-        except Exception:
-            user = None
-        results.append({"id": username, "text": user_label(username, user=user)})
-        if len(results) >= limit:
-            break
-    return results
+    matches = [username for username in sorted(eligible_usernames, key=str.lower) if q_lower in username.lower()][
+        :_SEARCH_LIMIT
+    ]
+    # Blank when FreeIPA can't say, so the picker falls back to the username.
+    full_names = full_names_by_username(matches)
+    return [{"username": username, "full_name": full_names.get(username.lower(), "")} for username in matches]
 
 
-def _build_organization_search_results(
-    eligible_organization_ids: set[int], q: str, *, limit: int = 20,
-) -> list[dict[str, str]]:
+def _organization_search_results(eligible_organization_ids: set[int], q: str) -> list[dict[str, str]]:
     q_lower = q.lower()
     organizations = (
         Organization.objects.filter(pk__in=eligible_organization_ids)
@@ -59,21 +48,12 @@ def _build_organization_search_results(
 
     results: list[dict[str, str]] = []
     for organization in organizations:
-        organization_name = organization.name
-        organization_identifier = organization_nominator_identifier(organization_id=organization.id)
-
-        if q_lower and q_lower not in organization_name.lower() and q_lower not in organization_identifier.lower():
+        identifier = organization_nominator_identifier(organization_id=organization.id)
+        if q_lower and q_lower not in organization.name.lower() and q_lower not in identifier.lower():
             continue
-
-        results.append(
-            {
-                "id": organization_identifier,
-                "text": organization_nominator_label(organization_name=organization_name),
-            }
-        )
-        if len(results) >= limit:
+        results.append({"id": identifier, "name": organization.name})
+        if len(results) >= _SEARCH_LIMIT:
             break
-
     return results
 
 
@@ -111,9 +91,9 @@ def _resolve_election_for_search(
     return election
 
 
-@require_POST
+@json_post_only
 @json_permission_required(ASTRA_ADD_ELECTION)
-def election_email_render_preview(request, election_id: int) -> JsonResponse:
+def election_email_render_preview_api(request: HttpRequest, election_id: int) -> JsonResponse:
     if election_id == 0:
         start_dt = parse_datetime_local_value(str(request.POST.get("start_datetime") or "")) or timezone.now()
         end_dt = parse_datetime_local_value(str(request.POST.get("end_datetime") or "")) or start_dt
@@ -174,16 +154,17 @@ def election_email_render_preview(request, election_id: int) -> JsonResponse:
     return render_templated_email_preview_response(request=request, context=context)
 
 
-@require_GET
+@json_get_only
 @json_permission_required(ASTRA_ADD_ELECTION)
-def election_eligible_users_search(request, election_id: int):
+def election_eligible_users_search_api(request: HttpRequest, election_id: int) -> JsonResponse:
+    """Candidate picker search, or with count_only the size of the electorate."""
     eligible_group_cn = str(request.GET.get("eligible_group_cn") or "").strip()
 
     election = _resolve_election_for_search(
         request, election_id, extra_fields=("eligible_group_cn",),
     )
     if election is None:
-        return JsonResponse({"results": []})
+        return JsonResponse({"users": []})
 
     # Allow the edit UI to preview eligibility before the draft is saved,
     # including clearing the field (empty string).
@@ -205,16 +186,16 @@ def election_eligible_users_search(request, election_id: int):
             eligible_group_cn=group_override,
         )
     except ElectionEligibilityError as exc:
-        return JsonResponse({"error": str(exc)}, status=exc.status_code)
+        return json_error(str(exc), status=exc.status_code)
 
     q = str(request.GET.get("q") or "").strip()
-    return JsonResponse({"results": _build_user_search_results(eligible_usernames, q)})
+    return JsonResponse({"users": _user_search_results(eligible_usernames, q)})
 
 
-@require_GET
+@json_get_only
 @json_permission_required(ASTRA_ADD_ELECTION)
-def election_nomination_users_search(request, election_id: int):
-    """Eligible-user search for the nomination UI.
+def election_nomination_users_search_api(request: HttpRequest, election_id: int) -> JsonResponse:
+    """Nominator picker search: users and organizations.
 
     Nomination eligibility is based on membership age/status only and must not
     be filtered by the election's optional eligible-group voting restriction.
@@ -223,15 +204,26 @@ def election_nomination_users_search(request, election_id: int):
         request, election_id, eligible_group_cn_override="",
     )
     if election is None:
-        return JsonResponse({"results": []})
+        return JsonResponse({"users": [], "organizations": []})
 
     try:
         eligible_usernames = elections_eligibility.eligible_nominator_usernames(election=election)
         eligible_organization_ids = elections_eligibility.eligible_nominator_organization_ids(election=election)
     except ElectionEligibilityError as exc:
-        return JsonResponse({"error": str(exc)}, status=exc.status_code)
+        return json_error(str(exc), status=exc.status_code)
 
     q = str(request.GET.get("q") or "").strip()
-    user_results = _build_user_search_results(eligible_usernames, q)
-    organization_results = _build_organization_search_results(eligible_organization_ids, q)
-    return JsonResponse({"results": [*user_results, *organization_results]})
+    return JsonResponse(
+        {
+            "users": _user_search_results(eligible_usernames, q),
+            "organizations": _organization_search_results(eligible_organization_ids, q),
+        }
+    )
+
+
+@json_get_only
+@json_permission_required(ASTRA_ADD_ELECTION)
+def election_eligible_groups_search_api(request: HttpRequest) -> JsonResponse:
+    """Picker search for the group an election's electorate can be restricted to."""
+    groups = search_freeipa_groups(str(request.GET.get("q") or "").strip(), fas_only=False)[:_SEARCH_LIMIT]
+    return JsonResponse({"groups": [{"cn": group.cn, "description": group.description} for group in groups]})

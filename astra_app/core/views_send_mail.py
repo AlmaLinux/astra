@@ -5,25 +5,26 @@ import logging
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from datetime import datetime
+from typing import Any
 
 from django import forms
 from django.conf import settings
-from django.contrib import messages
 from django.contrib.auth.decorators import permission_required
 from django.core.exceptions import ValidationError
 from django.core.files.storage import default_storage
+from django.core.files.uploadedfile import UploadedFile
 from django.core.validators import validate_email
 from django.http import HttpRequest, HttpResponse, JsonResponse, QueryDict
 from django.shortcuts import render
 from django.urls import reverse_lazy
 from django.utils import timezone
-from django.views.decorators.http import require_GET, require_POST
+from django.views.decorators.http import require_safe
 from post_office.models import Email, EmailTemplate
 
 from core import mail_progress
-from core.email_context import system_email_context, user_email_context_from_user
-from core.form_payloads import form_field_payload, form_payload
+from core.account_invitations import send_organization_claim_invitation
+from core.email_context import system_email_context, user_email_context
+from core.form_payloads import form_errors_response, form_field_payload, form_payload
 from core.forms_base import StyledForm
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
@@ -43,20 +44,22 @@ from core.models import MembershipRequest, Organization
 from core.permissions import ASTRA_ADD_SEND_MAIL, json_permission_required
 from core.rate_limit import allow_request
 from core.templated_email import (
-    execute_email_template_save,
     queue_composed_email,
     render_templated_email_preview,
     render_templated_email_preview_response,
     sendable_email_templates,
 )
-from core.views_account_invitations import send_organization_claim_invitation
-from core.views_utils import get_username
+from core.user_labels import user_choice
+from core.views_utils import get_username, json_error, json_get_only, json_post_only, url_template
 
 logger = logging.getLogger(__name__)
 
 
-_CSV_SESSION_KEY = "send_mail_csv_payload_v1"
-_PREVIEW_CONTEXT_SESSION_KEY = "send_mail_preview_first_context_v1"
+# Stored as dicts; v1 held JSON strings, so stale v1 entries are left unread.
+_CSV_SESSION_KEY = "send_mail_csv_payload_v2"
+_PREVIEW_CONTEXT_SESSION_KEY = "send_mail_preview_first_context_v2"
+# The variables every user-derived recipient context (users, group, manual) provides.
+_USER_VAR_NAMES = ["username", "first_name", "last_name", "email", "full_name"]
 
 
 @dataclass(frozen=True)
@@ -65,21 +68,6 @@ class RecipientPreview:
     recipient_count: int
     first_context: dict[str, str]
     skipped_count: int = 0
-
-
-@dataclass(frozen=True)
-class SendMailGetState:
-    form: SendMailForm
-    preview: RecipientPreview | None
-    rendered_preview: dict[str, str]
-    templates: list[EmailTemplate]
-    created_template_id: int | None
-    selected_template_id: int | None
-    selected_recipient_mode: str
-    action_notice: str
-    action_status: str
-    has_saved_csv_recipients: bool
-    attachments: list[MailAttachment]
 
 
 def _best_example_context(*, recipients: list[dict[str, str]], var_names: list[str]) -> dict[str, str]:
@@ -189,10 +177,10 @@ def _extra_context_from_query(query: QueryDict) -> dict[str, str]:
 
 def _apply_extra_context(
     *,
-    preview: RecipientPreview | None,
+    preview: RecipientPreview,
     recipients: list[dict[str, str]],
     extra_context: dict[str, str],
-) -> tuple[RecipientPreview | None, list[dict[str, str]]]:
+) -> tuple[RecipientPreview, list[dict[str, str]]]:
     if not extra_context:
         return preview, recipients
 
@@ -206,7 +194,7 @@ def _apply_extra_context(
         merged_recipients.append(merged)
 
     base_var_names: list[str]
-    if preview is not None and preview.variables:
+    if preview.variables:
         base_var_names = [v for v, _example in preview.variables]
     elif recipients:
         base_var_names = list(recipients[0].keys())
@@ -217,9 +205,6 @@ def _apply_extra_context(
     for v in extra_context.keys():
         if v not in var_names:
             var_names.append(v)
-
-    if preview is None:
-        return preview, merged_recipients
 
     if not merged_recipients:
         example_context = {v: str(extra_context.get(v) or f"-{v}-") for v in var_names}
@@ -242,48 +227,6 @@ def _apply_extra_context(
         ),
         merged_recipients,
     )
-
-
-def _preview_for_group(group_cn: str) -> tuple[RecipientPreview, list[dict[str, str]]]:
-    group = FreeIPAGroup.get(group_cn)
-    if group is None:
-        raise ValueError("Group not found.")
-
-    usernames = sorted(group.member_usernames_recursive(), key=str.lower)
-    FreeIPAUser.warm_user_cache(usernames)
-    recipients: list[dict[str, str]] = []
-    skipped_usernames: list[str] = []
-    for username in usernames:
-        user = FreeIPAUser.get(username, respect_privacy=False)
-        if user is None:
-            skipped_usernames.append(str(username))
-            continue
-        ctx = user_email_context_from_user(user=user)
-        if not ctx["email"].strip():
-            skipped_usernames.append(str(username))
-            continue
-        recipients.append(ctx)
-
-    var_names = ["username", "first_name", "last_name", "email", "full_name"]
-    preview = _preview_from_recipients(
-        recipients=recipients,
-        var_names=var_names,
-        skipped_count=len(skipped_usernames),
-    )
-    if skipped_usernames:
-        logger.warning(
-            "Send-mail group preview skipped recipients with missing deliverable email",
-            extra={
-                "event": "astra.send_mail.recipients.skipped",
-                "component": "send_mail",
-                "outcome": "warning",
-                "recipient_mode": SendMailForm.RECIPIENT_MODE_GROUP,
-                "group_cn": group_cn,
-                "skipped_count": len(skipped_usernames),
-                "skipped_usernames": skipped_usernames[:20],
-            },
-        )
-    return preview, recipients
 
 
 def _detect_csv_email_var(var_names: list[str]) -> str | None:
@@ -336,42 +279,14 @@ def _parse_csv_upload(file_obj) -> tuple[RecipientPreview, list[dict[str, str]],
     return preview, recipients, header_to_var
 
 
-def _preview_from_csv_session_payload(payload: dict[str, object]) -> tuple[RecipientPreview, list[dict[str, str]]]:
-    recipients_raw = payload.get("recipients")
-    if not isinstance(recipients_raw, list):
-        raise ValueError("Saved CSV recipients are unavailable.")
-
-    recipients: list[dict[str, str]] = []
-    for item in recipients_raw:
-        if not isinstance(item, dict):
-            continue
-        recipients.append({str(k): str(v or "").strip() for k, v in item.items()})
-
+def _preview_from_csv_session_payload(payload: dict[str, Any]) -> tuple[RecipientPreview, list[dict[str, str]]]:
+    """The preview of a CSV upload kept in the session by _recipients_for_mode."""
+    recipients: list[dict[str, str]] = payload["recipients"]
     if not recipients:
-        preview = RecipientPreview(variables=[], recipient_count=0, first_context={})
-        return preview, recipients
-
-    first = recipients[0]
-
-    # Preserve variable order if we have a mapping; otherwise show keys from first row.
-    header_to_var_raw = payload.get("header_to_var")
-    if isinstance(header_to_var_raw, dict):
-        ordered_vars = list(header_to_var_raw.values())
-    else:
-        ordered_vars = list(first.keys())
-
-    # De-dup while preserving order.
-    seen: set[str] = set()
-    var_names: list[str] = []
-    for v in ordered_vars:
-        sv = str(v)
-        if not sv or sv in seen:
-            continue
-        seen.add(sv)
-        var_names.append(sv)
-
-    preview = _preview_from_recipients(recipients=recipients, var_names=var_names)
-    return preview, recipients
+        return RecipientPreview(variables=[], recipient_count=0, first_context={}), recipients
+    # The CSV's column order; header_to_var values are already unique identifiers.
+    var_names = list(payload["header_to_var"].values())
+    return _preview_from_recipients(recipients=recipients, var_names=var_names), recipients
 
 
 def _group_select_choices() -> list[tuple[str, str]]:
@@ -384,15 +299,8 @@ def _group_select_choices() -> list[tuple[str, str]]:
 
 
 def _user_select_choices() -> list[tuple[str, str]]:
-    users = FreeIPAUser.all()
-    choices: list[tuple[str, str]] = []
-    for u in sorted(users, key=lambda u: u.username.lower()):
-        if not u.username:
-            continue
-        full_name = u.full_name
-        label = f"{full_name} ({u.username})" if full_name and full_name.lower() != u.username.lower() else u.username
-        choices.append((u.username, label))
-    return choices
+    users = sorted(FreeIPAUser.all(), key=lambda user: user.username.lower())
+    return [user_choice(user.username, user=user) for user in users if user.username]
 
 
 def _parse_username_list(raw: str) -> list[str]:
@@ -481,8 +389,6 @@ class SendMailForm(StyledForm):
         widget=forms.Textarea(attrs={"rows": 12, "class": "form-control", "spellcheck": "true"}),
     )
 
-    action = forms.CharField(required=False)
-    save_as_name = forms.CharField(required=False)
     invitation_action = forms.CharField(required=False, widget=forms.HiddenInput())
     invitation_org_id = forms.CharField(required=False, widget=forms.HiddenInput())
 
@@ -541,101 +447,91 @@ class SendMailForm(StyledForm):
         return out
 
 
-def _handle_send_mail_org_claim_invitation(
+def _send_org_claim_invitation(
     *,
-    organization_id: int,
-    recipient_email: str,
+    form_data: dict[str, Any],
     actor_username: str,
-    cc: list[str] | None,
-    bcc: list[str] | None,
-    reply_to: list[str] | None,
-    now: datetime,
-) -> tuple[bool, str | None]:
+    has_attachments: bool,
+) -> str | None:
+    """Queue the organization claim invitation Send Mail was opened for; returns why it wasn't, or None."""
+    if has_attachments:
+        return "Organization claim invitations can't include attachments."
+    if form_data["recipient_mode"] != SendMailForm.RECIPIENT_MODE_MANUAL:
+        return "Organization claim invitations require manual recipients."
+    manual_to: list[str] = form_data["manual_to"]
+    if len(manual_to) != 1:
+        return "Organization claim invitations require exactly one recipient email."
+    invitation_org_id: str = form_data["invitation_org_id"]
+    if not invitation_org_id.isdigit():
+        return "Organization claim invitation is missing organization context."
+    if not actor_username:
+        return "Unable to determine the acting username."
+
     if not allow_request(
         scope="send_mail_account_invitation_org_claim",
-        key_parts=[actor_username, str(organization_id)],
+        key_parts=[actor_username, invitation_org_id],
         limit=settings.ACCOUNT_INVITATION_RESEND_LIMIT,
         window_seconds=settings.ACCOUNT_INVITATION_RESEND_WINDOW_SECONDS,
     ):
-        return False, "Too many invitation send attempts. Try again shortly."
+        return "Too many invitation send attempts. Try again shortly."
 
-    organization = Organization.objects.filter(pk=organization_id).first()
+    organization = Organization.objects.filter(pk=int(invitation_org_id)).first()
     if organization is None:
-        return False, "Selected organization was not found."
+        return "Selected organization was not found."
 
     result, _invitation = send_organization_claim_invitation(
         organization=organization,
         actor_username=actor_username,
-        recipient_email=recipient_email,
-        cc=cc,
-        bcc=bcc,
-        reply_to=reply_to,
-        now=now,
+        recipient_email=manual_to[0],
+        cc=form_data["cc"] or None,
+        bcc=form_data["bcc"] or None,
+        reply_to=form_data["reply_to"] or None,
+        now=timezone.now(),
     )
     if result == "queued":
-        return True, None
+        return None
     if result == "invalid_email":
-        return False, "Invalid invitation recipient email address."
+        return "Invalid invitation recipient email address."
     if result == "conflict":
-        return False, "An invitation already exists for this email and is linked to a different organization."
+        return "An invitation already exists for this email and is linked to a different organization."
     if result == "config_error":
-        return (
-            False,
-            "Invitation email configuration error: PUBLIC_BASE_URL must be configured to build invitation links.",
-        )
-    return False, "Failed to queue the organization claim invitation email."
+        return "Invitation email configuration error: PUBLIC_BASE_URL must be configured to build invitation links."
+    return "Failed to queue the organization claim invitation email."
 
 
-def _preview_for_manual(emails: list[str]) -> tuple[RecipientPreview, list[dict[str, str]]]:
-    recipients: list[dict[str, str]] = []
-    for email in emails:
-        recipients.append(
-            {
-                "username": "",
-                "first_name": "",
-                "last_name": "",
-                "full_name": "",
-                "email": email,
-            }
-        )
+def _preview_for_users(
+    usernames: list[str],
+    *,
+    log_extra: dict[str, str],
+) -> tuple[RecipientPreview, list[dict[str, str]]]:
+    """Recipients for FreeIPA users; those without a deliverable email are skipped and logged.
 
-    var_names = ["username", "first_name", "last_name", "email", "full_name"]
-    preview = _preview_from_recipients(recipients=recipients, var_names=var_names)
-    return preview, recipients
-
-
-def _preview_for_users(usernames: list[str]) -> tuple[RecipientPreview, list[dict[str, str]]]:
+    *log_extra* says which recipient mode (and group) the usernames came from.
+    """
     FreeIPAUser.warm_user_cache(usernames)
     recipients: list[dict[str, str]] = []
     skipped_usernames: list[str] = []
     for username in usernames:
-        normalized = str(username or "").strip()
-        if not normalized:
-            continue
-        user = FreeIPAUser.get(normalized, respect_privacy=False)
-        if user is None:
-            skipped_usernames.append(normalized)
-            continue
-        ctx = user_email_context_from_user(user=user)
-        if not ctx["email"].strip():
-            skipped_usernames.append(normalized)
+        user = FreeIPAUser.get(username, respect_privacy=False)
+        ctx = user_email_context(username=username, user=user) if user is not None else None
+        if ctx is None or not ctx["email"].strip():
+            skipped_usernames.append(username)
             continue
         recipients.append(ctx)
 
-    var_names = ["username", "first_name", "last_name", "email", "full_name"]
     preview = _preview_from_recipients(
         recipients=recipients,
-        var_names=var_names,
+        var_names=_USER_VAR_NAMES,
         skipped_count=len(skipped_usernames),
     )
     if skipped_usernames:
         logger.warning(
-            "Send-mail user preview skipped recipients with missing deliverable email",
+            "Send-mail preview skipped recipients with missing deliverable email",
             extra={
                 "event": "astra.send_mail.recipients.skipped",
                 "component": "send_mail",
                 "outcome": "warning",
-                "recipient_mode": SendMailForm.RECIPIENT_MODE_USERS,
+                **log_extra,
                 "skipped_count": len(skipped_usernames),
                 "skipped_usernames": skipped_usernames[:20],
             },
@@ -643,25 +539,62 @@ def _preview_for_users(usernames: list[str]) -> tuple[RecipientPreview, list[dic
     return preview, recipients
 
 
-def _build_send_mail_action_notice(*, action_status: str) -> str:
-    if not action_status:
-        return ""
+def _recipients_for_mode(
+    request: HttpRequest,
+    *,
+    recipient_mode: str,
+    group_cn: str = "",
+    usernames: list[str] | None = None,
+    manual_to: list[str] | None = None,
+    csv_file: UploadedFile | None = None,
+    extra_context: dict[str, str],
+) -> tuple[RecipientPreview, list[dict[str, str]]]:
+    """Resolve one recipient mode's recipients; raises ValueError saying what the operator has to fix.
 
-    action_label = {
-        "approved": "approved",
-        "accepted": "approved",
-        "rejected": "rejected",
-        "rfi": "placed on hold",
-        "on_hold": "placed on hold",
-    }.get(action_status)
-    if not action_label:
-        return ""
+    A CSV upload is kept in the session so later requests can reuse it without the file. The first
+    recipient's context is remembered so template previews render as the emails will.
+    """
+    if recipient_mode == SendMailForm.RECIPIENT_MODE_GROUP:
+        if not group_cn:
+            raise ValueError("Select a group.")
+        group = FreeIPAGroup.get(group_cn)
+        if group is None:
+            raise ValueError("Group not found.")
+        preview, recipients = _preview_for_users(
+            sorted(group.member_usernames_recursive(), key=str.lower),
+            log_extra={"recipient_mode": recipient_mode, "group_cn": group_cn},
+        )
+    elif recipient_mode == SendMailForm.RECIPIENT_MODE_USERS:
+        cleaned_usernames = [username.strip() for username in usernames or [] if username.strip()]
+        if not cleaned_usernames:
+            raise ValueError("Select one or more users.")
+        preview, recipients = _preview_for_users(cleaned_usernames, log_extra={"recipient_mode": recipient_mode})
+    elif recipient_mode == SendMailForm.RECIPIENT_MODE_MANUAL:
+        if not manual_to:
+            raise ValueError("Add one or more recipient email addresses.")
+        recipients = [{**dict.fromkeys(_USER_VAR_NAMES, ""), "email": email} for email in manual_to]
+        preview = _preview_from_recipients(recipients=recipients, var_names=_USER_VAR_NAMES)
+    elif recipient_mode == SendMailForm.RECIPIENT_MODE_CSV:
+        if csv_file is not None:
+            preview, recipients, header_to_var = _parse_csv_upload(csv_file)
+            request.session[_CSV_SESSION_KEY] = {"header_to_var": header_to_var, "recipients": recipients}
+        else:
+            payload = request.session.get(_CSV_SESSION_KEY)
+            if payload is None:
+                raise ValueError("Upload a CSV.")
+            preview, recipients = _preview_from_csv_session_payload(payload)
+    else:
+        raise ValueError("Choose Group, Users, CSV, or Manual recipients.")
 
-    return (
-        f"This request has already been {action_label}. "
-        "No email has been sent yet. It is important to notify the requester, "
-        "so please send the custom email now."
+    # The system variables are listed so operators can use them; sending merges them anyway.
+    preview, recipients = _apply_extra_context(
+        preview=preview,
+        recipients=recipients,
+        extra_context={**extra_context, **system_email_context()},
     )
+    if preview.first_context:
+        request.session[_PREVIEW_CONTEXT_SESSION_KEY] = preview.first_context
+    return preview, recipients
 
 
 def _render_send_mail_preview(
@@ -693,8 +626,6 @@ def _render_send_mail_preview(
 # Fields the page drives from its own controls, posted as hidden inputs with these DOM ids.
 _SEND_MAIL_CONTROL_FIELD_IDS = {
     "recipient_mode": "send-mail-recipient-mode",
-    "action": "send-mail-action",
-    "save_as_name": "send-mail-save-as-name",
 }
 
 
@@ -740,66 +671,46 @@ def _serialize_recipient_preview(*, preview: RecipientPreview | None) -> dict[st
     }
 
 
-def _serialize_send_mail_get_payload(*, state: SendMailGetState) -> dict[str, object]:
-    return {
-        "selected_recipient_mode": state.selected_recipient_mode,
-        "action_status": state.action_status,
-        "has_saved_csv_recipients": state.has_saved_csv_recipients,
-        "created_template_id": state.created_template_id,
-        "templates": [{"id": template.pk, "name": template.name} for template in state.templates],
-        "form": form_payload(state.form, _serialize_send_mail_field),
-        "recipient_preview": _serialize_recipient_preview(preview=state.preview),
-        "compose": {
-            "selected_template_id": state.selected_template_id,
-            "preview": state.rendered_preview,
-        },
-        "attachments": [_serialize_mail_attachment(attachment) for attachment in state.attachments],
-    }
-
-
 def _serialize_mail_attachment(attachment: MailAttachment) -> dict[str, object]:
     return {"token": attachment.to_token(), "name": attachment.name, "size": attachment.size}
 
 
-def _mail_attachments_from_request(request: HttpRequest) -> tuple[list[MailAttachment], bool]:
-    """Return (attachments, ok) for the files referenced by the page.
+def _available_mail_attachments(tokens: list[str]) -> tuple[list[MailAttachment], str]:
+    """Return the referenced files that can be attached, and why the others can't ("" when all can).
 
     Files are uploaded beforehand (send_mail_attachments_upload); limits are checked
-    again here since references can be combined freely. Problems are reported as
-    messages, and ok is False so sending can be refused rather than going out
-    without a file the operator expects to be attached.
+    again here since references can be combined freely. Sending is refused on any
+    problem rather than going out without a file the operator expects to be attached.
     """
-    query = request.POST if request.method == "POST" else request.GET
     try:
-        attachments = mail_attachments_from_tokens(query.getlist("attachment"))
+        attachments = mail_attachments_from_tokens(tokens)
         validate_mail_attachments(attachments)
     except ValueError as error:
-        messages.error(request, str(error))
-        return [], False
+        return [], str(error)
     # References are re-signed on every render, so one can outlive an upload the
     # daily cleanup already removed.
     available = [attachment for attachment in attachments if default_storage.exists(attachment.key)]
     if len(available) != len(attachments):
         missing = ", ".join(attachment.name for attachment in attachments if attachment not in available)
-        messages.error(request, f"{missing} is no longer available. Please attach it again.")
-        return available, False
-    return attachments, True
+        return available, f"{missing} is no longer available. Please attach it again."
+    return attachments, ""
 
 
-def _prepare_send_mail_get_state(request: HttpRequest) -> SendMailGetState:
+@json_get_only
+@json_permission_required(ASTRA_ADD_SEND_MAIL)
+def send_mail_detail_api(request: HttpRequest) -> JsonResponse:
+    """The send-mail page's starting state, prefilled from the page's own query string."""
     group_choices = _group_select_choices()
     user_choices = _user_select_choices()
 
+    # Prefill problems the page reports without refusing to load. Recipient and attachment
+    # problems carry the same message their POST endpoints answer with.
+    load_errors: list[dict[str, str]] = []
     preview: RecipientPreview | None = None
-    recipients: list[dict[str, str]] = []
     initial: dict[str, object] = {}
     selected_recipient_mode = ""
-    deep_link_autoload_recipients = False
-    system_context = system_email_context()
     extra_context = _extra_context_from_query(request.GET)
-    extra_context = {**extra_context, **system_context}
     action_status = str(request.GET.get("action_status") or "").strip().lower()
-    action_notice = _build_send_mail_action_notice(action_status=action_status)
 
     template_key = str(request.GET.get("template") or "").strip()
     selected_template: EmailTemplate | None = None
@@ -810,7 +721,7 @@ def _prepare_send_mail_get_state(request: HttpRequest) -> SendMailGetState:
             selected_template = sendable_email_templates().filter(name=template_key).first()
 
         if selected_template is None:
-            messages.error(request, f"Email template not found: {template_key!r}.")
+            load_errors.append({"code": "template_not_found", "value": template_key})
         else:
             initial.update(
                 {
@@ -839,7 +750,6 @@ def _prepare_send_mail_get_state(request: HttpRequest) -> SendMailGetState:
             initial["user_usernames"] = prefill_usernames
     if selected_recipient_mode:
         initial["recipient_mode"] = selected_recipient_mode
-        deep_link_autoload_recipients = True
 
     cc_raw = str(request.GET.get("cc") or "").strip()
     if cc_raw:
@@ -866,48 +776,22 @@ def _prepare_send_mail_get_state(request: HttpRequest) -> SendMailGetState:
 
     form = SendMailForm(initial=initial, group_choices=group_choices, user_choices=user_choices)
 
-    if deep_link_autoload_recipients:
+    if selected_recipient_mode:
         try:
-            if selected_recipient_mode == SendMailForm.RECIPIENT_MODE_GROUP:
-                preview, recipients = _preview_for_group(to_raw)
-            elif selected_recipient_mode == SendMailForm.RECIPIENT_MODE_MANUAL:
-                manual_to = _parse_email_list(to_raw)
-                if not manual_to:
-                    raise ValueError("Add one or more recipient email addresses.")
-                preview, recipients = _preview_for_manual(manual_to)
-            elif selected_recipient_mode == SendMailForm.RECIPIENT_MODE_USERS:
-                if not prefill_usernames:
-                    raise ValueError("Select one or more users.")
-                preview, recipients = _preview_for_users(prefill_usernames)
-            elif selected_recipient_mode == SendMailForm.RECIPIENT_MODE_CSV:
-                raw_payload = request.session.get(_CSV_SESSION_KEY)
-                if not raw_payload:
-                    raise ValueError("Upload a CSV.")
-                payload = json.loads(str(raw_payload))
-                if not isinstance(payload, dict):
-                    raise ValueError("Saved CSV recipients are unavailable.")
-                preview, recipients = _preview_from_csv_session_payload(payload)
-        except ValueError as error:
-            messages.error(request, str(error))
-            preview = None
-            recipients = []
-
-        if preview is not None and preview.skipped_count > 0:
-            messages.warning(
+            manual_to = _parse_email_list(to_raw) if selected_recipient_mode == SendMailForm.RECIPIENT_MODE_MANUAL else None
+            preview, _recipients = _recipients_for_mode(
                 request,
-                f"Skipped {preview.skipped_count} recipient{'s' if preview.skipped_count != 1 else ''} due to missing deliverable email address.",
+                recipient_mode=selected_recipient_mode,
+                group_cn=to_raw,
+                usernames=prefill_usernames,
+                manual_to=manual_to,
+                extra_context=extra_context,
             )
+        except ValidationError:
+            load_errors.append({"code": "invalid_manual_recipients", "value": to_raw})
+        except ValueError as error:
+            load_errors.append({"code": "recipients", "value": str(error)})
 
-        preview, recipients = _apply_extra_context(
-            preview=preview,
-            recipients=recipients,
-            extra_context=extra_context,
-        )
-
-        if preview and preview.first_context:
-            request.session[_PREVIEW_CONTEXT_SESSION_KEY] = json.dumps(preview.first_context)
-
-    templates = _send_mail_templates(recipient_mode=selected_recipient_mode)
     rendered_preview = _render_send_mail_preview(
         subject=selected_template.subject if selected_template else "",
         html_content=selected_template.html_content if selected_template else "",
@@ -915,18 +799,28 @@ def _prepare_send_mail_get_state(request: HttpRequest) -> SendMailGetState:
         context=preview.first_context if preview else {},
     )
 
-    return SendMailGetState(
-        form=form,
-        preview=preview,
-        rendered_preview=rendered_preview,
-        templates=templates,
-        created_template_id=None,
-        selected_template_id=_selected_template_id_from_form(form=form),
-        selected_recipient_mode=selected_recipient_mode,
-        action_notice=action_notice,
-        action_status=action_status,
-        has_saved_csv_recipients=bool(request.session.get(_CSV_SESSION_KEY)),
-        attachments=_mail_attachments_from_request(request)[0],
+    attachments, attachment_error = _available_mail_attachments(request.GET.getlist("attachment"))
+    if attachment_error:
+        load_errors.append({"code": "attachments", "value": attachment_error})
+
+    return JsonResponse(
+        {
+            "selected_recipient_mode": selected_recipient_mode,
+            "action_status": action_status,
+            "has_saved_csv_recipients": bool(request.session.get(_CSV_SESSION_KEY)),
+            "templates": [
+                {"id": template.pk, "name": template.name}
+                for template in _send_mail_templates(recipient_mode=selected_recipient_mode)
+            ],
+            "form": form_payload(form, _serialize_send_mail_field),
+            "recipient_preview": _serialize_recipient_preview(preview=preview),
+            "compose": {
+                "selected_template_id": _selected_template_id_from_form(form=form),
+                "preview": rendered_preview,
+            },
+            "attachments": [_serialize_mail_attachment(attachment) for attachment in attachments],
+            "load_errors": load_errors,
+        }
     )
 
 
@@ -937,447 +831,194 @@ def _send_mail_templates(*, recipient_mode: str) -> list[EmailTemplate]:
     return list(templates_qs)
 
 
-def _render_send_mail_shell(request: HttpRequest, *, state: SendMailGetState) -> HttpResponse:
+@require_safe
+@permission_required(ASTRA_ADD_SEND_MAIL, login_url=reverse_lazy("users"))
+def send_mail(request: HttpRequest) -> HttpResponse:
     return render(
         request,
         "core/send_mail_shell.html",
-        {
-            "send_mail_api_url": reverse_lazy("api-send-mail-detail"),
-            "send_mail_submit_url": reverse_lazy("send-mail"),
-            "send_mail_preview_url": reverse_lazy("send-mail-render-preview"),
-            "send_mail_attachments_upload_url": reverse_lazy("send-mail-attachments-upload"),
-            "send_mail_initial_payload": _serialize_send_mail_get_payload(state=state),
-        },
+        {"email_template_save_url_template": url_template("api-email-template-edit", template_id="template_id")},
     )
 
 
-@permission_required(ASTRA_ADD_SEND_MAIL, login_url=reverse_lazy("users"))
-def send_mail(request: HttpRequest) -> HttpResponse:
-    if request.method != "POST":
-        return _render_send_mail_shell(request, state=_prepare_send_mail_get_state(request))
-
-    group_choices = _group_select_choices()
-    user_choices = _user_select_choices()
-
-    created_template_id: int | None = None
-    selected_template_id: int | None = None
-
-    preview: RecipientPreview | None = None
-    recipients: list[dict[str, str]] = []
-    header_to_var: dict[str, str] | None = None
-
-    initial: dict[str, object] = {}
-    selected_recipient_mode = ""
-    system_context = system_email_context()
-    extra_context = _extra_context_from_query(request.GET)
-    extra_context = {**extra_context, **system_context}
-    action_status = str(request.POST.get("action_status") or request.GET.get("action_status") or "").strip().lower()
-    action_notice = _build_send_mail_action_notice(action_status=action_status)
-
-    if request.method == "POST":
-        attachments, attachments_ok = _mail_attachments_from_request(request)
-        selected_recipient_mode = str(request.POST.get("recipient_mode") or "").strip().lower()
-        form = SendMailForm(request.POST, request.FILES, group_choices=group_choices, user_choices=user_choices)
-        selected_template_id = _selected_template_id_from_form(form=form)
-        if form.is_valid():
-            group_cn = form.cleaned_data["group_cn"]
-            csv_file = form.cleaned_data["csv_file"]
-            recipient_mode = form.cleaned_data["recipient_mode"]
-            manual_to = form.cleaned_data["manual_to"]
-            user_usernames = form.cleaned_data["user_usernames"]
-
-            cc = form.cleaned_data["cc"]
-            bcc = form.cleaned_data["bcc"]
-            reply_to = form.cleaned_data["reply_to"]
-
-            posted_extra_context = {**form.cleaned_data["extra_context_json"], **system_context}
-
-            try:
-                if recipient_mode == SendMailForm.RECIPIENT_MODE_GROUP:
-                    if not group_cn:
-                        raise ValueError("Select a group.")
-                    preview, recipients = _preview_for_group(group_cn)
-                elif recipient_mode == SendMailForm.RECIPIENT_MODE_CSV:
-                    if csv_file is not None:
-                        preview, recipients, header_to_var = _parse_csv_upload(csv_file)
-                        request.session[_CSV_SESSION_KEY] = json.dumps(
-                            {
-                                "header_to_var": header_to_var,
-                                "recipients": recipients,
-                            }
-                        )
-                    else:
-                        raw_payload = request.session.get(_CSV_SESSION_KEY)
-                        if not raw_payload:
-                            raise ValueError("Upload a CSV.")
-                        payload = json.loads(str(raw_payload))
-                        if not isinstance(payload, dict):
-                            raise ValueError("Upload a CSV.")
-                        preview, recipients = _preview_from_csv_session_payload(payload)
-                elif recipient_mode == SendMailForm.RECIPIENT_MODE_MANUAL:
-                    if not manual_to:
-                        raise ValueError("Add one or more recipient email addresses.")
-                    preview, recipients = _preview_for_manual(list(manual_to))
-                elif recipient_mode == SendMailForm.RECIPIENT_MODE_USERS:
-                    if not user_usernames:
-                        raise ValueError("Select one or more users.")
-                    preview, recipients = _preview_for_users(list(user_usernames))
-                else:
-                    raise ValueError("Choose Group, Users, CSV, or Manual recipients.")
-            except ValueError as e:
-                messages.error(request, str(e))
-                preview = None
-                recipients = []
-
-            preview, recipients = _apply_extra_context(
-                preview=preview,
-                recipients=recipients,
-                extra_context=posted_extra_context,
-            )
-            if preview is not None and preview.skipped_count > 0:
-                messages.warning(
-                    request,
-                    f"Skipped {preview.skipped_count} recipient{'s' if preview.skipped_count != 1 else ''} due to missing deliverable email address.",
-                )
-            if preview and preview.first_context:
-                request.session[_PREVIEW_CONTEXT_SESSION_KEY] = json.dumps(preview.first_context)
-
-            action = form.cleaned_data["action"]
-            subject = form.cleaned_data["subject"]
-            html_content = form.cleaned_data["html_content"]
-            text_content = form.cleaned_data["text_content"]
-            invitation_action = form.cleaned_data["invitation_action"]
-            invitation_org_id = form.cleaned_data["invitation_org_id"]
-
-            selected_template_id = form.cleaned_data.get("email_template_id")
-            selected_template = None
-            if selected_template_id:
-                selected_template = EmailTemplate.objects.filter(pk=selected_template_id).first()
-
-            if (
-                recipient_mode == SendMailForm.RECIPIENT_MODE_CSV
-                and selected_template is not None
-                and selected_template.name == settings.ORG_CLAIM_INVITATION_EMAIL_TEMPLATE_NAME
-            ):
-                messages.error(request, "The organization claim template cannot be used with CSV recipients.")
-                action = ""
-
-            if action == "save" and selected_template is not None:
-                try:
-                    selected_template = execute_email_template_save(
-                        template=selected_template,
-                        raw_name=None,
-                        subject=subject,
-                        html_content=html_content,
-                        text_content=text_content,
-                    )
-                except ValueError as exc:
-                    messages.error(request, str(exc))
-                else:
-                    messages.success(request, f"Saved template: {selected_template.name}.")
-                    selected_template_id = selected_template.pk
-            elif action == "save" and selected_template is None:
-                messages.error(request, "Select a template to save, or use Save as.")
-
-            if action == "save_as":
-                raw_name = form.cleaned_data["save_as_name"]
-                if not raw_name:
-                    messages.error(request, "Provide a template name for Save as.")
-                else:
-                    try:
-                        selected_template = execute_email_template_save(
-                            template=None,
-                            raw_name=raw_name,
-                            subject=subject,
-                            html_content=html_content,
-                            text_content=text_content,
-                        )
-                    except ValueError as exc:
-                        messages.error(request, str(exc))
-                    else:
-                        messages.success(request, f"Created template: {selected_template.name}.")
-                        created_template_id = selected_template.pk
-                        selected_template_id = selected_template.pk
-
-            if action == "send":
-                if preview is None or not recipients:
-                    messages.error(request, "No recipients to send to.")
-                elif not attachments_ok:
-                    messages.error(request, "Nothing was sent. Fix the attachments and try again.")
-                elif invitation_action == "org_claim" and attachments:
-                    messages.error(request, "Organization claim invitations can't include attachments.")
-                elif invitation_action == "org_claim":
-                    if recipient_mode != SendMailForm.RECIPIENT_MODE_MANUAL:
-                        messages.error(request, "Organization claim invitations require manual recipients.")
-                    elif len(manual_to) != 1:
-                        messages.error(request, "Organization claim invitations require exactly one recipient email.")
-                    elif not invitation_org_id.isdigit():
-                        messages.error(request, "Organization claim invitation is missing organization context.")
-                    else:
-                        recipient_email = manual_to[0]
-                        try:
-                            validate_email(recipient_email)
-                        except ValidationError:
-                            messages.error(request, "Invalid invitation recipient email address.")
-                        else:
-                            actor_username = get_username(request)
-                            if not actor_username:
-                                messages.error(request, "Unable to determine the acting username.")
-                            else:
-                                success, error_message = _handle_send_mail_org_claim_invitation(
-                                    organization_id=int(invitation_org_id),
-                                    recipient_email=recipient_email,
-                                    actor_username=actor_username,
-                                    cc=cc or None,
-                                    bcc=bcc or None,
-                                    reply_to=reply_to or None,
-                                    now=timezone.now(),
-                                )
-                                if success:
-                                    messages.success(request, "Queued 1 email.")
-                                    action_notice = ""
-                                    action_status = ""
-                                else:
-                                    messages.error(request, error_message or "Failed to queue the invitation email.")
-                else:
-                    raw_request_id = str(posted_extra_context.get("membership_request_id") or "").strip()
-                    membership_request = None
-                    if raw_request_id.isdigit():
-                        membership_request = MembershipRequest.objects.filter(pk=int(raw_request_id)).first()
-
-                    email_kind = ""
-                    if action_status in {"approved", "accepted"}:
-                        email_kind = "approved"
-                    elif action_status == "rejected":
-                        email_kind = "rejected"
-                    elif action_status in {"rfi", "on_hold"}:
-                        email_kind = "rfi"
-                    elif membership_request is not None:
-                        email_kind = "custom"
-
-                    # Copied into post_office once; every email in the run links to the same rows.
-                    post_office_attachments = create_post_office_attachments(attachments)
-                    discard_uploaded_mail_attachments(attachments)
-                    attachments = []
-
-                    deliverable = [recipient for recipient in recipients if recipient.get("email")]
-                    skipped = len(recipients) - len(deliverable)
-                    # Emails that need a membership-request note once they have ids.
-                    deferred_note_emails: list[object] = []
-
-                    def _prepare(recipient: dict[str, str]) -> Email | None:
-                        queued_email = queue_composed_email(
-                            recipients=[recipient["email"]],
-                            sender=settings.DEFAULT_FROM_EMAIL,
-                            subject_source=subject,
-                            text_source=text_content,
-                            html_source=html_content,
-                            context=recipient,
-                            cc=cc,
-                            bcc=bcc,
-                            reply_to=reply_to,
-                            commit=False,
-                        )
-
-                        raw_election_id = recipient.get("election_id")
-                        if raw_election_id is not None:
-                            try:
-                                queued_email.context = {"election_id": int(raw_election_id)}
-                            except (TypeError, ValueError):
-                                pass
-
-                        if membership_request is not None:
-                            deferred_note_emails.append(queued_email)
-                        return queued_email if isinstance(queued_email, Email) else None
-
-                    def _add_pending_notes() -> None:
-                        # Notes need the email ids, so they wait for the bulk insert.
-                        for queued_email in deferred_note_emails:
-                            try:
-                                add_note(
-                                    membership_request=membership_request,
-                                    username=get_username(request),
-                                    action={
-                                        "type": "contacted",
-                                        "kind": email_kind,
-                                        "email_id": queued_email.id,
-                                    },
-                                )
-                            except Exception:
-                                logger.exception(
-                                    "Send mail email-note failed membership_request_id=%s",
-                                    raw_request_id,
-                                    extra=current_exception_log_fields(),
-                                )
-                        deferred_note_emails.clear()
-
-                    def _deliver(on_progress: Callable[[MailDelivery], None] | None) -> MailDelivery:
-                        delivery = deliver_in_batches(
-                            items=deliverable,
-                            prepare=_prepare,
-                            skipped=skipped,
-                            on_progress=on_progress,
-                            attachments=post_office_attachments,
-                        )
-                        _add_pending_notes()
-                        return delivery
-
-                    # Rendering one email per recipient takes minutes for a large
-                    # list, so delivery runs off the request and reports progress
-                    # the operator watches on the next page load.
-                    mail_progress.deliver_in_background(
-                        scope=get_username(request) or "",
-                        kind=MailRunKind.send_mail,
-                        total=len(deliverable) + skipped,
-                        deliver=_deliver,
-                    )
-                    sent = len(deliverable)
-                    failures = 0
-
-                    if sent:
-                        request.session.pop(_CSV_SESSION_KEY, None)
-                        request.session.pop(_PREVIEW_CONTEXT_SESSION_KEY, None)
-                        messages.success(request, f"Sending {sent} email{'s' if sent != 1 else ''}.")
-                    if sent or failures:
-                        # Clear the reminder once we've queued at least one email.
-                        action_notice = ""
-                        action_status = ""
-
-            # Re-render the page with current field values.
-            initial.update(
-                {
-                    "recipient_mode": recipient_mode,
-                    "group_cn": group_cn,
-                    "user_usernames": list(user_usernames),
-                    "manual_to": ", ".join(manual_to),
-                    "cc": ", ".join(cc),
-                    "bcc": ", ".join(bcc),
-                    "reply_to": ", ".join(reply_to),
-                    "email_template_id": selected_template.pk if selected_template else selected_template_id,
-                    "subject": subject,
-                    "html_content": html_content,
-                    "text_content": text_content,
-                    "extra_context_json": json.dumps(posted_extra_context) if posted_extra_context else "",
-                    "invitation_action": invitation_action,
-                    "invitation_org_id": invitation_org_id,
-                }
-            )
-
-            selected_recipient_mode = recipient_mode
-
-            # The template dropdown uses form.data/form.initial (not a bound field), so
-            # keep form.initial in sync with our computed state.
-            form.initial.update(initial)
-        else:
-            messages.error(request, "Fix the form errors and try again.")
-            initial.update(request.POST.dict())
-            if "user_usernames" in request.POST:
-                initial["user_usernames"] = request.POST.getlist("user_usernames")
-
-            posted_extra_context: dict[str, str] = {}
-            raw_extra_context = str(request.POST.get("extra_context_json") or "").strip()
-            if raw_extra_context:
-                try:
-                    parsed_extra_context = json.loads(raw_extra_context)
-                except Exception:
-                    parsed_extra_context = None
-                if isinstance(parsed_extra_context, dict):
-                    for key, value in parsed_extra_context.items():
-                        normalized_key = _normalize_identifier(str(key))
-                        normalized_value = str(value or "").strip()
-                        if normalized_value:
-                            posted_extra_context[normalized_key] = normalized_value
-            posted_extra_context = {**posted_extra_context, **system_context}
-
-            try:
-                if selected_recipient_mode == SendMailForm.RECIPIENT_MODE_GROUP:
-                    group_cn = str(request.POST.get("group_cn") or "").strip()
-                    if group_cn:
-                        preview, recipients = _preview_for_group(group_cn)
-                elif selected_recipient_mode == SendMailForm.RECIPIENT_MODE_CSV:
-                    csv_file = request.FILES.get("csv_file")
-                    if csv_file is not None:
-                        preview, recipients, _header_to_var = _parse_csv_upload(csv_file)
-                    else:
-                        raw_payload = request.session.get(_CSV_SESSION_KEY)
-                        if raw_payload:
-                            payload = json.loads(str(raw_payload))
-                            if isinstance(payload, dict):
-                                preview, recipients = _preview_from_csv_session_payload(payload)
-                elif selected_recipient_mode == SendMailForm.RECIPIENT_MODE_MANUAL:
-                    manual_to = _parse_email_list(str(request.POST.get("manual_to") or ""))
-                    if manual_to:
-                        preview, recipients = _preview_for_manual(manual_to)
-                elif selected_recipient_mode == SendMailForm.RECIPIENT_MODE_USERS:
-                    usernames = [str(username) for username in request.POST.getlist("user_usernames") if str(username).strip()]
-                    if usernames:
-                        preview, recipients = _preview_for_users(usernames)
-            except (ValidationError, ValueError):
-                preview = None
-                recipients = []
-
-            preview, recipients = _apply_extra_context(
-                preview=preview,
-                recipients=recipients,
-                extra_context=posted_extra_context,
-            )
-            if preview and preview.first_context:
-                request.session[_PREVIEW_CONTEXT_SESSION_KEY] = json.dumps(preview.first_context)
-
-            form.initial.update(initial)
-    # Compute templates at the end so any newly-created template is visible
-    # immediately after Save as.
-    templates = _send_mail_templates(recipient_mode=selected_recipient_mode)
-
-    first_context = preview.first_context if preview else {}
-
-    rendered_preview = {"subject": "", "html": "", "text": ""}
-    subject_value = str(form["subject"].value() or "")
-    html_content_value = str(form["html_content"].value() or "")
-    text_content_value = str(form["text_content"].value() or "")
-    if first_context and form.is_bound:
-        rendered_preview = _render_send_mail_preview(
-            subject=subject_value,
-            html_content=html_content_value,
-            text_content=text_content_value,
-            context=first_context,
-        )
-        if not any(rendered_preview[key].strip() for key in ("subject", "html", "text")):
-            try:
-                render_templated_email_preview(
-                    subject=subject_value,
-                    html_content=html_content_value,
-                    text_content=text_content_value,
-                    context=first_context,
-                )
-            except ValueError as error:
-                messages.error(request, f"Template error: {error}")
-
-    state = SendMailGetState(
-        form=form,
-        preview=preview,
-        rendered_preview=rendered_preview,
-        templates=templates,
-        created_template_id=created_template_id,
-        selected_template_id=selected_template_id,
-        selected_recipient_mode=selected_recipient_mode,
-        action_notice=action_notice,
-        action_status=action_status,
-        has_saved_csv_recipients=bool(request.session.get(_CSV_SESSION_KEY)),
-        attachments=attachments,
+def _bound_send_mail_form(request: HttpRequest) -> SendMailForm:
+    return SendMailForm(
+        request.POST,
+        request.FILES,
+        group_choices=_group_select_choices(),
+        user_choices=_user_select_choices(),
     )
 
-    return _render_send_mail_shell(request, state=state)
+
+def _recipients_from_form(request: HttpRequest, form_data: dict[str, Any]) -> tuple[RecipientPreview, list[dict[str, str]]]:
+    return _recipients_for_mode(
+        request,
+        recipient_mode=form_data["recipient_mode"],
+        group_cn=form_data["group_cn"],
+        usernames=form_data["user_usernames"],
+        manual_to=form_data["manual_to"],
+        csv_file=form_data["csv_file"],
+        extra_context=form_data["extra_context_json"],
+    )
 
 
-@require_GET
+@json_post_only
 @json_permission_required(ASTRA_ADD_SEND_MAIL)
-def send_mail_detail_api(request: HttpRequest) -> JsonResponse:
-    state = _prepare_send_mail_get_state(request)
-    return JsonResponse(_serialize_send_mail_get_payload(state=state))
+def send_mail_recipients_api(request: HttpRequest) -> JsonResponse:
+    form = _bound_send_mail_form(request)
+    if not form.is_valid():
+        return form_errors_response(form)
+    try:
+        preview, _recipients = _recipients_from_form(request, form.cleaned_data)
+    except ValueError as error:
+        return json_error(str(error), status=400)
+    return JsonResponse({"ok": True, "recipient_preview": _serialize_recipient_preview(preview=preview)})
 
 
-@require_POST
+@json_post_only
+@json_permission_required(ASTRA_ADD_SEND_MAIL)
+def send_mail_send_api(request: HttpRequest) -> JsonResponse:
+    form = _bound_send_mail_form(request)
+    if not form.is_valid():
+        return form_errors_response(form)
+    form_data = form.cleaned_data
+
+    if (
+        form_data["recipient_mode"] == SendMailForm.RECIPIENT_MODE_CSV
+        and form_data["email_template_id"]
+        and EmailTemplate.objects.filter(
+            pk=form_data["email_template_id"],
+            name=settings.ORG_CLAIM_INVITATION_EMAIL_TEMPLATE_NAME,
+        ).exists()
+    ):
+        return json_error("The organization claim template cannot be used with CSV recipients.", status=400)
+
+    try:
+        _preview, recipients = _recipients_from_form(request, form_data)
+    except ValueError as error:
+        return json_error(str(error), status=400)
+    if not recipients:
+        return json_error("No recipients to send to.", status=400)
+
+    attachments, attachment_error = _available_mail_attachments(request.POST.getlist("attachment"))
+    if attachment_error:
+        return json_error(attachment_error, status=400)
+
+    if form_data["invitation_action"] == "org_claim":
+        invitation_error = _send_org_claim_invitation(
+            form_data=form_data,
+            actor_username=get_username(request),
+            has_attachments=bool(attachments),
+        )
+        if invitation_error is not None:
+            return json_error(invitation_error, status=400)
+        return JsonResponse({"ok": True, "sent": 1})
+
+    raw_request_id = str(form_data["extra_context_json"].get("membership_request_id") or "").strip()
+    membership_request = None
+    if raw_request_id.isdigit():
+        membership_request = MembershipRequest.objects.filter(pk=int(raw_request_id)).first()
+
+    # Sent from Send Mail after a membership decision (see send_mail_url's action_status).
+    action_status = str(request.POST.get("action_status") or "").strip().lower()
+    email_kind = ""
+    if action_status in {"approved", "accepted"}:
+        email_kind = "approved"
+    elif action_status == "rejected":
+        email_kind = "rejected"
+    elif action_status in {"rfi", "on_hold"}:
+        email_kind = "rfi"
+    elif membership_request is not None:
+        email_kind = "custom"
+
+    subject = form_data["subject"]
+    html_content = form_data["html_content"]
+    text_content = form_data["text_content"]
+    cc = form_data["cc"]
+    bcc = form_data["bcc"]
+    reply_to = form_data["reply_to"]
+
+    # Copied into post_office once; every email in the run links to the same rows.
+    post_office_attachments = create_post_office_attachments(attachments)
+    discard_uploaded_mail_attachments(attachments)
+
+    deliverable = [recipient for recipient in recipients if recipient.get("email")]
+    skipped = len(recipients) - len(deliverable)
+    # Emails that need a membership-request note once they have ids.
+    deferred_note_emails: list[object] = []
+
+    def _prepare(recipient: dict[str, str]) -> Email | None:
+        queued_email = queue_composed_email(
+            recipients=[recipient["email"]],
+            sender=settings.DEFAULT_FROM_EMAIL,
+            subject_source=subject,
+            text_source=text_content,
+            html_source=html_content,
+            context=recipient,
+            cc=cc,
+            bcc=bcc,
+            reply_to=reply_to,
+            commit=False,
+        )
+
+        raw_election_id = recipient.get("election_id")
+        if raw_election_id is not None:
+            try:
+                queued_email.context = {"election_id": int(raw_election_id)}
+            except (TypeError, ValueError):
+                pass
+
+        if membership_request is not None:
+            deferred_note_emails.append(queued_email)
+        return queued_email if isinstance(queued_email, Email) else None
+
+    def _add_pending_notes() -> None:
+        # Notes need the email ids, so they wait for the bulk insert.
+        for queued_email in deferred_note_emails:
+            try:
+                add_note(
+                    membership_request=membership_request,
+                    username=get_username(request),
+                    action={
+                        "type": "contacted",
+                        "kind": email_kind,
+                        "email_id": queued_email.id,
+                    },
+                )
+            except Exception:
+                logger.exception(
+                    "Send mail email-note failed membership_request_id=%s",
+                    raw_request_id,
+                    extra=current_exception_log_fields(),
+                )
+        deferred_note_emails.clear()
+
+    def _deliver(on_progress: Callable[[MailDelivery], None] | None) -> MailDelivery:
+        delivery = deliver_in_batches(
+            items=deliverable,
+            prepare=_prepare,
+            skipped=skipped,
+            on_progress=on_progress,
+            attachments=post_office_attachments,
+        )
+        _add_pending_notes()
+        return delivery
+
+    # Rendering one email per recipient takes minutes for a large list, so
+    # delivery runs off the request and the page follows its progress.
+    mail_progress.deliver_in_background(
+        scope=get_username(request) or "",
+        kind=MailRunKind.send_mail,
+        total=len(deliverable) + skipped,
+        deliver=_deliver,
+    )
+    if deliverable:
+        request.session.pop(_CSV_SESSION_KEY, None)
+        request.session.pop(_PREVIEW_CONTEXT_SESSION_KEY, None)
+    return JsonResponse({"ok": True, "sent": len(deliverable)})
+
+
+@json_post_only
 @json_permission_required(ASTRA_ADD_SEND_MAIL)
 def send_mail_attachments_upload(request: HttpRequest) -> JsonResponse:
     """Store picked files right away, so the page can keep adding more."""
@@ -1385,26 +1026,14 @@ def send_mail_attachments_upload(request: HttpRequest) -> JsonResponse:
         attached = mail_attachments_from_tokens(request.POST.getlist("attachment"))
         stored = store_uploaded_mail_attachments(request.FILES.getlist("files"), attached=attached)
     except ValueError as error:
-        return JsonResponse({"error": str(error)}, status=400)
-    return JsonResponse({"attachments": [_serialize_mail_attachment(attachment) for attachment in stored]})
+        return json_error(str(error), status=400)
+    return JsonResponse({"ok": True, "attachments": [_serialize_mail_attachment(attachment) for attachment in stored]})
 
 
-@require_POST
+@json_post_only
 @json_permission_required(ASTRA_ADD_SEND_MAIL)
 def send_mail_render_preview(request: HttpRequest) -> JsonResponse:
-    raw_context = request.session.get(_PREVIEW_CONTEXT_SESSION_KEY)
-    if not raw_context:
-        return JsonResponse({"error": "Load recipients first."}, status=400)
-
-    try:
-        context = json.loads(str(raw_context))
-    except Exception:
-        return JsonResponse({"error": "Preview context is unavailable."}, status=400)
-
-    if not isinstance(context, dict):
-        return JsonResponse({"error": "Preview context is invalid."}, status=400)
-
-    return render_templated_email_preview_response(
-        request=request,
-        context={str(k): str(v) for k, v in context.items()},
-    )
+    context = request.session.get(_PREVIEW_CONTEXT_SESSION_KEY)
+    if not context:
+        return json_error("Load recipients first.", status=400)
+    return render_templated_email_preview_response(request=request, context=context)

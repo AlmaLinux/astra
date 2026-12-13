@@ -1,13 +1,11 @@
 {% extends 'core/base.html' %}
-{% load django_vite static %}
+{% load django_vite %}
 
 {% block title %}Edit {{ group.cn }}{% endblock %}
 
 {% block extra_head %}
   {{ block.super }}
-  {% vite_hmr_client %}
   {% vite_asset 'src/entrypoints/groupForm.ts' %}
-  <script src="{% static 'core/js/chat_channels_editor.js' %}"></script>
 {% endblock %}
 
 {% block header %}

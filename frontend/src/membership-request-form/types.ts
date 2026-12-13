@@ -1,3 +1,7 @@
+import { readDatasetString } from "../shared/dataset";
+import { getJson } from "../shared/http";
+import { normalizeServerForm, type ServerForm, type ServerFormApiPayload, type ServerFormField } from "../shared/serverForm";
+
 export interface MembershipRequestFormOption {
   value: string;
   label: string;
@@ -11,52 +15,32 @@ export interface MembershipRequestFormOptionGroup {
   options: MembershipRequestFormOption[];
 }
 
-export interface MembershipRequestFormField {
-  name: string;
-  id: string;
+type MembershipRequestBaseField = ServerFormField<"text" | "textarea" | "select">;
+
+export interface MembershipRequestFormField extends MembershipRequestBaseField {
   label: string;
-  widget: "text" | "textarea" | "select";
-  value: string;
-  required: boolean;
-  disabled: boolean;
   helpText: string;
-  errors: string[];
-  attrs: Record<string, string>;
-  optionGroups?: MembershipRequestFormOptionGroup[];
+  optionGroups: MembershipRequestFormOptionGroup[];
 }
 
 export interface MembershipRequestFormPayload {
   organization: { id: number; name: string } | null;
   noTypesAvailable: boolean;
   prefillTypeUnavailableName: string | null;
-  form: {
-    isBound: boolean;
-    nonFieldErrors: string[];
-    fields: MembershipRequestFormField[];
-  };
+  form: ServerForm<MembershipRequestFormField>;
 }
 
 interface MembershipRequestFormApiPayload {
   organization: { id: number; name: string } | null;
   no_types_available: boolean;
   prefill_type_unavailable_name: string | null;
-  form: {
-    is_bound: boolean;
-    non_field_errors: string[];
-    fields: Array<{
-      name: string;
-      id: string;
+  form: ServerFormApiPayload<
+    MembershipRequestBaseField & {
       label: string;
-      widget: "text" | "textarea" | "select";
-      value: string;
-      required: boolean;
-      disabled: boolean;
       help_text: string;
-      errors: string[];
-      attrs: Record<string, string>;
       option_groups?: MembershipRequestFormOptionGroup[];
-    }>;
-  };
+    }
+  >;
 }
 
 export interface MembershipRequestFormBootstrap {
@@ -65,8 +49,13 @@ export interface MembershipRequestFormBootstrap {
   submitUrl: string;
   pageTitle: string;
   privacyPolicyUrl: string;
-  csrfToken?: string;
-  initialPayload: MembershipRequestFormPayload | null;
+}
+
+// The submit API's answers beyond the shared {ok, error, errors} contract.
+export interface MembershipRequestSubmitResponse {
+  id?: number;
+  // Set when a request in the same category is already awaiting review.
+  existing_request_id?: number;
 }
 
 function normalizeApiPayload(payload: MembershipRequestFormApiPayload): MembershipRequestFormPayload {
@@ -74,54 +63,25 @@ function normalizeApiPayload(payload: MembershipRequestFormApiPayload): Membersh
     organization: payload.organization,
     noTypesAvailable: payload.no_types_available,
     prefillTypeUnavailableName: payload.prefill_type_unavailable_name,
-    form: {
-      isBound: payload.form.is_bound,
-      nonFieldErrors: payload.form.non_field_errors,
-      fields: payload.form.fields.map((field) => ({
-        name: field.name,
-        id: field.id,
-        label: field.label,
-        widget: field.widget,
-        value: field.value,
-        required: field.required,
-        disabled: field.disabled,
-        helpText: field.help_text,
-        errors: field.errors,
-        attrs: field.attrs,
-        optionGroups: field.option_groups || [],
-      })),
-    },
+    form: normalizeServerForm(payload.form, ({ help_text, option_groups, ...field }) => ({
+      ...field,
+      helpText: help_text,
+      optionGroups: option_groups || [],
+    })),
   };
 }
 
-function readInitialPayload(root: HTMLElement): MembershipRequestFormPayload | null {
-  const script = root.querySelector<HTMLScriptElement>("script[data-membership-request-form-initial-payload]");
-  if (!script?.textContent) {
-    return null;
-  }
-  return normalizeApiPayload(JSON.parse(script.textContent) as MembershipRequestFormApiPayload);
-}
-
 export async function fetchMembershipRequestFormPayload(apiUrl: string): Promise<MembershipRequestFormPayload> {
-  const response = await fetch(apiUrl, {
-    headers: { Accept: "application/json" },
-    credentials: "same-origin",
-  });
-  if (!response.ok) {
-    throw new Error("Unable to load membership request form.");
-  }
-  return normalizeApiPayload((await response.json()) as MembershipRequestFormApiPayload);
+  return normalizeApiPayload(await getJson<MembershipRequestFormApiPayload>(apiUrl));
 }
 
 export function readMembershipRequestFormBootstrap(root: HTMLElement): MembershipRequestFormBootstrap | null {
-  const apiUrl = String(root.dataset.membershipRequestFormApiUrl || "").trim();
-  const cancelUrl = String(root.dataset.membershipRequestFormCancelUrl || "").trim();
-  const submitUrl = String(root.dataset.membershipRequestFormSubmitUrl || "").trim();
-  const pageTitle = String(root.dataset.membershipRequestFormPageTitle || "").trim();
-  const privacyPolicyUrl = String(root.dataset.membershipRequestFormPrivacyPolicyUrl || "").trim();
-  const csrfToken = String(root.dataset.membershipRequestFormCsrfToken || "").trim();
-  const initialPayload = readInitialPayload(root);
-  if (!cancelUrl || !submitUrl || !pageTitle || !privacyPolicyUrl || (!apiUrl && initialPayload === null)) {
+  const apiUrl = readDatasetString(root.dataset.membershipRequestFormApiUrl);
+  const cancelUrl = readDatasetString(root.dataset.membershipRequestFormCancelUrl);
+  const submitUrl = readDatasetString(root.dataset.membershipRequestFormSubmitUrl);
+  const pageTitle = readDatasetString(root.dataset.membershipRequestFormPageTitle);
+  const privacyPolicyUrl = readDatasetString(root.dataset.membershipRequestFormPrivacyPolicyUrl);
+  if (!apiUrl || !cancelUrl || !submitUrl || !pageTitle || !privacyPolicyUrl) {
     return null;
   }
   return {
@@ -130,7 +90,5 @@ export function readMembershipRequestFormBootstrap(root: HTMLElement): Membershi
     submitUrl,
     pageTitle,
     privacyPolicyUrl,
-    csrfToken,
-    initialPayload,
   };
 }

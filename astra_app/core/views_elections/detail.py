@@ -1,43 +1,41 @@
 """Election listing, detail view, and voter eligibility context."""
 
 import datetime
-from typing import Any, cast
+from typing import cast
 
 from django.conf import settings
 from django.db.models import Count, Prefetch
 from django.db.models.functions import TruncDate
 from django.http import Http404, HttpRequest, JsonResponse
 from django.shortcuts import render
-from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_GET
 
 from core import elections_eligibility, elections_services
-from core.api_pagination import paginate_detail_items, serialize_pagination
+from core.api_pagination import paginate
 from core.avatar_providers import resolve_avatar_urls_for_users
-from core.election_nominators import parse_nominator_identifier
+from core.election_nominators import nominator_payloads
 from core.elections_eligibility import ElectionEligibilityError
 from core.elections_services import candidate_username_by_id_map, election_quorum_status
+from core.freeipa.user import FreeIPAUser
 from core.models import (
     AuditLogEntry,
     Candidate,
     Election,
-    ElectionAutoEndDeferral,
+    ElectionRoll,
     ExclusionGroup,
-    Organization,
-    VotingCredential,
 )
 from core.permissions import ASTRA_ADD_ELECTION
-from core.user_helpers import try_get_full_name
+from core.user_helpers import user_list_items_for_usernames
 from core.views_elections._helpers import (
     _candidate_usernames,
     _elected_candidate_display,
     _get_active_election,
     _load_candidate_users,
     _tally_elected_ids,
+    _vote_access,
 )
-from core.views_groups import _serialize_group_user_list_items
-from core.views_utils import build_page_url_prefix, get_username, paginate_and_build_context
+from core.views_utils import get_username, json_error, json_get_only, url_template
 
 
 @require_GET
@@ -45,14 +43,16 @@ def election_algorithm(request):
     return render(request, "core/election_algorithm.html", {})
 
 
-def _can_manage_elections(request: HttpRequest) -> bool:
-    return request.user.has_perm(ASTRA_ADD_ELECTION)
+def _visible_election(request: HttpRequest, election_id: int) -> tuple[Election, bool]:
+    """Load an election the user may see, and whether they manage elections.
 
-
-def _enforce_election_detail_visibility(request: HttpRequest, election: Election, *, can_manage_elections: bool) -> None:
-    is_staff = bool(request.user.is_staff)
-    if election.status == Election.Status.draft and not (is_staff or can_manage_elections):
+    Drafts are hidden (404) from everyone but staff and election managers.
+    """
+    election = _get_active_election(election_id)
+    can_manage_elections = request.user.has_perm(ASTRA_ADD_ELECTION)
+    if election.status == Election.Status.draft and not (request.user.is_staff or can_manage_elections):
         raise Http404
+    return election, can_manage_elections
 
 
 def _visible_elections_queryset(*, can_manage_elections: bool):
@@ -66,82 +66,7 @@ def _visible_elections_queryset(*, can_manage_elections: bool):
     return qs
 
 
-def _vote_access_context(*, request: HttpRequest, election: Election) -> dict[str, object]:
-    username = get_username(request)
-
-    voter_votes: int | None = None
-    credential_issued_at: datetime.datetime | None = None
-    if election.status == Election.Status.open and username:
-        credential = (
-            VotingCredential.objects.filter(election=election, freeipa_username=username)
-            .only("weight", "created_at")
-            .first()
-        )
-        voter_votes = int(credential.weight or 0) if credential is not None else 0
-        credential_issued_at = credential.created_at if credential is not None else None
-
-    can_vote = election.status == Election.Status.open and bool(voter_votes and voter_votes > 0)
-    return {
-        "voter_votes": voter_votes,
-        "credential_issued_at": credential_issued_at,
-        "can_vote": can_vote,
-    }
-
-
-def _candidate_cards_context(election: Election) -> tuple[list[Candidate], list[dict[str, object]], dict[str, object]]:
-    candidates = list(Candidate.objects.filter(election=election).order_by("freeipa_username", "id"))
-
-    nominator_usernames: set[str] = set()
-    nominator_organization_ids: set[int] = set()
-    for candidate in candidates:
-        parsed_nominator = parse_nominator_identifier(candidate.nominated_by)
-        if parsed_nominator.organization_id is not None:
-            nominator_organization_ids.add(parsed_nominator.organization_id)
-        elif parsed_nominator.username:
-            nominator_usernames.add(parsed_nominator.username)
-
-    users_by_username = _load_candidate_users(_candidate_usernames(candidates) | nominator_usernames)
-    organizations_by_id = {
-        organization.id: organization
-        for organization in Organization.objects.filter(pk__in=nominator_organization_ids).only("id", "name")
-    }
-
-    candidate_cards: list[dict[str, object]] = []
-    for candidate in candidates:
-        candidate_user = users_by_username.get(candidate.freeipa_username)
-
-        nominator_display_name = ""
-        nominator_profile_username = ""
-        parsed_nominator = parse_nominator_identifier(candidate.nominated_by)
-        if parsed_nominator.organization_id is not None:
-            organization = organizations_by_id.get(parsed_nominator.organization_id)
-            if organization is not None:
-                nominator_display_name = organization.name
-            else:
-                nominator_display_name = candidate.nominated_by
-        elif parsed_nominator.username:
-            nominator_user = users_by_username.get(parsed_nominator.username)
-            if nominator_user is not None:
-                nominator_display_name = try_get_full_name(nominator_user) or parsed_nominator.username
-                nominator_profile_username = parsed_nominator.username
-            else:
-                nominator_display_name = parsed_nominator.username
-                nominator_profile_username = parsed_nominator.username
-
-        candidate_cards.append(
-            {
-                "candidate": candidate,
-                "candidate_user": candidate_user,
-                "candidate_full_name": try_get_full_name(candidate_user) or candidate.freeipa_username,
-                "nominator_display_name": nominator_display_name,
-                "nominator_profile_username": nominator_profile_username,
-            }
-        )
-
-    return candidates, candidate_cards, users_by_username
-
-
-def _serialize_election_list_item(election: Election, *, can_manage_elections: bool) -> dict[str, object]:
+def _serialize_election_list_item(election: Election) -> dict[str, object]:
     return {
         "id": election.id,
         "name": election.name,
@@ -190,16 +115,21 @@ def _serialize_election_detail_page_payload(
             for winner in summary_context["tally_winners"]
         ],
         "empty_seats": summary_context["empty_seats"],
-        "end_deferred_for_quorum": election.status == Election.Status.open
-        and election.auto_end_enabled
-        and ElectionAutoEndDeferral.objects.filter(
-            election=election,
-            scheduled_for=election.end_datetime,
-        ).exists(),
     }
     if can_manage_elections:
         payload["auto_start_enabled"] = election.auto_start_enabled
         payload["auto_end_enabled"] = election.auto_end_enabled
+        # A start that stopped half way leaves voters unemailed, or the election
+        # unrecorded and unannounced; surface that rather than letting it pass silently.
+        interrupted_start = None
+        if election.status == Election.Status.open:
+            state = elections_services.interrupted_start(election=election)
+            if state.is_interrupted:
+                interrupted_start = {
+                    "missing_email_count": state.missing_email_count,
+                    "start_recorded": state.start_recorded,
+                }
+        payload["interrupted_start"] = interrupted_start
     return payload
 
 
@@ -207,7 +137,7 @@ def _election_detail_summary_context(
     *,
     election: Election,
     candidates: list[Candidate],
-    users_by_username: dict[str, object],
+    users_by_username: dict[str, FreeIPAUser],
     can_manage_elections: bool,
 ) -> dict[str, object]:
     exclusion_groups_payload: list[dict[str, object]] = []
@@ -226,7 +156,7 @@ def _election_detail_summary_context(
         candidates_payload = [
             {
                 "username": candidate.freeipa_username,
-                "full_name": try_get_full_name(users_by_username.get(candidate.freeipa_username)) or candidate.freeipa_username,
+                "full_name": users_by_username[candidate.freeipa_username].full_name,
             }
             for candidate in group_candidates
         ]
@@ -253,7 +183,7 @@ def _election_detail_summary_context(
         and election.status in {Election.Status.open, Election.Status.closed, Election.Status.tallied}
     )
 
-    turnout_stats: dict[str, object] = {}
+    turnout_stats: dict[str, object] | None = None
     turnout_rows: list[dict[str, object]] = []
     show_turnout_stats = election.status in {Election.Status.open, Election.Status.closed, Election.Status.tallied} and (
         can_manage_elections or election.status == Election.Status.tallied
@@ -333,85 +263,54 @@ def _election_detail_summary_context(
 
 @require_GET
 def elections_list(request):
-    can_manage_elections = _can_manage_elections(request)
     return render(
         request,
         "core/elections_list.html",
         {
-            "can_manage_elections": can_manage_elections,
-            "election_detail_url_template": reverse("election-detail", args=[123456789]).replace(
-                "123456789", "__election_id__"
-            ),
-            "election_edit_url_template": reverse("election-edit", args=[123456789]).replace(
-                "123456789", "__election_id__"
-            ),
+            "can_manage_elections": request.user.has_perm(ASTRA_ADD_ELECTION),
+            "election_edit_url_template": url_template("election-edit", election_id="election_id"),
         },
     )
 
 
-@require_GET
+@json_get_only
 def elections_api(request: HttpRequest) -> JsonResponse:
-    can_manage_elections = _can_manage_elections(request)
-    elections = list(_visible_elections_queryset(can_manage_elections=can_manage_elections))
-    page_number = str(request.GET.get("page") or "1").strip()
-    _, page_url_prefix = build_page_url_prefix(request.GET, page_param="page")
-    page_ctx = paginate_and_build_context(elections, page_number, 30, page_url_prefix=page_url_prefix)
+    elections = list(_visible_elections_queryset(can_manage_elections=request.user.has_perm(ASTRA_ADD_ELECTION)))
+    page_obj, pagination = paginate(elections, request.GET.get("page"), 30)
 
     return JsonResponse(
         {
-            "can_manage_elections": can_manage_elections,
-            "items": [
-                _serialize_election_list_item(election, can_manage_elections=can_manage_elections)
-                for election in page_ctx["page_obj"].object_list
-            ],
-            "pagination": serialize_pagination(page_ctx),
+            "items": [_serialize_election_list_item(election) for election in page_obj.object_list],
+            "pagination": pagination,
         }
     )
 
 
 @require_GET
 def election_detail(request, election_id: int):
-    election = _get_active_election(election_id)
+    election, can_manage_elections = _visible_election(request, election_id)
 
-    can_manage_elections = _can_manage_elections(request)
-    _enforce_election_detail_visibility(request, election, can_manage_elections=can_manage_elections)
-
-    can_send_election_email = can_manage_elections and election.status in {
-        Election.Status.open, Election.Status.closed, Election.Status.tallied,
-    }
-
-    # A start that stopped half way leaves voters unemailed, or the election
-    # unrecorded and unannounced; surface that rather than letting it pass silently.
-    interrupted_start = None
-    if can_manage_elections and election.status == Election.Status.open:
-        state = elections_services.interrupted_start(election=election)
-        interrupted_start = state if state.is_interrupted else None
-
+    # Lifecycle actions update the page in place, so the shell must not depend on the status.
     return render(
         request,
         "core/election_detail.html",
         {
             "election": election,
             "can_manage_elections": can_manage_elections,
-            "can_send_election_email": can_send_election_email,
-            "interrupted_start": interrupted_start,
-            "eligible_q": str(request.GET.get("eligible_q") or ""),
-            "ineligible_q": str(request.GET.get("ineligible_q") or ""),
+            "email_template_save_url_template": url_template("api-email-template-edit", template_id="template_id"),
         },
     )
 
 
-@require_GET
+@json_get_only
 def election_detail_page_api(request: HttpRequest, election_id: int) -> JsonResponse:
-    election = _get_active_election(election_id)
-    can_manage_elections = _can_manage_elections(request)
-    _enforce_election_detail_visibility(request, election, can_manage_elections=can_manage_elections)
-    vote_access = _vote_access_context(request=request, election=election)
-    candidates, _candidate_cards, users_by_username = _candidate_cards_context(election)
+    election, can_manage_elections = _visible_election(request, election_id)
+    vote_access = _vote_access(election=election, username=get_username(request))
+    candidates = list(Candidate.objects.filter(election=election))
     summary_context = _election_detail_summary_context(
         election=election,
         candidates=candidates,
-        users_by_username=users_by_username,
+        users_by_username=_load_candidate_users(_candidate_usernames(candidates)),
         can_manage_elections=can_manage_elections,
     )
 
@@ -421,28 +320,24 @@ def election_detail_page_api(request: HttpRequest, election_id: int) -> JsonResp
                 election,
                 request=request,
                 can_manage_elections=can_manage_elections,
-                can_vote=bool(vote_access["can_vote"]),
-                credential_issued_at=vote_access["credential_issued_at"],
+                can_vote=vote_access.can_vote,
+                credential_issued_at=vote_access.credential_issued_at,
                 summary_context=summary_context,
             )
         }
     )
 
 
-@require_GET
+@json_get_only
 def election_detail_candidates_api(request: HttpRequest, election_id: int) -> JsonResponse:
-    election = _get_active_election(election_id)
-    can_manage_elections = _can_manage_elections(request)
-    _enforce_election_detail_visibility(request, election, can_manage_elections=can_manage_elections)
-    _candidates, candidate_cards, users_by_username = _candidate_cards_context(election)
-    page_items, page_ctx = paginate_detail_items(request, candidate_cards)
-    typed_page_items = cast(list[dict[str, Any]], page_items)
+    election, _ = _visible_election(request, election_id)
+    candidates = list(Candidate.objects.filter(election=election).order_by("freeipa_username", "id"))
+    page_obj, pagination = paginate(candidates, request.GET.get("page"), 30)
+    page_candidates = cast(list[Candidate], page_obj.object_list)
+    users_by_username = _load_candidate_users(_candidate_usernames(page_candidates))
+    nominators = nominator_payloads(candidate.nominated_by for candidate in page_candidates)
     avatar_url_by_username, _avatar_resolution_count, _avatar_fallback_count = resolve_avatar_urls_for_users(
-        [
-            users_by_username[str(item["candidate"].freeipa_username)]
-            for item in typed_page_items
-            if str(item["candidate"].freeipa_username) in users_by_username
-        ],
+        list(users_by_username.values()),
         width=120,
         height=120,
     )
@@ -452,147 +347,53 @@ def election_detail_candidates_api(request: HttpRequest, election_id: int) -> Js
             "candidates": {
                 "items": [
                     {
-                        "id": item["candidate"].id,
-                        "username": item["candidate"].freeipa_username,
-                        "has_user": item["candidate_user"] is not None,
-                        "full_name": item["candidate_full_name"],
-                        "avatar_url": avatar_url_by_username.get(item["candidate"].freeipa_username, ""),
-                        "description": item["candidate"].description,
-                        "url": item["candidate"].url,
-                        "nominated_by": item["candidate"].nominated_by,
-                        "nominator_display_name": item["nominator_display_name"],
-                        "nominator_profile_username": item["nominator_profile_username"] or None,
+                        "id": candidate.id,
+                        "username": candidate.freeipa_username,
+                        "full_name": users_by_username[candidate.freeipa_username].full_name,
+                        "avatar_url": avatar_url_by_username.get(candidate.freeipa_username, ""),
+                        "description": candidate.description,
+                        "url": candidate.url,
+                        **nominators[candidate.nominated_by],
                     }
-                    for item in typed_page_items
+                    for candidate in page_candidates
                 ],
-                "pagination": serialize_pagination(page_ctx),
+                "pagination": pagination,
             }
         }
     )
 
 
-def _eligible_voters_context_data(
-    *,
-    request: HttpRequest,
-    election: Election,
-    q: str,
-    page_number: str,
-) -> dict[str, object]:
-    """Build the eligible voter grid state shared by HTML and JSON views."""
-    q_lower = q.lower()
-
+def _eligible_voter_usernames(*, election: Election, q: str) -> list[str]:
+    """Usernames of the election's eligible voters containing ``q`` (case-insensitive)."""
     # Once an election has been started, the ElectionRoll is the source of
     # truth for who was eligible (it's a snapshot taken at credential issuance
     # and survives anonymization).  Fall back to computing from current
     # memberships only for drafts (no roll yet) or legacy elections started
     # before the roll migration.
-    roll_usernames = _election_roll_usernames(election=election, q=q_lower)
-    if roll_usernames is not None:
-        usernames = roll_usernames
-    else:
-        eligible = elections_eligibility.eligible_voters_from_memberships(election=election)
-        eligible_for_grid = (
-            [v for v in eligible if q_lower in v.username.lower()]
-            if q_lower
-            else list(eligible)
+    roll = ElectionRoll.objects.filter(election=election)
+    if roll.exists():
+        return list(
+            roll.filter(freeipa_username__icontains=q).order_by("freeipa_username").values_list("freeipa_username", flat=True)
         )
-        usernames = [v.username for v in eligible_for_grid]
-
-    grid_items = [{"kind": "user", "username": username} for username in usernames]
-
-    _, page_url_prefix = build_page_url_prefix(request.GET, page_param="eligible_page")
-    page_ctx = paginate_and_build_context(grid_items, page_number, 24, page_url_prefix=page_url_prefix)
-
-    return {
-        "eligible_voter_usernames": usernames,
-        "eligible_q": q,
-        "grid_items": list(page_ctx["page_obj"]),
-        **page_ctx,
-        "empty_label": "No eligible voters.",
-    }
+    q_lower = q.lower()
+    return [
+        voter.username
+        for voter in elections_eligibility.eligible_voters_from_memberships(election=election)
+        if q_lower in voter.username.lower()
+    ]
 
 
-def _election_roll_usernames(*, election: Election, q: str = "") -> list[str] | None:
-    """Return usernames from the ElectionRoll, or None if no roll exists.
-
-    Returns None for draft/legacy elections that were never rolled, so
-    callers can fall back to computing eligibility from memberships.
-    """
-    from core.models import ElectionRoll
-
-    qs = ElectionRoll.objects.filter(election=election)
-    if not qs.exists():
-        return None
-    qs = qs.order_by("freeipa_username")
-    if q:
-        qs = qs.filter(freeipa_username__icontains=q)
-    return list(qs.values_list("freeipa_username", flat=True))
-
-
-def _ineligible_voters_context_data(
-    *,
-    request: HttpRequest,
-    election: Election,
-    q: str,
-    page_number: str,
-) -> dict[str, object]:
-    """Build the ineligible voter grid state shared by HTML and JSON views."""
-    ineligible_voters = elections_eligibility.ineligible_voters_with_reasons(election=election)
-    if q:
-        q_lower = q.lower()
-        # Ineligible usernames are already lowercase.
-        ineligible_voters = [v for v in ineligible_voters if q_lower in v["username"]]
-
-    ineligible_voter_details_by_username = {
-        v["username"]: {
-            "reason": v["reason"],
-            "term_start_date": v["term_start_date"],
-            "election_start_date": v["election_start_date"],
-            "days_at_start": v["days_at_start"],
-            "days_short": v["days_short"],
-        }
-        for v in ineligible_voters
-    }
-
-    ineligible_grid_items = [{"kind": "user", "username": v["username"]} for v in ineligible_voters]
-    _, ineligible_page_url_prefix = build_page_url_prefix(request.GET, page_param="ineligible_page")
-    ineligible_page_ctx = paginate_and_build_context(
-        ineligible_grid_items, page_number, 24, page_url_prefix=ineligible_page_url_prefix,
-    )
-
-    return {
-        "ineligible_voters": ineligible_voters,
-        "ineligible_voter_details_by_username": ineligible_voter_details_by_username,
-        "ineligible_q": q,
-        "ineligible_grid_items": list(ineligible_page_ctx["page_obj"]),
-        "ineligible_page_context": ineligible_page_ctx,
-        **{f"ineligible_{k}": v for k, v in ineligible_page_ctx.items()},
-        "ineligible_empty_label": "No ineligible voters found.",
-    }
-
-
-@require_GET
+@json_get_only
 def election_detail_eligible_voters_api(request: HttpRequest, election_id: int) -> JsonResponse:
-    election = _get_active_election(election_id)
-    can_manage_elections = _can_manage_elections(request)
-    _enforce_election_detail_visibility(request, election, can_manage_elections=can_manage_elections)
+    election, can_manage_elections = _visible_election(request, election_id)
     if not can_manage_elections:
-        return JsonResponse({"error": "Permission denied."}, status=403)
+        return json_error("Permission denied.", status=403)
 
-    eligible_q = str(request.GET.get("q") or "").strip()
-    page_number = str(request.GET.get("page") or "1").strip()
     try:
-        context = _eligible_voters_context_data(
-            request=request,
-            election=election,
-            q=eligible_q,
-            page_number=page_number,
-        )
+        usernames = _eligible_voter_usernames(election=election, q=str(request.GET.get("q") or "").strip())
     except ElectionEligibilityError as exc:
-        return JsonResponse({"error": str(exc)}, status=exc.status_code)
-
-    page_obj = context["page_obj"]
-    items = _serialize_group_user_list_items([item["username"] for item in page_obj.object_list])
+        return json_error(str(exc), status=exc.status_code)
+    page_obj, pagination = paginate(usernames, request.GET.get("page"), 24)
 
     # Only a count, never which voters: participation stays private even to managers.
     pending_voter_count = (
@@ -604,45 +405,39 @@ def election_detail_eligible_voters_api(request: HttpRequest, election_id: int) 
     return JsonResponse(
         {
             "eligible_voters": {
-                "items": items,
-                "usernames": context["eligible_voter_usernames"],
-                "pagination": serialize_pagination(context),
+                "items": user_list_items_for_usernames(page_obj.object_list),
+                "usernames": usernames,
+                "pagination": pagination,
                 "pending_voter_count": pending_voter_count,
             },
         }
     )
 
 
-@require_GET
+@json_get_only
 def election_detail_ineligible_voters_api(request: HttpRequest, election_id: int) -> JsonResponse:
-    election = _get_active_election(election_id)
-    can_manage_elections = _can_manage_elections(request)
-    _enforce_election_detail_visibility(request, election, can_manage_elections=can_manage_elections)
+    election, can_manage_elections = _visible_election(request, election_id)
     if not can_manage_elections:
-        return JsonResponse({"error": "Permission denied."}, status=403)
+        return json_error("Permission denied.", status=403)
 
-    q = str(request.GET.get("q") or "").strip()
-    page_number = str(request.GET.get("page") or "1").strip()
     try:
-        context = _ineligible_voters_context_data(
-            request=request,
-            election=election,
-            q=q,
-            page_number=page_number,
-        )
+        ineligible_voters = elections_eligibility.ineligible_voters_with_reasons(election=election)
     except ElectionEligibilityError as exc:
-        return JsonResponse({"error": str(exc)}, status=exc.status_code)
-
-    ineligible_page_context = context["ineligible_page_context"]
-    ineligible_page_obj = ineligible_page_context["page_obj"]
-    items = _serialize_group_user_list_items([item["username"] for item in ineligible_page_obj.object_list])
+        return json_error(str(exc), status=exc.status_code)
+    # Ineligible usernames are already lowercase.
+    q = str(request.GET.get("q") or "").strip().lower()
+    ineligible_voters = [voter for voter in ineligible_voters if q in voter["username"]]
+    page_obj, pagination = paginate(ineligible_voters, request.GET.get("page"), 24)
 
     return JsonResponse(
         {
             "ineligible_voters": {
-                "items": items,
-                "details_by_username": context["ineligible_voter_details_by_username"],
-                "pagination": serialize_pagination(ineligible_page_context),
+                "items": user_list_items_for_usernames([voter["username"] for voter in page_obj.object_list]),
+                "details_by_username": {
+                    voter["username"]: {key: value for key, value in voter.items() if key != "username"}
+                    for voter in ineligible_voters
+                },
+                "pagination": pagination,
             },
         }
     )

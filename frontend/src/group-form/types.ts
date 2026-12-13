@@ -1,3 +1,6 @@
+import type { ChatDefaults } from "../shared/chatListCodec";
+import { readDatasetString } from "../shared/dataset";
+
 export interface GroupFormPayload {
   cn: string;
   description: string;
@@ -11,29 +14,15 @@ export interface GroupFormGetResponse {
   group: GroupFormPayload;
 }
 
-export interface GroupFormPutResponse {
-  ok: boolean;
-  group?: GroupFormPayload;
-  errors?: Record<string, string[] | string>;
-  error?: string;
-}
-
-export interface GroupFormChatDefaults {
-  mattermostServer: string;
-  mattermostTeam: string;
-  ircServer: string;
-  matrixServer: string;
-}
-
 export interface GroupFormBootstrap {
   apiUrl: string;
   detailUrl: string;
-  chatDefaults: GroupFormChatDefaults;
+  chatDefaults: ChatDefaults;
 }
 
 export function readGroupFormBootstrap(root: HTMLElement): GroupFormBootstrap | null {
-  const apiUrl = String(root.dataset.groupFormApiUrl || "").trim();
-  const detailUrl = String(root.dataset.groupFormDetailUrl || "").trim();
+  const apiUrl = readDatasetString(root.dataset.groupFormApiUrl);
+  const detailUrl = readDatasetString(root.dataset.groupFormDetailUrl);
   if (!apiUrl || !detailUrl) {
     return null;
   }
@@ -41,10 +30,10 @@ export function readGroupFormBootstrap(root: HTMLElement): GroupFormBootstrap | 
     apiUrl,
     detailUrl,
     chatDefaults: {
-      mattermostServer: String(root.dataset.groupFormChatMattermostDefaultServer || "").trim(),
-      mattermostTeam: String(root.dataset.groupFormChatMattermostDefaultTeam || "").trim(),
-      ircServer: String(root.dataset.groupFormChatIrcDefaultServer || "").trim(),
-      matrixServer: String(root.dataset.groupFormChatMatrixDefaultServer || "").trim(),
+      mattermostServer: readDatasetString(root.dataset.groupFormChatMattermostDefaultServer),
+      mattermostTeam: readDatasetString(root.dataset.groupFormChatMattermostDefaultTeam),
+      ircServer: readDatasetString(root.dataset.groupFormChatIrcDefaultServer),
+      matrixServer: readDatasetString(root.dataset.groupFormChatMatrixDefaultServer),
     },
   };
 }

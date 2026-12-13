@@ -6,23 +6,12 @@ from django.urls import reverse
 from django.utils import timezone
 
 from core.freeipa.user import FreeIPAUser
-from core.models import Election, FreeIPAPermissionGrant, VotingCredential
+from core.models import Election, VotingCredential
 from core.permissions import ASTRA_ADD_ELECTION
+from core.tests.utils_test_data import grant_permission, login_as_freeipa
 
 
 class ElectionsTurnoutReportTests(TestCase):
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
-    def _grant_manage_permission(self, username: str) -> None:
-        FreeIPAPermissionGrant.objects.create(
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name=username,
-            permission=ASTRA_ADD_ELECTION,
-        )
-
     def _create_election(self, *, name: str, status: str) -> Election:
         now = timezone.now()
         start_datetime = now - datetime.timedelta(days=2)
@@ -45,7 +34,7 @@ class ElectionsTurnoutReportTests(TestCase):
         )
 
     def test_turnout_report_blocks_non_managers(self) -> None:
-        self._login_as_freeipa_user("viewer")
+        login_as_freeipa(self.client, "viewer")
         viewer = FreeIPAUser("viewer", {"uid": ["viewer"], "memberof_group": []})
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer):
@@ -53,22 +42,17 @@ class ElectionsTurnoutReportTests(TestCase):
 
         self.assertEqual(resp.status_code, 403)
 
-    def test_turnout_report_page_is_vue_shell_without_report_builder(self) -> None:
-        self._login_as_freeipa_user("admin")
-        self._grant_manage_permission("admin")
+    def test_turnout_report_page_is_vue_shell(self) -> None:
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
         admin = FreeIPAUser("admin", {"uid": ["admin"], "memberof_group": []})
 
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=admin),
-            patch("core.views_elections.reporting._build_elections_turnout_report") as build_report,
-        ):
+        with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin):
             resp = self.client.get(reverse("elections-turnout-report"))
 
         self.assertEqual(resp.status_code, 200)
-        build_report.assert_not_called()
         self.assertContains(resp, 'data-elections-turnout-report-root')
         self.assertContains(resp, reverse("api-elections-turnout-report-detail"))
-        self.assertContains(resp, 'data-elections-turnout-report-election-detail-url-template')
 
     def test_turnout_report_excludes_draft_elections(self) -> None:
         draft = self._create_election(name="Draft election", status=Election.Status.draft)
@@ -80,17 +64,17 @@ class ElectionsTurnoutReportTests(TestCase):
             weight=1,
         )
 
-        self._login_as_freeipa_user("admin")
-        self._grant_manage_permission("admin")
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
         admin = FreeIPAUser("admin", {"uid": ["admin"], "memberof_group": []})
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin):
             resp = self.client.get(reverse("elections-turnout-report"))
-            api_resp = self.client.get(reverse("api-elections-turnout-report"), HTTP_ACCEPT="application/json")
+            api_resp = self.client.get(reverse("api-elections-turnout-report-detail"))
 
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, 'data-elections-turnout-report-root')
-        self.assertContains(resp, reverse("api-elections-turnout-report"))
+        self.assertContains(resp, reverse("api-elections-turnout-report-detail"))
         self.assertNotContains(resp, open_election.name)
         self.assertNotContains(resp, draft.name)
 
@@ -101,13 +85,13 @@ class ElectionsTurnoutReportTests(TestCase):
     def test_turnout_report_marks_elections_without_credentials(self) -> None:
         election = self._create_election(name="Closed without credentials", status=Election.Status.closed)
 
-        self._login_as_freeipa_user("admin")
-        self._grant_manage_permission("admin")
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
         admin = FreeIPAUser("admin", {"uid": ["admin"], "memberof_group": []})
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin):
             resp = self.client.get(reverse("elections-turnout-report"))
-            api_resp = self.client.get(reverse("api-elections-turnout-report"), HTTP_ACCEPT="application/json")
+            api_resp = self.client.get(reverse("api-elections-turnout-report-detail"))
 
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, 'data-elections-turnout-report-root')
@@ -129,13 +113,13 @@ class ElectionsTurnoutReportTests(TestCase):
             weight=3,
         )
 
-        self._login_as_freeipa_user("admin")
-        self._grant_manage_permission("admin")
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
         admin = FreeIPAUser("admin", {"uid": ["admin"], "memberof_group": []})
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin):
             resp = self.client.get(reverse("elections-turnout-report"))
-            api_resp = self.client.get(reverse("api-elections-turnout-report"), HTTP_ACCEPT="application/json")
+            api_resp = self.client.get(reverse("api-elections-turnout-report-detail"))
 
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, 'data-elections-turnout-report-root')

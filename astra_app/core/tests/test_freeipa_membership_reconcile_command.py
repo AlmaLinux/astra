@@ -11,7 +11,7 @@ from django.utils import timezone
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
 from core.models import Membership, MembershipRequest, MembershipType, Organization
-from core.tests.utils_test_data import FAR_FUTURE
+from core.tests.utils_test_data import FAR_FUTURE, patch_freeipa_users
 
 
 class FreeIPAMembershipReconcileCommandTests(TestCase):
@@ -794,16 +794,9 @@ class FreeIPAMembershipReconcileCommandTests(TestCase):
                 return target_group
             return None
 
-        def _get_user(username: str) -> FreeIPAUser | None:
-            if username == "admin":
-                return admin_user
-            if username == "ghost":
-                return None
-            return None
-
         with (
             patch("core.management.commands.freeipa_membership_reconcile.FreeIPAGroup.get", side_effect=_get_group),
-            patch("core.management.commands.freeipa_membership_reconcile.FreeIPAUser.get", side_effect=_get_user),
+            patch_freeipa_users(admin_user),
             patch("core.management.commands.freeipa_membership_reconcile.FreeIPAGroup.add_member") as add_mock,
             patch("core.management.commands.freeipa_membership_reconcile.FreeIPAGroup.remove_member") as remove_mock,
             self.assertLogs("core.management.commands.freeipa_membership_reconcile", level="WARNING") as logs,

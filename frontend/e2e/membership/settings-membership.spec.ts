@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { readSelfServiceResetState } from "./self-service-reset-state";
+import { loginViaForm } from "../support/auth";
 
 function formatDate(value: string | null): string {
   if (!value) {
@@ -19,18 +20,8 @@ function formatDateTime(value: string): string {
   return `${match[1]} ${match[2]} ${zone}`;
 }
 
-async function loginViaForm(page: Page, username: string, password: string): Promise<void> {
-  await page.goto("/login/");
-  await page.getByLabel("Username", { exact: true }).fill(username);
-  await page.getByLabel("Password", { exact: true }).fill(password);
-  await Promise.all([
-    page.waitForURL((url) => !url.pathname.endsWith("/login/")),
-    page.getByRole("button", { name: /log in/i }).click(),
-  ]);
-}
-
-function activeLeaveForm(page: Page, terminateRoute: string) {
-  return page.locator(`form[action="${terminateRoute}"]`).first();
+function activeLeaveForm(page: Page, membershipTypeCode: string) {
+  return page.locator(`form[data-membership-exit-form="${membershipTypeCode}"]`).first();
 }
 
 function activeMembershipList(page: Page) {
@@ -68,7 +59,8 @@ test("membership-settings-shell renders the seeded membership tab without shell 
     ),
   ).toBeVisible();
   await expect(activeList.getByRole("button", { name: "Leave membership", exact: true })).toHaveCount(1);
-  await expect(activeList.locator(`form[action="${activeMembership.terminate_route}"]`)).toHaveCount(1);
+  // The exit form only renders once the member opens it.
+  await expect(activeLeaveForm(page, activeMembership.terminate_membership_type_code)).toHaveCount(0);
 });
 
 // As a user, I can leave an active membership from settings.
@@ -85,8 +77,8 @@ test("membership-settings-history-and-exit-controls can leave the seeded members
   const historyItems = historyHeading.locator("xpath=following-sibling::ul[1]/li");
 
   await expect(historyHeading).toBeVisible();
-  expect(await historyItems.count()).toBeGreaterThanOrEqual(settingsMembership.ordered_history_aliases.length);
 
+  // Each row assertion retries until the fetched history has rendered that row, so a short history fails here.
   for (const [index, alias] of settingsMembership.ordered_history_aliases.entries()) {
     const row = settingsMembership.history_rows[alias];
     const historyItem = historyItems.nth(index);
@@ -97,7 +89,7 @@ test("membership-settings-history-and-exit-controls can leave the seeded members
 
   let activeList = activeMembershipList(page);
   await activeList.getByRole("button", { name: "Leave membership", exact: true }).click();
-  const leaveForm = activeLeaveForm(page, settingsMembership.active_membership.terminate_route);
+  const leaveForm = activeLeaveForm(page, settingsMembership.active_membership.terminate_membership_type_code);
   await expect(leaveForm).toBeVisible();
   await expect(leaveForm.getByLabel(/why are you leaving this membership\?/i)).toBeVisible();
   await expect(leaveForm.getByLabel("Optional details", { exact: true })).toBeVisible();
@@ -107,20 +99,15 @@ test("membership-settings-history-and-exit-controls can leave the seeded members
   await leaveForm.getByLabel("Optional details", { exact: true }).fill("E2E coverage for membership exit controls.");
   await leaveForm.getByLabel(/current password/i).fill(actor.password);
 
-  await Promise.all([
-    page.waitForURL(/\/settings\/\?tab=membership&status=terminated$/),
-    leaveForm.getByRole("button", { name: "Leave membership", exact: true }).click(),
-  ]);
+  await leaveForm.getByRole("button", { name: "Leave membership", exact: true }).click();
 
-  await expect(page.getByText("Membership terminated.", { exact: true })).toBeVisible();
+  await expect(page.locator("#main").getByText("Membership terminated.", { exact: true })).toBeVisible();
   activeList = activeMembershipList(page);
-  await expect(activeList.locator(`form[action="${settingsMembership.active_membership.terminate_route}"]`)).toHaveCount(0);
+  await expect(leaveForm).toHaveCount(0);
   await expect(activeList.getByRole("button", { name: "Leave membership", exact: true })).toHaveCount(0);
   await expect(activeList.getByText("You do not have any active memberships.", { exact: true })).toBeVisible();
 
   await expect(historyHeading).toBeVisible();
-  expect(await historyItems.count()).toBeGreaterThanOrEqual(1);
-
   const terminationItem = historyItems.first();
   await expect(terminationItem).toContainText(settingsMembership.active_membership.membership_type_name);
   await expect(terminationItem).toContainText("Terminated");

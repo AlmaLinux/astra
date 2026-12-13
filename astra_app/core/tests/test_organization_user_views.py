@@ -1,7 +1,6 @@
 
 import datetime
 import importlib
-from io import BytesIO
 from pathlib import Path
 from tempfile import mkdtemp
 from types import SimpleNamespace
@@ -9,11 +8,8 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, quote_plus, urlparse
 
 from django.conf import settings
-from django.contrib.messages import get_messages
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.contrib.sessions.middleware import SessionMiddleware
-from django.contrib.staticfiles import finders
-from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import IntegrityError, transaction
 from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
@@ -22,7 +18,7 @@ from post_office.models import EmailTemplate
 
 from core import views_membership
 from core.freeipa.user import FreeIPAUser
-from core.models import FreeIPAPermissionGrant, Membership, MembershipTypeCategory
+from core.models import Membership, MembershipTypeCategory
 from core.organization_claim import make_organization_claim_token
 from core.permissions import (
     ASTRA_ADD_MEMBERSHIP,
@@ -32,7 +28,13 @@ from core.permissions import (
     ASTRA_VIEW_MEMBERSHIP,
 )
 from core.templated_email import configured_email_template_names
-from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories
+from core.tests.utils_test_data import (
+    FAR_FUTURE,
+    ensure_core_categories,
+    grant_permission,
+    login_as_freeipa,
+    patch_freeipa_users,
+)
 
 
 class OrganizationUserViewsTests(TestCase):
@@ -67,333 +69,6 @@ class OrganizationUserViewsTests(TestCase):
             },
         )
 
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
-    def _valid_org_payload(self, *, name: str) -> dict[str, str]:
-        return {
-            "name": name,
-            "country_code": "US",
-            "business_contact_name": "Business",
-            "business_contact_email": "business@example.com",
-            "business_contact_phone": "",
-            "pr_marketing_contact_name": "Marketing",
-            "pr_marketing_contact_email": "marketing@example.com",
-            "pr_marketing_contact_phone": "",
-            "technical_contact_name": "Tech",
-            "technical_contact_email": "tech@example.com",
-            "technical_contact_phone": "",
-            "website_logo": "https://example.com/logo-options",
-            "website": "https://example.com/",
-        }
-
-    def test_organization_create_requires_country_code(self) -> None:
-        from core.models import Organization
-
-        self._login_as_freeipa_user("alice")
-
-        alice = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
-        payload = self._valid_org_payload(name="Country Required Org")
-        payload.pop("country_code")
-
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=alice),
-            patch("core.views_utils.has_signed_coc", return_value=True),
-        ):
-            response = self.client.post(reverse("organization-create"), data=payload, follow=False)
-
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "This field is required.")
-        self.assertFalse(Organization.objects.filter(name="Country Required Org").exists())
-
-    def test_organization_create_normalizes_country_code_to_uppercase(self) -> None:
-        from core.models import Organization
-
-        self._login_as_freeipa_user("alice")
-
-        alice = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
-        payload = self._valid_org_payload(name="Country Normalize Org")
-        payload["country_code"] = "ca"
-
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=alice),
-            patch("core.views_utils.has_signed_coc", return_value=True),
-        ):
-            response = self.client.post(reverse("organization-create"), data=payload, follow=False)
-
-        self.assertEqual(response.status_code, 302)
-        organization = Organization.objects.get(name="Country Normalize Org")
-        self.assertEqual(organization.country_code, "CA")
-
-    def test_organization_create_rejects_invalid_country_code(self) -> None:
-        from core.models import Organization
-
-        self._login_as_freeipa_user("alice")
-
-        alice = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
-        payload = self._valid_org_payload(name="Invalid Country Org")
-        payload["country_code"] = "ZZ"
-
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=alice),
-            patch("core.views_utils.has_signed_coc", return_value=True),
-        ):
-            response = self.client.post(reverse("organization-create"), data=payload, follow=False)
-
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Enter a valid 2-letter ISO country code.")
-        self.assertFalse(Organization.objects.filter(name="Invalid Country Org").exists())
-
-    def test_organization_create_rejects_numeric_country_code(self) -> None:
-        from core.models import Organization
-
-        self._login_as_freeipa_user("alice")
-
-        alice = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
-        payload = self._valid_org_payload(name="Numeric Country Org")
-        payload["country_code"] = "1A"
-
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=alice),
-            patch("core.views_utils.has_signed_coc", return_value=True),
-        ):
-            response = self.client.post(reverse("organization-create"), data=payload, follow=False)
-
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Enter a valid 2-letter ISO country code.")
-        self.assertFalse(Organization.objects.filter(name="Numeric Country Org").exists())
-
-    def test_organization_create_form_renders_address_fields_and_no_embargo_ui(self) -> None:
-        self._login_as_freeipa_user("alice")
-
-        alice = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
-
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=alice),
-            patch("core.views_utils.has_signed_coc", return_value=True),
-        ):
-            resp = self.client.get(reverse("organization-create"), follow=False)
-
-        self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, 'id="id_street"')
-        self.assertContains(resp, 'id="id_city"')
-        self.assertContains(resp, 'id="id_state"')
-        self.assertContains(resp, 'id="id_postal_code"')
-        self.assertContains(resp, 'id="id_country_code"')
-        self.assertNotContains(resp, "Compliance warning")
-        self.assertNotContains(resp, "embargo")
-
-    def test_organization_edit_updates_country_code(self) -> None:
-        from core.models import Organization
-
-        org = Organization.objects.create(
-            name="Edit Org",
-            representative="alice",
-        )
-
-        self._login_as_freeipa_user("alice")
-        alice = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
-
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=alice),
-            patch("core.views_utils.has_signed_coc", return_value=True),
-        ):
-            resp_get = self.client.get(reverse("organization-edit", args=[org.pk]), follow=False)
-
-        self.assertEqual(resp_get.status_code, 200)
-        self.assertContains(resp_get, 'id="id_country_code"')
-        self.assertContains(resp_get, 'id="id_street"')
-        self.assertNotContains(resp_get, "Compliance warning")
-        self.assertNotContains(resp_get, "embargo")
-
-        payload = self._valid_org_payload(name="Edit Org Updated")
-        payload["country_code"] = "de"
-
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=alice),
-            patch("core.views_utils.has_signed_coc", return_value=True),
-        ):
-            resp_post = self.client.post(reverse("organization-edit", args=[org.pk]), data=payload, follow=False)
-
-        self.assertEqual(resp_post.status_code, 302)
-        org.refresh_from_db()
-        self.assertEqual(org.country_code, "DE")
-
-    def test_organization_edit_sends_country_changed_signal_when_country_code_changes(self) -> None:
-        import importlib
-
-        from core.models import Organization
-
-        signal_module = importlib.import_module("core.signals")
-
-        org = Organization.objects.create(
-            name="Edit Org",
-            representative="alice",
-            country_code="US",
-        )
-
-        self._login_as_freeipa_user("alice")
-        alice = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
-
-        payload = self._valid_org_payload(name="Edit Org")
-        payload["country_code"] = "de"
-
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=alice),
-            patch("core.views_utils.has_signed_coc", return_value=True),
-            patch.object(signal_module.organization_country_changed, "send", autospec=True) as send_mock,
-            self.captureOnCommitCallbacks(execute=True),
-        ):
-            resp_post = self.client.post(reverse("organization-edit", args=[org.pk]), data=payload, follow=False)
-
-        self.assertEqual(resp_post.status_code, 302)
-        send_mock.assert_called_once()
-        kwargs = send_mock.call_args.kwargs
-        self.assertEqual(kwargs.get("sender"), Organization)
-        self.assertEqual(kwargs.get("old_country"), "US")
-        self.assertEqual(kwargs.get("new_country"), "DE")
-        self.assertEqual(kwargs.get("actor"), "alice")
-
-        sent_org = kwargs.get("organization")
-        self.assertIsNotNone(sent_org)
-        self.assertEqual(getattr(sent_org, "pk", None), org.pk)
-        self.assertEqual(getattr(sent_org, "country_code", None), "DE")
-
-    def test_non_committee_representative_cannot_create_second_org(self) -> None:
-        from core.models import Organization
-
-        Organization.objects.create(
-            name="Existing Org",
-            representative="bob",
-        )
-
-        bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("bob")
-
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=bob),
-            patch("core.views_utils.has_signed_coc", return_value=True),
-        ):
-            resp = self.client.get(reverse("organization-create"), follow=False)
-
-        self.assertEqual(resp.status_code, 302)
-        self.assertEqual(resp["Location"], reverse("organizations"))
-
-        payload = self._valid_org_payload(name="Second Org")
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=bob),
-            patch("core.views_utils.has_signed_coc", return_value=True),
-        ):
-            resp = self.client.post(reverse("organization-create"), data=payload, follow=False)
-
-        self.assertEqual(resp.status_code, 302)
-        self.assertEqual(resp["Location"], reverse("organizations"))
-        self.assertFalse(Organization.objects.filter(name="Second Org").exists())
-
-    def test_organization_create_requires_signed_coc(self) -> None:
-        from core.models import Organization
-
-        self._login_as_freeipa_user("alice")
-
-        payload = self._valid_org_payload(name="Blocked Org")
-        alice = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", autospec=True, return_value=alice),
-            patch("core.views_utils.has_signed_coc", return_value=False),
-        ):
-            resp = self.client.post(reverse("organization-create"), data=payload, follow=False)
-
-        self.assertEqual(resp.status_code, 302)
-        expected = (
-            f"{reverse('settings')}?tab=agreements&agreement={quote_plus(settings.COMMUNITY_CODE_OF_CONDUCT_AGREEMENT_CN)}"
-        )
-        location = str(resp["Location"])
-        self.assertTrue(location.startswith(expected))
-        self.assertIn("return=", location)
-        self.assertFalse(Organization.objects.filter(name="Blocked Org").exists())
-
-    def test_organization_create_form_renders_without_required_text(self) -> None:
-        self._login_as_freeipa_user("alice")
-
-        alice = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
-
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=alice),
-            patch("core.views_utils.has_signed_coc", return_value=True),
-        ):
-            resp = self.client.get(reverse("organization-create"), follow=False)
-
-        self.assertEqual(resp.status_code, 200)
-
-        # Spot-check that the include-based rendering preserves labels and help text.
-        self.assertContains(resp, "Organization name")
-        self.assertContains(resp, "Website URL")
-        self.assertContains(resp, "Share a direct link to your logo file, or a link to your brand assets.")
-        self.assertContains(
-            resp,
-            "Enter the URL you want your logo to link to (homepage or a dedicated landing page).",
-        )
-
-        # The standardization intentionally removes any hard-coded required indicator.
-        self.assertNotContains(resp, "(required)")
-        self.assertNotContains(resp, "alx-required-indicator")
-
-        payload = self._valid_org_payload(name="")
-        payload["website"] = ""
-        payload["website_logo"] = ""
-
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=alice),
-            patch("core.views_utils.has_signed_coc", return_value=True),
-        ):
-            resp = self.client.post(reverse("organization-create"), data=payload, follow=False)
-
-        self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, "This field is required.")
-        self.assertContains(resp, "invalid-feedback")
-        self.assertNotContains(resp, "(required)")
-
-    def test_committee_can_create_org_for_other_rep_even_if_already_rep(self) -> None:
-        from core.models import Organization
-
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_ADD_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="reviewer",
-        )
-
-        Organization.objects.create(
-            name="Reviewer Org",
-            representative="reviewer",
-        )
-
-        reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [], "c": ["US"]})
-        bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["US"]})
-
-        def fake_get(username: str, *, respect_privacy: bool = True) -> FreeIPAUser | None:
-            if username == "reviewer":
-                return reviewer
-            if username == "bob":
-                return bob
-            return None
-
-        self._login_as_freeipa_user("reviewer")
-
-        payload = self._valid_org_payload(name="New Org")
-        payload["representative"] = "bob"
-
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=fake_get),
-            patch("core.views_utils.has_signed_coc", return_value=True),
-        ):
-            resp = self.client.post(reverse("organization-create"), data=payload, follow=False)
-
-        self.assertEqual(resp.status_code, 302)
-        created = Organization.objects.get(name="New Org")
-        self.assertEqual(created.representative, "bob")
-
     def test_representatives_search_excludes_existing_reps_except_current_org(self) -> None:
         from core.models import Organization
 
@@ -402,14 +77,10 @@ class OrganizationUserViewsTests(TestCase):
             representative="bob",
         )
 
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_CHANGE_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="reviewer",
-        )
+        grant_permission("reviewer", ASTRA_CHANGE_MEMBERSHIP)
 
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         bob_user = FreeIPAUser("bob", {"uid": ["bob"], "displayname": ["Bob Example"], "memberof_group": [], "c": ["US"]})
         bobby_user = FreeIPAUser("bobby", {"uid": ["bobby"], "displayname": ["Bobby Example"], "memberof_group": [], "c": ["US"]})
@@ -436,23 +107,19 @@ class OrganizationUserViewsTests(TestCase):
             patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
             patch("core.views_organizations.search_freeipa_users", side_effect=fake_search_freeipa_users),
         ):
-            url = reverse("organization-representatives-search")
+            url = reverse("api-organization-representatives-search")
             resp = self.client.get(url, {"q": "bo"})
             self.assertEqual(resp.status_code, 200)
-            ids = [r.get("id") for r in resp.json().get("results")]
-            self.assertEqual(ids, ["bobby"])
-            self.assertEqual(
-                [r.get("text") for r in resp.json().get("results")],
-                ["Bobby Example (bobby)"],
-            )
+            self.assertEqual(resp.json()["users"], [{"username": "bobby", "full_name": "Bobby Example"}])
 
             resp = self.client.get(url, {"q": "bo", "organization_id": str(org.pk)})
             self.assertEqual(resp.status_code, 200)
-            ids = [r.get("id") for r in resp.json().get("results")]
-            self.assertEqual(ids, ["bob", "bobby"])
             self.assertEqual(
-                [r.get("text") for r in resp.json().get("results")],
-                ["Bob Example (bob)", "Bobby Example (bobby)"],
+                resp.json()["users"],
+                [
+                    {"username": "bob", "full_name": "Bob Example"},
+                    {"username": "bobby", "full_name": "Bobby Example"},
+                ],
             )
 
         self.assertEqual(
@@ -471,58 +138,6 @@ class OrganizationUserViewsTests(TestCase):
             ],
         )
 
-    def test_committee_cannot_set_representative_to_user_already_representing_other_org(self) -> None:
-        from core.models import Organization
-
-        Organization.objects.create(
-            name="Org 1",
-            representative="bob",
-        )
-
-        org2 = Organization.objects.create(
-            name="Org 2",
-            business_contact_name="Business",
-            business_contact_email="business@example.com",
-            pr_marketing_contact_name="Marketing",
-            pr_marketing_contact_email="marketing@example.com",
-            technical_contact_name="Tech",
-            technical_contact_email="tech@example.com",
-            website_logo="https://example.com/logo",
-            website="https://example.com/",
-            representative="carol",
-        )
-
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_CHANGE_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="reviewer",
-        )
-
-        reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [], "c": ["US"]})
-        bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["US"]})
-        carol = FreeIPAUser("carol", {"uid": ["carol"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("reviewer")
-
-        def fake_get(username: str, *, respect_privacy: bool = True) -> FreeIPAUser | None:
-            if username == "reviewer":
-                return reviewer
-            if username == "bob":
-                return bob
-            if username == "carol":
-                return carol
-            return None
-
-        payload = self._valid_org_payload(name="Org 2")
-        payload["representative"] = "bob"
-
-        with patch("core.freeipa.user.FreeIPAUser.get", side_effect=fake_get):
-            resp = self.client.post(reverse("organization-edit", args=[org2.pk]), data=payload, follow=False)
-
-        self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, "already the representative of another organization")
-        org2.refresh_from_db()
-        self.assertEqual(org2.representative, "carol")
-
     def test_db_unique_constraint_prevents_duplicate_representatives(self) -> None:
         from core.models import Organization
 
@@ -537,157 +152,6 @@ class OrganizationUserViewsTests(TestCase):
                     name="Org 2",
                     representative="bob",
                 )
-
-    def test_representative_change_creates_membershiplog_for_pending_org_request(self) -> None:
-        from core.models import MembershipLog, MembershipRequest, MembershipType, Note, Organization
-
-        org = Organization.objects.create(
-            name="Org",
-            representative="carol",
-        )
-
-        membership_type, _ = MembershipType.objects.update_or_create(
-            code="silver",
-            defaults={
-                "name": "Silver Sponsor Member",
-                "description": "Silver Sponsor Member",
-                "category_id": "sponsorship",
-                "sort_order": 1,
-                "enabled": True,
-            },
-        )
-
-        mr = MembershipRequest.objects.create(
-            requested_username="",
-            requested_organization=org,
-            membership_type=membership_type,
-            status=MembershipRequest.Status.pending,
-        )
-
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_CHANGE_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="reviewer",
-        )
-
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_VIEW_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="reviewer",
-        )
-
-        reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [], "c": ["US"]})
-        bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["US"]})
-        carol = FreeIPAUser("carol", {"uid": ["carol"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("reviewer")
-
-        def fake_get(username: str, *, respect_privacy: bool = True) -> FreeIPAUser | None:
-            if username == "reviewer":
-                return reviewer
-            if username == "bob":
-                return bob
-            if username == "carol":
-                return carol
-            return None
-
-        payload = self._valid_org_payload(name="Org")
-        payload["representative"] = "bob"
-
-        with patch("core.freeipa.user.FreeIPAUser.get", side_effect=fake_get):
-            resp = self.client.post(reverse("organization-edit", args=[org.pk]), data=payload, follow=False)
-
-        self.assertEqual(resp.status_code, 302)
-        org.refresh_from_db()
-        self.assertEqual(org.representative, "bob")
-
-        log = MembershipLog.objects.filter(
-            membership_request=mr,
-            target_organization=org,
-            action=MembershipLog.Action.representative_changed,
-        ).first()
-        self.assertIsNotNone(log)
-        assert log is not None
-        self.assertEqual(log.actor_username, "reviewer")
-        self.assertEqual(log.target_username, "")
-        self.assertEqual(log.membership_type_id, membership_type.pk)
-        self.assertEqual((log.old_representative, log.new_representative), ("carol", "bob"))
-
-        notes = list(Note.objects.filter(membership_request=mr).order_by("timestamp", "pk"))
-        self.assertEqual(len(notes), 1)
-        note = notes[0]
-        self.assertEqual(note.username, "reviewer")
-        self.assertIsInstance(note.action, dict)
-        assert isinstance(note.action, dict)
-        self.assertEqual(note.action.get("type"), "representative_changed")
-        self.assertEqual(note.action.get("old"), "carol")
-        self.assertEqual(note.action.get("new"), "bob")
-
-        with patch("core.freeipa.user.FreeIPAUser.get", side_effect=fake_get):
-            resp = self.client.get(reverse("membership-request-detail", args=[mr.pk]), follow=False)
-            detail_resp = self.client.get(reverse("api-membership-request-notes", args=[mr.pk]))
-        self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, reverse("api-membership-request-notes", args=[mr.pk]))
-        self.assertEqual(detail_resp.status_code, 200)
-        payload = detail_resp.json()
-        entry = payload["groups"][0]["entries"][0]
-        self.assertEqual(entry["label"], "Representative changed")
-        self.assertEqual(entry["representative"], {"old": "carol", "new": "bob"})
-
-    def test_representative_change_does_not_create_membershiplog_when_no_pending_requests(self) -> None:
-        from core.models import MembershipLog, MembershipType, Note, Organization
-
-        org = Organization.objects.create(
-            name="Org",
-            representative="carol",
-        )
-
-        membership_type, _ = MembershipType.objects.update_or_create(
-            code="silver",
-            defaults={
-                "name": "Silver Sponsor Member",
-                "description": "Silver Sponsor Member",
-                "category_id": "sponsorship",
-                "sort_order": 1,
-                "enabled": True,
-            },
-        )
-
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_CHANGE_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="reviewer",
-        )
-
-        reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [], "c": ["US"]})
-        bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["US"]})
-        carol = FreeIPAUser("carol", {"uid": ["carol"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("reviewer")
-
-        def fake_get(username: str, *, respect_privacy: bool = True) -> FreeIPAUser | None:
-            if username == "reviewer":
-                return reviewer
-            if username == "bob":
-                return bob
-            if username == "carol":
-                return carol
-            return None
-
-        payload = self._valid_org_payload(name="Org")
-        payload["representative"] = "bob"
-
-        with patch("core.freeipa.user.FreeIPAUser.get", side_effect=fake_get):
-            resp = self.client.post(reverse("organization-edit", args=[org.pk]), data=payload, follow=False)
-
-        self.assertEqual(resp.status_code, 302)
-        self.assertFalse(
-            MembershipLog.objects.filter(
-                target_organization=org,
-                membership_type=membership_type,
-                action=MembershipLog.Action.representative_changed,
-            ).exists()
-        )
-
-        self.assertEqual(Note.objects.count(), 0)
 
     def test_representative_can_view_org_pages_notes_hidden(self) -> None:
         from core.models import MembershipType, Organization
@@ -720,7 +184,7 @@ class OrganizationUserViewsTests(TestCase):
         Membership.objects.create(expires_at=FAR_FUTURE, target_organization=org, membership_type_id="silver")
 
         bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("bob")
+        login_as_freeipa(self.client, "bob")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=bob):
             organizations_resp = self.client.get(reverse("organizations"))
@@ -738,9 +202,9 @@ class OrganizationUserViewsTests(TestCase):
         self.assertContains(detail_resp, reverse("organizations"))
         self.assertEqual(detail_api_resp.status_code, 200)
         membership = detail_api_resp.json()["organization"]["memberships"][0]
-        self.assertEqual(membership["membershipType"]["code"], "silver")
+        self.assertEqual(membership["membership_type"]["code"], "silver")
         self.assertEqual(
-            membership["membershipType"]["description"],
+            membership["membership_type"]["description"],
             "Silver Sponsor Member (Annual dues: $2,500 USD)",
         )
 
@@ -774,7 +238,7 @@ class OrganizationUserViewsTests(TestCase):
         )
 
         bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("bob")
+        login_as_freeipa(self.client, "bob")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=bob):
             with patch("django.utils.timezone.now", autospec=True, return_value=frozen_now):
@@ -784,7 +248,7 @@ class OrganizationUserViewsTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, f'data-organization-detail-api-url="{reverse("api-organization-detail-page", args=[org.pk])}"')
         membership = api_resp.json()["organization"]["memberships"][0]
-        self.assertEqual(membership["expiresAt"], "2027-01-21T23:59:59+00:00")
+        self.assertEqual(membership["expires_at"], "2027-01-21T23:59:59+00:00")
         self.assertNotIn("expires_label", membership)
 
     def test_org_detail_sponsorship_card_bootstraps_request_template_and_request_ids_for_representative_and_committee(self) -> None:
@@ -819,39 +283,27 @@ class OrganizationUserViewsTests(TestCase):
         )
 
         bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("bob")
+        login_as_freeipa(self.client, "bob")
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=bob):
             resp_rep = self.client.get(reverse("organization-detail", args=[org.pk]))
             api_rep = self.client.get(reverse("api-organization-detail-page", args=[org.pk]))
         self.assertEqual(resp_rep.status_code, 200)
-        self.assertContains(
-            resp_rep,
-            'data-organization-detail-membership-request-detail-template="/membership/request/__request_id__/"',
-        )
         self.assertEqual(api_rep.status_code, 200)
-        self.assertEqual(api_rep.json()["organization"]["memberships"][0]["requestId"], req.pk)
+        self.assertEqual(api_rep.json()["organization"]["memberships"][0]["request_id"], req.pk)
 
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_VIEW_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="reviewer",
-        )
+        grant_permission("reviewer", ASTRA_VIEW_MEMBERSHIP)
         reviewer = FreeIPAUser(
             "reviewer",
             {"uid": ["reviewer"], "mail": ["reviewer@example.com"], "memberof_group": [], "c": ["US"]},
         )
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
             resp_committee = self.client.get(reverse("organization-detail", args=[org.pk]))
             api_committee = self.client.get(reverse("api-organization-detail-page", args=[org.pk]))
         self.assertEqual(resp_committee.status_code, 200)
-        self.assertContains(
-            resp_committee,
-            'data-organization-detail-membership-request-detail-template="/membership/request/__request_id__/"',
-        )
         self.assertEqual(api_committee.status_code, 200)
-        self.assertEqual(api_committee.json()["organization"]["memberships"][0]["requestId"], req.pk)
+        self.assertEqual(api_committee.json()["organization"]["memberships"][0]["request_id"], req.pk)
 
     def test_membership_viewer_can_view_org_but_cannot_see_edit_button(self) -> None:
         from core.models import MembershipType, Organization
@@ -880,14 +332,10 @@ class OrganizationUserViewsTests(TestCase):
         )
 
         # Viewer can see org pages but should not see the Edit button.
-        FreeIPAPermissionGrant.objects.get_or_create(
-            permission=ASTRA_VIEW_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="reviewer",
-        )
+        grant_permission("reviewer", ASTRA_VIEW_MEMBERSHIP)
 
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
             resp = self.client.get(reverse("organization-detail", args=[org.pk]))
@@ -907,24 +355,13 @@ class OrganizationUserViewsTests(TestCase):
             representative="bob",
         )
 
-        FreeIPAPermissionGrant.objects.get_or_create(
-            permission=ASTRA_VIEW_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="reviewer",
-        )
+        grant_permission("reviewer", ASTRA_VIEW_MEMBERSHIP)
 
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [], "c": ["US"]})
         bob = FreeIPAUser("bob", {"uid": ["bob"], "cn": ["Bob Example"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
-        def fake_get(username: str, *, respect_privacy: bool = True) -> FreeIPAUser | None:
-            if username == "reviewer":
-                return reviewer
-            if username == "bob":
-                return bob
-            return None
-
-        with patch("core.freeipa.user.FreeIPAUser.get", side_effect=fake_get):
+        with patch_freeipa_users(reviewer, bob):
             page_response = self.client.get(reverse("organization-detail", args=[org.pk]))
             api_response = self.client.get(
                 reverse("api-organization-detail-page", args=[org.pk]),
@@ -953,14 +390,10 @@ class OrganizationUserViewsTests(TestCase):
             business_contact_email="contact@example.com",
         )
 
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_VIEW_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="reviewer",
-        )
+        grant_permission("reviewer", ASTRA_VIEW_MEMBERSHIP)
 
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
             organizations_response = self.client.get(reverse("organizations"))
@@ -991,19 +424,11 @@ class OrganizationUserViewsTests(TestCase):
             business_contact_email="contact@example.com",
         )
 
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_VIEW_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="reviewer",
-        )
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_ADD_SEND_MAIL,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="reviewer",
-        )
+        grant_permission("reviewer", ASTRA_VIEW_MEMBERSHIP)
+        grant_permission("reviewer", ASTRA_ADD_SEND_MAIL)
 
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
             response = self.client.get(reverse("organization-detail", args=[organization.pk]))
@@ -1032,7 +457,6 @@ class OrganizationUserViewsTests(TestCase):
             response,
             f'href="{reverse("send-mail")}?',
         )
-        self.assertNotContains(response, "send-claim-invitation")
 
     def test_organization_claim_marks_linked_invitation_accepted(self) -> None:
         from core.models import AccountInvitation, Organization
@@ -1050,16 +474,17 @@ class OrganizationUserViewsTests(TestCase):
         token = make_organization_claim_token(organization)
 
         claimant = FreeIPAUser("claimant", {"uid": ["claimant"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("ClaImAnt")
+        login_as_freeipa(self.client, "ClaImAnt")
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=claimant),
             patch("core.views_organizations.block_action_without_coc", return_value=None),
             patch("core.views_organizations.block_action_without_country_code", return_value=None),
         ):
-            response = self.client.post(reverse("organization-claim", args=[token]), follow=False)
+            response = self.client.post(reverse("api-organization-claim", args=[token]))
 
-        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"ok": True, "organization_id": organization.pk})
         invitation.refresh_from_db()
         self.assertIsNotNone(invitation.accepted_at)
         self.assertEqual(invitation.accepted_username, "claimant")
@@ -1086,7 +511,7 @@ class OrganizationUserViewsTests(TestCase):
         token = make_organization_claim_token(organization)
 
         claimant = FreeIPAUser("claimant", {"uid": ["claimant"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("ClaImAnt")
+        login_as_freeipa(self.client, "ClaImAnt")
         signal_module = importlib.import_module("core.signals")
 
         with (
@@ -1097,9 +522,9 @@ class OrganizationUserViewsTests(TestCase):
             patch.object(signal_module.account_invitation_accepted, "send", autospec=True) as invitation_send_mock,
             self.captureOnCommitCallbacks(execute=True),
         ):
-            response = self.client.post(reverse("organization-claim", args=[token]), follow=False)
+            response = self.client.post(reverse("api-organization-claim", args=[token]))
 
-        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.status_code, 200)
         org_send_mock.assert_called_once()
         invitation_send_mock.assert_called()
         self.assertEqual(invitation_send_mock.call_count, 2)
@@ -1118,19 +543,11 @@ class OrganizationUserViewsTests(TestCase):
             business_contact_email="contact@example.com",
         )
 
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_VIEW_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="reviewer",
-        )
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_ADD_SEND_MAIL,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="reviewer",
-        )
+        grant_permission("reviewer", ASTRA_VIEW_MEMBERSHIP)
+        grant_permission("reviewer", ASTRA_ADD_SEND_MAIL)
 
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
             response = self.client.get(reverse("organization-detail", args=[organization.pk]))
@@ -1138,93 +555,6 @@ class OrganizationUserViewsTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertNotContains(response, "Compose claim invitation email")
         self.assertNotContains(response, f"template={settings.ORG_CLAIM_INVITATION_EMAIL_TEMPLATE_NAME}")
-
-    def test_representative_can_edit_org_data_notes_hidden(self) -> None:
-        from core.models import MembershipType, Organization
-
-        MembershipType.objects.update_or_create(
-            code="silver",
-            defaults={
-                "name": "Silver Sponsor Member",
-                "description": "Silver Sponsor Member (Annual dues: $2,500 USD)",
-                "category_id": "sponsorship",
-                "sort_order": 1,
-                "enabled": True,
-            },
-        )
-
-        MembershipType.objects.update_or_create(
-            code="gold",
-            defaults={
-                "name": "Gold Sponsor Member",
-                "description": "Gold Sponsor Member (Annual dues: $20,000 USD)",
-                "category_id": "sponsorship",
-                "sort_order": 2,
-                "group_cn": "almalinux-gold",
-                "enabled": True,
-            },
-        )
-        gold = MembershipType.objects.get(code="gold")
-        if gold.group_cn != "almalinux-gold":
-            gold.group_cn = "almalinux-gold"
-            gold.save(update_fields=["group_cn"])
-        self.assertEqual(gold.group_cn, "almalinux-gold")
-
-        MembershipType.objects.get(code="gold")
-
-        org = Organization.objects.create(
-            name="AlmaLinux",
-            business_contact_name="Business Person",
-            business_contact_email="contact@almalinux.org",
-            pr_marketing_contact_name="PR Person",
-            pr_marketing_contact_email="pr@almalinux.org",
-            technical_contact_name="Tech Person",
-            technical_contact_email="tech@almalinux.org",
-            website_logo="https://example.com/logo-options",
-            website="https://almalinux.org/",
-            representative="bob",
-        )
-
-        bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("bob")
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=bob):
-            resp = self.client.get(reverse("organization-edit", args=[org.pk]))
-            self.assertEqual(resp.status_code, 200)
-            self.assertContains(resp, "AlmaLinux")
-            self.assertContains(resp, 'id="id_website_logo"')
-            self.assertNotContains(resp, 'textarea name="website_logo"')
-
-            # Membership requests are handled on the separate request page.
-            self.assertNotContains(resp, 'id="id_membership_type"')
-            self.assertNotContains(resp, 'id="id_additional_information"')
-
-            resp = self.client.post(
-                reverse("organization-edit", args=[org.pk]),
-                data={
-                    "business_contact_name": "Business Person Updated",
-                    "business_contact_email": "hello@almalinux.org",
-                    "business_contact_phone": "",
-                    "pr_marketing_contact_name": "PR Person Updated",
-                    "pr_marketing_contact_email": "pr-updated@almalinux.org",
-                    "pr_marketing_contact_phone": "",
-                    "technical_contact_name": "Tech Person Updated",
-                    "technical_contact_email": "tech-updated@almalinux.org",
-                    "technical_contact_phone": "",
-                    "name": "AlmaLinux Updated",
-                    "website_logo": "https://example.com/logo-options-updated",
-                    "website": "https://example.com/",
-                    "country_code": "US",
-                },
-                follow=False,
-            )
-        self.assertEqual(resp.status_code, 302)
-
-        org.refresh_from_db()
-        self.assertEqual(org.name, "AlmaLinux Updated")
-        self.assertEqual(org.business_contact_email, "hello@almalinux.org")
-        self.assertEqual(org.website, "https://example.com/")
-
 
     def test_org_detail_header_shows_separate_actions_and_level_badge(self) -> None:
         from core.models import MembershipType, Organization
@@ -1255,7 +585,7 @@ class OrganizationUserViewsTests(TestCase):
         Membership.objects.create(expires_at=FAR_FUTURE, target_organization=org, membership_type=gold)
 
         bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("bob")
+        login_as_freeipa(self.client, "bob")
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=bob):
             resp = self.client.get(reverse("organization-detail", args=[org.pk]))
             api_resp = self.client.get(reverse("api-organization-detail-page", args=[org.pk]))
@@ -1272,8 +602,8 @@ class OrganizationUserViewsTests(TestCase):
 
         self.assertEqual(api_resp.status_code, 200)
         membership = api_resp.json()["organization"]["memberships"][0]
-        self.assertEqual(membership["membershipType"]["code"], "gold")
-        self.assertFalse(membership["canRequestTierChange"])
+        self.assertEqual(membership["membership_type"]["code"], "gold")
+        self.assertFalse(membership["can_request_tier_change"])
         self.assertEqual(api_resp.json()["organization"]["pending_memberships"], [])
 
     def test_org_detail_shows_dual_category_memberships(self) -> None:
@@ -1320,7 +650,7 @@ class OrganizationUserViewsTests(TestCase):
         )
 
         bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("bob")
+        login_as_freeipa(self.client, "bob")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=bob):
             resp = self.client.get(reverse("organization-detail", args=[org.pk]))
@@ -1332,7 +662,7 @@ class OrganizationUserViewsTests(TestCase):
         self.assertEqual(api_resp.status_code, 200)
         memberships = api_resp.json()["organization"]["memberships"]
         self.assertEqual(
-            [membership["membershipType"]["code"] for membership in memberships],
+            [membership["membership_type"]["code"] for membership in memberships],
             ["gold", "mirror"],
         )
 
@@ -1405,7 +735,7 @@ class OrganizationUserViewsTests(TestCase):
         Membership.objects.create(expires_at=FAR_FUTURE, target_organization=org, membership_type_id="silver")
 
         bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("bob")
+        login_as_freeipa(self.client, "bob")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=bob):
             resp = self.client.get(reverse("organization-detail", args=[org.pk]))
@@ -1418,17 +748,20 @@ class OrganizationUserViewsTests(TestCase):
             f'data-organization-detail-membership-request-url="{reverse("organization-membership-request", args=[org.pk])}"',
         )
         membership = api_resp.json()["organization"]["memberships"][0]
-        self.assertTrue(membership["canRequestTierChange"])
-        self.assertEqual(membership["tierChangeMembershipTypeCode"], "gold")
+        self.assertTrue(membership["can_request_tier_change"])
+        self.assertEqual(membership["tier_change_membership_type_code"], "gold")
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=bob),
             patch("core.views_membership.user.block_action_without_coc", return_value=None),
         ):
             tier_change_resp = self.client.get(tier_change_url)
+            tier_change_api_resp = self.client.get(
+                reverse("api-organization-membership-request-form-detail", args=[org.pk]) + "?membership_type=gold"
+            )
 
         self.assertEqual(tier_change_resp.status_code, 200)
-        self.assertEqual(tier_change_resp.context["form"].initial.get("membership_type"), "gold")
+        self.assertEqual(tier_change_api_resp.json()["form"]["fields"][0]["value"], "gold")
         self.assertNotContains(resp, "Request membership")
 
     def test_org_detail_change_tier_uses_previous_tier_when_current_is_highest(self) -> None:
@@ -1461,7 +794,7 @@ class OrganizationUserViewsTests(TestCase):
         Membership.objects.create(expires_at=FAR_FUTURE, target_organization=org, membership_type_id="gold")
 
         bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("bob")
+        login_as_freeipa(self.client, "bob")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=bob):
             resp = self.client.get(reverse("organization-detail", args=[org.pk]))
@@ -1469,8 +802,8 @@ class OrganizationUserViewsTests(TestCase):
 
         self.assertEqual(resp.status_code, 200)
         membership = api_resp.json()["organization"]["memberships"][0]
-        self.assertTrue(membership["canRequestTierChange"])
-        self.assertEqual(membership["tierChangeMembershipTypeCode"], "silver")
+        self.assertTrue(membership["can_request_tier_change"])
+        self.assertEqual(membership["tier_change_membership_type_code"], "silver")
 
     def test_org_detail_change_tier_prefers_higher_ranked_tier_for_gold(self) -> None:
         from core.models import MembershipType, Organization
@@ -1512,7 +845,7 @@ class OrganizationUserViewsTests(TestCase):
         Membership.objects.create(expires_at=FAR_FUTURE, target_organization=org, membership_type_id="gold")
 
         bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("bob")
+        login_as_freeipa(self.client, "bob")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=bob):
             resp = self.client.get(reverse("organization-detail", args=[org.pk]))
@@ -1520,8 +853,8 @@ class OrganizationUserViewsTests(TestCase):
 
         self.assertEqual(resp.status_code, 200)
         membership = api_resp.json()["organization"]["memberships"][0]
-        self.assertTrue(membership["canRequestTierChange"])
-        self.assertEqual(membership["tierChangeMembershipTypeCode"], "platinum")
+        self.assertTrue(membership["can_request_tier_change"])
+        self.assertEqual(membership["tier_change_membership_type_code"], "platinum")
 
     def test_org_detail_change_tier_for_ruby_suggests_silver(self) -> None:
         from core.models import MembershipType, Organization
@@ -1563,7 +896,7 @@ class OrganizationUserViewsTests(TestCase):
         Membership.objects.create(expires_at=FAR_FUTURE, target_organization=org, membership_type_id="ruby")
 
         bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("bob")
+        login_as_freeipa(self.client, "bob")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=bob):
             resp = self.client.get(reverse("organization-detail", args=[org.pk]))
@@ -1571,8 +904,8 @@ class OrganizationUserViewsTests(TestCase):
 
         self.assertEqual(resp.status_code, 200)
         membership = api_resp.json()["organization"]["memberships"][0]
-        self.assertTrue(membership["canRequestTierChange"])
-        self.assertEqual(membership["tierChangeMembershipTypeCode"], "silver")
+        self.assertTrue(membership["can_request_tier_change"])
+        self.assertEqual(membership["tier_change_membership_type_code"], "silver")
 
     def test_org_detail_hides_request_membership_button_when_no_more_categories_available(self) -> None:
         from core.models import MembershipType, Organization
@@ -1608,7 +941,7 @@ class OrganizationUserViewsTests(TestCase):
         Membership.objects.create(expires_at=FAR_FUTURE, target_organization=org, membership_type_id="mirror")
 
         bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("bob")
+        login_as_freeipa(self.client, "bob")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=bob):
             resp = self.client.get(reverse("organization-detail", args=[org.pk]))
@@ -1617,11 +950,11 @@ class OrganizationUserViewsTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertNotContains(resp, "Request membership")
         memberships = api_resp.json()["organization"]["memberships"]
-        self.assertEqual({membership["membershipType"]["code"] for membership in memberships}, {"silver", "mirror"})
-        self.assertTrue(all(not membership["canRequestTierChange"] for membership in memberships))
+        self.assertEqual({membership["membership_type"]["code"] for membership in memberships}, {"silver", "mirror"})
+        self.assertTrue(all(not membership["can_request_tier_change"] for membership in memberships))
 
     def test_org_detail_shows_request_membership_button_for_committee_user(self) -> None:
-        from core.models import FreeIPAPermissionGrant, MembershipType, Organization
+        from core.models import MembershipType, Organization
 
         MembershipType.objects.update(enabled=False)
         MembershipType.objects.update_or_create(
@@ -1635,16 +968,12 @@ class OrganizationUserViewsTests(TestCase):
             },
         )
 
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_ADD_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="reviewer",
-        )
+        grant_permission("reviewer", ASTRA_ADD_MEMBERSHIP)
 
         org = Organization.objects.create(name="Committee Request Org", representative="bob")
 
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
             resp = self.client.get(reverse("organization-detail", args=[org.pk]))
@@ -1669,94 +998,6 @@ class OrganizationUserViewsTests(TestCase):
         },
         MEDIA_ROOT=_test_media_root,
     )
-    def test_representative_logo_upload_is_png_named_by_id(self) -> None:
-        from PIL import Image
-
-        from core.models import MembershipType, Organization
-
-        MembershipType.objects.update_or_create(
-            code="silver",
-            defaults={
-                "name": "Silver Sponsor Member",
-                "description": "Silver Sponsor Member (Annual dues: $2,500 USD)",
-                "category_id": "sponsorship",
-                "sort_order": 1,
-                "enabled": True,
-            },
-        )
-
-        org = Organization.objects.create(
-            name="AlmaLinux",
-            business_contact_name="Business Person",
-            business_contact_email="contact@almalinux.org",
-            pr_marketing_contact_name="PR Person",
-            pr_marketing_contact_email="pr@almalinux.org",
-            technical_contact_name="Tech Person",
-            technical_contact_email="tech@almalinux.org",
-            website_logo="https://example.com/logo-options",
-            website="https://almalinux.org/",
-            representative="bob",
-        )
-
-        bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("bob")
-
-        jpeg = BytesIO()
-        Image.new("RGB", (2, 2), color=(200, 10, 10)).save(jpeg, format="JPEG")
-        logo_upload = SimpleUploadedFile(
-            "logo.jpg",
-            jpeg.getvalue(),
-            content_type="image/jpeg",
-        )
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=bob):
-            resp = self.client.post(
-                reverse("organization-edit", args=[org.pk]),
-                data={
-                    "business_contact_name": "Business Person",
-                    "business_contact_email": "contact@almalinux.org",
-                    "business_contact_phone": "",
-                    "pr_marketing_contact_name": "PR Person",
-                    "pr_marketing_contact_email": "pr@almalinux.org",
-                    "pr_marketing_contact_phone": "",
-                    "technical_contact_name": "Tech Person",
-                    "technical_contact_email": "tech@almalinux.org",
-                    "technical_contact_phone": "",
-                    "name": "AlmaLinux",
-                    "website_logo": "https://example.com/logo-options",
-                    "website": "https://almalinux.org/",
-                    "country_code": "US",
-                    "logo": logo_upload,
-                },
-                follow=False,
-            )
-        self.assertEqual(resp.status_code, 302)
-
-        org.refresh_from_db()
-        expected_logo_path = f"organizations/logos/{org.pk}.png"
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=bob):
-            resp = self.client.get(reverse("organization-edit", args=[org.pk]))
-            self.assertEqual(resp.status_code, 200)
-            self.assertContains(resp, expected_logo_path)
-
-            resp = self.client.get(reverse("organization-detail", args=[org.pk]))
-            detail_api_resp = self.client.get(reverse("api-organization-detail-page", args=[org.pk]))
-            self.assertEqual(resp.status_code, 200)
-            self.assertEqual(detail_api_resp.status_code, 200)
-            self.assertTrue(detail_api_resp.json()["organization"]["logo_url"].endswith(expected_logo_path))
-
-            resp = self.client.get(reverse("organizations"))
-            self.assertEqual(resp.status_code, 200)
-            self.assertContains(resp, "data-organizations-root")
-        self.assertTrue(org.logo.name.endswith(expected_logo_path))
-
-        org.logo.open("rb")
-        try:
-            self.assertEqual(org.logo.read(8), b"\x89PNG\r\n\x1a\n")
-        finally:
-            org.logo.close()
-
     def test_membership_type_change_creates_request_until_approved(self) -> None:
         from core.models import MembershipLog, MembershipRequest, MembershipType, Note, Organization
 
@@ -1807,7 +1048,7 @@ class OrganizationUserViewsTests(TestCase):
 
         factory = RequestFactory()
         request = factory.post(
-            reverse("organization-membership-request", args=[org.pk]),
+            reverse("api-organization-membership-request-submit", args=[org.pk]),
             data={
                 "membership_type": "gold",
                 "q_sponsorship_details": "Please consider our updated membership level.",
@@ -1828,9 +1069,9 @@ class OrganizationUserViewsTests(TestCase):
             patch("core.freeipa.user.FreeIPAUser.get", return_value=bob),
             patch("core.views_membership.user.block_action_without_coc", return_value=None),
         ):
-            resp = views_membership.membership_request(request, organization_id=org.pk)
+            resp = views_membership.membership_request_submit_api(request, organization_id=org.pk)
 
-        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp.status_code, 200)
 
         # The upgrade request is pending — the current-state Membership row is not changed yet
         self.assertEqual(
@@ -1858,17 +1099,17 @@ class OrganizationUserViewsTests(TestCase):
         self.assertEqual(req_log.membership_type_id, "gold")
         self.assertEqual(req_log.membership_request_id, req.pk)
 
-        self._login_as_freeipa_user("bob")
+        login_as_freeipa(self.client, "bob")
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=bob):
             resp = self.client.get(reverse("organization-detail", args=[org.pk]))
             api_resp = self.client.get(reverse("api-organization-detail-page", args=[org.pk]))
         self.assertEqual(resp.status_code, 200)
         pending_membership = api_resp.json()["organization"]["pending_memberships"][0]
-        self.assertEqual(pending_membership["requestId"], req.pk)
+        self.assertEqual(pending_membership["request_id"], req.pk)
         self.assertEqual(pending_membership["status"], MembershipRequest.Status.pending)
-        self.assertEqual(pending_membership["membershipType"]["code"], "gold")
+        self.assertEqual(pending_membership["membership_type"]["code"], "gold")
         self.assertEqual(
-            pending_membership["membershipType"]["description"],
+            pending_membership["membership_type"]["description"],
             "Gold Sponsor Member (Annual dues: $20,000 USD)",
         )
 
@@ -1906,7 +1147,7 @@ class OrganizationUserViewsTests(TestCase):
         Membership.objects.create(expires_at=FAR_FUTURE, target_organization=org, membership_type_id="gold")
 
         bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("bob")
+        login_as_freeipa(self.client, "bob")
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=bob),
@@ -1933,7 +1174,7 @@ class OrganizationUserViewsTests(TestCase):
         self.assertIn("silver", option_values)
 
     def test_org_membership_request_requires_representative(self) -> None:
-        from core.models import FreeIPAPermissionGrant, MembershipType, Organization
+        from core.models import MembershipType, Organization
         from core.permissions import ASTRA_ADD_MEMBERSHIP
 
         MembershipType.objects.update_or_create(
@@ -1949,18 +1190,14 @@ class OrganizationUserViewsTests(TestCase):
         org = Organization.objects.create(name="Access Org", representative="bob")
 
         alice = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=alice):
             resp = self.client.get(reverse("organization-membership-request", args=[org.pk]))
         self.assertEqual(resp.status_code, 404)
 
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_ADD_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="reviewer",
-        )
+        grant_permission("reviewer", ASTRA_ADD_MEMBERSHIP)
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
             patch("core.views_membership.user.block_action_without_coc", return_value=None),
@@ -1969,7 +1206,7 @@ class OrganizationUserViewsTests(TestCase):
         self.assertEqual(resp.status_code, 200)
 
     def test_org_membership_request_country_check_uses_committee_requester_profile(self) -> None:
-        from core.models import FreeIPAPermissionGrant, MembershipType, Organization
+        from core.models import MembershipType, Organization
 
         MembershipType.objects.update_or_create(
             code="gold",
@@ -1983,26 +1220,15 @@ class OrganizationUserViewsTests(TestCase):
 
         org = Organization.objects.create(name="Committee Country Check Org", representative="bob")
 
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_ADD_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="reviewer",
-        )
+        grant_permission("reviewer", ASTRA_ADD_MEMBERSHIP)
 
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [], "c": ["US"]})
         representative = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["DE"]})
 
-        def _get_user(username: str, *, respect_privacy: bool = True) -> FreeIPAUser | None:
-            if username == "reviewer":
-                return reviewer
-            if username == "bob":
-                return representative
-            return None
-
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch_freeipa_users(reviewer, representative),
             patch("core.views_membership.user.block_action_without_coc", return_value=None),
             patch("core.views_membership.user.block_action_without_country_code", return_value=None) as country_mock,
         ):
@@ -2028,7 +1254,7 @@ class OrganizationUserViewsTests(TestCase):
         org = Organization.objects.create(name="Representative Country Check Org", representative="bob")
 
         representative = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["DE"]})
-        self._login_as_freeipa_user("bob")
+        login_as_freeipa(self.client, "bob")
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=representative),
@@ -2056,7 +1282,7 @@ class OrganizationUserViewsTests(TestCase):
         )
 
         alice = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=alice),
@@ -2118,7 +1344,7 @@ class OrganizationUserViewsTests(TestCase):
 
     def _org_detail_membership_payload(self, *, org, username: str) -> dict:
         actor = FreeIPAUser(username, {"uid": [username], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user(username)
+        login_as_freeipa(self.client, username)
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=actor):
             api_resp = self.client.get(
@@ -2134,27 +1360,26 @@ class OrganizationUserViewsTests(TestCase):
         org = self._seed_expiring_gold_org(representative="bob")
 
         bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("bob")
+        login_as_freeipa(self.client, "bob")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=bob):
             resp = self.client.get(reverse("organization-detail", args=[org.pk]))
             api_resp = self.client.get(reverse("api-organization-detail-page", args=[org.pk]), HTTP_ACCEPT="application/json")
 
         self.assertEqual(resp.status_code, 200)
-        self.assertNotContains(resp, reverse("organization-sponsorship-extend", args=[org.pk]))
         self.assertContains(
             resp,
             f'data-organization-detail-membership-request-url="{reverse("organization-membership-request", args=[org.pk])}"',
         )
         payload = api_resp.json()
         membership = payload["organization"]["memberships"][0]
-        self.assertEqual(membership["membershipType"]["code"], "gold")
+        self.assertEqual(membership["membership_type"]["code"], "gold")
         # The representative must be able to renew the tier they already hold...
-        self.assertTrue(membership["canRenew"])
+        self.assertTrue(membership["can_renew"])
         # ...which is a distinct affordance from the tier-change CTA, whose
         # suggestion deliberately points at a *different* tier.
-        self.assertTrue(membership["canRequestTierChange"])
-        self.assertEqual(membership["tierChangeMembershipTypeCode"], "platinum")
+        self.assertTrue(membership["can_request_tier_change"])
+        self.assertEqual(membership["tier_change_membership_type_code"], "platinum")
 
     def test_org_detail_renewal_offered_when_no_other_tier_is_requestable(self) -> None:
         """Regression: renewal must not piggyback on the tier-change CTA.
@@ -2167,8 +1392,8 @@ class OrganizationUserViewsTests(TestCase):
 
         membership = self._org_detail_membership_payload(org=org, username="bob")
 
-        self.assertTrue(membership["canRenew"])
-        self.assertFalse(membership["canRequestTierChange"])
+        self.assertTrue(membership["can_renew"])
+        self.assertFalse(membership["can_request_tier_change"])
 
     def test_org_detail_renewal_absent_when_membership_not_expiring_soon(self) -> None:
         self._ensure_sponsorship_tiers()
@@ -2176,8 +1401,8 @@ class OrganizationUserViewsTests(TestCase):
 
         membership = self._org_detail_membership_payload(org=org, username="bob")
 
-        self.assertFalse(membership["isExpiringSoon"])
-        self.assertFalse(membership["canRenew"])
+        self.assertFalse(membership["is_expiring_soon"])
+        self.assertFalse(membership["can_renew"])
 
     def test_org_detail_renewal_absent_when_request_pending_in_same_category(self) -> None:
         from core.models import MembershipRequest
@@ -2193,79 +1418,28 @@ class OrganizationUserViewsTests(TestCase):
 
         membership = self._org_detail_membership_payload(org=org, username="bob")
 
-        self.assertTrue(membership["isExpiringSoon"])
-        self.assertFalse(membership["canRenew"])
+        self.assertTrue(membership["is_expiring_soon"])
+        self.assertFalse(membership["can_renew"])
 
     def test_org_detail_renewal_offered_to_committee_member_with_add_membership(self) -> None:
         self._ensure_sponsorship_tiers()
         org = self._seed_expiring_gold_org(representative="bob")
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_ADD_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="carol",
-        )
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_VIEW_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="carol",
-        )
+        grant_permission("carol", ASTRA_ADD_MEMBERSHIP)
+        grant_permission("carol", ASTRA_VIEW_MEMBERSHIP)
 
         membership = self._org_detail_membership_payload(org=org, username="carol")
 
-        self.assertTrue(membership["canRenew"])
+        self.assertTrue(membership["can_renew"])
 
     def test_org_detail_renewal_absent_for_read_only_viewer(self) -> None:
         self._ensure_sponsorship_tiers()
         org = self._seed_expiring_gold_org(representative="bob")
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_VIEW_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="dave",
-        )
+        grant_permission("dave", ASTRA_VIEW_MEMBERSHIP)
 
         membership = self._org_detail_membership_payload(org=org, username="dave")
 
-        self.assertTrue(membership["isExpiringSoon"])
-        self.assertFalse(membership["canRenew"])
-
-    def test_sponsorship_extend_endpoint_redirects_to_canonical_request_form(self) -> None:
-        from core.models import Membership, MembershipRequest, MembershipType, Organization
-
-        MembershipType.objects.update_or_create(
-            code="gold",
-            defaults={
-                "name": "Gold Sponsor Member",
-                "description": "Gold Sponsor Member",
-                "category_id": "sponsorship",
-                "sort_order": 2,
-                "enabled": True,
-            },
-        )
-
-        org = Organization.objects.create(name="Acme", representative="bob")
-        expires_at = timezone.now() + datetime.timedelta(days=settings.MEMBERSHIP_EXPIRING_SOON_DAYS - 1)
-        Membership.objects.create(
-            target_organization=org,
-            membership_type_id="gold",
-            expires_at=expires_at,
-        )
-
-        bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("bob")
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=bob):
-            resp = self.client.post(
-                reverse("organization-sponsorship-extend", args=[org.pk]),
-                data={"membership_type": "gold"},
-                follow=False,
-            )
-
-        self.assertEqual(resp.status_code, 302)
-        self.assertEqual(
-            resp["Location"],
-            reverse("organization-membership-request", args=[org.pk]) + "?membership_type=gold",
-        )
-        self.assertFalse(MembershipRequest.objects.filter(requested_organization=org).exists())
+        self.assertTrue(membership["is_expiring_soon"])
+        self.assertFalse(membership["can_renew"])
 
     def test_org_membership_request_dropdown_labels_and_order(self) -> None:
         from core.models import MembershipType, MembershipTypeCategory, Organization
@@ -2303,7 +1477,7 @@ class OrganizationUserViewsTests(TestCase):
 
         org = Organization.objects.create(name="Label Org", representative="bob")
         bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("bob")
+        login_as_freeipa(self.client, "bob")
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=bob),
@@ -2369,7 +1543,7 @@ class OrganizationUserViewsTests(TestCase):
         )
 
         bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("bob")
+        login_as_freeipa(self.client, "bob")
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=bob),
@@ -2432,7 +1606,7 @@ class OrganizationUserViewsTests(TestCase):
         )
 
         bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("bob")
+        login_as_freeipa(self.client, "bob")
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=bob),
@@ -2484,7 +1658,7 @@ class OrganizationUserViewsTests(TestCase):
         )
 
         bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("bob")
+        login_as_freeipa(self.client, "bob")
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=bob),
@@ -2526,7 +1700,7 @@ class OrganizationUserViewsTests(TestCase):
         )
 
         bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("bob")
+        login_as_freeipa(self.client, "bob")
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=bob),
@@ -2575,21 +1749,18 @@ class OrganizationUserViewsTests(TestCase):
         )
 
         bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("bob")
+        login_as_freeipa(self.client, "bob")
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=bob),
             patch("core.views_membership.user.block_action_without_coc", return_value=None),
         ):
-            resp = self.client.get(reverse("organization-membership-request", args=[org.pk]))
+            resp = self.client.get(reverse("api-organization-membership-request-form-detail", args=[org.pk]))
 
         self.assertEqual(resp.status_code, 200)
-        form = resp.context["form"]
-        self.assertEqual(
-            form.initial.get("q_sponsorship_details"),
-            "Previously submitted sponsor details",
-        )
-        self.assertFalse(form.fields["q_sponsorship_details"].disabled)
+        fields = {field["name"]: field for field in resp.json()["form"]["fields"]}
+        self.assertEqual(fields["q_sponsorship_details"]["value"], "Previously submitted sponsor details")
+        self.assertFalse(fields["q_sponsorship_details"]["disabled"])
 
     def test_org_membership_request_does_not_call_level_change_for_other_category(self) -> None:
         from core.models import MembershipRequest, MembershipType, Organization
@@ -2626,25 +1797,23 @@ class OrganizationUserViewsTests(TestCase):
         Membership.objects.create(expires_at=FAR_FUTURE, target_organization=org, membership_type_id="mirror")
 
         bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("bob")
+        login_as_freeipa(self.client, "bob")
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=bob),
             patch("core.views_membership.user.block_action_without_coc", return_value=None),
         ):
             resp = self.client.post(
-                reverse("organization-membership-request", args=[org.pk]),
+                reverse("api-organization-membership-request-submit", args=[org.pk]),
                 data={
                     "membership_type": "gold",
                     "q_sponsorship_details": "Looking to sponsor.",
                 },
-                follow=True,
             )
 
         self.assertEqual(resp.status_code, 200)
-        messages = [m.message for m in get_messages(resp.wsgi_request)]
-        self.assertIn("Membership request submitted for review.", messages)
-        self.assertEqual(MembershipRequest.objects.filter(requested_organization=org).count(), 1)
+        created = MembershipRequest.objects.get(requested_organization=org)
+        self.assertEqual(resp.json(), {"ok": True, "id": created.pk})
 
     def test_org_membership_request_requires_signed_coc(self) -> None:
         from core.models import MembershipRequest, MembershipType, Organization
@@ -2673,29 +1842,30 @@ class OrganizationUserViewsTests(TestCase):
             representative="bob",
         )
 
-        self._login_as_freeipa_user("bob")
+        login_as_freeipa(self.client, "bob")
 
         bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["US"]})
         with (
             patch("core.freeipa.user.FreeIPAUser.get", autospec=True, return_value=bob),
             patch("core.views_utils.has_signed_coc", return_value=False),
         ):
+            page_resp = self.client.get(reverse("organization-membership-request", args=[org.pk]))
             resp = self.client.post(
-                reverse("organization-membership-request", args=[org.pk]),
+                reverse("api-organization-membership-request-submit", args=[org.pk]),
                 data={
                     "membership_type": "silver",
                     "q_sponsorship_details": "Please renew.",
                 },
-                follow=False,
             )
 
-        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(page_resp.status_code, 302)
         expected = (
             f"{reverse('settings')}?tab=agreements&agreement={quote_plus(settings.COMMUNITY_CODE_OF_CONDUCT_AGREEMENT_CN)}"
         )
-        location = str(resp["Location"])
+        location = str(page_resp["Location"])
         self.assertTrue(location.startswith(expected))
         self.assertIn("return=", location)
+        self.assertEqual(resp.status_code, 403)
         self.assertEqual(MembershipRequest.objects.count(), 0)
 
 
@@ -2723,31 +1893,24 @@ class OrganizationUserViewsTests(TestCase):
             expires_at=FAR_FUTURE,
         )
 
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_CHANGE_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="reviewer",
-        )
+        grant_permission("reviewer", ASTRA_CHANGE_MEMBERSHIP)
 
         reviewer = FreeIPAUser(
             "reviewer",
             {"uid": ["reviewer"], "mail": ["reviewer@example.com"], "memberof_group": [], "c": ["US"]},
         )
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         new_expires_on = datetime.date(2030, 1, 31)
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
             resp = self.client.post(
-                reverse("membership-update", args=[sponsorship.pk]),
-                data={
-                    "expires_on": new_expires_on.isoformat(),
-                    "next": reverse("organization-detail", args=[org.pk]),
-                },
-                follow=False,
+                reverse("api-membership-update", args=[sponsorship.pk]),
+                data={"expires_on": new_expires_on.isoformat()},
             )
 
-        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json(), {"ok": True, "changed": True})
         sponsorship.refresh_from_db()
         self.assertEqual(
             sponsorship.expires_at,
@@ -2757,7 +1920,7 @@ class OrganizationUserViewsTests(TestCase):
     def test_membership_admin_setting_expiry_before_today_utc_is_rejected(self) -> None:
         import datetime
 
-        from core.models import FreeIPAPermissionGrant, Membership, MembershipLog, MembershipType, Organization
+        from core.models import Membership, MembershipLog, MembershipType, Organization
         from core.permissions import ASTRA_CHANGE_MEMBERSHIP
 
         MembershipType.objects.update_or_create(
@@ -2779,13 +1942,9 @@ class OrganizationUserViewsTests(TestCase):
             expires_at=timezone.now() + datetime.timedelta(days=30),
         )
 
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_CHANGE_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="reviewer",
-        )
+        grant_permission("reviewer", ASTRA_CHANGE_MEMBERSHIP)
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         reviewer = FreeIPAUser(
             "reviewer",
@@ -2813,15 +1972,11 @@ class OrganizationUserViewsTests(TestCase):
             patch.object(FreeIPAUser, "remove_from_group", autospec=True) as remove_from_group,
         ):
             resp = self.client.post(
-                reverse("membership-update", args=[Membership.objects.get(target_organization=org).pk]),
-                data={
-                    "expires_on": past_date.isoformat(),
-                    "next": reverse("organization-detail", args=[org.pk]),
-                },
-                follow=True,
+                reverse("api-membership-update", args=[Membership.objects.get(target_organization=org).pk]),
+                data={"expires_on": past_date.isoformat()},
             )
 
-        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.status_code, 400)
         membership = Membership.objects.filter(target_organization=org, membership_type_id="gold").first()
         self.assertIsNotNone(membership)
         self.assertIsNotNone(membership.expires_at)
@@ -2830,10 +1985,13 @@ class OrganizationUserViewsTests(TestCase):
             Membership.objects.active().filter(target_organization=org, membership_type_id="gold").exists()
         )
 
-        messages = [m.message for m in get_messages(resp.wsgi_request)]
-        self.assertIn(
-            "Expiration date cannot be earlier than today (UTC). To end the membership now, use Terminate membership.",
-            messages,
+        self.assertEqual(
+            resp.json()["errors"],
+            {
+                "expires_on": [
+                    "Expiration date cannot be earlier than today (UTC). To end the membership now, use Terminate membership."
+                ]
+            },
         )
 
         remove_from_group.assert_not_called()
@@ -2852,30 +2010,24 @@ class OrganizationUserViewsTests(TestCase):
             ).exists()
         )
 
-    def test_membership_admin_is_sent_back_when_the_membership_changed_since_the_page_loaded(self) -> None:
-        from core.models import FreeIPAPermissionGrant
+    def test_membership_admin_is_told_when_the_membership_changed_since_the_page_loaded(self) -> None:
         from core.permissions import ASTRA_CHANGE_MEMBERSHIP, ASTRA_DELETE_MEMBERSHIP
 
         for permission in (ASTRA_CHANGE_MEMBERSHIP, ASTRA_DELETE_MEMBERSHIP):
-            FreeIPAPermissionGrant.objects.create(
-                permission=permission,
-                principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-                principal_name="reviewer",
-            )
+            grant_permission("reviewer", permission)
 
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "mail": ["reviewer@example.com"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
-        page = "/organization/1/"
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
-            for url_name, data in (("membership-update", {"expires_on": "2030-01-31"}), ("membership-terminate", {"confirm": "x"})):
+            for url_name, data in (("api-membership-update", {"expires_on": "2030-01-31"}), ("api-membership-terminate", {"confirm": "x"})):
                 with self.subTest(url_name=url_name):
                     # A type change or termination removes the row, so a stale page can post an id that no longer exists.
-                    resp = self.client.post(reverse(url_name, args=[999999]), data={**data, "next": page})
-                    self.assertRedirects(resp, page, fetch_redirect_response=False)
-                    self.assertIn(
-                        "That membership has changed or expired since the page was loaded.",
-                        [m.message for m in get_messages(resp.wsgi_request)],
+                    resp = self.client.post(reverse(url_name, args=[999999]), data=data)
+                    self.assertEqual(resp.status_code, 404)
+                    self.assertEqual(
+                        resp.json(),
+                        {"ok": False, "error": "That membership has changed or expired since the page was loaded."},
                     )
 
     def test_membership_admin_cannot_set_expiry_on_expired_org_sponsorship(self) -> None:
@@ -2903,31 +2055,21 @@ class OrganizationUserViewsTests(TestCase):
             expires_at=expired_at,
         )
 
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_CHANGE_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="reviewer",
-        )
+        grant_permission("reviewer", ASTRA_CHANGE_MEMBERSHIP)
 
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "mail": ["reviewer@example.com"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         new_expires_on = datetime.date(2030, 1, 31)
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
             resp = self.client.post(
-                reverse("membership-update", args=[expired.pk]),
-                data={
-                    "expires_on": new_expires_on.isoformat(),
-                    "next": reverse("organization-detail", args=[org.pk]),
-                },
-                follow=True,
+                reverse("api-membership-update", args=[expired.pk]),
+                data={"expires_on": new_expires_on.isoformat()},
             )
 
-        self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.redirect_chain[-1][0], reverse("organization-detail", args=[org.pk]))
-        messages = [m.message for m in get_messages(resp.wsgi_request)]
-        self.assertIn("That membership has changed or expired since the page was loaded.", messages)
+        self.assertEqual(resp.status_code, 404)
+        self.assertEqual(resp.json()["error"], "That membership has changed or expired since the page was loaded.")
         sponsorship = Membership.objects.get(target_organization=org)
         self.assertEqual(sponsorship.expires_at, expired_at)
 
@@ -2956,14 +2098,10 @@ class OrganizationUserViewsTests(TestCase):
         )
         Note.objects.create(membership_request=req, username="reviewer", content="Org note")
 
-        FreeIPAPermissionGrant.objects.get_or_create(
-            permission=ASTRA_VIEW_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="reviewer",
-        )
+        grant_permission("reviewer", ASTRA_VIEW_MEMBERSHIP)
 
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "mail": ["reviewer@example.com"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
             page_resp = self.client.get(reverse("organization-detail", args=[org.pk]))
@@ -2982,7 +2120,6 @@ class OrganizationUserViewsTests(TestCase):
             page_resp,
             f'data-organization-detail-membership-notes-add-url="{reverse("api-membership-notes-aggregate-add")}"',
         )
-        self.assertContains(page_resp, 'data-organization-detail-membership-notes-can-view="true"')
         self.assertContains(page_resp, 'data-organization-detail-membership-notes-can-write="false"')
         self.assertNotContains(page_resp, "Org note")
         self.assertNotContains(page_resp, f"(req. #{req.pk})")
@@ -3058,20 +2195,16 @@ class OrganizationUserViewsTests(TestCase):
         )
 
         bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("bob")
+        login_as_freeipa(self.client, "bob")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=bob):
             resp = self.client.get(reverse("organization-detail", args=[org.pk]))
             api_resp = self.client.get(reverse("api-organization-detail-page", args=[org.pk]))
 
         self.assertEqual(resp.status_code, 200)
-        self.assertContains(
-            resp,
-            'data-organization-detail-membership-request-detail-template="/membership/request/__request_id__/"',
-        )
         self.assertEqual(api_resp.status_code, 200)
         request_ids = {
-            entry["membershipType"]["code"]: entry["requestId"]
+            entry["membership_type"]["code"]: entry["request_id"]
             for entry in api_resp.json()["organization"]["memberships"]
         }
         self.assertEqual(request_ids, {"gold": req_gold.pk, "mirror": req_mirror.pk})
@@ -3122,27 +2255,20 @@ class OrganizationUserViewsTests(TestCase):
         )
 
         bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("bob")
+        login_as_freeipa(self.client, "bob")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=bob):
             resp = self.client.get(reverse("organization-detail", args=[org.pk]))
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=bob):
-            extend_resp = self.client.post(
-                reverse("organization-sponsorship-extend", args=[org.pk]),
-                data={"membership_type": "gold"},
-                follow=False,
-            )
+            api_resp = self.client.get(reverse("api-organization-detail-page", args=[org.pk]))
 
         self.assertEqual(resp.status_code, 200)
         self.assertContains(
             resp,
             f'data-organization-detail-membership-request-url="{reverse("organization-membership-request", args=[org.pk])}"',
         )
-        self.assertEqual(extend_resp.status_code, 302)
-        self.assertEqual(
-            extend_resp["Location"],
-            reverse("organization-membership-request", args=[org.pk]) + "?membership_type=gold",
-        )
+        self.assertEqual(api_resp.status_code, 200)
+        memberships = {item["membership_type"]["code"]: item for item in api_resp.json()["organization"]["memberships"]}
+        self.assertTrue(memberships["gold"]["can_renew"])
 
     def test_organization_detail_pending_request_context_uses_standardized_entry_shape(self) -> None:
         from core.models import Membership, MembershipRequest, MembershipType, Organization
@@ -3173,7 +2299,7 @@ class OrganizationUserViewsTests(TestCase):
         )
 
         bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("bob")
+        login_as_freeipa(self.client, "bob")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=bob):
             resp = self.client.get(reverse("organization-detail", args=[org.pk]))
@@ -3183,9 +2309,9 @@ class OrganizationUserViewsTests(TestCase):
         pending_memberships = api_resp.json()["organization"]["pending_memberships"]
         self.assertEqual(len(pending_memberships), 1)
         pending_entry = pending_memberships[0]
-        self.assertEqual(pending_entry["requestId"], pending.pk)
+        self.assertEqual(pending_entry["request_id"], pending.pk)
         self.assertEqual(pending_entry["status"], MembershipRequest.Status.pending)
-        self.assertEqual(pending_entry["membershipType"]["code"], "gold")
+        self.assertEqual(pending_entry["membership_type"]["code"], "gold")
 
     def test_organization_detail_hides_expired_memberships(self) -> None:
         from core.models import Membership, MembershipType, Organization
@@ -3235,7 +2361,7 @@ class OrganizationUserViewsTests(TestCase):
         )
 
         bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("bob")
+        login_as_freeipa(self.client, "bob")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=bob):
             resp = self.client.get(reverse("organization-detail", args=[org.pk]))
@@ -3244,7 +2370,7 @@ class OrganizationUserViewsTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         memberships = api_resp.json()["organization"]["memberships"]
         self.assertEqual(len(memberships), 1)
-        self.assertEqual(memberships[0]["membershipType"]["code"], "gold")
+        self.assertEqual(memberships[0]["membership_type"]["code"], "gold")
 
     def test_organization_detail_bootstraps_read_only_notes_and_aggregate_post_stays_forbidden(self) -> None:
         from core.models import MembershipRequest, MembershipType, Note, Organization
@@ -3288,17 +2414,13 @@ class OrganizationUserViewsTests(TestCase):
         )
         Note.objects.create(membership_request=req1, username="reviewer", content="Older org note")
 
-        FreeIPAPermissionGrant.objects.get_or_create(
-            permission=ASTRA_VIEW_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="reviewer",
-        )
+        grant_permission("reviewer", ASTRA_VIEW_MEMBERSHIP)
 
         reviewer = FreeIPAUser(
             "reviewer",
             {"uid": ["reviewer"], "mail": ["reviewer@example.com"], "memberof_group": [], "c": ["US"]},
         )
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
             page_resp = self.client.get(reverse("organization-detail", args=[org.pk]))
@@ -3317,7 +2439,6 @@ class OrganizationUserViewsTests(TestCase):
             page_resp,
             f'data-organization-detail-membership-notes-add-url="{reverse("api-membership-notes-aggregate-add")}"',
         )
-        self.assertContains(page_resp, 'data-organization-detail-membership-notes-can-view="true"')
         self.assertContains(page_resp, 'data-organization-detail-membership-notes-can-write="false"')
         self.assertNotContains(page_resp, "Older org note")
         self.assertEqual(detail_resp.status_code, 200)
@@ -3339,7 +2460,7 @@ class OrganizationUserViewsTests(TestCase):
 
         self.assertEqual(resp.status_code, 403)
         payload = resp.json()
-        self.assertEqual(payload, {"error": "Permission denied."})
+        self.assertEqual(payload, {"ok": False, "error": "Permission denied."})
 
         self.assertFalse(
             Note.objects.filter(
@@ -3350,7 +2471,7 @@ class OrganizationUserViewsTests(TestCase):
         )
 
 
-    def test_sponsorship_expiration_display_and_extend_request(self) -> None:
+    def test_sponsorship_expiration_display_and_renewal_request(self) -> None:
         from core.models import Membership, MembershipLog, MembershipRequest, MembershipType, Organization
 
         MembershipType.objects.update_or_create(
@@ -3388,40 +2509,28 @@ class OrganizationUserViewsTests(TestCase):
         )
 
         bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("bob")
+        login_as_freeipa(self.client, "bob")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=bob):
             resp = self.client.get(reverse("organization-detail", args=[org.pk]))
             detail_resp = self.client.get(reverse("api-organization-detail-page", args=[org.pk]))
         self.assertEqual(resp.status_code, 200)
         membership = detail_resp.json()["organization"]["memberships"][0]
-        self.assertEqual(membership["membershipType"]["code"], "gold")
-        self.assertEqual(membership["expiresAt"], expires_at.isoformat())
+        self.assertEqual(membership["membership_type"]["code"], "gold")
+        self.assertEqual(membership["expires_at"], expires_at.isoformat())
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=bob),
             patch("core.views_membership.user.block_action_without_coc", return_value=None),
         ):
-            shim_resp = self.client.post(
-                reverse("organization-sponsorship-extend", args=[org.pk]),
-                data={"membership_type": "gold"},
-                follow=False,
-            )
-            self.assertEqual(shim_resp.status_code, 302)
-            self.assertEqual(
-                shim_resp["Location"],
-                reverse("organization-membership-request", args=[org.pk]) + "?membership_type=gold",
-            )
             resp = self.client.post(
-                reverse("organization-membership-request", args=[org.pk]),
+                reverse("api-organization-membership-request-submit", args=[org.pk]),
                 data={"membership_type": "gold", "q_sponsorship_details": "Please review our renewal."},
-                follow=True,
             )
         self.assertEqual(resp.status_code, 200)
-        messages = [m.message for m in get_messages(resp.wsgi_request)]
-        self.assertIn("Membership request submitted for review.", messages)
 
         req = MembershipRequest.objects.get(status=MembershipRequest.Status.pending)
+        self.assertEqual(resp.json(), {"ok": True, "id": req.pk})
         self.assertEqual(req.requested_organization_id, org.pk)
         self.assertEqual(req.membership_type_id, "gold")
         self.assertEqual(req.responses, [{"Sponsorship details": "Please review our renewal."}])
@@ -3433,229 +2542,6 @@ class OrganizationUserViewsTests(TestCase):
                 membership_request=req,
             ).exists()
         )
-
-    def test_sponsorship_extend_requires_membership_type(self) -> None:
-        from core.models import Membership, MembershipRequest, MembershipType, Organization
-
-        MembershipType.objects.update_or_create(
-            code="gold",
-            defaults={
-                "name": "Gold Sponsor Member",
-                "description": "Gold Sponsor Member (Annual dues: $20,000 USD)",
-                "category_id": "sponsorship",
-                "sort_order": 2,
-                "enabled": True,
-            },
-        )
-
-        gold = MembershipType.objects.get(code="gold")
-
-        org = Organization.objects.create(
-            name="Missing Membership Type",
-            business_contact_name="Business Person",
-            business_contact_email="contact@example.org",
-            pr_marketing_contact_name="PR Person",
-            pr_marketing_contact_email="pr@example.org",
-            technical_contact_name="Tech Person",
-            technical_contact_email="tech@example.org",
-            representative="bob",
-        )
-
-        expires_at = timezone.now() + datetime.timedelta(days=settings.MEMBERSHIP_EXPIRING_SOON_DAYS - 1)
-        Membership.objects.create(
-            target_organization=org,
-            membership_type=gold,
-            expires_at=expires_at,
-        )
-
-        bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("bob")
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=bob):
-            resp = self.client.post(reverse("organization-sponsorship-extend", args=[org.pk]), follow=True)
-
-        self.assertEqual(resp.status_code, 200)
-        messages = [m.message for m in get_messages(resp.wsgi_request)]
-        self.assertIn("Select a membership to extend.", messages)
-        self.assertEqual(MembershipRequest.objects.count(), 0)
-
-    def test_sponsorship_extend_allows_pending_other_type(self) -> None:
-        from core.models import Membership, MembershipRequest, MembershipType, Organization
-
-        MembershipType.objects.update_or_create(
-            code="gold",
-            defaults={
-                "name": "Gold Sponsor Member",
-                "description": "Gold Sponsor Member",
-                "category_id": "sponsorship",
-                "sort_order": 2,
-                "enabled": True,
-            },
-        )
-        MembershipType.objects.update_or_create(
-            code="mirror",
-            defaults={
-                "name": "Mirror Member",
-                "description": "Mirror Member",
-                "category_id": "mirror",
-                "sort_order": 1,
-                "enabled": True,
-            },
-        )
-
-        org = Organization.objects.create(
-            name="Pending Type",
-            business_contact_name="Business Person",
-            business_contact_email="contact@example.org",
-            pr_marketing_contact_name="PR Person",
-            pr_marketing_contact_email="pr@example.org",
-            technical_contact_name="Tech Person",
-            technical_contact_email="tech@example.org",
-            representative="bob",
-        )
-
-        expires_at = timezone.now() + datetime.timedelta(days=settings.MEMBERSHIP_EXPIRING_SOON_DAYS - 1)
-        Membership.objects.create(
-            target_organization=org,
-            membership_type_id="gold",
-            expires_at=expires_at,
-        )
-        Membership.objects.create(
-            target_organization=org,
-            membership_type_id="mirror",
-            expires_at=expires_at,
-        )
-
-        MembershipRequest.objects.create(
-            requested_username="",
-            requested_organization=org,
-            membership_type_id="mirror",
-            status=MembershipRequest.Status.pending,
-        )
-
-        bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("bob")
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=bob):
-            resp = self.client.post(
-                reverse("organization-sponsorship-extend", args=[org.pk]),
-                data={"membership_type": "gold"},
-                follow=False,
-            )
-
-        self.assertEqual(resp.status_code, 302)
-        self.assertEqual(
-            resp["Location"],
-            reverse("organization-membership-request", args=[org.pk]) + "?membership_type=gold",
-        )
-
-        MembershipRequest.objects.create(
-            requested_username="",
-            requested_organization=org,
-            membership_type_id="gold",
-            status=MembershipRequest.Status.pending,
-        )
-        pending_types = set(
-            MembershipRequest.objects.filter(
-                requested_organization=org,
-                status__in=[MembershipRequest.Status.pending, MembershipRequest.Status.on_hold],
-            ).values_list("membership_type_id", flat=True)
-        )
-        self.assertEqual(pending_types, {"gold", "mirror"})
-
-    def test_sponsorship_extend_allows_expiry_equal_now(self) -> None:
-        from core.models import Membership, MembershipRequest, MembershipType, Organization
-
-        MembershipType.objects.update_or_create(
-            code="gold",
-            defaults={
-                "name": "Gold Sponsor Member",
-                "description": "Gold Sponsor Member",
-                "category_id": "sponsorship",
-                "sort_order": 2,
-                "enabled": True,
-            },
-        )
-
-        org = Organization.objects.create(
-            name="Boundary Org",
-            representative="bob",
-        )
-
-        frozen_now = datetime.datetime(2026, 1, 1, 12, tzinfo=datetime.UTC)
-        with patch("django.utils.timezone.now", return_value=frozen_now):
-            Membership.objects.create(
-                target_organization=org,
-                membership_type_id="gold",
-                expires_at=frozen_now,
-            )
-
-        bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("bob")
-
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=bob),
-            patch("django.utils.timezone.now", return_value=frozen_now),
-        ):
-            resp = self.client.post(
-                reverse("organization-sponsorship-extend", args=[org.pk]),
-                data={"membership_type": "gold"},
-                follow=False,
-            )
-
-        self.assertEqual(resp.status_code, 302)
-        self.assertEqual(
-            resp["Location"],
-            reverse("organization-membership-request", args=[org.pk]) + "?membership_type=gold",
-        )
-        self.assertFalse(MembershipRequest.objects.filter(requested_organization=org).exists())
-
-    def test_sponsorship_extend_rejects_expiry_before_now(self) -> None:
-        from core.models import Membership, MembershipRequest, MembershipType, Organization
-
-        MembershipType.objects.update_or_create(
-            code="gold",
-            defaults={
-                "name": "Gold Sponsor Member",
-                "description": "Gold Sponsor Member",
-                "category_id": "sponsorship",
-                "sort_order": 2,
-                "enabled": True,
-            },
-        )
-
-        org = Organization.objects.create(
-            name="Expired Org",
-            representative="bob",
-        )
-
-        frozen_now = datetime.datetime(2026, 1, 1, 12, tzinfo=datetime.UTC)
-        with patch("django.utils.timezone.now", return_value=frozen_now):
-            Membership.objects.create(
-                target_organization=org,
-                membership_type_id="gold",
-                expires_at=frozen_now - datetime.timedelta(seconds=1),
-            )
-
-        bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("bob")
-
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=bob),
-            patch("django.utils.timezone.now", return_value=frozen_now),
-        ):
-            resp = self.client.post(
-                reverse("organization-sponsorship-extend", args=[org.pk]),
-                data={"membership_type": "gold"},
-                follow=False,
-            )
-
-        self.assertEqual(resp.status_code, 302)
-        self.assertEqual(
-            resp["Location"],
-            reverse("organization-membership-request", args=[org.pk]) + "?membership_type=gold",
-        )
-        self.assertFalse(MembershipRequest.objects.filter(requested_organization=org).exists())
 
     @override_settings(MEMBERSHIP_EXPIRING_SOON_DAYS=90)
     def test_representative_can_submit_second_org_membership_request_for_other_type(self) -> None:
@@ -3705,24 +2591,9 @@ class OrganizationUserViewsTests(TestCase):
         )
 
         bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("bob")
+        login_as_freeipa(self.client, "bob")
 
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=bob),
-            patch("core.views_membership.user.block_action_without_coc", return_value=None),
-        ):
-            shim_resp = self.client.post(
-                reverse("organization-sponsorship-extend", args=[org.pk]),
-                data={"membership_type": "gold"},
-                follow=False,
-            )
-        self.assertEqual(shim_resp.status_code, 302)
-        self.assertEqual(
-            shim_resp["Location"],
-            reverse("organization-membership-request", args=[org.pk]) + "?membership_type=gold",
-        )
-
-        MembershipRequest.objects.create(
+        pending = MembershipRequest.objects.create(
             requested_username="",
             requested_organization=org,
             membership_type_id="gold",
@@ -3742,16 +2613,16 @@ class OrganizationUserViewsTests(TestCase):
             patch("core.views_membership.user.block_action_without_coc", return_value=None),
         ):
             resp = self.client.post(
-                reverse("organization-membership-request", args=[org.pk]),
+                reverse("api-organization-membership-request-submit", args=[org.pk]),
                 data={
                     "membership_type": "silver",
                     "q_sponsorship_details": "Please review our sponsorship request.",
                 },
-                follow=True,
             )
 
-        self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, "Select a valid choice")
+        # One open request per category: the pending gold renewal blocks a silver request.
+        self.assertEqual(resp.status_code, 409)
+        self.assertEqual(resp.json()["existing_request_id"], pending.pk)
         self.assertEqual(
             MembershipRequest.objects.filter(
                 requested_organization=org,
@@ -3762,7 +2633,6 @@ class OrganizationUserViewsTests(TestCase):
 
     def test_committee_can_edit_org_sponsorship_expiry_and_terminate(self) -> None:
         from core.models import (
-            FreeIPAPermissionGrant,
             Membership,
             MembershipLog,
             MembershipType,
@@ -3801,27 +2671,15 @@ class OrganizationUserViewsTests(TestCase):
             expires_at=expires_at,
         )
 
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_VIEW_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="reviewer",
-        )
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_CHANGE_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="reviewer",
-        )
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_DELETE_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="reviewer",
-        )
+        grant_permission("reviewer", ASTRA_VIEW_MEMBERSHIP)
+        grant_permission("reviewer", ASTRA_CHANGE_MEMBERSHIP)
+        grant_permission("reviewer", ASTRA_DELETE_MEMBERSHIP)
 
         reviewer = FreeIPAUser(
             "reviewer",
             {"uid": ["reviewer"], "mail": ["reviewer@example.com"], "memberof_group": [], "c": ["US"]},
         )
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
             resp = self.client.get(reverse("organization-detail", args=[org.pk]))
@@ -3833,39 +2691,35 @@ class OrganizationUserViewsTests(TestCase):
         )
         self.assertContains(
             resp,
-            'data-organization-detail-membership-update-url-template="/membership/__membership_id__/update/"',
+            'data-organization-detail-membership-update-url-template="/api/v1/membership/__membership_id__/update"',
         )
         self.assertContains(
             resp,
-            'data-organization-detail-membership-terminate-url-template="/membership/__membership_id__/terminate/"',
+            'data-organization-detail-membership-terminate-url-template="/api/v1/membership/__membership_id__/terminate"',
         )
-        self.assertContains(resp, 'data-organization-detail-expiry-min-date="')
         self.assertNotContains(resp, "Edit membership")
         self.assertNotContains(resp, f"Manage membership: Gold Sponsor Member for {org.name}")
         self.assertNotContains(resp, "Danger zone")
         self.assertNotContains(resp, "Save changes")
-        self.assertNotContains(resp, f'action="{reverse("membership-update", args=[sponsorship.pk])}"')
-        self.assertNotContains(resp, f'action="{reverse("membership-terminate", args=[sponsorship.pk])}"')
 
         self.assertEqual(detail_resp.status_code, 200)
         membership = detail_resp.json()["organization"]["memberships"][0]
         self.assertEqual(membership["id"], sponsorship.pk)
-        self.assertEqual(membership["membershipType"]["code"], "gold")
-        self.assertTrue(membership["canManage"])
-        self.assertEqual(membership["expiresAt"], expires_at.isoformat())
+        self.assertEqual(membership["membership_type"]["code"], "gold")
+        self.assertTrue(membership["can_manage"])
+        self.assertEqual(membership["expires_at"], expires_at.isoformat())
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
-            resp = self.client.get(reverse("membership-update", args=[sponsorship.pk]))
-        self.assertEqual(resp.status_code, 404)
+            resp = self.client.get(reverse("api-membership-update", args=[sponsorship.pk]))
+        self.assertEqual(resp.status_code, 405)
 
         new_expires_on = (timezone.now() + datetime.timedelta(days=90)).date().isoformat()
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
             resp = self.client.post(
-                reverse("membership-update", args=[sponsorship.pk]),
+                reverse("api-membership-update", args=[sponsorship.pk]),
                 data={"expires_on": new_expires_on},
-                follow=False,
             )
-        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp.status_code, 200)
 
         org.refresh_from_db()
         sponsorship = Membership.objects.get(target_organization=org)
@@ -3882,11 +2736,11 @@ class OrganizationUserViewsTests(TestCase):
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
             resp = self.client.post(
-                reverse("membership-terminate", args=[sponsorship.pk]),
+                reverse("api-membership-terminate", args=[sponsorship.pk]),
                 data={"confirm": org.name},
-                follow=False,
             )
-        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json(), {"ok": True})
 
         org.refresh_from_db()
         self.assertFalse(Membership.objects.filter(target_organization=org).exists())
@@ -3950,7 +2804,7 @@ class OrganizationUserViewsTests(TestCase):
                 "memberof_group": ["sponsor-group"], "c": ["US"],
             },
         )
-        self._login_as_freeipa_user("bob")
+        login_as_freeipa(self.client, "bob")
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=bob),
@@ -3958,13 +2812,16 @@ class OrganizationUserViewsTests(TestCase):
         ):
             resp = self.client.get(reverse("organization-detail", args=[org.pk]))
             self.assertEqual(resp.status_code, 200)
-            self.assertContains(resp, 'data-bs-target="#organization-delete-modal"')
-            self.assertContains(resp, 'id="organization-delete-modal"')
+            self.assertContains(
+                resp,
+                f'data-organization-delete-api-url="{reverse("api-organization-delete", args=[org.pk])}"',
+            )
+            self.assertContains(resp, f'data-organization-delete-done-url="{reverse("organizations")}"')
 
-            resp = self.client.post(reverse("organization-delete", args=[org.pk]), follow=False)
+            resp = self.client.post(reverse("api-organization-delete", args=[org.pk]))
 
-        self.assertEqual(resp.status_code, 302)
-        self.assertEqual(resp["Location"], reverse("organizations"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json(), {"ok": True})
         self.assertFalse(Organization.objects.filter(pk=org.pk).exists())
         self.assertTrue(
             MembershipLog.objects.filter(
@@ -4025,12 +2882,12 @@ class OrganizationUserViewsTests(TestCase):
                 "c": ["US"],
             },
         )
-        self._login_as_freeipa_user("bob")
+        login_as_freeipa(self.client, "bob")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=bob):
             with patch("core.views_organizations.Organization.delete", side_effect=RuntimeError("delete failed")):
                 with self.assertRaises(RuntimeError):
-                    self.client.post(reverse("organization-delete", args=[org.pk]), follow=False)
+                    self.client.post(reverse("api-organization-delete", args=[org.pk]))
 
         org.refresh_from_db()
         pending_req.refresh_from_db()
@@ -4049,13 +2906,121 @@ class OrganizationUserViewsTests(TestCase):
         )
 
         alice = FreeIPAUser("alice", {"uid": ["alice"], "mail": ["alice@example.com"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=alice):
-            resp = self.client.post(reverse("organization-delete", args=[org.pk]), follow=False)
+            resp = self.client.post(reverse("api-organization-delete", args=[org.pk]))
+            get_resp = self.client.get(reverse("api-organization-delete", args=[org.pk]))
 
         self.assertEqual(resp.status_code, 404)
+        self.assertFalse(resp.json()["ok"])
+        self.assertEqual(get_resp.status_code, 405)
         self.assertTrue(Organization.objects.filter(pk=org.pk).exists())
+
+    def test_delete_org_keeps_it_when_freeipa_group_removal_fails(self) -> None:
+        from core.models import MembershipType, Organization
+
+        ensure_core_categories()
+        org = Organization.objects.create(name="AlmaLinux", representative="bob")
+        bob = FreeIPAUser("bob", {"uid": ["bob"], "mail": ["bob@example.com"], "memberof_group": [], "c": ["US"]})
+        login_as_freeipa(self.client, "bob")
+        membership_type, _ = MembershipType.objects.update_or_create(
+            code="gold",
+            defaults={"name": "Gold", "category_id": "sponsorship", "group_cn": "sponsor-group", "enabled": True},
+        )
+        Membership.objects.create(target_organization=org, membership_type=membership_type, expires_at=FAR_FUTURE)
+
+        with (
+            patch("core.freeipa.user.FreeIPAUser.get", return_value=bob),
+            patch("core.membership.revoke_membership_group_access", return_value=False),
+        ):
+            resp = self.client.post(reverse("api-organization-delete", args=[org.pk]))
+
+        self.assertEqual(resp.status_code, 502)
+        self.assertEqual(
+            resp.json(), {"ok": False, "error": "Failed to remove the representative from the FreeIPA group."}
+        )
+        self.assertTrue(Organization.objects.filter(pk=org.pk).exists())
+
+    def _org_with_sponsorship_and_mirror(self, *, mirror_expires_at: datetime.datetime) -> object:
+        from core.models import MembershipType, Organization
+
+        ensure_core_categories()
+        org = Organization.objects.create(name="AlmaLinux", representative="bob")
+        gold, _ = MembershipType.objects.update_or_create(
+            code="gold",
+            defaults={"name": "Gold", "category_id": "sponsorship", "group_cn": "sponsor-group", "enabled": True},
+        )
+        mirror, _ = MembershipType.objects.update_or_create(
+            code="mirror",
+            defaults={"name": "Mirror", "category_id": "mirror", "group_cn": "mirror-group", "enabled": True},
+        )
+        Membership.objects.create(target_organization=org, membership_type=gold, expires_at=FAR_FUTURE)
+        Membership.objects.create(target_organization=org, membership_type=mirror, expires_at=mirror_expires_at)
+        login_as_freeipa(self.client, "bob")
+        return org
+
+    def test_delete_org_logs_each_termination_whose_access_was_already_revoked(self) -> None:
+        from core.models import MembershipLog, Organization
+
+        org = self._org_with_sponsorship_and_mirror(mirror_expires_at=FAR_FUTURE)
+        bob = FreeIPAUser(
+            "bob",
+            {"uid": ["bob"], "mail": ["bob@example.com"], "memberof_group": ["sponsor-group", "mirror-group"], "c": ["US"]},
+        )
+
+        def remove_from_group(user: FreeIPAUser, *, group_name: str) -> None:
+            if group_name == "mirror-group":
+                raise RuntimeError("FreeIPA unavailable")
+
+        with (
+            patch("core.freeipa.user.FreeIPAUser.get", return_value=bob),
+            patch.object(FreeIPAUser, "remove_from_group", autospec=True, side_effect=remove_from_group),
+        ):
+            resp = self.client.post(reverse("api-organization-delete", args=[org.pk]))
+
+        self.assertEqual(resp.status_code, 502)
+        self.assertTrue(Organization.objects.filter(pk=org.pk).exists())
+        # The gold group was already removed in FreeIPA, so its termination must be on record.
+        self.assertEqual(
+            list(
+                MembershipLog.objects.filter(target_organization=org, action=MembershipLog.Action.terminated)
+                .values_list("membership_type_id", flat=True)
+            ),
+            ["gold"],
+        )
+
+    def test_delete_org_does_not_log_expired_memberships_as_terminated(self) -> None:
+        from core.models import MembershipLog, Organization
+
+        org = self._org_with_sponsorship_and_mirror(
+            mirror_expires_at=timezone.now() - datetime.timedelta(days=1),
+        )
+        bob = FreeIPAUser(
+            "bob",
+            {"uid": ["bob"], "mail": ["bob@example.com"], "memberof_group": ["sponsor-group", "mirror-group"], "c": ["US"]},
+        )
+
+        with (
+            patch("core.freeipa.user.FreeIPAUser.get", return_value=bob),
+            patch.object(FreeIPAUser, "remove_from_group", autospec=True) as remove_from_group,
+        ):
+            resp = self.client.post(reverse("api-organization-delete", args=[org.pk]))
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertFalse(Organization.objects.filter(pk=org.pk).exists())
+        self.assertEqual(
+            list(
+                MembershipLog.objects.filter(deleted_organization_id=org.pk, action=MembershipLog.Action.terminated)
+                .values_list("membership_type_id", flat=True)
+            ),
+            ["gold"],
+        )
+        # The expired row still holds FreeIPA access until cleanup runs; deleting it must not orphan that.
+        self.assertEqual(
+            sorted(call.kwargs["group_name"] for call in remove_from_group.call_args_list),
+            ["mirror-group", "sponsor-group"],
+        )
 
     def test_sponsorship_uninterrupted_extension_preserves_created_at(self) -> None:
         import datetime
@@ -4160,47 +3125,6 @@ class OrganizationUserViewsTests(TestCase):
         current = Membership.objects.get(target_organization=org)
         self.assertEqual(current.created_at, after_expiry_at)
 
-    def test_representative_cannot_extend_expired_sponsorship(self) -> None:
-        import datetime
-
-        from core.models import Membership, MembershipRequest, MembershipType, Organization
-
-        MembershipType.objects.update_or_create(
-            code="gold",
-            defaults={
-                "name": "Gold Sponsor Member",
-                "category_id": "sponsorship",
-                "sort_order": 2,
-                "enabled": True,
-            },
-        )
-
-        org = Organization.objects.create(
-            name="AlmaLinux",
-            representative="bob",
-        )
-
-        expired_at = timezone.now() - datetime.timedelta(days=1)
-        Membership.objects.create(
-            target_organization=org,
-            membership_type_id="gold",
-            expires_at=expired_at,
-        )
-
-        bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("bob")
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=bob):
-            resp = self.client.post(reverse("organization-sponsorship-extend", args=[org.pk]), follow=False)
-
-        self.assertEqual(resp.status_code, 302)
-        self.assertFalse(
-            MembershipRequest.objects.filter(
-                requested_organization=org,
-                status=MembershipRequest.Status.pending,
-            ).exists()
-        )
-
     def test_non_representative_cannot_view_org_detail(self) -> None:
         from core.models import MembershipType, Organization
 
@@ -4228,144 +3152,12 @@ class OrganizationUserViewsTests(TestCase):
         )
 
         alice = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=alice):
             resp = self.client.get(reverse("organization-detail", args=[org.pk]))
 
         self.assertEqual(resp.status_code, 404)
-
-    def test_non_representative_cannot_edit_org(self) -> None:
-        from core.models import MembershipType, Organization
-
-        MembershipType.objects.update_or_create(
-            code="silver",
-            defaults={
-                "name": "Silver Sponsor Member",
-                "category_id": "sponsorship",
-                "sort_order": 1,
-                "enabled": True,
-            },
-        )
-
-        Organization.objects.create(
-            name="AlmaLinux",
-            business_contact_name="Business Person",
-            business_contact_email="contact@almalinux.org",
-            pr_marketing_contact_name="PR Person",
-            pr_marketing_contact_email="pr@almalinux.org",
-            technical_contact_name="Tech Person",
-            technical_contact_email="tech@almalinux.org",
-            website_logo="https://example.com/logo-options",
-            website="https://almalinux.org/",
-            representative="bob",
-        )
-
-    def test_committee_with_change_membership_can_edit_org_and_manage_representatives(self) -> None:
-        from core.models import MembershipType, Organization
-
-        MembershipType.objects.update_or_create(
-            code="silver",
-            defaults={
-                "name": "Silver Sponsor Member",
-                "description": "Silver Sponsor Member (Annual dues: $2,500 USD)",
-                "category_id": "sponsorship",
-                "sort_order": 1,
-                "enabled": True,
-            },
-        )
-
-        org = Organization.objects.create(
-            name="AlmaLinux",
-            business_contact_name="Business Person",
-            business_contact_email="contact@almalinux.org",
-            pr_marketing_contact_name="PR Person",
-            pr_marketing_contact_email="pr@almalinux.org",
-            technical_contact_name="Tech Person",
-            technical_contact_email="tech@almalinux.org",
-            website_logo="https://example.com/logo-options",
-            website="https://almalinux.org/",
-            representative="bob",
-        )
-
-        FreeIPAPermissionGrant.objects.get_or_create(
-            permission=ASTRA_CHANGE_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="reviewer",
-        )
-        FreeIPAPermissionGrant.objects.get_or_create(
-            permission=ASTRA_VIEW_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="reviewer",
-        )
-
-        reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("reviewer")
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
-            resp = self.client.get(reverse("organization-edit", args=[org.pk]))
-            self.assertEqual(resp.status_code, 200)
-            self.assertContains(resp, 'name="representative"')
-            self.assertContains(resp, "select2.full")
-            self.assertContains(resp, "select2.css")
-
-            resp = self.client.post(
-                reverse("organization-edit", args=[org.pk]),
-                data={
-                    "business_contact_name": "Business Person",
-                    "business_contact_email": "contact@almalinux.org",
-                    "business_contact_phone": "",
-                    "pr_marketing_contact_name": "PR Person",
-                    "pr_marketing_contact_email": "pr@almalinux.org",
-                    "pr_marketing_contact_phone": "",
-                    "technical_contact_name": "Tech Person",
-                    "technical_contact_email": "tech@almalinux.org",
-                    "technical_contact_phone": "",
-                    "name": "AlmaLinux",
-                    "website_logo": "https://example.com/logo-options",
-                    "website": "https://almalinux.org/",
-                    "country_code": "US",
-                    "representative": "carol",
-                },
-                follow=False,
-            )
-        self.assertEqual(resp.status_code, 302)
-
-        org.refresh_from_db()
-        self.assertEqual(org.representative, "carol")
-
-    def test_committee_can_edit_unclaimed_org_without_representative(self) -> None:
-        from core.models import Organization
-
-        organization = Organization.objects.create(
-            name="Unclaimed Editable",
-            business_contact_name="Business",
-            business_contact_email="business@example.com",
-            website_logo="https://example.com/logo-options",
-            website="https://example.com/",
-            representative="",
-        )
-
-        FreeIPAPermissionGrant.objects.get_or_create(
-            permission=ASTRA_CHANGE_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="reviewer",
-        )
-
-        reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("reviewer")
-
-        payload = self._valid_org_payload(name="Unclaimed Editable Updated")
-        payload["representative"] = ""
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
-            response = self.client.post(reverse("organization-edit", args=[organization.pk]), data=payload, follow=False)
-
-        self.assertEqual(response.status_code, 302)
-        organization.refresh_from_db()
-        self.assertEqual(organization.name, "Unclaimed Editable Updated")
-        self.assertEqual(organization.representative, "")
-        self.assertEqual(organization.status, Organization.Status.unclaimed)
 
     def test_deleting_organization_ignores_open_membership_requests_and_keeps_audit_logs(self) -> None:
         from core.models import MembershipLog, MembershipRequest, MembershipType, Organization
@@ -4414,12 +3206,7 @@ class OrganizationUserViewsTests(TestCase):
             status=MembershipRequest.Status.on_hold,
             responses=[{"Additional Information": "Please consider our updated sponsorship level."}],
         )
-        MembershipLog.create_for_request(
-            actor_username="bob",
-            target_organization=org,
-            membership_type=membership_type,
-            membership_request=pending_req,
-        )
+        MembershipLog.create_for_request(membership_request=pending_req, actor_username="bob")
 
         bob = FreeIPAUser(
             "bob",
@@ -4430,13 +3217,12 @@ class OrganizationUserViewsTests(TestCase):
                 "c": ["US"],
             },
         )
-        self._login_as_freeipa_user("bob")
+        login_as_freeipa(self.client, "bob")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=bob):
-            resp = self.client.post(reverse("organization-delete", args=[org.pk]), follow=False)
+            resp = self.client.post(reverse("api-organization-delete", args=[org.pk]))
 
-        self.assertEqual(resp.status_code, 302)
-        self.assertEqual(resp["Location"], reverse("organizations"))
+        self.assertEqual(resp.status_code, 200)
 
         pending_req.refresh_from_db()
         on_hold_req.refresh_from_db()
@@ -4446,247 +3232,3 @@ class OrganizationUserViewsTests(TestCase):
         self.assertIsNone(pending_req.requested_organization_id)
         self.assertIsNone(on_hold_req.requested_organization_id)
         self.assertTrue(MembershipLog.objects.filter(membership_request_id=pending_req.pk).exists())
-
-    def test_user_can_create_organization_and_becomes_representative(self) -> None:
-        bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("bob")
-
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=bob),
-            patch("core.views_utils.has_signed_coc", return_value=True),
-        ):
-            resp = self.client.get(reverse("organization-create"))
-        self.assertEqual(resp.status_code, 200)
-
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=bob),
-            patch("core.views_utils.has_signed_coc", return_value=True),
-        ):
-            resp = self.client.post(
-                reverse("organization-create"),
-                data={
-                    "name": "AlmaLinux",
-                    "country_code": "US",
-                    "business_contact_name": "Business Person",
-                    "business_contact_email": "contact@almalinux.org",
-                    "business_contact_phone": "",
-                    "pr_marketing_contact_name": "PR Person",
-                    "pr_marketing_contact_email": "pr@almalinux.org",
-                    "pr_marketing_contact_phone": "",
-                    "technical_contact_name": "Tech Person",
-                    "technical_contact_email": "tech@almalinux.org",
-                    "technical_contact_phone": "",
-                    "website_logo": "https://example.com/logo-options",
-                    "website": "https://almalinux.org/",
-                },
-                follow=False,
-            )
-
-        self.assertEqual(resp.status_code, 302)
-
-        from core.models import Organization
-
-        created = Organization.objects.get(name="AlmaLinux")
-        self.assertEqual(created.representative, "bob")
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=bob):
-            resp = self.client.get(reverse("organizations"))
-            api_resp = self.client.get(reverse("api-organizations"), HTTP_ACCEPT="application/json")
-        self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, "data-organizations-root")
-        self.assertEqual(api_resp.status_code, 200)
-        self.assertEqual(api_resp.json()["my_organization"]["id"], created.pk)
-        self.assertEqual(api_resp.json()["my_organization"]["name"], "AlmaLinux")
-        self.assertTrue(api_resp.json()["my_organization"]["link_to_detail"])
-
-    def test_organization_create_redirects_creator_to_membership_request(self) -> None:
-        from core.models import MembershipType, Organization
-
-        MembershipType.objects.update_or_create(
-            code="silver",
-            defaults={
-                "name": "Silver Sponsor Member",
-                "description": "Silver Sponsor Member (Annual dues: $2,500 USD)",
-                "category_id": "sponsorship",
-                "sort_order": 1,
-                "enabled": True,
-            },
-        )
-
-        bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("bob")
-
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=bob),
-            patch("core.views_utils.has_signed_coc", return_value=True),
-        ):
-            resp = self.client.post(
-                reverse("organization-create"),
-                data={
-                    "name": "AlmaLinux",
-                    "country_code": "US",
-                    "business_contact_name": "Business Person",
-                    "business_contact_email": "contact@almalinux.org",
-                    "business_contact_phone": "",
-                    "pr_marketing_contact_name": "PR Person",
-                    "pr_marketing_contact_email": "pr@almalinux.org",
-                    "pr_marketing_contact_phone": "",
-                    "technical_contact_name": "Tech Person",
-                    "technical_contact_email": "tech@almalinux.org",
-                    "technical_contact_phone": "",
-                    "website_logo": "https://example.com/logo-options",
-                    "website": "https://almalinux.org/",
-                },
-                follow=False,
-            )
-
-        self.assertEqual(resp.status_code, 302)
-        created = Organization.objects.get(name="AlmaLinux")
-        self.assertEqual(
-            resp["Location"],
-            reverse("organization-membership-request", args=[created.pk]),
-        )
-
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=bob),
-            patch("core.views_utils.has_signed_coc", return_value=True),
-        ):
-            request_resp = self.client.get(reverse("organization-membership-request", args=[created.pk]))
-        self.assertEqual(request_resp.status_code, 200)
-        self.assertContains(request_resp, "Request Membership")
-
-    def test_org_edit_highlights_contact_tabs_with_validation_errors(self) -> None:
-        from core.models import Organization
-
-        org = Organization.objects.create(
-            name="Acme",
-            website_logo="https://example.com/logo",
-            website="https://example.com/",
-            representative="bob",
-        )
-
-        bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("bob")
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=bob):
-            resp = self.client.post(
-                reverse("organization-edit", args=[org.pk]),
-                data={
-                    # Trigger errors across all contact tabs: required business
-                    # fields + invalid optional emails for marketing/technical.
-                    "name": "Acme",
-                    "website_logo": "https://example.com/logo",
-                    "website": "https://example.com/",
-                    "country_code": "US",
-                    "pr_marketing_contact_email": "not-an-email",
-                    "technical_contact_email": "not-an-email",
-                },
-                follow=False,
-            )
-
-        self.assertEqual(resp.status_code, 200)
-        body = resp.content.decode("utf-8")
-
-        for tab_id in (
-            'id="contacts-business-tab"',
-            'id="contacts-marketing-tab"',
-            'id="contacts-technical-tab"',
-        ):
-            idx = body.find(tab_id)
-            self.assertNotEqual(idx, -1)
-            window = body[max(0, idx - 200) : idx + 200]
-            self.assertIn("alx-tab-error", window)
-
-    def test_membership_admin_creating_org_for_other_rep_redirects_to_detail_not_manage(self) -> None:
-        from core.models import FreeIPAPermissionGrant, Organization
-
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_ADD_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="reviewer",
-        )
-
-        reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "mail": ["reviewer@example.com"], "memberof_group": [], "c": ["US"]})
-        bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("reviewer")
-
-        def fake_get(username: str, *, respect_privacy: bool = True) -> FreeIPAUser | None:
-            if username == "reviewer":
-                return reviewer
-            if username == "bob":
-                return bob
-            return None
-
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=fake_get),
-            patch("core.views_utils.has_signed_coc", return_value=True),
-        ):
-            resp = self.client.post(
-                reverse("organization-create"),
-                data={
-                    "representative": "bob",
-                    "name": "Acme",
-                    "country_code": "US",
-                    "business_contact_name": "Business Person",
-                    "business_contact_email": "contact@example.com",
-                    "business_contact_phone": "",
-                    "pr_marketing_contact_name": "PR Person",
-                    "pr_marketing_contact_email": "pr@example.com",
-                    "pr_marketing_contact_phone": "",
-                    "technical_contact_name": "Tech Person",
-                    "technical_contact_email": "tech@example.com",
-                    "technical_contact_phone": "",
-                    "website_logo": "https://example.com/logo-options",
-                    "website": "https://example.com/",
-                },
-                follow=True,
-            )
-
-        self.assertEqual(resp.status_code, 200)
-        created = Organization.objects.get(name="Acme")
-        self.assertEqual(created.representative, "bob")
-        self.assertContains(resp, reverse("organization-detail", args=[created.pk]))
-        self.assertContains(resp, "Membership")
-
-    def test_org_create_highlights_contact_tabs_with_validation_errors(self) -> None:
-        bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("bob")
-
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=bob),
-            patch("core.views_utils.has_signed_coc", return_value=True),
-        ):
-            resp = self.client.post(
-                reverse("organization-create"),
-                data={
-                    # Trigger errors across all contact tabs: required business
-                    # fields + invalid optional emails for marketing/technical.
-                    "name": "AlmaLinux",
-                    "website_logo": "https://example.com/logo-options",
-                    "website": "https://almalinux.org/",
-                    "country_code": "US",
-                    "pr_marketing_contact_email": "not-an-email",
-                    "technical_contact_email": "not-an-email",
-                },
-                follow=False,
-            )
-
-        self.assertEqual(resp.status_code, 200)
-        body = resp.content.decode("utf-8")
-
-        for tab_id in (
-            'id="contacts-business-tab"',
-            'id="contacts-marketing-tab"',
-            'id="contacts-technical-tab"',
-        ):
-            idx = body.find(tab_id)
-            self.assertNotEqual(idx, -1)
-            window = body[max(0, idx - 200) : idx + 200]
-            self.assertIn("alx-tab-error", window)
-
-    def test_contacts_tab_error_style_defined(self) -> None:
-        css_path = finders.find("core/css/base.css")
-        self.assertIsNotNone(css_path)
-
-        css = Path(css_path).read_text(encoding="utf-8")
-        self.assertIn(".nav-tabs .nav-link.alx-tab-error", css)

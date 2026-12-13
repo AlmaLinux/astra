@@ -32,9 +32,6 @@ const bootstrap: MembershipAuditLogBootstrap = {
   initialQ: "",
   initialUsername: "",
   initialOrganization: "",
-  userProfileUrlTemplate: "/user/__username__/",
-  organizationDetailUrlTemplate: "/organization/__organization_id__/",
-  membershipRequestDetailUrlTemplate: "/membership/request/__request_id__/",
 };
 
 describe("MembershipAuditLogPage", () => {
@@ -48,8 +45,8 @@ describe("MembershipAuditLogPage", () => {
       return new Response(
         JSON.stringify({
           draw: 1,
-          recordsTotal: 1,
-          recordsFiltered: 1,
+          records_total: 1,
+          records_filtered: 1,
           data: [
             {
               log_id: 10,
@@ -58,8 +55,7 @@ describe("MembershipAuditLogPage", () => {
               target: {
                 kind: "user",
                 id: null,
-                label: "alice",
-                secondary_label: "",
+                name: "alice",
                 deleted: false,
               },
               membership_name: "Individual",
@@ -106,7 +102,7 @@ describe("MembershipAuditLogPage", () => {
     const base = {
       created_at: "2026-10-18T10:00:00+00:00",
       actor_username: "committee",
-      target: { kind: "organization", id: 3, label: "CERN", secondary_label: "", deleted: false },
+      target: { kind: "organization", id: 3, name: "CERN",deleted: false },
       membership_name: "Gold Sponsor",
       expires_at: "2027-01-12T23:59:59+00:00",
       request: { request_id: 194, responses: [] },
@@ -119,8 +115,8 @@ describe("MembershipAuditLogPage", () => {
     };
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
       draw: 1,
-      recordsTotal: 6,
-      recordsFiltered: 6,
+      records_total: 6,
+      records_filtered: 6,
       data: [
         { ...base, log_id: 1, action: "approved" },
         { ...base, log_id: 2, action: "expiry_changed", previous_expires_at: "2026-11-18T23:59:59+00:00" },
@@ -150,13 +146,13 @@ describe("MembershipAuditLogPage", () => {
   it("labels dues changes and links them to the request of the term they change", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
       draw: 1,
-      recordsTotal: 1,
-      recordsFiltered: 1,
+      records_total: 1,
+      records_filtered: 1,
       data: [{
         log_id: 11,
         created_at: "2026-10-15T19:08:00+00:00",
         actor_username: "committee",
-        target: { kind: "organization", id: 3, label: "CERN", secondary_label: "", deleted: false },
+        target: { kind: "organization", id: 3, name: "CERN",deleted: false },
         membership_name: "Platinum Sponsor",
         action: "dues_changed",
         expires_at: "2027-01-12T23:59:59+00:00",
@@ -175,14 +171,14 @@ describe("MembershipAuditLogPage", () => {
   it("labels invoice renders and links the stored PDF", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
       draw: 1,
-      recordsTotal: 2,
-      recordsFiltered: 2,
+      records_total: 2,
+      records_filtered: 2,
       data: [
         {
           log_id: 13,
           created_at: "2026-10-18T10:00:00+00:00",
           actor_username: "rep1",
-          target: { kind: "organization", id: 3, label: "CERN", secondary_label: "", deleted: false },
+          target: { kind: "organization", id: 3, name: "CERN",deleted: false },
           membership_name: "Platinum Sponsor",
           action: "invoice_regenerated",
           expires_at: null,
@@ -193,7 +189,7 @@ describe("MembershipAuditLogPage", () => {
           log_id: 12,
           created_at: "2026-10-17T10:00:00+00:00",
           actor_username: "-",
-          target: { kind: "organization", id: null, label: "Gone Corp", secondary_label: "", deleted: true },
+          target: { kind: "organization", id: null, name: "Gone Corp",deleted: true },
           membership_name: "Platinum Sponsor",
           action: "invoice_generated",
           expires_at: null,
@@ -219,13 +215,13 @@ describe("MembershipAuditLogPage", () => {
   it("shows who a representative change replaced", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
       draw: 1,
-      recordsTotal: 1,
-      recordsFiltered: 1,
+      records_total: 1,
+      records_filtered: 1,
       data: [{
         log_id: 14,
         created_at: "2026-10-18T10:00:00+00:00",
         actor_username: "committee",
-        target: { kind: "organization", id: 3, label: "CERN", secondary_label: "", deleted: false },
+        target: { kind: "organization", id: 3, name: "CERN",deleted: false },
         membership_name: "Platinum Sponsor",
         action: "representative_changed",
         expires_at: null,
@@ -248,7 +244,7 @@ describe("MembershipAuditLogPage", () => {
   it("links the actor to their profile unless it is the system", async () => {
     const row = {
       created_at: "2026-10-18T10:00:00+00:00",
-      target: { kind: "organization", id: 3, label: "CERN", secondary_label: "", deleted: false },
+      target: { kind: "organization", id: 3, name: "CERN",deleted: false },
       membership_name: "Platinum Sponsor",
       action: "ignored",
       expires_at: null,
@@ -262,8 +258,8 @@ describe("MembershipAuditLogPage", () => {
     };
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
       draw: 1,
-      recordsTotal: 3,
-      recordsFiltered: 3,
+      records_total: 3,
+      records_filtered: 3,
       data: [
         { ...row, log_id: 1, actor_username: "reviewer" },
         { ...row, log_id: 2, actor_username: "-" },
@@ -287,13 +283,13 @@ describe("MembershipAuditLogPage", () => {
   it("does not link a missing representative", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
       draw: 1,
-      recordsTotal: 1,
-      recordsFiltered: 1,
+      records_total: 1,
+      records_filtered: 1,
       data: [{
         log_id: 15,
         created_at: "2026-10-18T10:00:00+00:00",
         actor_username: "bob",
-        target: { kind: "organization", id: 3, label: "CERN", secondary_label: "", deleted: false },
+        target: { kind: "organization", id: 3, name: "CERN",deleted: false },
         membership_name: "Platinum Sponsor",
         action: "representative_changed",
         expires_at: null,
@@ -324,8 +320,8 @@ describe("MembershipAuditLogPage", () => {
         return new Response(
           JSON.stringify({
             draw: 1,
-            recordsTotal: 1,
-            recordsFiltered: 1,
+            records_total: 1,
+            records_filtered: 1,
             data: [
               {
                 log_id: 11,
@@ -334,8 +330,7 @@ describe("MembershipAuditLogPage", () => {
                 target: {
                   kind: "user",
                   id: null,
-                  label: "alice",
-                  secondary_label: "",
+                  name: "alice",
                   deleted: false,
                 },
                 membership_name: "Individual",
@@ -383,8 +378,8 @@ describe("MembershipAuditLogPage", () => {
         return new Response(
           JSON.stringify({
             draw: 1,
-            recordsTotal: 0,
-            recordsFiltered: 0,
+            records_total: 0,
+            records_filtered: 0,
             data: [],
             echoedUrl: url,
           }),
@@ -427,8 +422,8 @@ describe("MembershipAuditLogPage", () => {
       return new Response(
         JSON.stringify({
           draw: 1,
-          recordsTotal: 0,
-          recordsFiltered: 0,
+          records_total: 0,
+          records_filtered: 0,
           data: [],
           echoedUrl: url,
         }),

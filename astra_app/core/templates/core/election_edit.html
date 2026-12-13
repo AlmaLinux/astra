@@ -5,21 +5,10 @@
 
 {% block extra_head %}
   {{ block.super }}
-  {% vite_hmr_client %}
   {% vite_asset 'src/entrypoints/electionEdit.ts' %}
   <link rel="stylesheet" href="{% static 'admin/css/vendor/select2/select2.css' %}">
   <link rel="stylesheet" href="{% static 'core/css/select2_overrides.css' %}">
   {% include 'core/_templated_email_compose_assets_head.html' %}
-  <style>
-    #exclusion-groups-toggle .exclusion-groups-collapse-chevron {
-      display: inline-block;
-      transition: transform 150ms ease-in-out;
-    }
-
-    #exclusion-groups-toggle[aria-expanded="true"] .exclusion-groups-collapse-chevron {
-      transform: rotate(90deg);
-    }
-  </style>
 {% endblock %}
 
 {% block header %}
@@ -29,260 +18,29 @@
 {% block content %}
   <div
     data-election-edit-root
-    data-election-edit-min-membership-age-days="{{ eligibility_min_membership_age_days }}"
-  ></div>
-  <form method="post" id="election-edit-form" {% include 'core/_form_validation_attrs.html' with form=details_form %}>
-    {% csrf_token %}
-    <input type="hidden" name="action" id="election-edit-action" value="" />
-    <input type="hidden" name="email_save_mode" id="election-edit-email-save-mode" value="" />
-    <input type="hidden" id="election-edit-has-election" value="{% if election %}1{% else %}0{% endif %}" />
-    <input type="hidden" id="election-edit-original-email-template-id" value="{{ original_email_template_id }}" />
-
-    <div class="row">
-      <div class="col-lg-9">
-        <div class="card card-outline card-primary">
-          <div class="card-header d-flex align-items-center">
-            <h3 class="card-title mb-0">Election details</h3>
-            <span class="badge text-bg-warning ms-auto">draft</span>
-          </div>
-          <div class="card-body">
-            {% include 'core/_form_field.html' with field=details_form.name %}
-
-            {% include 'core/_form_field.html' with field=details_form.description %}
-
-            {% include 'core/_form_field.html' with field=details_form.url %}
-
-            <div class="row gx-2">
-              <div class="mb-3 col-md-6">
-                {% include 'core/_form_field_inner.html' with field=details_form.start_datetime %}
-                <small class="form-text text-muted" data-election-edit-start-cutoff-help></small>
-              </div>
-              {% include 'core/_form_field.html' with field=details_form.end_datetime wrapper_class='col-md-6' %}
-            </div>
-
-            <div class="row gx-2">
-              {% include 'core/_form_field.html' with field=details_form.number_of_seats wrapper_class='col-md-6' %}
-              <div class="mb-3 col-md-6">
-                <label class="form-label" for="{{ details_form.quorum.id_for_label }}">
-                  Quorum (%)
-                  {% include 'core/_form_field_required_indicator.html' with field=details_form.quorum %}
-                </label>
-                {{ details_form.quorum }}
-                {% if details_form.quorum.errors %}
-                  <div class="invalid-feedback">{{ details_form.quorum.errors }}</div>
-                {% endif %}
-                <div class="text-muted small mt-1">
-                  Minimum turnout percentage required by both voter count and vote weight; if not reached, the end date may be extended.
-                </div>
-              </div>
-            </div>
-
-            <div class="mb-3">
-              <label class="form-label" for="{{ details_form.eligible_group_cn.id_for_label }}">Eligible group (optional)</label>
-              {% include 'core/_form_field_inner.html' with field=details_form.eligible_group_cn show_label=0 show_help=0 %}
-              <div class="text-muted small mt-1">
-                If set, only members of this group will receive voting credentials when the election starts, and only members of this group can be candidates.
-              </div>
-            </div>
-
-            {% if details_form.non_field_errors %}<div class="text-danger">{{ details_form.non_field_errors }}</div>{% endif %}
-          </div>
-        </div>
-      </div>
-
-      <div class="col-lg-3">
-        <div class="card card-outline card-secondary">
-          <div class="card-body">
-            <button type="submit" data-allow-invalid-submit="true" class="btn btn-primary w-100" onclick="document.getElementById('election-edit-action').value='save_draft'" title="Save changes as a draft">
-              Save Draft
-            </button>
-
-            {% if not election %}
-              <div class="alert alert-info py-2 m-2">
-                Save the draft to enable starting the election.
-              </div>
-            {% else %}
-              <button
-                type="button"
-                class="btn btn-outline-danger w-100 mt-2"
-                data-bs-toggle="modal"
-                data-bs-target="#delete-draft-election-modal"
-                title="Delete this draft election"
-              >
-                Delete Draft
-              </button>
-
-              <div
-                class="mt-2"
-                data-election-start-automation-root
-                data-election-start-api-url="{% url 'api-election-start' election.id %}"
-                data-election-start-preview-api-url="{% url 'api-election-start-preview' election.id %}"
-                data-election-start-progress-api-url="{% url 'api-election-mail-progress' election.id %}?kind=start"
-                data-election-auto-start-api-url="{% url 'api-election-auto-start' election.id %}"
-                data-election-auto-start-enabled="{% if election.auto_start_enabled %}true{% else %}false{% endif %}"
-              ></div>
-
-              <div class="text-muted small mt-2">
-                Starting an election sends credential emails to all eligible voters and locks settings.
-              </div>
-            {% endif %}
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div class="row">
-      <div class="col-lg-12">
-        <div class="card card-outline card-warning">
-          <div class="card-header">
-            <h3 class="card-title">Candidates &amp; exclusion groups</h3>
-          </div>
-          <div class="card-body">
-            <div class="text-muted mb-3">Eligible members: <span class="js-eligible-voters-count">{{ eligible_voters_count }}</span></div>
-
-            {{ candidate_formset.management_form }}
-
-            <div class="table-responsive">
-              <table class="table table-sm">
-                <thead>
-                  <tr>
-                    <th style="width: 18%">Candidate</th>
-                    <th style="width: 18%">Nominated by</th>
-                    <th>Blurb</th>
-                    <th style="width: 22%">URL</th>
-                    <th style="width: 6%">Remove</th>
-                  </tr>
-                </thead>
-                <tbody id="candidates-formset-body">
-                  {% for f in candidate_formset.forms %}
-                    <tr class="candidate-form-row">
-                      <td>
-                        {{ f.id }}
-                        {% include 'core/_form_field_inner.html' with field=f.freeipa_username show_label=0 show_help=0 %}
-                      </td>
-                      <td>
-                        {% include 'core/_form_field_inner.html' with field=f.nominated_by show_label=0 show_help=0 %}
-                      </td>
-                      <td>
-                        {% include 'core/_form_field_inner.html' with field=f.description show_label=0 show_help=0 %}
-                      </td>
-                      <td>
-                        {% include 'core/_form_field_inner.html' with field=f.url show_label=0 show_help=0 %}
-                      </td>
-                      <td class="text-center">
-                        <div class="d-none">{{ f.DELETE }}</div>
-                        <button type="button" class="btn btn-sm btn-outline-danger election-edit-remove-row" title="Remove this candidate">Remove</button>
-                      </td>
-                    </tr>
-                  {% endfor %}
-                </tbody>
-              </table>
-            </div>
-
-            <button type="button" class="btn btn-outline-primary btn-sm" id="candidates-add-row" title="Add another candidate">Add candidate</button>
-
-            <template id="candidates-empty-form">
-              <tr class="candidate-form-row">
-                <td>
-                  {{ candidate_formset.empty_form.id }}
-                  {{ candidate_formset.empty_form.freeipa_username }}
-                </td>
-                <td>{{ candidate_formset.empty_form.nominated_by }}</td>
-                <td>{{ candidate_formset.empty_form.description }}</td>
-                <td>{{ candidate_formset.empty_form.url }}</td>
-                <td class="text-center">
-                  <div class="d-none">{{ candidate_formset.empty_form.DELETE }}</div>
-                  <button type="button" class="btn btn-sm btn-outline-danger election-edit-remove-row" title="Remove this candidate">Remove</button>
-                </td>
-              </tr>
-            </template>
-
-            <hr />
-
-            <a class="text-muted" id="exclusion-groups-toggle" data-bs-toggle="collapse" href="#exclusion-groups-collapse" role="button" aria-expanded="false" aria-controls="exclusion-groups-collapse">
-              <span aria-hidden="true" class="me-1 exclusion-groups-collapse-chevron">▸</span>
-              Configure exclusion groups
-            </a>
-
-            <div class="collapse mt-2" id="exclusion-groups-collapse">
-              <div class="card card-body">
-                <p class="text-muted">This interface allows you to define mutual exclusion rules between candidates within an election.
-                  The AlmaLinux Bylaws state that "Only one Member which is part of a group of Related Companies
-                  shall be entitled to have a representative on the Board of Directors at one time."
-                </p>
-
-                {{ group_formset.management_form }}
-                <div class="table-responsive">
-                  <table class="table table-sm mb-2">
-                    <thead>
-                      <tr>
-                        <th style="width: 30%">Group Name</th>
-                        <th style="width: 12%">Max electable</th>
-                        <th>Candidates</th>
-                        <th style="width: 6%">Remove</th>
-                      </tr>
-                    </thead>
-                    <tbody id="groups-formset-body">
-                      {% for g in group_formset.forms %}
-                        <tr class="group-form-row">
-                          <td>
-                            {{ g.id }}
-                            {% include 'core/_form_field_inner.html' with field=g.name show_label=0 show_help=0 %}
-                          </td>
-                          <td>
-                            {% include 'core/_form_field_inner.html' with field=g.max_elected show_label=0 show_help=0 %}
-                          </td>
-                          <td>
-                            {% include 'core/_form_field_inner.html' with field=g.candidate_usernames show_label=0 show_help=0 %}
-                            {% if g.candidate_usernames.help_text %}<div class="text-muted small">{{ g.candidate_usernames.help_text }}</div>{% endif %}
-                          </td>
-                          <td class="text-center">
-                            <div class="d-none">{{ g.DELETE }}</div>
-                            <button type="button" class="btn btn-sm btn-outline-danger election-edit-remove-row" title="Remove this exclusion group">Remove</button>
-                          </td>
-                        </tr>
-                      {% endfor %}
-                    </tbody>
-                  </table>
-                </div>
-
-                <button type="button" class="btn btn-outline-primary btn-sm" id="groups-add-row" title="Add another exclusion group">Add exclusion group</button>
-
-                <template id="groups-empty-form">
-                  <tr class="group-form-row">
-                    <td>
-                      {{ group_empty_form.id }}
-                      {{ group_empty_form.name }}
-                    </td>
-                    <td>{{ group_empty_form.max_elected }}</td>
-                    <td>{{ group_empty_form.candidate_usernames }}</td>
-                    <td class="text-center">
-                      <div class="d-none">{{ group_empty_form.DELETE }}</div>
-                      <button type="button" class="btn btn-sm btn-outline-danger election-edit-remove-row" title="Remove this exclusion group">Remove</button>
-                    </td>
-                  </tr>
-                </template>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div class="row">
-      <div class="col-lg-12">
-        {% url 'election-email-render-preview' election_id=election.id|default:0 as compose_preview_url %}
-        {% include "core/_templated_email_compose.html" with card_title="Voting credential email" templates=templates form=email_form rendered_preview=rendered_preview available_variables=email_template_variables compose_description="Use election variables to personalize the subject and content." compose_preview_url=compose_preview_url %}
-      </div>
-    </div>
-
-    {% include "core/_modal_base.html" with modal_id="edit-template-changed-modal" title="Email template changed" body="You changed the email template selection. Do you want to save the new template + contents to this election, or keep the previously saved email configuration?" render_default_footer=1 cancel_title="Close dialog without saving" secondary_button_label="Keep previously saved email" secondary_button_id="edit-keep-existing-email-btn" secondary_button_title="Keep the existing email content" submit_label="Save template + contents" submit_button_id="edit-save-email-btn" submit_button_title="Save the new template and contents" %}
-  </form>
-
-  {% if election %}
-    {% include "core/_modal_confirm.html" with modal_id="delete-draft-election-modal" title="Delete draft election?" body="Delete this draft election?" action_url="" submit_label="Delete draft" submit_class="btn-danger" form_fields_template="core/_modal_confirm_fields.html" confirm_action="delete_draft" %}
-  {% endif %}
-
+    data-election-edit-api-url="{% url 'api-election-edit' election_id %}"
+    data-election-edit-save-api-url="{% url 'api-election-save-draft' election_id %}"
+    data-election-edit-eligible-users-search-api-url="{% url 'api-election-eligible-users-search' election_id %}"
+    data-election-edit-nomination-users-search-api-url="{% url 'api-election-nomination-users-search' election_id %}"
+    data-election-edit-groups-search-api-url="{% url 'api-election-eligible-groups-search' %}"
+    data-election-edit-email-template-api-url="{% url 'api-election-credential-email-template' election_id %}"
+    data-election-edit-email-preview-api-url="{% url 'api-election-email-render-preview' election_id %}"
+    {% if send_mail_can_add %}
+      data-election-edit-template-save-url-template="{{ email_template_save_url_template }}"
+      data-election-edit-template-save-as-url="{% url 'api-email-template-create' %}"
+    {% endif %}
+    {% if not is_create %}
+      data-election-edit-delete-api-url="{% url 'api-election-delete-draft' election_id %}"
+      data-election-edit-start-api-url="{% url 'api-election-start' election_id %}"
+      data-election-edit-start-preview-api-url="{% url 'api-election-start-preview' election_id %}"
+      data-election-edit-start-progress-api-url="{% url 'api-election-mail-progress' election_id %}?kind=start"
+      data-election-edit-auto-start-api-url="{% url 'api-election-auto-start' election_id %}"
+    {% endif %}
+    data-election-edit-url-template="{{ election_edit_url_template }}"
+    data-election-edit-elections-url="{% url 'elections' %}"
+  >
+    <div class="text-muted">Loading the election editor...</div>
+  </div>
 {% endblock %}
 
 {% block scripts %}

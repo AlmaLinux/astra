@@ -1,28 +1,27 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 
+import { formatDateInputValue, shiftIsoDay } from "../shared/dateFormatting";
+import { errorMessage, getJson } from "../shared/http";
+import { buildRouteUrl, readRouteParams, syncHistory } from "../shared/routeQuery";
 import { renderMinutesHtml } from "./renderMinutes";
 import type { MembershipMinutesBootstrap, MinutesData } from "./types";
-import { buildDateRangeSearch, parseDateRangeFromSearch } from "./urlState";
 
 const props = defineProps<{
   bootstrap: MembershipMinutesBootstrap;
 }>();
 
-function isoDaysAgo(days: number): string {
-  const date = new Date();
-  date.setUTCDate(date.getUTCDate() - days);
-  return date.toISOString().slice(0, 10);
-}
-
 // Today (UTC), used to prevent selecting an end date in the future.
-const today = isoDaysAgo(0);
+const today = formatDateInputValue(new Date().toISOString());
 
-// A shared link may prefill the range via ?start=&end=; otherwise default to the
-// last 30 days.
-const initialRange = parseDateRangeFromSearch(window.location.search);
-const startDate = ref(initialRange?.start ?? isoDaysAgo(30));
-const endDate = ref(initialRange?.end ?? today);
+// A shared link may prefill the range via ?start=&end= (valid ISO days, start not after end);
+// otherwise default to the last 30 days.
+const routeParams = readRouteParams(window.location.href);
+const routeStart = routeParams.get("start") ?? "";
+const routeEnd = routeParams.get("end") ?? "";
+const hasRouteRange = shiftIsoDay(routeStart, 0) !== "" && shiftIsoDay(routeEnd, 0) !== "" && routeStart <= routeEnd;
+const startDate = ref(hasRouteRange ? routeStart : shiftIsoDay(today, -30));
+const endDate = ref(hasRouteRange ? routeEnd : today);
 
 const isLoading = ref(false);
 const error = ref<string | null>(null);
@@ -47,24 +46,17 @@ async function generate(): Promise<void> {
   minutesHtml.value = null;
 
   // Reflect the current range in the URL so the page can be shared as a link.
-  window.history.replaceState(
-    null,
-    "",
-    buildDateRangeSearch(startDate.value, endDate.value, window.location.search),
+  syncHistory(
+    buildRouteUrl(window.location.pathname, { start: startDate.value, end: endDate.value }, { currentUrl: window.location.href }),
+    false,
   );
 
   try {
     const url = `${props.bootstrap.apiUrl}?start=${encodeURIComponent(startDate.value)}&end=${encodeURIComponent(endDate.value)}`;
-    const response = await fetch(url, { headers: { Accept: "application/json" } });
-    if (!response.ok) {
-      const payload = (await response.json().catch(() => null)) as { error?: string } | null;
-      error.value = payload?.error ?? "Failed to generate minutes. Please try again.";
-      return;
-    }
-    const data = (await response.json()) as MinutesData;
-    minutesHtml.value = renderMinutesHtml(data);
-  } catch {
-    error.value = "Failed to generate minutes. Please try again.";
+    const data = await getJson<MinutesData>(url);
+    minutesHtml.value = renderMinutesHtml(data, props.bootstrap.requestUrlTemplate);
+  } catch (caught) {
+    error.value = errorMessage(caught, "Failed to generate minutes. Please try again.");
   } finally {
     isLoading.value = false;
   }
@@ -72,7 +64,7 @@ async function generate(): Promise<void> {
 
 // When arriving via a shared link with a valid range, generate immediately.
 onMounted(() => {
-  if (initialRange !== null) {
+  if (hasRouteRange) {
     void generate();
   }
 });

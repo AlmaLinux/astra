@@ -27,7 +27,6 @@ test("elections-ballot-verify-closed-public-state shows the recorded-and-locked 
 
 // As a user verifying a ballot receipt, I can use the ballot-verification route without leaving the browser shell blind to throttling or tally state.
 test("elections-ballot-verify-tallied-public-states distinguishes invalid, missing, tallied, and superseded receipts", async ({ page }) => {
-  const electionId = resetState.elections.detail_tallied_election.id;
   const talliedReceipt = resetState.receipts.verify_tallied_receipt.ballot_hash;
   const supersededReceipt = resetState.receipts.verify_superseded_receipt.ballot_hash;
   const missingReceipt = "a".repeat(64);

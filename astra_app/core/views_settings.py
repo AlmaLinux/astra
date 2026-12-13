@@ -1,5 +1,4 @@
 import base64
-import datetime
 import hashlib
 import io
 import logging
@@ -8,42 +7,38 @@ from base64 import b32encode
 from functools import partial
 from types import SimpleNamespace
 from typing import Any, Final
-from urllib.parse import quote
 
+import pyotp
+import qrcode
 import requests
 from django import forms
 from django.conf import settings
-from django.contrib import messages
-from django.contrib.auth.decorators import login_required
 from django.core import signing
 from django.core.cache import cache
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.db import IntegrityError, transaction
 from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
-from django.middleware.csrf import get_token
-from django.shortcuts import redirect, render
+from django.shortcuts import render
 from django.urls import reverse
 from django.utils import timezone
-from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.module_loading import import_string
-from django.views.decorators.csrf import csrf_protect
-from python_freeipa import ClientMeta, exceptions
+from django.views.decorators.cache import cache_control
+from django.views.decorators.http import require_GET
+from python_freeipa import exceptions
 
 from core import signals as astra_signals
 from core.account_deletion import get_account_deletion_blockers
 from core.agreements import (
     AgreementForUser,
-    _normalize_agreement_username,
-    _normalized_agreement_users,
     get_agreement_for_user,
     has_enabled_agreements,
     list_agreements_for_user,
 )
 from core.avatar_storage import avatar_path_handler
-from core.country_codes import is_valid_country_alpha2, normalize_country_alpha2
-from core.email_context import system_email_context, user_email_context
-from core.form_payloads import TEXT_INPUT_ATTRS, form_field_payload, form_payload
+from core.country_codes import country_code_status_from_user_data, is_valid_country_alpha2, normalize_country_alpha2
+from core.email_context import token_email_context, user_email_context
+from core.form_payloads import TEXT_INPUT_ATTRS, form_errors_response, form_field_payload, form_payload
 from core.forms_selfservice import (
     AccountDeletionRequestForm,
     EmailsForm,
@@ -59,18 +54,13 @@ from core.forms_selfservice import (
     normalize_locale_tag,
 )
 from core.freeipa.agreement import FreeIPAFASAgreement
-from core.freeipa.circuit_breaker import _freeipa_circuit_open
-from core.freeipa.client import _build_freeipa_client, _get_freeipa_client
-from core.freeipa.exceptions import FreeIPAOperationFailed
+from core.freeipa.circuit_breaker import freeipa_breaker
+from core.freeipa.client import _build_freeipa_client, _get_freeipa_client, _with_freeipa_service_client_retry
 from core.freeipa.user import DegradedFreeIPAUser, FreeIPAUser
-from core.freeipa.utils import _is_benign_membership_message
+from core.freeipa.utils import _first_attr_ci, _get_attr_ci
 from core.ipa_user_attrs import (
     _add_change,
     _add_change_list_setattr,
-    _add_change_setattr,
-    _data_get,
-    _first,
-    _form_label_for_attr,
     _get_full_user,
     _split_lines,
     _split_list_field,
@@ -80,25 +70,27 @@ from core.ipa_user_attrs import (
 )
 from core.ipa_utils import bool_from_ipa, bool_to_ipa
 from core.logging_extras import current_exception_log_fields, exception_log_fields
-from core.membership import get_valid_memberships, revoke_membership_group_access
+from core.membership import get_valid_memberships, terminate_membership
 from core.models import (
     AccountDeletionRequest,
     IPAUser,
     MembershipLog,
     MembershipTerminationFeedback,
     MembershipType,
-    privacy_reason_cleanup_due_at,
 )
-from core.rate_limit import allow_request
+from core.rate_limit import allow_request, request_client_ip
 from core.settings_tabs import is_settings_tab
-from core.signals import account_deletion_requested, membership_self_terminated
+from core.signals import membership_self_terminated, send_on_commit
 from core.templated_email import queue_templated_email
 from core.tokens import make_settings_email_validation_token, read_settings_email_validation_token
 from core.views_utils import (
     MSG_SERVICE_UNAVAILABLE,
     _normalize_str,
-    block_action_without_country_code,
+    country_code_required_message,
     get_username,
+    json_error,
+    json_get_only,
+    json_post_only,
     settings_context,
     settings_url,
 )
@@ -112,13 +104,75 @@ OTP_KEY_LENGTH: Final[int] = 35
 AVATAR_MAX_SIZE: Final[int] = 512
 
 
-class _SettingsImmediateResponse(Exception):
-    def __init__(self, response: HttpResponse) -> None:
-        self.response = response
+# (direct_updates, addattrs, setattrs, delattrs, old_country, new_country)
+type ProfileChanges = tuple[dict[str, object], list[str], list[str], list[str], str, str]
 
 
-def _block_settings_change_without_country_code(request: HttpRequest, *, user_data: dict | None) -> HttpResponse | None:
-    return block_action_without_country_code(request, user_data=user_data, action_label="change settings")
+# ---------------------------------------------------------------------------
+# JSON API plumbing
+# ---------------------------------------------------------------------------
+
+
+def _country_code_missing(user_data: dict | None) -> JsonResponse | None:
+    """Settings changes are blocked until the user has a valid country code (a compliance requirement)."""
+    if country_code_status_from_user_data(user_data).is_valid:
+        return None
+    return json_error(country_code_required_message("change settings"), status=400)
+
+
+def _settings_user(request: HttpRequest) -> FreeIPAUser | JsonResponse:
+    """Load the viewer's full FreeIPA record for a change, or the error explaining why changes can't be made now."""
+    if isinstance(request.user, DegradedFreeIPAUser) or freeipa_breaker.is_open():
+        return json_error(MSG_SERVICE_UNAVAILABLE, status=503)
+    try:
+        fu = _get_full_user(get_username(request))
+    except requests.exceptions.ConnectionError:
+        return json_error(MSG_SERVICE_UNAVAILABLE, status=503)
+    if not fu:
+        return json_error("Unable to load your FreeIPA profile.", status=503)
+    return fu
+
+
+def _update_failed_response(error: Exception, *, label: str, username: str) -> JsonResponse:
+    if isinstance(error, requests.exceptions.ConnectionError):
+        return json_error(MSG_SERVICE_UNAVAILABLE, status=503)
+    logger.exception("Failed to update %s username=%s", label, username, extra=exception_log_fields(error))
+    if settings.DEBUG:
+        return json_error(f"Failed to update {label} (debug): {error}", status=500)
+    return json_error(f"Failed to update {label} due to an internal error.", status=500)
+
+
+def _skipped_field_names(form: forms.Form, skipped_attrs: list[str], *, country_attr: str = "") -> list[str]:
+    """Name the form fields behind the FreeIPA attributes the server refused, so the UI can label them."""
+    field_names = {name.lower(): name for name in form.fields}
+    return ["country_code" if attr == country_attr else field_names.get(attr.lower(), attr) for attr in skipped_attrs]
+
+
+def _apply_attr_changes(
+    *,
+    username: str,
+    form: forms.Form,
+    label: str,
+    gate_user_data: dict | None,
+    addattrs: list[str],
+    setattrs: list[str],
+    delattrs: list[str],
+) -> JsonResponse:
+    """Save a settings tab's attribute changes, gated on a country code unless gate_user_data is None."""
+    if not (addattrs or setattrs or delattrs):
+        return JsonResponse({"ok": True, "changed": False, "skipped_fields": []})
+    if gate_user_data is not None and (blocked := _country_code_missing(gate_user_data)) is not None:
+        return blocked
+    try:
+        skipped, applied = _update_user_attrs(username, addattrs=addattrs, setattrs=setattrs, delattrs=delattrs)
+    except Exception as error:
+        return _update_failed_response(error, label=label, username=username)
+    return JsonResponse({"ok": True, "changed": applied, "skipped_fields": _skipped_field_names(form, skipped)})
+
+
+# ---------------------------------------------------------------------------
+# Shared builders
+# ---------------------------------------------------------------------------
 
 
 def _send_email_validation_email(
@@ -130,28 +184,22 @@ def _send_email_validation_email(
     email_to_validate: str,
 ) -> None:
     base_ctx = user_email_context(username=username)
-    token = make_settings_email_validation_token(
-        {"u": username, "a": attr, "v": email_to_validate}
-    )
-    validate_url = request.build_absolute_uri(reverse("settings-email-validate")) + f"?token={quote(token)}"
-    ttl_seconds = settings.EMAIL_VALIDATION_TOKEN_TTL_SECONDS
-    ttl_minutes = max(1, int((ttl_seconds + 59) / 60))
-    valid_until = timezone.now() + datetime.timedelta(seconds=ttl_seconds)
-    valid_until_utc = valid_until.astimezone(datetime.UTC).strftime("%Y-%m-%d %H:%M UTC")
-
     queue_templated_email(
         recipients=[email_to_validate],
         sender=settings.DEFAULT_FROM_EMAIL,
         template_name=settings.EMAIL_VALIDATION_EMAIL_TEMPLATE_NAME,
         context={
-            **system_email_context(),
             **base_ctx,
             "name": name or base_ctx["full_name"],
             "attr": attr,
             "email_to_validate": email_to_validate,
-            "validate_url": validate_url,
-            "ttl_minutes": ttl_minutes,
-            "valid_until_utc": valid_until_utc,
+            **token_email_context(
+                request=request,
+                url_name="settings-email-validate",
+                url_key="validate_url",
+                token=make_settings_email_validation_token({"u": username, "a": attr, "v": email_to_validate}),
+                ttl_seconds=settings.EMAIL_VALIDATION_TOKEN_TTL_SECONDS,
+            ),
         },
     )
 
@@ -206,125 +254,62 @@ def _avatar_provider_label(provider_path: str | None) -> str:
     return provider_path.rsplit(".", 1)[-1]
 
 
-def avatar_manage(request: HttpRequest) -> HttpResponse:
-    """Redirect the user to the appropriate place to manage their avatar."""
-
-    provider_path, _ = _detect_avatar_provider(request.user)
-    manage_url = _avatar_manage_url_for_provider(provider_path)
-    if manage_url:
-        return redirect(manage_url)
-
-    messages.info(request, "Your current avatar provider does not support direct avatar updates here.")
-    return redirect(settings_url(tab="profile"))
-
-
-@login_required
-def avatar_upload(request: HttpRequest) -> HttpResponse:
-    if request.method != "POST":
-        return redirect(settings_url(tab="profile"))
-
-    upload = request.FILES.get("avatar")
-    if not upload:
-        messages.error(request, "No avatar file provided.")
-        return redirect(settings_url(tab="profile"))
-
-    try:
-        from PIL import Image, ImageOps
-    except Exception:
-        messages.error(request, "Avatar uploads are unavailable (missing image library).")
-        return redirect(settings_url(tab="profile"))
-
-    try:
-        img = Image.open(upload)
-        img = ImageOps.exif_transpose(img)
-        if img.mode not in {"RGB", "RGBA"}:
-            img = img.convert("RGBA")
-
-        if max(img.size) > AVATAR_MAX_SIZE:
-            img.thumbnail((AVATAR_MAX_SIZE, AVATAR_MAX_SIZE), Image.Resampling.LANCZOS)
-
-        out = io.BytesIO()
-        img.save(out, format="PNG")
-        png_bytes = out.getvalue()
-    except Exception:
-        messages.error(request, "Invalid image file.")
-        return redirect(settings_url(tab="profile"))
-
-    key = avatar_path_handler(instance=SimpleNamespace(user=request.user), ext="png")
-
-    # Ensure deterministic overwrite even with storages that would otherwise
-    # auto-rename on collisions (e.g. FileSystemStorage).
-    try:
-        default_storage.delete(key)
-    except Exception:
-        pass
-
-    default_storage.save(key, ContentFile(png_bytes, name="avatar.png"))
-
+def _invalidate_avatar_cache(user: object) -> None:
     try:
         from avatar.utils import invalidate_cache
 
-        invalidate_cache(request.user)
+        invalidate_cache(user)
     except Exception:
         # Best-effort: cache keys depend on the django-avatar runtime and
-        # should never block avatar updates.
+        # should never block avatar changes.
         pass
 
-    messages.success(request, "Avatar updated.")
-    return redirect(settings_url(tab="profile"))
+
+def _country_attr() -> str:
+    return str(settings.SELF_SERVICE_ADDRESS_COUNTRY_ATTR).strip()
 
 
-@login_required
-def avatar_delete(request: HttpRequest) -> HttpResponse:
-    if request.method != "POST":
-        return redirect(settings_url(tab="profile"))
-
-    key = avatar_path_handler(instance=SimpleNamespace(user=request.user), ext="png")
-    try:
-        default_storage.delete(key)
-    except Exception:
-        messages.error(request, "Failed to delete avatar.")
-        return redirect(settings_url(tab="profile"))
-
-    try:
-        from avatar.utils import invalidate_cache
-
-        invalidate_cache(request.user)
-    except Exception:
-        # Best-effort: cache invalidation should never block deletion.
-        pass
-
-    messages.success(request, "Avatar deleted.")
-    return redirect(settings_url(tab="profile"))
+def _profile_initial(data: dict[str, Any], *, country_attr: str) -> dict[str, object]:
+    return {
+        "givenname": _first_attr_ci(data, "givenname", "") or "",
+        "sn": _first_attr_ci(data, "sn", "") or "",
+        "country_code": _first_attr_ci(data, country_attr, "") or "",
+        "fasPronoun": _value_to_csv(_get_attr_ci(data, "fasPronoun", "")),
+        "fasLocale": normalize_locale_tag(_first_attr_ci(data, "fasLocale", "") or ""),
+        "fasTimezone": _first_attr_ci(data, "fasTimezone", "") or "",
+        "fasWebsiteUrl": _value_to_text(_get_attr_ci(data, "fasWebsiteUrl", "")),
+        "fasRssUrl": _value_to_text(_get_attr_ci(data, "fasRssUrl", "")),
+        "fasIRCNick": _value_to_text(_get_attr_ci(data, "fasIRCNick", "")),
+        "fasGitHubUsername": _first_attr_ci(data, "fasGitHubUsername", "") or "",
+        "fasGitLabUsername": _first_attr_ci(data, "fasGitLabUsername", "") or "",
+    }
 
 
-type TokenDict = dict[str, Any]
+def _emails_initial(data: dict[str, Any]) -> dict[str, object]:
+    return {
+        "mail": _first_attr_ci(data, "mail", "") or "",
+        "fasRHBZEmail": _first_attr_ci(data, "fasRHBZEmail", "") or "",
+    }
 
 
-_SETTINGS_TAB_FORM_CONTEXT_KEYS: Final[dict[str, str | None]] = {
-    "profile": "profile_form",
-    "membership": None,
-    "privacy": "privacy_form",
-    "emails": "emails_form",
-    "keys": "keys_form",
-    "security": "password_form",
-    "agreements": None,
-}
+def _keys_initial(data: dict[str, Any]) -> dict[str, object]:
+    gpg = _get_attr_ci(data, "fasGPGKeyId", [])
+    ssh = _get_attr_ci(data, "ipasshpubkey", [])
+    if isinstance(gpg, str):
+        gpg = [gpg]
+    if isinstance(ssh, str):
+        ssh = [ssh]
+    return {
+        "fasGPGKeyId": "\n".join(gpg or []),
+        "ipasshpubkey": "\n".join(ssh or []),
+    }
 
 
-# ---------------------------------------------------------------------------
-# Per-tab change builders — shared between save-all and single-tab paths.
-# ---------------------------------------------------------------------------
+def _is_private(data: dict[str, Any]) -> bool:
+    return bool_from_ipa(_get_attr_ci(data, "fasIsPrivate", "FALSE"), default=False)
 
 
-def _form_error_map(form: object) -> dict[str, list[str]]:
-    errors: dict[str, list[str]] = {}
-    for field_name, field_errors in form.errors.items():
-        errors[str(field_name)] = [str(err) for err in field_errors]
-    return errors
-
-
-def _form_invalid_values(form: object, *, max_value_length: int = 200) -> dict[str, str]:
+def _form_invalid_values(form: forms.Form, *, max_value_length: int = 200) -> dict[str, str]:
     values: dict[str, str] = {}
     data = form.data
     for field_name in form.errors.keys():
@@ -346,39 +331,19 @@ def _form_invalid_values(form: object, *, max_value_length: int = 200) -> dict[s
     return values
 
 
-def _get_settings_tab_form(*, context: dict[str, object], tab_id: str) -> object | None:
-    form_key = _SETTINGS_TAB_FORM_CONTEXT_KEYS.get(str(tab_id))
-    if form_key is None:
-        return None
-    return context[form_key]
-
-
-def _log_invalid_form(*, form_label: str, username: str, form: object) -> None:
-    errors = _form_error_map(form)
+def _log_invalid_form(*, form_label: str, username: str, form: forms.Form) -> None:
+    errors = dict(form.errors)
     if not errors:
         return
 
-    invalid_values = _form_invalid_values(form)
     logger.warning(
         "%s form validation failed username=%s fields=%s errors=%s invalid_values=%s",
         form_label,
         username,
         sorted(errors.keys()),
         errors,
-        invalid_values,
+        _form_invalid_values(form),
     )
-
-
-def _log_invalid_profile_form(*, username: str, profile_form: ProfileForm) -> None:
-    _log_invalid_form(form_label="Profile", username=username, form=profile_form)
-
-
-def _log_invalid_emails_form(*, username: str, emails_form: EmailsForm) -> None:
-    _log_invalid_form(form_label="Emails", username=username, form=emails_form)
-
-
-def _log_invalid_keys_form(*, username: str, keys_form: KeysForm) -> None:
-    _log_invalid_form(form_label="Keys", username=username, form=keys_form)
 
 
 def _build_country_only_profile_changes_from_invalid_form(
@@ -387,7 +352,7 @@ def _build_country_only_profile_changes_from_invalid_form(
     profile_initial: dict[str, object],
     country_attr: str,
     country_attr_lower: str,
-) -> tuple[dict[str, object], list[str], list[str], list[str], str, str] | None:
+) -> ProfileChanges | None:
     """Return a country-only change set when only non-required fields are invalid.
 
     This lets users satisfy country-code requirements even when other profile
@@ -435,11 +400,8 @@ def _build_profile_changes(
     username: str,
     country_attr: str,
     country_attr_lower: str,
-) -> tuple[dict[str, object], list[str], list[str], list[str], str, str]:
-    """Build FreeIPA update lists for the profile tab.
-
-    Returns (direct_updates, addattrs, setattrs, delattrs, old_country, new_country).
-    """
+) -> ProfileChanges:
+    """Build FreeIPA update lists for the profile tab."""
     direct_updates: dict[str, object] = {}
     addattrs: list[str] = []
     setattrs: list[str] = []
@@ -461,7 +423,7 @@ def _build_profile_changes(
         new_value=profile_form.cleaned_data["sn"],
     )
     new_cn = f"{profile_form.cleaned_data['givenname']} {profile_form.cleaned_data['sn']}".strip() or username
-    current_cn = _first(data, "cn", "")
+    current_cn = _first_attr_ci(data, "cn", "")
     _add_change(
         updates=direct_updates, delattrs=delattrs,
         attr="cn", current_value=current_cn, new_value=new_cn,
@@ -470,16 +432,16 @@ def _build_profile_changes(
     _add_change_list_setattr(
         addattrs=addattrs, setattrs=setattrs, delattrs=delattrs,
         attr="fasPronoun",
-        current_values=_data_get(data, "fasPronoun", []),
+        current_values=_get_attr_ci(data, "fasPronoun", []),
         new_values=_split_list_field(profile_form.cleaned_data["fasPronoun"]),
     )
-    _add_change_setattr(
+    _add_change(
         setattrs=setattrs, delattrs=delattrs,
         attr="fasLocale",
         current_value=normalize_locale_tag(profile_initial.get("fasLocale")),
         new_value=normalize_locale_tag(profile_form.cleaned_data["fasLocale"]),
     )
-    _add_change_setattr(
+    _add_change(
         setattrs=setattrs, delattrs=delattrs,
         attr="fasTimezone",
         current_value=profile_initial.get("fasTimezone"),
@@ -488,28 +450,28 @@ def _build_profile_changes(
     _add_change_list_setattr(
         addattrs=addattrs, setattrs=setattrs, delattrs=delattrs,
         attr="fasWebsiteUrl",
-        current_values=_data_get(data, "fasWebsiteUrl", []),
+        current_values=_get_attr_ci(data, "fasWebsiteUrl", []),
         new_values=_split_list_field(profile_form.cleaned_data["fasWebsiteUrl"]),
     )
     _add_change_list_setattr(
         addattrs=addattrs, setattrs=setattrs, delattrs=delattrs,
         attr="fasRssUrl",
-        current_values=_data_get(data, "fasRssUrl", []),
+        current_values=_get_attr_ci(data, "fasRssUrl", []),
         new_values=_split_list_field(profile_form.cleaned_data["fasRssUrl"]),
     )
     _add_change_list_setattr(
         addattrs=addattrs, setattrs=setattrs, delattrs=delattrs,
         attr="fasIRCNick",
-        current_values=_data_get(data, "fasIRCNick", []),
+        current_values=_get_attr_ci(data, "fasIRCNick", []),
         new_values=_split_list_field(profile_form.cleaned_data["fasIRCNick"]),
     )
-    _add_change_setattr(
+    _add_change(
         setattrs=setattrs, delattrs=delattrs,
         attr="fasGitHubUsername",
         current_value=profile_initial.get("fasGitHubUsername"),
         new_value=profile_form.cleaned_data["fasGitHubUsername"],
     )
-    _add_change_setattr(
+    _add_change(
         setattrs=setattrs, delattrs=delattrs,
         attr="fasGitLabUsername",
         current_value=profile_initial.get("fasGitLabUsername"),
@@ -524,7 +486,7 @@ def _build_profile_changes(
             transform=str.upper,
         )
     else:
-        _add_change_setattr(
+        _add_change(
             setattrs=setattrs, delattrs=delattrs,
             attr=country_attr,
             current_value=profile_initial.get("country_code"),
@@ -563,7 +525,7 @@ def _build_emails_changes(
     if current_rhbz != new_rhbz:
         if new_rhbz:
             if current_mail == new_rhbz and current_mail:
-                _add_change_setattr(
+                _add_change(
                     setattrs=setattrs, delattrs=delattrs,
                     attr="fasRHBZEmail",
                     current_value=current_rhbz, new_value=new_rhbz,
@@ -571,7 +533,7 @@ def _build_emails_changes(
             else:
                 pending_validations.append(("fasRHBZEmail", new_rhbz))
         else:
-            _add_change_setattr(
+            _add_change(
                 setattrs=setattrs, delattrs=delattrs,
                 attr="fasRHBZEmail",
                 current_value=current_rhbz, new_value=new_rhbz,
@@ -596,173 +558,17 @@ def _build_keys_changes(
     _add_change_list_setattr(
         addattrs=addattrs, setattrs=setattrs, delattrs=delattrs,
         attr="fasGPGKeyId",
-        current_values=_data_get(data, "fasGPGKeyId", []),
+        current_values=_get_attr_ci(data, "fasGPGKeyId", []),
         new_values=_split_lines(keys_form.cleaned_data["fasGPGKeyId"]),
     )
     _add_change_list_setattr(
         addattrs=addattrs, setattrs=setattrs, delattrs=delattrs,
         attr="ipasshpubkey",
-        current_values=_data_get(data, "ipasshpubkey", []),
+        current_values=_get_attr_ci(data, "ipasshpubkey", []),
         new_values=_split_lines(keys_form.cleaned_data["ipasshpubkey"]),
     )
 
     return addattrs, setattrs, delattrs
-
-
-def _settings_update_error_response(
-    request: HttpRequest,
-    context: dict,
-    tab: str,
-    error: Exception,
-    *,
-    tab_label: str,
-    username: str,
-) -> HttpResponse:
-    """Build error response for a settings update failure."""
-    if isinstance(error, requests.exceptions.ConnectionError):
-        messages.error(request, MSG_SERVICE_UNAVAILABLE)
-    else:
-        logger.exception(
-            "Failed to update %s username=%s",
-            tab_label,
-            username,
-            extra=exception_log_fields(error),
-        )
-        if settings.DEBUG:
-            messages.error(request, f"Failed to update {tab_label} (debug): {error}")
-        else:
-            messages.error(request, f"Failed to update {tab_label} due to an internal error.")
-    context["force_tab"] = tab
-    return _render_settings_shell(request, context=context)
-
-
-def _apply_and_report_profile_update(
-    request: HttpRequest,
-    username: str,
-    *,
-    direct_updates: dict[str, object],
-    addattrs: list[str],
-    setattrs: list[str],
-    delattrs: list[str],
-    old_country: str,
-    new_country: str,
-    country_attr: str,
-    profile_form: ProfileForm,
-    no_changes_message: str = "No changes were applied.",
-) -> bool:
-    """Apply profile changes to FreeIPA and report via messages.
-
-    Returns whether changes were applied.  Raises on IPA communication errors.
-    """
-    skipped, applied = _update_user_attrs(
-        username,
-        direct_updates=direct_updates,
-        addattrs=addattrs,
-        setattrs=setattrs,
-        delattrs=delattrs,
-    )
-    if skipped:
-        for attr in skipped:
-            label = (
-                profile_form.fields["country_code"].label
-                if attr == country_attr
-                else _form_label_for_attr(profile_form, attr)
-            )
-            messages.warning(request, f"Saved, but '{label or attr}' is not editable on this FreeIPA server.")
-    if applied:
-        messages.success(request, "Profile updated in FreeIPA.")
-        if new_country and old_country != new_country and country_attr not in (skipped or []):
-            _old = old_country
-            _new = new_country
-            _u = username
-            transaction.on_commit(
-                lambda: astra_signals.user_country_changed.send(
-                    sender=IPAUser,
-                    username=_u,
-                    old_country=_old,
-                    new_country=_new,
-                    actor=_u,
-                )
-            )
-    else:
-        messages.info(request, no_changes_message)
-    return applied
-
-
-def _apply_and_report_emails_update(
-    request: HttpRequest,
-    username: str,
-    *,
-    direct_updates: dict[str, object],
-    setattrs: list[str],
-    delattrs: list[str],
-    pending_validations: list[tuple[str, str]],
-    fu: FreeIPAUser,
-    emails_form: EmailsForm,
-    no_changes_message: str = "No changes were applied.",
-) -> bool:
-    """Apply email changes to FreeIPA, send validation emails, report via messages.
-
-    Returns whether any changes were applied or validations sent.  Raises on IPA errors.
-    """
-    applied = False
-    if direct_updates or setattrs or delattrs:
-        skipped, ipa_applied = _update_user_attrs(
-            username, direct_updates=direct_updates, setattrs=setattrs, delattrs=delattrs,
-        )
-        if skipped:
-            for attr in skipped:
-                label = _form_label_for_attr(emails_form, attr)
-                messages.warning(request, f"Saved, but '{label or attr}' is not editable on this FreeIPA server.")
-        if ipa_applied:
-            messages.success(request, "Email settings updated in FreeIPA.")
-            applied = True
-        else:
-            messages.info(request, no_changes_message)
-    if pending_validations:
-        name = fu.full_name
-        for attr, address in pending_validations:
-            _send_email_validation_email(
-                request, username=username, name=name, attr=attr, email_to_validate=address,
-            )
-        messages.success(
-            request, "We sent you an email to validate your new email address. Please check your inbox.",
-        )
-        applied = True
-    return applied
-
-
-def _apply_and_report_keys_update(
-    request: HttpRequest,
-    username: str,
-    *,
-    addattrs: list[str],
-    setattrs: list[str],
-    delattrs: list[str],
-    keys_form: KeysForm,
-    no_changes_message: str = "No changes were applied.",
-) -> bool:
-    """Apply key changes to FreeIPA and report via messages.
-
-    Returns whether changes were applied.  Raises on IPA communication errors.
-    """
-    skipped, applied = _update_user_attrs(
-        username, addattrs=addattrs, setattrs=setattrs, delattrs=delattrs,
-    )
-    if skipped:
-        for attr in skipped:
-            label = _form_label_for_attr(keys_form, attr)
-            messages.warning(request, f"Saved, but '{label or attr}' is not editable on this FreeIPA server.")
-    if applied:
-        messages.success(request, "Keys updated in FreeIPA.")
-    else:
-        messages.info(request, no_changes_message)
-    return applied
-
-
-def _client_ip_for_rate_limit(request: HttpRequest) -> str:
-    # Only trust the socket peer seen by the app/proxy for destructive-action throttles.
-    return _normalize_str(request.META.get("REMOTE_ADDR")) or "unknown"
 
 
 def _allow_destructive_action(
@@ -772,68 +578,16 @@ def _allow_destructive_action(
     username: str,
     limit: int,
     window_seconds: int,
-    denial_message: str,
 ) -> bool:
     allowed = allow_request(
         scope=scope,
-        key_parts=[username, _client_ip_for_rate_limit(request)],
+        key_parts=[username, request_client_ip(request)],
         limit=limit,
         window_seconds=window_seconds,
     )
-    if allowed:
-        return True
-
-    messages.error(request, denial_message)
-    logger.warning("Rate limit denied scope=%s username=%s", scope, username)
-    return False
-
-
-def _reauthenticate_destructive_action(
-    *,
-    username: str,
-    current_password: str,
-) -> bool:
-    _get_freeipa_client(username, current_password)
-    return True
-
-
-def _build_privacy_changes(
-    *,
-    privacy_form: PrivacySettingsForm,
-    current_private: bool,
-) -> tuple[list[str], list[str]]:
-    setattrs: list[str] = []
-    delattrs: list[str] = []
-
-    new_private = bool(privacy_form.cleaned_data["fasIsPrivate"])
-    if current_private != new_private:
-        setattrs.append(f"fasIsPrivate={bool_to_ipa(new_private)}")
-
-    return setattrs, delattrs
-
-
-def _apply_and_report_privacy_update(
-    request: HttpRequest,
-    username: str,
-    *,
-    setattrs: list[str],
-    delattrs: list[str],
-    privacy_form: PrivacySettingsForm,
-) -> bool:
-    skipped, applied = _update_user_attrs(
-        username,
-        setattrs=setattrs,
-        delattrs=delattrs,
-    )
-    if skipped:
-        for attr in skipped:
-            label = _form_label_for_attr(privacy_form, attr)
-            messages.warning(request, f"Saved, but '{label or attr}' is not editable on this FreeIPA server.")
-    if applied:
-        messages.success(request, "Privacy settings updated in FreeIPA.")
-    else:
-        messages.info(request, "No privacy changes were applied.")
-    return applied
+    if not allowed:
+        logger.warning("Rate limit denied scope=%s username=%s", scope, username)
+    return allowed
 
 
 def _active_account_deletion_request(username: str) -> AccountDeletionRequest | None:
@@ -842,6 +596,27 @@ def _active_account_deletion_request(username: str) -> AccountDeletionRequest | 
         .order_by("-created_at", "-pk")
         .first()
     )
+
+
+def _otp_provisioning(*, username: str, secret: str, description: str) -> tuple[str, str]:
+    """Return the otpauth:// URI for an authenticator app and its QR code as base64 PNG."""
+    host = settings.FREEIPA_HOST
+    parts = host.split(".")
+    realm = ".".join(parts[1:]).upper() if len(parts) > 1 else host.upper()
+    issuer = f"{username}@{realm}" if realm else username
+    otp_uri = str(pyotp.TOTP(secret).provisioning_uri(name=description or "(no name)", issuer_name=issuer))
+
+    qr = qrcode.QRCode(box_size=6, border=2)
+    qr.add_data(otp_uri)
+    qr.make(fit=True)
+    buf = io.BytesIO()
+    qr.make_image(fill_color="black", back_color="white").save(buf, "PNG")
+    return otp_uri, base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+# ---------------------------------------------------------------------------
+# Detail payload
+# ---------------------------------------------------------------------------
 
 
 _SETTINGS_ALLOWED_WIDGET_ATTRS: Final[frozenset[str]] = TEXT_INPUT_ATTRS | {
@@ -855,95 +630,32 @@ _SETTINGS_ALLOWED_WIDGET_ATTRS: Final[frozenset[str]] = TEXT_INPUT_ATTRS | {
 }
 
 
-def _settings_json_response(payload: dict[str, object], *, status: int = 200) -> JsonResponse:
-    response = JsonResponse(payload, status=status)
-    response["Cache-Control"] = "private, no-cache"
-    return response
-
-
-def _build_settings_email_validation_payload(*, attr: str, value: str) -> dict[str, object]:
-    return {
-        "email": value,
-        "email_type": "primary" if attr == "mail" else "bugzilla",
-        "is_valid": True,
-    }
-
-
-def _settings_email_validate_error_response(
-    request: HttpRequest,
-    *,
-    api: bool,
-    message: str,
-    status: int,
-) -> HttpResponse:
-    if api:
-        return _settings_json_response({"error": message}, status=status)
-    messages.warning(request, message)
-    return redirect(settings_url(tab="emails"))
-
-
-def _load_settings_email_validation_state(
-    request: HttpRequest,
-    *,
-    api: bool = False,
-) -> dict[str, str] | HttpResponse:
+def _load_settings_email_validation_state(request: HttpRequest, *, token_string: str) -> dict[str, str] | JsonResponse:
+    """Check an email validation token for the viewer, or return the JSON error explaining why it can't be used."""
     username = get_username(request)
-    token_string = _normalize_str(request.GET.get("token"))
     if not token_string:
-        return _settings_email_validate_error_response(
-            request,
-            api=api,
-            message="No token provided, please check your email validation link.",
-            status=400,
-        )
+        return json_error("No token provided, please check your email validation link.", status=400)
 
     try:
         token = read_settings_email_validation_token(token_string)
     except signing.SignatureExpired:
-        return _settings_email_validate_error_response(
-            request,
-            api=api,
-            message="This token is no longer valid, please request a new validation email.",
-            status=400,
-        )
+        return json_error("This token is no longer valid, please request a new validation email.", status=400)
     except signing.BadSignature:
-        return _settings_email_validate_error_response(
-            request,
-            api=api,
-            message="The token is invalid, please request a new validation email.",
-            status=400,
-        )
+        return json_error("The token is invalid, please request a new validation email.", status=400)
 
     token_user = _normalize_str(token.get("u"))
     attr = _normalize_str(token.get("a"))
     value = _normalize_str(token.get("v")).lower()
 
     if token_user != username:
-        if api:
-            return _settings_json_response({"error": "This token does not belong to you."}, status=403)
-        messages.warning(request, "This token does not belong to you.")
-        return redirect(settings_url(tab="emails"))
+        return json_error("This token does not belong to you.", status=403)
 
     if attr not in {"mail", "fasRHBZEmail"}:
-        return _settings_email_validate_error_response(
-            request,
-            api=api,
-            message="The token is invalid, please request a validation email.",
-            status=400,
-        )
+        return json_error("The token is invalid, please request a validation email.", status=400)
 
-    try:
-        fu = _get_full_user(username)
-    except requests.exceptions.ConnectionError:
-        if api:
-            return _settings_json_response({"error": "Unable to load settings."}, status=503)
-        messages.error(request, MSG_SERVICE_UNAVAILABLE)
-        return redirect(settings_url(tab="emails"))
-    if not fu:
-        if api:
-            return _settings_json_response({"error": "Unable to load settings."}, status=503)
-        messages.error(request, "Unable to load your FreeIPA profile.")
-        return redirect("home")
+    # Fail early when FreeIPA can't take the change anyway.
+    if isinstance(unavailable := _settings_user(request), JsonResponse):
+        return unavailable
 
     return {
         "username": username,
@@ -957,133 +669,25 @@ def _serialize_settings_form(*, form: forms.Form) -> dict[str, object]:
     return form_payload(form, partial(form_field_payload, allowed_attrs=_SETTINGS_ALLOWED_WIDGET_ATTRS))
 
 
-def _serialize_settings_profile_tab(context: dict[str, object]) -> dict[str, object]:
-    profile_form = context["profile_form"]
-    return {
-        "form": _serialize_settings_form(form=profile_form),
-        "avatar_url": context["avatar_url"],
-        "avatar_provider": context["avatar_provider"],
-        "avatar_is_local": bool(context["avatar_is_local"]),
-        "avatar_manage_url": _normalize_str(context.get("avatar_manage_url")),
-        "highlight": _normalize_str(context.get("highlight")),
-        "chat_defaults": {
-            "mattermost_server": settings.CHAT_NETWORKS["mattermost"]["default_server"],
-            "mattermost_team": settings.CHAT_NETWORKS["mattermost"]["default_team"],
-            "irc_server": settings.CHAT_NETWORKS["irc"]["default_server"],
-            "matrix_server": settings.CHAT_NETWORKS["matrix"]["default_server"],
-        },
-        "locale_options": [value for value, _label in profile_form.fields["fasLocale"].choices if value],
-        "timezone_options": [value for value, _label in profile_form.fields["fasTimezone"].choices if value],
-    }
+def _requested_settings_view(request: HttpRequest) -> tuple[str, str, str | None]:
+    """Return the (tab, highlight, agreement cn) a settings GET asks for, falling back to safe defaults."""
+    requested_tab = _normalize_str(request.GET.get("tab")) or "profile"
+    if not is_settings_tab(requested_tab):
+        requested_tab = "profile"
+    highlight = _normalize_str(request.GET.get("highlight"))
+    if highlight != "country_code":
+        highlight = ""
+    return requested_tab, highlight, _normalize_str(request.GET.get("agreement")) or None
 
 
-def _serialize_settings_emails_tab(context: dict[str, object]) -> dict[str, object]:
-    return {
-        "form": _serialize_settings_form(form=context["emails_form"]),
-        "email_is_blacklisted": bool(context["email_is_blacklisted"]),
-    }
-
-
-def _serialize_settings_keys_tab(context: dict[str, object]) -> dict[str, object]:
-    return {"form": _serialize_settings_form(form=context["keys_form"])}
-
-
-def _serialize_settings_security_tab(context: dict[str, object]) -> dict[str, object]:
-    otp_tokens = []
-    for token in context["otp_tokens"]:
-        token_id = token.get("ipatokenuniqueid") or []
-        otp_tokens.append(
-            {
-                "description": str(token.get("description") or ""),
-                "unique_id": token_id[0] if token_id else "",
-                "disabled": bool(token.get("ipatokendisabled")),
-            }
-        )
-    return {
-        "using_otp": bool(context["using_otp"]),
-        "password": {"form": _serialize_settings_form(form=context["password_form"])},
-        "otp_add": {"form": _serialize_settings_form(form=context["otp_add_form"])},
-        "otp_confirm": {
-            "form": _serialize_settings_form(form=context["otp_confirm_form"]),
-            "otp_uri": context["otp_uri"],
-            "otp_qr_png_b64": context["otp_qr_png_b64"],
-        },
-        "otp_tokens": otp_tokens,
-    }
-
-
-def _serialize_settings_privacy_tab(context: dict[str, object]) -> dict[str, object]:
-    active_request = context["active_deletion_request"]
-    return {
-        "form": _serialize_settings_form(form=context["privacy_form"]),
-        "account_deletion_form": None
-        if context["account_deletion_form"] is None
-        else _serialize_settings_form(form=context["account_deletion_form"]),
-        "active_deletion_request": None
-        if active_request is None
-        else {"status": active_request.status},
-        "privacy_warnings": [str(warning) for warning in context["privacy_warnings"]],
-    }
-
-
-def _serialize_settings_agreements_tab(context: dict[str, object]) -> dict[str, object]:
-    agreement = context["agreement"]
-    return {
-        "agreement": None
-        if agreement is None
-        else {
-            "cn": agreement.cn,
-            "description_markdown": agreement.description,
-            "groups": list(agreement.groups),
-            "signed": bool(context["agreement_signed"]),
-        },
-        "agreements": [
-            {
-                "cn": item.cn,
-                "groups": list(item.groups),
-                "signed": bool(item.signed),
-            }
-            for item in context["agreements"]
-        ],
-    }
-
-
-def _serialize_settings_membership_tab(context: dict[str, object]) -> dict[str, object]:
-    return {
-        "active_memberships": [
-            {
-                "membership_type_code": row["membership"].membership_type.code,
-                "membership_type_name": row["membership"].membership_type.name,
-                "created_at": row["membership"].created_at.isoformat(),
-                "expires_at": row["membership"].expires_at.isoformat(),
-                "termination_form": _serialize_settings_form(form=row["termination_form"]),
-            }
-            for row in context["membership_rows"]
-        ],
-        "history": [
-            {
-                "membership_type_name": entry.membership_type.name,
-                "created_at": entry.created_at.isoformat(),
-                "action": entry.action,
-            }
-            for entry in context["membership_history"]
-        ],
-    }
-
-
-def _build_settings_request_context(
-    request: HttpRequest,
-    *,
-    requested_tab: str,
-    highlight: str,
-    agreement_cn: str | None,
-    is_save_all: bool,
-    fu: FreeIPAUser | DegradedFreeIPAUser | Any,
-) -> dict[str, object]:
+def _build_settings_payload(request: HttpRequest, *, fu: FreeIPAUser) -> dict[str, object]:
+    """The settings page data for the tab/highlight/agreement the request asks for; Http404 for an unknown agreement."""
+    requested_tab, highlight, agreement_cn = _requested_settings_view(request)
     data = fu._user_data
+    username = get_username(request)
 
     email_is_blacklisted = False
-    current_email = str(_first(data, "mail", "") or "").strip()
+    current_email = str(_first_attr_ci(data, "mail", "") or "").strip()
     if current_email:
         try:
             from django_ses.models import BlacklistedEmail
@@ -1092,211 +696,25 @@ def _build_settings_request_context(
         except ImportError:
             pass
 
-    country_attr = str(settings.SELF_SERVICE_ADDRESS_COUNTRY_ATTR).strip()
-    country_attr_lower = country_attr.lower()
-
-    profile_initial = {
-        "givenname": _first(data, "givenname", "") or "",
-        "sn": _first(data, "sn", "") or "",
-        "country_code": _first(data, country_attr, "") or "",
-        "fasPronoun": _value_to_csv(_data_get(data, "fasPronoun", "")),
-        "fasLocale": normalize_locale_tag(_first(data, "fasLocale", "") or ""),
-        "fasTimezone": _first(data, "fasTimezone", "") or "",
-        "fasWebsiteUrl": _value_to_text(_data_get(data, "fasWebsiteUrl", "")),
-        "fasRssUrl": _value_to_text(_data_get(data, "fasRssUrl", "")),
-        "fasIRCNick": _value_to_text(_data_get(data, "fasIRCNick", "")),
-        "fasGitHubUsername": _first(data, "fasGitHubUsername", "") or "",
-        "fasGitLabUsername": _first(data, "fasGitLabUsername", "") or "",
-        "fasIsPrivate": bool_from_ipa(_data_get(data, "fasIsPrivate", "FALSE"), default=False),
-    }
-    profile_form = ProfileForm(
-        request.POST if request.method == "POST" and (is_save_all or requested_tab == "profile") else None,
-        request.FILES if request.method == "POST" and (is_save_all or requested_tab == "profile") else None,
-        initial=profile_initial,
-    )
-    privacy_form = PrivacySettingsForm(
-        request.POST if request.method == "POST" and requested_tab == "privacy" else None,
-        initial={"fasIsPrivate": profile_initial["fasIsPrivate"]},
-    )
-
-    emails_initial = {
-        "mail": _first(data, "mail", "") or "",
-        "fasRHBZEmail": _first(data, "fasRHBZEmail", "") or "",
-    }
-    emails_form = EmailsForm(
-        request.POST if request.method == "POST" and (is_save_all or requested_tab == "emails") else None,
-        initial=emails_initial,
-    )
-
-    gpg = _data_get(data, "fasGPGKeyId", [])
-    ssh = _data_get(data, "ipasshpubkey", [])
-    if isinstance(gpg, str):
-        gpg = [gpg]
-    if isinstance(ssh, str):
-        ssh = [ssh]
-    keys_initial = {
-        "fasGPGKeyId": "\n".join(gpg or []),
-        "ipasshpubkey": "\n".join(ssh or []),
-    }
-    keys_form = KeysForm(
-        request.POST if request.method == "POST" and (is_save_all or requested_tab == "keys") else None,
-        initial=keys_initial,
-    )
-
-    password_form = PasswordChangeFreeIPAForm(
-        request.POST if request.method == "POST" and requested_tab == "security" else None
-    )
-
-    using_otp = False
     try:
-        res = FreeIPAUser.get_client().otptoken_find(o_ipatokenowner=get_username(request), o_all=True)
-        using_otp = bool((res or {}).get("result"))
+        raw_otp_tokens = FreeIPAUser.otp_tokens(username)
     except Exception:
-        using_otp = False
-
-    is_add = requested_tab == "security" and request.method == "POST" and "add-submit" in request.POST
-    is_confirm = requested_tab == "security" and request.method == "POST" and "confirm-submit" in request.POST
-    otp_add_form = OTPAddForm(request.POST if is_add else None, prefix="add")
-    otp_confirm_form = OTPConfirmForm(request.POST if is_confirm else None, prefix="confirm")
-
-    tokens: list[TokenDict] = []
-    otp_uri: str | None = None
-    otp_qr_png_b64: str | None = None
-
-    def _service_client() -> ClientMeta:
-        return _get_freeipa_client(settings.FREEIPA_SERVICE_USER, settings.FREEIPA_SERVICE_PASSWORD)
-
-    def _user_can_reauth(password: str) -> bool:
-        _get_freeipa_client(get_username(request), password)
-        return True
-
-    try:
-        svc = _service_client()
-        res = svc.otptoken_find(o_ipatokenowner=get_username(request), o_all=True)
-        tokens = res.get("result", []) if isinstance(res, dict) else []
-    except Exception:
-        tokens = []
-
-    normalized_tokens: list[TokenDict] = []
-    for raw in tokens:
-        if not isinstance(raw, dict):
-            continue
-        token_dict: TokenDict = dict(raw)
-
-        description = token_dict.get("description")
-        if isinstance(description, list):
-            description = description[0] if description else ""
-        token_dict["description"] = str(description).strip() if description else ""
-
-        token_id = token_dict.get("ipatokenuniqueid")
-        if isinstance(token_id, list):
-            out: list[str] = []
-            for value in token_id:
-                normalized_value = str(value).strip()
-                if normalized_value:
-                    out.append(normalized_value)
-            token_dict["ipatokenuniqueid"] = out
-        elif token_id:
-            token_dict["ipatokenuniqueid"] = [str(token_id).strip()]
-        else:
-            token_dict["ipatokenuniqueid"] = []
-
-        normalized_tokens.append(token_dict)
-    tokens = normalized_tokens
-    tokens.sort(key=lambda token: str(token.get("description") or "").casefold())
-
-    secret: str | None = None
-    if is_add and otp_add_form.is_valid():
-        description = _normalize_str(otp_add_form.cleaned_data.get("description"))
-        password = otp_add_form.cleaned_data.get("password") or ""
-        otp = _normalize_str(otp_add_form.cleaned_data.get("otp"))
-        if otp:
-            password = f"{password}{otp}"
-
-        try:
-            _user_can_reauth(password)
-        except exceptions.InvalidSessionPassword:
-            otp_add_form.add_error("password", "Incorrect password")
-        except exceptions.Unauthorized:
-            otp_add_form.add_error("password", "Incorrect password")
-        except Exception as error:
-            if settings.DEBUG:
-                otp_add_form.add_error(None, f"Unable to reauthenticate (debug): {error}")
-            else:
-                otp_add_form.add_error(None, "Unable to reauthenticate due to an internal error.")
-        else:
-            secret = b32encode(os.urandom(OTP_KEY_LENGTH)).decode("ascii")
-            otp_confirm_form = OTPConfirmForm(
-                initial={
-                    "secret": secret,
-                    "description": description,
-                },
-                prefix="confirm",
-            )
-
-    if is_confirm:
-        secret = _normalize_str(request.POST.get("confirm-secret")) or None
-
-        if otp_confirm_form.is_valid():
-            blocked = _block_settings_change_without_country_code(request, user_data=data)
-            if blocked is not None:
-                raise _SettingsImmediateResponse(blocked)
-
-            description = _normalize_str(otp_confirm_form.cleaned_data.get("description"))
-            try:
-                svc = _service_client()
-                svc.otptoken_add(
-                    o_ipatokenowner=get_username(request),
-                    o_description=description,
-                    o_type="totp",
-                    o_ipatokenotpkey=otp_confirm_form.cleaned_data["secret"],
-                )
-            except exceptions.FreeIPAError:
-                otp_confirm_form.add_error(None, "Cannot create the token.")
-            except Exception as error:
-                if settings.DEBUG:
-                    otp_confirm_form.add_error(None, f"Cannot create the token (debug): {error}")
-                else:
-                    otp_confirm_form.add_error(None, "Cannot create the token.")
-            else:
-                messages.success(request, "The token has been created.")
-                raise _SettingsImmediateResponse(redirect(settings_url(tab="security")))
-
-    if secret:
-        try:
-            import pyotp
-            import qrcode
-        except Exception:
-            pyotp = None
-            qrcode = None
-
-        if pyotp and qrcode:
-            host = settings.FREEIPA_HOST
-            parts = host.split(".")
-            realm = ".".join(parts[1:]).upper() if len(parts) > 1 else host.upper()
-            issuer = f"{get_username(request)}@{realm}" if realm else get_username(request)
-
-            if is_confirm:
-                description = _normalize_str(request.POST.get("confirm-description"))
-            elif is_add:
-                description = _normalize_str(otp_add_form.cleaned_data.get("description"))
-            else:
-                description = (otp_confirm_form.initial or {}).get("description") or ""
-                description = _normalize_str(description)
-
-            totp = pyotp.TOTP(secret)
-            otp_uri = str(totp.provisioning_uri(name=description or "(no name)", issuer_name=issuer))
-
-            qr = qrcode.QRCode(box_size=6, border=2)
-            qr.add_data(otp_uri)
-            qr.make(fit=True)
-            img = qr.make_image(fill_color="black", back_color="white")
-            buf = io.BytesIO()
-            img.save(buf, "PNG")
-            otp_qr_png_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+        # The rest of the settings stay usable; the security tab then lists no tokens.
+        logger.debug("Settings: OTP token lookup failed username=%s", username, exc_info=True)
+        raw_otp_tokens = []
+    otp_tokens = sorted(
+        (
+            {
+                "description": str(_first_attr_ci(token, "description", "") or "").strip(),
+                "unique_id": str(_first_attr_ci(token, "ipatokenuniqueid", "") or "").strip(),
+                "disabled": bool_from_ipa(token.get("ipatokendisabled")),
+            }
+            for token in raw_otp_tokens
+        ),
+        key=lambda token: token["description"].casefold(),
+    )
 
     agreement: AgreementForUser | None = None
-    agreement_signed = False
     agreements = []
 
     try:
@@ -1308,7 +726,7 @@ def _build_settings_request_context(
         user_groups = fu.groups_list if hasattr(fu, "groups_list") else []
         try:
             agreements = list_agreements_for_user(
-                get_username(request),
+                username,
                 user_groups=user_groups,
                 include_disabled=False,
                 applicable_only=False,
@@ -1318,103 +736,103 @@ def _build_settings_request_context(
                 agreement = next((item for item in agreements if item.cn.lower() == agreement_key), None)
                 if agreement is None:
                     raise Http404("Agreement not found")
-                agreement_signed = bool(agreement.signed)
         except Http404:
             raise
         except Exception:
             show_agreements_tab = False
             agreements = []
             agreement = None
-            agreement_signed = False
 
-    effective_requested_tab = requested_tab
-    if not show_agreements_tab and (requested_tab == "agreements" or agreement_cn):
-        effective_requested_tab = "profile"
-
-    active_memberships = list(get_valid_memberships(username=get_username(request)))
-    membership_rows = [
-        {
-            "membership": membership,
-            "termination_form": MembershipTerminationForm(auto_id=f"id_membership_{membership.membership_type.code}_%s"),
-        }
-        for membership in active_memberships
-    ]
-    membership_history = list(
-        MembershipLog.objects.filter(target_username=get_username(request))
-        .select_related("membership_type")
-        .order_by("-created_at", "-pk")[:25]
-    )
-    active_deletion_request = _active_account_deletion_request(get_username(request))
-    privacy_blocker_codes, privacy_warnings = get_account_deletion_blockers(get_username(request))
-    account_deletion_form = None if active_deletion_request is not None else AccountDeletionRequestForm()
-
+    tabs = settings_context(requested_tab, show_agreements_tab=show_agreements_tab)
+    profile_form = ProfileForm(initial=_profile_initial(data, country_attr=_country_attr()))
+    active_deletion_request = _active_account_deletion_request(username)
+    _privacy_blocker_codes, privacy_warnings = get_account_deletion_blockers(username)
     avatar_provider_path, avatar_url = _detect_avatar_provider(request.user, size=96)
-    context = {
-        **settings_context(effective_requested_tab, show_agreements_tab=show_agreements_tab),
-        "profile_form": profile_form,
-        "privacy_form": privacy_form,
-        "emails_form": emails_form,
-        "keys_form": keys_form,
-        "password_form": password_form,
-        "active_memberships": active_memberships,
-        "membership_rows": membership_rows,
-        "membership_history": membership_history,
-        "active_deletion_request": active_deletion_request,
-        "account_deletion_form": account_deletion_form,
-        "privacy_blocker_codes": privacy_blocker_codes,
-        "privacy_warnings": privacy_warnings,
-        "using_otp": using_otp,
-        "otp_add_form": otp_add_form,
-        "otp_confirm_form": otp_confirm_form,
-        "otp_tokens": tokens,
-        "otp_uri": otp_uri,
-        "otp_qr_png_b64": otp_qr_png_b64,
-        "is_otp_add": is_add,
-        "is_otp_confirm": is_confirm,
-        "agreements": agreements,
-        "agreement": agreement,
-        "agreement_signed": agreement_signed,
-        "agreement_cn": agreement_cn,
-        "rename_form": OTPTokenRenameForm(prefix="rename"),
-        "highlight": highlight,
-        "avatar_provider": _avatar_provider_label(avatar_provider_path),
-        "avatar_url": avatar_url,
-        "avatar_is_local": bool(avatar_provider_path and avatar_provider_path.endswith("LocalS3AvatarProvider")),
-        "avatar_manage_url": _avatar_manage_url_for_provider(avatar_provider_path),
-        "email_is_blacklisted": email_is_blacklisted,
-        "fu": fu,
-        "user_data": data,
-        "profile_initial": profile_initial,
-        "emails_initial": emails_initial,
-        "keys_initial": keys_initial,
-        "country_attr": country_attr,
-        "country_attr_lower": country_attr_lower,
-        "show_agreements_tab": show_agreements_tab,
-    }
 
-    context["form"] = _get_settings_tab_form(context=context, tab_id=str(context["active_tab"]))
-
-    return context
-
-
-def _build_settings_payload(*, context: dict[str, object]) -> dict[str, object]:
     payload: dict[str, object] = {
-        "active_tab": context["active_tab"],
-        "tabs": [tab.tab_id for tab in context["settings_tabs"]],
-        "profile": _serialize_settings_profile_tab(context),
-        "emails": _serialize_settings_emails_tab(context),
-        "keys": _serialize_settings_keys_tab(context),
-        "security": _serialize_settings_security_tab(context),
-        "privacy": _serialize_settings_privacy_tab(context),
-        "membership": _serialize_settings_membership_tab(context),
+        "active_tab": tabs["active_tab"],
+        "tabs": [tab.tab_id for tab in tabs["settings_tabs"]],
+        "profile": {
+            "form": _serialize_settings_form(form=profile_form),
+            "avatar_url": avatar_url,
+            "avatar_provider": _avatar_provider_label(avatar_provider_path),
+            "avatar_is_local": bool(avatar_provider_path and avatar_provider_path.endswith("LocalS3AvatarProvider")),
+            "avatar_manage_url": _normalize_str(_avatar_manage_url_for_provider(avatar_provider_path)),
+            "highlight": highlight,
+            "chat_defaults": {
+                "mattermost_server": settings.CHAT_NETWORKS["mattermost"]["default_server"],
+                "mattermost_team": settings.CHAT_NETWORKS["mattermost"]["default_team"],
+                "irc_server": settings.CHAT_NETWORKS["irc"]["default_server"],
+                "matrix_server": settings.CHAT_NETWORKS["matrix"]["default_server"],
+            },
+            "locale_options": [value for value, _label in profile_form.fields["fasLocale"].choices if value],
+            "timezone_options": [value for value, _label in profile_form.fields["fasTimezone"].choices if value],
+        },
+        "emails": {
+            "form": _serialize_settings_form(form=EmailsForm(initial=_emails_initial(data))),
+            "email_is_blacklisted": email_is_blacklisted,
+        },
+        "keys": {"form": _serialize_settings_form(form=KeysForm(initial=_keys_initial(data)))},
+        "security": {
+            "using_otp": bool(otp_tokens),
+            "password": {"form": _serialize_settings_form(form=PasswordChangeFreeIPAForm())},
+            "otp_add": {"form": _serialize_settings_form(form=OTPAddForm(prefix="add"))},
+            "otp_confirm": {"form": _serialize_settings_form(form=OTPConfirmForm(prefix="confirm"))},
+            "otp_tokens": otp_tokens,
+        },
+        "privacy": {
+            "form": _serialize_settings_form(form=PrivacySettingsForm(initial={"fasIsPrivate": _is_private(data)})),
+            "account_deletion_form": None
+            if active_deletion_request is not None
+            else _serialize_settings_form(form=AccountDeletionRequestForm()),
+            "active_deletion_request": None
+            if active_deletion_request is None
+            else {"status": active_deletion_request.status},
+            "privacy_warnings": [str(warning) for warning in privacy_warnings],
+        },
+        "membership": {
+            "active_memberships": [
+                {
+                    "membership_type_code": membership.membership_type.code,
+                    "membership_type_name": membership.membership_type.name,
+                    "created_at": membership.created_at.isoformat(),
+                    "expires_at": membership.expires_at.isoformat(),
+                    "termination_form": _serialize_settings_form(
+                        form=MembershipTerminationForm(auto_id=f"id_membership_{membership.membership_type.code}_%s")
+                    ),
+                }
+                for membership in get_valid_memberships(username=username)
+            ],
+            "history": [
+                {
+                    "membership_type_name": entry.membership_type.name,
+                    "created_at": entry.created_at.isoformat(),
+                    "action": entry.action,
+                }
+                for entry in MembershipLog.objects.filter(target_username=username)
+                .select_related("membership_type")
+                .order_by("-created_at", "-pk")[:25]
+            ],
+        },
     }
-    if any(tab.tab_id == "agreements" for tab in context["settings_tabs"]):
-        payload["agreements"] = _serialize_settings_agreements_tab(context)
+    if show_agreements_tab:
+        payload["agreements"] = {
+            "agreement": None
+            if agreement is None
+            else {
+                "cn": agreement.cn,
+                "description_markdown": agreement.description,
+                "groups": list(agreement.groups),
+                "signed": bool(agreement.signed),
+            },
+            "agreements": [
+                {"cn": item.cn, "groups": list(item.groups), "signed": bool(item.signed)} for item in agreements
+            ],
+        }
     return payload
 
 
-def _build_settings_route_config(request: HttpRequest, *, context: dict[str, object]) -> dict[str, object]:
-    username = get_username(request)
+def _build_settings_route_config(request: HttpRequest) -> dict[str, object]:
     return {
         "profile_url": settings_url(tab="profile"),
         "emails_url": settings_url(tab="emails"),
@@ -1423,587 +841,577 @@ def _build_settings_route_config(request: HttpRequest, *, context: dict[str, obj
         "privacy_url": settings_url(tab="privacy"),
         "membership_url": settings_url(tab="membership"),
         "agreements_url": settings_url(tab="agreements"),
-        "user_profile_url": reverse("user-profile", kwargs={"username": username}),
-        "avatar_upload_url": reverse("settings-avatar-upload"),
-        "avatar_delete_url": reverse("settings-avatar-delete"),
-        "account_deletion_submit_url": reverse("settings-account-deletion-request"),
-        "account_deletion_cancel_url": reverse("settings-account-deletion-cancel"),
-        "otp_enable_url": reverse("security-otp-enable"),
-        "otp_disable_url": reverse("security-otp-disable"),
-        "otp_delete_url": reverse("security-otp-delete"),
-        "otp_rename_url": reverse("security-otp-rename"),
+        "user_profile_url": reverse("user-profile", kwargs={"username": get_username(request)}),
+        "agreement_detail_url_template": settings_url(tab="agreements", agreement="__agreement_cn__"),
+        "profile_submit_url": reverse("api-settings-profile"),
+        "emails_submit_url": reverse("api-settings-emails"),
+        "keys_submit_url": reverse("api-settings-keys"),
+        "password_submit_url": reverse("api-settings-password"),
+        "privacy_submit_url": reverse("api-settings-privacy"),
+        "agreement_sign_url": reverse("api-settings-agreement-sign"),
+        "otp_add_url": reverse("api-settings-otp-add"),
+        "otp_confirm_url": reverse("api-settings-otp-confirm"),
+        "otp_enable_url": reverse("api-settings-otp-enable"),
+        "otp_disable_url": reverse("api-settings-otp-disable"),
+        "otp_delete_url": reverse("api-settings-otp-delete"),
+        "otp_rename_url": reverse("api-settings-otp-rename"),
+        "avatar_upload_url": reverse("api-settings-avatar-upload"),
+        "avatar_delete_url": reverse("api-settings-avatar-delete"),
+        "account_deletion_submit_url": reverse("api-settings-account-deletion-request"),
+        "account_deletion_cancel_url": reverse("api-settings-account-deletion-cancel"),
         "membership_terminate_url_template": reverse(
-            "settings-membership-terminate",
+            "api-settings-membership-terminate",
             kwargs={"membership_type_code": "__membership_type_code__"},
         ),
-        "group_detail_url_template": reverse("group-detail", kwargs={"name": "__group_name__"}),
-        "agreement_detail_url_template": settings_url(tab="agreements", agreement="__agreement_cn__"),
     }
 
 
-def _render_settings_shell(
-    request: HttpRequest,
-    *,
-    context: dict[str, object],
-    status: int = 200,
-    template_name: str = "core/settings_shell.html",
-    bootstrap: dict[str, object] | None = None,
-    transport_keys: tuple[str, str] = ("settings_csrf_token", "settings_route_config"),
-) -> HttpResponse:
-    csrf_token_key, route_config_key = transport_keys
-    bootstrap = bootstrap or {
-        "settings_api_url": f'{reverse("api-settings-detail")}?tab={context["active_tab"]}',
-        "settings_submit_url": reverse("settings"),
-        "settings_initial_payload": _build_settings_payload(context=context),
-    }
-    shell_context = {
-        **context,
-        **bootstrap,
-        csrf_token_key: get_token(request),
-        route_config_key: _build_settings_route_config(request, context=context),
-    }
-    return render(request, template_name, shell_context, **({"status": status} if status != 200 else {}))
+# ---------------------------------------------------------------------------
+# Page shells and detail APIs
+# ---------------------------------------------------------------------------
 
 
+@require_GET
 def settings_root(request: HttpRequest) -> HttpResponse:
-    """Unified settings page.
+    """Unified settings page shell; the Vue loads the `?tab=` it was opened with from settings_detail_api."""
+    return render(
+        request,
+        "core/settings_shell.html",
+        {
+            "settings_api_url": reverse("api-settings-detail"),
+            "settings_route_config": _build_settings_route_config(request),
+        },
+    )
 
-    Tabs are selected by the `?tab=` query parameter. For form submissions, the
-    active tab is posted as a `tab` field.
-    """
+
+@cache_control(private=True, no_cache=True)
+@json_get_only
+def settings_detail_api(request: HttpRequest) -> HttpResponse:
+    fu = _settings_user(request)
+    if isinstance(fu, JsonResponse):
+        return fu
+    try:
+        return JsonResponse(_build_settings_payload(request, fu=fu))
+    except Http404:
+        return json_error("Agreement not found.", status=404)
+
+
+@require_GET
+def settings_email_validate(request: HttpRequest) -> HttpResponse:
+    """Email validation page shell; the Vue checks the link's `?token=` with settings_email_validate_detail_api."""
+    return render(
+        request,
+        "core/settings_email_validation.html",
+        {
+            "settings_email_validation_detail_url": reverse("api-settings-email-validate-detail"),
+            "settings_email_validation_submit_url": reverse("api-settings-email-validate"),
+            "settings_email_validation_username": get_username(request),
+            "settings_email_validation_route_config": _build_settings_route_config(request),
+        },
+    )
+
+
+@cache_control(private=True, no_cache=True)
+@json_get_only
+def settings_email_validate_detail_api(request: HttpRequest) -> JsonResponse:
+    state = _load_settings_email_validation_state(request, token_string=_normalize_str(request.GET.get("token")))
+    if isinstance(state, JsonResponse):
+        return state
+    return JsonResponse(
+        {
+            "email": state["value"],
+            "email_type": "primary" if state["attr"] == "mail" else "bugzilla",
+            "tabs": [tab.tab_id for tab in settings_context("emails")["settings_tabs"]],
+        }
+    )
+
+
+# ---------------------------------------------------------------------------
+# Mutation APIs
+# ---------------------------------------------------------------------------
+
+
+@json_post_only
+def settings_profile_api(request: HttpRequest) -> JsonResponse:
+    fu = _settings_user(request)
+    if isinstance(fu, JsonResponse):
+        return fu
 
     username = get_username(request)
-    requested_tab = _normalize_str(request.POST.get("tab") or request.GET.get("tab")) or "profile"
-    highlight = _normalize_str(request.GET.get("highlight"))
-    agreement_cn = _normalize_str(request.GET.get("agreement")) or None
-    return_target = _normalize_str(request.GET.get("return"))
-    safe_relative_return_target = (
-        return_target.startswith("/")
-        and not return_target.startswith("//")
-        and url_has_allowed_host_and_scheme(
-            return_target,
-            allowed_hosts={request.get_host()},
-            require_https=request.is_secure(),
+    data = fu._user_data
+    country_attr = _country_attr()
+    country_attr_lower = country_attr.lower()
+    profile_initial = _profile_initial(data, country_attr=country_attr)
+    profile_form = ProfileForm(request.POST, request.FILES, initial=profile_initial)
+
+    if profile_form.is_valid():
+        changes = _build_profile_changes(
+            profile_form=profile_form,
+            profile_initial=profile_initial,
+            data=data,
+            username=username,
+            country_attr=country_attr,
+            country_attr_lower=country_attr_lower,
         )
-    )
-    if highlight != "country_code":
-        highlight = ""
-    if not is_settings_tab(requested_tab):
-        requested_tab = "profile"
-
-    is_save_all = request.method == "POST" and _normalize_str(request.POST.get("save_all")) == "1"
-
-    if request.method == "POST" and (
-        isinstance(request.user, DegradedFreeIPAUser) or _freeipa_circuit_open()
-    ):
-        messages.error(
-            request,
-            MSG_SERVICE_UNAVAILABLE,
-        )
-        return redirect(settings_url(tab=requested_tab))
-
-    try:
-        fu = _get_full_user(username)
-    except requests.exceptions.ConnectionError:
-        messages.error(
-            request,
-            MSG_SERVICE_UNAVAILABLE,
-        )
-        return redirect("home")
-    if not fu:
-        messages.error(request, "Unable to load your FreeIPA profile.")
-        return redirect("home")
-
-    try:
-        context = _build_settings_request_context(
-            request,
-            requested_tab=requested_tab,
-            highlight=highlight,
-            agreement_cn=agreement_cn,
-            is_save_all=is_save_all,
-            fu=fu,
-        )
-    except _SettingsImmediateResponse as immediate_response:
-        return immediate_response.response
-    if not context["show_agreements_tab"] and (requested_tab == "agreements" or agreement_cn):
-        return redirect(settings_url(tab="profile"))
-
-    data = context["user_data"]
-    country_attr = str(context["country_attr"])
-    country_attr_lower = str(context["country_attr_lower"])
-    profile_initial = context["profile_initial"]
-    emails_initial = context["emails_initial"]
-    profile_form = context["profile_form"]
-    privacy_form = context["privacy_form"]
-    emails_form = context["emails_form"]
-    keys_form = context["keys_form"]
-    password_form = context["password_form"]
-
-    # Fast-path: for password-change posts we should not touch OTP/agreement code.
-    # Those code paths can trigger FreeIPA service-account network calls, and they
-    # are unrelated to changing a user's password.
-    if (
-        request.method == "POST"
-        and requested_tab == "security"
-        and "add-submit" not in request.POST
-        and "confirm-submit" not in request.POST
-        and password_form.is_valid()
-    ):
-        blocked = _block_settings_change_without_country_code(request, user_data=data)
-        if blocked is not None:
-            return blocked
-
-        current = password_form.cleaned_data["current_password"]
-        otp = _normalize_str(password_form.cleaned_data.get("otp")) or None
-        new = password_form.cleaned_data["new_password"]
-
-        try:
-            client = _build_freeipa_client()
-            client.change_password(username, new, current, otp=otp)
-
-            messages.success(request, "Password changed.")
-            return redirect(settings_url(tab="security"))
-        except exceptions.PWChangePolicyError as e:
-            logger.info("Password change rejected by policy username=%s error=%s", username, e)
-            messages.error(request, "Password change rejected by policy. Please choose a stronger password.")
-            return redirect(settings_url(tab="security"))
-        except exceptions.PWChangeInvalidPassword as error:
-            # Most commonly: wrong/missing OTP for OTP-enabled accounts.
-            logger.info("Password change rejected (invalid current password/OTP) username=%s error=%s", username, error)
-            messages.error(request, "Incorrect current password or OTP.")
-            return redirect(settings_url(tab="security"))
-        except exceptions.PasswordExpired:
-            messages.error(request, "Password is expired; please change it below.")
-            return redirect(settings_url(tab="security"))
-        except (exceptions.InvalidSessionPassword, exceptions.Unauthorized) as error:
-            # Treat auth failures as a normal user error, not a crash.
-            logger.info("Password change rejected (bad credentials) username=%s error=%s", username, error)
-            messages.error(request, "Incorrect current password or OTP.")
-            return redirect(settings_url(tab="security"))
-        except exceptions.FreeIPAError as e:
-            logger.warning("Password change failed (FreeIPA error) username=%s error=%s", username, e)
-            messages.error(request, "Unable to change password due to a FreeIPA error.")
-            return redirect(settings_url(tab="security"))
-        except Exception:
-            logger.exception(
-                "Failed to change password username=%s",
-                username,
-                extra=current_exception_log_fields(),
-            )
-            messages.error(request, "Failed to change password due to an internal error.")
-            return redirect(settings_url(tab="security"))
-
-    profile_form_invalid = profile_form.is_bound and not profile_form.is_valid()
-    emails_form_invalid = emails_form.is_bound and not emails_form.is_valid()
-    keys_form_invalid = keys_form.is_bound and not keys_form.is_valid()
-    country_only_profile_fallback = None
-    if profile_form_invalid:
-        _log_invalid_profile_form(username=username, profile_form=profile_form)
-        country_only_profile_fallback = _build_country_only_profile_changes_from_invalid_form(
+    else:
+        _log_invalid_form(form_label="Profile", username=username, form=profile_form)
+        # Still save a new country when only optional fields are invalid: it is required to use the rest of the site.
+        changes = _build_country_only_profile_changes_from_invalid_form(
             profile_form=profile_form,
             profile_initial=profile_initial,
             country_attr=country_attr,
             country_attr_lower=country_attr_lower,
         )
-        if country_only_profile_fallback is not None:
-            logger.info(
-                "Profile country-only fallback applied username=%s invalid_fields=%s",
-                username,
-                sorted(profile_form.errors.keys()),
-            )
-    if request.method == "POST" and requested_tab == "emails" and emails_form_invalid:
-        _log_invalid_emails_form(username=username, emails_form=emails_form)
-    if request.method == "POST" and requested_tab == "keys" and keys_form_invalid:
-        _log_invalid_keys_form(username=username, keys_form=keys_form)
+        if changes is None:
+            return form_errors_response(profile_form)
+        logger.info(
+            "Profile country-only fallback applied username=%s invalid_fields=%s",
+            username,
+            sorted(profile_form.errors.keys()),
+        )
 
-    if request.method != "POST":
-        return _render_settings_shell(request, context=context)
+    direct_updates, addattrs, setattrs, delattrs, old_country, new_country = changes
+    if not (direct_updates or addattrs or setattrs or delattrs):
+        return JsonResponse({"ok": True, "changed": False, "skipped_fields": []})
 
-    if is_save_all:
-        # Validate only the forms that have actually changed. Otherwise, a user
-        # could be blocked from saving a country code just because an unrelated
-        # tab has missing/invalid required fields.
-        profile_changed = profile_form.has_changed()
-        emails_changed = emails_form.has_changed()
-        keys_changed = keys_form.has_changed()
+    # The submitted country satisfies the country requirement for the rest of this same request.
+    blocked = _country_code_missing({**data, country_attr: [new_country]} if new_country else data)
+    if blocked is not None:
+        return blocked
 
-        invalid_tab: str | None = None
-        if profile_changed and profile_form_invalid and country_only_profile_fallback is None:
-            invalid_tab = "profile"
-        elif emails_changed and emails_form_invalid:
-            invalid_tab = "emails"
-        elif keys_changed and keys_form_invalid:
-            invalid_tab = "keys"
+    try:
+        skipped, applied = _update_user_attrs(
+            username,
+            direct_updates=direct_updates,
+            addattrs=addattrs,
+            setattrs=setattrs,
+            delattrs=delattrs,
+        )
+    except Exception as error:
+        return _update_failed_response(error, label="profile", username=username)
 
-        if emails_changed and emails_form_invalid and requested_tab != "emails":
-            _log_invalid_emails_form(username=username, emails_form=emails_form)
-        if keys_changed and keys_form_invalid and requested_tab != "keys":
-            _log_invalid_keys_form(username=username, keys_form=keys_form)
-
-        if invalid_tab is not None:
-            context["active_tab"] = invalid_tab
-            # On POST error renders, the current URL fragment (e.g. #profile) can
-            # override the server-selected tab via client-side JS. Force the UI to
-            # show the tab that contains the validation errors.
-            context["force_tab"] = invalid_tab
-            context["form"] = _get_settings_tab_form(context=context, tab_id=invalid_tab)
-            return _render_settings_shell(request, context=context)
-
-        # --- Build changes for each tab using shared helpers ---
-        old_country = str(profile_initial.get("country_code") or "").strip().upper()
-        new_country = ""
-        profile_direct_updates: dict[str, object] = {}
-        profile_addattrs: list[str] = []
-        profile_setattrs: list[str] = []
-        profile_delattrs: list[str] = []
-        if profile_changed:
-            if country_only_profile_fallback is not None:
-                (
-                    profile_direct_updates,
-                    profile_addattrs,
-                    profile_setattrs,
-                    profile_delattrs,
-                    old_country,
-                    new_country,
-                ) = country_only_profile_fallback
-            else:
-                profile_direct_updates, profile_addattrs, profile_setattrs, profile_delattrs, old_country, new_country = (
-                    _build_profile_changes(
-                        profile_form=profile_form, profile_initial=profile_initial,
-                        data=data, username=username,
-                        country_attr=country_attr, country_attr_lower=country_attr_lower,
-                    )
-                )
-
-        emails_direct_updates: dict[str, object] = {}
-        emails_setattrs: list[str] = []
-        emails_delattrs: list[str] = []
-        pending_validations: list[tuple[str, str]] = []
-        if emails_changed:
-            emails_direct_updates, emails_setattrs, emails_delattrs, pending_validations = (
-                _build_emails_changes(emails_form=emails_form, emails_initial=emails_initial)
-            )
-
-        keys_addattrs: list[str] = []
-        keys_setattrs: list[str] = []
-        keys_delattrs: list[str] = []
-        if keys_changed:
-            keys_addattrs, keys_setattrs, keys_delattrs = (
-                _build_keys_changes(keys_form=keys_form, data=data)
-            )
-
-        profile_has_changes = bool(profile_direct_updates or profile_addattrs or profile_setattrs or profile_delattrs)
-        emails_has_changes = bool(pending_validations or emails_direct_updates or emails_setattrs or emails_delattrs)
-        keys_has_changes = bool(keys_addattrs or keys_setattrs or keys_delattrs)
-
-        if not (profile_has_changes or emails_has_changes or keys_has_changes):
-            messages.info(request, "No changes to save.")
-            return redirect(settings_url(tab=requested_tab))
-
-        if profile_has_changes or emails_has_changes or keys_has_changes:
-            # In save-all mode, allow the submitted profile country code to satisfy
-            # the country requirement for other settings in the same request.
-            effective_user_data = dict(data)
-            if new_country:
-                effective_user_data[country_attr] = [new_country]
-                if country_attr.lower() != country_attr:
-                    effective_user_data[country_attr.lower()] = [new_country]
-
-            blocked = _block_settings_change_without_country_code(request, user_data=effective_user_data)
-            if blocked is not None:
-                return blocked
-
-        try:
-            if profile_has_changes:
-                _apply_and_report_profile_update(
-                    request, username,
-                    direct_updates=profile_direct_updates, addattrs=profile_addattrs,
-                    setattrs=profile_setattrs, delattrs=profile_delattrs,
-                    old_country=old_country, new_country=new_country,
-                    country_attr=country_attr, profile_form=profile_form,
-                    no_changes_message="No profile changes were applied.",
-                )
-            if emails_has_changes:
-                _apply_and_report_emails_update(
-                    request, username,
-                    direct_updates=emails_direct_updates, setattrs=emails_setattrs,
-                    delattrs=emails_delattrs, pending_validations=pending_validations,
-                    fu=fu, emails_form=emails_form,
-                    no_changes_message="No email settings changes were applied.",
-                )
-            if keys_has_changes:
-                _apply_and_report_keys_update(
-                    request, username,
-                    addattrs=keys_addattrs, setattrs=keys_setattrs, delattrs=keys_delattrs,
-                    keys_form=keys_form,
-                    no_changes_message="No key changes were applied.",
-                )
-        except Exception as e:
-            return _settings_update_error_response(
-                request, context, requested_tab, e, tab_label="settings", username=username,
-            )
-
-        return redirect(settings_url(tab=requested_tab))
-
-    if requested_tab == "profile" and (profile_form.is_valid() or country_only_profile_fallback is not None):
-        used_country_only_fallback = country_only_profile_fallback is not None and not profile_form.is_valid()
-        if country_only_profile_fallback is not None:
-            direct_updates, addattrs, setattrs, delattrs, old_country, new_country = country_only_profile_fallback
-        else:
-            direct_updates, addattrs, setattrs, delattrs, old_country, new_country = _build_profile_changes(
-                profile_form=profile_form, profile_initial=profile_initial,
-                data=data, username=username,
-                country_attr=country_attr, country_attr_lower=country_attr_lower,
-            )
-
-        if not direct_updates and not addattrs and not setattrs and not delattrs:
-            messages.info(request, "No changes to save.")
-            return redirect(settings_url(tab="profile", highlight=highlight))
-
-        effective_user_data = dict(data)
-        if new_country:
-            effective_user_data[country_attr] = [new_country]
-            if country_attr.lower() != country_attr:
-                effective_user_data[country_attr.lower()] = [new_country]
-
-        blocked = _block_settings_change_without_country_code(request, user_data=effective_user_data)
-        if blocked is not None:
-            return blocked
-
-        try:
-            _apply_and_report_profile_update(
-                request, username,
-                direct_updates=direct_updates, addattrs=addattrs,
-                setattrs=setattrs, delattrs=delattrs,
-                old_country=old_country, new_country=new_country,
-                country_attr=country_attr, profile_form=profile_form,
-            )
-        except Exception as e:
-            return _settings_update_error_response(
-                request, context, "profile", e, tab_label="profile", username=username,
-            )
-        if used_country_only_fallback:
-            messages.warning(
-                request,
-                "Country was saved, but some profile fields are still invalid. Please fix the highlighted fields.",
-            )
-            context["active_tab"] = "profile"
-            context["form"] = profile_form
-            context["force_tab"] = "profile"
-            return _render_settings_shell(request, context=context)
-        if safe_relative_return_target:
-            return redirect(return_target)
-        return redirect(settings_url(tab="profile", highlight=highlight, status="saved"))
-
-    ordinary_tab_saves = {
-        "privacy": {
-            "form": privacy_form,
-            "build_changes": lambda: _build_privacy_changes(
-                privacy_form=privacy_form,
-                current_private=bool(profile_initial["fasIsPrivate"]),
-            ),
-            "has_changes": lambda changes: bool(changes[0] or changes[1]),
-            "apply": lambda changes: _apply_and_report_privacy_update(
-                request,
-                username,
-                setattrs=changes[0],
-                delattrs=changes[1],
-                privacy_form=privacy_form,
-            ),
-            "block_user_data": None,
-            "error_label": "privacy settings",
-            "success_url": settings_url(tab="privacy", status="saved"),
-            "no_changes_url": settings_url(tab="privacy"),
-        },
-        "emails": {
-            "form": emails_form,
-            "build_changes": lambda: _build_emails_changes(
-                emails_form=emails_form,
-                emails_initial=emails_initial,
-            ),
-            "has_changes": lambda changes: bool(changes[0] or changes[1] or changes[2] or changes[3]),
-            "apply": lambda changes: _apply_and_report_emails_update(
-                request,
-                username,
-                direct_updates=changes[0],
-                setattrs=changes[1],
-                delattrs=changes[2],
-                pending_validations=changes[3],
-                fu=fu,
-                emails_form=emails_form,
-            ),
-            "block_user_data": data,
-            "error_label": "email settings",
-            "success_url": settings_url(tab="emails"),
-            "no_changes_url": settings_url(tab="emails"),
-        },
-        "keys": {
-            "form": keys_form,
-            "build_changes": lambda: _build_keys_changes(
-                keys_form=keys_form,
-                data=data,
-            ),
-            "has_changes": lambda changes: bool(changes[0] or changes[1] or changes[2]),
-            "apply": lambda changes: _apply_and_report_keys_update(
-                request,
-                username,
-                addattrs=changes[0],
-                setattrs=changes[1],
-                delattrs=changes[2],
-                keys_form=keys_form,
-            ),
-            "block_user_data": data,
-            "error_label": "keys",
-            "success_url": settings_url(tab="keys"),
-            "no_changes_url": settings_url(tab="keys"),
-        },
-    }
-    ordinary_tab_save = ordinary_tab_saves.get(requested_tab)
-    if ordinary_tab_save is not None and ordinary_tab_save["form"].is_valid():
-        changes = ordinary_tab_save["build_changes"]()
-
-        if not ordinary_tab_save["has_changes"](changes):
-            messages.info(request, "No changes to save.")
-            return redirect(ordinary_tab_save["no_changes_url"])
-
-        block_user_data = ordinary_tab_save["block_user_data"]
-        if block_user_data is not None:
-            blocked = _block_settings_change_without_country_code(request, user_data=block_user_data)
-            if blocked is not None:
-                return blocked
-
-        try:
-            ordinary_tab_save["apply"](changes)
-        except Exception as e:
-            return _settings_update_error_response(
-                request,
-                context,
-                requested_tab,
-                e,
-                tab_label=ordinary_tab_save["error_label"],
+    if applied and new_country and old_country != new_country and country_attr not in skipped:
+        transaction.on_commit(
+            lambda: astra_signals.user_country_changed.send(
+                sender=IPAUser,
                 username=username,
+                old_country=old_country,
+                new_country=new_country,
+                actor=username,
             )
+        )
 
-        return redirect(ordinary_tab_save["success_url"])
+    if profile_form.errors:
+        profile_form.add_error(
+            None,
+            "Country was saved, but some profile fields are still invalid. Please fix the highlighted fields.",
+        )
+        return form_errors_response(profile_form)
 
-    if requested_tab == "security":
-        context["force_tab"] = "security"
-        return _render_settings_shell(request, context=context)
+    return JsonResponse(
+        {
+            "ok": True,
+            "changed": applied,
+            "skipped_fields": _skipped_field_names(profile_form, skipped, country_attr=country_attr),
+        }
+    )
 
-    if requested_tab == "agreements":
-        if not has_enabled_agreements():
-            return redirect(settings_url(tab="profile"))
 
-        action = _normalize_str(request.POST.get("action")).lower()
-        cn = _normalize_str(request.POST.get("cn"))
-        if action == "sign" and cn:
-            normalized_username = _normalize_agreement_username(username)
-            shared_agreement = get_agreement_for_user(
-                username,
-                cn,
-                user_groups=fu.groups_list if hasattr(fu, "groups_list") else [],
+@json_post_only
+def settings_emails_api(request: HttpRequest) -> JsonResponse:
+    fu = _settings_user(request)
+    if isinstance(fu, JsonResponse):
+        return fu
+
+    username = get_username(request)
+    emails_form = EmailsForm(request.POST, initial=_emails_initial(fu._user_data))
+    if not emails_form.is_valid():
+        _log_invalid_form(form_label="Emails", username=username, form=emails_form)
+        return form_errors_response(emails_form)
+
+    direct_updates, setattrs, delattrs, pending_validations = _build_emails_changes(
+        emails_form=emails_form,
+        emails_initial=emails_form.initial,
+    )
+    if not (direct_updates or setattrs or delattrs or pending_validations):
+        return JsonResponse({"ok": True, "changed": False, "skipped_fields": [], "validation_sent": False})
+
+    blocked = _country_code_missing(fu._user_data)
+    if blocked is not None:
+        return blocked
+
+    skipped: list[str] = []
+    applied = False
+    try:
+        if direct_updates or setattrs or delattrs:
+            skipped, applied = _update_user_attrs(
+                username, direct_updates=direct_updates, setattrs=setattrs, delattrs=delattrs,
             )
-            if shared_agreement is not None and shared_agreement.signed:
-                messages.info(request, "You have already signed this agreement.")
-                if safe_relative_return_target:
-                    return redirect(return_target)
-                if return_target == "profile":
-                    return redirect(reverse("user-profile", kwargs={"username": username}))
-                return redirect(settings_url(tab="agreements"))
+        # New addresses only reach FreeIPA once their owner follows the emailed validation link.
+        for attr, address in pending_validations:
+            _send_email_validation_email(
+                request, username=username, name=fu.full_name, attr=attr, email_to_validate=address,
+            )
+    except Exception as error:
+        return _update_failed_response(error, label="email settings", username=username)
 
-            agreement_obj = FreeIPAFASAgreement.get(cn)
-            if not agreement_obj or not agreement_obj.enabled:
-                raise Http404("Agreement not found")
-            if normalized_username in _normalized_agreement_users(agreement_obj.users):
-                messages.info(request, "You have already signed this agreement.")
-                if safe_relative_return_target:
-                    return redirect(return_target)
-                if return_target == "profile":
-                    return redirect(reverse("user-profile", kwargs={"username": username}))
-                return redirect(settings_url(tab="agreements"))
-
-            try:
-                agreement_obj.add_user(username)
-                messages.success(request, "Agreement signed.")
-            except Exception as e:
-                signed_after_attempt = False
-                if isinstance(e, FreeIPAOperationFailed) or _is_benign_membership_message(e, is_add=True):
-                    try:
-                        refreshed_agreement = FreeIPAFASAgreement.get(cn)
-                    except Exception:
-                        refreshed_agreement = None
-                    else:
-                        signed_after_attempt = (
-                            refreshed_agreement is not None
-                            and normalized_username in _normalized_agreement_users(refreshed_agreement.users)
-                        )
-
-                if signed_after_attempt:
-                    messages.info(request, "You have already signed this agreement.")
-                else:
-                    logger.exception(
-                        "Failed to sign agreement username=%s agreement=%s",
-                        username,
-                        cn,
-                        extra=exception_log_fields(e),
-                    )
-                    if settings.DEBUG:
-                        messages.error(request, f"Failed to sign agreement (debug): {e}")
-                    else:
-                        messages.error(request, "Failed to sign agreement due to an internal error.")
-
-        if safe_relative_return_target:
-            return redirect(return_target)
-        if return_target == "profile":
-            return redirect(reverse("user-profile", kwargs={"username": username}))
-        return redirect(settings_url(tab="agreements"))
-
-    context["force_tab"] = requested_tab
-    return _render_settings_shell(request, context=context)
+    return JsonResponse(
+        {
+            "ok": True,
+            "changed": applied,
+            "skipped_fields": _skipped_field_names(emails_form, skipped),
+            "validation_sent": bool(pending_validations),
+        }
+    )
 
 
-@login_required
-def settings_detail_api(request: HttpRequest) -> HttpResponse:
-    if request.method != "GET":
-        return _settings_json_response({"error": "Method not allowed."}, status=405)
+@json_post_only
+def settings_keys_api(request: HttpRequest) -> JsonResponse:
+    fu = _settings_user(request)
+    if isinstance(fu, JsonResponse):
+        return fu
 
-    requested_tab = _normalize_str(request.GET.get("tab")) or "profile"
-    highlight = _normalize_str(request.GET.get("highlight"))
-    agreement_cn = _normalize_str(request.GET.get("agreement")) or None
-    if highlight != "country_code":
-        highlight = ""
-    if not is_settings_tab(requested_tab):
-        requested_tab = "profile"
+    username = get_username(request)
+    data = fu._user_data
+    keys_form = KeysForm(request.POST, initial=_keys_initial(data))
+    if not keys_form.is_valid():
+        _log_invalid_form(form_label="Keys", username=username, form=keys_form)
+        return form_errors_response(keys_form)
+
+    addattrs, setattrs, delattrs = _build_keys_changes(keys_form=keys_form, data=data)
+    return _apply_attr_changes(
+        username=username,
+        form=keys_form,
+        label="keys",
+        gate_user_data=data,
+        addattrs=addattrs,
+        setattrs=setattrs,
+        delattrs=delattrs,
+    )
+
+
+@json_post_only
+def settings_privacy_api(request: HttpRequest) -> JsonResponse:
+    fu = _settings_user(request)
+    if isinstance(fu, JsonResponse):
+        return fu
+
+    current_private = _is_private(fu._user_data)
+    privacy_form = PrivacySettingsForm(request.POST, initial={"fasIsPrivate": current_private})
+    if not privacy_form.is_valid():
+        return form_errors_response(privacy_form)
+
+    new_private = privacy_form.cleaned_data["fasIsPrivate"]
+    # Hiding personal details must stay possible even before the user has set a country.
+    return _apply_attr_changes(
+        username=get_username(request),
+        form=privacy_form,
+        label="privacy settings",
+        gate_user_data=None,
+        addattrs=[],
+        setattrs=[f"fasIsPrivate={bool_to_ipa(new_private)}"] if new_private != current_private else [],
+        delattrs=[],
+    )
+
+
+@json_post_only
+def settings_password_api(request: HttpRequest) -> JsonResponse:
+    fu = _settings_user(request)
+    if isinstance(fu, JsonResponse):
+        return fu
+
+    password_form = PasswordChangeFreeIPAForm(request.POST)
+    if not password_form.is_valid():
+        return form_errors_response(password_form)
+
+    blocked = _country_code_missing(fu._user_data)
+    if blocked is not None:
+        return blocked
 
     username = get_username(request)
     try:
-        fu = _get_full_user(username)
-    except requests.exceptions.ConnectionError:
-        return _settings_json_response({"error": "Unable to load settings."}, status=503)
-    if not fu:
-        return _settings_json_response({"error": "Unable to load settings."}, status=503)
+        _build_freeipa_client().change_password(
+            username,
+            password_form.cleaned_data["new_password"],
+            password_form.cleaned_data["current_password"],
+            otp=_normalize_str(password_form.cleaned_data.get("otp")) or None,
+        )
+    except exceptions.PWChangePolicyError as error:
+        logger.info("Password change rejected by policy username=%s error=%s", username, error)
+        return json_error("Password change rejected by policy. Please choose a stronger password.", status=400)
+    except exceptions.PWChangeInvalidPassword as error:
+        # Most commonly: wrong/missing OTP for OTP-enabled accounts.
+        logger.info("Password change rejected (invalid current password/OTP) username=%s error=%s", username, error)
+        return json_error("Incorrect current password or OTP.", status=400)
+    except exceptions.PasswordExpired:
+        return json_error("Password is expired; please change it below.", status=400)
+    except (exceptions.InvalidSessionPassword, exceptions.Unauthorized) as error:
+        # Treat auth failures as a normal user error, not a crash.
+        logger.info("Password change rejected (bad credentials) username=%s error=%s", username, error)
+        return json_error("Incorrect current password or OTP.", status=400)
+    except exceptions.FreeIPAError as error:
+        logger.warning("Password change failed (FreeIPA error) username=%s error=%s", username, error)
+        return json_error("Unable to change password due to a FreeIPA error.", status=502)
+    except Exception:
+        logger.exception(
+            "Failed to change password username=%s",
+            username,
+            extra=current_exception_log_fields(),
+        )
+        return json_error("Failed to change password due to an internal error.", status=500)
+
+    return JsonResponse({"ok": True})
+
+
+@json_post_only
+def settings_agreement_sign_api(request: HttpRequest) -> JsonResponse:
+    fu = _settings_user(request)
+    if isinstance(fu, JsonResponse):
+        return fu
+
+    cn = _normalize_str(request.POST.get("cn"))
+    if not cn:
+        return json_error("Agreement not found.", status=400)
+    if not has_enabled_agreements():
+        return json_error("Agreement not found.", status=404)
+
+    username = get_username(request)
+    already_signed = JsonResponse({"ok": True, "already_signed": True})
+    shared_agreement = get_agreement_for_user(
+        username,
+        cn,
+        user_groups=fu.groups_list if hasattr(fu, "groups_list") else [],
+    )
+    if shared_agreement is not None and shared_agreement.signed:
+        return already_signed
+
+    agreement_obj = FreeIPAFASAgreement.get(cn)
+    if not agreement_obj or not agreement_obj.enabled:
+        return json_error("Agreement not found.", status=404)
+    if username in agreement_obj.users:
+        return already_signed
 
     try:
-        context = _build_settings_request_context(
-            request,
-            requested_tab=requested_tab,
-            highlight=highlight,
-            agreement_cn=agreement_cn,
-            is_save_all=False,
-            fu=fu,
+        agreement_obj.add_user(username)
+    except Exception as error:
+        # A failed add (e.g. racing a double submit) is only "already signed" if FreeIPA now lists the user.
+        try:
+            refreshed_agreement = FreeIPAFASAgreement.get(cn)
+        except Exception:
+            refreshed_agreement = None
+        if refreshed_agreement is not None and username in refreshed_agreement.users:
+            return already_signed
+
+        logger.exception(
+            "Failed to sign agreement username=%s agreement=%s",
+            username,
+            cn,
+            extra=exception_log_fields(error),
         )
-    except Http404:
-        return _settings_json_response({"error": "Agreement not found."}, status=404)
+        if settings.DEBUG:
+            return json_error(f"Failed to sign agreement (debug): {error}", status=500)
+        return json_error("Failed to sign agreement due to an internal error.", status=500)
 
-    return _settings_json_response(_build_settings_payload(context=context))
+    return JsonResponse({"ok": True, "already_signed": False})
 
 
-@login_required
-@csrf_protect
-def settings_membership_terminate(request: HttpRequest, *, membership_type_code: str) -> HttpResponse:
-    if request.method != "POST":
-        return redirect(settings_url(tab="membership"))
+@json_post_only
+def settings_otp_add_api(request: HttpRequest) -> JsonResponse:
+    """Reauthenticate and generate a new token secret; the token is only created once settings_otp_confirm_api verifies a code."""
+    otp_add_form = OTPAddForm(request.POST, prefix="add")
+    if not otp_add_form.is_valid():
+        return form_errors_response(otp_add_form)
 
+    username = get_username(request)
+    # FreeIPA expects the current OTP appended to the password for OTP-enabled accounts.
+    password = otp_add_form.cleaned_data["password"] + _normalize_str(otp_add_form.cleaned_data.get("otp"))
+    try:
+        _get_freeipa_client(username, password)
+    except (exceptions.InvalidSessionPassword, exceptions.Unauthorized):
+        otp_add_form.add_error("password", "Incorrect password")
+        return form_errors_response(otp_add_form)
+    except Exception as error:
+        if settings.DEBUG:
+            otp_add_form.add_error(None, f"Unable to reauthenticate (debug): {error}")
+        else:
+            otp_add_form.add_error(None, "Unable to reauthenticate due to an internal error.")
+        return form_errors_response(otp_add_form)
+
+    description = _normalize_str(otp_add_form.cleaned_data.get("description"))
+    secret = b32encode(os.urandom(OTP_KEY_LENGTH)).decode("ascii")
+    otp_uri, otp_qr_png_b64 = _otp_provisioning(username=username, secret=secret, description=description)
+    return JsonResponse(
+        {
+            "ok": True,
+            "secret": secret,
+            "description": description,
+            "otp_uri": otp_uri,
+            "otp_qr_png_b64": otp_qr_png_b64,
+        }
+    )
+
+
+def _otp_country_code_missing(request: HttpRequest) -> JsonResponse | None:
+    fu = _get_full_user(get_username(request))
+    return _country_code_missing(fu._user_data if fu else None)
+
+
+@json_post_only
+def settings_otp_confirm_api(request: HttpRequest) -> JsonResponse:
+    otp_confirm_form = OTPConfirmForm(request.POST, prefix="confirm")
+    if not otp_confirm_form.is_valid():
+        return form_errors_response(otp_confirm_form)
+
+    blocked = _otp_country_code_missing(request)
+    if blocked is not None:
+        return blocked
+
+    try:
+        _with_freeipa_service_client_retry(
+            FreeIPAUser.get_client,
+            lambda client: client.otptoken_add(
+                o_ipatokenowner=get_username(request),
+                o_description=_normalize_str(otp_confirm_form.cleaned_data.get("description")),
+                o_type="totp",
+                o_ipatokenotpkey=otp_confirm_form.cleaned_data["secret"],
+            ),
+        )
+    except Exception as error:
+        if settings.DEBUG and not isinstance(error, exceptions.FreeIPAError):
+            return json_error(f"Cannot create the token (debug): {error}", status=502)
+        return json_error("Cannot create the token.", status=502)
+
+    return JsonResponse({"ok": True})
+
+
+def _otp_token_action_form[F: forms.Form](request: HttpRequest, form_class: type[F]) -> F | JsonResponse:
+    form = form_class(request.POST)
+    if not form.is_valid():
+        return form_errors_response(form)
+    return _otp_country_code_missing(request) or form
+
+
+def _otp_toggle(request: HttpRequest, *, disable: bool) -> JsonResponse:
+    form = _otp_token_action_form(request, OTPTokenActionForm)
+    if isinstance(form, JsonResponse):
+        return form
+
+    try:
+        _with_freeipa_service_client_retry(
+            FreeIPAUser.get_client,
+            lambda client: client.otptoken_mod(a_ipatokenuniqueid=form.cleaned_data["token"], o_ipatokendisabled=disable),
+        )
+    except exceptions.FreeIPAError as error:
+        return json_error(f"Cannot {'disable' if disable else 'enable'} the token. {error}", status=502)
+    return JsonResponse({"ok": True})
+
+
+@json_post_only
+def settings_otp_enable_api(request: HttpRequest) -> JsonResponse:
+    return _otp_toggle(request, disable=False)
+
+
+@json_post_only
+def settings_otp_disable_api(request: HttpRequest) -> JsonResponse:
+    return _otp_toggle(request, disable=True)
+
+
+@json_post_only
+def settings_otp_delete_api(request: HttpRequest) -> JsonResponse:
+    form = _otp_token_action_form(request, OTPTokenActionForm)
+    if isinstance(form, JsonResponse):
+        return form
+
+    try:
+        _with_freeipa_service_client_retry(
+            FreeIPAUser.get_client, lambda client: client.otptoken_del(a_ipatokenuniqueid=form.cleaned_data["token"])
+        )
+    except exceptions.BadRequest as error:
+        if "can't delete last active token" in str(error).lower():
+            return json_error("Sorry, you cannot delete your last active token.", status=400)
+        return json_error("Cannot delete the token.", status=502)
+    except exceptions.FreeIPAError:
+        return json_error("Cannot delete the token.", status=502)
+    return JsonResponse({"ok": True})
+
+
+@json_post_only
+def settings_otp_rename_api(request: HttpRequest) -> JsonResponse:
+    form = _otp_token_action_form(request, OTPTokenRenameForm)
+    if isinstance(form, JsonResponse):
+        return form
+
+    try:
+        _with_freeipa_service_client_retry(
+            FreeIPAUser.get_client,
+            lambda client: client.otptoken_mod(
+                a_ipatokenuniqueid=form.cleaned_data["token"],
+                o_description=_normalize_str(form.cleaned_data.get("description")),
+            ),
+        )
+    except exceptions.BadRequest as error:
+        # Renaming to the current name is a no-op, not a failure.
+        if "no modifications" not in str(error).lower():
+            return json_error("Cannot rename the token.", status=502)
+    except exceptions.FreeIPAError:
+        return json_error("Cannot rename the token.", status=502)
+    return JsonResponse({"ok": True})
+
+
+@json_post_only
+def settings_avatar_upload_api(request: HttpRequest) -> JsonResponse:
+    upload = request.FILES.get("avatar")
+    if not upload:
+        return json_error("No avatar file provided.", status=400)
+
+    try:
+        from PIL import Image, ImageOps
+    except Exception:
+        return json_error("Avatar uploads are unavailable (missing image library).", status=500)
+
+    try:
+        img = Image.open(upload)
+        img = ImageOps.exif_transpose(img)
+        if img.mode not in {"RGB", "RGBA"}:
+            img = img.convert("RGBA")
+
+        if max(img.size) > AVATAR_MAX_SIZE:
+            img.thumbnail((AVATAR_MAX_SIZE, AVATAR_MAX_SIZE), Image.Resampling.LANCZOS)
+
+        out = io.BytesIO()
+        img.save(out, format="PNG")
+        png_bytes = out.getvalue()
+    except Exception:
+        return json_error("Invalid image file.", status=400)
+
+    key = avatar_path_handler(instance=SimpleNamespace(user=request.user), ext="png")
+
+    # Ensure deterministic overwrite even with storages that would otherwise
+    # auto-rename on collisions (e.g. FileSystemStorage).
+    try:
+        default_storage.delete(key)
+    except Exception:
+        pass
+
+    default_storage.save(key, ContentFile(png_bytes, name="avatar.png"))
+    _invalidate_avatar_cache(request.user)
+    return JsonResponse({"ok": True})
+
+
+@json_post_only
+def settings_avatar_delete_api(request: HttpRequest) -> JsonResponse:
+    key = avatar_path_handler(instance=SimpleNamespace(user=request.user), ext="png")
+    try:
+        default_storage.delete(key)
+    except Exception:
+        return json_error("Failed to delete avatar.", status=500)
+
+    _invalidate_avatar_cache(request.user)
+    return JsonResponse({"ok": True})
+
+
+@json_post_only
+def settings_membership_terminate_api(request: HttpRequest, membership_type_code: str) -> JsonResponse:
     username = get_username(request)
     if not _allow_destructive_action(
         request,
@@ -2011,9 +1419,8 @@ def settings_membership_terminate(request: HttpRequest, *, membership_type_code:
         username=username,
         limit=5,
         window_seconds=3600,
-        denial_message="Too many membership termination attempts. Please try again later.",
     ):
-        return redirect(settings_url(tab="membership"))
+        return json_error("Too many membership termination attempts. Please try again later.", status=429)
 
     membership_type = MembershipType.objects.filter(code=membership_type_code, enabled=True).first()
     active_membership = None
@@ -2026,44 +1433,34 @@ def settings_membership_terminate(request: HttpRequest, *, membership_type_code:
             ),
             None,
         )
-
     if membership_type is None or active_membership is None:
-        messages.error(request, "That membership is no longer active.")
-        return redirect(settings_url(tab="membership"))
+        return json_error("That membership is no longer active.", status=404)
 
-    form = MembershipTerminationForm(request.POST or None)
+    form = MembershipTerminationForm(request.POST)
     if not form.is_valid():
-        messages.error(request, "Unable to terminate this membership.")
-        return redirect(settings_url(tab="membership"))
+        return form_errors_response(form)
 
     try:
-        _reauthenticate_destructive_action(
-            username=username,
-            current_password=form.cleaned_data["current_password"],
-        )
+        _get_freeipa_client(username, form.cleaned_data["current_password"])
     except Exception as error:
         logger.info("Membership self-termination reauthentication failed username=%s error=%s", username, error)
-        messages.error(request, "Unable to verify your current password.")
-        return redirect(settings_url(tab="membership"))
+        form.add_error("current_password", "Unable to verify your current password.")
+        return form_errors_response(form)
 
-    if not revoke_membership_group_access(active_membership):
-        messages.error(request, "Failed to remove your membership from FreeIPA.")
-        return redirect(settings_url(tab="membership"))
-
-    reason_text = form.cleaned_data["reason_text"]
     try:
         with transaction.atomic():
-            log = MembershipLog.create_for_termination(
+            # Revoking never raises, so the except below only sees local persistence failures.
+            log = terminate_membership(
+                membership=active_membership,
                 actor_username=username,
-                membership_type=membership_type,
-                target_username=username,
                 reason_category=form.cleaned_data["reason_category"],
             )
+            if log is None:
+                return json_error("Failed to remove your membership from FreeIPA.", status=502)
             feedback = MembershipTerminationFeedback.objects.create(
                 membership_log=log,
                 reason_category=form.cleaned_data["reason_category"],
-                reason_text=reason_text,
-                reason_cleanup_due_at=privacy_reason_cleanup_due_at() if reason_text else None,
+                reason_text=form.cleaned_data["reason_text"],
             )
             transaction.on_commit(
                 lambda: membership_self_terminated.send(
@@ -2082,27 +1479,21 @@ def settings_membership_terminate(request: HttpRequest, *, membership_type_code:
             membership_type.group_cn,
             exc_info=True,
         )
-        messages.error(
-            request,
+        return json_error(
             "We removed your membership in FreeIPA, but failed to finish recording the change locally. "
             "Please contact support so we can reconcile it.",
+            status=500,
         )
-        return redirect(settings_url(tab="membership"))
 
-    messages.success(request, "Membership terminated.")
-    return redirect(settings_url(tab="membership", status="terminated"))
+    return JsonResponse({"ok": True})
 
 
-@login_required
-@csrf_protect
-def settings_account_deletion_request(request: HttpRequest) -> HttpResponse:
-    if request.method != "POST":
-        return redirect(settings_url(tab="privacy"))
-
+@json_post_only
+def settings_account_deletion_request_api(request: HttpRequest) -> JsonResponse:
     username = get_username(request)
+    already_requested = JsonResponse({"ok": True, "created": False})
     if _active_account_deletion_request(username) is not None:
-        messages.info(request, "Your existing account deletion request is still pending review.")
-        return redirect(settings_url(tab="privacy", status="deletion-requested"))
+        return already_requested
 
     if not _allow_destructive_action(
         request,
@@ -2110,73 +1501,55 @@ def settings_account_deletion_request(request: HttpRequest) -> HttpResponse:
         username=username,
         limit=3,
         window_seconds=3600,
-        denial_message="Too many account deletion requests. Please try again later.",
     ):
-        return redirect(settings_url(tab="privacy"))
+        return json_error("Too many account deletion requests. Please try again later.", status=429)
 
-    form = AccountDeletionRequestForm(request.POST or None)
+    form = AccountDeletionRequestForm(request.POST)
     if not form.is_valid():
-        messages.error(request, "Unable to submit your account deletion request.")
-        return redirect(settings_url(tab="privacy"))
+        return form_errors_response(form)
 
     try:
-        _reauthenticate_destructive_action(
-            username=username,
-            current_password=form.cleaned_data["current_password"],
-        )
+        _get_freeipa_client(username, form.cleaned_data["current_password"])
     except Exception as error:
         logger.info("Account deletion request reauthentication failed username=%s error=%s", username, error)
-        messages.error(request, "Unable to verify your current password.")
-        return redirect(settings_url(tab="privacy"))
+        form.add_error("current_password", "Unable to verify your current password.")
+        return form_errors_response(form)
 
     blocker_codes, _warnings = get_account_deletion_blockers(username)
-    created_request: AccountDeletionRequest | None = None
-
     try:
         with transaction.atomic():
-            existing_request = (
+            # Lock out a concurrent submission that slipped past the check above.
+            if (
                 AccountDeletionRequest.objects.select_for_update()
                 .filter(username=username, status__in=AccountDeletionRequest.ACTIVE_STATUSES)
-                .order_by("-created_at", "-pk")
-                .first()
+                .exists()
+            ):
+                return already_requested
+            created_request = AccountDeletionRequest.objects.create(
+                username=username,
+                status=AccountDeletionRequest.Status.pending_review,
+                reason_category=form.cleaned_data["reason_category"],
+                reason_text=form.cleaned_data["reason_text"],
+                manual_review_required=bool(blocker_codes),
+                blocker_codes=blocker_codes,
+                fresh_auth_at=timezone.now(),
             )
-            if existing_request is None:
-                created_request = AccountDeletionRequest.objects.create(
-                    username=username,
-                    request_source=AccountDeletionRequest.RequestSource.user_settings,
-                    status=AccountDeletionRequest.Status.pending_review,
-                    reason_category=form.cleaned_data["reason_category"],
-                    reason_text=form.cleaned_data["reason_text"],
-                    manual_review_required=bool(blocker_codes),
-                    blocker_codes=blocker_codes,
-                    fresh_auth_at=timezone.now(),
-                )
-                transaction.on_commit(
-                    lambda: account_deletion_requested.send(
-                        sender=AccountDeletionRequest,
-                        account_deletion_request=created_request,
-                        actor=username,
-                    )
-                )
+            send_on_commit(
+                astra_signals.account_deletion_requested,
+                sender=AccountDeletionRequest,
+                instance_kwarg="account_deletion_request",
+                pk=created_request.pk,
+                actor=username,
+            )
     except IntegrityError:
-        created_request = None
+        return already_requested
 
-    if created_request is not None:
-        messages.success(request, "Your account deletion request has been submitted for review.")
-    else:
-        messages.info(request, "Your existing account deletion request is still pending review.")
-
-    return redirect(settings_url(tab="privacy", status="deletion-requested"))
+    return JsonResponse({"ok": True, "created": True})
 
 
-@login_required
-@csrf_protect
-def settings_account_deletion_cancel(request: HttpRequest) -> HttpResponse:
-    if request.method != "POST":
-        return redirect(settings_url(tab="privacy"))
-
+@json_post_only
+def settings_account_deletion_cancel_api(request: HttpRequest) -> JsonResponse:
     username = get_username(request)
-
     try:
         with transaction.atomic():
             active_request = (
@@ -2192,198 +1565,59 @@ def settings_account_deletion_cancel(request: HttpRequest) -> HttpResponse:
                 .first()
             )
             if active_request is None:
-                messages.info(request, "There is no pending account deletion request to cancel.")
-                return redirect(settings_url(tab="privacy"))
+                return json_error("There is no pending account deletion request to cancel.", status=404)
 
             active_request.status = AccountDeletionRequest.Status.cancelled
             active_request.save(update_fields=["status", "reason_cleanup_due_at", "updated_at"])
-            cancelled_request_id = active_request.pk
-            transaction.on_commit(
-                lambda: astra_signals.account_deletion_cancelled.send(
-                    sender=AccountDeletionRequest,
-                    account_deletion_request=AccountDeletionRequest.objects.get(pk=cancelled_request_id),
-                    actor=username,
-                )
+            send_on_commit(
+                astra_signals.account_deletion_cancelled,
+                sender=AccountDeletionRequest,
+                instance_kwarg="account_deletion_request",
+                pk=active_request.pk,
+                actor=username,
             )
     except IntegrityError:
-        messages.error(request, "Unable to cancel your account deletion request right now.")
-        return redirect(settings_url(tab="privacy", status="deletion-requested"))
+        return json_error("Unable to cancel your account deletion request right now.", status=409)
 
-    messages.success(request, "Your account deletion request has been cancelled.")
-    return redirect(settings_url(tab="privacy", status="deletion-cancelled"))
+    return JsonResponse({"ok": True})
 
 
-def _otp_preamble(request: HttpRequest) -> HttpResponse | None:
-    """Shared country-code gate for OTP actions. Returns a redirect if blocked, else None."""
-    fu = FreeIPAUser.get(get_username(request))
-    return _block_settings_change_without_country_code(request, user_data=fu._user_data if fu else None)
-
-
-def _security_otp_toggle(request: HttpRequest, *, disable: bool) -> HttpResponse:
-    """Enable or disable an OTP token."""
-    blocked = _otp_preamble(request)
-    if blocked is not None:
-        return blocked
-    form = OTPTokenActionForm(request.POST or None)
-    if request.method == "POST" and form.is_valid():
-        token = form.cleaned_data["token"]
-        verb = "disable" if disable else "enable"
-        try:
-            client = FreeIPAUser.get_client()
-            client.otptoken_mod(a_ipatokenuniqueid=token, o_ipatokendisabled=disable)
-        except exceptions.FreeIPAError as e:
-            messages.error(request, f"Cannot {verb} the token. {e}")
-        else:
-            messages.success(request, f"OTP token {verb}d.")
-    else:
-        messages.error(request, "Token must not be empty")
-    return redirect(settings_url(tab="security"))
-
-
-def security_otp_enable(request: HttpRequest) -> HttpResponse:
-    return _security_otp_toggle(request, disable=False)
-
-
-def security_otp_disable(request: HttpRequest) -> HttpResponse:
-    return _security_otp_toggle(request, disable=True)
-
-
-def security_otp_delete(request: HttpRequest) -> HttpResponse:
-    blocked = _otp_preamble(request)
-    if blocked is not None:
-        return blocked
-    form = OTPTokenActionForm(request.POST or None)
-    if request.method == "POST" and form.is_valid():
-        token = form.cleaned_data["token"]
-        try:
-            client = FreeIPAUser.get_client()
-            client.otptoken_del(a_ipatokenuniqueid=token)
-        except exceptions.BadRequest as e:
-            if "can't delete last active token" in str(e).lower():
-                messages.warning(request, "Sorry, you cannot delete your last active token.")
-            else:
-                messages.error(request, "Cannot delete the token.")
-        except exceptions.FreeIPAError:
-            messages.error(request, "Cannot delete the token.")
-        else:
-            messages.success(request, "OTP token deleted.")
-    else:
-        messages.error(request, "Token must not be empty")
-    return redirect(settings_url(tab="security"))
-
-
-def security_otp_rename(request: HttpRequest) -> HttpResponse:
-    blocked = _otp_preamble(request)
-    if blocked is not None:
-        return blocked
-    form = OTPTokenRenameForm(request.POST or None)
-    if request.method == "POST" and form.is_valid():
-        token = form.cleaned_data["token"]
-        description = _normalize_str(form.cleaned_data.get("description"))
-        try:
-            client = FreeIPAUser.get_client()
-            client.otptoken_mod(a_ipatokenuniqueid=token, o_description=description)
-        except exceptions.BadRequest as e:
-            if "no modifications" not in str(e).lower():
-                messages.error(request, "Cannot rename the token.")
-        except exceptions.FreeIPAError:
-            messages.error(request, "Cannot rename the token.")
-        else:
-            messages.success(request, "OTP token renamed.")
-    else:
-        if form.errors:
-            first_field_errors = next(iter(form.errors.values()))
-            first_error = first_field_errors[0] if first_field_errors else "Invalid form"
-            messages.error(request, str(first_error))
-        else:
-            messages.error(request, "Token must not be empty")
-    return redirect(settings_url(tab="security"))
-
-
-def settings_email_validate(request: HttpRequest) -> HttpResponse:
-    state = _load_settings_email_validation_state(request)
-    if isinstance(state, HttpResponse):
+@json_post_only
+def settings_email_validate_api(request: HttpRequest) -> JsonResponse:
+    state = _load_settings_email_validation_state(request, token_string=_normalize_str(request.POST.get("token")))
+    if isinstance(state, JsonResponse):
         return state
 
     username = state["username"]
     attr = state["attr"]
     value = state["value"]
 
-    if request.method == "POST":
-        token_digest = hashlib.sha256(state["token_string"].encode("utf-8")).hexdigest()
-        token_claim_key = f"astra:settings:email-validation-token-used:{token_digest}"
-        if not cache.add(token_claim_key, True, timeout=settings.EMAIL_VALIDATION_TOKEN_TTL_SECONDS):
-            logger.warning(
-                "Email validation rejected: token already used username=%s attr=%s",
-                username,
-                attr,
-            )
-            messages.warning(request, "This validation link is no longer valid. Please request a new validation email.")
-            return redirect(settings_url(tab="emails"))
+    token_digest = hashlib.sha256(state["token_string"].encode("utf-8")).hexdigest()
+    token_claim_key = f"astra:settings:email-validation-token-used:{token_digest}"
+    if not cache.add(token_claim_key, True, timeout=settings.EMAIL_VALIDATION_TOKEN_TTL_SECONDS):
+        logger.warning(
+            "Email validation rejected: token already used username=%s attr=%s",
+            username,
+            attr,
+        )
+        return json_error("This validation link is no longer valid. Please request a new validation email.", status=400)
 
-        direct_updates: dict[str, object] = {}
-        setattrs: list[str] = []
-        delattrs: list[str] = []
-
+    try:
         if attr == "mail":
-            direct_updates["o_mail"] = value
+            _update_user_attrs(username, direct_updates={"o_mail": value})
         else:
-            setattrs.append(f"fasRHBZEmail={value}")
+            _update_user_attrs(username, setattrs=[f"fasRHBZEmail={value}"])
+    except requests.exceptions.ConnectionError:
+        return json_error(MSG_SERVICE_UNAVAILABLE, status=503)
+    except Exception as error:
+        logger.exception(
+            "Email validation apply failed username=%s attr=%s",
+            username,
+            attr,
+            extra=exception_log_fields(error),
+        )
+        if settings.DEBUG:
+            return json_error(f"Failed to validate email (debug): {error}", status=500)
+        return json_error("Failed to validate email due to an internal error.", status=500)
 
-        try:
-            _update_user_attrs(username, direct_updates=direct_updates, setattrs=setattrs, delattrs=delattrs)
-        except requests.exceptions.ConnectionError:
-            messages.error(
-                request,
-                MSG_SERVICE_UNAVAILABLE,
-            )
-            return redirect(settings_url(tab="emails"))
-        except Exception as e:
-            logger.exception(
-                "Email validation apply failed username=%s attr=%s",
-                username,
-                attr,
-                extra=exception_log_fields(e),
-            )
-            if settings.DEBUG:
-                messages.error(request, f"Failed to validate email (debug): {e}")
-            else:
-                messages.error(request, "Failed to validate email due to an internal error.")
-            return redirect(settings_url(tab="emails"))
-
-        messages.success(request, "Your email address has been validated.")
-        return redirect(settings_url(tab="emails"))
-
-    context = settings_context("emails")
-    bootstrap = {
-        "settings_email_validation_api_url": f'{reverse("api-settings-email-validate-detail")}?token={quote(state["token_string"])}',
-        "settings_email_validation_submit_url": request.get_full_path(),
-        "settings_email_validation_cancel_url": settings_url(tab="emails"),
-        "settings_email_validation_username": state["username"],
-        "settings_email_validation_initial_payload": _build_settings_email_validation_payload(
-            attr=state["attr"],
-            value=state["value"],
-        ),
-        "settings_email_validation_tabs": [tab.tab_id for tab in context["settings_tabs"]],
-    }
-    return _render_settings_shell(
-        request,
-        context=context,
-        template_name="core/settings_email_validation.html",
-        bootstrap=bootstrap,
-        transport_keys=("settings_email_validation_csrf_token", "settings_email_validation_route_config"),
-    )
-
-
-@login_required
-def settings_email_validate_detail_api(request: HttpRequest) -> HttpResponse:
-    if request.method != "GET":
-        return _settings_json_response({"error": "Method not allowed."}, status=405)
-
-    state = _load_settings_email_validation_state(request, api=True)
-    if isinstance(state, HttpResponse):
-        return state
-
-    return _settings_json_response(
-        _build_settings_email_validation_payload(attr=state["attr"], value=state["value"])
-    )
+    return JsonResponse({"ok": True})

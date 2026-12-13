@@ -2,15 +2,33 @@ import { mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import EligibleVotersGrid from "../EligibleVotersGrid.vue";
-import type { EligibleVotersBootstrap } from "../types";
+import type { ElectionManageUrls } from "../types";
 
-const bootstrap: EligibleVotersBootstrap = {
+const urls: ElectionManageUrls = {
+  extendApiUrl: "/api/v1/elections/1/extend-end",
+  concludeApiUrl: "/api/v1/elections/1/conclude",
+  autoEndApiUrl: "/api/v1/elections/1/auto-end",
+  tallyApiUrl: "/api/v1/elections/1/tally",
+  startApiUrl: "/api/v1/elections/1/start",
+  startPreviewApiUrl: "/api/v1/elections/1/start-preview",
+  startProgressApiUrl: "/api/v1/elections/1/mail-progress?kind=start",
+  autoStartApiUrl: "/api/v1/elections/1/auto-start",
+  completeStartApiUrl: "/api/v1/elections/1/complete-start",
+  reminderProgressApiUrl: "/api/v1/elections/1/mail-progress?kind=reminder",
   eligibleVotersApiUrl: "/api/v1/elections/1/eligible-voters",
   ineligibleVotersApiUrl: "/api/v1/elections/1/ineligible-voters",
-  electionStatus: null,
-  sendMailCredentialsApiUrl: null,
-  credentialEmailTemplateApiUrl: null,
-  credentialEmailPreviewUrl: null,
+  sendMailCredentialsApiUrl: "/api/v1/elections/1/send-mail-credentials",
+  credentialEmailTemplateApiUrl: "/api/v1/elections/1/credential-email-template",
+  credentialEmailPreviewUrl: "/elections/1/email/render-preview/",
+  templateSaveUrlTemplate: "/api/v1/email-tools/templates/__template_id__/edit",
+  templateSaveAsUrl: "/api/v1/email-tools/templates/create",
+};
+
+const emptyPagination = {
+  count: 0,
+  page: 1,
+  num_pages: 1,
+  page_size: 24,
 };
 
 describe("EligibleVotersGrid", () => {
@@ -36,15 +54,7 @@ describe("EligibleVotersGrid", () => {
               count: 1,
               page: 1,
               num_pages: 1,
-              page_numbers: [1],
-              show_first: false,
-              show_last: false,
-              has_previous: false,
-              has_next: false,
-              previous_page_number: null,
-              next_page_number: null,
-              start_index: 1,
-              end_index: 1,
+              page_size: 24,
             },
           },
         }),
@@ -58,13 +68,15 @@ describe("EligibleVotersGrid", () => {
       }),
     );
 
-    const wrapper = mount(EligibleVotersGrid, { props: { bootstrap } });
+    const wrapper = mount(EligibleVotersGrid, { props: { urls, electionStatus: "draft" } });
     expect(fetch).not.toHaveBeenCalled();
+    // Nobody is emailed about a draft.
+    expect(wrapper.find("[data-election-credential-resend-vue-root]").exists()).toBe(false);
 
     await wrapper.findAll('button[title="Expand or collapse this section"]')[0]!.trigger("click");
     await vi.waitFor(() => expect(wrapper.text()).toContain("alice"));
 
-    expect(fetch).toHaveBeenCalledWith("/api/v1/elections/1/eligible-voters?q=ali&page=1", expect.any(Object));
+    expect(fetch).toHaveBeenCalledWith("/api/v1/elections/1/eligible-voters?q=ali", expect.any(Object));
     expect(wrapper.text()).toContain("Alice Example");
   });
 
@@ -82,37 +94,37 @@ describe("EligibleVotersGrid", () => {
               count: 0,
               page: 1,
               num_pages: 1,
-              page_numbers: [1],
-              show_first: false,
-              show_last: false,
-              has_previous: false,
-              has_next: false,
-              previous_page_number: null,
-              next_page_number: null,
-              start_index: 0,
-              end_index: 0,
+              page_size: 24,
             },
           },
         }),
       }),
     );
 
-    const wrapper = mount(EligibleVotersGrid, {
-      props: {
-        bootstrap: {
-          ...bootstrap,
-          electionStatus: "open",
-          sendMailCredentialsApiUrl: "/api/v1/elections/1/send-mail-credentials",
-          credentialEmailTemplateApiUrl: "/api/v1/elections/1/credential-email-template",
-          credentialEmailPreviewUrl: "/elections/1/email/render-preview/",
-          reminderProgressApiUrl: "/api/v1/elections/1/mail-progress?kind=reminder",
-        },
-      },
-    });
+    const wrapper = mount(EligibleVotersGrid, { props: { urls, electionStatus: "open" } });
 
     await wrapper.findAll('button[title="Expand or collapse this section"]')[0]!.trigger("click");
 
     await vi.waitFor(() => expect(wrapper.get("[data-testid='send-reminder-pending-voters']").text()).toBe("Remind pending voters (2)"));
+  });
+
+  it("reloads the voters it has shown once the election's status changes", async () => {
+    const pendingCounts = [null, 3];
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      eligible_voters: { items: [], usernames: ["alice", "bob", "carol"], pending_voter_count: pendingCounts.shift(), pagination: emptyPagination },
+    })));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const wrapper = mount(EligibleVotersGrid, { props: { urls, electionStatus: "draft" } });
+    await wrapper.findAll('button[title="Expand or collapse this section"]')[0]!.trigger("click");
+    await vi.waitFor(() => expect(wrapper.text()).toContain("No eligible voters."));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Starting the election takes the roll and issues credentials, so the list and pending count change.
+    await wrapper.setProps({ electionStatus: "open" });
+
+    await vi.waitFor(() => expect(wrapper.get("[data-testid='send-reminder-pending-voters']").text()).toBe("Remind pending voters (3)"));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("loads ineligible voters only after the ineligible voters card is opened", async () => {
@@ -142,15 +154,7 @@ describe("EligibleVotersGrid", () => {
               count: 1,
               page: 1,
               num_pages: 1,
-              page_numbers: [1],
-              show_first: false,
-              show_last: false,
-              has_previous: false,
-              has_next: false,
-              previous_page_number: null,
-              next_page_number: null,
-              start_index: 1,
-              end_index: 1,
+              page_size: 24,
             },
           },
         }),
@@ -164,14 +168,14 @@ describe("EligibleVotersGrid", () => {
       }),
     );
 
-    const wrapper = mount(EligibleVotersGrid, { props: { bootstrap } });
+    const wrapper = mount(EligibleVotersGrid, { props: { urls, electionStatus: "draft" } });
     expect(fetch).not.toHaveBeenCalled();
 
     await wrapper.findAll('button[title="Expand or collapse this section"]')[1]!.trigger("click");
     await vi.waitFor(() => expect(wrapper.text()).toContain("Bob Example"));
 
     expect(fetch).toHaveBeenCalledWith(
-      "/api/v1/elections/1/ineligible-voters?q=bo&page=1",
+      "/api/v1/elections/1/ineligible-voters?q=bo",
       expect.any(Object),
     );
     expect(wrapper.text()).toContain("Bob Example");

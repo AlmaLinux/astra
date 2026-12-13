@@ -1,17 +1,14 @@
 import datetime
-import json
 from typing import override
 
 from django.conf import settings
-from django.core.management.base import BaseCommand, CommandError
-from django.db import transaction
 from django.db.models import Q
 from django.urls import reverse
 from django.utils import timezone
 
 from core.e2e_membership_request_reset import seed_membership_request_workflow
-from core.freeipa.agreement import FreeIPAFASAgreement
-from core.freeipa.e2e_registry import get_e2e_service_client, is_e2e_fake_freeipa_enabled
+from core.e2e_reset import E2EResetCommand
+from core.freeipa.e2e_registry import ensure_e2e_actors, get_e2e_service_client
 from core.models import (
     Membership,
     MembershipLog,
@@ -22,7 +19,7 @@ from core.models import (
 )
 
 
-class Command(BaseCommand):
+class Command(E2EResetCommand):
     help = "Reset the self-service membership E2E scenario state."
 
     actor_usernames = ["regular01", "regular32", "regular33", "regular34", "regular35", "regular36"]
@@ -39,20 +36,10 @@ class Command(BaseCommand):
     ]
 
     @override
-    def handle(self, *args, **options) -> None:
-        del args, options
-
-        if not is_e2e_fake_freeipa_enabled():
-            raise CommandError(
-                "membership_selfservice_reset requires ASTRA_E2E_MODE=True and ASTRA_E2E_FAKE_FREEIPA_ENABLED=True."
-            )
-
-        with transaction.atomic():
-            self._clear_existing_slice()
-            self._ensure_signed_coc()
-            payload = self._seed_slice()
-
-        self.stdout.write(json.dumps(payload))
+    def reset(self) -> dict[str, object]:
+        self._clear_existing_slice()
+        ensure_e2e_actors(self.actor_usernames)
+        return self._seed_slice()
 
     def _clear_existing_slice(self) -> None:
         membership_type_codes = ["individual", "mirror"]
@@ -112,21 +99,6 @@ class Command(BaseCommand):
             if response_values & owned_markers:
                 request_ids.append(membership_request.pk)
         return request_ids
-
-    def _ensure_signed_coc(self) -> None:
-        agreement_cn = settings.COMMUNITY_CODE_OF_CONDUCT_AGREEMENT_CN
-        agreement = FreeIPAFASAgreement.get(agreement_cn)
-        if agreement is None:
-            agreement = FreeIPAFASAgreement.create(agreement_cn, description="CoC")
-
-        for username in self.actor_usernames:
-            if username not in agreement.users:
-                agreement.add_user(username)
-
-        client = get_e2e_service_client()
-        country_attr = str(settings.SELF_SERVICE_ADDRESS_COUNTRY_ATTR).strip() or "c"
-        for username in self.actor_usernames:
-            client.user_mod(username, **{country_attr: "US"})
 
     def _seed_slice(self) -> dict[str, object]:
         now = timezone.now().astimezone(datetime.UTC).replace(microsecond=0)
@@ -478,10 +450,6 @@ class Command(BaseCommand):
                         "created_at": self._isoformat(membership.created_at),
                         "expires_at": self._isoformat(membership.expires_at),
                         "terminate_membership_type_code": membership.membership_type.code,
-                        "terminate_route": reverse(
-                            "settings-membership-terminate",
-                            kwargs={"membership_type_code": membership.membership_type.code},
-                        ),
                     },
                     "ordered_history_aliases": self.ordered_history_aliases,
                     "history_rows": history_rows,

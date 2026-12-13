@@ -7,8 +7,9 @@ from django.test import TestCase
 
 from core.freeipa.client import clear_current_viewer_username, set_current_viewer_username
 from core.freeipa.user import FreeIPAUser
-from core.models import FreeIPAPermissionGrant, Organization
+from core.models import Organization
 from core.permissions import ASTRA_VIEW_USER_DIRECTORY
+from core.tests.utils_test_data import grant_permission, login_as_freeipa
 
 
 class _DummyUserFindClient:
@@ -60,24 +61,15 @@ class _BranchingUserFindClient:
 
 
 class GlobalSearchTests(TestCase):
-    def _login_as_freeipa(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def test_search_requires_login(self) -> None:
-        resp = self.client.get("/search/?q=a")
+        resp = self.client.get("/api/v1/search?q=a")
         self.assertEqual(resp.status_code, 302)
         self.assertIn("/login/", resp.headers.get("Location", ""))
 
     def test_search_returns_users_and_groups(self) -> None:
-        self._login_as_freeipa("admin")
+        login_as_freeipa(self.client, "admin")
 
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_VIEW_USER_DIRECTORY,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="admin",
-        )
+        grant_permission("admin", ASTRA_VIEW_USER_DIRECTORY)
 
         users = [
             SimpleNamespace(username="jim", full_name="Jim Jones"),
@@ -86,7 +78,7 @@ class GlobalSearchTests(TestCase):
 
         groups = [
             SimpleNamespace(cn="example-jin", description="", fas_group=True),
-            SimpleNamespace(cn="gitdocker-example", description="", fas_group=True),
+            SimpleNamespace(cn="gitdocker-example", description="", fas_group=True, members=[], sponsors=[]),
             SimpleNamespace(cn="ipa_only", description="", fas_group=False),
         ]
 
@@ -94,7 +86,7 @@ class GlobalSearchTests(TestCase):
             patch("core.views_search.search_freeipa_users", return_value=users),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=groups),
         ):
-            resp = self.client.get("/search/?q=ji")
+            resp = self.client.get("/api/v1/search?q=ji")
 
         self.assertEqual(resp.status_code, 200)
         data = resp.json()
@@ -105,19 +97,19 @@ class GlobalSearchTests(TestCase):
         self.assertNotIn("ipa_only", {g["cn"] for g in data["groups"]})
 
     def test_search_empty_query_returns_empty_results(self) -> None:
-        self._login_as_freeipa("admin")
+        login_as_freeipa(self.client, "admin")
 
         with (
             patch("core.freeipa.user.FreeIPAUser.all", return_value=[SimpleNamespace(username="alice", full_name="")]),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[SimpleNamespace(cn="fas1", description="", fas_group=True)]),
         ):
-            resp = self.client.get("/search/?q=")
+            resp = self.client.get("/api/v1/search?q=")
 
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.json(), {"users": [], "groups": []})
 
     def test_search_without_directory_access_omits_users_payload(self) -> None:
-        self._login_as_freeipa("alice")
+        login_as_freeipa(self.client, "alice")
         viewer = FreeIPAUser("alice", {"uid": ["alice"], "mail": ["alice@example.org"], "memberof_group": []})
 
         users = [
@@ -132,7 +124,7 @@ class GlobalSearchTests(TestCase):
             patch("core.freeipa.user.FreeIPAUser.all", return_value=users),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=groups),
         ):
-            resp = self.client.get("/search/?q=ji")
+            resp = self.client.get("/api/v1/search?q=ji")
 
         self.assertEqual(resp.status_code, 200)
         data = resp.json()
@@ -141,12 +133,8 @@ class GlobalSearchTests(TestCase):
         self.assertEqual([g["cn"] for g in data["groups"]], ["example-jin"])
 
     def test_search_returns_orgs_with_directory_access(self) -> None:
-        self._login_as_freeipa("admin")
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_VIEW_USER_DIRECTORY,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="admin",
-        )
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_VIEW_USER_DIRECTORY)
 
         Organization.objects.create(name="AlmaLinux Foundation")
         Organization.objects.create(name="Other Corp")
@@ -155,7 +143,7 @@ class GlobalSearchTests(TestCase):
             patch("core.views_search.search_freeipa_users", return_value=[]),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
         ):
-            resp = self.client.get("/search/?q=Alma")
+            resp = self.client.get("/api/v1/search?q=Alma")
 
         self.assertEqual(resp.status_code, 200)
         data = resp.json()
@@ -164,12 +152,8 @@ class GlobalSearchTests(TestCase):
         self.assertNotIn("Other Corp", {o["name"] for o in data["orgs"]})
 
     def test_search_matches_groups_and_orgs_by_user_display_name(self) -> None:
-        self._login_as_freeipa("admin")
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_VIEW_USER_DIRECTORY,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="admin",
-        )
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_VIEW_USER_DIRECTORY)
 
         Organization.objects.create(name="Unrelated Org", representative="")
         Organization.objects.create(name="Infra Services", representative="alice")
@@ -198,7 +182,7 @@ class GlobalSearchTests(TestCase):
             patch("core.views_search.search_freeipa_users", return_value=users),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=groups),
         ):
-            resp = self.client.get("/search/?q=Example")
+            resp = self.client.get("/api/v1/search?q=Example")
 
         self.assertEqual(resp.status_code, 200)
         data = resp.json()
@@ -207,12 +191,8 @@ class GlobalSearchTests(TestCase):
         self.assertEqual([o["name"] for o in data["orgs"]], ["Infra Services"])
 
     def test_search_orgs_result_includes_id_and_name(self) -> None:
-        self._login_as_freeipa("admin")
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_VIEW_USER_DIRECTORY,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="admin",
-        )
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_VIEW_USER_DIRECTORY)
 
         org = Organization.objects.create(name="AlmaLinux Foundation")
 
@@ -220,14 +200,14 @@ class GlobalSearchTests(TestCase):
             patch("core.views_search.search_freeipa_users", return_value=[]),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
         ):
-            resp = self.client.get("/search/?q=Alma")
+            resp = self.client.get("/api/v1/search?q=Alma")
 
         data = resp.json()
         self.assertEqual(data["orgs"][0]["id"], org.id)
         self.assertEqual(data["orgs"][0]["name"], "AlmaLinux Foundation")
 
     def test_search_without_directory_access_omits_orgs(self) -> None:
-        self._login_as_freeipa("alice")
+        login_as_freeipa(self.client, "alice")
         viewer = FreeIPAUser("alice", {"uid": ["alice"], "mail": ["alice@example.org"], "memberof_group": []})
 
         Organization.objects.create(name="AlmaLinux Foundation")
@@ -237,20 +217,16 @@ class GlobalSearchTests(TestCase):
             patch("core.freeipa.user.FreeIPAUser.all", return_value=[]),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
         ):
-            resp = self.client.get("/search/?q=Alma")
+            resp = self.client.get("/api/v1/search?q=Alma")
 
         self.assertEqual(resp.status_code, 200)
         data = resp.json()
         self.assertNotIn("orgs", data)
 
     def test_search_does_not_match_private_user_by_full_name(self) -> None:
-        self._login_as_freeipa("admin")
+        login_as_freeipa(self.client, "admin")
 
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_VIEW_USER_DIRECTORY,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="admin",
-        )
+        grant_permission("admin", ASTRA_VIEW_USER_DIRECTORY)
 
         alice = FreeIPAUser(
             "alice",
@@ -281,7 +257,7 @@ class GlobalSearchTests(TestCase):
             patch("core.views_search.search_freeipa_users", return_value=[alice]),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
         ):
-            resp = self.client.get("/search/?q=User")
+            resp = self.client.get("/api/v1/search?q=User")
 
         self.assertEqual(resp.status_code, 200)
         data = resp.json()
@@ -289,13 +265,9 @@ class GlobalSearchTests(TestCase):
         self.assertNotIn("bob", {u["username"] for u in data["users"]})
 
     def test_search_matches_groups_and_orgs_by_multiword_display_name(self) -> None:
-        self._login_as_freeipa("admin")
+        login_as_freeipa(self.client, "admin")
 
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_VIEW_USER_DIRECTORY,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="admin",
-        )
+        grant_permission("admin", ASTRA_VIEW_USER_DIRECTORY)
 
         Organization.objects.create(name="Unrelated Org", representative="")
         Organization.objects.create(name="Infra Services", representative="alice")
@@ -333,7 +305,7 @@ class GlobalSearchTests(TestCase):
             patch("core.freeipa_directory.FreeIPAUser.get_client", return_value=client),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=groups),
         ):
-            resp = self.client.get("/search/?q=alex ir")
+            resp = self.client.get("/api/v1/search?q=alex ir")
 
         self.assertEqual(resp.status_code, 200)
         data = resp.json()
@@ -342,13 +314,9 @@ class GlobalSearchTests(TestCase):
         self.assertEqual([o["name"] for o in data["orgs"]], ["Infra Services"])
 
     def test_search_alex_ir_recovers_user_group_org_when_phrase_lookup_is_empty(self) -> None:
-        self._login_as_freeipa("admin")
+        login_as_freeipa(self.client, "admin")
 
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_VIEW_USER_DIRECTORY,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="admin",
-        )
+        grant_permission("admin", ASTRA_VIEW_USER_DIRECTORY)
 
         Organization.objects.create(name="Unrelated Org", representative="")
         Organization.objects.create(name="Infra Services", representative="alice")
@@ -389,7 +357,7 @@ class GlobalSearchTests(TestCase):
             patch("core.freeipa_directory.FreeIPAUser.get_client", return_value=client),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=groups),
         ):
-            resp = self.client.get("/search/?q=alex ir")
+            resp = self.client.get("/api/v1/search?q=alex ir")
 
         self.assertEqual(resp.status_code, 200)
         data = resp.json()
@@ -398,15 +366,23 @@ class GlobalSearchTests(TestCase):
         self.assertEqual([o["name"] for o in data["orgs"]], ["Infra Services"])
         self.assertEqual([call[1].get("a_criteria") for call in client.calls], ["alex ir", "alex"])
 
+    def test_search_returns_alphabetically_first_groups_when_truncating(self) -> None:
+        login_as_freeipa(self.client, "alice")
+        groups = [
+            SimpleNamespace(cn=f"team-{i:02d}", description="", fas_group=True, members=[], sponsors=[])
+            for i in reversed(range(10))
+        ]
+
+        with patch("core.freeipa.group.FreeIPAGroup.all", return_value=groups):
+            resp = self.client.get("/api/v1/search?q=team")
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual([g["cn"] for g in resp.json()["groups"]], [f"team-{i:02d}" for i in range(7)])
+
 
 class GlobalSearchTemplateCopyTests(TestCase):
-    def _login_as_freeipa(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def test_placeholder_and_aria_without_directory_access(self) -> None:
-        self._login_as_freeipa("alice")
+        login_as_freeipa(self.client, "alice")
 
         alice = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": []})
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=alice):
@@ -423,12 +399,8 @@ class GlobalSearchTemplateCopyTests(TestCase):
         )
 
     def test_placeholder_and_aria_with_directory_access(self) -> None:
-        self._login_as_freeipa("admin")
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_VIEW_USER_DIRECTORY,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="admin",
-        )
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_VIEW_USER_DIRECTORY)
 
         admin = FreeIPAUser("admin", {"uid": ["admin"], "memberof_group": []})
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin):

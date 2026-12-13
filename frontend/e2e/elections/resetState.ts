@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readResetState } from "../support/resetState";
 
 type Actor = {
   username: string;
@@ -58,10 +58,5 @@ export type ElectionsResetState = {
 };
 
 export function readElectionsResetState(): ElectionsResetState {
-  const resetStatePath = process.env.ASTRA_E2E_ELECTIONS_RESET_STATE_FILE;
-  if (!resetStatePath) {
-    throw new Error("ASTRA_E2E_ELECTIONS_RESET_STATE_FILE is required for elections Playwright specs.");
-  }
-
-  return JSON.parse(readFileSync(resetStatePath, "utf-8")) as ElectionsResetState;
+  return readResetState<ElectionsResetState>("ASTRA_E2E_ELECTIONS_RESET_STATE_FILE");
 }

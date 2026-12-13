@@ -1,3 +1,14 @@
-<div class="mb-3{% if wrapper_class %} {{ wrapper_class }}{% endif %}"{% if wrapper_attrs %} {{ wrapper_attrs }}{% endif %}>
-  {% include 'core/_form_field_inner.html' with field=field %}
+<div class="mb-3">
+  {{ field.label_tag }}
+  {% if field.field.required %}
+    <span class="form-required-indicator text-danger fw-bold ms-1" title="Required" aria-hidden="true">*</span>
+    <span class="visually-hidden">Required</span>
+  {% endif %}
+  {{ field }}
+  {% if field.errors %}
+    <div class="invalid-feedback">{{ field.errors }}</div>
+  {% endif %}
+  {% if field.help_text %}
+    <small class="form-text text-muted">{{ field.help_text }}</small>
+  {% endif %}
 </div>

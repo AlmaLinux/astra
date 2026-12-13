@@ -32,7 +32,6 @@ const bootstrap: ElectionAuditBootstrap = {
   algorithmUrl: "/elections/algorithm/",
   publicBallotsUrl: "/elections/1/public/ballots.json",
   publicAuditUrl: "/elections/1/public/audit.json",
-  userProfileUrlTemplate: "/user/__username__/",
   name: "Board election",
   status: "tallied",
   startDatetime: "2026-04-01T10:00:00+00:00",
@@ -78,20 +77,12 @@ describe("ElectionAuditLogPage", () => {
                 {
                   timestamp: "2026-04-11T10:15:00+00:00",
                   event_type: "tally_completed",
-                  title: "Tally completed",
-                  icon: "fas fa-flag-checkered",
-                  icon_bg: "bg-success",
-                  anchor: "jump-tally-completed",
                   payload: {},
                   elected_users: [{ username: "alice", full_name: "Alice Example" }],
                 },
                 {
                   timestamp: "2026-04-10T10:00:00+00:00",
                   event_type: "election_started",
-                  title: "Election started",
-                  icon: "fas fa-play",
-                  icon_bg: "bg-green",
-                  anchor: null,
                   payload: {
                     genesis_chain_hash: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
                     candidates: [
@@ -106,17 +97,12 @@ describe("ElectionAuditLogPage", () => {
                 {
                   timestamp: "2026-04-10T09:00:00+00:00",
                   event_type: "ballots_submitted_summary",
-                  title: "Ballots submitted",
-                  icon: "fas fa-layer-group",
-                  icon_bg: "bg-blue",
-                  anchor: null,
                   payload: {},
                   ballots_count: 12,
                   ballot_entries: [{ timestamp: "2026-04-10T09:00:00+00:00", ballot_hash: "abcdef0123456789", supersedes_ballot_hash: null }],
                 },
               ],
-              pagination: { count: 2, page: 1, num_pages: 1, page_numbers: [1], has_previous: false, has_next: false, previous_page_number: null, next_page_number: null, start_index: 1, end_index: 2 },
-              jump_links: [{ anchor: "jump-tally-completed", label: "Results" }],
+              pagination: { count: 2, page: 1, num_pages: 1, page_size: 60 },
             },
           }),
         );
@@ -133,6 +119,7 @@ describe("ElectionAuditLogPage", () => {
 
     expect(wrapper.text()).toContain("Board election");
     expect(wrapper.text()).toContain("Timeline");
+    expect(wrapper.findAll(".time-label").map((label) => label.text())).toEqual(["Apr 11, 2026", "Apr 10, 2026"]);
     expect(wrapper.text()).toContain("Tally completed");
     expect(wrapper.text()).toContain("Genesis chain head:");
     expect(wrapper.text()).toContain("Candidates (tie-break order):");
@@ -158,10 +145,6 @@ describe("ElectionAuditLogPage", () => {
                   {
                     timestamp: "2026-04-11T10:15:00+00:00",
                     event_type: "tally_completed",
-                    title: "Tally completed",
-                    icon: "fas fa-flag-checkered",
-                    icon_bg: "bg-success",
-                    anchor: "jump-tally-completed",
                     payload: {},
                     elected_users: [{ username: "alice", full_name: "Alice Example" }],
                   },
@@ -170,16 +153,9 @@ describe("ElectionAuditLogPage", () => {
                   count: 1,
                   page: 1,
                   num_pages: 1,
-                  page_numbers: [1],
-                  has_previous: false,
-                  has_next: false,
-                  previous_page_number: null,
-                  next_page_number: null,
-                  start_index: 1,
-                  end_index: 1,
+                  page_size: 60,
                 },
-                jump_links: [{ anchor: "jump-tally-completed", label: "Results" }],
-              },
+                },
             }),
           ),
         );
@@ -227,18 +203,13 @@ describe("ElectionAuditLogPage", () => {
                 {
                   timestamp: "2026-04-11T10:15:00+00:00",
                   event_type: "tally_round",
-                  title: "Tally round 1",
-                  icon: "fas fa-calculator",
-                  icon_bg: "bg-info",
-                  anchor: "jump-tally-rounds",
-                  payload: {},
+                  payload: { round: 1, iteration: 2 },
                   summary_text: "Alice met quota.\nTransfer next.",
                   audit_text: "Continuing count.\nAudit line.",
                   round_rows: [
                     {
                       candidate_id: 1,
                       candidate_username: "alice",
-                      candidate_label: "alice",
                       retained_total: "4.0000",
                       retention_factor: "0.7500",
                       is_elected: true,
@@ -249,10 +220,6 @@ describe("ElectionAuditLogPage", () => {
                 {
                   timestamp: "2026-04-10T09:00:00+00:00",
                   event_type: "ballots_submitted_summary",
-                  title: "Ballots submitted",
-                  icon: "fas fa-layer-group",
-                  icon_bg: "bg-blue",
-                  anchor: null,
                   payload: {},
                   ballot_date: "2026-04-10",
                   ballots_count: 2,
@@ -270,18 +237,11 @@ describe("ElectionAuditLogPage", () => {
                 },
               ],
               pagination: {
-                count: 80,
+                count: 150,
                 page: 2,
                 num_pages: 3,
-                page_numbers: [1, 2, 3],
-                has_previous: true,
-                has_next: true,
-                previous_page_number: 1,
-                next_page_number: 3,
-                start_index: 61,
-                end_index: 80,
+                page_size: 60,
               },
-              jump_links: [{ anchor: "jump-tally-rounds", label: "Tally rounds" }],
             },
           }),
         );
@@ -303,6 +263,11 @@ describe("ElectionAuditLogPage", () => {
     expect(wrapper.find('a[href="/elections/1/audit/?page=3"]').text()).toBe("Load older");
     expect(wrapper.text()).toContain("Retention factor");
     expect(wrapper.text()).toContain("0.7500");
+    expect(wrapper.text()).toContain("Tally round 1 (iteration 2)");
+    expect(wrapper.text()).toContain("Ballots submitted");
+    expect(wrapper.get("#jump-tally-rounds").text()).toContain("Tally round 1");
+    expect(wrapper.get('a[href="#jump-tally-rounds"]').text()).toBe("Tally rounds");
+    expect(wrapper.find(".timeline-icon.fa-calculator.text-bg-info").exists()).toBe(true);
     expect(wrapper.html()).toMatch(/Alice met quota\.<br[^>]*>Transfer next\./);
     expect(wrapper.html()).toMatch(/Continuing count\.<br[^>]*>Audit line\./);
     expect(wrapper.html().indexOf("Alice met quota.")).toBeLessThan(wrapper.html().indexOf("Retention factor"));
@@ -355,16 +320,11 @@ describe("ElectionAuditLogPage", () => {
                 {
                   timestamp: "2026-04-11T10:15:00+00:00",
                   event_type: "tally_completed",
-                  title: "Tally completed",
-                  icon: "fas fa-flag-checkered",
-                  icon_bg: "bg-success",
-                  anchor: "jump-tally-completed",
                   payload: {},
                   elected_users: [{ username: "alice", full_name: "Alice Example" }],
                 },
               ],
-              pagination: { count: 1, page: 1, num_pages: 1, page_numbers: [1], has_previous: false, has_next: false, previous_page_number: null, next_page_number: null, start_index: 1, end_index: 1 },
-              jump_links: [{ anchor: "jump-tally-completed", label: "Results" }],
+              pagination: { count: 1, page: 1, num_pages: 1, page_size: 60 },
             },
           }),
         );
@@ -454,16 +414,11 @@ describe("ElectionAuditLogPage", () => {
               {
                 timestamp: "2026-04-11T10:15:00+00:00",
                 event_type: "tally_completed",
-                title: "Tally completed",
-                icon: "fas fa-flag-checkered",
-                icon_bg: "bg-success",
-                anchor: "jump-tally-completed",
                 payload: {},
                 elected_users: [{ username: "alice", full_name: "Alice Example" }],
               },
             ],
-            pagination: { count: 1, page: 1, num_pages: 1, page_numbers: [1], has_previous: false, has_next: false, previous_page_number: null, next_page_number: null, start_index: 1, end_index: 1 },
-            jump_links: [{ anchor: "jump-tally-completed", label: "Results" }],
+            pagination: { count: 1, page: 1, num_pages: 1, page_size: 60 },
           },
         }),
       ),
@@ -507,16 +462,11 @@ describe("ElectionAuditLogPage", () => {
                 {
                   timestamp: "2026-04-11T10:15:00+00:00",
                   event_type: "tally_completed",
-                  title: "Tally completed",
-                  icon: "fas fa-flag-checkered",
-                  icon_bg: "bg-success",
-                  anchor: "jump-tally-completed",
                   payload: {},
                   elected_users: [{ username: "alice", full_name: "Alice Example" }],
                 },
               ],
-              pagination: { count: 1, page: 1, num_pages: 1, page_numbers: [1], has_previous: false, has_next: false, previous_page_number: null, next_page_number: null, start_index: 1, end_index: 1 },
-              jump_links: [{ anchor: "jump-tally-completed", label: "Results" }],
+              pagination: { count: 1, page: 1, num_pages: 1, page_size: 60 },
             },
           }),
         );
@@ -571,16 +521,11 @@ describe("ElectionAuditLogPage", () => {
                 {
                   timestamp: "2026-04-11T10:15:00+00:00",
                   event_type: "tally_completed",
-                  title: "Tally completed",
-                  icon: "fas fa-flag-checkered",
-                  icon_bg: "bg-success",
-                  anchor: "jump-tally-completed",
                   payload: {},
                   elected_users: [],
                 },
               ],
-              pagination: { count: 1, page: 1, num_pages: 1, page_numbers: [1], has_previous: false, has_next: false, previous_page_number: null, next_page_number: null, start_index: 1, end_index: 1 },
-              jump_links: [{ anchor: "jump-tally-completed", label: "Results" }],
+              pagination: { count: 1, page: 1, num_pages: 1, page_size: 60 },
             },
           }),
         );
@@ -642,16 +587,11 @@ describe("ElectionAuditLogPage", () => {
                 {
                   timestamp: "2026-04-11T10:15:00+00:00",
                   event_type: "tally_completed",
-                  title: "Tally completed",
-                  icon: "fas fa-flag-checkered",
-                  icon_bg: "bg-success",
-                  anchor: "jump-tally-completed",
                   payload: {},
                   elected_users: [{ username: "alice", full_name: "Alice Example" }],
                 },
               ],
-              pagination: { count: 1, page: 1, num_pages: 1, page_numbers: [1], has_previous: false, has_next: false, previous_page_number: null, next_page_number: null, start_index: 1, end_index: 1 },
-              jump_links: [{ anchor: "jump-tally-completed", label: "Results" }],
+              pagination: { count: 1, page: 1, num_pages: 1, page_size: 60 },
             },
           }),
         } as Response;

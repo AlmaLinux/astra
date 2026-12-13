@@ -1,19 +1,17 @@
 import datetime
-import logging
 
 from django.conf import settings
-from django.contrib import messages
-from django.contrib.auth.decorators import permission_required, user_passes_test
+from django.contrib.auth.decorators import user_passes_test
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.http import HttpRequest, HttpResponse, JsonResponse
-from django.shortcuts import redirect, render
-from django.urls import reverse, reverse_lazy
+from django.shortcuts import render
+from django.urls import reverse_lazy
 from django.utils import timezone
+from django.views.decorators.http import require_safe
 
+from core.form_payloads import form_errors_response
 from core.forms_membership import MembershipUpdateExpiryForm
-from core.freeipa.user import FreeIPAUser
-from core.logging_extras import current_exception_log_fields
 from core.membership import terminate_membership
 from core.membership_constants import MembershipCategoryCode
 from core.membership_dues import change_membership_dues, effective_dues_usd, parse_dues_usd, payable_dues_usd
@@ -23,28 +21,21 @@ from core.permissions import (
     ASTRA_DELETE_MEMBERSHIP,
     MEMBERSHIP_PERMISSIONS,
     has_any_membership_permission,
+    json_permission_required,
     json_permission_required_any,
 )
-from core.views_membership_admin import (
-    membership_audit_log,
-    membership_audit_log_api,
-    membership_audit_log_organization,
-    membership_audit_log_user,
-    membership_minutes,
-    membership_minutes_api,
-    membership_stats,
-    stats_membership_summary_api,
-)
+from core.user_helpers import full_names_by_username
 from core.views_utils import (
+    DataTablesOrder,
     _normalize_str,
-    _resolve_post_redirect,
+    datatables_payload,
     get_username,
+    json_error,
+    json_get_only,
+    json_post_only,
     parse_datatables_request_base,
-    post_only_404,
     typed_confirmation_matches,
 )
-
-logger = logging.getLogger(__name__)
 
 
 def _load_active_sponsorship_memberships() -> list[Membership]:
@@ -54,43 +45,6 @@ def _load_active_sponsorship_memberships() -> list[Membership]:
         .select_related("target_organization", "membership_type")
         .order_by("expires_at")
     )
-
-
-def _load_representative_full_names(usernames: set[str]) -> dict[str, str]:
-    representative_full_names: dict[str, str] = {}
-    usernames_to_lookup = sorted(usernames)
-    users_by_username: dict[str, FreeIPAUser] = {}
-    use_bulk_lookup = len(usernames_to_lookup) > 1
-    if use_bulk_lookup:
-        all_freeipa_users = FreeIPAUser.all()
-        users_by_username = {user.username: user for user in all_freeipa_users if user.username}
-        if not users_by_username:
-            # FreeIPAUser.all() can return [] when the backend is unavailable.
-            # Fall back to per-user lookups to preserve existing behavior.
-            use_bulk_lookup = False
-
-    for username in usernames_to_lookup:
-        representative: FreeIPAUser | None = None
-        if use_bulk_lookup:
-            representative = users_by_username.get(username)
-        else:
-            try:
-                representative = FreeIPAUser.get(username)
-            except Exception:
-                logger.exception(
-                    "membership_sponsors: failed to fetch representative from FreeIPA username=%s",
-                    username,
-                    extra=current_exception_log_fields(),
-                )
-                continue
-
-        if representative is None:
-            continue
-
-        if representative.full_name:
-            representative_full_names[username] = representative.full_name
-
-    return representative_full_names
 
 
 def _load_dues_reasons(memberships: list[Membership]) -> dict[int, str | None]:
@@ -113,34 +67,32 @@ def _load_dues_reasons(memberships: list[Membership]) -> dict[int, str | None]:
     return {m.pk: reasons.get((m.target_organization_id, m.membership_type_id)) for m in adjusted}
 
 
-def _build_membership_sponsor_rows(*, q: str) -> list[dict[str, object]]:
+def _build_membership_sponsor_rows(*, q: str) -> tuple[int, list[dict[str, object]]]:
+    """How many sponsorships there are in all, and the rows of those matching ``q``."""
     active_sponsorships = _load_active_sponsorship_memberships()
     representative_usernames = {
         membership.target_organization.representative
         for membership in active_sponsorships
         if membership.target_organization is not None and membership.target_organization.representative
     }
-    representative_full_names = _load_representative_full_names(representative_usernames)
+    representative_full_names = full_names_by_username(representative_usernames)
     dues_reasons = _load_dues_reasons(active_sponsorships)
 
     now = timezone.now()
     warning_days = settings.MEMBERSHIP_EXPIRING_SOON_DAYS
     normalized_query = q.strip().lower()
+    total = 0
     rows: list[dict[str, object]] = []
     for membership in active_sponsorships:
         organization = membership.target_organization
         if organization is None:
             continue
+        total += 1
 
         rep_username = organization.representative
-        rep_fullname = representative_full_names.get(rep_username, "")
+        rep_fullname = representative_full_names.get(rep_username.lower(), "")
 
         days_left = (membership.expires_at - now).days
-        is_expiring_soon = days_left <= warning_days
-        expires_display = f"{membership.expires_at:%Y-%m-%d} ({days_left} days left)"
-        expires_at_order = membership.expires_at.strftime("%Y-%m-%d %H:%M:%S")
-
-        representative_label = rep_fullname and f"{rep_fullname} ({rep_username})" or rep_username
 
         row = {
             "membership_id": membership.pk,
@@ -151,15 +103,13 @@ def _build_membership_sponsor_rows(*, q: str) -> list[dict[str, object]]:
             "representative": {
                 "username": rep_username,
                 "full_name": rep_fullname,
-                "display_label": representative_label,
             },
             "sponsorship_level": membership.membership_type.name,
             "dues_usd": effective_dues_usd(membership),
             "dues_reason": dues_reasons.get(membership.pk),
             "days_left": days_left,
-            "is_expiring_soon": is_expiring_soon,
-            "expires_display": expires_display,
-            "expires_at_order": expires_at_order,
+            "is_expiring_soon": days_left <= warning_days,
+            "expires_at": membership.expires_at.isoformat(),
         }
         if normalized_query:
             search_blob = " ".join(
@@ -168,65 +118,42 @@ def _build_membership_sponsor_rows(*, q: str) -> list[dict[str, object]]:
                     rep_username,
                     rep_fullname,
                     membership.membership_type.name,
-                    expires_display,
+                    # The table shows the expiry date, so it is searchable.
+                    f"{membership.expires_at:%Y-%m-%d}",
                 )
             ).lower()
             if normalized_query not in search_blob:
                 continue
         rows.append(row)
 
-    return rows
+    return total, rows
 
 
-def _parse_membership_sponsors_datatables_request(request: HttpRequest) -> tuple[int, int, int, str]:
-    draw, start, length = parse_datatables_request_base(
-        request,
-        additional_allowed_params={"q"},
-        allow_cache_buster=True,
-    )
-
-    order_column = _normalize_str(request.GET.get("order[0][column]"))
-    order_dir = _normalize_str(request.GET.get("order[0][dir]")).lower()
-    order_name = _normalize_str(request.GET.get("order[0][name]"))
-    column_data = _normalize_str(request.GET.get("columns[0][data]"))
-    column_name = _normalize_str(request.GET.get("columns[0][name]"))
-    column_searchable = _normalize_str(request.GET.get("columns[0][searchable]"))
-    column_orderable = _normalize_str(request.GET.get("columns[0][orderable]"))
-    if (
-        order_column != "0"
-        or order_dir != "asc"
-        or order_name != "expires_at"
-        or column_data != "membership_id"
-        or column_name != "expires_at"
-        or column_searchable.lower() != "true"
-        or column_orderable.lower() != "true"
-    ):
-        raise ValueError("Invalid query parameters.")
-
-    q = _normalize_str(request.GET.get("q"))
-    return draw, start, length, q
-
-
+@json_get_only
 @json_permission_required_any(MEMBERSHIP_PERMISSIONS)
 def membership_sponsors_api(request: HttpRequest) -> JsonResponse:
     try:
-        draw, start, length, q = _parse_membership_sponsors_datatables_request(request)
+        draw, start, length = parse_datatables_request_base(
+            request,
+            additional_allowed_params={"q"},
+            allow_cache_buster=True,
+            expected_order=DataTablesOrder(data="membership_id", direction="asc", name="expires_at"),
+        )
     except ValueError as exc:
-        return JsonResponse({"error": str(exc)}, status=400)
+        return json_error(str(exc), status=400)
 
-    all_rows = _build_membership_sponsor_rows(q="")
-    rows = _build_membership_sponsor_rows(q=q) if q else all_rows
-    sliced_rows = rows[start : start + length]
+    records_total, rows = _build_membership_sponsor_rows(q=_normalize_str(request.GET.get("q")))
     return JsonResponse(
-        {
-            "draw": draw,
-            "recordsTotal": len(all_rows),
-            "recordsFiltered": len(rows),
-            "data": sliced_rows,
-        }
+        datatables_payload(
+            draw=draw,
+            records_total=records_total,
+            records_filtered=len(rows),
+            data=rows[start : start + length],
+        )
     )
 
 
+@require_safe
 @user_passes_test(has_any_membership_permission, login_url=reverse_lazy("users"))
 def membership_sponsors_list(request: HttpRequest) -> HttpResponse:
     initial_q = _normalize_str(request.GET.get("q"))
@@ -235,16 +162,12 @@ def membership_sponsors_list(request: HttpRequest) -> HttpResponse:
         "core/sponsorship_list.html",
         {
             "initial_q": initial_q,
-            "organization_detail_url_template": reverse("organization-detail", args=[123456789]).replace(
-                "123456789", "__organization_id__"
-            ),
-            "user_profile_url_template": reverse("user-profile", args=["__username__"]),
         },
     )
 
 
-def _load_committee_membership(request: HttpRequest, membership_id: int) -> tuple[Membership, str] | HttpResponse:
-    """The active membership a committee action targets, and where to send the committee afterwards."""
+def _load_committee_membership(membership_id: int) -> Membership | JsonResponse:
+    """The active membership a committee action targets, or the API's answer when there is none."""
     membership = (
         Membership.objects.active()
         .select_related("membership_type", "target_organization")
@@ -254,58 +177,30 @@ def _load_committee_membership(request: HttpRequest, membership_id: int) -> tupl
     if membership is None:
         # A type change replaces the row and expiry or termination ends it, so a page loaded
         # before one of those posts an id that is gone or no longer active.
-        messages.error(request, "That membership has changed or expired since the page was loaded.")
-        return redirect(_resolve_post_redirect(request, default=reverse("users"), use_referer=True))
-
-    if membership.target_organization is not None:
-        default_redirect = reverse("organization-detail", kwargs={"organization_id": membership.target_organization.pk})
-    else:
-        default_redirect = reverse("user-profile", kwargs={"username": membership.target_username})
-    return membership, _resolve_post_redirect(request, default=default_redirect, use_referer=True)
+        return json_error("That membership has changed or expired since the page was loaded.", status=404)
+    return membership
 
 
-def _parse_expiry_datetime_or_redirect(
-    request: HttpRequest,
-    *,
-    redirect_to: str,
-) -> tuple[datetime.datetime, str] | HttpResponse:
-    """The new end-of-day UTC expiry and the committee's optional reason."""
-    form = MembershipUpdateExpiryForm(request.POST)
-    if not form.is_valid():
-        if "expires_on" in form.errors:
-            for error in form.errors["expires_on"]:
-                messages.error(request, str(error))
-        else:
-            messages.error(request, "Invalid expiration date.")
-        return redirect(redirect_to)
-
-    expires_on = form.cleaned_data["expires_on"]
-    # The committee sets an expiration DATE. Interpret that as end-of-day UTC
-    # (single source of truth), and rely on timezone conversion for display.
-    expires_at = datetime.datetime.combine(expires_on, datetime.time(23, 59, 59), tzinfo=datetime.UTC)
-    return expires_at, form.cleaned_data["expiration_reason"]
-
-
-
-
-@permission_required(ASTRA_CHANGE_MEMBERSHIP, login_url=reverse_lazy("users"))
-@post_only_404
-def membership_update(request: HttpRequest, membership_id: int) -> HttpResponse:
+@json_post_only
+@json_permission_required(ASTRA_CHANGE_MEMBERSHIP)
+def membership_update_api(request: HttpRequest, membership_id: int) -> JsonResponse:
     """Save the manage membership dialog: the expiry and, for sponsorships on paid tiers, the dues.
 
     Only the fields that changed are recorded, all or nothing, each with its own reason
     as its committee note.
     """
-    result = _load_committee_membership(request, membership_id)
-    if isinstance(result, HttpResponse):
-        return result
-    membership, redirect_to = result
+    membership = _load_committee_membership(membership_id)
+    if isinstance(membership, JsonResponse):
+        return membership
     is_sponsorship = membership.target_organization is not None
 
-    parsed = _parse_expiry_datetime_or_redirect(request, redirect_to=redirect_to)
-    if isinstance(parsed, HttpResponse):
-        return parsed
-    expires_at, expiration_reason = parsed
+    form = MembershipUpdateExpiryForm(request.POST)
+    if not form.is_valid():
+        return form_errors_response(form)
+    # The committee sets an expiration DATE. Interpret that as end-of-day UTC
+    # (single source of truth), and rely on timezone conversion for display.
+    expires_at = datetime.datetime.combine(form.cleaned_data["expires_on"], datetime.time(23, 59, 59), tzinfo=datetime.UTC)
+    expiration_reason = form.cleaned_data["expiration_reason"]
     actor_username = get_username(request)
 
     changed = False
@@ -335,23 +230,17 @@ def membership_update(request: HttpRequest, membership_id: int) -> HttpResponse:
                 )
                 changed = True
     except ValidationError as exc:
-        messages.error(request, exc.messages[0])
-        return redirect(redirect_to)
+        return json_error(exc.messages[0], status=400)
 
-    if changed:
-        messages.success(request, "Sponsorship updated." if is_sponsorship else "Membership updated.")
-    else:
-        messages.info(request, "No changes to save.")
-    return redirect(redirect_to)
+    return JsonResponse({"ok": True, "changed": changed})
 
 
-@permission_required(ASTRA_DELETE_MEMBERSHIP, login_url=reverse_lazy("users"))
-@post_only_404
-def membership_terminate(request: HttpRequest, membership_id: int) -> HttpResponse:
-    result = _load_committee_membership(request, membership_id)
-    if isinstance(result, HttpResponse):
-        return result
-    membership, resolved_redirect = result
+@json_post_only
+@json_permission_required(ASTRA_DELETE_MEMBERSHIP)
+def membership_terminate_api(request: HttpRequest, membership_id: int) -> JsonResponse:
+    membership = _load_committee_membership(membership_id)
+    if isinstance(membership, JsonResponse):
+        return membership
     organization = membership.target_organization
 
     if organization is not None:
@@ -361,27 +250,17 @@ def membership_terminate(request: HttpRequest, membership_id: int) -> HttpRespon
         confirmed = typed_confirmation_matches(request.POST.get("confirm"), membership.target_username)
         confirmation_error = "Type the username to confirm the termination."
     if not confirmed:
-        messages.error(request, confirmation_error)
-        return redirect(resolved_redirect)
+        return json_error(confirmation_error, status=400)
 
     if not terminate_membership(membership=membership, actor_username=get_username(request)):
-        messages.error(request, "Failed to remove the FreeIPA group access, so the membership was not terminated.")
-        return redirect(resolved_redirect)
+        return json_error("Failed to remove the FreeIPA group access, so the membership was not terminated.", status=500)
 
-    messages.success(request, "Sponsorship terminated." if organization is not None else "Membership terminated.")
-    return redirect(resolved_redirect)
+    return JsonResponse({"ok": True})
+
 
 __all__ = [
-    "membership_audit_log",
-    "membership_audit_log_api",
-    "membership_audit_log_organization",
-    "membership_audit_log_user",
-    "membership_minutes",
-    "membership_minutes_api",
     "membership_sponsors_api",
-    "membership_update",
+    "membership_update_api",
     "membership_sponsors_list",
-    "membership_stats",
-    "stats_membership_summary_api",
-    "membership_terminate",
+    "membership_terminate_api",
 ]

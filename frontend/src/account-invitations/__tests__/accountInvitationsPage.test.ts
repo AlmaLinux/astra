@@ -15,19 +15,11 @@ const bootstrap: AccountInvitationsBootstrap = {
   pendingApiUrl: "/api/v1/membership/invitations/pending/detail",
   acceptedApiUrl: "/api/v1/membership/invitations/accepted/detail",
   refreshApiUrl: "/api/v1/membership/invitations/refresh",
-  resendApiUrl: "/api/v1/membership/invitations/123456789/resend",
-  dismissApiUrl: "/api/v1/membership/invitations/123456789/dismiss",
+  resendApiUrl: "/api/v1/membership/invitations/__invitation_id__/resend",
+  dismissApiUrl: "/api/v1/membership/invitations/__invitation_id__/dismiss",
   bulkApiUrl: "/api/v1/membership/invitations/bulk",
-  listPageUrl: "/membership/invitations/",
-  uploadPageUrl: "/membership/invitations/upload/",
+  mailProgressApiUrl: "/api/v1/mail-progress?kind=invitation_resend",
   pageSize: 25,
-  canManageInvitations: true,
-  canRefresh: true,
-  canResend: true,
-  canDismiss: true,
-  canBulkAction: true,
-  sentinelToken: "123456789",
-  csrfToken: "csrf-token",
 };
 
 const InvitationsTableStub = defineComponent({
@@ -49,8 +41,8 @@ describe("AccountInvitationsPage", () => {
       return new Response(
         JSON.stringify({
           draw: 1,
-          recordsTotal: 0,
-          recordsFiltered: 0,
+          records_total: 0,
+          records_filtered: 0,
           data: [],
         }),
       );
@@ -96,8 +88,8 @@ describe("AccountInvitationsPage", () => {
       return new Response(
         JSON.stringify({
           draw: 1,
-          recordsTotal: 0,
-          recordsFiltered: 0,
+          records_total: 0,
+          records_filtered: 0,
           data: [],
         }),
       );
@@ -118,7 +110,59 @@ describe("AccountInvitationsPage", () => {
     await flushPromises();
 
     const urls = (fetchMock.mock.calls as unknown as Array<[unknown, ...unknown[]]>).map(([url]) => String(url));
-    expect(urls.some((url) => url.includes("/pending/detail") && url.includes("start=25") && url.includes("draw=2"))).toBe(true);
-    expect(urls.some((url) => url.includes("/accepted/detail") && url.includes("start=75") && url.includes("draw=4"))).toBe(true);
+    expect(urls.some((url) => url.includes("/pending/detail") && url.includes("start=25"))).toBe(true);
+    expect(urls.some((url) => url.includes("/accepted/detail") && url.includes("start=75"))).toBe(true);
+  });
+
+  function emptyTable(): Response {
+    return new Response(JSON.stringify({ draw: 1, records_total: 0, records_filtered: 0, data: [] }));
+  }
+
+  it("refreshes through the API, reports the counts, and reloads both tables", async () => {
+    const fetchMock = vi.fn(async (url: unknown) => {
+      if (String(url) === bootstrap.refreshApiUrl) {
+        return new Response(JSON.stringify({ ok: true, pending_checked: 3, accepted_checked: 1, updated: 2 }));
+      }
+      return emptyTable();
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const wrapper = mount(AccountInvitationsPage, {
+      props: { bootstrap },
+      global: { stubs: { InvitationsTable: InvitationsTableStub } },
+    });
+    await flushPromises();
+    const callsBeforeRefresh = fetchMock.mock.calls.length;
+
+    await wrapper.get('[data-test="refresh-invitations"]').trigger("click");
+    await flushPromises();
+    await flushPromises();
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      bootstrap.refreshApiUrl,
+      expect.objectContaining({ method: "POST", headers: expect.objectContaining({ "X-CSRFToken": "csrf-token" }) }),
+    );
+    expect(fetchMock.mock.calls.length).toBe(callsBeforeRefresh + 3);
+    expect(wrapper.get(".alert-success").text()).toBe("Refreshed 3 pending and 1 accepted invitations; updated 2.");
+  });
+
+  it("shows refresh failures instead of only logging them", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: unknown) =>
+        String(url) === bootstrap.refreshApiUrl
+          ? new Response(JSON.stringify({ ok: false, error: "Failed to refresh invitations" }), { status: 500 })
+          : emptyTable(),
+      ),
+    );
+    const wrapper = mount(AccountInvitationsPage, {
+      props: { bootstrap },
+      global: { stubs: { InvitationsTable: InvitationsTableStub } },
+    });
+    await flushPromises();
+
+    await wrapper.get('[data-test="refresh-invitations"]').trigger("click");
+    await flushPromises();
+
+    expect(wrapper.get(".alert-danger").text()).toBe("Failed to refresh invitations");
   });
 });

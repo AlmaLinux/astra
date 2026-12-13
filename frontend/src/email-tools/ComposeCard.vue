@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 
+import { escapeHtml } from "../shared/html";
 import type { ComposeFieldSpec, ComposePreview, ComposeTemplateOption, ComposeVariable } from "./types";
 
 const props = withDefaults(
@@ -11,11 +12,13 @@ const props = withDefaults(
     selectedTemplateId: number | null;
     availableVariables: ComposeVariable[];
     previewUrl: string;
-    skipInitialPreviewRefresh?: boolean;
     preview: ComposePreview;
     templateSelectorDisabled?: boolean;
     showCard?: boolean;
-    showSaveButtons?: boolean;
+    // Given both (only to operators who may save templates), the card offers Restore/Save/Save as;
+    // compose-actions.ts posts to them. The Save URL has a `__template_id__` placeholder.
+    saveUrlTemplate?: string | null;
+    saveAsUrl?: string | null;
     subjectField: ComposeFieldSpec;
     htmlContentField: ComposeFieldSpec;
     textContentField: ComposeFieldSpec;
@@ -23,24 +26,17 @@ const props = withDefaults(
   {
     title: "Compose",
     helpText: "Edit the template subject and body.",
-    skipInitialPreviewRefresh: false,
     templateSelectorDisabled: false,
     showCard: true,
-    showSaveButtons: false,
+    saveUrlTemplate: undefined,
+    saveAsUrl: undefined,
   },
 );
 
+const showSaveButtons = computed(() => Boolean(props.saveUrlTemplate && props.saveAsUrl));
+
 function formatVariableToken(name: string): string {
   return `{{ ${name} }}`;
-}
-
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/\"/g, "&quot;")
-    .replace(/'/g, "&#39;");
 }
 
 const htmlPreviewSrcdoc = computed(() => {
@@ -62,7 +58,8 @@ const textPreviewSrcdoc = computed(() => {
         class="templated-email-compose"
         data-templated-email-compose
         :data-compose-preview-url="previewUrl"
-        :data-compose-skip-initial-preview-refresh="skipInitialPreviewRefresh ? '1' : null"
+        :data-compose-save-url-template="saveUrlTemplate"
+        :data-compose-save-as-url="saveAsUrl"
       >
         <slot name="hidden-fields" />
         <div :class="showCard ? 'card card-outline card-success' : undefined">
@@ -89,7 +86,6 @@ const textPreviewSrcdoc = computed(() => {
                     >{{ option.name }}</option>
                   </select>
                   <small class="form-text text-muted">Selecting a template will populate subject + bodies.</small>
-                  <slot name="template-selector-extra" />
                   <div v-if="showSaveButtons" class="mt-2">
                     <span class="d-inline-block" title="Restore last saved content" data-ready-title="Restore last saved content"><button type="button" class="btn btn-outline-secondary btn-sm" data-compose-action="restore" disabled>Restore</button></span>
                     <span class="d-inline-block" title="Save to selected template" data-ready-title="Save to selected template"><button type="button" class="btn btn-outline-primary btn-sm" data-compose-action="save">Save</button></span>
@@ -215,33 +211,56 @@ const textPreviewSrcdoc = computed(() => {
           </div>
         </div>
 
-        <slot name="after-card" />
-
-        <!-- Save-as modal (used by templated_email.js when save-as button is clicked) -->
-        <div v-if="showSaveButtons" data-compose-modal="save-as">
-          <div class="modal fade" tabindex="-1" role="dialog">
-            <div class="modal-dialog modal-sm" role="document">
-              <div class="modal-content">
-                <form>
+        <!-- templated_email.js opens these and reports their confirmation as compose events. -->
+        <template v-if="showSaveButtons">
+          <div data-compose-modal="save">
+            <div class="modal fade" tabindex="-1" role="dialog" aria-hidden="true">
+              <div class="modal-dialog" role="document">
+                <div class="modal-content">
                   <div class="modal-header">
-                    <h5 class="modal-title">Save as new template</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <h5 class="modal-title">Save email template</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close" title="Close dialog"></button>
                   </div>
                   <div class="modal-body">
-                    <div class="mb-0">
-                      <label for="compose-save-as-name" class="form-label">Template name</label>
-                      <input type="text" class="form-control" id="compose-save-as-name" name="name" required autofocus>
-                    </div>
+                    <div class="mb-3">Overwrite the selected email template with the current subject and contents?</div>
+                    <form class="m-0">
+                      <div class="d-flex justify-content-between">
+                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" aria-label="Cancel" title="Close dialog without applying changes">Cancel</button>
+                        <button type="submit" class="btn btn-primary" title="Confirm and apply this action">Save</button>
+                      </div>
+                    </form>
                   </div>
-                  <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
-                    <button type="submit" class="btn btn-primary">Create</button>
-                  </div>
-                </form>
+                </div>
               </div>
             </div>
           </div>
-        </div>
+
+          <div data-compose-modal="save-as">
+            <div class="modal fade" tabindex="-1" role="dialog" aria-hidden="true">
+              <div class="modal-dialog" role="document" style="text-align: left;">
+                <div class="modal-content">
+                  <div class="modal-header">
+                    <h5 class="modal-title">Save email template as…</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close" title="Close dialog"></button>
+                  </div>
+                  <div class="modal-body">
+                    <div class="mb-3">Create a new template from the current subject and contents?</div>
+                    <form class="m-0">
+                      <div class="mb-3">
+                        <label class="form-label">New template name</label>
+                        <input type="text" class="form-control" name="name" required autocomplete="off" autofocus>
+                      </div>
+                      <div class="d-flex justify-content-between">
+                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" aria-label="Cancel" title="Close dialog without applying changes">Cancel</button>
+                        <button type="submit" class="btn btn-primary" title="Confirm and apply this action">Create</button>
+                      </div>
+                    </form>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </template>
 
         <!-- Notice modal: templated_email.js fills the title and body to report outcomes. -->
         <div data-compose-modal="notice">

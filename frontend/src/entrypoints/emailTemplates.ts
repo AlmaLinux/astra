@@ -1,11 +1,15 @@
-import { mountEmailTemplatesPage } from "./emailTools";
+import "vite/modulepreload-polyfill";
 
-function mountFromDocument(): void {
-  mountEmailTemplatesPage(document.querySelector<HTMLElement>("[data-email-templates-root]"));
+import type { App } from "vue";
+
+import EmailTemplatesPage from "../email-tools/EmailTemplatesPage.vue";
+import { readEmailTemplatesBootstrap } from "../email-tools/types";
+import { mountPage, onDomReady } from "../shared/mountPage";
+
+export function mountEmailTemplatesPage(root: HTMLElement | null): App<Element> | null {
+  return mountPage(root, EmailTemplatesPage, readEmailTemplatesBootstrap, {
+    childRootAttribute: "data-email-templates-vue-root",
+  });
 }
 
-if (document.readyState === "loading") {
-  document.addEventListener("DOMContentLoaded", mountFromDocument, { once: true });
-} else {
-  mountFromDocument();
-}
+onDomReady(() => mountEmailTemplatesPage(document.querySelector<HTMLElement>("[data-email-templates-root]")));

@@ -8,12 +8,12 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from core import signals as astra_signals
-from core.freeipa.cache import _user_cache_key
 from core.freeipa.client import clear_current_viewer_username, set_current_viewer_username
 from core.freeipa.user import FreeIPAUser
+from core.freeipa.utils import _user_cache_key
 from core.membership_notes import CUSTOS
 from core.models import MembershipRequest, MembershipType, MembershipTypeCategory, Note, Organization
-from core.tests.utils_test_data import ensure_core_categories, ensure_email_templates
+from core.tests.utils_test_data import ensure_core_categories, ensure_email_templates, login_as_freeipa
 
 
 @override_settings(MEMBERSHIP_EMBARGOED_COUNTRY_CODES=["IR", "CU"])
@@ -433,13 +433,8 @@ class MembershipRequestViewRegressionTests(TestCase):
             },
         )
 
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def test_membership_request_view_does_not_call_add_note_inline(self) -> None:
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
         freeipa_user = FreeIPAUser(
             "alice",
             {
@@ -460,15 +455,14 @@ class MembershipRequestViewRegressionTests(TestCase):
             patch("core.membership_notes.add_note", autospec=True) as add_note_mock,
         ):
             response = self.client.post(
-                reverse("membership-request"),
+                reverse("api-membership-request-submit"),
                 data={
                     "membership_type": "individual",
                     "q_contributions": "I contributed tests for embargoed-country receivers.",
                 },
-                follow=False,
             )
 
-        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.status_code, 200)
         self.assertTrue(
             MembershipRequest.objects.filter(
                 requested_username="alice",

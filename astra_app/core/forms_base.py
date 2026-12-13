@@ -82,13 +82,6 @@ class _StyledFormMixin:
             if "is-invalid" not in css:
                 widget.attrs["class"] = (css + " is-invalid").strip()
 
-    @property
-    def bootstrap_validation_css_classes(self) -> str:
-        classes: list[str] = ["needs-validation"]
-        if self.is_bound:
-            classes.append("was-validated")
-        return " ".join(classes)
-
 
 class StyledForm(_StyledFormMixin, forms.Form):
     """Form base that auto-applies Bootstrap CSS classes."""

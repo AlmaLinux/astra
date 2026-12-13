@@ -17,13 +17,18 @@ from core.mail_progress import MailRunKind, MailRunProgress, MailRunState
 from core.models import (
     Candidate,
     Election,
-    FreeIPAPermissionGrant,
     Membership,
     MembershipType,
     VotingCredential,
 )
 from core.permissions import ASTRA_ADD_ELECTION
-from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories
+from core.tests.utils_test_data import (
+    FAR_FUTURE,
+    ensure_core_categories,
+    grant_permission,
+    login_as_freeipa,
+    patch_freeipa_users,
+)
 
 VOTER_USERNAMES = ["voter1", "voter2", "voter3", "alice", "nominator"]
 
@@ -72,32 +77,23 @@ class ElectionStartProgressApiTests(TestCase):
                 expires_at=FAR_FUTURE,
             )
 
-        session = self.client.session
-        session["_freeipa_username"] = "admin"
-        session.save()
-        FreeIPAPermissionGrant.objects.create(
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="admin",
-            permission=ASTRA_ADD_ELECTION,
-        )
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
 
-        self.users = {
-            "admin": FreeIPAUser("admin", {"uid": ["admin"], "memberof_group": []}),
-            **{
-                username: FreeIPAUser(
+        self.users = [
+            FreeIPAUser("admin", {"uid": ["admin"], "memberof_group": []}),
+            *(
+                FreeIPAUser(
                     username,
                     {"uid": [username], "memberof_group": [], "mail": [f"{username}@example.com"]},
                 )
                 for username in VOTER_USERNAMES
-            },
-        }
-
-    def _get_user(self, username: str, **_: object) -> FreeIPAUser | None:
-        return self.users.get(username)
+            ),
+        ]
 
     def _start(self) -> dict[str, object]:
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=self._get_user),
+            patch_freeipa_users(*self.users),
             patch("core.freeipa.user.FreeIPAUser.warm_user_cache"),
             patch("core.mail_progress._spawn", side_effect=_run_inline),
         ):
@@ -142,7 +138,7 @@ class ElectionStartProgressApiTests(TestCase):
             progress=MailRunProgress(total=100, processed=40, emailed=38, skipped=2),
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", side_effect=self._get_user):
+        with patch_freeipa_users(*self.users):
             response = self.client.get(reverse("api-election-mail-progress", args=[self.election.id]) + "?kind=start")
 
         self.assertEqual(response.status_code, 200)
@@ -152,7 +148,7 @@ class ElectionStartProgressApiTests(TestCase):
         self.assertEqual(progress["total"], 100)
 
     def test_start_progress_endpoint_reports_no_delivery_when_none_ran(self) -> None:
-        with patch("core.freeipa.user.FreeIPAUser.get", side_effect=self._get_user):
+        with patch_freeipa_users(*self.users):
             response = self.client.get(reverse("api-election-mail-progress", args=[self.election.id]) + "?kind=start")
 
         self.assertIsNone(response.json()["mail_progress"])
@@ -174,7 +170,7 @@ class ElectionStartProgressApiTests(TestCase):
 
     def test_failed_delivery_is_reported_without_reverting_the_open_election(self) -> None:
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=self._get_user),
+            patch_freeipa_users(*self.users),
             patch("core.mail_progress._spawn", side_effect=_run_inline),
             patch(
                 "core.elections_services.complete_election_start",
@@ -218,14 +214,8 @@ class ElectionReminderProgressApiTests(TestCase):
                 weight=1,
             )
 
-        session = self.client.session
-        session["_freeipa_username"] = "admin"
-        session.save()
-        FreeIPAPermissionGrant.objects.create(
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="admin",
-            permission=ASTRA_ADD_ELECTION,
-        )
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
 
     def _get_user(self, username: str, **_: object) -> FreeIPAUser:
         return FreeIPAUser(
@@ -363,7 +353,7 @@ class ElectionMailDeliveryProgressTests(TestCase):
         )
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=lambda username, **_: reachable if username == "voter0" else None),
+            patch_freeipa_users(reachable),
             patch("core.freeipa.user.FreeIPAUser.warm_user_cache"),
             patch("core.elections_services.send_voting_credential_email", autospec=True, return_value=None),
         ):

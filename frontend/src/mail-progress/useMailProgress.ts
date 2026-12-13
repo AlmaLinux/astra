@@ -1,5 +1,6 @@
 import { computed, onBeforeUnmount, ref, type ComputedRef, type Ref } from "vue";
 
+import { getJson } from "../shared/http";
 import type { MailProgress, MailProgressResponse } from "./types";
 
 const POLL_INTERVAL_MS = 1000;
@@ -47,16 +48,13 @@ export function useMailProgress(progressApiUrl: string, onExpired: () => void): 
 
   async function poll(): Promise<void> {
     try {
-      const response = await fetch(progressApiUrl, { credentials: "same-origin", headers: { Accept: "application/json" } });
-      const payload = await response.json() as MailProgressResponse;
-      if (response.ok) {
-        if (payload.mail_progress == null) {
-          // The progress record expired; the run is no longer observable.
-          onExpired();
-          return;
-        }
-        progress.value = payload.mail_progress;
+      const payload = await getJson<MailProgressResponse>(progressApiUrl);
+      if (payload.mail_progress == null) {
+        // The progress record expired; the run is no longer observable.
+        onExpired();
+        return;
       }
+      progress.value = payload.mail_progress;
     } catch {
       // A dropped poll is not fatal: keep polling, and the stalled state on the
       // server side ends the wait if delivery really did stop.
@@ -71,9 +69,8 @@ export function useMailProgress(progressApiUrl: string, onExpired: () => void): 
 
   async function adopt(): Promise<void> {
     try {
-      const response = await fetch(progressApiUrl, { credentials: "same-origin", headers: { Accept: "application/json" } });
-      const payload = await response.json() as MailProgressResponse;
-      if (response.ok && payload.mail_progress != null) {
+      const payload = await getJson<MailProgressResponse>(progressApiUrl);
+      if (payload.mail_progress != null) {
         track(payload.mail_progress);
       }
     } catch {

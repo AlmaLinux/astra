@@ -35,7 +35,13 @@ from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
 from core.models import AuditLogEntry, Ballot, Candidate, Election, Membership, MembershipType, VotingCredential
 from core.tests.ballot_chain import compute_chain_hash
-from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories, ensure_email_templates
+from core.tests.utils_test_data import (
+    FAR_FUTURE,
+    ensure_core_categories,
+    ensure_email_templates,
+    login_as_freeipa,
+    patch_freeipa_users,
+)
 from core.tokens import election_genesis_chain_hash
 
 
@@ -654,34 +660,6 @@ class ElectionBulkCredentialIssuanceTests(TestCase):
         self.assertTrue(
             VotingCredential.objects.filter(election=election, freeipa_username="alice").exists()
         )
-
-    def test_credential_creation_only_at_start_transition(self) -> None:
-        now = timezone.now()
-        election = Election.objects.create(
-            name="Out of band issue election",
-            description="",
-            start_datetime=now,
-            end_datetime=now + datetime.timedelta(days=1),
-            number_of_seats=1,
-            status=Election.Status.open,
-        )
-
-        voter = MembershipType.objects.create(
-            code="voter_start_only",
-            name="Voter",
-            votes=1,
-            category_id="individual",
-            enabled=True,
-        )
-        Membership.objects.create(
-            target_username="alice",
-            membership_type=voter,
-            created_at=election.start_datetime - datetime.timedelta(days=200),
-            expires_at=FAR_FUTURE,
-        )
-
-        self.assertFalse(hasattr(elections_services, "issue_voting_credentials_from_memberships"))
-        self.assertFalse(hasattr(elections_services, "issue_voting_credential"))
 
     def test_credential_weight_is_immutable_once_open(self) -> None:
         now = timezone.now()
@@ -1783,14 +1761,9 @@ class ElectionEmailTimezoneTests(TestCase):
 
 @override_settings(ELECTION_ELIGIBILITY_MIN_MEMBERSHIP_AGE_DAYS=1)
 class ElectionVoteEndpointTests(TestCase):
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def setUp(self) -> None:
         super().setUp()
-        self._coc_patcher = patch("core.views_elections.vote.has_signed_coc", return_value=True)
+        self._coc_patcher = patch("core.views_utils.has_signed_coc", return_value=True)
         self._coc_patcher.start()
         self.addCleanup(self._coc_patcher.stop)
         now = timezone.now()
@@ -1834,7 +1807,7 @@ class ElectionVoteEndpointTests(TestCase):
         )
 
     def test_vote_submit_rejects_credential_belonging_to_different_user(self) -> None:
-        self._login_as_freeipa_user("voter2")
+        login_as_freeipa(self.client, "voter2")
 
         Membership.objects.create(
             target_username="voter2",
@@ -1848,7 +1821,7 @@ class ElectionVoteEndpointTests(TestCase):
             weight=1,
         )
 
-        url = reverse("election-vote-submit", args=[self.election.id])
+        url = reverse("api-election-vote-submit", args=[self.election.id])
 
         voter2 = FreeIPAUser("voter2", {"uid": ["voter2"], "memberof_group": []})
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=voter2):
@@ -1869,7 +1842,7 @@ class ElectionVoteEndpointTests(TestCase):
         from core.views_elections.vote import election_vote_submit
 
         request = RequestFactory().post(
-            reverse("election-vote-submit", args=[self.election.id]),
+            reverse("api-election-vote-submit", args=[self.election.id]),
             data=json.dumps(
                 {
                     "credential_public_id": self.cred.public_id,
@@ -1890,7 +1863,7 @@ class ElectionVoteEndpointTests(TestCase):
         get_election_mock.assert_not_called()
 
     def test_vote_submit_credential_check_is_timing_safe(self) -> None:
-        self._login_as_freeipa_user("voter2")
+        login_as_freeipa(self.client, "voter2")
 
         Membership.objects.create(
             target_username="voter2",
@@ -1904,7 +1877,7 @@ class ElectionVoteEndpointTests(TestCase):
             weight=1,
         )
 
-        url = reverse("election-vote-submit", args=[self.election.id])
+        url = reverse("api-election-vote-submit", args=[self.election.id])
 
         voter2 = FreeIPAUser("voter2", {"uid": ["voter2"], "memberof_group": []})
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=voter2):
@@ -1921,10 +1894,10 @@ class ElectionVoteEndpointTests(TestCase):
         self.assertEqual(response.json().get("error"), "Invalid credential.")
 
     def test_vote_submit_rejects_voter_with_revoked_membership(self) -> None:
-        self._login_as_freeipa_user("voter1")
+        login_as_freeipa(self.client, "voter1")
         Membership.objects.filter(target_username="voter1").delete()
 
-        url = reverse("election-vote-submit", args=[self.election.id])
+        url = reverse("api-election-vote-submit", args=[self.election.id])
 
         voter1 = FreeIPAUser("voter1", {"uid": ["voter1"], "memberof_group": []})
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=voter1):
@@ -1945,9 +1918,9 @@ class ElectionVoteEndpointTests(TestCase):
         self.assertFalse(Ballot.objects.filter(election=self.election, credential_public_id=self.cred.public_id).exists())
 
     def test_vote_submit_json_creates_or_updates_ballot(self) -> None:
-        self._login_as_freeipa_user("voter1")
+        login_as_freeipa(self.client, "voter1")
 
-        url = reverse("election-vote-submit", args=[self.election.id])
+        url = reverse("api-election-vote-submit", args=[self.election.id])
 
         voter1 = FreeIPAUser("voter1", {"uid": ["voter1"], "memberof_group": []})
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=voter1):
@@ -1980,9 +1953,9 @@ class ElectionVoteEndpointTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_user("voter1")
+        login_as_freeipa(self.client, "voter1")
 
-        url = reverse("election-vote-submit", args=[self.election.id])
+        url = reverse("api-election-vote-submit", args=[self.election.id])
 
         voter1 = FreeIPAUser(
             "voter1",
@@ -2038,9 +2011,9 @@ class ElectionVoteEndpointTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_user("voter1")
+        login_as_freeipa(self.client, "voter1")
 
-        url = reverse("election-vote-submit", args=[self.election.id])
+        url = reverse("api-election-vote-submit", args=[self.election.id])
 
         voter1 = FreeIPAUser(
             "voter1",
@@ -2066,8 +2039,8 @@ class ElectionVoteEndpointTests(TestCase):
         self.assertEqual(Email.objects.count(), 1)
 
     def test_vote_submit_returns_success_when_receipt_email_fails(self) -> None:
-        self._login_as_freeipa_user("voter1")
-        url = reverse("election-vote-submit", args=[self.election.id])
+        login_as_freeipa(self.client, "voter1")
+        url = reverse("api-election-vote-submit", args=[self.election.id])
 
         voter1 = FreeIPAUser(
             "voter1",
@@ -2108,8 +2081,8 @@ class ElectionVoteEndpointTests(TestCase):
             html_content="",
         )
 
-        self._login_as_freeipa_user("voter1")
-        url = reverse("election-vote-submit", args=[self.election.id])
+        login_as_freeipa(self.client, "voter1")
+        url = reverse("api-election-vote-submit", args=[self.election.id])
 
         voter1 = FreeIPAUser(
             "voter1",
@@ -2146,9 +2119,9 @@ class ElectionVoteEndpointTests(TestCase):
         self.assertEqual(ctx.get("nonce"), payload.get("nonce"))
 
     def test_vote_submit_rejects_invalid_credential(self) -> None:
-        self._login_as_freeipa_user("voter1")
+        login_as_freeipa(self.client, "voter1")
 
-        url = reverse("election-vote-submit", args=[self.election.id])
+        url = reverse("api-election-vote-submit", args=[self.election.id])
 
         voter1 = FreeIPAUser("voter1", {"uid": ["voter1"], "memberof_group": []})
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=voter1):
@@ -2164,7 +2137,7 @@ class ElectionVoteEndpointTests(TestCase):
         self.assertIn("error", response.json())
 
     def test_vote_submit_wrong_credential_returns_400_regardless_of_existence(self) -> None:
-        self._login_as_freeipa_user("voter1")
+        login_as_freeipa(self.client, "voter1")
 
         VotingCredential.objects.create(
             election=self.election,
@@ -2173,7 +2146,7 @@ class ElectionVoteEndpointTests(TestCase):
             weight=1,
         )
 
-        url = reverse("election-vote-submit", args=[self.election.id])
+        url = reverse("api-election-vote-submit", args=[self.election.id])
 
         voter1 = FreeIPAUser("voter1", {"uid": ["voter1"], "memberof_group": []})
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=voter1):
@@ -2201,12 +2174,12 @@ class ElectionVoteEndpointTests(TestCase):
         self.assertEqual(missing_resp.json(), other_user_resp.json())
 
     def test_vote_submit_rejects_when_election_not_open(self) -> None:
-        self._login_as_freeipa_user("voter1")
+        login_as_freeipa(self.client, "voter1")
 
         self.election.status = Election.Status.closed
         self.election.save(update_fields=["status"])
 
-        url = reverse("election-vote-submit", args=[self.election.id])
+        url = reverse("api-election-vote-submit", args=[self.election.id])
 
         voter1 = FreeIPAUser("voter1", {"uid": ["voter1"], "memberof_group": []})
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=voter1):
@@ -2223,12 +2196,12 @@ class ElectionVoteEndpointTests(TestCase):
 
     def test_vote_submit_rejects_when_election_tallied(self) -> None:
         """F: ballot submission endpoint must reject tallied elections (not just closed)."""
-        self._login_as_freeipa_user("voter1")
+        login_as_freeipa(self.client, "voter1")
 
         self.election.status = Election.Status.tallied
         self.election.save(update_fields=["status"])
 
-        url = reverse("election-vote-submit", args=[self.election.id])
+        url = reverse("api-election-vote-submit", args=[self.election.id])
 
         voter1 = FreeIPAUser("voter1", {"uid": ["voter1"], "memberof_group": []})
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=voter1):
@@ -2244,9 +2217,9 @@ class ElectionVoteEndpointTests(TestCase):
         self.assertIn("error", response.json())
 
     def test_vote_submit_rejects_when_user_not_eligible(self) -> None:
-        self._login_as_freeipa_user("ineligible")
+        login_as_freeipa(self.client, "ineligible")
 
-        url = reverse("election-vote-submit", args=[self.election.id])
+        url = reverse("api-election-vote-submit", args=[self.election.id])
 
         ineligible = FreeIPAUser("ineligible", {"uid": ["ineligible"], "memberof_group": []})
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=ineligible):
@@ -2268,9 +2241,9 @@ class ElectionVoteEndpointTests(TestCase):
     )
     def test_vote_submit_rate_limits_repeated_submissions(self) -> None:
         cache.clear()
-        self._login_as_freeipa_user("voter1")
+        login_as_freeipa(self.client, "voter1")
 
-        url = reverse("election-vote-submit", args=[self.election.id])
+        url = reverse("api-election-vote-submit", args=[self.election.id])
 
         voter1 = FreeIPAUser("voter1", {"uid": ["voter1"], "memberof_group": []})
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=voter1):
@@ -2298,11 +2271,6 @@ class ElectionVoteEndpointTests(TestCase):
 
 
 class ElectionPublicPagesTests(TestCase):
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def setUp(self) -> None:
         super().setUp()
         self._coc_patcher = patch("core.views_elections.vote.block_action_without_coc", return_value=None)
@@ -2310,7 +2278,7 @@ class ElectionPublicPagesTests(TestCase):
         self.addCleanup(self._coc_patcher.stop)
 
     def test_elections_list_and_detail_pages_render(self) -> None:
-        self._login_as_freeipa_user("viewer")
+        login_as_freeipa(self.client, "viewer")
 
         now = timezone.now()
         election = Election.objects.create(
@@ -2337,23 +2305,14 @@ class ElectionPublicPagesTests(TestCase):
         )
         viewer = FreeIPAUser("viewer", {"uid": ["viewer"], "displayname": ["Viewer User"], "memberof_group": []})
 
-        def _get_user(username: str):
-            if username == "alice":
-                return alice
-            if username == "nominator":
-                return nominator
-            if username == "viewer":
-                return viewer
-            return None
-
-        with patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user):
+        with patch_freeipa_users(alice, nominator, viewer):
             resp1 = self.client.get(list_url)
             self.assertEqual(resp1.status_code, 200)
             resp2 = self.client.get(detail_url)
         self.assertEqual(resp2.status_code, 200)
 
     def test_vote_page_only_available_when_open(self) -> None:
-        self._login_as_freeipa_user("viewer")
+        login_as_freeipa(self.client, "viewer")
 
         viewer = FreeIPAUser("viewer", {"uid": ["viewer"], "displayname": ["Viewer User"], "memberof_group": []})
         alice = FreeIPAUser("alice", {"uid": ["alice"], "displayname": ["Alice User"], "memberof_group": []})
@@ -2375,30 +2334,21 @@ class ElectionPublicPagesTests(TestCase):
 
         vote_url = reverse("election-vote", args=[election.id])
 
-        def _get_user(username: str):
-            if username == "viewer":
-                return viewer
-            if username == "alice":
-                return alice
-            if username == "nominator":
-                return nominator
-            return None
-
-        with patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user):
+        with patch_freeipa_users(viewer, alice, nominator):
             self.assertEqual(self.client.get(vote_url).status_code, 200)
 
         election.status = Election.Status.closed
         election.save(update_fields=["status"])
-        with patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user):
+        with patch_freeipa_users(viewer, alice, nominator):
             self.assertEqual(self.client.get(vote_url).status_code, 410)
 
         election.status = Election.Status.tallied
         election.save(update_fields=["status"])
-        with patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user):
+        with patch_freeipa_users(viewer, alice, nominator):
             self.assertEqual(self.client.get(vote_url).status_code, 410)
 
     def test_vote_page_does_not_prefill_credential_from_query_param(self) -> None:
-        self._login_as_freeipa_user("viewer")
+        login_as_freeipa(self.client, "viewer")
 
         viewer = FreeIPAUser("viewer", {"uid": ["viewer"], "displayname": ["Viewer User"], "memberof_group": []})
         alice = FreeIPAUser("alice", {"uid": ["alice"], "displayname": ["Alice User"], "memberof_group": []})
@@ -2420,22 +2370,13 @@ class ElectionPublicPagesTests(TestCase):
 
         vote_url = reverse("election-vote", args=[election.id])
 
-        def _get_user(username: str):
-            if username == "viewer":
-                return viewer
-            if username == "alice":
-                return alice
-            if username == "nominator":
-                return nominator
-            return None
-
-        with patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user):
+        with patch_freeipa_users(viewer, alice, nominator):
             resp = self.client.get(vote_url + "?credential=cred-xyz")
         self.assertEqual(resp.status_code, 200)
         self.assertNotContains(resp, 'value="cred-xyz"')
 
     def test_vote_page_disables_submit_when_not_eligible(self) -> None:
-        self._login_as_freeipa_user("viewer")
+        login_as_freeipa(self.client, "viewer")
 
         viewer = FreeIPAUser("viewer", {"uid": ["viewer"], "displayname": ["Viewer User"], "memberof_group": []})
         alice = FreeIPAUser("alice", {"uid": ["alice"], "displayname": ["Alice User"], "memberof_group": []})
@@ -2458,16 +2399,7 @@ class ElectionPublicPagesTests(TestCase):
         vote_url = reverse("election-vote", args=[election.id])
         vote_api_url = reverse("api-election-vote", args=[election.id])
 
-        def _get_user(username: str, **_: object):
-            if username == "viewer":
-                return viewer
-            if username == "alice":
-                return alice
-            if username == "nominator":
-                return nominator
-            return None
-
-        with patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user):
+        with patch_freeipa_users(viewer, alice, nominator):
             resp = self.client.get(vote_url)
             api_resp = self.client.get(vote_api_url)
 
@@ -2480,7 +2412,7 @@ class ElectionPublicPagesTests(TestCase):
         self.assertFalse(payload["can_submit_vote"])
 
     def test_vote_page_randomizes_candidate_order(self) -> None:
-        self._login_as_freeipa_user("viewer")
+        login_as_freeipa(self.client, "viewer")
 
         viewer = FreeIPAUser("viewer", {"uid": ["viewer"], "displayname": ["Viewer User"], "memberof_group": []})
         alice = FreeIPAUser("alice", {"uid": ["alice"], "displayname": ["Alice User"], "memberof_group": []})
@@ -2505,19 +2437,8 @@ class ElectionPublicPagesTests(TestCase):
         vote_url = reverse("election-vote", args=[election.id])
         vote_api_url = reverse("api-election-vote", args=[election.id])
 
-        def _get_user(username: str):
-            if username == "viewer":
-                return viewer
-            if username == "alice":
-                return alice
-            if username == "bob":
-                return bob
-            if username == "nominator":
-                return nominator
-            return None
-
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch_freeipa_users(viewer, alice, bob, nominator),
             patch("random.shuffle") as shuffle_mock,
         ):
             resp = self.client.get(vote_url)
@@ -2531,7 +2452,7 @@ class ElectionPublicPagesTests(TestCase):
         self.assertEqual({int(c.id) for c in arg0}, {int(c1.id), int(c2.id)})
 
     def test_election_detail_actions_shows_not_eligible_message(self) -> None:
-        self._login_as_freeipa_user("viewer")
+        login_as_freeipa(self.client, "viewer")
 
         viewer = FreeIPAUser("viewer", {"uid": ["viewer"], "displayname": ["Viewer User"], "memberof_group": []})
         alice = FreeIPAUser("alice", {"uid": ["alice"], "displayname": ["Alice User"], "memberof_group": []})
@@ -2554,21 +2475,12 @@ class ElectionPublicPagesTests(TestCase):
         detail_url = reverse("election-detail", args=[election.id])
         detail_api_url = reverse("api-election-detail-page", args=[election.id])
 
-        def _get_user(username: str, **_: object):
-            if username == "viewer":
-                return viewer
-            if username == "alice":
-                return alice
-            if username == "nominator":
-                return nominator
-            return None
-
-        with patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user):
+        with patch_freeipa_users(viewer, alice, nominator):
             resp = self.client.get(detail_url)
             api_resp = self.client.get(detail_api_url)
 
         self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, "data-election-detail-action-root")
+        self.assertContains(resp, "data-election-detail-actions")
         self.assertContains(resp, "/membership/request/")
 
         self.assertEqual(api_resp.status_code, 200)

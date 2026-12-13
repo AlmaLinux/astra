@@ -42,6 +42,11 @@ class _QuestionSpec:
     def field_name(self) -> str:
         return f"q_{self.name.lower().replace(' ', '_')}"
 
+    @property
+    def csv_header_candidates(self) -> tuple[str, ...]:
+        """Headers a CSV import auto-detects this question's answer column from, best first."""
+        return (self.title, self.name, *self.csv_header_aliases, self.field_name, self.field_name.removeprefix("q_"))
+
 
 class _AssumedSchemeURLField(forms.URLField):
     default_validators = [URLValidator(schemes=["http", "https"])]
@@ -275,11 +280,7 @@ class MembershipRequestUpdateResponsesForm(StyledForm):
         super().__init__(*args, **kwargs)
 
         self._question_specs: list[_QuestionSpec] = []
-        self._is_mirror_request = membership_request.membership_type.category_id == MembershipCategoryCode.mirror
-        normalized_responses = normalize_membership_request_responses(
-            responses=membership_request.responses,
-            is_mirror_membership=self._is_mirror_request,
-        )
+        normalized_responses = normalize_membership_request_responses(responses=membership_request.responses)
         known_specs = MembershipRequestForm._question_spec_by_name()
 
         for question_name, answer in normalized_responses.entries:
@@ -323,11 +324,7 @@ class MembershipRequestUpdateResponsesForm(StyledForm):
 
     def responses(self) -> list[dict[str, str]]:
         raw_responses = [{spec.name: self.cleaned_data.get(spec.field_name, "")} for spec in self._question_specs]
-        normalized_responses = normalize_membership_request_responses(
-            responses=raw_responses,
-            is_mirror_membership=self._is_mirror_request,
-        )
-        return normalized_responses.as_responses()
+        return normalize_membership_request_responses(responses=raw_responses).as_responses()
 
 
 class MembershipUpdateExpiryForm(forms.Form):

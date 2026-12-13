@@ -2,7 +2,7 @@ import { mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import OrganizationsPage from "../OrganizationsPage.vue";
-import type { OrganizationsBootstrap } from "../types";
+import type { OrganizationCardItem, OrganizationsBootstrap } from "../types";
 
 function flushPromises(): Promise<void> {
   return new Promise((resolve) => {
@@ -12,9 +12,32 @@ function flushPromises(): Promise<void> {
 
 const bootstrap: OrganizationsBootstrap = {
   apiUrl: "/api/v1/organizations",
-  detailUrlTemplate: "/organization/__organization_id__/",
   createUrl: "/organizations/create/",
 };
+
+function pagination(count: number) {
+  return {
+    count,
+    page: 1,
+    num_pages: 1,
+    page_size: 24,
+  };
+}
+
+function card(items: OrganizationCardItem[], q = "") {
+  return { q, items, pagination: pagination(items.length) };
+}
+
+function org(id: number, name: string, codes: string[], linkToDetail = false): OrganizationCardItem {
+  return {
+    id,
+    name,
+    status: "active",
+    logo_url: "",
+    link_to_detail: linkToDetail,
+    memberships: codes.map((code) => ({ code, name: code.charAt(0).toUpperCase() + code.slice(1) })),
+  };
+}
 
 describe("OrganizationsPage", () => {
   afterEach(() => {
@@ -25,39 +48,10 @@ describe("OrganizationsPage", () => {
     const fetchMock = vi.fn(async () => {
       return new Response(
         JSON.stringify({
+          can_manage_memberships: false,
           my_organization: null,
-          sponsor_card: {
-            title: "AlmaLinux Sponsor Members",
-            q: "",
-            empty_label: "No AlmaLinux sponsor members found.",
-            items: [
-              {
-                id: 10,
-                name: "Sponsor Org",
-                status: "active",
-                logo_url: "",
-                link_to_detail: false,
-                memberships: [{ label: "Sponsor", class_name: "membership-standard", request_url: null }],
-              },
-            ],
-            pagination: { count: 1, page: 1, num_pages: 1, page_numbers: [1], show_first: false, show_last: false, has_previous: false, has_next: false, previous_page_number: null, next_page_number: null, start_index: 1, end_index: 1 },
-          },
-          mirror_card: {
-            title: "Mirror Sponsor Members",
-            q: "",
-            empty_label: "No mirror sponsor members found.",
-            items: [
-              {
-                id: 20,
-                name: "Mirror Org",
-                status: "active",
-                logo_url: "",
-                link_to_detail: false,
-                memberships: [{ label: "Mirror", class_name: "membership-standard", request_url: null }],
-              },
-            ],
-            pagination: { count: 1, page: 1, num_pages: 1, page_numbers: [1], show_first: false, show_last: false, has_previous: false, has_next: false, previous_page_number: null, next_page_number: null, start_index: 1, end_index: 1 },
-          },
+          sponsor_card: card([org(10, "Sponsor Org", ["gold"])]),
+          mirror_card: card([org(20, "Mirror Org", ["mirror"])]),
         }),
       );
     });
@@ -78,49 +72,44 @@ describe("OrganizationsPage", () => {
     expect(wrapper.text()).toContain("Sponsor Org");
     expect(wrapper.text()).toContain("Mirror Org");
     expect(wrapper.find('a[href="/organization/10/"]').exists()).toBe(false);
+    // Badge classes come from the membership type code.
+    expect(wrapper.find(".membership-gold").text()).toBe("Gold");
+    expect(wrapper.find(".membership-standard").text()).toBe("Mirror");
+  });
+
+  it("tells the committee that the mirror card also lists organizations without memberships", async () => {
+    const response = (canManage: boolean) =>
+      new Response(
+        JSON.stringify({
+          can_manage_memberships: canManage,
+          my_organization: null,
+          sponsor_card: card([]),
+          mirror_card: card([]),
+        }),
+      );
+
+    vi.stubGlobal("fetch", vi.fn(async () => response(true)));
+    const committeeWrapper = mount(OrganizationsPage, { props: { bootstrap } });
+    await flushPromises();
+    await flushPromises();
+    expect(committeeWrapper.text()).toContain("No AlmaLinux sponsor members found.");
+    expect(committeeWrapper.text()).toContain("No mirror sponsor members or organizations without memberships found.");
+
+    vi.stubGlobal("fetch", vi.fn(async () => response(false)));
+    const memberWrapper = mount(OrganizationsPage, { props: { bootstrap } });
+    await flushPromises();
+    await flushPromises();
+    expect(memberWrapper.text()).toContain("No mirror sponsor members found.");
   });
 
   it("renders representative detail links and keeps sponsor badges before mirror badges", async () => {
     const fetchMock = vi.fn(async () => {
       return new Response(
         JSON.stringify({
-          my_organization: {
-            id: 1,
-            name: "Alice Org",
-            status: "active",
-            logo_url: "",
-            link_to_detail: true,
-            memberships: [
-              { label: "Sponsor", class_name: "membership-standard", request_url: null },
-              { label: "Mirror", class_name: "membership-standard", request_url: null },
-            ],
-          },
-          sponsor_card: {
-            title: "AlmaLinux Sponsor Members",
-            q: "",
-            empty_label: "No AlmaLinux sponsor members found.",
-            items: [
-              {
-                id: 10,
-                name: "Sponsor Org",
-                status: "active",
-                logo_url: "",
-                link_to_detail: true,
-                memberships: [
-                  { label: "Sponsor", class_name: "membership-standard", request_url: null },
-                  { label: "Mirror", class_name: "membership-standard", request_url: null },
-                ],
-              },
-            ],
-            pagination: { count: 1, page: 1, num_pages: 1, page_numbers: [1], show_first: false, show_last: false, has_previous: false, has_next: false, previous_page_number: null, next_page_number: null, start_index: 1, end_index: 1 },
-          },
-          mirror_card: {
-            title: "Mirror Sponsor Members",
-            q: "",
-            empty_label: "No mirror sponsor members found.",
-            items: [],
-            pagination: { count: 0, page: 1, num_pages: 1, page_numbers: [1], show_first: false, show_last: false, has_previous: false, has_next: false, previous_page_number: null, next_page_number: null, start_index: 0, end_index: 0 },
-          },
+          can_manage_memberships: true,
+          my_organization: org(1, "Alice Org", ["sponsor", "mirror"], true),
+          sponsor_card: card([org(10, "Sponsor Org", ["sponsor", "mirror"], true)]),
+          mirror_card: card([]),
         }),
       );
     });
@@ -147,39 +136,10 @@ describe("OrganizationsPage", () => {
       if (fetchCall === 1) {
         return new Response(
           JSON.stringify({
+            can_manage_memberships: false,
             my_organization: null,
-            sponsor_card: {
-              title: "AlmaLinux Sponsor Members",
-              q: "",
-              empty_label: "No AlmaLinux sponsor members found.",
-              items: [
-                {
-                  id: 10,
-                  name: "Sponsor Org",
-                  status: "active",
-                  logo_url: "",
-                  link_to_detail: false,
-                  memberships: [{ label: "Sponsor", class_name: "membership-standard", request_url: null }],
-                },
-              ],
-              pagination: { count: 1, page: 1, num_pages: 1, page_numbers: [1], show_first: false, show_last: false, has_previous: false, has_next: false, previous_page_number: null, next_page_number: null, start_index: 1, end_index: 1 },
-            },
-            mirror_card: {
-              title: "Mirror Sponsor Members",
-              q: "",
-              empty_label: "No mirror sponsor members found.",
-              items: [
-                {
-                  id: 20,
-                  name: "Mirror Org",
-                  status: "active",
-                  logo_url: "",
-                  link_to_detail: false,
-                  memberships: [{ label: "Mirror", class_name: "membership-standard", request_url: null }],
-                },
-              ],
-              pagination: { count: 1, page: 1, num_pages: 1, page_numbers: [1], show_first: false, show_last: false, has_previous: false, has_next: false, previous_page_number: null, next_page_number: null, start_index: 1, end_index: 1 },
-            },
+            sponsor_card: card([org(10, "Sponsor Org", ["sponsor"])]),
+            mirror_card: card([org(20, "Mirror Org", ["mirror"])]),
           }),
         );
       }
@@ -189,30 +149,10 @@ describe("OrganizationsPage", () => {
           resolve(
             new Response(
               JSON.stringify({
+                can_manage_memberships: false,
                 my_organization: null,
-                sponsor_card: {
-                  title: "AlmaLinux Sponsor Members",
-                  q: "acme",
-                  empty_label: "No AlmaLinux sponsor members found.",
-                  items: [],
-                  pagination: { count: 0, page: 1, num_pages: 1, page_numbers: [1], show_first: false, show_last: false, has_previous: false, has_next: false, previous_page_number: null, next_page_number: null, start_index: 0, end_index: 0 },
-                },
-                mirror_card: {
-                  title: "Mirror Sponsor Members",
-                  q: "",
-                  empty_label: "No mirror sponsor members found.",
-                  items: [
-                    {
-                      id: 20,
-                      name: "Mirror Org",
-                      status: "active",
-                      logo_url: "",
-                      link_to_detail: false,
-                      memberships: [{ label: "Mirror", class_name: "membership-standard", request_url: null }],
-                    },
-                  ],
-                  pagination: { count: 1, page: 1, num_pages: 1, page_numbers: [1], show_first: false, show_last: false, has_previous: false, has_next: false, previous_page_number: null, next_page_number: null, start_index: 1, end_index: 1 },
-                },
+                sponsor_card: card([], "acme"),
+                mirror_card: card([org(20, "Mirror Org", ["mirror"])]),
               }),
             ),
           );

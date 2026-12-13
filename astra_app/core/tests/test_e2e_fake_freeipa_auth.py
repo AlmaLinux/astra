@@ -13,6 +13,7 @@ from core.freeipa.auth_backend import FreeIPAAuthBackend
 from core.freeipa.client import _get_freeipa_client
 from core.freeipa.e2e_registry import get_e2e_auth_client, get_e2e_service_client, reset_e2e_fake_freeipa_state
 from core.middleware import FreeIPAAuthenticationMiddleware
+from core.tests.utils_test_data import login_as_freeipa
 
 
 @override_settings(ASTRA_E2E_MODE=True, ASTRA_E2E_FAKE_FREEIPA_ENABLED=True, FREEIPA_ADMIN_GROUP="admins")
@@ -21,11 +22,6 @@ class E2EFakeFreeIPAAuthTests(TestCase):
         middleware = SessionMiddleware(lambda _request: HttpResponse())
         middleware.process_request(request)
         request.session.save()
-
-    def _login_as_freeipa(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
 
     def test_e2e_mode_authenticate_accepts_allowlisted_regular_credentials_and_rejects_unknown_credentials(self) -> None:
         request = RequestFactory().post("/login/")
@@ -77,7 +73,7 @@ class E2EFakeFreeIPAAuthTests(TestCase):
         self.assertEqual(getattr(user, "email", None), "admin@example.test")
 
     def test_e2e_mode_profile_shell_and_detail_api_resolve_same_regular_identity_without_live_freeipa(self) -> None:
-        self._login_as_freeipa("regular")
+        login_as_freeipa(self.client, "regular")
 
         with (
             patch("core.views_users.FreeIPAGroup.all", return_value=[]),
@@ -136,8 +132,7 @@ class E2EFakeFreeIPAAuthTests(TestCase):
         agreement.add_user("regular01")
         client.group_add("new-membership-group", o_description="Membership type group")
 
-        e2e_registry._E2E_AGREEMENT_REGISTRY = None
-        e2e_registry._E2E_GROUP_REGISTRY = None
+        e2e_registry._E2E_REGISTRIES.clear()
 
         restored_agreement = FreeIPAFASAgreement.get("AlmaLinux Community Code of Conduct")
         restored_group = client.group_find(o_cn="new-membership-group", o_all=True, o_no_members=False)
@@ -171,8 +166,7 @@ class E2EFakeFreeIPAAuthTests(TestCase):
         client.user_mod("regular01", c="US")
 
         refreshed_before_reset = client.user_show("regular01")["result"]
-        e2e_registry._E2E_GROUP_REGISTRY = None
-        e2e_registry._E2E_AGREEMENT_REGISTRY = None
+        e2e_registry._E2E_REGISTRIES.clear()
         refreshed_after_reset = get_e2e_service_client().user_show("regular01")["result"]
 
         self.assertEqual(refreshed_before_reset.get("c"), ["US"])
@@ -181,7 +175,7 @@ class E2EFakeFreeIPAAuthTests(TestCase):
     def test_toggling_fake_freeipa_mode_reloads_registries_from_the_cache(self) -> None:
         FreeIPAFASAgreement.create("Leaked agreement", description="From an earlier test")
         # A TestCase rollback reverts the DB-backed cache but not the in-process copies.
-        cache.delete(e2e_registry._E2E_AGREEMENT_REGISTRY_CACHE_KEY)
+        cache.delete(e2e_registry._E2E_REGISTRY_CACHE_KEYS["agreements"])
 
         with override_settings(ASTRA_E2E_FAKE_FREEIPA_ENABLED=True):
             self.assertEqual(FreeIPAFASAgreement.all(), [])

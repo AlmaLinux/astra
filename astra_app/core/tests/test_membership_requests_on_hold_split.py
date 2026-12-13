@@ -10,23 +10,18 @@ from django.utils import timezone
 from core.freeipa.user import FreeIPAUser
 from core.models import FreeIPAPermissionGrant, MembershipLog, MembershipRequest, MembershipType
 from core.permissions import ASTRA_ADD_MEMBERSHIP
-from core.tests.utils_test_data import ensure_core_categories
+from core.tests.utils_test_data import ensure_core_categories, grant_permission, login_as_freeipa
 
 
 class MembershipRequestsOnHoldSplitTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
         ensure_core_categories()
-        FreeIPAPermissionGrant.objects.get_or_create(
-            permission=ASTRA_ADD_MEMBERSHIP,
+        grant_permission(
+            settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
+            ASTRA_ADD_MEMBERSHIP,
             principal_type=FreeIPAPermissionGrant.PrincipalType.group,
-            principal_name=settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
         )
-
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
 
     def _make_freeipa_user(
         self,
@@ -91,7 +86,7 @@ class MembershipRequestsOnHoldSplitTests(TestCase):
             groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
         )
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
             resp = self.client.get(reverse("membership-requests"))
@@ -101,9 +96,9 @@ class MembershipRequestsOnHoldSplitTests(TestCase):
         self.assertContains(resp, 'data-membership-requests-root')
         self.assertContains(resp, reverse("api-membership-requests-pending"))
         self.assertContains(resp, reverse("api-membership-requests-on-hold"))
-        self.assertContains(resp, reverse("api-membership-request-notes-summary", args=[123456789]))
-        self.assertContains(resp, reverse("api-membership-request-notes", args=[123456789]))
-        self.assertContains(resp, reverse("api-membership-request-notes-add", args=[123456789]))
+        self.assertContains(resp, "/api/v1/membership/notes/__request_id__/summary")
+        self.assertContains(resp, 'data-membership-request-note-detail-template="/api/v1/membership/notes/__request_id__"')
+        self.assertContains(resp, "/api/v1/membership/requests/__request_id__/notes/add")
         self.assertNotContains(resp, "Request #1")
 
     def test_reject_modal_is_vue_owned_and_bootstraps_reject_action(self) -> None:
@@ -130,13 +125,13 @@ class MembershipRequestsOnHoldSplitTests(TestCase):
             groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
         )
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
             resp = self.client.get(reverse("membership-requests"))
 
         self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, reverse("api-membership-request-reject", args=[123456789]))
+        self.assertContains(resp, "/api/v1/membership/request/__request_id__/reject")
         self.assertContains(resp, 'data-membership-requests-root')
         self.assertContains(resp, 'data-membership-request-reject-template')
         self.assertNotContains(
@@ -198,7 +193,7 @@ class MembershipRequestsOnHoldSplitTests(TestCase):
             self._make_freeipa_user("charlie", email="charlie@example.com"),
         ]
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),

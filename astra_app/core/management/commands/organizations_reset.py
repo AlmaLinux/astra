@@ -1,19 +1,14 @@
 import datetime
-import json
 from typing import Final, override
 
-from django.conf import settings
-from django.core.management.base import BaseCommand, CommandError
-from django.db import transaction
 from django.db.models import Q
 from django.urls import reverse
 from django.utils import timezone
 
-from core.freeipa.agreement import FreeIPAFASAgreement
-from core.freeipa.e2e_registry import get_e2e_service_client, is_e2e_fake_freeipa_enabled
+from core.e2e_reset import E2EResetCommand, ensure_user_grants
+from core.freeipa.e2e_registry import ensure_e2e_actors, get_e2e_service_client
 from core.membership_request_workflow import create_approved_membership_request
 from core.models import (
-    FreeIPAPermissionGrant,
     Membership,
     MembershipRequest,
     MembershipType,
@@ -217,24 +212,14 @@ SCENARIO_ALIAS_MATRIX: Final[dict[str, dict[str, object]]] = {
 }
 
 
-class Command(BaseCommand):
+class Command(E2EResetCommand):
     help = "Reset the Wave 4 organizations E2E scenario state."
 
     @override
-    def handle(self, *args, **options) -> None:
-        del args, options
-
-        if not is_e2e_fake_freeipa_enabled():
-            raise CommandError(
-                "organizations_reset requires ASTRA_E2E_MODE=True and ASTRA_E2E_FAKE_FREEIPA_ENABLED=True."
-            )
-
-        with transaction.atomic():
-            self._clear_existing_slice()
-            self._ensure_actor_prerequisites()
-            payload = self._seed_slice()
-
-        self.stdout.write(json.dumps(payload))
+    def reset(self) -> dict[str, object]:
+        self._clear_existing_slice()
+        self._ensure_actor_prerequisites()
+        return self._seed_slice()
 
     def _clear_existing_slice(self) -> None:
         organization_names = [str(definition["name"]) for definition in ORGANIZATION_DEFINITIONS]
@@ -260,34 +245,28 @@ class Command(BaseCommand):
 
     def _ensure_actor_prerequisites(self) -> None:
         client = get_e2e_service_client()
-        country_attr = str(settings.SELF_SERVICE_ADDRESS_COUNTRY_ATTR).strip()
         for group_cn in MembershipType.objects.filter(code__in=["gold", "mirror", "ruby"]).values_list("group_cn", flat=True):
             client.group_add(group_cn, o_description=f"Wave 4 E2E {group_cn} group")
 
-        agreement_cn = settings.COMMUNITY_CODE_OF_CONDUCT_AGREEMENT_CN
-        agreement = FreeIPAFASAgreement.get(agreement_cn)
-        if agreement is None:
-            agreement = FreeIPAFASAgreement.create(agreement_cn, description="CoC")
-
-        for username in [
-            REPRESENTATIVE_OBSERVER_USERNAME,
-            CLAIM_HAPPY_USERNAME,
-            CLAIM_REJECTION_USERNAME,
-            NO_ORG_USERNAME,
-            RENEWAL_REPRESENTATIVE_USERNAME,
-            INKIND_REPRESENTATIVE_USERNAME,
-        ]:
-            client.user_mod(username, **{country_attr: "US"})
-            if username not in agreement.users:
-                agreement.add_user(username)
+        ensure_e2e_actors(
+            [
+                REPRESENTATIVE_OBSERVER_USERNAME,
+                CLAIM_HAPPY_USERNAME,
+                CLAIM_REJECTION_USERNAME,
+                NO_ORG_USERNAME,
+                RENEWAL_REPRESENTATIVE_USERNAME,
+                INKIND_REPRESENTATIVE_USERNAME,
+            ]
+        )
 
         # Full committee rights: the in-kind renewal is reviewed in the membership request queue.
-        for permission in (ASTRA_ADD_MEMBERSHIP, ASTRA_CHANGE_MEMBERSHIP, ASTRA_DELETE_MEMBERSHIP, ASTRA_VIEW_MEMBERSHIP):
-            FreeIPAPermissionGrant.objects.update_or_create(
-                permission=permission,
-                principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-                principal_name=REPRESENTATIVE_OBSERVER_USERNAME,
-            )
+        ensure_user_grants(
+            REPRESENTATIVE_OBSERVER_USERNAME,
+            ASTRA_ADD_MEMBERSHIP,
+            ASTRA_CHANGE_MEMBERSHIP,
+            ASTRA_DELETE_MEMBERSHIP,
+            ASTRA_VIEW_MEMBERSHIP,
+        )
 
     def _seed_slice(self) -> dict[str, object]:
         organizations_by_alias: dict[str, Organization] = {}

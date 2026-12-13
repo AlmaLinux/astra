@@ -76,7 +76,7 @@ class ProfileAvatarRenderingTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         payload = json.loads(response.content)
-        self.assertIn("gravatar.com/avatar", payload["summary"]["avatarUrl"])
+        self.assertIn("gravatar.com/avatar", payload["summary"]["avatar_url"])
 
     @override_settings(
         FREEIPA_HOST="ipa.test",
@@ -128,4 +128,4 @@ class ProfileAvatarRenderingTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         payload = json.loads(response.content)
-        self.assertIn("gravatar.com/avatar", payload["summary"]["avatarUrl"])
+        self.assertIn("gravatar.com/avatar", payload["summary"]["avatar_url"])

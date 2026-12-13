@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef } from "vue";
 
+import { getChartConstructor } from "../shared/browserGlobals";
+import { getJson } from "../shared/http";
 import type { ElectionsTurnoutReportBootstrap, ElectionsTurnoutReportResponse, ElectionsTurnoutReportRow } from "./types";
-import { fillUrlTemplate } from "../shared/urlTemplates";
+import { electionDetailUrl } from "../shared/urlTemplates";
 
 const props = defineProps<{
   bootstrap: ElectionsTurnoutReportBootstrap;
@@ -18,10 +20,6 @@ let chartInstance: { destroy?: () => void } | null = null;
 
 function credentialsText(row: ElectionsTurnoutReportRow, value: number): string {
   return row.credentials_issued ? `${value}%` : "";
-}
-
-function electionDetailUrl(electionId: number): string {
-  return fillUrlTemplate(props.bootstrap.electionDetailUrlTemplate, "123456789", electionId);
 }
 
 function startDateText(row: ElectionsTurnoutReportRow): string {
@@ -53,7 +51,7 @@ function renderChart(): void {
   destroyChart();
   const payload = chartData.value;
   const canvas = chartCanvas.value;
-  const chartFactory = (window as Window & { Chart?: new (...args: unknown[]) => { destroy?: () => void } }).Chart;
+  const chartFactory = getChartConstructor();
   if (!payload || !canvas || !chartFactory || payload.labels.length === 0) {
     return;
   }
@@ -116,16 +114,7 @@ async function load(): Promise<void> {
   error.value = "";
 
   try {
-    const response = await fetch(props.bootstrap.apiUrl, {
-      headers: { Accept: "application/json" },
-      credentials: "same-origin",
-    });
-    if (!response.ok) {
-      error.value = "Unable to load the turnout report right now.";
-      return;
-    }
-
-    const payload = (await response.json()) as ElectionsTurnoutReportResponse;
+    const payload = await getJson<ElectionsTurnoutReportResponse>(props.bootstrap.apiUrl);
     rows.value = payload.rows;
     chartData.value = chartPayloadFromRows(payload.rows);
     await nextTick();

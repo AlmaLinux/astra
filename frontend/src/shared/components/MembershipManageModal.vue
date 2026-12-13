@@ -1,42 +1,52 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 
-import { duesAmountError, formatDateInputValue } from "../membershipPresentation";
+import { formatDateInputValue } from "../dateFormatting";
+import { postForm } from "../http";
+import { duesAmountError } from "../membershipPresentation";
+import { typedConfirmationMatches } from "../typedConfirmation";
 import DuesAmountInput from "./DuesAmountInput.vue";
 import GuardedButton from "./GuardedButton.vue";
+import VueModal from "./VueModal.vue";
 
 // The committee's dialog for an active membership or sponsorship: the expiration and,
 // for paid sponsorship tiers, the dues are saved together; termination is separate.
 const props = defineProps<{
   modalId: string;
-  membershipType: { name: string; annualDuesUsd: number };
+  membershipType: { name: string; annual_dues_usd: number };
   // Who holds the membership; typing it confirms a termination.
   targetName: string;
   // What targetName is, e.g. "username".
   targetNoun: string;
   expiresAt: string | null;
   expiresLabel: string;
-  expiryMinDate: string;
   // A sponsorship's committee-set dues (null: the standard price). Omitted for
   // individual memberships, which have no dues to waive.
   duesUsd?: number | null;
   updateUrl: string;
   terminateUrl: string;
-  csrfToken: string;
-  nextUrl: string;
 }>();
 
-const showDues = computed(() => props.duesUsd !== undefined && props.membershipType.annualDuesUsd > 0);
+const emit = defineEmits<{
+  close: [];
+  // The change was saved; the page shows the message and reloads its data.
+  done: [message: string];
+}>();
+
+const isSponsorship = computed(() => props.duesUsd !== undefined);
+const showDues = computed(() => isSponsorship.value && props.membershipType.annual_dues_usd > 0);
 
 // Dues as typed: "" charges the standard price.
 function duesAmount(duesUsd: number | null | undefined): string {
-  return duesUsd == null || duesUsd === props.membershipType.annualDuesUsd ? "" : String(duesUsd);
+  return duesUsd == null || duesUsd === props.membershipType.annual_dues_usd ? "" : String(duesUsd);
 }
 
 function payableDues(amount: string): number {
-  return amount === "" ? props.membershipType.annualDuesUsd : Number(amount);
+  return amount === "" ? props.membershipType.annual_dues_usd : Number(amount);
 }
 
+// Expirations are end-of-day UTC dates, so today in UTC is the earliest one.
+const expiryMinDate = new Date().toISOString().slice(0, 10);
 const savedExpiresOn = formatDateInputValue(props.expiresAt);
 const savedDues = duesAmount(props.duesUsd);
 // Controlled inputs: typing a reason re-renders the form, which would reset uncontrolled ones.
@@ -44,7 +54,12 @@ const expiresOn = ref(savedExpiresOn);
 const expirationReason = ref("");
 const dues = ref(savedDues);
 const duesReason = ref("");
+const terminationOpen = ref(false);
 const terminationConfirm = ref("");
+
+const isSubmitting = ref(false);
+const generalErrors = ref<string[]>([]);
+const fieldErrors = ref<Record<string, string[]>>({});
 
 const duesChanged = computed(() => showDues.value && payableDues(dues.value) !== payableDues(savedDues));
 
@@ -53,7 +68,7 @@ const saveBlocker = computed(() => {
   if (!expiresOn.value) {
     return "Enter an expiration date first.";
   }
-  const amountError = showDues.value ? duesAmountError(dues.value, props.membershipType.annualDuesUsd) : "";
+  const amountError = showDues.value ? duesAmountError(dues.value, props.membershipType.annual_dues_usd) : "";
   if (amountError) {
     return amountError;
   }
@@ -66,32 +81,61 @@ const saveBlocker = computed(() => {
   return "";
 });
 
-const terminationMatches = computed(
-  () => terminationConfirm.value.toLowerCase().trim() === props.targetName.toLowerCase().trim(),
-);
+const terminationMatches = computed(() => typedConfirmationMatches(terminationConfirm.value, props.targetName));
+
+function closeTermination(): void {
+  terminationOpen.value = false;
+  terminationConfirm.value = "";
+}
+
+async function submit(url: string, body: FormData, successMessage: (data: Record<string, unknown>) => string): Promise<void> {
+  if (isSubmitting.value) {
+    return;
+  }
+  isSubmitting.value = true;
+  generalErrors.value = [];
+  fieldErrors.value = {};
+  const result = await postForm(url, body);
+  isSubmitting.value = false;
+  if (!result.ok || result.data === null) {
+    const { __all__: formErrors = [], ...byField } = result.errors;
+    fieldErrors.value = byField;
+    generalErrors.value = [result.error, ...formErrors].filter(Boolean);
+    return;
+  }
+  emit("done", successMessage(result.data));
+}
+
+function saveChanges(): void {
+  const body = new FormData();
+  body.append("expires_on", expiresOn.value);
+  body.append("expiration_reason", expirationReason.value);
+  if (showDues.value) {
+    body.append("dues_usd", dues.value);
+    body.append("dues_reason", duesReason.value);
+  }
+  void submit(props.updateUrl, body, (data) => {
+    if (data.changed === false) {
+      return "No changes to save.";
+    }
+    return isSponsorship.value ? "Sponsorship updated." : "Membership updated.";
+  });
+}
+
+function terminate(): void {
+  const body = new FormData();
+  body.append("confirm", terminationConfirm.value);
+  void submit(props.terminateUrl, body, () => (isSponsorship.value ? "Sponsorship terminated." : "Membership terminated."));
+}
 </script>
 
 <template>
-  <div
-    class="modal fade"
-    :id="modalId"
-    tabindex="-1"
-    role="dialog"
-    :aria-labelledby="`${modalId}-label`"
-    aria-hidden="true"
-  >
-    <div class="modal-dialog" role="document">
-      <div class="modal-content">
-        <div class="modal-header">
-          <h5 class="modal-title mb-0 me-3" :id="`${modalId}-label`">Manage membership: {{ membershipType.name }} for {{ targetName }}</h5>
-          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close" title="Close dialog"></button>
-        </div>
+  <VueModal :id="modalId" :title="`Manage membership: ${membershipType.name} for ${targetName}`" @close="emit('close')">
+          <div v-if="generalErrors.length" class="alert alert-danger" role="alert">
+            <div v-for="message in generalErrors" :key="message">{{ message }}</div>
+          </div>
 
-        <div class="modal-body">
-          <form method="post" :action="updateUrl" novalidate>
-            <input type="hidden" name="csrfmiddlewaretoken" :value="csrfToken">
-            <input v-if="nextUrl" type="hidden" name="next" :value="nextUrl">
-
+          <form data-manage-form="update" novalidate @submit.prevent="saveChanges">
             <div v-if="expiresLabel" class="mb-3">Current expiration: {{ expiresLabel }}</div>
 
             <div class="mb-3">
@@ -102,9 +146,11 @@ const terminationMatches = computed(
                 name="expires_on"
                 type="date"
                 class="form-control"
+                :class="{ 'is-invalid': fieldErrors.expires_on }"
                 :min="expiryMinDate"
                 required
               >
+              <div v-for="message in fieldErrors.expires_on" :key="message" class="invalid-feedback d-block">{{ message }}</div>
               <small class="form-text text-muted">Expiration is an end-of-day date in UTC.</small>
             </div>
 
@@ -115,8 +161,10 @@ const terminationMatches = computed(
                 v-model="expirationReason"
                 name="expiration_reason"
                 class="form-control"
+                :class="{ 'is-invalid': fieldErrors.expiration_reason }"
                 rows="2"
               />
+              <div v-for="message in fieldErrors.expiration_reason" :key="message" class="invalid-feedback d-block">{{ message }}</div>
               <small class="form-text text-muted">Optional. Recorded as a committee note.</small>
             </div>
 
@@ -125,8 +173,9 @@ const terminationMatches = computed(
                 :id="`${modalId}-dues`"
                 v-model="dues"
                 name="dues_usd"
-                :default-usd="membershipType.annualDuesUsd"
+                :default-usd="membershipType.annual_dues_usd"
               />
+              <div v-for="message in fieldErrors.dues_usd" :key="message" class="invalid-feedback d-block mb-3">{{ message }}</div>
 
               <div class="mb-3">
                 <label class="form-label" :for="`${modalId}-dues-reason`">Reason for the dues change</label>
@@ -135,9 +184,11 @@ const terminationMatches = computed(
                   v-model="duesReason"
                   name="dues_reason"
                   class="form-control"
+                  :class="{ 'is-invalid': fieldErrors.dues_reason }"
                   rows="2"
                   :required="duesChanged"
                 />
+                <div v-for="message in fieldErrors.dues_reason" :key="message" class="invalid-feedback d-block">{{ message }}</div>
                 <small class="form-text text-muted">
                   Required when changing the dues, e.g. the in-kind agreement it reflects. Recorded as a committee note.
                 </small>
@@ -145,11 +196,12 @@ const terminationMatches = computed(
             </div>
 
             <div class="d-flex justify-content-between">
-              <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" title="Close dialog without saving">Cancel</button>
+              <button type="button" class="btn btn-secondary" title="Close dialog without saving" @click="emit('close')">Cancel</button>
               <GuardedButton
                 type="submit"
                 class="btn btn-primary"
                 :blocked-reason="saveBlocker"
+                :busy="isSubmitting"
                 title="Save the changes to this membership"
               >Save changes</GuardedButton>
             </div>
@@ -164,21 +216,18 @@ const terminationMatches = computed(
                 <button
                   type="button"
                   class="btn btn-outline-danger"
-                  data-bs-toggle="collapse"
-                  :data-bs-target="`#${modalId}-terminate-collapse`"
-                  aria-expanded="false"
-                  :aria-controls="`${modalId}-terminate-collapse`"
+                  data-terminate-action="open"
+                  :aria-expanded="terminationOpen"
+                  :aria-controls="`${modalId}-terminate-section`"
                   title="Show termination confirmation"
+                  @click="terminationOpen = true"
                 >Terminate membership&hellip;</button>
               </div>
 
-              <div class="collapse mt-3" :id="`${modalId}-terminate-collapse`">
-                <div class="alert alert-danger mb-3" role="alert">This will end the membership early and cannot be undone.</div>
+              <div v-if="terminationOpen" class="mt-3" :id="`${modalId}-terminate-section`">
+                <div class="alert alert-danger mb-3">This will end the membership early and cannot be undone.</div>
 
-                <form method="post" :action="terminateUrl" class="m-0" novalidate>
-                  <input type="hidden" name="csrfmiddlewaretoken" :value="csrfToken">
-                  <input v-if="nextUrl" type="hidden" name="next" :value="nextUrl">
-
+                <form data-manage-form="terminate" class="m-0" novalidate @submit.prevent="terminate">
                   <div class="mb-3">
                     <label class="form-label" :for="`${modalId}-terminate-confirm-input`">Type the name to confirm</label>
                     <input
@@ -196,6 +245,7 @@ const terminationMatches = computed(
                       required
                     >
                     <div class="invalid-feedback">Does not match. Type the name to enable termination (case-insensitive).</div>
+                    <div v-for="message in fieldErrors.confirm" :key="message" class="invalid-feedback d-block">{{ message }}</div>
                   </div>
 
                   <div class="d-flex justify-content-end">
@@ -203,16 +253,15 @@ const terminationMatches = computed(
                       type="button"
                       class="btn btn-outline-secondary"
                       data-terminate-action="cancel"
-                      data-bs-toggle="collapse"
-                      :data-bs-target="`#${modalId}-terminate-collapse`"
                       title="Cancel termination and collapse this section"
-                      @click="terminationConfirm = ''"
+                      @click="closeTermination"
                     >Cancel termination</button>
                     <GuardedButton
                       type="submit"
                       class="btn btn-danger ms-2"
                       :id="`${modalId}-terminate-submit`"
                       :blocked-reason="terminationMatches ? '' : `Type the ${targetNoun} to confirm first.`"
+                      :busy="isSubmitting"
                       title="Terminate this membership now"
                     >Terminate membership</GuardedButton>
                   </div>
@@ -220,8 +269,5 @@ const terminationMatches = computed(
               </div>
             </div>
           </div>
-        </div>
-      </div>
-    </div>
-  </div>
+  </VueModal>
 </template>

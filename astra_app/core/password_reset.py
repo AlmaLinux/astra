@@ -1,14 +1,11 @@
-import datetime
 import logging
 import re
-from urllib.parse import quote
 
 from django.conf import settings
 from django.http import HttpRequest
 from django.urls import reverse
-from django.utils import timezone
 
-from core.email_context import user_email_context
+from core.email_context import token_email_context, user_email_context
 from core.freeipa.user import FreeIPAUser
 from core.logging_extras import current_exception_log_fields
 from core.templated_email import queue_templated_email
@@ -49,14 +46,6 @@ def normalize_last_password_change(value: object) -> str:
     return normalized_value
 
 
-def password_reset_confirm_url(*, request: HttpRequest, token: str) -> str:
-    return request.build_absolute_uri(reverse("password-reset-confirm")) + f"?token={quote(token)}"
-
-
-def password_reset_login_url(*, request: HttpRequest) -> str:
-    return request.build_absolute_uri(reverse("login"))
-
-
 def send_password_reset_email(
     *,
     request: HttpRequest,
@@ -76,37 +65,31 @@ def send_password_reset_email(
     if normalized_invitation_token:
         token_payload["i"] = normalized_invitation_token
 
-    token = make_password_reset_token(token_payload)
-    reset_url = password_reset_confirm_url(request=request, token=token)
-
-    ttl_seconds = settings.PASSWORD_RESET_TOKEN_TTL_SECONDS
-    ttl_minutes = max(1, int((ttl_seconds + 59) / 60))
-    valid_until = timezone.now() + datetime.timedelta(seconds=ttl_seconds)
-    valid_until_utc = valid_until.astimezone(datetime.UTC).strftime("%Y-%m-%d %H:%M UTC")
-
-    base_ctx = user_email_context(username=username)
     queue_templated_email(
         recipients=[email],
         sender=settings.DEFAULT_FROM_EMAIL,
         template_name=settings.PASSWORD_RESET_EMAIL_TEMPLATE_NAME,
         context={
-            **base_ctx,
-            "reset_url": reset_url,
-            "ttl_minutes": ttl_minutes,
-            "valid_until_utc": valid_until_utc,
+            **user_email_context(username=username),
+            **token_email_context(
+                request=request,
+                url_name="password-reset-confirm",
+                url_key="reset_url",
+                token=make_password_reset_token(token_payload),
+                ttl_seconds=settings.PASSWORD_RESET_TOKEN_TTL_SECONDS,
+            ),
         },
     )
 
 
 def send_password_reset_success_email(*, request: HttpRequest, username: str, email: str) -> None:
-    base_ctx = user_email_context(username=username)
     queue_templated_email(
         recipients=[email],
         sender=settings.DEFAULT_FROM_EMAIL,
         template_name=settings.PASSWORD_RESET_SUCCESS_EMAIL_TEMPLATE_NAME,
         context={
-            **base_ctx,
-            "login_url": password_reset_login_url(request=request),
+            **user_email_context(username=username),
+            "login_url": request.build_absolute_uri(reverse("login")),
         },
     )
 

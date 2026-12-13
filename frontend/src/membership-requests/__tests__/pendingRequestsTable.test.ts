@@ -27,29 +27,20 @@ const bootstrap: MembershipRequestsBootstrap = {
   pendingPageSize: 25,
   onHoldPageSize: 10,
   bulkUrl: "/membership/requests/bulk/",
-  requestIdSentinel: "123456789",
-  requestDetailTemplate: "/membership/request/123456789/",
-  approveTemplate: "/membership/requests/123456789/approve/",
-  approveOnHoldTemplate: "/membership/requests/123456789/approve-on-hold/",
-  rejectTemplate: "/membership/requests/123456789/reject/",
-  requestInfoTemplate: "/membership/requests/123456789/rfi/",
-  ignoreTemplate: "/membership/requests/123456789/ignore/",
-  noteAddTemplate: "/membership/requests/123456789/notes/add/",
-  noteSummaryTemplate: "/api/v1/membership/notes/123456789/summary",
-  noteDetailTemplate: "/api/v1/membership/notes/123456789",
-  userProfileTemplate: "/user/__username__/",
-  organizationDetailTemplate: "/organization/123456789/",
-  nextUrl: "/membership/requests/?filter=renewals",
-  csrfToken: "csrf-token",
+  approveTemplate: "/membership/requests/__request_id__/approve/",
+  approveOnHoldTemplate: "/membership/requests/__request_id__/approve-on-hold/",
+  rejectTemplate: "/membership/requests/__request_id__/reject/",
+  requestInfoTemplate: "/membership/requests/__request_id__/rfi/",
+  ignoreTemplate: "/membership/requests/__request_id__/ignore/",
+  noteAddTemplate: "/membership/requests/__request_id__/notes/add/",
+  noteSummaryTemplate: "/api/v1/membership/notes/__request_id__/summary",
+  noteDetailTemplate: "/api/v1/membership/notes/__request_id__",
   canRequestInfo: true,
-  notesCanView: true,
-  notesCanWrite: true,
-  notesCanVote: true,
 };
 
 const filterOptions: PendingFilterOption[] = [
-  { value: "all", label: "All", count: 2 },
-  { value: "renewals", label: "Renewals", count: 1 },
+  { value: "all", count: 2 },
+  { value: "renewals", count: 1 },
 ];
 
 const row: MembershipRequestRow = {
@@ -59,8 +50,7 @@ const row: MembershipRequestRow = {
   on_hold_since: null,
   target: {
     kind: "user",
-    label: "Alice Example",
-    secondary_label: "alice",
+    full_name: "Alice Example",
     username: "alice",
     deleted: false,
   },
@@ -80,7 +70,8 @@ const row: MembershipRequestRow = {
   responses: [
     {
       question: "Why do you want to renew?",
-      answer_html: "Because I am still active.\nStill contributing.",
+      answer_text: "Because I am still active.\nStill contributing.",
+      segments: [{ kind: "text", text: "Because I am still active.\nStill contributing." }],
     },
   ],
 };
@@ -99,6 +90,37 @@ describe("PendingRequestsTable", () => {
     return wrapper.get("tbody tr").findAll("td");
   }
 
+  it("renders response answers as text and link segments as anchors", () => {
+    const wrapper = mount(PendingRequestsTable, {
+      props: {
+        bootstrap,
+        rows: [{
+          ...row,
+          responses: [
+            { question: "Why?", answer_text: "<b>Docs</b>", segments: [{ kind: "text", text: "<b>Docs</b>" }] },
+            {
+              question: "Domain",
+              answer_text: "mirror.example.org",
+              segments: [{ kind: "link", text: "mirror.example.org", url: "https://mirror.example.org" }],
+            },
+          ],
+        }],
+        count: 1,
+        filterOptions,
+        selectedFilter: "all",
+        currentPage: 1,
+        pageSize: 25,
+        isLoading: false,
+        error: "",
+      },
+      global: { stubs: { MembershipNotesCard: true } },
+    });
+
+    expect(wrapper.find("details b").exists()).toBe(false);
+    expect(wrapper.get("details").text()).toContain("<b>Docs</b>");
+    expect(wrapper.get('details a[href="https://mirror.example.org"]').text()).toBe("mirror.example.org");
+  });
+
   it("renders legacy request metadata, response placement, requester linking, and anchor pagination", () => {
     window.history.replaceState({}, "", "/membership/requests/?filter=renewals&on_hold_page=3");
 
@@ -106,11 +128,10 @@ describe("PendingRequestsTable", () => {
       props: {
         bootstrap,
         rows: [row],
-        count: 12,
+        count: 300,
         filterOptions,
         selectedFilter: "renewals",
         currentPage: 6,
-        totalPages: 12,
         pageSize: 25,
         isLoading: false,
         error: "",
@@ -179,6 +200,26 @@ describe("PendingRequestsTable", () => {
     ]);
   });
 
+  it("labels a requester whose full name is the username once", () => {
+    // The backend falls back to full_name = username for users without a display name.
+    const wrapper = mount(PendingRequestsTable, {
+      props: {
+        bootstrap,
+        rows: [{ ...row, requested_by: { show: true, username: "bob", full_name: "bob", deleted: false } }],
+        count: 1,
+        filterOptions,
+        selectedFilter: "all",
+        currentPage: 1,
+        pageSize: 25,
+        isLoading: false,
+        error: "",
+      },
+      global: { stubs: { MembershipNotesCard: true } },
+    });
+
+    expect(rowCells(wrapper)[2]?.get('a[href="/user/bob/"]').text()).toBe("bob");
+  });
+
   it("restores the filtered empty-state clear-filter affordance", () => {
     const wrapper = mount(PendingRequestsTable, {
       props: {
@@ -188,7 +229,6 @@ describe("PendingRequestsTable", () => {
         filterOptions,
         selectedFilter: "renewals",
         currentPage: 1,
-        totalPages: 1,
         pageSize: 25,
         isLoading: false,
         error: "",
@@ -212,8 +252,7 @@ describe("PendingRequestsTable", () => {
           ...row,
           target: {
             kind: "organization",
-            label: "Former Org",
-            secondary_label: "former@example.com",
+            name: "Former Org",
             organization_id: 77,
             deleted: true,
           },
@@ -222,7 +261,6 @@ describe("PendingRequestsTable", () => {
         filterOptions,
         selectedFilter: "all",
         currentPage: 1,
-        totalPages: 1,
         pageSize: 25,
         isLoading: false,
         error: "",
@@ -249,7 +287,6 @@ describe("PendingRequestsTable", () => {
         filterOptions,
         selectedFilter: "all",
         currentPage: 1,
-        totalPages: 1,
         pageSize: 25,
         isLoading: true,
         error: "",
@@ -273,7 +310,6 @@ describe("PendingRequestsTable", () => {
         filterOptions,
         selectedFilter: "all",
         currentPage: 1,
-        totalPages: 1,
         pageSize: 25,
         isLoading: false,
         error: "Failed to load membership requests.",
@@ -301,7 +337,6 @@ describe("PendingRequestsTable", () => {
         filterOptions,
         selectedFilter: "renewals",
         currentPage: 1,
-        totalPages: 1,
         pageSize: 25,
         isLoading: false,
         error: "",
@@ -327,7 +362,6 @@ describe("PendingRequestsTable", () => {
     });
     expect(JSON.parse(String(requestInit?.body))).toEqual({
       bulk_action: "accept",
-      next: "/membership/requests/?filter=renewals",
       bulk_scope: "pending",
       selected: [101],
     });
@@ -342,7 +376,6 @@ describe("PendingRequestsTable", () => {
         filterOptions,
         selectedFilter: "all",
         currentPage: 1,
-        totalPages: 1,
         pageSize: 25,
         isLoading: false,
         error: "",
@@ -393,12 +426,11 @@ describe("PendingRequestsTable", () => {
     const wrapper = mount(PendingRequestsTable, {
       props: {
         bootstrap,
-        rows: [row, { ...row, request_id: 102, target: { ...row.target, username: "alice2", label: "Alice Example Two", secondary_label: "alice2" } }],
+        rows: [row, { ...row, request_id: 102, target: { ...row.target, username: "alice2", full_name: "Alice Example Two" } }],
         count: 2,
         filterOptions,
         selectedFilter: "renewals",
         currentPage: 1,
-        totalPages: 1,
         pageSize: 25,
         isLoading: false,
         error: "",

@@ -1,15 +1,9 @@
 <script setup lang="ts">
-import { nextTick, onMounted, reactive, ref } from "vue";
+import { onMounted, reactive, ref } from "vue";
 
-import { type GroupFormBootstrap, type GroupFormGetResponse, type GroupFormPutResponse } from "./types";
-
-declare global {
-  interface Window {
-    ChatChannelsEditor?: {
-      initAll?: (scope?: ParentNode) => void;
-    };
-  }
-}
+import ListEditor from "../shared/components/ListEditor.vue";
+import { getJson, postJson } from "../shared/http";
+import type { GroupFormBootstrap, GroupFormGetResponse } from "./types";
 
 const props = defineProps<{
   bootstrap: GroupFormBootstrap;
@@ -19,7 +13,6 @@ const isLoading = ref(false);
 const isSubmitting = ref(false);
 const loadError = ref("");
 const submitError = ref("");
-const chatChannelsTextarea = ref<HTMLTextAreaElement | null>(null);
 const fieldErrors = reactive<Record<string, string[]>>({});
 
 const formState = reactive({
@@ -37,17 +30,6 @@ function clearFieldErrors(): void {
   }
 }
 
-function getCsrfToken(): string {
-  const cookies = document.cookie.split(";");
-  for (const cookie of cookies) {
-    const trimmed = cookie.trim();
-    if (trimmed.startsWith("csrftoken=")) {
-      return decodeURIComponent(trimmed.slice("csrftoken=".length));
-    }
-  }
-  return "";
-}
-
 function applyPayload(payload: GroupFormGetResponse): void {
   formState.cn = payload.group.cn;
   formState.description = payload.group.description;
@@ -57,29 +39,12 @@ function applyPayload(payload: GroupFormGetResponse): void {
   formState.fas_irc_channels = payload.group.fas_irc_channels.join("\n");
 }
 
-function syncChatChannelsFromTextarea(): void {
-  if (chatChannelsTextarea.value) {
-    formState.fas_irc_channels = chatChannelsTextarea.value.value;
-  }
-}
-
 async function loadForm(): Promise<void> {
   isLoading.value = true;
   loadError.value = "";
 
   try {
-    const response = await fetch(props.bootstrap.apiUrl, {
-      headers: { Accept: "application/json" },
-      credentials: "same-origin",
-    });
-
-    if (!response.ok) {
-      loadError.value = "Unable to load group editor right now.";
-      return;
-    }
-
-    const payload = (await response.json()) as GroupFormGetResponse;
-    applyPayload(payload);
+    applyPayload(await getJson<GroupFormGetResponse>(props.bootstrap.apiUrl));
   } catch {
     loadError.value = "Unable to load group editor right now.";
   } finally {
@@ -88,57 +53,33 @@ async function loadForm(): Promise<void> {
 }
 
 async function submit(): Promise<void> {
-  syncChatChannelsFromTextarea();
   isSubmitting.value = true;
   submitError.value = "";
   clearFieldErrors();
 
-  try {
-    const response = await fetch(props.bootstrap.apiUrl, {
-      method: "PUT",
-      headers: {
-        Accept: "application/json",
-        "Content-Type": "application/json",
-        "X-CSRFToken": getCsrfToken(),
-      },
-      credentials: "same-origin",
-      body: JSON.stringify({
-        description: formState.description,
-        fas_url: formState.fas_url,
-        fas_mailing_list: formState.fas_mailing_list,
-        fas_discussion_url: formState.fas_discussion_url,
-        fas_irc_channels: formState.fas_irc_channels,
-      }),
-    });
-
-    const payload = (await response.json()) as GroupFormPutResponse;
-    if (!response.ok || payload.ok === false) {
-      if (payload.errors && typeof payload.errors === "object") {
-        for (const [key, value] of Object.entries(payload.errors)) {
-          if (Array.isArray(value)) {
-            fieldErrors[key] = value.map((item) => String(item));
-          } else if (typeof value === "string" && value) {
-            fieldErrors[key] = [value];
-          }
-        }
-      }
-      submitError.value = payload.error || "Unable to save group info right now.";
-      return;
-    }
-
-    window.location.assign(props.bootstrap.detailUrl);
-  } catch {
-    submitError.value = "Unable to save group info right now.";
-  } finally {
-    isSubmitting.value = false;
+  const result = await postJson(
+    props.bootstrap.apiUrl,
+    {
+      description: formState.description,
+      fas_url: formState.fas_url,
+      fas_mailing_list: formState.fas_mailing_list,
+      fas_discussion_url: formState.fas_discussion_url,
+      fas_irc_channels: formState.fas_irc_channels,
+    },
+    "Unable to save group info right now.",
+    "PUT",
+  );
+  isSubmitting.value = false;
+  if (!result.ok) {
+    Object.assign(fieldErrors, result.errors);
+    submitError.value = result.error || "Unable to save group info right now.";
+    return;
   }
+
+  window.location.assign(props.bootstrap.detailUrl);
 }
 
-onMounted(async () => {
-  await loadForm();
-  await nextTick();
-  window.ChatChannelsEditor?.initAll?.(document);
-});
+onMounted(loadForm);
 </script>
 
 <template>
@@ -179,7 +120,7 @@ onMounted(async () => {
               </div>
 
               <div class="mb-0">
-                <label for="group-irc-channels" class="form-label">Chat channels</label>
+                <div class="form-label">Chat channels</div>
                 <div class="help mb-2">
                   Chat channels:
                   <ul class="mb-0">
@@ -188,26 +129,13 @@ onMounted(async () => {
                     <li>Matrix: <strong>matrix:/#channel</strong> or <strong>matrix://server.name/#channel</strong> (default <strong>{{ props.bootstrap.chatDefaults.matrixServer }}</strong>)</li>
                   </ul>
                 </div>
-                <div
-                  id="group-chat-channels-widget"
-                  class="d-none js-chat-channels-editor"
-                  data-textarea-id="group-irc-channels"
-                  data-fallback-id="group-chat-channels-fallback"
-                  :data-mattermost-default-server="props.bootstrap.chatDefaults.mattermostServer"
-                  :data-mattermost-default-team="props.bootstrap.chatDefaults.mattermostTeam"
-                  :data-irc-default-server="props.bootstrap.chatDefaults.ircServer"
-                  :data-matrix-default-server="props.bootstrap.chatDefaults.matrixServer"
-                >
-                  <div class="table-responsive">
-                    <table class="table table-sm table-bordered align-middle mb-2">
-                      <tbody></tbody>
-                    </table>
-                  </div>
-                  <button type="button" class="btn btn-sm btn-outline-secondary js-chat-channels-add" title="Add another chat channel">Add channel</button>
-                </div>
-                <div id="group-chat-channels-fallback">
-                  <textarea id="group-irc-channels" ref="chatChannelsTextarea" v-model="formState.fas_irc_channels" name="fas_irc_channels" rows="4" class="form-control" />
-                </div>
+                <ListEditor
+                  v-model="formState.fas_irc_channels"
+                  label="Chat channel"
+                  add-label="Add channel"
+                  add-title="Add another chat channel"
+                  :chat="{ kind: 'channel', defaults: props.bootstrap.chatDefaults }"
+                />
                 <div v-for="errorItem in fieldErrors.fas_irc_channels || []" :key="errorItem" data-chat-channels-error class="invalid-feedback d-block mt-2">{{ errorItem }}</div>
               </div>
 

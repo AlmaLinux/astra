@@ -1,25 +1,23 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 
+import MembershipResponseAnswer from "../../shared/components/MembershipResponseAnswer.vue";
 import RepresentativeChange from "../../shared/components/RepresentativeChange.vue";
+import SearchInput from "../../shared/components/SearchInput.vue";
 import TableBase from "../../shared/components/TableBase.vue";
-import { formatMembershipTimestamp, formatUsd, membershipLogActionLabel } from "../../shared/membershipPresentation";
-import { fillUrlTemplate } from "../../shared/urlTemplates";
-import { formatAuditLogExpiresAt } from "../types";
-import type { AuditLogRequestResponseSegment, AuditLogRow } from "../types";
+import { formatMembershipTimestamp, formatUtcDate } from "../../shared/dateFormatting";
+import { formatUsd, membershipLogActionLabel, terminationReasonLabel } from "../../shared/membershipPresentation";
+import { membershipRequestDetailUrl, organizationDetailUrl, userProfileUrl } from "../../shared/urlTemplates";
+import type { AuditLogRow } from "../types";
 
 const props = defineProps<{
   rows: AuditLogRow[];
   count: number;
   currentPage: number;
-  totalPages: number;
   pageSize: number;
   q: string;
   isLoading: boolean;
   error: string;
-  userProfileUrlTemplate: string;
-  organizationDetailUrlTemplate: string;
-  membershipRequestDetailUrlTemplate: string;
   buildPageHref: (pageNumber: number) => string;
 }>();
 
@@ -29,7 +27,6 @@ const emit = defineEmits<{
 }>();
 
 const searchText = ref(props.q);
-const hasSearchValue = computed(() => searchText.value.length > 0);
 
 const columns = computed(() => [
   { key: "when", label: "When", width: "1%", noWrap: true },
@@ -38,18 +35,6 @@ const columns = computed(() => [
   { key: "membership", label: "Membership", width: "1%", noWrap: true },
   { key: "action", label: "Action" },
 ]);
-
-// Mirrors MembershipTerminationFeedback.ReasonCategory.
-const TERMINATION_REASON_LABELS: Record<string, string> = {
-  privacy: "Privacy",
-  no_longer_needed: "No longer needed",
-  duplicate: "Duplicate membership",
-  other: "Other",
-};
-
-function terminationReasonLabel(category: string): string {
-  return TERMINATION_REASON_LABELS[category] || category;
-}
 
 function rowId(row: unknown): string | number {
   return (row as AuditLogRow).log_id;
@@ -63,40 +48,27 @@ function submitSearch(): void {
   emit("search", searchText.value.trim());
 }
 
-function clearSearch(): void {
-  searchText.value = "";
-  submitSearch();
-}
-
 // Actors that are the system, not a person with a profile: CUSTOS ("-"), and "system" on older rows.
 const SYSTEM_ACTORS = new Set(["-", "system"]);
-
-function userProfileHref(username: string): string {
-  return fillUrlTemplate(props.userProfileUrlTemplate, "__username__", username);
-}
 
 function targetHref(row: AuditLogRow): string {
   if (row.target.deleted) {
     return "";
   }
   if (row.target.kind === "user") {
-    return userProfileHref(row.target.label);
+    return userProfileUrl(row.target.name);
   }
   if (row.target.id === null) {
     return "";
   }
-  return fillUrlTemplate(props.organizationDetailUrlTemplate, "__organization_id__", row.target.id);
+  return organizationDetailUrl(row.target.id);
 }
 
 function requestHref(row: AuditLogRow): string {
   if (!row.request) {
     return "";
   }
-  return fillUrlTemplate(props.membershipRequestDetailUrlTemplate, "__request_id__", row.request.request_id);
-}
-
-function segmentKey(segment: AuditLogRequestResponseSegment, index: number): string {
-  return `${segment.kind}:${segment.url || segment.text}:${index}`;
+  return membershipRequestDetailUrl(row.request.request_id);
 }
 </script>
 
@@ -105,7 +77,6 @@ function segmentKey(segment: AuditLogRequestResponseSegment, index: number): str
     :rows="rows"
     :count="count"
     :current-page="currentPage"
-    :total-pages="totalPages"
     :is-loading="isLoading"
     :error="error"
     loading-message="Loading membership audit log..."
@@ -120,29 +91,15 @@ function segmentKey(segment: AuditLogRequestResponseSegment, index: number): str
     @page-change="emit('page-change', $event)"
   >
     <template #header-meta>
-      <form data-audit-log-search-form class="input-group input-group-sm" style="width: 260px;" @submit.prevent="submitSearch">
-        <input
-          v-model="searchText"
-          type="text"
-          name="q"
-          class="form-control float-end"
-          placeholder="Search"
-          aria-label="Search membership audit log"
-        >
-        <button
-          v-if="hasSearchValue"
-          type="button"
-          class="btn btn-outline-secondary"
-          aria-label="Clear search"
-          title="Clear search filter"
-          @click="clearSearch"
-        >
-          <i class="fas fa-times" />
-        </button>
-        <button type="submit" class="btn btn-outline-secondary" aria-label="Search" title="Search audit log">
-          <i class="fas fa-search" />
-        </button>
-      </form>
+      <SearchInput
+        v-model="searchText"
+        data-audit-log-search-form
+        name="q"
+        width="260px"
+        label="Search membership audit log"
+        submit-title="Search audit log"
+        @submit="submitSearch"
+      />
     </template>
 
     <template #row-cells="{ row }">
@@ -153,15 +110,15 @@ function segmentKey(segment: AuditLogRequestResponseSegment, index: number): str
         <div>{{ formatMembershipTimestamp(asRow(row).created_at) }}</div>
       </td>
       <td>
-        <a v-if="!SYSTEM_ACTORS.has(asRow(row).actor_username)" :href="userProfileHref(asRow(row).actor_username)">{{ asRow(row).actor_username }}</a>
+        <a v-if="!SYSTEM_ACTORS.has(asRow(row).actor_username)" :href="userProfileUrl(asRow(row).actor_username)">{{ asRow(row).actor_username }}</a>
         <template v-else>{{ asRow(row).actor_username }}</template>
       </td>
       <td>
         <template v-if="targetHref(asRow(row))">
-          <a :href="targetHref(asRow(row))">{{ asRow(row).target.label }}</a>
+          <a :href="targetHref(asRow(row))">{{ asRow(row).target.name }}</a>
         </template>
         <template v-else>
-          <span>{{ asRow(row).target.label }}</span>
+          <span>{{ asRow(row).target.name }}</span>
           <span v-if="asRow(row).target.deleted" class="text-muted"> (deleted)</span>
         </template>
       </td>
@@ -179,13 +136,13 @@ function segmentKey(segment: AuditLogRequestResponseSegment, index: number): str
           <span v-else>{{ asRow(row).invoice?.number }}</span>
         </div>
         <div v-if="asRow(row).representative" class="small text-muted">
-          <RepresentativeChange v-bind="asRow(row).representative!" :profile-href="userProfileHref" />
+          <RepresentativeChange v-bind="asRow(row).representative!" />
         </div>
         <div v-if="asRow(row).previous_expires_at" class="small text-muted">
-          {{ formatAuditLogExpiresAt(asRow(row).previous_expires_at) }} → {{ formatAuditLogExpiresAt(asRow(row).expires_at) }}
+          {{ formatUtcDate(asRow(row).previous_expires_at) }} → {{ formatUtcDate(asRow(row).expires_at) }}
         </div>
         <div v-else-if="asRow(row).expires_at" class="small text-muted">
-          Expires {{ formatAuditLogExpiresAt(asRow(row).expires_at) }}
+          Expires {{ formatUtcDate(asRow(row).expires_at) }}
         </div>
         <div v-if="asRow(row).dues" class="small text-muted">
           {{ formatUsd(asRow(row).dues?.old_usd ?? 0) }} → {{ formatUsd(asRow(row).dues?.new_usd ?? 0) }}
@@ -200,12 +157,7 @@ function segmentKey(segment: AuditLogRequestResponseSegment, index: number): str
           <div class="mt-2">
             <div v-for="responseItem in asRow(row).request?.responses || []" :key="responseItem.question">
               <div class="small text-muted fw-bold">{{ responseItem.question }}</div>
-              <div class="small" style="white-space: pre-wrap;">
-                <template v-for="(segment, index) in responseItem.segments" :key="segmentKey(segment, index)">
-                  <a v-if="segment.kind === 'link' && segment.url" :href="segment.url">{{ segment.text }}</a>
-                  <template v-else>{{ segment.text }}</template>
-                </template>
-              </div>
+              <div class="small" style="white-space: pre-wrap;"><MembershipResponseAnswer :segments="responseItem.segments" /></div>
             </div>
           </div>
         </details>

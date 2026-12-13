@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed } from "vue";
 
+import { userProfileUrl } from "../urlTemplates";
+
 interface WidgetUserAction {
   key: string;
   ariaLabel: string;
@@ -20,7 +22,7 @@ const props = defineProps<{
   actions?: WidgetUserAction[];
 }>();
 
-const profileUrl = computed(() => `/user/${encodeURIComponent(props.username)}/`);
+const profileUrl = computed(() => userProfileUrl(props.username));
 
 function actionButtonStyle(index: number): Record<string, string> {
   return {

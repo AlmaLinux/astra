@@ -1,4 +1,3 @@
-
 from unittest.mock import patch
 
 from django.contrib.auth.models import AnonymousUser
@@ -20,10 +19,6 @@ class PasswordExpiredViewTests(TestCase):
         self.assertContains(response, 'data-auth-recovery-password-expired-root=""')
         self.assertContains(
             response,
-            f'data-auth-recovery-password-expired-api-url="{reverse("api-password-expired-detail")}"',
-        )
-        self.assertContains(
-            response,
             f'data-auth-recovery-password-expired-submit-url="{reverse("password-expired")}"',
         )
         self.assertContains(
@@ -32,21 +27,20 @@ class PasswordExpiredViewTests(TestCase):
         )
         self.assertNotContains(response, 'id="id_username"')
 
-    def test_password_expired_detail_api_returns_data_only_payload(self) -> None:
+    def test_get_embeds_data_only_payload_prefilled_from_session(self) -> None:
         session = self.client.session
         session["_freeipa_pwexp_username"] = "alice"
         session.save()
 
-        response = self.client.get(reverse("api-password-expired-detail"))
+        response = self.client.get(reverse("password-expired"))
 
         self.assertEqual(response.status_code, 200)
-        payload = response.json()
+        payload = response.context["auth_recovery_password_expired_initial_payload"]
         self.assertFalse(payload["form"]["is_bound"])
         self.assertEqual(payload["form"]["fields"][0]["name"], "username")
         self.assertEqual(payload["form"]["fields"][0]["value"], "alice")
         self.assertNotIn("submit_url", payload)
         self.assertNotIn("login_url", payload)
-        self.assertEqual(response["Cache-Control"], "private, no-cache")
 
     def _add_session_and_messages(self, request):
         SessionMiddleware(lambda r: None).process_request(request)
@@ -211,7 +205,6 @@ class PasswordExpiredViewTests(TestCase):
                     "confirm_new_password": "newpw12345",
                 },
                 REMOTE_ADDR="198.51.100.41",
-                HTTP_X_FORWARDED_FOR="203.0.113.41, 198.51.100.41",
             )
 
         self.assertEqual(response.status_code, 429)
@@ -222,7 +215,7 @@ class PasswordExpiredViewTests(TestCase):
 
         allow_kwargs = allow_mock.call_args.kwargs
         self.assertEqual(allow_kwargs["scope"], "auth.password_expired")
-        self.assertEqual(allow_kwargs["key_parts"], ["203.0.113.41", "alice"])
+        self.assertEqual(allow_kwargs["key_parts"], ["198.51.100.41", "alice"])
 
         log_extra = warning_mock.call_args.kwargs["extra"]
         self.assertEqual(log_extra["event"], "astra.security.rate_limit.denied")

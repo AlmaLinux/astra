@@ -1,52 +1,42 @@
 import { mount } from "@vue/test-utils";
 import { describe, expect, it } from "vitest";
 
+import MembershipManageModal from "../../shared/components/MembershipManageModal.vue";
 import UserProfileMembershipPanel from "../UserProfileMembershipPanel.vue";
-import type { UserProfileMembershipNotes, UserProfileMembershipSection } from "../types";
+import type { UserProfileMembershipSection } from "../types";
 
 const membershipManagement = {
-  updateUrlTemplate: "/membership/__membership_id__/update/",
-  terminateUrlTemplate: "/membership/__membership_id__/terminate/",
-  csrfToken: "csrf-token",
-  nextUrl: "/user/alice/",
+  updateUrlTemplate: "/api/v1/membership/__membership_id__/update",
+  terminateUrlTemplate: "/api/v1/membership/__membership_id__/terminate",
 };
 
-const membershipNotesDisabled: UserProfileMembershipNotes = {
-  summaryUrl: "/api/v1/membership-notes/aggregate/summary/?target_type=user&target=alice",
-  detailUrl: "/api/v1/membership-notes/aggregate/?target_type=user&target=alice",
-  addUrl: "/api/v1/membership-notes/aggregate/add/",
-  csrfToken: "csrf-token",
-  nextUrl: "/user/alice/",
-  canView: false,
-  canWrite: false,
-  targetType: "user",
-  target: "alice",
-};
+// Viewers who may not read the committee's notes get no notes bootstrap.
+const membershipNotesDisabled = null;
 
 function makeMembershipSection(overrides: Partial<UserProfileMembershipSection> = {}): UserProfileMembershipSection {
   return {
-    showCard: true,
+    show_card: true,
     username: "alice",
-    canViewHistory: true,
-    canRequestAny: true,
-    isOwner: true,
+    can_view_history: true,
+    can_request_any: true,
+    is_owner: true,
     entries: [
       {
         kind: "membership",
         key: "membership-individual",
-        requestId: 11,
-        membershipType: { name: "Individual", code: "individual", description: "" },
-        createdAt: "2024-01-15T12:00:00Z",
-        expiresAt: "2026-04-30T00:00:00Z",
-        isExpiringSoon: true,
-        canRenew: true,
-        renewalMembershipTypeCode: "individual",
-        canRequestTierChange: true,
-        tierChangeMembershipTypeCode: "individual_plus",
-        canManage: false,
+        request_id: 11,
+        membership_type: { name: "Individual", code: "individual", description: "" },
+        created_at: "2024-01-15T12:00:00Z",
+        expires_at: "2026-04-30T00:00:00Z",
+        is_expiring_soon: true,
+        can_renew: true,
+        renewal_membership_type_code: "individual",
+        can_request_tier_change: true,
+        tier_change_membership_type_code: "individual_plus",
+        can_manage: false,
       },
     ],
-    pendingEntries: [],
+    pending_entries: [],
     ...overrides,
   } as UserProfileMembershipSection;
 }
@@ -59,7 +49,6 @@ describe("UserProfileMembershipPanel", () => {
         timezoneName: "UTC",
         membershipHistoryUrlTemplate: "/membership/log/__username__/?username=__username__",
         membershipRequestUrl: "/membership/request/",
-        membershipRequestDetailUrlTemplate: "/membership/request/__request_id__/",
         membershipManagement,
         membershipNotes: membershipNotesDisabled,
       },
@@ -69,8 +58,8 @@ describe("UserProfileMembershipPanel", () => {
     expect(sharedCard.exists()).toBe(true);
     expect(sharedCard.attributes("data-user-profile-membership-root")).toBe("");
     expect(sharedCard.text()).toContain("Membership");
-    expect(sharedCard.text()).toContain("Member since January 15 2024");
-    expect(sharedCard.text()).toContain("Expires April 30 2026 00:00 (UTC)");
+    expect(sharedCard.text()).toContain("Member since Jan 15, 2024");
+    expect(sharedCard.text()).toContain("Expires Apr 30, 2026 00:00 (UTC)");
     expect(wrapper.find(".membership-standard.alx-status-badge--active").exists()).toBe(true);
   });
 
@@ -81,7 +70,6 @@ describe("UserProfileMembershipPanel", () => {
         timezoneName: "UTC",
         membershipHistoryUrlTemplate: "/membership/log/__username__/?username=__username__",
         membershipRequestUrl: "/membership/request/",
-        membershipRequestDetailUrlTemplate: "/membership/request/__request_id__/",
         membershipManagement,
         membershipNotes: membershipNotesDisabled,
       },
@@ -102,23 +90,22 @@ describe("UserProfileMembershipPanel", () => {
             {
               kind: "membership",
               key: "membership-individual",
-              requestId: null,
-              membershipType: { name: "Individual", code: "individual", description: "" },
-              createdAt: "2024-01-15T12:00:00Z",
-              expiresAt: "2027-01-15T12:00:00Z",
-              isExpiringSoon: false,
-              canRenew: false,
-        renewalMembershipTypeCode: "",
-              canRequestTierChange: false,
-        tierChangeMembershipTypeCode: "",
-              canManage: false,
+              request_id: null,
+              membership_type: { name: "Individual", code: "individual", description: "" },
+              created_at: "2024-01-15T12:00:00Z",
+              expires_at: "2027-01-15T12:00:00Z",
+              is_expiring_soon: false,
+              can_renew: false,
+        renewal_membership_type_code: "",
+              can_request_tier_change: false,
+        tier_change_membership_type_code: "",
+              can_manage: false,
             },
           ],
         }),
         timezoneName: "UTC",
         membershipHistoryUrlTemplate: "/membership/log/__username__/?username=__username__",
         membershipRequestUrl: "/membership/request/",
-        membershipRequestDetailUrlTemplate: "/membership/request/__request_id__/",
         membershipManagement,
         membershipNotes: membershipNotesDisabled,
       },
@@ -133,21 +120,20 @@ describe("UserProfileMembershipPanel", () => {
       props: {
         membership: makeMembershipSection({
           entries: [],
-          pendingEntries: [
+          pending_entries: [
             {
               kind: "pending",
               key: "pending-42",
-              membershipType: { name: "Individual", code: "individual", description: "Pending individual membership" },
-              requestId: 42,
+              membership_type: { name: "Individual", code: "individual", description: "Pending individual membership" },
+              request_id: 42,
               status: "on_hold",
-              organizationName: "Acme Org",
+              organization_name: "Acme Org",
             },
           ],
         }),
         timezoneName: "UTC",
         membershipHistoryUrlTemplate: "/membership/log/__username__/?username=__username__",
         membershipRequestUrl: "/membership/request/",
-        membershipRequestDetailUrlTemplate: "/membership/request/__request_id__/",
         membershipManagement,
         membershipNotes: membershipNotesDisabled,
       },
@@ -162,21 +148,20 @@ describe("UserProfileMembershipPanel", () => {
       props: {
         membership: makeMembershipSection({
           entries: [],
-          pendingEntries: [
+          pending_entries: [
             {
               kind: "pending",
               key: "pending-41",
-              membershipType: { name: "Individual", code: "individual", description: "Pending individual membership" },
-              requestId: 41,
+              membership_type: { name: "Individual", code: "individual", description: "Pending individual membership" },
+              request_id: 41,
               status: "pending",
-              organizationName: "",
+              organization_name: "",
             },
           ],
         }),
         timezoneName: "UTC",
         membershipHistoryUrlTemplate: "/membership/log/__username__/?username=__username__",
         membershipRequestUrl: "/membership/request/",
-        membershipRequestDetailUrlTemplate: "/membership/request/__request_id__/",
         membershipManagement,
         membershipNotes: membershipNotesDisabled,
       },
@@ -186,7 +171,7 @@ describe("UserProfileMembershipPanel", () => {
     expect(wrapper.find(".membership-under-review.alx-status-badge--review").exists()).toBe(true);
   });
 
-  it("preserves higher-precision urgent expiration text including timezone", () => {
+  it("preserves higher-precision urgent expiration text including timezone", async () => {
     const wrapper = mount(UserProfileMembershipPanel, {
       props: {
         membership: makeMembershipSection({
@@ -194,30 +179,30 @@ describe("UserProfileMembershipPanel", () => {
             {
               kind: "membership",
               key: "membership-individual",
-              requestId: 11,
-              membershipType: { name: "Individual", code: "individual", description: "" },
-              createdAt: "2024-01-15T12:00:00Z",
-              expiresAt: "2026-04-30T00:00:00Z",
-              isExpiringSoon: true,
-              canRenew: true,
-        renewalMembershipTypeCode: "individual",
-              canRequestTierChange: true,
-        tierChangeMembershipTypeCode: "individual_plus",
-              canManage: true,
+              request_id: 11,
+              membership_type: { name: "Individual", code: "individual", description: "" },
+              created_at: "2024-01-15T12:00:00Z",
+              expires_at: "2026-04-30T00:00:00Z",
+              is_expiring_soon: true,
+              can_renew: true,
+        renewal_membership_type_code: "individual",
+              can_request_tier_change: true,
+        tier_change_membership_type_code: "individual_plus",
+              can_manage: true,
             },
           ],
         }),
         timezoneName: "UTC",
         membershipHistoryUrlTemplate: "/membership/log/__username__/?username=__username__",
         membershipRequestUrl: "/membership/request/",
-        membershipRequestDetailUrlTemplate: "/membership/request/__request_id__/",
         membershipManagement,
         membershipNotes: membershipNotesDisabled,
       },
     });
 
-    expect(wrapper.text()).toContain("Expires April 30 2026 00:00 (UTC)");
-    expect(wrapper.text()).toContain("Current expiration: April 30 2026 00:00 (UTC)");
+    expect(wrapper.text()).toContain("Expires Apr 30, 2026 00:00 (UTC)");
+    await wrapper.get('button[title="Edit or terminate this membership"]').trigger("click");
+    expect(wrapper.text()).toContain("Current expiration: Apr 30, 2026 00:00 (UTC)");
   });
 
   it("builds management and notes wiring from the shell bootstrap instead of the API payload", async () => {
@@ -229,31 +214,27 @@ describe("UserProfileMembershipPanel", () => {
               kind: "membership",
               key: "membership-individual",
               id: 5,
-              requestId: 11,
-              membershipType: { name: "Individual", code: "individual", description: "" },
-              createdAt: "2024-01-15T12:00:00Z",
-              expiresAt: "2026-04-30T00:00:00Z",
-              isExpiringSoon: true,
-              canRenew: true,
-        renewalMembershipTypeCode: "individual",
-              canRequestTierChange: true,
-        tierChangeMembershipTypeCode: "individual_plus",
-              canManage: true,
+              request_id: 11,
+              membership_type: { name: "Individual", code: "individual", description: "" },
+              created_at: "2024-01-15T12:00:00Z",
+              expires_at: "2026-04-30T00:00:00Z",
+              is_expiring_soon: true,
+              can_renew: true,
+        renewal_membership_type_code: "individual",
+              can_request_tier_change: true,
+        tier_change_membership_type_code: "individual_plus",
+              can_manage: true,
             },
           ],
         }) as unknown as UserProfileMembershipSection,
         timezoneName: "UTC",
         membershipHistoryUrlTemplate: "/membership/log/__username__/?username=__username__",
         membershipRequestUrl: "/membership/request/",
-        membershipRequestDetailUrlTemplate: "/membership/request/__request_id__/",
         membershipManagement,
         membershipNotes: {
           summaryUrl: "/api/v1/membership-notes/aggregate/summary/?target_type=user&target=alice",
           detailUrl: "/api/v1/membership-notes/aggregate/?target_type=user&target=alice",
           addUrl: "/api/v1/membership-notes/aggregate/add/",
-          csrfToken: "csrf-token",
-          nextUrl: "/user/alice/",
-          canView: true,
           canWrite: true,
           targetType: "user",
           target: "alice",
@@ -270,24 +251,32 @@ describe("UserProfileMembershipPanel", () => {
 
     expect(wrapper.text()).toContain("Edit membership");
     expect(wrapper.text()).not.toContain("Edit expiration");
+    expect(wrapper.find("[data-bs-toggle]").exists()).toBe(false);
+    expect(wrapper.find('[data-manage-form="update"]').exists()).toBe(false);
+
+    await wrapper.get('button[title="Edit or terminate this membership"]').trigger("click");
+    const modal = wrapper.getComponent(MembershipManageModal);
+    expect(modal.props("updateUrl")).toBe("/api/v1/membership/5/update");
+    expect(modal.props("terminateUrl")).toBe("/api/v1/membership/5/terminate");
     // Individual memberships have no dues to change.
     expect(wrapper.find('input[name="dues_usd"]').exists()).toBe(false);
-    expect(wrapper.find('form[action="/membership/5/update/"]').exists()).toBe(true);
-    const expiryReason = wrapper.get('form[action="/membership/5/update/"] textarea[name="expiration_reason"]');
-    expect(expiryReason.attributes("required")).toBeUndefined();
-    expect(wrapper.find('form[action="/membership/5/terminate/"]').exists()).toBe(true);
-    const terminate = wrapper.get('form[action="/membership/5/terminate/"] button[type="submit"]');
-    expect(terminate.attributes("disabled")).toBeDefined();
+    await wrapper.get('[data-terminate-action="open"]').trigger("click");
+    const terminate = wrapper.get('[data-manage-form="terminate"] button[type="submit"]');
     expect(terminate.element.parentElement?.getAttribute("title")).toBe("Type the username to confirm first.");
-    await wrapper.get('form[action="/membership/5/terminate/"] input[name="confirm"]').setValue("Alice");
-    expect(terminate.attributes("disabled")).toBeUndefined();
-    expect(terminate.element.parentElement?.getAttribute("title")).toBe("Terminate this membership now");
-    expect(wrapper.find('input[name="csrfmiddlewaretoken"]').attributes("value")).toBe("csrf-token");
-    expect(wrapper.find('input[name="next"]').attributes("value")).toBe("/user/alice/");
     expect(wrapper.find('[data-test="notes-card"]').exists()).toBe(true);
+
+    modal.vm.$emit("done", "Membership updated.");
+    await wrapper.vm.$nextTick();
+    expect(wrapper.findComponent(MembershipManageModal).exists()).toBe(false);
+    expect(wrapper.emitted("membershipChanged")).toEqual([["Membership updated."]]);
+
+    await wrapper.get('button[title="Edit or terminate this membership"]').trigger("click");
+    wrapper.getComponent(MembershipManageModal).vm.$emit("close");
+    await wrapper.vm.$nextTick();
+    expect(wrapper.findComponent(MembershipManageModal).exists()).toBe(false);
   });
 
-  it("shows the change-tier action when canRequestTierChange is true", () => {
+  it("shows the change-tier action when can_request_tier_change is true", () => {
     const wrapper = mount(UserProfileMembershipPanel, {
       props: {
         membership: makeMembershipSection({
@@ -295,23 +284,22 @@ describe("UserProfileMembershipPanel", () => {
             {
               kind: "membership",
               key: "membership-individual",
-              requestId: 11,
-              membershipType: { name: "Individual", code: "individual", description: "" },
-              createdAt: "2024-01-15T12:00:00Z",
-              expiresAt: "2027-01-15T12:00:00Z",
-              isExpiringSoon: false,
-              canRenew: false,
-        renewalMembershipTypeCode: "",
-              canRequestTierChange: true,
-        tierChangeMembershipTypeCode: "individual_plus",
-              canManage: false,
+              request_id: 11,
+              membership_type: { name: "Individual", code: "individual", description: "" },
+              created_at: "2024-01-15T12:00:00Z",
+              expires_at: "2027-01-15T12:00:00Z",
+              is_expiring_soon: false,
+              can_renew: false,
+        renewal_membership_type_code: "",
+              can_request_tier_change: true,
+        tier_change_membership_type_code: "individual_plus",
+              can_manage: false,
             },
           ],
         }),
         timezoneName: "UTC",
         membershipHistoryUrlTemplate: "/membership/log/__username__/?username=__username__",
         membershipRequestUrl: "/membership/request/",
-        membershipRequestDetailUrlTemplate: "/membership/request/__request_id__/",
         membershipManagement,
         membershipNotes: membershipNotesDisabled,
       },

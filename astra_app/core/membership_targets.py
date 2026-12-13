@@ -63,11 +63,38 @@ class MembershipTargetIdentity:
         return {"requested_organization_id": self.organization_id}
 
     def for_membership_filter(self) -> dict[str, object]:
+        """Filter kwargs for Membership and MembershipLog, which share the target_* fields."""
         if self.kind == MembershipTargetKind.user:
             return {"target_username": self.identifier}
         return {"target_organization_id": self.organization_id}
 
-    def for_membership_log_filter(self) -> dict[str, object]:
-        if self.kind == MembershipTargetKind.user:
-            return {"target_username": self.identifier}
-        return {"target_organization_id": self.organization_id}
+
+class MembershipTargetMixin:
+    """Target properties for the models that have a user-or-organization target.
+
+    A plain mixin, not an abstract model, so the models' migration state is unchanged.
+    """
+
+    @property
+    def target_identity(self) -> MembershipTargetIdentity:
+        raise NotImplementedError
+
+    @property
+    def target_kind(self) -> MembershipTargetKind:
+        return self.target_identity.kind
+
+    @property
+    def is_user_target(self) -> bool:
+        return self.target_kind == MembershipTargetKind.user
+
+    @property
+    def is_organization_target(self) -> bool:
+        return self.target_kind == MembershipTargetKind.organization
+
+    @property
+    def organization_display_name(self) -> str:
+        return self.target_identity.organization_display_name
+
+    @property
+    def target_identifier(self) -> str:
+        return self.target_identity.identifier

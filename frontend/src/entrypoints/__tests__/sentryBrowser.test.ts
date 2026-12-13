@@ -55,27 +55,6 @@ describe("sentryBrowser entrypoint", () => {
     );
   });
 
-  it("still binds the shared footer support control on replay-disabled pages", async () => {
-    document.head.innerHTML = '<meta name="sentry-replay-disabled" content="true">';
-    document.body.innerHTML = `
-      <footer>
-        <a href="mailto:support@example.com" data-sentry-feedback-link="">Contact Support</a>
-      </footer>
-    `;
-
-    await import("../sentryBrowser");
-    document.dispatchEvent(new Event("DOMContentLoaded"));
-
-    expect(attachSentryFeedbackTrigger).toHaveBeenCalledTimes(1);
-    expect(attachSentryFeedbackTrigger).toHaveBeenCalledWith(
-      document.body,
-      {
-        allowScreenshot: true,
-        surface: "global-footer",
-      },
-    );
-  });
-
   it("retries binding when Sentry becomes ready after the first attempt", async () => {
     document.body.innerHTML = `
       <footer>

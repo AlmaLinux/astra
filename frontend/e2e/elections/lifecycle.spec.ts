@@ -1,57 +1,12 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 import { readElectionsResetState } from "./resetState";
+import { loginViaForm } from "../support/auth";
+import { expectMailProgressToComplete, selectFromSelect2 } from "../support/ui";
 
 const resetState = readElectionsResetState();
 
-async function loginViaForm(page: Page, username: string, password: string): Promise<void> {
-  await page.goto("/login/");
-  await page.getByLabel("Username", { exact: true }).fill(username);
-  await page.getByLabel("Password", { exact: true }).fill(password);
-  await page.getByRole("button", { name: /log in/i }).click();
-}
-
-async function selectUserFromSelect2(page: Page, fieldName: string, username: string): Promise<void> {
-  const select = page.locator(`select[name="${fieldName}"]`);
-  await expect(select).toBeAttached();
-  const ajaxUrl = await select.getAttribute("data-ajax-url");
-  if (!ajaxUrl) {
-    throw new Error(`Select2 field ${fieldName} is missing data-ajax-url`);
-  }
-  const ajaxPath = new URL(ajaxUrl, "http://127.0.0.1").pathname;
-
-  await select.locator("xpath=following-sibling::span[contains(@class, 'select2')]").click();
-
-  const searchResponse = page.waitForResponse((response) => {
-    const responseUrl = new URL(response.url());
-    return responseUrl.pathname === ajaxPath
-      && responseUrl.searchParams.get("q") === username
-      && response.request().method() === "GET";
-  });
-  const searchInput = page.locator(".select2-container--open .select2-search__field");
-  await searchInput.fill("");
-  await searchInput.pressSequentially(username);
-  const response = await searchResponse;
-  if (!response.ok()) {
-    throw new Error(`Select2 search for ${fieldName} returned ${response.status()}: ${await response.text()}`);
-  }
-
-  const result = page.locator(".select2-results__option").filter({ hasText: username }).first();
-  await expect(result).toBeVisible();
-  await result.click();
-
-  await expect(select).toHaveValue(username);
-}
-
-/** Wait out the background email run behind the progress dialog and dismiss it. */
-async function expectMailProgressToComplete(controls: Locator): Promise<void> {
-  const counts = controls.locator("[data-mail-progress-counts]");
-  await expect(counts).toContainText(/\d+ of \d+ credential emails? sent/);
-  const continueButton = controls.locator("[data-mail-progress-continue]");
-  await expect(continueButton).toBeEnabled({ timeout: 300_000 });
-  await continueButton.click();
-  await expect(counts).toHaveCount(0);
-}
+const CREDENTIAL_EMAILS_SENT = /\d+ of \d+ credential emails? sent/;
 
 test.describe.configure({ mode: "serial" });
 
@@ -66,8 +21,8 @@ test("elections-edit-manage-candidates-exclusion-groups-and-email opens the draf
 
   await expect(page.getByRole("heading", { name: "Election edit", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Add candidate", exact: true }).click();
-  await selectUserFromSelect2(page, "candidates-0-freeipa_username", "regular18");
-  await selectUserFromSelect2(page, "candidates-0-nominated_by", "regular19");
+  await selectFromSelect2(page, "candidates-0-freeipa_username", "regular18");
+  await selectFromSelect2(page, "candidates-0-nominated_by", "regular19");
   await page.locator('textarea[name="candidates-0-description"]').fill("Lifecycle candidate.");
 
   await page.getByRole("button", { name: /Configure exclusion groups/i }).click();
@@ -80,36 +35,30 @@ test("elections-edit-manage-candidates-exclusion-groups-and-email opens the draf
   await subjectField.fill("Wave 7 lifecycle credential email");
   await page.getByRole("button", { name: "Save Draft", exact: true }).click();
 
+  // The draft saves in place; the editor then shows what the server stored.
+  await expect(page.locator("#main").getByText("Draft saved.", { exact: true })).toBeVisible();
   await expect(subjectField).toHaveValue("Wave 7 lifecycle credential email");
   await expect(page.locator('select[name="candidates-0-freeipa_username"]')).toHaveValue("regular18");
   await expect(page.locator('input[name="groups-0-name"]')).toHaveValue("Lifecycle Group");
+
+  await page.reload();
+  await expect(page.locator('select[name="candidates-0-freeipa_username"]')).toHaveValue("regular18");
+  await expect(page.locator('input[name="groups-0-name"]')).toHaveValue("Lifecycle Group");
+  await expect(page.getByRole("textbox", { name: "Subject:", exact: true })).toHaveValue("Wave 7 lifecycle credential email");
 });
 
-// As an election operator, I am told in a modal, not a browser alert, when I save the email as a new template.
-test("elections-edit-save-as-template confirms the new template in a modal", async ({ page }) => {
+// As an election operator without the send-mail permission, I can compose the credential email
+// but cannot save over or add to the shared email templates.
+test("elections-edit-template-saving-needs-send-mail offers no template saving to an election-only manager", async ({ page }) => {
   const manager = resetState.actors.manager;
-  page.on("dialog", (dialog) => {
-    throw new Error(`Unexpected browser dialog: ${dialog.message()}`);
-  });
 
   await loginViaForm(page, manager.username, manager.password);
   await page.goto(resetState.routes.edit_draft);
   await expect(page.getByRole("heading", { name: "Election edit", exact: true })).toBeVisible();
 
-  await page.locator('[data-compose-action="save-as"]').click();
-  const saveAsModal = page.getByRole("dialog").filter({ hasText: "Save email template as…" }).first();
-  // Bootstrap ignores clicks until the opening animation ends, after which the name gets focus.
-  await expect(saveAsModal.locator('input[name="name"]')).toBeFocused();
-  const templateName = `lifecycle-save-as-${Date.now()}`;
-  await saveAsModal.locator('input[name="name"]').fill(templateName);
-  await saveAsModal.getByRole("button", { name: "Create", exact: true }).click();
-
-  const notice = page.getByRole("dialog").filter({ hasText: "Template created" });
-  await expect(notice).toBeVisible();
-  await expect(notice).toContainText(`Created "${templateName}" from the current subject and contents.`);
-  await notice.getByRole("button", { name: "OK", exact: true }).click();
-  await expect(notice).not.toBeVisible();
-  await expect(page.locator('select[name="email_template_id"]')).toHaveValue(/\d+/);
+  await expect(page.locator('select[name="email_template_id"]')).toBeVisible();
+  await expect(page.locator('[data-compose-action="save"]')).toHaveCount(0);
+  await expect(page.locator('[data-compose-action="save-as"]')).toHaveCount(0);
 });
 
 // As an election operator, I can start a draft election through an explicit confirmation modal.
@@ -368,7 +317,7 @@ test("elections-email-open-reminder sends a credential reminder to one user and 
   expect(allPayload.ok).toBe(true);
   expect(allPayload.recipient_count).toBeGreaterThanOrEqual(2);
 
-  await expectMailProgressToComplete(controls);
+  await expectMailProgressToComplete(controls, CREDENTIAL_EMAILS_SENT);
   await expect(controls.locator("[role='status']")).toBeVisible();
 });
 
@@ -466,7 +415,7 @@ test("elections-email-closed-send sends an email to one user and to all eligible
   expect(allPayload.recipient_count).toBeGreaterThanOrEqual(2);
 
   // Emailing everyone runs in the background behind a progress dialog.
-  await expectMailProgressToComplete(controls);
+  await expectMailProgressToComplete(controls, CREDENTIAL_EMAILS_SENT);
   await expect(controls.locator("[role='status']")).toBeVisible();
 });
 
@@ -528,6 +477,6 @@ test("elections-email-tallied-send sends an email to one user and to all eligibl
   expect(allPayload.recipient_count).toBeGreaterThanOrEqual(2);
 
   // Emailing everyone runs in the background behind a progress dialog.
-  await expectMailProgressToComplete(controls);
+  await expectMailProgressToComplete(controls, CREDENTIAL_EMAILS_SENT);
   await expect(controls.locator("[role='status']")).toBeVisible();
 });

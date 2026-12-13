@@ -1,4 +1,8 @@
 import type { ChatLinkConfig } from "../shared/chatLinks";
+import type { MembershipCardNotes } from "../shared/components/MembershipCard.vue";
+import type { MembershipEntryData } from "../shared/components/MembershipEntryItem.vue";
+import type { MembershipPendingEntry } from "../shared/components/MembershipPendingItem.vue";
+import { readDatasetBoolean, readDatasetString } from "../shared/dataset";
 
 export interface UserProfileSocialProfile {
   platform: string;
@@ -6,25 +10,25 @@ export interface UserProfileSocialProfile {
 }
 
 export interface UserProfileSummaryBootstrap {
-  fullName: string;
+  full_name: string;
   username: string;
   email: string;
-  avatarUrl: string;
-  viewerIsMembershipCommittee: boolean;
-  countryCode: string;
+  avatar_url: string;
+  viewer_is_membership_committee: boolean;
+  country_code: string;
   pronouns: string;
   locale: string;
-  timezoneName: string;
-  ircNicks: string[];
-  socialProfiles: UserProfileSocialProfile[];
-  websiteUrls: string[];
-  rssUrls: string[];
-  rhbzEmail: string;
-  githubUsername: string;
-  gitlabUsername: string;
-  gpgKeys: string[];
-  sshKeys: string[];
-  isSelf: boolean;
+  timezone_name: string;
+  irc_nicks: string[];
+  social_profiles: UserProfileSocialProfile[];
+  website_urls: string[];
+  rss_urls: string[];
+  rhbz_email: string;
+  github_username: string;
+  gitlab_username: string;
+  gpg_keys: string[];
+  ssh_keys: string[];
+  is_self: boolean;
 }
 
 export interface UserProfileGroupItem {
@@ -34,96 +38,49 @@ export interface UserProfileGroupItem {
 
 export interface UserProfileMissingAgreementItem {
   cn: string;
-  requiredBy: string[];
+  required_by: string[];
 }
 
 export interface UserProfileGroupsBootstrap {
   username: string;
   groups: UserProfileGroupItem[];
   agreements: string[];
-  missingAgreements: UserProfileMissingAgreementItem[];
-  isSelf: boolean;
+  missing_agreements: UserProfileMissingAgreementItem[];
+  is_self: boolean;
 }
 
 export interface UserProfileActionItem {
   id: string;
-  requestId?: number;
-  agreementCn?: string;
+  request_id?: number;
+  agreement_cn?: string;
 }
 
 export interface UserProfileAccountSetup {
-  requiredActions: UserProfileActionItem[];
-  requiredIsRfi: boolean;
-  recommendedActions: UserProfileActionItem[];
-  recommendedDismissKey: string;
-}
-
-export interface UserProfileMembershipType {
-  name: string;
-  code: string;
-  description: string;
-  annualDuesUsd: number;
+  required_actions: UserProfileActionItem[];
+  required_is_rfi: boolean;
+  recommended_actions: UserProfileActionItem[];
 }
 
 export interface UserProfileMembershipManagementAction {
   updateUrlTemplate: string;
   terminateUrlTemplate: string;
-  csrfToken: string;
-  nextUrl: string;
-}
-
-export interface UserProfileMembershipEntry {
-  kind: "membership";
-  key: string;
-  id: number;
-  requestId: number | null;
-  membershipType: UserProfileMembershipType;
-  createdAt: string | null;
-  expiresAt: string;
-  isExpiringSoon: boolean;
-  canRenew: boolean;
-  renewalMembershipTypeCode: string;
-  canRequestTierChange: boolean;
-  tierChangeMembershipTypeCode: string;
-  canManage: boolean;
-}
-
-export interface UserProfilePendingMembershipEntry {
-  kind: "pending";
-  key: string;
-  membershipType: UserProfileMembershipType;
-  requestId: number;
-  status: string;
-  organizationName: string;
-}
-
-export interface UserProfileMembershipNotes {
-  summaryUrl: string;
-  detailUrl: string;
-  addUrl: string;
-  csrfToken: string;
-  nextUrl: string;
-  canView: boolean;
-  canWrite: boolean;
-  targetType: string;
-  target: string;
 }
 
 export interface UserProfileMembershipSection {
-  showCard: boolean;
+  show_card: boolean;
   username: string;
-  canViewHistory: boolean;
-  canRequestAny: boolean;
-  isOwner: boolean;
-  entries: UserProfileMembershipEntry[];
-  pendingEntries: UserProfilePendingMembershipEntry[];
+  can_view_history: boolean;
+  can_request_any: boolean;
+  is_owner: boolean;
+  entries: MembershipEntryData[];
+  pending_entries: MembershipPendingEntry[];
 }
 
 export interface UserProfileResponse {
   summary: UserProfileSummaryBootstrap;
   groups: UserProfileGroupsBootstrap;
   membership: UserProfileMembershipSection;
-  accountSetup: UserProfileAccountSetup;
+  account_setup: UserProfileAccountSetup;
 }
 
 export interface UserProfileBootstrap {
@@ -134,43 +91,34 @@ export interface UserProfileBootstrap {
   settingsEmailsUrl: string;
   membershipHistoryUrlTemplate: string;
   membershipRequestUrl: string;
-  membershipRequestDetailUrlTemplate: string;
   membershipManagement: UserProfileMembershipManagementAction;
-  membershipNotes: UserProfileMembershipNotes;
-  groupDetailUrlTemplate: string;
+  // Null when the viewer may not read the committee's notes.
+  membershipNotes: MembershipCardNotes | null;
   agreementsUrlTemplate: string;
   agreementDetailUrlTemplate: string;
 }
 
-function readBoolean(value: string): boolean {
-  return value === "true";
-}
-
 export function readUserProfileBootstrap(root: HTMLElement): UserProfileBootstrap | null {
-  const apiUrl = String(root.dataset.userProfileApiUrl || "").trim();
-  const chatIrcDefaultServer = String(root.dataset.userProfileChatIrcDefaultServer || "").trim();
-  const chatMatrixDefaultServer = String(root.dataset.userProfileChatMatrixDefaultServer || "").trim();
-  const chatMattermostDefaultServer = String(root.dataset.userProfileChatMattermostDefaultServer || "").trim();
-  const chatMattermostDefaultTeam = String(root.dataset.userProfileChatMattermostDefaultTeam || "").trim();
-  const chatMatrixToArgs = String(root.dataset.userProfileChatMatrixToArgs || "").trim();
-  const settingsProfileUrl = String(root.dataset.userProfileSettingsProfileUrl || "").trim();
-  const settingsCountryCodeUrl = String(root.dataset.userProfileSettingsCountryCodeUrl || "").trim();
-  const settingsEmailsUrl = String(root.dataset.userProfileSettingsEmailsUrl || "").trim();
-  const membershipHistoryUrlTemplate = String(root.dataset.userProfileMembershipHistoryUrlTemplate || "").trim();
-  const membershipRequestUrl = String(root.dataset.userProfileMembershipRequestUrl || "").trim();
-  const membershipRequestDetailUrlTemplate = String(root.dataset.userProfileMembershipRequestDetailUrlTemplate || "").trim();
-  const membershipUpdateUrlTemplate = String(root.dataset.userProfileMembershipUpdateUrlTemplate || "").trim();
-  const membershipTerminateUrlTemplate = String(root.dataset.userProfileMembershipTerminateUrlTemplate || "").trim();
-  const csrfToken = String(root.dataset.userProfileCsrfToken || "").trim();
-  const nextUrl = String(root.dataset.userProfileNextUrl || "").trim();
-  const membershipNotesSummaryUrl = String(root.dataset.userProfileMembershipNotesSummaryUrl || "").trim();
-  const membershipNotesDetailUrl = String(root.dataset.userProfileMembershipNotesDetailUrl || "").trim();
-  const membershipNotesAddUrl = String(root.dataset.userProfileMembershipNotesAddUrl || "").trim();
-  const membershipNotesCanView = readBoolean(String(root.dataset.userProfileMembershipNotesCanView || "").trim());
-  const membershipNotesCanWrite = readBoolean(String(root.dataset.userProfileMembershipNotesCanWrite || "").trim());
-  const groupDetailUrlTemplate = String(root.dataset.userProfileGroupDetailUrlTemplate || "").trim();
-  const agreementsUrlTemplate = String(root.dataset.userProfileAgreementsUrlTemplate || "").trim();
-  const agreementDetailUrlTemplate = String(root.dataset.userProfileAgreementDetailUrlTemplate || "").trim();
+  const apiUrl = readDatasetString(root.dataset.userProfileApiUrl);
+  const chatIrcDefaultServer = readDatasetString(root.dataset.userProfileChatIrcDefaultServer);
+  const chatMatrixDefaultServer = readDatasetString(root.dataset.userProfileChatMatrixDefaultServer);
+  const chatMattermostDefaultServer = readDatasetString(root.dataset.userProfileChatMattermostDefaultServer);
+  const chatMattermostDefaultTeam = readDatasetString(root.dataset.userProfileChatMattermostDefaultTeam);
+  const chatMatrixToArgs = readDatasetString(root.dataset.userProfileChatMatrixToArgs);
+  const settingsProfileUrl = readDatasetString(root.dataset.userProfileSettingsProfileUrl);
+  const settingsCountryCodeUrl = readDatasetString(root.dataset.userProfileSettingsCountryCodeUrl);
+  const settingsEmailsUrl = readDatasetString(root.dataset.userProfileSettingsEmailsUrl);
+  const membershipHistoryUrlTemplate = readDatasetString(root.dataset.userProfileMembershipHistoryUrlTemplate);
+  const membershipRequestUrl = readDatasetString(root.dataset.userProfileMembershipRequestUrl);
+  const membershipUpdateUrlTemplate = readDatasetString(root.dataset.userProfileMembershipUpdateUrlTemplate);
+  const membershipTerminateUrlTemplate = readDatasetString(root.dataset.userProfileMembershipTerminateUrlTemplate);
+  const membershipNotesSummaryUrl = readDatasetString(root.dataset.userProfileMembershipNotesSummaryUrl);
+  const membershipNotesDetailUrl = readDatasetString(root.dataset.userProfileMembershipNotesDetailUrl);
+  const membershipNotesAddUrl = readDatasetString(root.dataset.userProfileMembershipNotesAddUrl);
+  const membershipNotesCanView = readDatasetBoolean(root.dataset.userProfileMembershipNotesCanView);
+  const membershipNotesCanWrite = readDatasetBoolean(root.dataset.userProfileMembershipNotesCanWrite);
+  const agreementsUrlTemplate = readDatasetString(root.dataset.userProfileAgreementsUrlTemplate);
+  const agreementDetailUrlTemplate = readDatasetString(root.dataset.userProfileAgreementDetailUrlTemplate);
   if (
     !apiUrl
     || !chatIrcDefaultServer
@@ -182,15 +130,11 @@ export function readUserProfileBootstrap(root: HTMLElement): UserProfileBootstra
     || !settingsEmailsUrl
     || !membershipHistoryUrlTemplate
     || !membershipRequestUrl
-    || !membershipRequestDetailUrlTemplate
     || !membershipUpdateUrlTemplate
     || !membershipTerminateUrlTemplate
-    || !csrfToken
-    || !nextUrl
     || !membershipNotesSummaryUrl
     || !membershipNotesDetailUrl
     || !membershipNotesAddUrl
-    || !groupDetailUrlTemplate
     || !agreementsUrlTemplate
     || !agreementDetailUrlTemplate
   ) {
@@ -209,25 +153,20 @@ export function readUserProfileBootstrap(root: HTMLElement): UserProfileBootstra
     settingsEmailsUrl,
     membershipHistoryUrlTemplate,
     membershipRequestUrl,
-    membershipRequestDetailUrlTemplate,
     membershipManagement: {
       updateUrlTemplate: membershipUpdateUrlTemplate,
       terminateUrlTemplate: membershipTerminateUrlTemplate,
-      csrfToken,
-      nextUrl,
     },
-    membershipNotes: {
-      summaryUrl: membershipNotesSummaryUrl,
-      detailUrl: membershipNotesDetailUrl,
-      addUrl: membershipNotesAddUrl,
-      csrfToken,
-      nextUrl,
-      canView: membershipNotesCanView,
-      canWrite: membershipNotesCanWrite,
-      targetType: "user",
-      target: "",
-    },
-    groupDetailUrlTemplate,
+    membershipNotes: membershipNotesCanView
+      ? {
+          summaryUrl: membershipNotesSummaryUrl,
+          detailUrl: membershipNotesDetailUrl,
+          addUrl: membershipNotesAddUrl,
+          canWrite: membershipNotesCanWrite,
+          targetType: "user",
+          target: "",
+        }
+      : null,
     agreementsUrlTemplate,
     agreementDetailUrlTemplate,
   };

@@ -1,14 +1,11 @@
 
 import json
-import re
 from types import SimpleNamespace
-from typing import cast
 from unittest.mock import patch
 
-from django.contrib.messages import get_messages
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.contrib.sessions.middleware import SessionMiddleware
-from django.http import HttpResponse
+from django.http import HttpRequest, HttpResponse
 from django.test import RequestFactory, TestCase
 from django.urls import reverse
 
@@ -28,15 +25,14 @@ class AgreementsSelfServiceTests(TestCase):
     def _auth_user(self, username: str = "alice"):
         return SimpleNamespace(is_authenticated=True, get_username=lambda: username)
 
+    def _settings_detail_request(self, query: str) -> HttpRequest:
+        request = RequestFactory().get(f"{reverse('api-settings-detail')}{query}")
+        request.user = self._auth_user("alice")
+        return request
+
     def _settings_payload(self, response: HttpResponse) -> dict[str, object]:
-        match = re.search(
-            r'<script id="settings-initial-payload" type="application/json">(.*?)</script>',
-            response.content.decode("utf-8"),
-            re.DOTALL,
-        )
-        self.assertIsNotNone(match)
-        assert match is not None
-        return cast(dict[str, object], json.loads(match.group(1)))
+        self.assertEqual(response.status_code, 200)
+        return json.loads(response.content)
 
     def test_user_profile_detail_includes_signed_agreements(self):
         factory = RequestFactory()
@@ -50,6 +46,7 @@ class AgreementsSelfServiceTests(TestCase):
             get_username=lambda: "alice",
             get_full_name=lambda: "Alice User",
             groups_list=[],
+            timezone="",
             _user_data={"uid": ["alice"], "givenname": ["Alice"], "sn": ["User"]},
         )
 
@@ -108,6 +105,7 @@ class AgreementsSelfServiceTests(TestCase):
             get_username=lambda: "alice",
             get_full_name=lambda: "Alice User",
             groups_list=["packagers"],
+            timezone="",
             _user_data={"uid": ["alice"], "givenname": ["Alice"], "sn": ["User"]},
         )
 
@@ -149,15 +147,12 @@ class AgreementsSelfServiceTests(TestCase):
 
         self.assertEqual(resp.status_code, 200)
         payload = json.loads(resp.content)
-        missing = payload["groups"]["missingAgreements"]
+        missing = payload["groups"]["missing_agreements"]
         self.assertEqual(len(missing), 1)
-        self.assertEqual(missing[0], {"cn": "cla", "requiredBy": ["packagers"]})
+        self.assertEqual(missing[0], {"cn": "cla", "required_by": ["packagers"]})
 
     def test_settings_agreements_lists_enabled_agreements(self):
-        factory = RequestFactory()
-        request = factory.get("/settings/?tab=agreements")
-        self._add_session_and_messages(request)
-        request.user = self._auth_user("alice")
+        request = self._settings_detail_request("?tab=agreements")
 
         fu = SimpleNamespace(
             username="alice",
@@ -192,13 +187,6 @@ class AgreementsSelfServiceTests(TestCase):
             },
         )
 
-        captured: dict[str, object] = {}
-
-        def fake_render(_request, template, context):
-            captured["template"] = template
-            captured["context"] = context
-            return HttpResponse("ok")
-
         with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
             with patch("core.freeipa.agreement.FreeIPAFASAgreement.all", autospec=True, return_value=agreements):
                 with patch(
@@ -206,18 +194,13 @@ class AgreementsSelfServiceTests(TestCase):
                     autospec=True,
                     return_value=agreement_detail,
                 ):
-                    with patch("core.views_settings.render", autospec=True, side_effect=fake_render):
-                        resp = views_settings.settings_root(request)
+                    resp = views_settings.settings_detail_api(request)
 
-        self.assertEqual(resp.status_code, 200)
-        ctx = captured["context"]
-        self.assertEqual([a.cn for a in ctx["agreements"]], ["cla"])
+        payload = self._settings_payload(resp)
+        self.assertEqual([agreement["cn"] for agreement in payload["agreements"]["agreements"]], ["cla"])
 
     def test_settings_agreements_renders_required_for_group_and_danger_not_signed_badge(self):
-        factory = RequestFactory()
-        request = factory.get("/settings/?tab=agreements")
-        self._add_session_and_messages(request)
-        request.user = self._auth_user("alice")
+        request = self._settings_detail_request("?tab=agreements")
 
         fu = SimpleNamespace(
             username="alice",
@@ -258,9 +241,8 @@ class AgreementsSelfServiceTests(TestCase):
                         autospec=True,
                         return_value=agreement_detail,
                     ):
-                        resp = views_settings.settings_root(request)
+                        resp = views_settings.settings_detail_api(request)
 
-        self.assertEqual(resp.status_code, 200)
         payload = self._settings_payload(resp)
         self.assertEqual(payload["active_tab"], "agreements")
         self.assertEqual(
@@ -278,10 +260,7 @@ class AgreementsSelfServiceTests(TestCase):
         )
 
     def test_settings_agreement_detail_renders_required_for_group_and_danger_not_signed_badge(self):
-        factory = RequestFactory()
-        request = factory.get("/settings/?tab=agreements&agreement=cla")
-        self._add_session_and_messages(request)
-        request.user = self._auth_user("alice")
+        request = self._settings_detail_request("?tab=agreements&agreement=cla")
 
         fu = SimpleNamespace(
             username="alice",
@@ -307,9 +286,8 @@ class AgreementsSelfServiceTests(TestCase):
                     autospec=True,
                     return_value=[agreement_detail],
                 ):
-                        resp = views_settings.settings_root(request)
+                    resp = views_settings.settings_detail_api(request)
 
-        self.assertEqual(resp.status_code, 200)
         payload = self._settings_payload(resp)
         self.assertEqual(payload["active_tab"], "agreements")
         self.assertEqual(
@@ -336,11 +314,7 @@ class AgreementsSelfServiceTests(TestCase):
         detail_request = factory.get("/api/v1/settings/detail?tab=agreements&agreement=cla")
         detail_request.user = self._auth_user("alice")
 
-        post_request = factory.post(
-            "/settings/",
-            data={"tab": "agreements", "action": "sign", "cn": "cla"},
-        )
-        self._add_session_and_messages(post_request)
+        post_request = factory.post(reverse("api-settings-agreement-sign"), data={"cn": "cla"})
         post_request.user = self._auth_user("alice")
 
         fu = SimpleNamespace(
@@ -381,25 +355,19 @@ class AgreementsSelfServiceTests(TestCase):
             detail_resp = views_settings.settings_detail_api(detail_request)
 
             with patch.object(stale_agreement, "add_user", autospec=True) as mocked_add:
-                post_resp = views_settings.settings_root(post_request)
+                post_resp = views_settings.settings_agreement_sign_api(post_request)
 
         self.assertEqual(detail_resp.status_code, 200)
         detail_payload = json.loads(detail_resp.content)
         self.assertTrue(detail_payload["agreements"]["agreement"]["signed"])
 
-        self.assertEqual(post_resp.status_code, 302)
-        self.assertEqual(post_resp["Location"], reverse("settings") + "?tab=agreements")
+        self.assertEqual(post_resp.status_code, 200)
+        self.assertEqual(json.loads(post_resp.content), {"ok": True, "already_signed": True})
         mocked_add.assert_not_called()
-        msgs = [m.message for m in get_messages(post_request)]
-        self.assertTrue(any("already signed" in m.lower() for m in msgs))
 
-    def test_settings_agreements_post_signs_agreement(self):
+    def test_settings_agreement_sign_api_signs_agreement(self):
         factory = RequestFactory()
-        request = factory.post(
-            "/settings/",
-            data={"tab": "agreements", "action": "sign", "cn": "cla"},
-        )
-        self._add_session_and_messages(request)
+        request = factory.post(reverse("api-settings-agreement-sign"), data={"cn": "cla"})
         request.user = self._auth_user("alice")
 
         fu = SimpleNamespace(
@@ -426,21 +394,89 @@ class AgreementsSelfServiceTests(TestCase):
                 with patch("core.views_settings.list_agreements_for_user", autospec=True, return_value=[]):
                     with patch("core.freeipa.agreement.FreeIPAFASAgreement.get", autospec=True, return_value=agreement):
                         with patch.object(agreement, "add_user", autospec=True) as mocked_add:
-                            resp = views_settings.settings_root(request)
+                            resp = views_settings.settings_agreement_sign_api(request)
 
-        self.assertEqual(resp.status_code, 302)
-        self.assertEqual(resp["Location"], reverse("settings") + "?tab=agreements")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(json.loads(resp.content), {"ok": True, "already_signed": False})
         mocked_add.assert_called_once_with("alice")
-        msgs = [m.message for m in get_messages(request)]
-        self.assertTrue(any("signed" in m.lower() for m in msgs))
+
+    def test_settings_agreement_sign_api_reports_unexpected_failure(self):
+        factory = RequestFactory()
+        request = factory.post(reverse("api-settings-agreement-sign"), data={"cn": "cla"})
+        request.user = self._auth_user("alice")
+
+        fu = SimpleNamespace(
+            username="alice",
+            is_authenticated=True,
+            get_username=lambda: "alice",
+            groups_list=[],
+            _user_data={"uid": ["alice"]},
+        )
+        agreement = FreeIPAFASAgreement(
+            "cla",
+            {"cn": ["cla"], "ipaenabledflag": ["TRUE"], "memberuser_user": [], "description": ["CLA text"]},
+        )
+
+        with (
+            patch("core.views_settings._get_full_user", autospec=True, return_value=fu),
+            patch("core.views_settings.has_enabled_agreements", autospec=True, return_value=True),
+            patch("core.views_settings.get_agreement_for_user", autospec=True, return_value=None),
+            patch("core.freeipa.agreement.FreeIPAFASAgreement.get", autospec=True, return_value=agreement),
+            patch.object(agreement, "add_user", autospec=True, side_effect=RuntimeError("boom")),
+        ):
+            resp = views_settings.settings_agreement_sign_api(request)
+
+        self.assertEqual(resp.status_code, 500)
+        self.assertEqual(
+            json.loads(resp.content),
+            {"ok": False, "error": "Failed to sign agreement due to an internal error."},
+        )
+
+    def test_settings_agreement_sign_api_rejects_unknown_or_disabled_agreements(self):
+        factory = RequestFactory()
+        fu = SimpleNamespace(
+            username="alice",
+            is_authenticated=True,
+            get_username=lambda: "alice",
+            groups_list=[],
+            _user_data={"uid": ["alice"]},
+        )
+        disabled = FreeIPAFASAgreement(
+            "cla",
+            {"cn": ["cla"], "ipaenabledflag": ["FALSE"], "memberuser_user": [], "description": ["CLA text"]},
+        )
+        cases = [
+            ("agreements disabled", False, None),
+            ("unknown agreement", True, None),
+            ("disabled agreement", True, disabled),
+        ]
+        for label, agreements_enabled, fetched in cases:
+            with self.subTest(label):
+                request = factory.post(reverse("api-settings-agreement-sign"), data={"cn": "cla"})
+                request.user = self._auth_user("alice")
+                with (
+                    patch("core.views_settings._get_full_user", autospec=True, return_value=fu),
+                    patch("core.views_settings.has_enabled_agreements", autospec=True, return_value=agreements_enabled),
+                    patch("core.views_settings.get_agreement_for_user", autospec=True, return_value=None),
+                    patch("core.freeipa.agreement.FreeIPAFASAgreement.get", autospec=True, return_value=fetched),
+                ):
+                    resp = views_settings.settings_agreement_sign_api(request)
+
+                self.assertEqual(resp.status_code, 404)
+                self.assertEqual(json.loads(resp.content), {"ok": False, "error": "Agreement not found."})
+
+    def test_settings_agreement_sign_api_rejects_non_post(self):
+        request = RequestFactory().get(reverse("api-settings-agreement-sign"))
+        request.user = self._auth_user("alice")
+
+        resp = views_settings.settings_agreement_sign_api(request)
+
+        self.assertEqual(resp.status_code, 405)
+        self.assertEqual(json.loads(resp.content), {"ok": False, "error": "Method not allowed."})
 
     def test_settings_agreements_post_duplicate_add_rechecks_signed_state(self):
         factory = RequestFactory()
-        request = factory.post(
-            "/settings/",
-            data={"tab": "agreements", "action": "sign", "cn": "cla"},
-        )
-        self._add_session_and_messages(request)
+        request = factory.post(reverse("api-settings-agreement-sign"), data={"cn": "cla"})
         request.user = self._auth_user("alice")
 
         fu = SimpleNamespace(
@@ -498,15 +534,12 @@ class AgreementsSelfServiceTests(TestCase):
                 ),
             ) as mocked_add,
         ):
-            resp = views_settings.settings_root(request)
+            resp = views_settings.settings_agreement_sign_api(request)
 
-        self.assertEqual(resp.status_code, 302)
-        self.assertEqual(resp["Location"], reverse("settings") + "?tab=agreements")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(json.loads(resp.content), {"ok": True, "already_signed": True})
         self.assertEqual(mocked_get.call_count, 2)
         mocked_add.assert_called_once_with("alice")
-        msgs = [m.message for m in get_messages(request)]
-        self.assertTrue(any("already signed" in m.lower() for m in msgs))
-        self.assertFalse(any("internal error" in m.lower() for m in msgs))
 
     def test_mixed_case_session_username_uses_signed_coc_state_across_settings_post_and_gate(self):
         factory = RequestFactory()
@@ -516,10 +549,7 @@ class AgreementsSelfServiceTests(TestCase):
         detail_request.session["_freeipa_username"] = "Linuxmonger"
         detail_request.user = self._auth_user("linuxmonger")
 
-        post_request = factory.post(
-            "/settings/",
-            data={"tab": "agreements", "action": "sign", "cn": "cla"},
-        )
+        post_request = factory.post(reverse("api-settings-agreement-sign"), data={"cn": "cla"})
         self._add_session_and_messages(post_request)
         post_request.session["_freeipa_username"] = "Linuxmonger"
         post_request.user = self._auth_user("linuxmonger")
@@ -563,7 +593,7 @@ class AgreementsSelfServiceTests(TestCase):
             ) as mocked_add,
         ):
             detail_resp = views_settings.settings_detail_api(detail_request)
-            post_resp = views_settings.settings_root(post_request)
+            post_resp = views_settings.settings_agreement_sign_api(post_request)
             gate_resp = views_utils.block_action_without_coc(
                 gate_request,
                 username=views_utils.get_username(gate_request),
@@ -574,21 +604,15 @@ class AgreementsSelfServiceTests(TestCase):
         detail_payload = json.loads(detail_resp.content)
         self.assertTrue(detail_payload["agreements"]["agreement"]["signed"])
 
-        self.assertEqual(post_resp.status_code, 302)
-        self.assertEqual(post_resp["Location"], reverse("settings") + "?tab=agreements")
+        self.assertEqual(post_resp.status_code, 200)
+        self.assertEqual(json.loads(post_resp.content), {"ok": True, "already_signed": True})
         mocked_add.assert_not_called()
-        post_messages = [message.message for message in get_messages(post_request)]
-        self.assertTrue(any("already signed" in message.lower() for message in post_messages))
-        self.assertFalse(any("internal error" in message.lower() for message in post_messages))
 
         self.assertIsNone(gate_resp)
 
     def test_settings_agreements_post_duplicate_add_treats_mixed_case_detail_membership_as_already_signed(self):
         factory = RequestFactory()
-        request = factory.post(
-            "/settings/",
-            data={"tab": "agreements", "action": "sign", "cn": "cla"},
-        )
+        request = factory.post(reverse("api-settings-agreement-sign"), data={"cn": "cla"})
         self._add_session_and_messages(request)
         request.session["_freeipa_username"] = "Linuxmonger"
         request.user = self._auth_user("linuxmonger")
@@ -648,22 +672,14 @@ class AgreementsSelfServiceTests(TestCase):
                 ),
             ) as mocked_add,
         ):
-            response = views_settings.settings_root(request)
+            response = views_settings.settings_agreement_sign_api(request)
 
-        self.assertEqual(response.status_code, 302)
-        self.assertEqual(response["Location"], reverse("settings") + "?tab=agreements")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(response.content), {"ok": True, "already_signed": True})
         self.assertEqual(mocked_get.call_count, 2)
         mocked_add.assert_called_once_with("linuxmonger")
-        messages = [message.message for message in get_messages(request)]
-        self.assertTrue(any("already signed" in message.lower() for message in messages))
-        self.assertFalse(any("internal error" in message.lower() for message in messages))
 
-    def test_settings_agreements_redirects_when_no_enabled_agreements(self):
-        factory = RequestFactory()
-        request = factory.get("/settings/?tab=agreements")
-        self._add_session_and_messages(request)
-        request.user = self._auth_user("alice")
-
+    def test_settings_agreements_falls_back_to_profile_when_no_enabled_agreements(self):
         fu = SimpleNamespace(
             username="alice",
             is_authenticated=True,
@@ -672,9 +688,13 @@ class AgreementsSelfServiceTests(TestCase):
             _user_data={"uid": ["alice"]},
         )
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
-            with patch("core.freeipa.agreement.FreeIPAFASAgreement.all", autospec=True, return_value=[]):
-                resp = views_settings.settings_root(request)
+        for query in ("?tab=agreements", "?tab=agreements&agreement=cla"):
+            with self.subTest(query=query):
+                with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
+                    with patch("core.freeipa.agreement.FreeIPAFASAgreement.all", autospec=True, return_value=[]):
+                        resp = views_settings.settings_detail_api(self._settings_detail_request(query))
 
-        self.assertEqual(resp.status_code, 302)
-        self.assertEqual(resp["Location"], reverse("settings") + "?tab=profile")
+                payload = self._settings_payload(resp)
+                self.assertEqual(payload["active_tab"], "profile")
+                self.assertNotIn("agreements", payload["tabs"])
+                self.assertNotIn("agreements", payload)

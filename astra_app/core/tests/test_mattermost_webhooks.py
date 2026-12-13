@@ -42,6 +42,7 @@ from core.models import (
 )
 from core.operations import run_operations
 from core.signals import CANONICAL_SIGNALS
+from core.tests.utils_test_data import login_as_freeipa
 from core.tokens import election_genesis_chain_hash
 
 
@@ -1574,11 +1575,6 @@ class MattermostWebhookDispatchTests(TestCase):
 
 
 class MattermostWebhookAdminTests(TestCase):
-    def _login_as_freeipa_admin(self, username: str = "alice") -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def _admin_user(self, username: str = "alice") -> FreeIPAUser:
         return FreeIPAUser(username, {"uid": [username], "memberof_group": ["admins"]})
 
@@ -1591,7 +1587,7 @@ class MattermostWebhookAdminTests(TestCase):
         )
 
     def test_change_page_renders_send_test_notification_button(self) -> None:
-        self._login_as_freeipa_admin()
+        login_as_freeipa(self.client, "alice")
         endpoint = self._endpoint()
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._admin_user()):
@@ -1603,7 +1599,7 @@ class MattermostWebhookAdminTests(TestCase):
         self.assertContains(response, f'formaction="{test_url}"')
 
     def test_change_page_renders_events_as_checkbox_multiselect(self) -> None:
-        self._login_as_freeipa_admin()
+        login_as_freeipa(self.client, "alice")
         endpoint = self._endpoint()
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._admin_user()):
@@ -1614,7 +1610,7 @@ class MattermostWebhookAdminTests(TestCase):
         self.assertNotContains(response, '<textarea name="events"')
 
     def test_change_page_renders_help_text_hints_for_message_fields(self) -> None:
-        self._login_as_freeipa_admin()
+        login_as_freeipa(self.client, "alice")
         endpoint = self._endpoint()
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._admin_user()):
@@ -1626,7 +1622,7 @@ class MattermostWebhookAdminTests(TestCase):
         self.assertContains(response, "JSON object merged into Mattermost props")
 
     def test_change_page_shows_template_variables_of_selected_events_below_the_tabs(self) -> None:
-        self._login_as_freeipa_admin()
+        login_as_freeipa(self.client, "alice")
         endpoint = self._endpoint()
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._admin_user()):
@@ -1647,7 +1643,7 @@ class MattermostWebhookAdminTests(TestCase):
         self.assertContains(response, "core/js/mattermost_webhook_template_variables.js")
 
     def test_change_page_lists_each_events_variables_alphabetically(self) -> None:
-        self._login_as_freeipa_admin()
+        login_as_freeipa(self.client, "alice")
         endpoint = self._endpoint()
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._admin_user()):
@@ -1661,7 +1657,7 @@ class MattermostWebhookAdminTests(TestCase):
         self.assertEqual(names, sorted(names))
 
     def test_add_page_shows_no_event_variables_until_events_are_selected(self) -> None:
-        self._login_as_freeipa_admin()
+        login_as_freeipa(self.client, "alice")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._admin_user()):
             response = self.client.get(reverse("admin:core_mattermostwebhookendpoint_add"))
@@ -1671,7 +1667,7 @@ class MattermostWebhookAdminTests(TestCase):
         self.assertContains(response, "data-template-variables-empty>")
 
     def test_change_page_puts_the_condition_in_its_own_tab_after_routing(self) -> None:
-        self._login_as_freeipa_admin()
+        login_as_freeipa(self.client, "alice")
         endpoint = self._endpoint()
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._admin_user()):
@@ -1686,7 +1682,7 @@ class MattermostWebhookAdminTests(TestCase):
         self.assertLess(content.index('name="events"'), condition_pane)
 
     def test_change_page_renders_priority_controls_instead_of_raw_priority_json(self) -> None:
-        self._login_as_freeipa_admin()
+        login_as_freeipa(self.client, "alice")
         endpoint = self._endpoint()
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._admin_user()):
@@ -1699,7 +1695,7 @@ class MattermostWebhookAdminTests(TestCase):
         self.assertNotContains(response, '<textarea name="priority"')
 
     def test_change_view_saves_priority_controls_to_priority_json(self) -> None:
-        self._login_as_freeipa_admin()
+        login_as_freeipa(self.client, "alice")
         endpoint = self._endpoint()
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._admin_user()):
@@ -1729,7 +1725,7 @@ class MattermostWebhookAdminTests(TestCase):
         self.assertEqual(endpoint.priority, {"priority": "important", "requested_ack": True})
 
     def test_change_view_rejects_invalid_priority_control_combination(self) -> None:
-        self._login_as_freeipa_admin()
+        login_as_freeipa(self.client, "alice")
         endpoint = self._endpoint()
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._admin_user()):
@@ -1777,7 +1773,7 @@ class MattermostWebhookAdminTests(TestCase):
             )
 
     def test_change_view_saves_a_valid_condition(self) -> None:
-        self._login_as_freeipa_admin()
+        login_as_freeipa(self.client, "alice")
         endpoint = self._endpoint()
 
         result = self._post_condition(endpoint, 'election_name == "Board"')
@@ -1787,7 +1783,7 @@ class MattermostWebhookAdminTests(TestCase):
         self.assertEqual(endpoint.condition, 'election_name == "Board"')
 
     def test_change_view_rejects_a_condition_using_an_unknown_variable(self) -> None:
-        self._login_as_freeipa_admin()
+        login_as_freeipa(self.client, "alice")
         endpoint = self._endpoint()
 
         result = self._post_condition(endpoint, 'election_nam == "Board"')
@@ -1798,7 +1794,7 @@ class MattermostWebhookAdminTests(TestCase):
         self.assertEqual(endpoint.condition, "")
 
     def test_changelist_flags_a_condition_that_went_stale_after_saving(self) -> None:
-        self._login_as_freeipa_admin()
+        login_as_freeipa(self.client, "alice")
         MattermostWebhookEndpoint.objects.create(
             label="Retired tier",
             url="https://hooks.example.invalid/retired",
@@ -1815,7 +1811,7 @@ class MattermostWebhookAdminTests(TestCase):
 
     @override_settings(MATTERMOST_WEBHOOK_TIMEOUT_SECONDS=5)
     def test_test_notification_view_success(self) -> None:
-        self._login_as_freeipa_admin()
+        login_as_freeipa(self.client, "alice")
         endpoint = self._endpoint()
         response = Mock()
         response.status_code = 200
@@ -1845,7 +1841,7 @@ class MattermostWebhookAdminTests(TestCase):
 
     @override_settings(MATTERMOST_WEBHOOK_TIMEOUT_SECONDS=5)
     def test_test_notification_view_http_failure(self) -> None:
-        self._login_as_freeipa_admin()
+        login_as_freeipa(self.client, "alice")
         endpoint = self._endpoint()
         response = Mock()
         response.status_code = 500
@@ -1889,7 +1885,7 @@ class MattermostWebhookAdminTests(TestCase):
 
     @override_settings(MATTERMOST_WEBHOOK_TIMEOUT_SECONDS=5)
     def test_test_notification_view_exception_failure_does_not_show_url(self) -> None:
-        self._login_as_freeipa_admin()
+        login_as_freeipa(self.client, "alice")
         endpoint = self._endpoint()
 
         with (
@@ -1919,7 +1915,7 @@ class MattermostWebhookAdminTests(TestCase):
                 self.assertNotIn(endpoint.url, str(value))
 
     def test_test_notification_view_get_redirects_with_warning(self) -> None:
-        self._login_as_freeipa_admin()
+        login_as_freeipa(self.client, "alice")
         endpoint = self._endpoint()
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._admin_user()):
@@ -1930,7 +1926,7 @@ class MattermostWebhookAdminTests(TestCase):
         self.assertContains(result, "Test notifications must be sent with POST")
 
     def test_test_notification_view_payload_is_labeled_as_test(self) -> None:
-        self._login_as_freeipa_admin()
+        login_as_freeipa(self.client, "alice")
         endpoint = self._endpoint()
 
         with (
@@ -1956,7 +1952,7 @@ class MattermostWebhookAdminTests(TestCase):
         self.assertIsNotNone(parsed.tzinfo)
 
     def test_test_notification_view_payload_applies_endpoint_overrides(self) -> None:
-        self._login_as_freeipa_admin()
+        login_as_freeipa(self.client, "alice")
         endpoint = MattermostWebhookEndpoint.objects.create(
             label="Ops endpoint",
             url="https://hooks.example.invalid/test",

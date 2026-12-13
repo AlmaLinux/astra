@@ -5,16 +5,12 @@ from django.test import TestCase
 from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
+from core.tests.utils_test_data import login_as_freeipa
 
 
 class ElectionAlgorithmDocsPageTests(TestCase):
-    def _login_as_freeipa(self, username: str = "alice") -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def test_algorithm_docs_page_renders(self) -> None:
-        self._login_as_freeipa("alice")
+        login_as_freeipa(self.client, "alice")
 
         user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": []})
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=user):

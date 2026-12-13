@@ -1,57 +1,45 @@
 <script setup lang="ts">
-import { computed, onMounted } from "vue";
+import { onMounted, ref } from "vue";
 
 import SponsorsTable from "./components/SponsorsTable.vue";
-import { useMembershipSponsorsTable } from "./composables/useMembershipSponsorsTable";
-import type { MembershipSponsorsBootstrap } from "./types";
-import { buildMembershipSponsorsRouteUrl, readMembershipSponsorsRouteState } from "./types";
+import { useDataTablesPage } from "../shared/composables/useDataTablesPage";
+import { buildRouteUrl, readPageParam, readRouteParams, syncHistory } from "../shared/routeQuery";
+import type { MembershipSponsorsBootstrap, SponsorRow } from "./types";
 
 const props = defineProps<{
   bootstrap: MembershipSponsorsBootstrap;
 }>();
 
-const table = useMembershipSponsorsTable(props.bootstrap);
+const q = ref(props.bootstrap.initialQ);
+const table = useDataTablesPage<SponsorRow>({
+  url: props.bootstrap.apiUrl,
+  pageSize: props.bootstrap.pageSize,
+  idColumn: "membership_id",
+  orderName: "expires_at",
+  orderDir: "asc",
+  extraParams: () => ({ q: q.value }),
+  errorMessage: "Failed to load sponsors.",
+});
 
-function syncUrl(): void {
-  const routeState = readMembershipSponsorsRouteState(window.location.href);
-  const nextUrl = buildMembershipSponsorsRouteUrl({
-    pathname: routeState.pathname,
-    q: table.q.value,
-    page: table.currentPage.value,
-  });
-  window.history.replaceState(null, "", nextUrl);
+function buildPageHref(page: number): string {
+  return buildRouteUrl(window.location.pathname, { q: q.value, page });
+}
+
+async function showPage(page: number): Promise<void> {
+  await table.reloadForPage(page);
+  syncHistory(buildPageHref(table.currentPage.value), false);
 }
 
 onMounted(async () => {
-  const routeState = readMembershipSponsorsRouteState(window.location.href);
-  table.currentPage.value = routeState.page;
-  if (routeState.q) {
-    table.q.value = routeState.q;
-  }
-  await table.load();
-  syncUrl();
+  const params = readRouteParams(window.location.href);
+  q.value = params.get("q") || q.value;
+  await showPage(readPageParam(params));
 });
 
-async function onPageChange(page: number): Promise<void> {
-  await table.reloadForPage(page);
-  syncUrl();
-}
-
 async function onSearch(nextQ: string): Promise<void> {
-  await table.reloadForSearch(nextQ);
-  syncUrl();
+  q.value = nextQ;
+  await showPage(1);
 }
-
-function buildPageHref(pageNumber: number): string {
-  const routeState = readMembershipSponsorsRouteState(window.location.href);
-  return buildMembershipSponsorsRouteUrl({
-    pathname: routeState.pathname,
-    q: table.q.value,
-    page: pageNumber,
-  });
-}
-
-const totalPages = computed(() => Math.max(1, Math.ceil(table.totalRows.value / props.bootstrap.pageSize)));
 </script>
 
 <template>
@@ -60,15 +48,12 @@ const totalPages = computed(() => Math.max(1, Math.ceil(table.totalRows.value / 
       :rows="table.rows.value"
       :count="table.totalRows.value"
       :current-page="table.currentPage.value"
-      :total-pages="totalPages"
       :page-size="bootstrap.pageSize"
-      :q="table.q.value"
+      :q="q"
       :is-loading="table.isLoading.value"
       :error="table.error.value"
-      :organization-detail-url-template="bootstrap.organizationDetailUrlTemplate"
-      :user-profile-url-template="bootstrap.userProfileUrlTemplate"
       :build-page-href="buildPageHref"
-      @page-change="onPageChange"
+      @page-change="showPage"
       @search="onSearch"
     />
   </div>

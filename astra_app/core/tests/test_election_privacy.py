@@ -108,7 +108,7 @@ class ElectionPrivacyTest(TestCase):
             (),
             {
                 "email": "alice@example.com",
-                "_user_data": {"fasTimezone": ["UTC"]},
+                "timezone": "UTC",
             },
         )()
 

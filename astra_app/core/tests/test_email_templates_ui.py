@@ -9,22 +9,17 @@ from post_office.models import EmailTemplate
 from core.freeipa.user import FreeIPAUser
 from core.models import FreeIPAPermissionGrant, MembershipType
 from core.permissions import ASTRA_ADD_SEND_MAIL
-from core.tests.utils_test_data import ensure_core_categories
+from core.tests.utils_test_data import ensure_core_categories, grant_permission, login_as_freeipa
 
 
 class EmailTemplatesUiTests(TestCase):
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def setUp(self) -> None:
         super().setUp()
         ensure_core_categories()
-        FreeIPAPermissionGrant.objects.get_or_create(
-            permission=ASTRA_ADD_SEND_MAIL,
+        grant_permission(
+            settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
+            ASTRA_ADD_SEND_MAIL,
             principal_type=FreeIPAPermissionGrant.PrincipalType.group,
-            principal_name=settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
         )
 
     def _reviewer(self) -> FreeIPAUser:
@@ -34,7 +29,7 @@ class EmailTemplatesUiTests(TestCase):
         )
 
     def test_requires_permission(self) -> None:
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
         alice = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": []})
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=alice):
@@ -42,28 +37,34 @@ class EmailTemplatesUiTests(TestCase):
 
         self.assertEqual(resp.status_code, 302)
 
-    def test_list_shows_templates(self) -> None:
-        self._login_as_freeipa_user("reviewer")
-        reviewer = self._reviewer()
-
-        EmailTemplate.objects.create(
-            name="t-1",
-            description="First",
-            subject="Subj",
-            content="Text",
-            html_content="<p>Hi</p>",
+    def test_template_content_api_feeds_the_compose_template_selector(self) -> None:
+        template = EmailTemplate.objects.create(
+            name="t-content",
+            subject="Hello {{ username }}",
+            content="Text body",
+            html_content="<p>HTML body</p>",
         )
+        login_as_freeipa(self.client, "reviewer")
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
-            resp = self.client.get(reverse("email-templates"))
+        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer()):
+            resp = self.client.get(reverse("api-email-template-content", args=[template.pk]))
+            missing = self.client.get(reverse("api-email-template-content", args=[template.pk + 1000]))
 
         self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, "Templates")
-        self.assertContains(resp, "t-1")
-        self.assertContains(resp, "First")
+        self.assertEqual(
+            resp.json(),
+            {"subject": "Hello {{ username }}", "html_content": "<p>HTML body</p>", "text_content": "Text body"},
+        )
+        self.assertEqual(missing.status_code, 404)
+
+        login_as_freeipa(self.client, "alice")
+        alice = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": []})
+        with patch("core.freeipa.user.FreeIPAUser.get", return_value=alice):
+            denied = self.client.get(reverse("api-email-template-content", args=[template.pk]))
+        self.assertEqual(denied.status_code, 403)
 
     def test_templates_page_get_renders_vue_shell_contract(self) -> None:
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         EmailTemplate.objects.create(
             name="shell-template",
             description="Shell template",
@@ -79,23 +80,46 @@ class EmailTemplatesUiTests(TestCase):
         self.assertContains(resp, 'data-email-templates-root=""')
         self.assertContains(resp, 'data-email-templates-api-url="/api/v1/email-tools/templates/detail"')
         self.assertContains(resp, f'data-email-template-create-url="{reverse("email-template-create")}"')
+        self.assertContains(
+            resp,
+            'data-email-template-delete-url-template="/api/v1/email-tools/templates/__template_id__/delete"',
+        )
         self.assertContains(resp, "Loading templates...")
 
     def test_template_create_get_renders_vue_shell_contract(self) -> None:
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer()):
             resp = self.client.get(reverse("email-template-create"))
 
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, 'data-email-template-editor-root=""')
-        self.assertContains(resp, 'data-email-template-editor-api-url="/api/v1/email-tools/templates/new/detail"')
+        self.assertContains(resp, "src/entrypoints/emailTemplateEditor.ts")
         self.assertContains(resp, f'data-email-template-list-url="{reverse("email-templates")}"')
-        self.assertContains(resp, f'data-email-template-preview-url="{reverse("email-template-render-preview")}"')
+        self.assertContains(resp, 'data-email-template-submit-url="/api/v1/email-tools/templates/create"')
+        self.assertContains(resp, 'data-email-template-editor-api-url="/api/v1/email-tools/templates/new/editor"')
+        self.assertNotContains(resp, "initial-payload")
+        self.assertContains(resp, 'data-email-template-edit-url-template="/email-tools/templates/__template_id__/"')
+        self.assertContains(resp, 'data-email-template-preview-url="/api/v1/email-tools/templates/render-preview"')
+        self.assertNotContains(resp, "data-email-template-delete-url=")
         self.assertContains(resp, "Loading template editor...")
 
+    def test_template_pages_are_get_only_shells(self) -> None:
+        login_as_freeipa(self.client, "reviewer")
+        template = EmailTemplate.objects.create(name="get-only-template", subject="S", content="T", html_content="<p>H</p>")
+
+        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer()):
+            responses = [
+                self.client.post(reverse("email-templates")),
+                self.client.post(reverse("email-template-create"), data={"name": "posted-to-page"}),
+                self.client.post(reverse("email-template-edit", kwargs={"template_id": template.pk}), data={"name": "x"}),
+            ]
+
+        self.assertEqual([response.status_code for response in responses], [405, 405, 405])
+        self.assertFalse(EmailTemplate.objects.filter(name="posted-to-page").exists())
+
     def test_template_edit_get_renders_vue_shell_contract(self) -> None:
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         template = EmailTemplate.objects.create(
             name="shell-edit-template",
             description="Shell edit",
@@ -109,13 +133,13 @@ class EmailTemplatesUiTests(TestCase):
 
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, 'data-email-template-editor-root=""')
-        self.assertContains(resp, f'data-email-template-editor-api-url="/api/v1/email-tools/templates/{template.pk}/detail"')
-        self.assertContains(resp, f'data-email-template-delete-url="{reverse("email-template-delete", kwargs={"template_id": template.pk})}"')
-        self.assertContains(resp, f'data-email-template-submit-url="{reverse("email-template-edit", kwargs={"template_id": template.pk})}"')
+        self.assertContains(resp, f'data-email-template-delete-url="/api/v1/email-tools/templates/{template.pk}/delete"')
+        self.assertContains(resp, f'data-email-template-submit-url="/api/v1/email-tools/templates/{template.pk}/edit"')
+        self.assertContains(resp, f'data-email-template-editor-api-url="/api/v1/email-tools/templates/{template.pk}/editor"')
         self.assertContains(resp, "Loading template editor...")
 
     def test_templates_detail_api_returns_data_only_payload(self) -> None:
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         locked_name = settings.MEMBERSHIP_REQUEST_RFI_EMAIL_TEMPLATE_NAME
         locked_template = EmailTemplate.objects.create(
             name=locked_name,
@@ -160,11 +184,11 @@ class EmailTemplatesUiTests(TestCase):
         self.assertNotIn("delete_url", payload)
         self.assertNotIn("actions", payload)
 
-    def test_template_create_detail_api_returns_data_only_payload(self) -> None:
-        self._login_as_freeipa_user("reviewer")
+    def test_template_editor_api_for_a_new_template_is_data_only(self) -> None:
+        login_as_freeipa(self.client, "reviewer")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer()):
-            resp = self.client.get("/api/v1/email-tools/templates/new/detail")
+            resp = self.client.get(reverse("api-email-template-editor-new"))
 
         self.assertEqual(resp.status_code, 200)
         payload = resp.json()
@@ -175,8 +199,8 @@ class EmailTemplatesUiTests(TestCase):
         self.assertNotIn("back_url", payload)
         self.assertNotIn("preview_url", payload)
 
-    def test_template_edit_detail_api_returns_data_only_payload(self) -> None:
-        self._login_as_freeipa_user("reviewer")
+    def test_template_editor_api_for_an_existing_template_is_data_only(self) -> None:
+        login_as_freeipa(self.client, "reviewer")
         template = EmailTemplate.objects.create(
             name="editable-template",
             description="Editable",
@@ -186,7 +210,7 @@ class EmailTemplatesUiTests(TestCase):
         )
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer()):
-            resp = self.client.get(f"/api/v1/email-tools/templates/{template.pk}/detail")
+            resp = self.client.get(reverse("api-email-template-editor", kwargs={"template_id": template.pk}))
 
         self.assertEqual(resp.status_code, 200)
         payload = resp.json()
@@ -206,102 +230,136 @@ class EmailTemplatesUiTests(TestCase):
         self.assertNotIn("list_url", payload)
         self.assertNotIn("page_title", payload)
 
-    def test_execute_email_template_save_chooses_update_or_create_mutation(self) -> None:
-        from core.templated_email import execute_email_template_save
+    def _post_as(self, user: FreeIPAUser, url: str, data: dict[str, str] | None = None):
+        login_as_freeipa(self.client, user.username)
+        with patch("core.freeipa.user.FreeIPAUser.get", return_value=user):
+            return self.client.post(url, data=data or {})
 
-        original = EmailTemplate.objects.create(
-            name="shared-save-original",
-            description="Original",
-            subject="Original subject",
-            content="Original text",
-            html_content="<p>Original html</p>",
+    def test_compose_card_saves_through_the_editor_api(self) -> None:
+        """Compose Save posts only the content; Save as posts a name and gets the editor's duplicate check."""
+        tpl = EmailTemplate.objects.create(
+            name="compose-saved",
+            description="Kept",
+            subject="Old",
+            content="Old",
+            html_content="<p>Old</p>",
         )
+        content = {"subject": "New", "html_content": "<p>New</p>", "text_content": "New"}
 
-        updated = execute_email_template_save(
-            template=original,
-            raw_name=None,
-            subject="Updated subject",
-            html_content="<p>Updated html</p>",
-            text_content="Updated text",
+        save_resp = self._post_as(self._reviewer(), reverse("api-email-template-edit", kwargs={"template_id": tpl.pk}), content)
+
+        self.assertEqual(save_resp.json(), {"ok": True, "id": tpl.pk, "name": "compose-saved"})
+        tpl.refresh_from_db()
+        self.assertEqual((tpl.name, tpl.description, tpl.subject, tpl.html_content, tpl.content), ("compose-saved", "Kept", "New", "<p>New</p>", "New"))
+
+        save_as_resp = self._post_as(self._reviewer(), reverse("api-email-template-create"), {"name": "compose-saved", **content})
+
+        self.assertEqual(save_as_resp.status_code, 400)
+        self.assertEqual(save_as_resp.json(), {"ok": False, "errors": {"name": ["A template with this name already exists."]}})
+        self.assertEqual(EmailTemplate.objects.filter(name__startswith="compose-saved").count(), 1)
+
+    def test_create_edit_delete_template_api(self) -> None:
+        create_resp = self._post_as(
+            self._reviewer(),
+            reverse("api-email-template-create"),
+            {
+                "name": "created-1",
+                "description": "Created",
+                "subject": "Hello",
+                "html_content": "<p>Hello</p>",
+                "text_content": "Hello",
+            },
         )
-
-        self.assertEqual(updated.pk, original.pk)
-        updated.refresh_from_db()
-        self.assertEqual(updated.subject, "Updated subject")
-        self.assertEqual(updated.html_content, "<p>Updated html</p>")
-        self.assertEqual(updated.content, "Updated text")
-
-        created = execute_email_template_save(
-            template=None,
-            raw_name="shared-save-created",
-            subject="Created subject",
-            html_content="<p>Created html</p>",
-            text_content="Created text",
-        )
-
-        self.assertNotEqual(created.pk, original.pk)
-        self.assertEqual(created.name, "shared-save-created")
-        self.assertEqual(created.subject, "Created subject")
-        self.assertEqual(created.html_content, "<p>Created html</p>")
-        self.assertEqual(created.content, "Created text")
-
-    def test_create_edit_delete_template(self) -> None:
-        from post_office.models import EmailTemplate
-
-        self._login_as_freeipa_user("reviewer")
-        reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
-            create_resp = self.client.post(
-                reverse("email-template-create"),
-                data={
-                    "name": "created-1",
-                    "description": "Created",
-                    "subject": "Hello",
-                    "html_content": "<p>Hello</p>",
-                    "text_content": "Hello",
-                },
-                follow=True,
-            )
 
         self.assertEqual(create_resp.status_code, 200)
         tpl = EmailTemplate.objects.get(name="created-1")
+        self.assertEqual(create_resp.json(), {"ok": True, "id": tpl.pk, "name": "created-1"})
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
-            edit_resp = self.client.post(
-                reverse("email-template-edit", kwargs={"template_id": tpl.pk}),
-                data={
-                    "name": "created-1",
-                    "description": "Updated",
-                    "subject": "Updated subj",
-                    "html_content": "<p>Updated</p>",
-                    "text_content": "Updated",
-                },
-                follow=True,
-            )
+        edit_resp = self._post_as(
+            self._reviewer(),
+            reverse("api-email-template-edit", kwargs={"template_id": tpl.pk}),
+            {
+                "name": "created-1",
+                "description": "Updated",
+                "subject": "Updated subj",
+                "html_content": "<p>Updated</p>",
+                "text_content": "Updated",
+            },
+        )
 
         self.assertEqual(edit_resp.status_code, 200)
+        self.assertEqual(edit_resp.json(), {"ok": True, "id": tpl.pk, "name": "created-1"})
         tpl.refresh_from_db()
         self.assertEqual(tpl.description, "Updated")
         self.assertEqual(tpl.subject, "Updated subj")
         self.assertEqual(tpl.content, "Updated")
         self.assertEqual(tpl.html_content, "<p>Updated</p>")
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
-            delete_resp = self.client.post(
-                reverse("email-template-delete", kwargs={"template_id": tpl.pk}),
-                follow=True,
-            )
+        delete_resp = self._post_as(self._reviewer(), reverse("api-email-template-delete", kwargs={"template_id": tpl.pk}))
 
         self.assertEqual(delete_resp.status_code, 200)
+        self.assertEqual(delete_resp.json(), {"ok": True})
         self.assertFalse(EmailTemplate.objects.filter(pk=tpl.pk).exists())
 
+    def test_template_mutation_apis_reject_duplicate_names_with_field_errors(self) -> None:
+        EmailTemplate.objects.create(name="taken-name", subject="S", content="T", html_content="<p>H</p>")
+        other = EmailTemplate.objects.create(name="other-name", subject="S", content="T", html_content="<p>H</p>")
+        data = {"name": "taken-name", "subject": "S", "html_content": "<p>H</p>", "text_content": "T"}
+
+        create_resp = self._post_as(self._reviewer(), reverse("api-email-template-create"), data)
+        edit_resp = self._post_as(
+            self._reviewer(), reverse("api-email-template-edit", kwargs={"template_id": other.pk}), data
+        )
+
+        for resp in (create_resp, edit_resp):
+            self.assertEqual(resp.status_code, 400)
+            self.assertEqual(resp.json(), {"ok": False, "errors": {"name": ["A template with this name already exists."]}})
+        other.refresh_from_db()
+        self.assertEqual(other.name, "other-name")
+
+    def test_template_mutation_apis_require_send_mail_permission(self) -> None:
+        template = EmailTemplate.objects.create(name="guarded-template", subject="S", content="T", html_content="<p>H</p>")
+        alice = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": []})
+        data = {"name": "guarded-template-new", "subject": "S", "html_content": "<p>H</p>", "text_content": "T"}
+
+        responses = [
+            self._post_as(alice, reverse("api-email-template-create"), data),
+            self._post_as(alice, reverse("api-email-template-edit", kwargs={"template_id": template.pk}), data),
+            self._post_as(alice, reverse("api-email-template-delete", kwargs={"template_id": template.pk})),
+        ]
+
+        self.assertEqual([resp.status_code for resp in responses], [403, 403, 403])
+        self.assertTrue(EmailTemplate.objects.filter(pk=template.pk, name="guarded-template").exists())
+        self.assertFalse(EmailTemplate.objects.filter(name="guarded-template-new").exists())
+
+    def test_template_mutation_apis_answer_get_with_json_405(self) -> None:
+        template = EmailTemplate.objects.create(name="get-template", subject="S", content="T", html_content="<p>H</p>")
+        login_as_freeipa(self.client, "reviewer")
+
+        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer()):
+            responses = [
+                self.client.get(reverse("api-email-template-create")),
+                self.client.get(reverse("api-email-template-edit", kwargs={"template_id": template.pk})),
+                self.client.get(reverse("api-email-template-delete", kwargs={"template_id": template.pk})),
+                self.client.get(reverse("api-email-template-render-preview")),
+            ]
+
+        for resp in responses:
+            self.assertEqual(resp.status_code, 405)
+            self.assertEqual(resp.json(), {"ok": False, "error": "Method not allowed."})
+        self.assertTrue(EmailTemplate.objects.filter(pk=template.pk).exists())
+
+    def test_template_mutation_apis_report_missing_templates(self) -> None:
+        data = {"name": "missing", "subject": "S", "html_content": "<p>H</p>", "text_content": "T"}
+
+        edit_resp = self._post_as(self._reviewer(), reverse("api-email-template-edit", kwargs={"template_id": 987654}), data)
+        delete_resp = self._post_as(self._reviewer(), reverse("api-email-template-delete", kwargs={"template_id": 987654}))
+
+        for resp in (edit_resp, delete_resp):
+            self.assertEqual(resp.status_code, 404)
+            self.assertEqual(resp.json(), {"ok": False, "error": "Template not found."})
+
     def test_cannot_delete_template_referenced_by_settings(self) -> None:
-        from post_office.models import EmailTemplate
-
-        self._login_as_freeipa_user("reviewer")
-        reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
-
         locked_name = settings.MEMBERSHIP_REQUEST_RFI_EMAIL_TEMPLATE_NAME
         tpl, _ = EmailTemplate.objects.update_or_create(
             name=locked_name,
@@ -313,20 +371,16 @@ class EmailTemplatesUiTests(TestCase):
             },
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
-            resp = self.client.post(
-                reverse("email-template-delete", kwargs={"template_id": tpl.pk}),
-                follow=True,
-            )
+        resp = self._post_as(self._reviewer(), reverse("api-email-template-delete", kwargs={"template_id": tpl.pk}))
 
-        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.status_code, 400)
         self.assertTrue(EmailTemplate.objects.filter(pk=tpl.pk).exists())
-        self.assertContains(resp, "cannot be deleted")
+        self.assertIn("cannot be deleted", resp.json()["error"])
 
     def test_list_hides_delete_action_for_locked_template(self) -> None:
         from post_office.models import EmailTemplate
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         locked_name = settings.MEMBERSHIP_REQUEST_RFI_EMAIL_TEMPLATE_NAME
@@ -340,7 +394,7 @@ class EmailTemplatesUiTests(TestCase):
             },
         )
 
-        delete_url = reverse("email-template-delete", kwargs={"template_id": tpl.pk})
+        delete_url = reverse("api-email-template-delete", kwargs={"template_id": tpl.pk})
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
             resp = self.client.get(reverse("email-templates"))
@@ -350,7 +404,7 @@ class EmailTemplatesUiTests(TestCase):
         self.assertNotContains(resp, f"data-delete-url=\"{delete_url}\"")
 
     def test_edit_disables_name_field_for_locked_template(self) -> None:
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         locked_name = settings.MEMBERSHIP_REQUEST_RFI_EMAIL_TEMPLATE_NAME
@@ -365,16 +419,16 @@ class EmailTemplatesUiTests(TestCase):
         )
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
-            resp = self.client.get(reverse("email-template-edit", kwargs={"template_id": tpl.pk}))
+            resp = self.client.get(reverse("api-email-template-editor", kwargs={"template_id": tpl.pk}))
 
         self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, '"name": "name"')
-        self.assertContains(resp, '"disabled": true')
+        name_field = next(field for field in resp.json()["form"]["fields"] if field["name"] == "name")
+        self.assertTrue(name_field["disabled"])
 
     def test_cannot_rename_template_referenced_by_settings(self) -> None:
         from post_office.models import EmailTemplate
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         locked_name = settings.MEMBERSHIP_REQUEST_RFI_EMAIL_TEMPLATE_NAME
@@ -388,28 +442,27 @@ class EmailTemplatesUiTests(TestCase):
             },
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
-            resp = self.client.post(
-                reverse("email-template-edit", kwargs={"template_id": tpl.pk}),
-                data={
-                    "name": f"{locked_name}-renamed",
-                    "description": "Locked",
-                    "subject": "Subj",
-                    "html_content": "<p>Text</p>",
-                    "text_content": "Text",
-                },
-                follow=True,
-            )
+        resp = self._post_as(
+            reviewer,
+            reverse("api-email-template-edit", kwargs={"template_id": tpl.pk}),
+            {
+                "name": f"{locked_name}-renamed",
+                "description": "Locked",
+                "subject": "Subj",
+                "html_content": "<p>Text</p>",
+                "text_content": "Text",
+            },
+        )
 
-        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.status_code, 400)
         tpl.refresh_from_db()
         self.assertEqual(tpl.name, locked_name)
-        self.assertContains(resp, "cannot be renamed")
+        self.assertIn("cannot be renamed", resp.json()["errors"]["name"][0])
 
     def test_cannot_delete_template_referenced_by_membership_type(self) -> None:
         from post_office.models import EmailTemplate
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         tpl = EmailTemplate.objects.create(
@@ -433,20 +486,16 @@ class EmailTemplatesUiTests(TestCase):
             },
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
-            resp = self.client.post(
-                reverse("email-template-delete", kwargs={"template_id": tpl.pk}),
-                follow=True,
-            )
+        resp = self._post_as(reviewer, reverse("api-email-template-delete", kwargs={"template_id": tpl.pk}))
 
-        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.status_code, 400)
         self.assertTrue(EmailTemplate.objects.filter(pk=tpl.pk).exists())
-        self.assertContains(resp, "cannot be deleted")
+        self.assertIn("cannot be deleted", resp.json()["error"])
 
     def test_cannot_rename_template_referenced_by_membership_type(self) -> None:
         from post_office.models import EmailTemplate
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         tpl = EmailTemplate.objects.create(
@@ -470,82 +519,78 @@ class EmailTemplatesUiTests(TestCase):
             },
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
-            resp = self.client.post(
-                reverse("email-template-edit", kwargs={"template_id": tpl.pk}),
-                data={
-                    "name": "membership-acceptance-locked-rename-new",
-                    "description": "Locked",
-                    "subject": "Subj",
-                    "html_content": "<p>Text</p>",
-                    "text_content": "Text",
-                },
-                follow=True,
-            )
+        resp = self._post_as(
+            reviewer,
+            reverse("api-email-template-edit", kwargs={"template_id": tpl.pk}),
+            {
+                "name": "membership-acceptance-locked-rename-new",
+                "description": "Locked",
+                "subject": "Subj",
+                "html_content": "<p>Text</p>",
+                "text_content": "Text",
+            },
+        )
 
-        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.status_code, 400)
         tpl.refresh_from_db()
         self.assertEqual(tpl.name, "membership-acceptance-locked-rename")
-        self.assertContains(resp, "cannot be renamed")
+        self.assertIn("cannot be renamed", resp.json()["errors"]["name"][0])
 
     def test_create_allows_long_subject(self) -> None:
         from post_office.models import EmailTemplate
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         too_long_subject = "Action required: more information needed for your membership application"
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
-            resp = self.client.post(
-                reverse("email-template-create"),
-                data={
-                    "name": "created-long-subject",
-                    "description": "Created",
-                    "subject": too_long_subject,
-                    "html_content": "<p>Hello</p>",
-                    "text_content": "Hello",
-                },
-                follow=True,
-            )
+        resp = self._post_as(
+            reviewer,
+            reverse("api-email-template-create"),
+            {
+                "name": "created-long-subject",
+                "description": "Created",
+                "subject": too_long_subject,
+                "html_content": "<p>Hello</p>",
+                "text_content": "Hello",
+            },
+        )
 
         self.assertEqual(resp.status_code, 200)
-        self.assertNotContains(resp, "Subject is too long")
         tpl = EmailTemplate.objects.get(name="created-long-subject")
         self.assertEqual(tpl.subject, too_long_subject)
 
     def test_create_rejects_newline_subject(self) -> None:
         from post_office.models import EmailTemplate
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
-            resp = self.client.post(
-                reverse("email-template-create"),
-                data={
-                    "name": "created-newline-subject",
-                    "description": "Created",
-                    "subject": "Action required:\nmore information needed",
-                    "html_content": "<p>Hello</p>",
-                    "text_content": "Hello",
-                },
-                follow=True,
-            )
+        resp = self._post_as(
+            reviewer,
+            reverse("api-email-template-create"),
+            {
+                "name": "created-newline-subject",
+                "description": "Created",
+                "subject": "Action required:\nmore information needed",
+                "html_content": "<p>Hello</p>",
+                "text_content": "Hello",
+            },
+        )
 
-        self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, "Email subjects cannot contain line breaks.")
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(resp.json(), {"ok": False, "errors": {"subject": ["Email subjects cannot contain line breaks."]}})
         self.assertFalse(EmailTemplate.objects.filter(name="created-newline-subject").exists())
 
     def test_save_as_allows_long_subject(self) -> None:
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         too_long_subject = "Action required: more information needed for your membership application"
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
             resp = self.client.post(
-                reverse("email-template-save-as"),
+                reverse("api-email-template-create"),
                 data={
                     "name": "saved-as-long-subject",
                     "subject": too_long_subject,
@@ -564,11 +609,7 @@ class EmailTemplatesUiTests(TestCase):
         tpl = EmailTemplate.objects.get(name="saved-as-long-subject")
         self.assertEqual(tpl.subject, too_long_subject)
 
-    def test_save_and_save_as_reject_newline_subject(self) -> None:
-        from post_office.models import EmailTemplate
-
-        self._login_as_freeipa_user("reviewer")
-        reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
+    def test_compose_save_rejects_newline_subject(self) -> None:
         tpl = EmailTemplate.objects.create(
             name="saved-newline-subject",
             description="Saved",
@@ -577,42 +618,24 @@ class EmailTemplatesUiTests(TestCase):
             html_content="<p>Hello</p>",
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
-            save_resp = self.client.post(
-                reverse("email-template-save"),
-                data={
-                    "email_template_id": str(tpl.pk),
-                    "subject": "Action required:\r\nmore information needed",
-                    "html_content": "<p>Hello</p>",
-                    "text_content": "Hello",
-                },
-            )
+        save_resp = self._post_as(
+            self._reviewer(),
+            reverse("api-email-template-edit", kwargs={"template_id": tpl.pk}),
+            {"subject": "Action required:\r\nmore information needed", "html_content": "<p>Hello</p>", "text_content": "Hello"},
+        )
 
         self.assertEqual(save_resp.status_code, 400)
-        self.assertEqual(save_resp.json()["error"], "Email subjects cannot contain line breaks.")
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
-            save_as_resp = self.client.post(
-                reverse("email-template-save-as"),
-                data={
-                    "name": "saved-as-newline-subject",
-                    "subject": "Action required:\nmore information needed",
-                    "html_content": "<p>Hello</p>",
-                    "text_content": "Hello",
-                },
-            )
-
-        self.assertEqual(save_as_resp.status_code, 400)
-        self.assertEqual(save_as_resp.json()["error"], "Email subjects cannot contain line breaks.")
-        self.assertFalse(EmailTemplate.objects.filter(name="saved-as-newline-subject").exists())
+        self.assertEqual(save_resp.json(), {"ok": False, "errors": {"subject": ["Email subjects cannot contain line breaks."]}})
+        tpl.refresh_from_db()
+        self.assertEqual(tpl.subject, "Subj")
 
     def test_template_render_preview_endpoint(self) -> None:
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
             resp = self.client.post(
-                reverse("email-template-render-preview"),
+                reverse("api-email-template-render-preview"),
                 data={
                     "subject": "Hi {{ name }}",
                     "html_content": "<p>{{ name }}</p>",
@@ -627,12 +650,12 @@ class EmailTemplatesUiTests(TestCase):
         self.assertEqual(payload["text"], "-name-")
 
     def test_template_render_preview_endpoint_preserves_literal_subject_apostrophes_and_unicode(self) -> None:
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
             resp = self.client.post(
-                reverse("email-template-render-preview"),
+                reverse("api-email-template-render-preview"),
                 data={
                     "subject": "Who's ready for cafe? ☕",
                     "html_content": "<p>Preview</p>",
@@ -646,7 +669,7 @@ class EmailTemplatesUiTests(TestCase):
         self.assertNotEqual(payload["subject"], "Who&#x27;s ready for cafe? ☕")
 
     def test_template_render_preview_endpoint_rewrites_inline_image_tag_to_url(self) -> None:
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         image_url = "http://localhost:9000/astra-media/mail-images/logo.png"
@@ -658,7 +681,7 @@ class EmailTemplatesUiTests(TestCase):
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
             resp = self.client.post(
-                reverse("email-template-render-preview"),
+                reverse("api-email-template-render-preview"),
                 data={
                     "subject": "Hello",
                     "html_content": html,
@@ -674,7 +697,7 @@ class EmailTemplatesUiTests(TestCase):
     def test_edit_page_uses_local_codemirror_assets(self) -> None:
         from post_office.models import EmailTemplate
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         tpl = EmailTemplate.objects.create(

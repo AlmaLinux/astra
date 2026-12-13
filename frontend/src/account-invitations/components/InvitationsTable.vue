@@ -2,28 +2,23 @@
 import { computed, ref } from "vue";
 
 import MailProgressModal from "../../mail-progress/MailProgressModal.vue";
-import type { MailProgress } from "../../mail-progress/types";
+import { mailProgressProblem, type MailProgress } from "../../mail-progress/types";
 import { useMailProgress } from "../../mail-progress/useMailProgress";
-import TableBase from "../../shared/components/TableBase.vue";
+import TableBase, { type BulkSubmitPayload } from "../../shared/components/TableBase.vue";
+import { formatUtcDateTime12h } from "../../shared/dateFormatting";
+import { postJson } from "../../shared/http";
+import { fillUrlTemplate, organizationDetailUrl, userProfileUrl } from "../../shared/urlTemplates";
 import type { AccountInvitationRow, AccountInvitationsBootstrap } from "../types";
-import { formatDateTime } from "../types";
 
 interface Props {
   bootstrap: AccountInvitationsBootstrap;
   rows: readonly AccountInvitationRow[];
   count: number;
   currentPage: number;
-  totalPages: number;
   isLoading: boolean;
   error: string | null;
   scope: "pending" | "accepted";
-  buildPageHref?: (pageNumber: number) => string;
-}
-
-interface BulkSubmitPayload {
-  action: string;
-  selectedIds: string[];
-  scope?: string;
+  buildPageHref: (pageNumber: number) => string;
 }
 
 const props = defineProps<Props>();
@@ -31,7 +26,6 @@ const props = defineProps<Props>();
 const emit = defineEmits<{
   "page-change": [page: number];
   "bulk-success": [];
-  "open-action": [action: { invitationId: number; actionKind: "resend" | "dismiss" }];
 }>();
 
 const isProcessing = ref(false);
@@ -45,6 +39,7 @@ function finishProgress(): void {
   const current = progress.value;
   if (current !== null) {
     bulkSuccess.value = `Resent ${current.emailed} invitation(s)`;
+    actionError.value = mailProgressProblem(current);
   }
   resetProgress();
   emit("bulk-success");
@@ -114,64 +109,41 @@ function clearInlineErrors(): void {
 async function handleResend(invitationId: number): Promise<void> {
   clearInlineErrors();
   isProcessing.value = true;
-  try {
-    const url = props.bootstrap.resendApiUrl.replace(props.bootstrap.sentinelToken, String(invitationId));
-    const response = await fetch(url, {
-      method: "POST",
-      headers: {
-        "X-CSRFToken": props.bootstrap.csrfToken,
-        Accept: "application/json",
-      },
-      credentials: "same-origin",
-    });
-
-    if (!response.ok) {
-      const data = (await response.json()) as { error?: string };
-      actionError.value = data.error || "Failed to resend invitation.";
-      return;
-    }
-
-    const invitation = props.rows.find((candidate) => candidate.invitation_id === invitationId);
-    actionSuccess.value = invitation ? `Invitation resent to ${invitation.email}` : "Invitation resent.";
-
-    emit("open-action", { invitationId, actionKind: "resend" });
-    emit("bulk-success");
-  } catch {
-    actionError.value = "Failed to resend invitation.";
-  } finally {
-    isProcessing.value = false;
+  const result = await postJson<{ result: "queued" | "accepted" }>(
+    fillUrlTemplate(props.bootstrap.resendApiUrl, "__invitation_id__", invitationId),
+    undefined,
+    "Failed to resend invitation.",
+  );
+  isProcessing.value = false;
+  if (!result.ok || result.data === null) {
+    actionError.value = result.error;
+    return;
   }
+
+  const email = props.rows.find((candidate) => candidate.invitation_id === invitationId)?.email ?? "";
+  // The server skips the resend when the email has gained an account meanwhile.
+  actionSuccess.value = result.data.result === "accepted"
+    ? `${email} already has an account; the invitation is now accepted.`
+    : `Invitation resent to ${email}`;
+  emit("bulk-success");
 }
 
 async function handleDismiss(invitationId: number): Promise<void> {
   clearInlineErrors();
   isProcessing.value = true;
-  try {
-    const url = props.bootstrap.dismissApiUrl.replace(props.bootstrap.sentinelToken, String(invitationId));
-    const response = await fetch(url, {
-      method: "POST",
-      headers: {
-        "X-CSRFToken": props.bootstrap.csrfToken,
-        Accept: "application/json",
-      },
-      credentials: "same-origin",
-    });
-
-    if (!response.ok) {
-      const data = (await response.json()) as { error?: string };
-      actionError.value = data.error || "Failed to dismiss invitation.";
-      return;
-    }
-
-    actionSuccess.value = "Invitation dismissed";
-
-    emit("open-action", { invitationId, actionKind: "dismiss" });
-    emit("bulk-success");
-  } catch {
-    actionError.value = "Failed to dismiss invitation.";
-  } finally {
-    isProcessing.value = false;
+  const result = await postJson(
+    fillUrlTemplate(props.bootstrap.dismissApiUrl, "__invitation_id__", invitationId),
+    undefined,
+    "Failed to dismiss invitation.",
+  );
+  isProcessing.value = false;
+  if (!result.ok) {
+    actionError.value = result.error;
+    return;
   }
+
+  actionSuccess.value = "Invitation dismissed";
+  emit("bulk-success");
 }
 
 async function handleBulkAction(payload: BulkSubmitPayload): Promise<void> {
@@ -183,47 +155,31 @@ async function handleBulkAction(payload: BulkSubmitPayload): Promise<void> {
   }
 
   isProcessing.value = true;
-  try {
-    const response = await fetch(props.bootstrap.bulkApiUrl, {
-      method: "POST",
-      headers: {
-        "X-CSRFToken": props.bootstrap.csrfToken,
-        Accept: "application/json",
-        "Content-Type": "application/json",
-      },
-      credentials: "same-origin",
-      body: JSON.stringify({
-        bulk_action: payload.action,
-        bulk_scope: props.scope,
-        selected: payload.selectedIds.map((id) => Number.parseInt(id, 10)).filter((id) => !Number.isNaN(id)),
-      }),
-    });
-
-    if (!response.ok) {
-      const data = (await response.json()) as { error?: string };
-      bulkError.value = data.error || "Failed to perform bulk action.";
-      return;
-    }
-
-    if (payload.action === "resend") {
-      // Resending queues one email per invitation in the background; follow that
-      // run rather than claiming a result that has not happened yet.
-      const data = (await response.json()) as { mail_progress?: MailProgress | null };
-      if (data.mail_progress != null) {
-        track(data.mail_progress);
-      } else {
-        bulkSuccess.value = `Resent ${payload.selectedIds.length} invitation(s)`;
-      }
-    } else {
-      bulkSuccess.value = `Dismissed ${payload.selectedIds.length} invitation(s)`;
-    }
-
-    emit("bulk-success");
-  } catch {
-    bulkError.value = "Failed to perform bulk action.";
-  } finally {
-    isProcessing.value = false;
+  const result = await postJson<{ dismissed?: number; mail_progress?: MailProgress }>(
+    props.bootstrap.bulkApiUrl,
+    {
+      bulk_action: payload.action,
+      bulk_scope: props.scope,
+      selected: payload.selectedIds.map((id) => Number.parseInt(id, 10)).filter((id) => !Number.isNaN(id)),
+    },
+    "Failed to perform bulk action.",
+  );
+  isProcessing.value = false;
+  if (!result.ok || result.data === null) {
+    bulkError.value = result.error;
+    return;
   }
+
+  if (payload.action === "resend") {
+    // Resending queues one email per invitation in the background; follow that
+    // run rather than claiming a result that has not happened yet.
+    if (result.data.mail_progress) {
+      track(result.data.mail_progress);
+    }
+  } else {
+    bulkSuccess.value = `Dismissed ${result.data.dismissed} invitation(s)`;
+  }
+  emit("bulk-success");
 }
 </script>
 
@@ -236,10 +192,9 @@ async function handleBulkAction(payload: BulkSubmitPayload): Promise<void> {
     :failed="failed"
     running-title="Resending invitations..."
     finished-title="Invitations resent"
-    description="Each selected invitation is being emailed again — this can take a few minutes."
+    description="Each selected invitation is being emailed again. This can take a few minutes."
     continue-label="Done"
-    unit-singular="invitation"
-    unit-plural="invitations"
+    unit="invitation"
     @continue="finishProgress"
   />
 
@@ -247,7 +202,6 @@ async function handleBulkAction(payload: BulkSubmitPayload): Promise<void> {
     :rows="rows"
     :count="count"
     :current-page="currentPage"
-    :total-pages="totalPages"
     :is-loading="isLoading"
     :error="error"
     :loading-message="scope === 'pending' ? 'Loading pending invitations...' : 'Loading accepted invitations...'"
@@ -285,7 +239,7 @@ async function handleBulkAction(payload: BulkSubmitPayload): Promise<void> {
       <td>{{ invitationRow(row).full_name }}</td>
       <td>
         <span v-if="invitationRow(row).organization_id">
-          <a :href="`/organization/${invitationRow(row).organization_id}/`">{{ invitationRow(row).organization_name }}</a>
+          <a :href="organizationDetailUrl(invitationRow(row).organization_id!)">{{ invitationRow(row).organization_name }}</a>
         </span>
         <span v-else>-</span>
       </td>
@@ -293,8 +247,8 @@ async function handleBulkAction(payload: BulkSubmitPayload): Promise<void> {
 
       <template v-if="scope === 'pending'">
         <td>{{ invitationRow(row).invited_by_username }}</td>
-        <td>{{ formatDateTime(invitationRow(row).invited_at) }}</td>
-        <td>{{ invitationRow(row).last_sent_at ? formatDateTime(invitationRow(row).last_sent_at || null) : "-" }}</td>
+        <td>{{ formatUtcDateTime12h(invitationRow(row).invited_at) }}</td>
+        <td>{{ invitationRow(row).last_sent_at ? formatUtcDateTime12h(invitationRow(row).last_sent_at || null) : "-" }}</td>
         <td>{{ invitationRow(row).send_count }}</td>
       </template>
 
@@ -304,25 +258,25 @@ async function handleBulkAction(payload: BulkSubmitPayload): Promise<void> {
             Accepted (multiple matches)
             <div class="text-muted small">
               <template v-for="(username, idx) in matchedUsernames(row)" :key="username">
-                <a :href="`/user/${username}/`">{{ username }}</a><span v-if="idx < matchedUsernames(row).length - 1">, </span>
+                <a :href="userProfileUrl(username)">{{ username }}</a><span v-if="idx < matchedUsernames(row).length - 1">, </span>
               </template>
             </div>
             <div v-if="invitationRow(row).accepted_username" class="text-muted small">
-              as <a :href="`/user/${invitationRow(row).accepted_username}/`">{{ invitationRow(row).accepted_username }}</a>
+              as <a :href="userProfileUrl(invitationRow(row).accepted_username!)">{{ invitationRow(row).accepted_username }}</a>
             </div>
           </template>
           <template v-else>
             Accepted
             <div v-if="invitationRow(row).accepted_username" class="text-muted small">
-              as <a :href="`/user/${invitationRow(row).accepted_username}/`">{{ invitationRow(row).accepted_username }}</a>
+              as <a :href="userProfileUrl(invitationRow(row).accepted_username!)">{{ invitationRow(row).accepted_username }}</a>
             </div>
           </template>
         </td>
-        <td>{{ formatDateTime(invitationRow(row).accepted_at || null) }}</td>
+        <td>{{ formatUtcDateTime12h(invitationRow(row).accepted_at || null) }}</td>
       </template>
 
       <td class="text-end">
-        <form v-if="scope === 'pending' && bootstrap.canResend" class="d-inline" @submit.prevent="handleResend(invitationRow(row).invitation_id)">
+        <form v-if="scope === 'pending'" class="d-inline" @submit.prevent="handleResend(invitationRow(row).invitation_id)">
           <button
             type="submit"
             :disabled="isProcessing"
@@ -332,7 +286,7 @@ async function handleBulkAction(payload: BulkSubmitPayload): Promise<void> {
             Resend
           </button>
         </form>
-        <form v-if="bootstrap.canDismiss" class="d-inline" @submit.prevent="handleDismiss(invitationRow(row).invitation_id)">
+        <form class="d-inline" @submit.prevent="handleDismiss(invitationRow(row).invitation_id)">
           <button
             type="submit"
             :disabled="isProcessing"

@@ -1,3 +1,5 @@
+import { readDatasetString } from "../shared/dataset";
+
 export interface DebugSankeyFlow {
   from: string;
   to: string;
@@ -11,23 +13,11 @@ export interface DebugSankeyBootstrap {
 }
 
 export function readDebugSankeyBootstrap(root: HTMLElement): DebugSankeyBootstrap | null {
-  const flowsJsonId = String(root.dataset.debugSankeyFlowsId || "").trim();
-  const electedJsonId = String(root.dataset.debugSankeyElectedId || "").trim();
-  const eliminatedJsonId = String(root.dataset.debugSankeyEliminatedId || "").trim();
+  const flowsJsonId = readDatasetString(root.dataset.debugSankeyFlowsId);
+  const electedJsonId = readDatasetString(root.dataset.debugSankeyElectedId);
+  const eliminatedJsonId = readDatasetString(root.dataset.debugSankeyEliminatedId);
   if (!flowsJsonId || !electedJsonId || !eliminatedJsonId) {
     return null;
   }
   return { flowsJsonId, electedJsonId, eliminatedJsonId };
-}
-
-export function readJsonScript<T>(id: string, fallback: T): T {
-  const element = document.getElementById(id);
-  if (!element?.textContent) {
-    return fallback;
-  }
-  try {
-    return JSON.parse(element.textContent) as T;
-  } catch {
-    return fallback;
-  }
 }

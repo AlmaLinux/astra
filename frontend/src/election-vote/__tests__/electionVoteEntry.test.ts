@@ -29,7 +29,6 @@ describe("mountElectionVotePage", () => {
               name: "Board election",
               start_datetime: "2026-04-01T10:00:00+00:00",
               end_datetime: "2026-04-10T10:00:00+00:00",
-              submit_url: "/api/v1/elections/1/vote/submit",
               can_submit_vote: true,
               voter_votes: 1,
             },
@@ -42,7 +41,7 @@ describe("mountElectionVotePage", () => {
 
     const root = buildRoot({
       "data-election-vote-api-url": "/api/v1/elections/1/vote",
-      "data-election-vote-detail-url-template": "/elections/__election_id__/",
+      "data-election-vote-submit-api-url": "/api/v1/elections/1/vote/submit",
       "data-election-vote-verify-url": "/elections/ballot/verify/",
     });
 
@@ -55,7 +54,6 @@ describe("mountElectionVotePage", () => {
   it("does not mount when required vote bootstrap data is missing", () => {
     const root = buildRoot({
       "data-election-vote-api-url": "/api/v1/elections/1/vote",
-      "data-election-vote-detail-url-template": "/elections/__election_id__/",
     });
 
     const app = mountElectionVotePage(root);

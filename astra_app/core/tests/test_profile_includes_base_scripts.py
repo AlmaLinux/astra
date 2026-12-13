@@ -4,14 +4,10 @@ from unittest.mock import patch
 from django.test import TestCase
 
 from core.freeipa.user import FreeIPAUser
+from core.tests.utils_test_data import login_as_freeipa
 
 
 class ProfileIncludesBaseScriptsTests(TestCase):
-    def _login_as_freeipa(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def test_profile_page_includes_base_scripts_block(self) -> None:
         """Regression: user_profile.html must not shadow base.html scripts.
 
@@ -20,7 +16,7 @@ class ProfileIncludesBaseScriptsTests(TestCase):
         """
 
         username = "admin"
-        self._login_as_freeipa(username)
+        login_as_freeipa(self.client, username)
 
         fu = FreeIPAUser(
             username,

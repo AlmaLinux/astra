@@ -2,17 +2,8 @@ import "vite/modulepreload-polyfill";
 
 import * as SentryBrowser from "@sentry/browser";
 
+import { onDomReady } from "../shared/mountPage";
 import { attachSentryFeedbackTrigger } from "../shared/sentryFeedback";
-
-declare global {
-  interface Window {
-    Sentry?: typeof SentryBrowser;
-    __astraSentryBrowserState?: {
-      footerFeedbackBound: boolean;
-      readyListenerInstalled: boolean;
-    };
-  }
-}
 
 window.Sentry = SentryBrowser;
 
@@ -40,12 +31,6 @@ if (!browserState.readyListenerInstalled) {
   browserState.readyListenerInstalled = true;
 }
 
-if (document.readyState !== "loading") {
-  bindGlobalFooterFeedback();
-} else {
-  document.addEventListener("DOMContentLoaded", () => {
-    bindGlobalFooterFeedback();
-  }, { once: true });
-}
+onDomReady(bindGlobalFooterFeedback);
 
 export {};

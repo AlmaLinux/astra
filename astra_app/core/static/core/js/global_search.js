@@ -6,7 +6,7 @@
  * search) or groups-only search.
  *
  * The search input (#global-search-input) fires debounced AJAX requests
- * to /search/ and renders results in the dropdown (#global-search-menu).
+ * to /api/v1/search and renders results in the dropdown (#global-search-menu).
  */
 (function () {
   'use strict';
@@ -142,7 +142,7 @@
     inflight = new AbortController();
 
     try {
-      var resp = await fetch('/search/?q=' + encodeURIComponent(q), {
+      var resp = await fetch('/api/v1/search?q=' + encodeURIComponent(q), {
         headers: { 'Accept': 'application/json' },
         signal: inflight.signal,
       });

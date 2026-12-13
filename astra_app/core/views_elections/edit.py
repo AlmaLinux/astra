@@ -1,17 +1,21 @@
-"""Election creation and editing views."""
+"""Election draft editor: the Vue page shell and the /api/v1 endpoints it loads and saves through."""
+
+import datetime
 
 from django.conf import settings
-from django.contrib import messages
 from django.contrib.auth.decorators import permission_required
-from django.http import HttpRequest, HttpResponseBadRequest
+from django.forms import BaseForm, BaseModelFormSet
+from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import redirect, render
-from django.urls import reverse, reverse_lazy
+from django.urls import reverse_lazy
 from django.utils import timezone
+from django.views.decorators.http import require_GET
 from post_office.models import EmailTemplate
 
 from core import elections_eligibility
-from core.election_nominators import parse_nominator_identifier
+from core.election_nominators import nominator_payloads
 from core.elections_eligibility import ElectionEligibilityError
+from core.form_payloads import form_errors
 from core.forms_elections import (
     CandidateWizardFormSet,
     ElectionDetailsForm,
@@ -24,165 +28,185 @@ from core.models import (
     Election,
     ExclusionGroup,
     ExclusionGroupCandidate,
-    Organization,
 )
-from core.permissions import ASTRA_ADD_ELECTION
-from core.templated_email import (
-    placeholderize_empty_values,
-    render_templated_email_preview,
-    sendable_email_templates,
-)
-from core.user_labels import user_choice_from_freeipa
-from core.views_elections._helpers import (
-    _election_email_preview_context,
-    _get_active_election,
-)
+from core.permissions import ASTRA_ADD_ELECTION, json_permission_required
+from core.user_helpers import full_names_by_username
+from core.views_elections._helpers import _get_active_election
+from core.views_utils import json_error, json_get_only, json_post_only, url_template
+
+_NOT_DRAFT_ERROR = "Only draft elections can be edited."
 
 
-def _configure_candidate_choices(
-    request: HttpRequest,
-    election: Election | None,
-    candidate_formset: CandidateWizardFormSet,
-) -> None:
-    """Set AJAX URLs and pre-selected choices on candidate formset forms."""
-    ajax_election_id = election.id if election is not None and election.pk is not None else 0
-    ajax_url_candidate = request.build_absolute_uri(
-        reverse("election-eligible-users-search", args=[ajax_election_id])
+def _editable_election(election_id: int) -> Election | None:
+    """The election being edited; None in create mode (id 0). Unknown ids are 404s."""
+    return None if election_id == 0 else _get_active_election(election_id)
+
+
+@require_GET
+@permission_required(ASTRA_ADD_ELECTION, raise_exception=True, login_url=reverse_lazy("users"))
+def election_edit(request: HttpRequest, election_id: int) -> HttpResponse:
+    election = _editable_election(election_id)
+    if election is not None and election.status != Election.Status.draft:
+        return redirect("election-detail", election_id=election.id)
+
+    return render(
+        request,
+        "core/election_edit.html",
+        {
+            "election_id": election_id,
+            "is_create": election is None,
+            "election_edit_url_template": url_template("election-edit", election_id="election_id"),
+            "email_template_save_url_template": url_template("api-email-template-edit", template_id="template_id"),
+        },
     )
-    ajax_url_nominator = request.build_absolute_uri(
-        reverse("election-nomination-users-search", args=[ajax_election_id])
-    )
-    for form in candidate_formset.forms:
-        freeipa_value = str(
-            form.data.get(form.add_prefix("freeipa_username"))
-            or form.initial.get("freeipa_username")
-            or form.instance.freeipa_username
-            or ""
-        ).strip()
-        if freeipa_value:
-            form.fields["freeipa_username"].choices = [user_choice_from_freeipa(freeipa_value)]
-        form.fields["freeipa_username"].widget.attrs["data-ajax-url"] = ajax_url_candidate
-        form.fields["freeipa_username"].widget.attrs["data-start-datetime-source"] = "id_start_datetime"
-
-        nominated_value = str(
-            form.data.get(form.add_prefix("nominated_by"))
-            or form.initial.get("nominated_by")
-            or form.instance.nominated_by
-            or ""
-        ).strip()
-        if nominated_value:
-            parsed_nominator = parse_nominator_identifier(nominated_value)
-            if parsed_nominator.organization_id is None:
-                form.fields["nominated_by"].choices = [user_choice_from_freeipa(nominated_value)]
-            else:
-                organization = (
-                    Organization.objects.filter(pk=parsed_nominator.organization_id)
-                    .only("name")
-                    .first()
-                )
-                organization_name = organization.name if organization is not None else nominated_value
-                form.fields["nominated_by"].choices = [
-                    (nominated_value, f"{organization_name} (organization)")
-                ]
-        form.fields["nominated_by"].widget.attrs["data-ajax-url"] = ajax_url_nominator
-        form.fields["nominated_by"].widget.attrs["data-start-datetime-source"] = "id_start_datetime"
-
-    candidate_formset.empty_form.fields["freeipa_username"].widget.attrs["data-ajax-url"] = ajax_url_candidate
-    candidate_formset.empty_form.fields["nominated_by"].widget.attrs["data-ajax-url"] = ajax_url_nominator
-    candidate_formset.empty_form.fields["freeipa_username"].widget.attrs["data-start-datetime-source"] = "id_start_datetime"
-    candidate_formset.empty_form.fields["nominated_by"].widget.attrs["data-start-datetime-source"] = "id_start_datetime"
 
 
-def _configure_group_choices_for_formset(
-    request: HttpRequest,
-    election: Election | None,
-    candidate_formset: CandidateWizardFormSet,
-    group_formset: ExclusionGroupWizardFormSet,
-) -> None:
-    """Populate exclusion-group candidate-username choices on all group forms."""
-    if election is None or election.pk is None:
-        # Create-mode: derive choices from submitted POST data.
-        total_raw = str(request.POST.get("candidates-TOTAL_FORMS") or "0").strip()
-        try:
-            total = int(total_raw)
-        except ValueError:
-            total = 0
-        submitted_usernames: list[str] = []
-        for i in range(max(total, 0)):
-            if str(request.POST.get(f"candidates-{i}-DELETE") or "").strip():
-                continue
-            username = str(request.POST.get(f"candidates-{i}-freeipa_username") or "").strip()
-            if username:
-                submitted_usernames.append(username)
-        submitted_unique = sorted(set(submitted_usernames), key=str.lower)
-        choices = [user_choice_from_freeipa(u) for u in submitted_unique]
-    else:
-        candidates_qs = Candidate.objects.filter(election=election).only("freeipa_username")
-        choices = [
-            user_choice_from_freeipa(c.freeipa_username)
-            for c in candidates_qs
-            if c.freeipa_username
-        ]
-
-    group_formset.empty_form.fields["candidate_usernames"].choices = choices
-
-    for form in group_formset.forms:
-        selected = form.data.getlist(form.add_prefix("candidate_usernames")) if hasattr(form.data, "getlist") else []
-        existing = {u for u, _label in choices}
-        extra = [user_choice_from_freeipa(u) for u in selected if u and u not in existing]
-        form.fields["candidate_usernames"].choices = [*choices, *extra]
-
-        # Pre-select saved candidates when rendering an existing group.
-        if form.instance.pk and not selected:
-            form.initial["candidate_usernames"] = list(
-                form.instance.candidates.order_by("freeipa_username", "id").values_list("freeipa_username", flat=True)
-            )
+def _local_iso(value: datetime.datetime | None) -> str | None:
+    """Datetimes in the server's timezone, which datetime-local inputs are posted back in."""
+    return timezone.localtime(value).isoformat() if value is not None else None
 
 
-def _build_email_preview(
-    request: HttpRequest,
-    election: Election | None,
-    details_form: ElectionDetailsForm,
-    email_form: ElectionVotingEmailForm,
-) -> tuple[dict[str, str], list[tuple[str, str]]]:
-    """Build the email preview context and template-variable list."""
-    rendered_preview: dict[str, str] = {"html": "", "text": "", "subject": ""}
-    email_template_variables: list[tuple[str, str]] = []
+def _editor_payload(election: Election | None) -> dict[str, object]:
+    # An unsaved instance carries the model defaults a new election starts from.
+    shown = election if election is not None else Election()
+    candidates: list[Candidate] = []
+    groups: list[ExclusionGroup] = []
+    if election is not None:
+        candidates = list(Candidate.objects.filter(election=election).order_by("id"))
+        groups = list(ExclusionGroup.objects.filter(election=election).order_by("name", "id"))
+    # Blank names when FreeIPA can't say, so the editor falls back to the username.
+    full_names = full_names_by_username({candidate.freeipa_username for candidate in candidates})
+    nominators = nominator_payloads(candidate.nominated_by for candidate in candidates)
 
-    # Use the form instance so the preview reflects unsaved edits.
-    preview_election = details_form.instance if details_form.instance.pk is not None else (election or Election(id=0))
+    return {
+        "election": {
+            "id": shown.pk,
+            "name": shown.name,
+            "description": shown.description,
+            "url": shown.url,
+            "start_datetime": _local_iso(shown.start_datetime),
+            "end_datetime": _local_iso(shown.end_datetime),
+            "number_of_seats": shown.number_of_seats,
+            "quorum": shown.quorum,
+            "eligible_group_cn": shown.eligible_group_cn,
+            "auto_start_enabled": shown.auto_start_enabled,
+        },
+        "candidates": [
+            {
+                "id": candidate.id,
+                "freeipa_username": candidate.freeipa_username,
+                "full_name": full_names.get(candidate.freeipa_username.lower(), ""),
+                **nominators[candidate.nominated_by],
+                "description": candidate.description,
+                "url": candidate.url,
+            }
+            for candidate in candidates
+        ],
+        "exclusion_groups": [
+            {
+                "id": group.id,
+                "name": group.name,
+                "max_elected": group.max_elected,
+                "candidate_usernames": list(
+                    group.candidates.order_by("freeipa_username", "id").values_list("freeipa_username", flat=True)
+                ),
+            }
+            for group in groups
+        ],
+        "min_membership_age_days": settings.ELECTION_ELIGIBILITY_MIN_MEMBERSHIP_AGE_DAYS,
+    }
+
+
+@json_get_only
+@json_permission_required(ASTRA_ADD_ELECTION)
+def election_edit_api(request: HttpRequest, election_id: int) -> JsonResponse:
+    election = _editable_election(election_id)
+    if election is not None and election.status != Election.Status.draft:
+        return json_error(_NOT_DRAFT_ERROR, status=400)
+    return JsonResponse({"ok": True, **_editor_payload(election)})
+
+
+def _accept_picked_choices(formset: BaseModelFormSet, *field_names: str) -> None:
+    """Let the picker-backed choice fields accept whatever was picked.
+
+    The pickers search the server, so there is no fixed choice list; eligibility is
+    checked separately by validate_candidates_for_election.
+    """
+    for form in formset.forms:
+        for name in field_names:
+            picked = [value for value in form.data.getlist(form.add_prefix(name)) if value]
+            form.fields[name].choices = [(value, value) for value in picked]
+
+
+def _live_forms(formset: BaseModelFormSet) -> list[BaseForm]:
+    """Validated rows the operator kept (not removed)."""
+    return [form for form in formset.forms if form.cleaned_data and not form.cleaned_data.get("DELETE")]
+
+
+def _partial_draft(election: Election | None, data) -> Election:
+    """A draft built from whatever valid details were posted.
+
+    Drafts may be saved incomplete; starting the election validates them fully.
+    """
+    draft = election if election is not None else Election(status=Election.Status.draft)
+    draft.name = str(data.get("name") or "").strip()
+    draft.description = str(data.get("description") or "")
+    draft.url = str(data.get("url") or "")
+    if "eligible_group_cn" in data:
+        draft.eligible_group_cn = str(data.get("eligible_group_cn") or "").strip()
+
+    parsed_start = parse_datetime_local_value(str(data.get("start_datetime") or ""))
+    parsed_end = parse_datetime_local_value(str(data.get("end_datetime") or ""))
+    draft.start_datetime = parsed_start or draft.start_datetime or timezone.now()
+    # Keep drafts startable only after explicit date completion.
+    draft.end_datetime = parsed_end or draft.start_datetime
 
     try:
-        preview_context = _election_email_preview_context(
-            request=request, election=preview_election,
-        )
-
-        preview_context_for_examples = placeholderize_empty_values(preview_context)
-
-        email_template_variables = [(k, str(v)) for k, v in preview_context_for_examples.items()]
-        email_template_variables.sort(key=lambda item: item[0])
-
-        rendered_preview.update(
-            render_templated_email_preview(
-                subject=str(email_form.data.get("subject") or email_form.initial.get("subject") or ""),
-                html_content=str(email_form.data.get("html_content") or email_form.initial.get("html_content") or ""),
-                text_content=str(email_form.data.get("text_content") or email_form.initial.get("text_content") or ""),
-                context=preview_context,
-            )
-        )
+        number_of_seats = int(str(data.get("number_of_seats") or "").strip())
     except ValueError:
-        rendered_preview = {"html": "", "text": "", "subject": ""}
+        number_of_seats = 0
+    if number_of_seats >= 1:
+        draft.number_of_seats = number_of_seats
 
-    return rendered_preview, email_template_variables
+    try:
+        quorum = int(str(data.get("quorum") or "").strip())
+    except ValueError:
+        quorum = -1
+    if 0 <= quorum <= 100:
+        draft.quorum = quorum
+    return draft
 
 
-def _apply_email_template_from_form(
-    election: Election, email_form: ElectionVotingEmailForm,
-) -> None:
-    """Copy email template settings from the form to the election model."""
-    template_id = email_form.cleaned_data.get("email_template_id")
-    template = EmailTemplate.objects.filter(pk=int(template_id)).first() if template_id else None
-    election.voting_email_template = template
+def _add_eligibility_errors(election: Election, candidate_forms: list[BaseForm]) -> bool:
+    """Flag ineligible or committee candidates/nominators on their rows; True when all are fine."""
+    validation = elections_eligibility.validate_candidates_for_election(
+        election=election,
+        candidate_usernames=[form.cleaned_data["freeipa_username"] for form in candidate_forms],
+        nominator_usernames=[form.cleaned_data["nominated_by"] for form in candidate_forms],
+        eligible_group_cn=election.eligible_group_cn,
+    )
+    ok = True
+    for form in candidate_forms:
+        username = form.cleaned_data["freeipa_username"]
+        nominator = form.cleaned_data["nominated_by"]
+        if username in validation.disqualified_candidates:
+            form.add_error("freeipa_username", "Election committee members cannot be candidates for this election.")
+            ok = False
+        elif username in validation.ineligible_candidates:
+            form.add_error("freeipa_username", "User is not eligible.")
+            ok = False
+        if nominator in validation.disqualified_nominators:
+            form.add_error("nominated_by", "Election committee members cannot nominate candidates for this election.")
+            ok = False
+        elif nominator in validation.ineligible_nominators:
+            form.add_error("nominated_by", "Selected nominator is not eligible for this election.")
+            ok = False
+    return ok
+
+
+def _apply_email(election: Election, email_form: ElectionVotingEmailForm) -> None:
+    template_id = email_form.cleaned_data["email_template_id"]
+    election.voting_email_template = EmailTemplate.objects.filter(pk=template_id).first() if template_id else None
     election.voting_email_subject = email_form.cleaned_data["subject"]
     election.voting_email_html = email_form.cleaned_data["html_content"]
     election.voting_email_text = email_form.cleaned_data["text_content"]
@@ -190,356 +214,105 @@ def _apply_email_template_from_form(
 
 def _save_candidates_and_groups(
     election: Election,
-    candidate_formset: CandidateWizardFormSet,
-    group_formset: ExclusionGroupWizardFormSet,
+    candidate_formset: BaseModelFormSet,
+    group_formset: BaseModelFormSet,
 ) -> None:
-    """Persist candidate and exclusion-group formsets to the database."""
-    for form in candidate_formset.forms:
-        if not hasattr(form, "cleaned_data"):
-            continue
-        if form.cleaned_data.get("DELETE"):
-            if form.instance.pk:
+    for formset in (candidate_formset, group_formset):
+        for form in formset.forms:
+            if form.cleaned_data.get("DELETE") and form.instance.pk:
                 form.instance.delete()
-            continue
 
-        # Empty extra forms have no cleaned values.
-        if not form.cleaned_data.get("freeipa_username"):
-            continue
-
+    for form in _live_forms(candidate_formset):
         candidate = form.save(commit=False)
         candidate.election = election
         candidate.save()
 
-    for form in group_formset.forms:
-        if not hasattr(form, "cleaned_data"):
-            continue
-        if form.cleaned_data.get("DELETE"):
-            if form.instance.pk:
-                form.instance.delete()
-            continue
-
+    for form in _live_forms(group_formset):
+        # Empty extra rows have no cleaned values.
         if not form.cleaned_data.get("name"):
             continue
-
         group = form.save(commit=False)
         group.election = election
         group.save()
 
-        selected_usernames = form.cleaned_data.get("candidate_usernames", [])
-        candidates = list(
-            Candidate.objects.filter(election=election, freeipa_username__in=selected_usernames).only("id")
-        )
-        by_username = {c.freeipa_username: c for c in candidates}
-
+        # Selections that aren't candidates of this election are dropped.
+        selected = form.cleaned_data.get("candidate_usernames", [])
         ExclusionGroupCandidate.objects.filter(exclusion_group=group).delete()
-        for u in selected_usernames:
-            c = by_username.get(u)
-            if c is None:
-                continue
-            ExclusionGroupCandidate.objects.create(exclusion_group=group, candidate=c)
+        ExclusionGroupCandidate.objects.bulk_create(
+            ExclusionGroupCandidate(exclusion_group=group, candidate=candidate)
+            for candidate in Candidate.objects.filter(election=election, freeipa_username__in=selected)
+        )
 
 
-@permission_required(ASTRA_ADD_ELECTION, raise_exception=True, login_url=reverse_lazy("users"))
-def election_edit(request, election_id: int):
-    is_create = election_id == 0
-    election = None if is_create else _get_active_election(election_id)
+def _row_errors(formset: BaseModelFormSet) -> list[dict[str, list[str]]]:
+    """Each posted row's field errors, in the order the rows were posted."""
+    return [form_errors(form) for form in formset.forms]
+
+
+@json_post_only
+@json_permission_required(ASTRA_ADD_ELECTION)
+def election_save_draft_api(request: HttpRequest, election_id: int) -> JsonResponse:
+    """Save the editor: election details, voting credential email, candidates and exclusion groups."""
+    election = _editable_election(election_id)
     if election is not None and election.status != Election.Status.draft:
-        return redirect("election-detail", election_id=election.id)
+        return json_error(_NOT_DRAFT_ERROR, status=400)
 
-    candidate_queryset = Candidate.objects.none()
-    group_queryset = ExclusionGroup.objects.none()
-    if election is not None and election.pk is not None:
-        candidate_queryset = Candidate.objects.filter(election=election).order_by("id")
-        group_queryset = ExclusionGroup.objects.filter(election=election).order_by("name", "id")
+    candidates = Candidate.objects.filter(election=election).order_by("id") if election else Candidate.objects.none()
+    groups = (
+        ExclusionGroup.objects.filter(election=election).order_by("name", "id") if election else ExclusionGroup.objects.none()
+    )
+    details_form = ElectionDetailsForm(request.POST, instance=election)
+    email_form = ElectionVotingEmailForm(request.POST)
+    candidate_formset = CandidateWizardFormSet(request.POST, queryset=candidates, prefix="candidates")
+    group_formset = ExclusionGroupWizardFormSet(request.POST, queryset=groups, prefix="groups")
+    _accept_picked_choices(candidate_formset, "freeipa_username", "nominated_by")
+    _accept_picked_choices(group_formset, "candidate_usernames")
 
-    templates = list(sendable_email_templates())
-    default_template = EmailTemplate.objects.filter(name=settings.ELECTION_VOTING_CREDENTIAL_EMAIL_TEMPLATE_NAME).first()
+    formsets_valid = candidate_formset.is_valid() and group_formset.is_valid()
+    details_valid = details_form.is_valid()
+    email_valid = email_form.is_valid()
 
-    def _saved_email_template_id(for_election: Election | None) -> str:
-        if for_election is not None:
-            if for_election.voting_email_template_id is not None:
-                return str(for_election.voting_email_template_id)
-            if default_template is not None:
-                return str(default_template.pk)
-        return ""
-
-    def _membership_eligibility_sets(for_election: Election) -> tuple[set[str], set[str]]:
+    eligibility_error = ""
+    if formsets_valid and email_valid:
+        draft = details_form.save(commit=False) if details_valid else _partial_draft(election, request.POST)
         try:
-            eligible_usernames = {
-                v.username
-                for v in elections_eligibility.eligible_voters_from_memberships(election=for_election)
-            }
-            nomination_usernames = {
-                v.username
-                for v in elections_eligibility.eligible_voters_from_memberships(
-                    election=for_election,
-                    eligible_group_cn="",
-                )
-            }
+            eligible = _add_eligibility_errors(draft, _live_forms(candidate_formset))
         except ElectionEligibilityError as exc:
-            messages.error(request, str(exc))
-            return set(), set()
+            eligible = False
+            eligibility_error = str(exc)
+        # A draft needs a name (reported by the details form); other details may be incomplete.
+        if eligible and draft.name:
+            draft.status = Election.Status.draft
+            # Saving an existing draft may keep its previously saved email (the
+            # operator's answer when they changed the template selection).
+            if election is None or request.POST.get("email_save_mode") != "keep_existing":
+                _apply_email(draft, email_form)
+            draft.save()
+            _save_candidates_and_groups(draft, candidate_formset, group_formset)
+            return JsonResponse({"ok": True, "election": {"id": draft.id}})
 
-        return eligible_usernames, nomination_usernames
+    errors = form_errors(details_form) | form_errors(email_form)
+    non_form_errors = [
+        str(error) for formset in (candidate_formset, group_formset) for error in formset.non_form_errors()
+    ]
+    if non_form_errors:
+        errors["__all__"] = [*errors.get("__all__", []), *non_form_errors]
+    payload: dict[str, object] = {
+        "ok": False,
+        "errors": errors,
+        "candidate_errors": _row_errors(candidate_formset),
+        "group_errors": _row_errors(group_formset),
+    }
+    if eligibility_error:
+        payload["error"] = eligibility_error
+    return JsonResponse(payload, status=400)
 
-    eligible_voter_usernames: set[str] = set()
-    nomination_eligible_usernames: set[str] = set()
-    if election is not None:
-        eligible_voter_usernames, nomination_eligible_usernames = _membership_eligibility_sets(election)
 
-    original_email_template_id = _saved_email_template_id(election)
-
-    if request.method == "POST":
-        action = str(request.POST.get("action") or "").strip()
-
-        if action == "delete_draft":
-            if election is None:
-                messages.error(request, "Save the draft first.")
-                return redirect("elections")
-
-            election.delete()
-            messages.success(request, "Draft deleted.")
-            return redirect("elections")
-
-        if action in {"end_election", "end_election_and_tally"}:
-            return HttpResponseBadRequest("Ending elections is not supported from the edit page.")
-
-        details_form = ElectionDetailsForm(request.POST, instance=election)
-        email_form = ElectionVotingEmailForm(request.POST)
-        original_email_template_id = str(
-            email_form.data.get("email_template_id")
-            or email_form.initial.get("email_template_id")
-            or ""
-        ).strip()
-
-        if action == "save_draft":
-            candidate_formset = CandidateWizardFormSet(
-                request.POST, queryset=candidate_queryset, prefix="candidates",
-            )
-            group_formset = ExclusionGroupWizardFormSet(
-                request.POST, queryset=group_queryset, prefix="groups",
-            )
-        else:
-            candidate_formset = CandidateWizardFormSet(queryset=Candidate.objects.none(), prefix="candidates")
-            group_formset = ExclusionGroupWizardFormSet(queryset=ExclusionGroup.objects.none(), prefix="groups")
-
-        if election is not None:
-            eligible_voter_usernames, nomination_eligible_usernames = _membership_eligibility_sets(election)
-
-        if action == "save_draft":
-            _configure_candidate_choices(request, election, candidate_formset)
-            _configure_group_choices_for_formset(request, election, candidate_formset, group_formset)
-
-        candidate_usernames: list[str] = []
-        nominator_usernames: list[str] = []
-        formsets_ok = True
-        if action == "save_draft":
-            formsets_ok = bool(candidate_formset.is_valid() and group_formset.is_valid())
-            if formsets_ok:
-                for form in candidate_formset.forms:
-                    if not hasattr(form, "cleaned_data"):
-                        continue
-                    if form.cleaned_data.get("DELETE"):
-                        continue
-
-                    username = form.cleaned_data.get("freeipa_username", "")
-                    nominator = form.cleaned_data.get("nominated_by", "")
-                    if username:
-                        candidate_usernames.append(username)
-                    if nominator:
-                        nominator_usernames.append(nominator)
-
-        email_save_mode = str(request.POST.get("email_save_mode") or "").strip()
-        if email_save_mode == "keep_existing":
-            original_email_template_id = _saved_email_template_id(election)
-
-        details_form_valid = details_form.is_valid() if action == "save_draft" else False
-        email_form_valid = email_form.is_valid() if action == "save_draft" else False
-
-        if action == "save_draft" and email_form_valid and formsets_ok:
-            draft_name = str(request.POST.get("name") or "").strip()
-            if not draft_name:
-                details_form.add_error("name", "This field is required.")
-                formsets_ok = False
-
-            if details_form_valid:
-                election = details_form.save(commit=False)
-            else:
-                election = election if election is not None else Election(status=Election.Status.draft)
-
-                election.name = draft_name
-                election.description = str(request.POST.get("description") or "")
-                election.url = str(request.POST.get("url") or "")
-
-                if "eligible_group_cn" in request.POST:
-                    election.eligible_group_cn = str(request.POST.get("eligible_group_cn") or "").strip()
-
-                parsed_start = parse_datetime_local_value(str(request.POST.get("start_datetime") or ""))
-                parsed_end = parse_datetime_local_value(str(request.POST.get("end_datetime") or ""))
-
-                fallback_start = election.start_datetime if election.start_datetime else timezone.now()
-                election.start_datetime = parsed_start if parsed_start is not None else fallback_start
-
-                if parsed_end is not None:
-                    election.end_datetime = parsed_end
-                else:
-                    # Keep drafts startable only after explicit date completion.
-                    election.end_datetime = election.start_datetime
-
-                number_of_seats_raw = str(request.POST.get("number_of_seats") or "").strip()
-                if number_of_seats_raw:
-                    try:
-                        number_of_seats = int(number_of_seats_raw)
-                    except ValueError:
-                        number_of_seats = None
-                    if number_of_seats is not None and number_of_seats >= 1:
-                        election.number_of_seats = number_of_seats
-
-                if election.number_of_seats is None:
-                    election.number_of_seats = 1
-
-                quorum_raw = str(request.POST.get("quorum") or "").strip()
-                if quorum_raw:
-                    try:
-                        quorum = int(quorum_raw)
-                    except ValueError:
-                        quorum = None
-                    if quorum is not None and 0 <= quorum <= 100:
-                        election.quorum = quorum
-
-                if election.quorum is None:
-                    election.quorum = 10
-
-            try:
-                validation = elections_eligibility.validate_candidates_for_election(
-                    election=election,
-                    candidate_usernames=candidate_usernames,
-                    nominator_usernames=nominator_usernames,
-                    eligible_group_cn=election.eligible_group_cn,
-                )
-            except ElectionEligibilityError as exc:
-                messages.error(request, str(exc))
-                formsets_ok = False
-            else:
-                for form in candidate_formset.forms:
-                    if not hasattr(form, "cleaned_data"):
-                        continue
-                    if form.cleaned_data.get("DELETE"):
-                        continue
-                    username = form.cleaned_data.get("freeipa_username", "")
-                    nominator = form.cleaned_data.get("nominated_by", "")
-                    if username and username in validation.disqualified_candidates:
-                        form.add_error(
-                            "freeipa_username",
-                            "Election committee members cannot be candidates for this election.",
-                        )
-                        formsets_ok = False
-                    elif username and username in validation.ineligible_candidates:
-                        form.add_error("freeipa_username", "User is not eligible.")
-                        formsets_ok = False
-                    if nominator and nominator in validation.disqualified_nominators:
-                        form.add_error(
-                            "nominated_by",
-                            "Election committee members cannot nominate candidates for this election.",
-                        )
-                        formsets_ok = False
-                    elif nominator and nominator in validation.ineligible_nominators:
-                        form.add_error(
-                            "nominated_by",
-                            "Selected nominator is not eligible for this election.",
-                        )
-                        formsets_ok = False
-
-            if formsets_ok:
-                election.status = Election.Status.draft
-
-                if election_id == 0 or email_save_mode != "keep_existing":
-                    _apply_email_template_from_form(election, email_form)
-
-                election.save()
-                _save_candidates_and_groups(election, candidate_formset, group_formset)
-
-                messages.success(request, "Draft saved.")
-                return redirect("election-edit", election_id=election.id)
-
-        messages.error(request, "Please correct the errors below.")
-    else:
-        details_form = ElectionDetailsForm(instance=election)
-
-        selected_template = default_template
-        if election is not None and election.voting_email_template_id is not None:
-            selected_template = election.voting_email_template
-
-        initial_email = {
-            "email_template_id": selected_template.pk if selected_template is not None else "",
-            "subject": "",
-            "html_content": "",
-            "text_content": "",
-        }
-
-        if election is not None and (
-            election.voting_email_subject.strip()
-            or election.voting_email_html.strip()
-            or election.voting_email_text.strip()
-        ):
-            initial_email["subject"] = election.voting_email_subject
-            initial_email["html_content"] = election.voting_email_html
-            initial_email["text_content"] = election.voting_email_text
-        elif selected_template is not None:
-            initial_email["subject"] = selected_template.subject or ""
-            initial_email["html_content"] = selected_template.html_content or ""
-            initial_email["text_content"] = selected_template.content or ""
-
-        original_email_template_id = initial_email["email_template_id"]
-
-        email_form = ElectionVotingEmailForm(initial=initial_email)
-
-        candidate_formset = CandidateWizardFormSet(
-            queryset=candidate_queryset, prefix="candidates",
-        )
-        group_formset = ExclusionGroupWizardFormSet(
-            queryset=group_queryset, prefix="groups",
-        )
-
-        _configure_candidate_choices(request, election, candidate_formset)
-        _configure_group_choices_for_formset(request, election, candidate_formset, group_formset)
-
-    rendered_preview, email_template_variables = _build_email_preview(
-        request, election, details_form, email_form,
-    )
-
-    # The JS adds exclusion-group rows by cloning the rendered empty-form HTML.
-    # Ensure that empty form has candidate options, even if the formset recreates
-    # ``empty_form`` instances when accessed from the template.
-    group_empty_form = group_formset.empty_form
-    if election is not None and election.pk is not None:
-        candidate_choices = [
-            user_choice_from_freeipa(c.freeipa_username)
-            for c in Candidate.objects.filter(election=election).only("freeipa_username")
-            if c.freeipa_username
-        ]
-        group_empty_form.fields["candidate_usernames"].choices = candidate_choices
-
-    return render(
-        request,
-        "core/election_edit.html",
-        {
-            "is_create": is_create,
-            # A failed first save leaves an unsaved instance here; the template's
-            # start/delete controls need a persisted election (they reverse URLs by id).
-            "election": election if election is not None and election.pk is not None else None,
-            "details_form": details_form,
-            "email_form": email_form,
-            "candidate_formset": candidate_formset,
-            "group_formset": group_formset,
-            "group_empty_form": group_empty_form,
-            "eligible_voters_count": len(eligible_voter_usernames),
-            "nomination_eligible_voters_count": len(nomination_eligible_usernames),
-            "templates": templates,
-            "rendered_preview": rendered_preview,
-            "email_template_variables": email_template_variables,
-            "default_template_name": settings.ELECTION_VOTING_CREDENTIAL_EMAIL_TEMPLATE_NAME,
-            "eligibility_min_membership_age_days": settings.ELECTION_ELIGIBILITY_MIN_MEMBERSHIP_AGE_DAYS,
-            "original_email_template_id": original_email_template_id,
-        },
-    )
+@json_post_only
+@json_permission_required(ASTRA_ADD_ELECTION)
+def election_delete_draft_api(request: HttpRequest, election_id: int) -> JsonResponse:
+    election = _get_active_election(election_id)
+    if election.status != Election.Status.draft:
+        return json_error("Only draft elections can be deleted.", status=400)
+    election.delete()
+    return JsonResponse({"ok": True})

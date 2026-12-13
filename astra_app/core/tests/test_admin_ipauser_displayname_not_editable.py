@@ -5,16 +5,12 @@ from django.test import TestCase
 from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
+from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 
 
 class AdminIPAUserDisplayNameNotEditableTests(TestCase):
-    def _login_as_freeipa_admin(self, username: str = "alice") -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def test_change_form_shows_displayname_note_and_staff_readonly(self) -> None:
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
 
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
         target_user = FreeIPAUser(
@@ -30,15 +26,8 @@ class AdminIPAUserDisplayNameNotEditableTests(TestCase):
             },
         )
 
-        def _fake_user_get(username: str):
-            if username == "alice":
-                return admin_user
-            if username == "bob":
-                return target_user
-            return None
-
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_fake_user_get),
+            patch_freeipa_users(admin_user, target_user),
             patch("core.admin.FreeIPAGroup.all", return_value=[]),
         ):
             url = reverse("admin:auth_ipauser_change", args=["bob"])

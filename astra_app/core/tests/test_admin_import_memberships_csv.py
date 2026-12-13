@@ -23,7 +23,13 @@ from core.freeipa.user import FreeIPAUser
 from core.membership import get_valid_memberships
 from core.membership_csv_import import MembershipCSVImportForm, MembershipCSVImportResource
 from core.models import Membership, MembershipCSVImportLink, MembershipLog, MembershipRequest, MembershipType, Note
-from core.tests.utils_test_data import capture_sent_emails, ensure_core_categories, ensure_email_templates
+from core.tests.utils_test_data import (
+    capture_sent_emails,
+    ensure_core_categories,
+    ensure_email_templates,
+    login_as_freeipa,
+    patch_freeipa_users,
+)
 
 
 class AdminImportMembershipsCSVTests(TestCase):
@@ -32,11 +38,6 @@ class AdminImportMembershipsCSVTests(TestCase):
         super().setUpTestData()
         ensure_core_categories()
         ensure_email_templates()
-
-    def _login_as_freeipa_admin(self, username: str = "alex") -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
 
     def test_dry_run_does_not_apply_changes(self) -> None:
         MembershipType.objects.update_or_create(
@@ -50,7 +51,7 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_admin("alex")
+        login_as_freeipa(self.client, "alex")
 
         csv_content = (
             b"Name,Email,Active Member,Membership Start Date,Membership Type,Committee Notes,Why?\n"
@@ -75,17 +76,9 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        def _get_user(username: str, **_: Any) -> FreeIPAUser | None:
-            if username == "alex":
-                return admin_user
-            if username == "alice":
-                return alice_user
-            return None
-
         with (
-            patch("core.membership_csv_import.FreeIPAUser.all", return_value=[admin_user, alice_user]),
-            patch("core.membership_csv_import.FreeIPAUser.get", side_effect=_get_user),
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user, alice_user]),
+            patch_freeipa_users(admin_user, alice_user),
         ):
             url = reverse("admin:core_membershipcsvimportlink_import")
             resp = self.client.post(
@@ -106,7 +99,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         self.assertEqual(Note.objects.count(), 0)
 
     def test_import_page_loads_on_get(self) -> None:
-        self._login_as_freeipa_admin("alex")
+        login_as_freeipa(self.client, "alex")
 
         admin_user = FreeIPAUser(
             "alex",
@@ -166,7 +159,7 @@ class AdminImportMembershipsCSVTests(TestCase):
 
         membership_type = MembershipType.objects.get(code="individual")
         with (
-            patch("core.membership_csv_import.FreeIPAUser.all", return_value=[admin_user, alice_user]),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user, alice_user]),
             patch("core.membership_csv_import.missing_required_agreements_for_user_in_group", return_value=[]),
             patch.object(MembershipCSVImportResource, "_apply_row", autospec=True) as apply_row,
         ):
@@ -225,15 +218,6 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        def _get_user(username: str, **_: Any) -> FreeIPAUser | None:
-            if username == "alex":
-                return admin_user
-            if username == "alice":
-                return alice_user
-            if username == "bob":
-                return bob_user
-            return None
-
         first_dataset = Dataset(headers=["Email", "Active Member", "Membership Start Date", "Membership Type"])
         first_dataset.append(["alice@example.org", "Active Member", "2024-01-02", "individual"])
 
@@ -241,9 +225,8 @@ class AdminImportMembershipsCSVTests(TestCase):
         second_dataset.append(["bob@example.org", "Active Member", "2024-01-03", "individual"])
 
         with (
-            patch("core.membership_csv_import.FreeIPAUser.all", return_value=[admin_user, alice_user, bob_user]),
-            patch("core.membership_csv_import.FreeIPAUser.get", side_effect=_get_user),
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user, alice_user, bob_user]),
+            patch_freeipa_users(admin_user, alice_user, bob_user),
             patch("core.membership_csv_import.missing_required_agreements_for_user_in_group", return_value=[]),
             patch.object(FreeIPAUser, "add_to_group", autospec=True),
             patch("core.membership_csv_import.logger.info") as logger_info,
@@ -471,11 +454,12 @@ class AdminImportMembershipsCSVTests(TestCase):
 
         self.assertEqual(kwargs["membership_type"], membership_type)
         self.assertEqual(kwargs["actor_username"], "session-alex")
-        self.assertEqual(kwargs["name_column"], "Full Name")
-        self.assertEqual(kwargs["email_column"], "Email Address")
         self.assertTrue(kwargs["enable_name_matching"])
         self.assertTrue(kwargs["skip_existing_active_membership"])
-        self.assertEqual(kwargs["question_column_overrides"], {"q_contributions_column": "Why?"})
+        self.assertEqual(
+            kwargs["column_overrides"],
+            {"name_column": "Full Name", "email_column": "Email Address", "q_contributions_column": "Why?"},
+        )
 
     def test_get_confirm_form_initial_preserves_skip_existing_active_membership(self) -> None:
         membership_type, _ = MembershipType.objects.update_or_create(
@@ -510,10 +494,10 @@ class AdminImportMembershipsCSVTests(TestCase):
         )
 
         self.assertEqual(initial["membership_type"], membership_type.pk)
-        self.assertEqual(initial["skip_existing_active_membership"], "on")
+        self.assertIs(initial["skip_existing_active_membership"], True)
 
     def test_import_page_includes_format_field(self) -> None:
-        self._login_as_freeipa_admin("alex")
+        login_as_freeipa(self.client, "alex")
 
         admin_user = FreeIPAUser(
             "alex",
@@ -532,7 +516,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         self.assertContains(resp, 'name="format"')
 
     def test_import_page_includes_shared_csv_header_js(self) -> None:
-        self._login_as_freeipa_admin("alex")
+        login_as_freeipa(self.client, "alex")
 
         admin_user = FreeIPAUser(
             "alex",
@@ -551,7 +535,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         self.assertContains(resp, "core/js/csv_import_headers.js")
 
     def test_import_page_hides_column_selectors_until_file_selected(self) -> None:
-        self._login_as_freeipa_admin("alex")
+        login_as_freeipa(self.client, "alex")
 
         admin_user = FreeIPAUser(
             "alex",
@@ -583,7 +567,7 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_admin("alex")
+        login_as_freeipa(self.client, "alex")
 
         csv_content = (
             b"Name,Email,Active Member,Membership Start Date,Membership Type,Committee Notes,Why?\n"
@@ -609,17 +593,9 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        def _get_user(username: str, **_: Any) -> FreeIPAUser | None:
-            if username == "alex":
-                return admin_user
-            if username == "alice":
-                return alice_user
-            return None
-
         with (
-            patch("core.membership_csv_import.FreeIPAUser.all", return_value=[admin_user, alice_user]),
-            patch("core.membership_csv_import.FreeIPAUser.get", side_effect=_get_user),
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user, alice_user]),
+            patch_freeipa_users(admin_user, alice_user),
             patch("core.membership_csv_import.missing_required_agreements_for_user_in_group", return_value=[]),
             patch.object(FreeIPAUser, "add_to_group", autospec=True),
         ):
@@ -673,7 +649,7 @@ class AdminImportMembershipsCSVTests(TestCase):
             ).exists()
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user):
+        with patch_freeipa_users(admin_user, alice_user):
             download_resp = self.client.get(download_url)
         self.assertEqual(download_resp.status_code, 200)
 
@@ -710,7 +686,7 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_admin("alex")
+        login_as_freeipa(self.client, "alex")
 
         csv_content = (
             b"Name,Email,Active Member,Membership Start Date,Membership Type\n"
@@ -736,17 +712,9 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        def _get_user(username: str, **_: Any) -> FreeIPAUser | None:
-            if username == "alex":
-                return admin_user
-            if username == "alice":
-                return alice_user
-            return None
-
         with (
-            patch("core.membership_csv_import.FreeIPAUser.all", return_value=[admin_user, alice_user]),
-            patch("core.membership_csv_import.FreeIPAUser.get", side_effect=_get_user),
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user, alice_user]),
+            patch_freeipa_users(admin_user, alice_user),
         ):
             url = reverse("admin:core_membershipcsvimportlink_import")
             resp = self.client.post(
@@ -789,7 +757,7 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_admin("alex")
+        login_as_freeipa(self.client, "alex")
 
         csv_content = (
             b"Name,Email,Active Member,Membership Start Date,Membership Type\n"
@@ -815,17 +783,9 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        def _get_user(username: str, **_: Any) -> FreeIPAUser | None:
-            if username == "alex":
-                return admin_user
-            if username == "alice":
-                return alice_user
-            return None
-
         with (
-            patch("core.membership_csv_import.FreeIPAUser.all", return_value=[admin_user, alice_user]),
-            patch("core.membership_csv_import.FreeIPAUser.get", side_effect=_get_user),
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user, alice_user]),
+            patch_freeipa_users(admin_user, alice_user),
         ):
             url = reverse("admin:core_membershipcsvimportlink_import")
             resp = self.client.post(
@@ -851,7 +811,7 @@ class AdminImportMembershipsCSVTests(TestCase):
 
         with (
             patch("core.admin.cache.get", return_value=None),
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch_freeipa_users(admin_user, alice_user),
         ):
             download_resp = self.client.get(download_url)
 
@@ -878,7 +838,7 @@ class AdminImportMembershipsCSVTests(TestCase):
             actor_username="alex",
         )
 
-        with patch("core.membership_csv_import.FreeIPAUser.all", return_value=[]):
+        with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
             result = resource.import_data(dataset, dry_run=True, raise_errors=True)
 
         csv_content = str(getattr(result, "unmatched_csv_content", ""))
@@ -900,7 +860,7 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_admin("alex")
+        login_as_freeipa(self.client, "alex")
 
         csv_content = (
             b"Name,Email,Active Member,Membership Start Date,Membership Type\n"
@@ -934,19 +894,9 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        def _get_user(username: str, **_: Any) -> FreeIPAUser | None:
-            if username == "alex":
-                return admin_user
-            if username == "alice":
-                return alice_user
-            if username == "bob":
-                return bob_user
-            return None
-
         with (
-            patch("core.membership_csv_import.FreeIPAUser.all", return_value=[admin_user, alice_user, bob_user]),
-            patch("core.membership_csv_import.FreeIPAUser.get", side_effect=_get_user),
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user, alice_user, bob_user]),
+            patch_freeipa_users(admin_user, alice_user, bob_user),
             patch("core.membership_csv_import.missing_required_agreements_for_user_in_group", return_value=[]),
             patch.object(FreeIPAUser, "add_to_group", autospec=True),
         ):
@@ -994,7 +944,7 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_admin("alex")
+        login_as_freeipa(self.client, "alex")
 
         csv_content = (
             b"Name,Email,Active Member,Membership Start Date,Membership Type\n"
@@ -1020,17 +970,9 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        def _get_user(username: str, **_: Any) -> FreeIPAUser | None:
-            if username == "alex":
-                return admin_user
-            if username == "bob":
-                return bob_user
-            return None
-
         with (
-            patch("core.membership_csv_import.FreeIPAUser.all", return_value=[admin_user, bob_user]),
-            patch("core.membership_csv_import.FreeIPAUser.get", side_effect=_get_user),
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user, bob_user]),
+            patch_freeipa_users(admin_user, bob_user),
         ):
             url = reverse("admin:core_membershipcsvimportlink_import")
             resp = self.client.post(
@@ -1078,7 +1020,7 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_admin("alex")
+        login_as_freeipa(self.client, "alex")
 
         csv_content = (
             b"Name,Email,Active Member,Membership Start Date,Membership Type\n"
@@ -1111,16 +1053,11 @@ class AdminImportMembershipsCSVTests(TestCase):
             return [admin_user, bob_user]
 
         with (
-            patch("core.membership_csv_import.FreeIPAUser.all", side_effect=_all_users),
-            patch(
-                "core.membership_csv_import.FreeIPAUser.get",
-                side_effect=lambda username: admin_user if username == "alex" else bob_user if username == "bob" else None,
-            ),
+            patch("core.freeipa.user.FreeIPAUser.all", side_effect=_all_users),
             patch(
                 "core.freeipa.user.FreeIPAUser.get",
                 side_effect=lambda username: admin_user if username == "alex" else bob_user if username == "bob" else None,
             ),
-            patch("core.membership_csv_import.FreeIPAUser.find_by_email", return_value=None),
             patch("core.membership_csv_import.missing_required_agreements_for_user_in_group", return_value=[]),
         ):
             url = reverse("admin:core_membershipcsvimportlink_import")
@@ -1157,7 +1094,7 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_admin("alex")
+        login_as_freeipa(self.client, "alex")
 
         csv_content = (
             b"Name,Email,Active Member,Membership Start Date,Membership Type\n"
@@ -1182,13 +1119,6 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        def _get_user(username: str, **_: Any) -> FreeIPAUser | None:
-            if username == "alex":
-                return admin_user
-            if username == "alice":
-                return alice_user
-            return None
-
         original_populate = MembershipCSVImportResource._populate_preview_fields
 
         def _populate_without_decision(resource: MembershipCSVImportResource, instance: MembershipRequest, row: Any) -> None:
@@ -1197,9 +1127,8 @@ class AdminImportMembershipsCSVTests(TestCase):
                 delattr(instance, "decision")
 
         with (
-            patch("core.membership_csv_import.FreeIPAUser.all", return_value=[admin_user, alice_user]),
-            patch("core.membership_csv_import.FreeIPAUser.get", side_effect=_get_user),
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user, alice_user]),
+            patch_freeipa_users(admin_user, alice_user),
             patch.object(MembershipCSVImportResource, "_populate_preview_fields", _populate_without_decision),
         ):
             url = reverse("admin:core_membershipcsvimportlink_import")
@@ -1291,7 +1220,7 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_admin("alex")
+        login_as_freeipa(self.client, "alex")
 
         now = timezone.now().astimezone(datetime.UTC)
         membership = Membership.objects.create(
@@ -1323,17 +1252,9 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        def _get_user(username: str, **_: Any) -> FreeIPAUser | None:
-            if username == "alex":
-                return admin_user
-            if username == "alice":
-                return alice_user
-            return None
-
         with (
-            patch("core.membership_csv_import.FreeIPAUser.all", return_value=[admin_user, alice_user]),
-            patch("core.membership_csv_import.FreeIPAUser.get", side_effect=_get_user),
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user, alice_user]),
+            patch_freeipa_users(admin_user, alice_user),
             patch("core.membership_csv_import.missing_required_agreements_for_user_in_group", return_value=[]),
         ):
             resource = MembershipCSVImportResource(
@@ -1382,7 +1303,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         )
 
         with (
-            patch("core.membership_csv_import.FreeIPAUser.all", return_value=[admin_user, alice_user]),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user, alice_user]),
             patch("core.membership_csv_import.missing_required_agreements_for_user_in_group", return_value=[]),
         ):
             resource = MembershipCSVImportResource(
@@ -1413,10 +1334,10 @@ class AdminImportMembershipsCSVTests(TestCase):
         resource = MembershipCSVImportResource(
             membership_type=MembershipType.objects.get(code="individual"),
             actor_username="alex",
-            email_column="E-mail",
+            column_overrides={"email_column": "E-mail"},
         )
 
-        with patch("core.membership_csv_import.FreeIPAUser.all", return_value=[]):
+        with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
             resource.before_import(dataset)
 
         self.assertEqual(resource._resolved_headers["email"], "E-mail")
@@ -1440,10 +1361,10 @@ class AdminImportMembershipsCSVTests(TestCase):
         resource = MembershipCSVImportResource(
             membership_type=MembershipType.objects.get(code="individual"),
             actor_username="alex",
-            email_column="E-mail",
+            column_overrides={"email_column": "E-mail"},
         )
 
-        with patch("core.membership_csv_import.FreeIPAUser.all", return_value=[]):
+        with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
             resource.before_import(dataset)
 
         self.assertEqual(resource._row_value(dataset.dict[0], "email"), "alice@example.org")
@@ -1468,7 +1389,7 @@ class AdminImportMembershipsCSVTests(TestCase):
             actor_username="alex",
         )
 
-        with patch("core.membership_csv_import.FreeIPAUser.all", return_value=[]):
+        with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
             resource.before_import(dataset)
 
         instance = MembershipRequest()
@@ -1516,7 +1437,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         )
 
         with (
-            patch("core.membership_csv_import.FreeIPAUser.all", return_value=[admin_user, alice_user]),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user, alice_user]),
             patch("core.membership_csv_import.missing_required_agreements_for_user_in_group", return_value=[]),
         ):
             result = resource.import_data(dataset, dry_run=True, raise_errors=True)
@@ -1543,7 +1464,7 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_admin("alex")
+        login_as_freeipa(self.client, "alex")
 
         MembershipRequest.objects.create(
             requested_username="alice",
@@ -1572,17 +1493,9 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        def _get_user(username: str, **_: Any) -> FreeIPAUser | None:
-            if username == "alex":
-                return admin_user
-            if username == "alice":
-                return alice_user
-            return None
-
         with (
-            patch("core.membership_csv_import.FreeIPAUser.all", return_value=[admin_user, alice_user]),
-            patch("core.membership_csv_import.FreeIPAUser.get", side_effect=_get_user),
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user, alice_user]),
+            patch_freeipa_users(admin_user, alice_user),
             patch("core.membership_csv_import.missing_required_agreements_for_user_in_group", return_value=[]),
         ):
             resource = MembershipCSVImportResource(
@@ -1609,7 +1522,7 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_admin("alex")
+        login_as_freeipa(self.client, "alex")
 
         MembershipRequest.objects.create(
             requested_username="alice",
@@ -1638,17 +1551,9 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        def _get_user(username: str, **_: Any) -> FreeIPAUser | None:
-            if username == "alex":
-                return admin_user
-            if username == "alice":
-                return alice_user
-            return None
-
         with (
-            patch("core.membership_csv_import.FreeIPAUser.all", return_value=[admin_user, alice_user]),
-            patch("core.membership_csv_import.FreeIPAUser.get", side_effect=_get_user),
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user, alice_user]),
+            patch_freeipa_users(admin_user, alice_user),
             patch("core.membership_csv_import.missing_required_agreements_for_user_in_group", return_value=[]),
         ):
             resource = MembershipCSVImportResource(
@@ -1675,7 +1580,7 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_admin("alex")
+        login_as_freeipa(self.client, "alex")
 
         now = timezone.now().astimezone(datetime.UTC)
         membership = Membership.objects.create(
@@ -1707,17 +1612,9 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        def _get_user(username: str, **_: Any) -> FreeIPAUser | None:
-            if username == "alex":
-                return admin_user
-            if username == "alice":
-                return alice_user
-            return None
-
         with (
-            patch("core.membership_csv_import.FreeIPAUser.all", return_value=[admin_user, alice_user]),
-            patch("core.membership_csv_import.FreeIPAUser.get", side_effect=_get_user),
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user, alice_user]),
+            patch_freeipa_users(admin_user, alice_user),
             patch("core.membership_csv_import.missing_required_agreements_for_user_in_group", return_value=[]),
         ):
             resource = MembershipCSVImportResource(
@@ -1745,7 +1642,7 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_admin("alex")
+        login_as_freeipa(self.client, "alex")
 
         now = timezone.now().astimezone(datetime.UTC)
         Membership.objects.create(
@@ -1775,17 +1672,9 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        def _get_user(username: str, **_: Any) -> FreeIPAUser | None:
-            if username == "alex":
-                return admin_user
-            if username == "alice":
-                return alice_user
-            return None
-
         with (
-            patch("core.membership_csv_import.FreeIPAUser.all", return_value=[admin_user, alice_user]),
-            patch("core.membership_csv_import.FreeIPAUser.get", side_effect=_get_user),
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user, alice_user]),
+            patch_freeipa_users(admin_user, alice_user),
             patch("core.membership_csv_import.missing_required_agreements_for_user_in_group", return_value=[]),
         ):
             resource = MembershipCSVImportResource(
@@ -1813,7 +1702,7 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_admin("alex")
+        login_as_freeipa(self.client, "alex")
 
         now = timezone.now().astimezone(datetime.UTC)
         Membership.objects.create(
@@ -1842,17 +1731,9 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        def _get_user(username: str, **_: Any) -> FreeIPAUser | None:
-            if username == "alex":
-                return admin_user
-            if username == "alice":
-                return alice_user
-            return None
-
         with (
-            patch("core.membership_csv_import.FreeIPAUser.all", return_value=[admin_user, alice_user]),
-            patch("core.membership_csv_import.FreeIPAUser.get", side_effect=_get_user),
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user, alice_user]),
+            patch_freeipa_users(admin_user, alice_user),
             patch("core.membership_csv_import.missing_required_agreements_for_user_in_group", return_value=[]),
         ):
             resource = MembershipCSVImportResource(
@@ -1880,7 +1761,7 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_admin("alex")
+        login_as_freeipa(self.client, "alex")
 
         csv_content = (
             b"Email,Start date,Notes\n"
@@ -1905,17 +1786,9 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        def _get_user(username: str, **_: Any) -> FreeIPAUser | None:
-            if username == "alex":
-                return admin_user
-            if username == "alice":
-                return alice_user
-            return None
-
         with (
-            patch("core.membership_csv_import.FreeIPAUser.all", return_value=[admin_user, alice_user]),
-            patch("core.membership_csv_import.FreeIPAUser.get", side_effect=_get_user),
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user, alice_user]),
+            patch_freeipa_users(admin_user, alice_user),
             patch("core.membership_csv_import.missing_required_agreements_for_user_in_group", return_value=[]),
             patch.object(FreeIPAUser, "add_to_group", autospec=True),
         ):
@@ -1947,9 +1820,8 @@ class AdminImportMembershipsCSVTests(TestCase):
         dataset.append(["alice@example.org", "2024-01-02", "Imported note"])
 
         with (
-            patch("core.membership_csv_import.FreeIPAUser.all", return_value=[admin_user, alice_user]),
-            patch("core.membership_csv_import.FreeIPAUser.get", side_effect=_get_user),
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user, alice_user]),
+            patch_freeipa_users(admin_user, alice_user),
             patch("core.membership_csv_import.missing_required_agreements_for_user_in_group", return_value=[]),
         ):
             resource = MembershipCSVImportResource(
@@ -1977,7 +1849,7 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_admin("alex")
+        login_as_freeipa(self.client, "alex")
 
         csv_content = (
             b"Email,Active Member,Membership Start Date,Membership Type,Domain,Pull request,Additional info\n"
@@ -2002,17 +1874,9 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        def _get_user(username: str, **_: Any) -> FreeIPAUser | None:
-            if username == "alex":
-                return admin_user
-            if username == "alice":
-                return alice_user
-            return None
-
         with (
-            patch("core.membership_csv_import.FreeIPAUser.all", return_value=[admin_user, alice_user]),
-            patch("core.membership_csv_import.FreeIPAUser.get", side_effect=_get_user),
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user, alice_user]),
+            patch_freeipa_users(admin_user, alice_user),
             patch("core.membership_csv_import.missing_required_agreements_for_user_in_group", return_value=[]),
             patch.object(FreeIPAUser, "add_to_group", autospec=True),
         ):
@@ -2115,7 +1979,7 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_admin("alex")
+        login_as_freeipa(self.client, "alex")
 
         # This CSV intentionally omits an Active Member column. In this format,
         # every row should be treated as eligible for import.
@@ -2142,17 +2006,9 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        def _get_user(username: str, **_: Any) -> FreeIPAUser | None:
-            if username == "alex":
-                return admin_user
-            if username == "alice":
-                return alice_user
-            return None
-
         with (
-            patch("core.membership_csv_import.FreeIPAUser.all", return_value=[admin_user, alice_user]),
-            patch("core.membership_csv_import.FreeIPAUser.get", side_effect=_get_user),
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user, alice_user]),
+            patch_freeipa_users(admin_user, alice_user),
             patch("core.membership_csv_import.missing_required_agreements_for_user_in_group", return_value=[]),
             patch.object(FreeIPAUser, "add_to_group", autospec=True),
         ):
@@ -2193,7 +2049,7 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_admin("alex")
+        login_as_freeipa(self.client, "alex")
 
         # The profile view only shows unexpired memberships. If the CSV start
         # date is a "member since" value far in the past, the import must not
@@ -2219,17 +2075,9 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        def _get_user(username: str, **_: Any) -> FreeIPAUser | None:
-            if username == "alex":
-                return admin_user
-            if username == "alice":
-                return alice_user
-            return None
-
         with (
-            patch("core.membership_csv_import.FreeIPAUser.all", return_value=[admin_user, alice_user]),
-            patch("core.membership_csv_import.FreeIPAUser.get", side_effect=_get_user),
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user, alice_user]),
+            patch_freeipa_users(admin_user, alice_user),
             patch("core.membership_csv_import.missing_required_agreements_for_user_in_group", return_value=[]),
             patch.object(FreeIPAUser, "add_to_group", autospec=True),
         ):
@@ -2276,7 +2124,7 @@ class AdminImportMembershipsCSVTests(TestCase):
             expires_at=timezone.now() - datetime.timedelta(days=1),
         )
 
-        self._login_as_freeipa_admin("alex")
+        login_as_freeipa(self.client, "alex")
 
         old_start_date = (timezone.now() - datetime.timedelta(days=800)).date().isoformat().encode("utf-8")
         csv_content = b"Email,Start date,Notes\n" + b"alice@example.org," + old_start_date + b",Imported note\n"
@@ -2299,17 +2147,9 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        def _get_user(username: str, **_: Any) -> FreeIPAUser | None:
-            if username == "alex":
-                return admin_user
-            if username == "alice":
-                return alice_user
-            return None
-
         with (
-            patch("core.membership_csv_import.FreeIPAUser.all", return_value=[admin_user, alice_user]),
-            patch("core.membership_csv_import.FreeIPAUser.get", side_effect=_get_user),
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user, alice_user]),
+            patch_freeipa_users(admin_user, alice_user),
             patch("core.membership_csv_import.missing_required_agreements_for_user_in_group", return_value=[]),
             patch.object(FreeIPAUser, "add_to_group", autospec=True),
         ):
@@ -2351,7 +2191,7 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_admin("alex")
+        login_as_freeipa(self.client, "alex")
 
         # Existing pending request which the import should reuse.
         existing = MembershipRequest.objects.create(
@@ -2388,17 +2228,9 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        def _get_user(username: str, **_: Any) -> FreeIPAUser | None:
-            if username == "alex":
-                return admin_user
-            if username == "alice":
-                return alice_user
-            return None
-
         with (
-            patch("core.membership_csv_import.FreeIPAUser.all", return_value=[admin_user, alice_user]),
-            patch("core.membership_csv_import.FreeIPAUser.get", side_effect=_get_user),
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user, alice_user]),
+            patch_freeipa_users(admin_user, alice_user),
             patch("core.membership_csv_import.missing_required_agreements_for_user_in_group", return_value=[]),
             patch.object(FreeIPAUser, "add_to_group", autospec=True),
             capture_sent_emails() as send_mail,
@@ -2462,7 +2294,7 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_admin("alex")
+        login_as_freeipa(self.client, "alex")
 
         now = timezone.now().astimezone(datetime.UTC)
         membership = Membership.objects.create(
@@ -2498,17 +2330,9 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        def _get_user(username: str, **_: Any) -> FreeIPAUser | None:
-            if username == "alex":
-                return admin_user
-            if username == "alice":
-                return alice_user
-            return None
-
         with (
-            patch("core.membership_csv_import.FreeIPAUser.all", return_value=[admin_user, alice_user]),
-            patch("core.membership_csv_import.FreeIPAUser.get", side_effect=_get_user),
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user, alice_user]),
+            patch_freeipa_users(admin_user, alice_user),
             patch("core.membership_csv_import.missing_required_agreements_for_user_in_group", return_value=[]),
             patch.object(FreeIPAUser, "add_to_group", autospec=True) as add_to_group,
             capture_sent_emails() as send_mail,
@@ -2557,7 +2381,7 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_admin("alex")
+        login_as_freeipa(self.client, "alex")
 
         csv_content = (
             b"Email,Start date,End date,Notes\n"
@@ -2582,17 +2406,9 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        def _get_user(username: str, **_: Any) -> FreeIPAUser | None:
-            if username == "alex":
-                return admin_user
-            if username == "alice":
-                return alice_user
-            return None
-
         with (
-            patch("core.membership_csv_import.FreeIPAUser.all", return_value=[admin_user, alice_user]),
-            patch("core.membership_csv_import.FreeIPAUser.get", side_effect=_get_user),
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user, alice_user]),
+            patch_freeipa_users(admin_user, alice_user),
             patch("core.membership_csv_import.missing_required_agreements_for_user_in_group", return_value=[]),
             patch.object(FreeIPAUser, "add_to_group", autospec=True),
         ):
@@ -2625,6 +2441,95 @@ class AdminImportMembershipsCSVTests(TestCase):
             datetime.datetime(2026, 4, 15, 0, 0, 0, tzinfo=datetime.UTC),
         )
 
+    def _import_alice_rows(self, dataset: Dataset) -> None:
+        membership_type, _ = MembershipType.objects.update_or_create(
+            code="individual",
+            defaults={
+                "name": "Individual",
+                "group_cn": "almalinux-individual",
+                "category_id": "individual",
+                "enabled": True,
+                "sort_order": 0,
+            },
+        )
+        alice_user = FreeIPAUser("alice", {"uid": ["alice"], "mail": ["alice@example.org"], "memberof_group": []})
+        with (
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[alice_user]),
+            patch("core.freeipa.user.FreeIPAUser.get", return_value=alice_user),
+            patch("core.membership_csv_import.missing_required_agreements_for_user_in_group", return_value=[]),
+            patch.object(FreeIPAUser, "add_to_group", autospec=True),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            result = MembershipCSVImportResource(
+                membership_type=membership_type, actor_username="alex", skip_existing_active_membership=False
+            ).import_data(dataset, dry_run=False, raise_errors=True)
+        self.assertEqual(result.totals["error"], 0)
+
+    def test_live_import_end_date_is_logged_as_expiry_change(self) -> None:
+        start_at = datetime.datetime(2024, 1, 2, tzinfo=datetime.UTC)
+        end_at = (timezone.now() + datetime.timedelta(days=200)).astimezone(datetime.UTC).replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
+        dataset = Dataset(headers=["Email", "Start date", "End date"])
+        dataset.append(["alice@example.org", "2024-01-02", end_at.date().isoformat()])
+
+        self._import_alice_rows(dataset)
+
+        membership = Membership.objects.get(target_username="alice", membership_type_id="individual")
+        self.assertEqual(membership.expires_at, end_at)
+        self.assertEqual(membership.created_at, start_at)
+        # The logs are the term's history, so they must agree with the row.
+        expiry_log = MembershipLog.objects.get(target_username="alice", action=MembershipLog.Action.expiry_changed)
+        self.assertEqual(expiry_log.expires_at, end_at)
+        self.assertIsNotNone(expiry_log.import_batch_id)
+        approval_log = MembershipLog.objects.get(target_username="alice", action=MembershipLog.Action.approved)
+        self.assertEqual(approval_log.created_at, start_at)
+
+    def test_live_import_keeping_active_expiry_is_logged_as_expiry_change(self) -> None:
+        original_expires_at = timezone.now() + datetime.timedelta(days=30)
+        membership = Membership.objects.create(
+            target_username="alice",
+            membership_type=MembershipType.objects.get_or_create(
+                code="individual",
+                defaults={"name": "Individual", "group_cn": "almalinux-individual", "category_id": "individual"},
+            )[0],
+            expires_at=original_expires_at,
+        )
+        dataset = Dataset(headers=["Email", "Start date"])
+        dataset.append(["alice@example.org", "2024-01-02"])
+
+        self._import_alice_rows(dataset)
+
+        membership.refresh_from_db()
+        self.assertEqual(membership.expires_at, original_expires_at)
+        self.assertTrue(
+            MembershipLog.objects.filter(
+                target_username="alice",
+                action=MembershipLog.Action.expiry_changed,
+                expires_at=original_expires_at,
+            ).exists()
+        )
+
+    def test_before_import_auto_detects_question_headers_from_question_title(self) -> None:
+        membership_type, _ = MembershipType.objects.update_or_create(
+            code="mirror",
+            defaults={
+                "name": "Mirror",
+                "group_cn": "almalinux-mirror",
+                "category_id": "mirror",
+                "enabled": True,
+                "sort_order": 0,
+            },
+        )
+        dataset = Dataset(headers=["Email", "Domain name of the mirror"])
+        dataset.append(["alice@example.org", "mirror.example.org"])
+
+        resource = MembershipCSVImportResource(membership_type=membership_type, actor_username="alex")
+        with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
+            resource.before_import(dataset)
+
+        self.assertEqual(resource._row_responses(dataset.dict[0]), [{"Domain": "mirror.example.org"}])
+
     def test_live_import_skips_row_when_membership_end_date_is_not_after_start_date(self) -> None:
         MembershipType.objects.update_or_create(
             code="individual",
@@ -2637,7 +2542,7 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_admin("alex")
+        login_as_freeipa(self.client, "alex")
 
         csv_content = (
             b"Email,Start date,End date,Notes\n"
@@ -2662,17 +2567,9 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        def _get_user(username: str, **_: Any) -> FreeIPAUser | None:
-            if username == "alex":
-                return admin_user
-            if username == "alice":
-                return alice_user
-            return None
-
         with (
-            patch("core.membership_csv_import.FreeIPAUser.all", return_value=[admin_user, alice_user]),
-            patch("core.membership_csv_import.FreeIPAUser.get", side_effect=_get_user),
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user, alice_user]),
+            patch_freeipa_users(admin_user, alice_user),
             patch("core.membership_csv_import.missing_required_agreements_for_user_in_group", return_value=[]),
             patch.object(FreeIPAUser, "add_to_group", autospec=True),
         ):
@@ -2712,7 +2609,7 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_admin("alex")
+        login_as_freeipa(self.client, "alex")
 
         existing_request = MembershipRequest.objects.create(
             requested_username="alice",
@@ -2757,17 +2654,9 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        def _get_user(username: str, **_: Any) -> FreeIPAUser | None:
-            if username == "alex":
-                return admin_user
-            if username == "alice":
-                return alice_user
-            return None
-
         with (
-            patch("core.membership_csv_import.FreeIPAUser.all", return_value=[admin_user, alice_user]),
-            patch("core.membership_csv_import.FreeIPAUser.get", side_effect=_get_user),
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user, alice_user]),
+            patch_freeipa_users(admin_user, alice_user),
             patch("core.membership_csv_import.missing_required_agreements_for_user_in_group", return_value=[]),
             patch.object(FreeIPAUser, "add_to_group", autospec=True) as add_to_group,
             capture_sent_emails() as send_mail,
@@ -2819,7 +2708,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         add_to_group.assert_not_called()
         send_mail.assert_not_called()
 
-    def test_live_import_falls_back_to_find_by_email_when_directory_list_missing_email(self) -> None:
+    def test_live_import_falls_back_to_email_search_when_directory_list_missing_email(self) -> None:
         MembershipType.objects.update_or_create(
             code="individual",
             defaults={
@@ -2831,7 +2720,7 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_admin("alex")
+        login_as_freeipa(self.client, "alex")
 
         csv_content = (
             b"Email,Start date,Notes\n"
@@ -2856,18 +2745,10 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        def _get_user(username: str, **_: Any) -> FreeIPAUser | None:
-            if username == "alex":
-                return admin_user
-            if username == "alexi":
-                return imported_user
-            return None
-
         with (
-            patch("core.membership_csv_import.FreeIPAUser.all", return_value=[admin_user]),
-            patch("core.membership_csv_import.FreeIPAUser.get", side_effect=_get_user),
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
-            patch("core.membership_csv_import.FreeIPAUser.find_by_email", return_value=imported_user) as find_by_email,
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user]),
+            patch_freeipa_users(admin_user, imported_user),
+            patch("core.freeipa.user.FreeIPAUser.find_usernames_by_email", return_value=["alexi"]) as email_search,
             patch("core.membership_csv_import.missing_required_agreements_for_user_in_group", return_value=[]),
             patch.object(FreeIPAUser, "add_to_group", autospec=True),
         ):
@@ -2893,8 +2774,7 @@ class AdminImportMembershipsCSVTests(TestCase):
             resp = self.client.post(process_url, data=confirm_data, follow=False)
 
         self.assertEqual(resp.status_code, 302)
-        find_by_email.assert_called_with("alex.iribarren@gmail.com")
-        self.assertGreaterEqual(find_by_email.call_count, 1)
+        email_search.assert_called_with("alex.iribarren@gmail.com")
         self.assertTrue(
             Membership.objects.filter(target_username="alexi", membership_type_id="individual").exists()
         )
@@ -2911,7 +2791,7 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_admin("alex")
+        login_as_freeipa(self.client, "alex")
 
         csv_content = (
             b"Email,Start date,Notes\n"
@@ -2937,17 +2817,9 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        def _get_user(username: str, **_: Any) -> FreeIPAUser | None:
-            if username == "alex":
-                return admin_user
-            if username == "alice":
-                return alice_user
-            return None
-
         with (
-            patch("core.membership_csv_import.FreeIPAUser.all", return_value=[admin_user, alice_user]),
-            patch("core.membership_csv_import.FreeIPAUser.get", side_effect=_get_user),
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user, alice_user]),
+            patch_freeipa_users(admin_user, alice_user),
             patch("core.membership_csv_import.missing_required_agreements_for_user_in_group", return_value=[]),
             patch.object(FreeIPAUser, "add_to_group", autospec=True),
         ):
@@ -2989,7 +2861,7 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_admin("alex")
+        login_as_freeipa(self.client, "alex")
 
         csv_content = (
             b"Email,Start date,Notes\n"
@@ -3014,17 +2886,9 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        def _get_user(username: str, **_: Any) -> FreeIPAUser | None:
-            if username == "alex":
-                return admin_user
-            if username == "alice":
-                return alice_user
-            return None
-
         with (
-            patch("core.membership_csv_import.FreeIPAUser.all", return_value=[admin_user, alice_user]),
-            patch("core.membership_csv_import.FreeIPAUser.get", side_effect=_get_user),
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user, alice_user]),
+            patch_freeipa_users(admin_user, alice_user),
             patch("core.membership_csv_import.missing_required_agreements_for_user_in_group", return_value=[]),
             patch.object(FreeIPAUser, "add_to_group", autospec=True, side_effect=RuntimeError("boom")),
         ):
@@ -3085,7 +2949,7 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_admin("alex")
+        login_as_freeipa(self.client, "alex")
 
         csv_content = (
             b"Email,Start date,Notes\n"
@@ -3110,17 +2974,9 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        def _get_user(username: str, **_: Any) -> FreeIPAUser | None:
-            if username == "alex":
-                return admin_user
-            if username == "alice":
-                return alice_user
-            return None
-
         with (
-            patch("core.membership_csv_import.FreeIPAUser.all", return_value=[admin_user, alice_user]),
-            patch("core.membership_csv_import.FreeIPAUser.get", side_effect=_get_user),
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user, alice_user]),
+            patch_freeipa_users(admin_user, alice_user),
             patch("core.membership_csv_import.missing_required_agreements_for_user_in_group", return_value=[]),
             patch.object(FreeIPAUser, "add_to_group", autospec=True),
             capture_sent_emails() as send_mail,

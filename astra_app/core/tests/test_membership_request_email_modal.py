@@ -10,23 +10,18 @@ from core.freeipa.user import FreeIPAUser
 from core.membership_notes import add_note
 from core.models import FreeIPAPermissionGrant, MembershipRequest, MembershipType
 from core.permissions import ASTRA_VIEW_MEMBERSHIP
-from core.tests.utils_test_data import ensure_core_categories
+from core.tests.utils_test_data import ensure_core_categories, grant_permission, login_as_freeipa
 
 
 class MembershipRequestEmailModalTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
         ensure_core_categories()
-        FreeIPAPermissionGrant.objects.get_or_create(
-            permission=ASTRA_VIEW_MEMBERSHIP,
+        grant_permission(
+            settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
+            ASTRA_VIEW_MEMBERSHIP,
             principal_type=FreeIPAPermissionGrant.PrincipalType.group,
-            principal_name=settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
         )
-
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
 
     def _reviewer_user(self) -> FreeIPAUser:
         return FreeIPAUser(
@@ -39,7 +34,7 @@ class MembershipRequestEmailModalTests(TestCase):
         )
 
     def _detail_payload(self, request_pk: int) -> dict[str, object]:
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer_user()):
             response = self.client.get(
@@ -98,7 +93,7 @@ class MembershipRequestEmailModalTests(TestCase):
             action={"type": "contacted", "kind": "approved", "email_id": email.id},
         )
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer_user()),
@@ -142,7 +137,7 @@ class MembershipRequestEmailModalTests(TestCase):
         self.assertEqual(contacted_email["reply_to"], "committee@example.com")
         self.assertEqual(contacted_email["html"], "<p>HTML body</p>")
         self.assertEqual(contacted_email["text"], "Plain text body")
-        self.assertEqual(contacted_email["logs"][0]["status"], "sent")
+        self.assertEqual(contacted_email["logs"][0]["status"], STATUS.sent)
 
     def test_modal_uses_sent_email_contents_over_template(self) -> None:
         MembershipType.objects.update_or_create(
@@ -235,11 +230,7 @@ class MembershipRequestEmailModalTests(TestCase):
 
         contacted_email = self._first_contacted_email(req.pk)
 
-        self.assertEqual(contacted_email["recipient_delivery_summary"], "Delivered")
-        self.assertEqual(
-            contacted_email["recipient_delivery_summary_note"],
-            "Single rolled-up status across all recipients. Individual recipient outcomes may differ.",
-        )
+        self.assertEqual(contacted_email["recipient_delivery_status"], RecipientDeliveryStatus.DELIVERED)
 
     def test_membership_notes_render_empty_recipient_delivery_summary(self) -> None:
         MembershipType.objects.update_or_create(
@@ -278,5 +269,4 @@ class MembershipRequestEmailModalTests(TestCase):
 
         contacted_email = self._first_contacted_email(req.pk)
 
-        self.assertEqual(contacted_email["recipient_delivery_summary"], "No aggregate recipient status recorded.")
-        self.assertEqual(contacted_email["recipient_delivery_summary_note"], "")
+        self.assertIsNone(contacted_email["recipient_delivery_status"])

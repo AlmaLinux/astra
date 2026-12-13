@@ -1,61 +1,47 @@
 <script setup lang="ts">
-import { computed, onMounted } from "vue";
+import { onMounted, ref } from "vue";
 
 import AuditLogTable from "./components/AuditLogTable.vue";
-import { useMembershipAuditLogTable } from "./composables/useMembershipAuditLogTable";
-import type { MembershipAuditLogBootstrap } from "./types";
-import { buildMembershipAuditLogRouteUrl, readMembershipAuditLogRouteState } from "./types";
+import { useDataTablesPage } from "../shared/composables/useDataTablesPage";
+import { buildRouteUrl, readPageParam, readRouteParams, syncHistory } from "../shared/routeQuery";
+import type { AuditLogRow, MembershipAuditLogBootstrap } from "./types";
 
 const props = defineProps<{
   bootstrap: MembershipAuditLogBootstrap;
 }>();
 
-const table = useMembershipAuditLogTable(props.bootstrap);
+const q = ref(props.bootstrap.initialQ);
+// The user/organization scope is fixed by the page; only the search and page change.
+const scope = { username: props.bootstrap.initialUsername, organization: props.bootstrap.initialOrganization };
+const table = useDataTablesPage<AuditLogRow>({
+  url: props.bootstrap.apiUrl,
+  pageSize: props.bootstrap.pageSize,
+  idColumn: "log_id",
+  orderName: "created_at",
+  orderDir: "desc",
+  extraParams: () => ({ q: q.value, ...scope }),
+  errorMessage: "Failed to load membership audit log.",
+});
 
-function syncUrl(): void {
-  const routeState = readMembershipAuditLogRouteState(window.location.href);
-  const nextUrl = buildMembershipAuditLogRouteUrl({
-    pathname: routeState.pathname,
-    q: table.q.value,
-    page: table.currentPage.value,
-    username: props.bootstrap.initialUsername,
-    organization: props.bootstrap.initialOrganization,
-  });
-  window.history.replaceState(null, "", nextUrl);
+function buildPageHref(page: number): string {
+  return buildRouteUrl(window.location.pathname, { q: q.value, page, ...scope });
+}
+
+async function showPage(page: number): Promise<void> {
+  await table.reloadForPage(page);
+  syncHistory(buildPageHref(table.currentPage.value), false);
 }
 
 onMounted(async () => {
-  const routeState = readMembershipAuditLogRouteState(window.location.href);
-  table.currentPage.value = routeState.page;
-  if (routeState.q) {
-    table.q.value = routeState.q;
-  }
-  await table.load();
-  syncUrl();
+  const params = readRouteParams(window.location.href);
+  q.value = params.get("q") || q.value;
+  await showPage(readPageParam(params));
 });
 
-async function onPageChange(page: number): Promise<void> {
-  await table.reloadForPage(page);
-  syncUrl();
-}
-
 async function onSearch(nextQ: string): Promise<void> {
-  await table.reloadForSearch(nextQ);
-  syncUrl();
+  q.value = nextQ;
+  await showPage(1);
 }
-
-function buildPageHref(pageNumber: number): string {
-  const routeState = readMembershipAuditLogRouteState(window.location.href);
-  return buildMembershipAuditLogRouteUrl({
-    pathname: routeState.pathname,
-    q: table.q.value,
-    page: pageNumber,
-    username: props.bootstrap.initialUsername,
-    organization: props.bootstrap.initialOrganization,
-  });
-}
-
-const totalPages = computed(() => Math.max(1, Math.ceil(table.totalRows.value / props.bootstrap.pageSize)));
 </script>
 
 <template>
@@ -64,16 +50,12 @@ const totalPages = computed(() => Math.max(1, Math.ceil(table.totalRows.value / 
       :rows="table.rows.value"
       :count="table.totalRows.value"
       :current-page="table.currentPage.value"
-      :total-pages="totalPages"
       :page-size="bootstrap.pageSize"
-      :q="table.q.value"
+      :q="q"
       :is-loading="table.isLoading.value"
       :error="table.error.value"
-      :user-profile-url-template="bootstrap.userProfileUrlTemplate"
-      :organization-detail-url-template="bootstrap.organizationDetailUrlTemplate"
-      :membership-request-detail-url-template="bootstrap.membershipRequestDetailUrlTemplate"
       :build-page-href="buildPageHref"
-      @page-change="onPageChange"
+      @page-change="showPage"
       @search="onSearch"
     />
   </div>

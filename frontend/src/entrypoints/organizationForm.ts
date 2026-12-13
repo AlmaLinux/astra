@@ -1,29 +1,13 @@
 import "vite/modulepreload-polyfill";
 
-import { createApp, type App } from "vue";
+import type { App } from "vue";
 
-import OrganizationFormController from "../organization-form/OrganizationFormController.vue";
+import OrganizationFormPage from "../organization-form/OrganizationFormPage.vue";
+import { readOrganizationFormBootstrap } from "../organization-form/types";
+import { mountPage, onDomReady } from "../shared/mountPage";
 
 export function mountOrganizationForm(root: HTMLElement | null): App<Element> | null {
-  if (root === null) {
-    return null;
-  }
-
-  const mountTarget = document.createElement("div");
-  root.appendChild(mountTarget);
-
-  const app = createApp(OrganizationFormController);
-  app.mount(mountTarget);
-  return app;
+  return mountPage(root, OrganizationFormPage, readOrganizationFormBootstrap);
 }
 
-function mountFromDocument(): void {
-  const root = document.querySelector<HTMLElement>("[data-organization-form-root]");
-  mountOrganizationForm(root);
-}
-
-if (document.readyState === "loading") {
-  document.addEventListener("DOMContentLoaded", mountFromDocument, { once: true });
-} else {
-  mountFromDocument();
-}
+onDomReady(() => mountOrganizationForm(document.querySelector<HTMLElement>("[data-organization-form-root]")));

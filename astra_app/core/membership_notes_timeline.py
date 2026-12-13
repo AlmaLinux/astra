@@ -1,43 +1,14 @@
-import hashlib
-from datetime import datetime, timedelta
-from typing import Any, Literal, NotRequired, TypedDict
+from datetime import timedelta
+from typing import Literal, NotRequired, TypedDict
 
 from django.conf import settings
-from django.urls import reverse
 from django.utils.html import escape, format_html, format_html_join
 from django.utils.safestring import SafeString, mark_safe
 from markdownify.templatetags.markdownify import markdownify as render_markdown
 from post_office.models import Email
 
-from core.freeipa.user import FreeIPAUser
-from core.membership_notes import CUSTOS, note_action_icon, note_action_label
+from core.membership_notes import CUSTOS
 from core.models import Note
-
-
-class EmailLogEntry(TypedDict):
-    date: datetime
-    status: str
-    message: str
-    exception_type: str
-
-
-class EmailModal(TypedDict):
-    """An email a note records, shown in a modal on the notes timeline."""
-
-    email_id: int
-    modal_id: str
-    from_email: str
-    to: list[str]
-    cc: list[str]
-    bcc: list[str]
-    reply_to: str
-    headers: list[tuple[str, str]]
-    subject: str
-    html: str
-    text: str
-    recipient_delivery_summary: str
-    recipient_delivery_summary_note: str
-    logs: list[EmailLogEntry]
 
 
 class TimelineEntry(TypedDict):
@@ -46,18 +17,10 @@ class TimelineEntry(TypedDict):
     kind: Literal["action", "message"]
     note: Note
     is_self: bool
-    avatar_user: object | None
-    # None for the viewer's own messages, which use the default bubble colours.
-    bubble_style: str | None
     is_custos: bool
-    display_username: str
     membership_request_id: int | None
-    membership_request_url: str
     # Actions only.
-    label: NotRequired[str]
-    icon: NotRequired[str]
     request_resubmitted_diff_rows: NotRequired[list[dict[str, str]]]
-    email_modal_id: NotRequired[str]
     # Messages only.
     rendered_content: NotRequired[str]
 
@@ -72,29 +35,6 @@ class TimelineGroup(TypedDict):
     entries: list[TimelineEntry]
 
 
-_BUBBLE_BG_COLORS: list[str] = [
-    # Light, readable colors. Keep these fairly pastel to avoid jarring UI.
-    "#BBDEFB",
-    "#C8E6C9",
-    "#FFE0B2",
-    "#E1BEE7",
-    "#B2EBF2",
-    "#FFF9C4",
-    "#F8BBD0",
-    "#D1C4E9",
-    "#C5CAE9",
-    "#DCEDC8",
-    "#F0F4C3",
-    "#B2DFDB",
-    "#FFECB3",
-    "#FFCCBC",
-    "#D7CCC8",
-    "#CFD8DC",
-    "#B3E5FC",
-    "#C5E1A5",
-    "#FFCDD2",
-    "#E6EE9C",
-]
 _MIRROR_VALIDATION_NOTE_HEADER = "Mirror validation summary"
 _MIRROR_VALIDATION_BOLD_LABELS = {
     "Domain responds",
@@ -105,55 +45,10 @@ _MIRROR_VALIDATION_BOLD_LABELS = {
 _MEMBERSHIP_NOTE_MARKDOWN_SETTINGS = "membership_note"
 
 
-def _relative_luminance_from_hex(hex_color: str) -> float:
-    v = hex_color.lstrip("#")
-    if len(v) != 6:
-        return 1.0
-
-    r = int(v[0:2], 16) / 255.0
-    g = int(v[2:4], 16) / 255.0
-    b = int(v[4:6], 16) / 255.0
-
-    def to_linear(c: float) -> float:
-        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
-
-    rl, gl, bl = to_linear(r), to_linear(g), to_linear(b)
-    return 0.2126 * rl + 0.7152 * gl + 0.0722 * bl
-
-
-def _pick_foreground_for_background(bg_hex: str) -> str:
-    # Choose foreground with better WCAG contrast against the background.
-    bg_l = _relative_luminance_from_hex(bg_hex)
-    white_l = 1.0
-    blackish_l = 0.0
-
-    contrast_white = (white_l + 0.05) / (bg_l + 0.05)
-    contrast_black = (bg_l + 0.05) / (blackish_l + 0.05)
-    return "#ffffff" if contrast_white >= contrast_black else "#212529"
-
-
-def _bubble_style_for_username(username: str) -> str:
-    # Built-in hash() is randomized per-process; use a stable digest.
-    digest = hashlib.blake2s(username.encode("utf-8"), digest_size=2).digest()
-    idx = int.from_bytes(digest, "big") % len(_BUBBLE_BG_COLORS)
-    bg = _BUBBLE_BG_COLORS[idx]
-    fg = _pick_foreground_for_background(bg)
-    return f"--bubble-bg: {bg}; --bubble-fg: {fg};"
-
-
-def _email_id_from_action(action: dict[str, Any] | None) -> int | None:
-    if not isinstance(action, dict):
-        return None
-    raw = action.get("email_id")
-    if isinstance(raw, int):
-        return raw
-    if isinstance(raw, str) and raw.isdigit():
-        return int(raw)
-    return None
-
-
-def _email_modal_id(email_id: int) -> str:
-    return f"membership-email-modal-{email_id}"
+def note_email_id(note: Note) -> int | None:
+    """The post_office Email a 'contacted' note records; every writer stores its pk as an int."""
+    email_id = note.action.get("email_id") if isinstance(note.action, dict) else None
+    return email_id if isinstance(email_id, int) else None
 
 
 def _split_emails(value: object) -> list[str]:
@@ -164,115 +59,44 @@ def _split_emails(value: object) -> list[str]:
     return []
 
 
-def _render_email_contents(email: Email) -> tuple[str, str, str]:
-    return email.subject, email.html_message, email.message
-
-
-def _email_modals_for_notes(notes: list[Note]) -> list[EmailModal]:
-    email_ids = []
-    seen: set[int] = set()
-    for note in notes:
-        email_id = _email_id_from_action(note.action)
-        if email_id is None or email_id in seen:
-            continue
-        seen.add(email_id)
-        email_ids.append(email_id)
-
+def contacted_emails_for_notes(notes: list[Note]) -> dict[int, dict[str, object]]:
+    """The emails the notes record, keyed by Email pk, as the notes API sends them."""
+    email_ids = {email_id for note in notes if (email_id := note_email_id(note)) is not None}
     if not email_ids:
-        return []
+        return {}
 
-    emails = list(
-        Email.objects.filter(pk__in=email_ids).select_related("template").prefetch_related("logs")
-    )
-    emails_by_id = {email.id: email for email in emails}
-
-    modals: list[EmailModal] = []
-    for email_id in email_ids:
-        email = emails_by_id.get(email_id)
-        if email is None:
-            continue
-
-        subject, html, text = _render_email_contents(email)
-
+    contacted_emails: dict[int, dict[str, object]] = {}
+    for email in Email.objects.filter(pk__in=email_ids).prefetch_related("logs"):
         headers = email.headers if isinstance(email.headers, dict) else {}
-        reply_to = str(headers.get("Reply-To") or "").strip()
-        other_headers = [
-            (str(k), str(v))
-            for k, v in headers.items()
-            if str(k).strip().lower() != "reply-to" and str(v).strip()
-        ]
-
-        logs_raw = list(email.logs.all())
-        logs_sorted = sorted(
-            logs_raw,
-            key=lambda log: (
-                log.date,
-                0 if log.pk is None else int(log.pk),
-            ),
-        )
-        logs: list[EmailLogEntry] = [
-            {
-                "date": log.date,
-                "status": log.get_status_display(),
-                "message": log.message,
-                "exception_type": log.exception_type,
-            }
-            for log in logs_sorted
-        ]
-
-        recipient_count = (
-            len(_split_emails(email.to))
-            + len(_split_emails(email.cc))
-            + len(_split_emails(email.bcc))
-        )
-        recipient_delivery_summary = "No aggregate recipient status recorded."
-        if email.recipient_delivery_status is not None:
-            recipient_delivery_summary = email.get_recipient_delivery_status_display()
-
-        modals.append(
-            {
-                "email_id": email.id,
-                "modal_id": _email_modal_id(email.id),
-                "from_email": email.from_email,
-                "to": _split_emails(email.to),
-                "cc": _split_emails(email.cc),
-                "bcc": _split_emails(email.bcc),
-                "reply_to": reply_to,
-                "headers": other_headers,
-                "subject": subject,
-                "html": html,
-                "text": text,
-                "recipient_delivery_summary": recipient_delivery_summary,
-                "recipient_delivery_summary_note": (
-                    "Single rolled-up status across all recipients. Individual recipient outcomes may differ."
-                    if recipient_count > 1
-                    else ""
-                ),
-                "logs": logs,
-            }
-        )
-
-    return modals
-
-
-def _avatar_users_by_username(notes: list[Note]) -> dict[str, object]:
-    avatar_users_by_username: dict[str, object] = {}
-    for username in {n.username for n in notes if n.username and n.username != CUSTOS}:
-        user_obj = FreeIPAUser.get(username)
-        if user_obj is not None:
-            avatar_users_by_username[username.lower()] = user_obj
-    return avatar_users_by_username
-
-
-def _note_display_username(note: Note) -> str:
-    if note.username == CUSTOS:
-        return "Astra Custodia"
-    return note.username
-
-
-def _custos_bubble_style() -> str:
-    # Similar to action grey, but slightly darker.
-    return "--bubble-bg: #e9ecef; --bubble-fg: #212529;"
+        logs = sorted(email.logs.all(), key=lambda log: (log.date, log.pk))
+        contacted_emails[email.id] = {
+            "email_id": email.id,
+            "from_email": email.from_email,
+            "to": _split_emails(email.to),
+            "cc": _split_emails(email.cc),
+            "bcc": _split_emails(email.bcc),
+            "reply_to": str(headers.get("Reply-To") or "").strip(),
+            "headers": [
+                [str(k), str(v)]
+                for k, v in headers.items()
+                if str(k).strip().lower() != "reply-to" and str(v).strip()
+            ],
+            "subject": email.subject,
+            "html": email.html_message,
+            "text": email.message,
+            # post_office status codes; the UI names them.
+            "recipient_delivery_status": email.recipient_delivery_status,
+            "logs": [
+                {
+                    "date": log.date.isoformat(),
+                    "status": log.status,
+                    "message": log.message,
+                    "exception_type": log.exception_type,
+                }
+                for log in logs
+            ],
+        }
+    return contacted_emails
 
 
 def _render_membership_note_markdown(content: str) -> SafeString:
@@ -408,45 +232,27 @@ def _timeline_entries_for_notes(
     notes: list[Note],
     *,
     current_username: str,
-    email_modal_ids: dict[int, str] | None = None,
-    request_resubmitted_new_snapshots_by_note_id: dict[int, list[dict[str, str]]] | None = None,
-    avatar_users_by_username: dict[str, object] | None = None,
+    request_resubmitted_new_snapshots_by_note_id: dict[int, list[dict[str, str]]],
 ) -> list[TimelineEntry]:
-    if avatar_users_by_username is None:
-        avatar_users_by_username = _avatar_users_by_username(notes)
     entries: list[TimelineEntry] = []
     for n in notes:
         is_self = bool(current_username) and n.username.lower() == current_username.lower()
-        avatar_user = avatar_users_by_username.get(n.username.lower())
         is_custos = n.username == CUSTOS
-        display_username = _note_display_username(n)
-
-        membership_request_id = n.membership_request_id
-        membership_request_url = reverse("membership-request-detail", args=[membership_request_id])
 
         if isinstance(n.action, dict) and n.action:
             action = n.action
-            label = note_action_label(action)
-            icon = note_action_icon(action)
             entry: TimelineEntry = {
                 "kind": "action",
                 "note": n,
-                "label": label,
-                "icon": icon,
                 "is_self": is_self,
-                "avatar_user": avatar_user,
-                "bubble_style": "--bubble-bg: #f8f9fa; --bubble-fg: #212529;",
                 "is_custos": is_custos,
-                "display_username": display_username,
-                "membership_request_id": membership_request_id,
-                "membership_request_url": membership_request_url,
+                "membership_request_id": n.membership_request_id,
             }
 
             if (
                 settings.MEMBERSHIP_NOTES_RESUBMITTED_DIFFS_ENABLED
                 and action.get("type") == "request_resubmitted"
                 and n.pk is not None
-                and request_resubmitted_new_snapshots_by_note_id is not None
             ):
                 old_snapshot = _old_responses_snapshot_from_action(action)
                 new_snapshot = request_resubmitted_new_snapshots_by_note_id.get(int(n.pk))
@@ -458,36 +264,17 @@ def _timeline_entries_for_notes(
                     if diff_rows:
                         entry["request_resubmitted_diff_rows"] = diff_rows
 
-            email_id = _email_id_from_action(action)
-            if email_id is not None and email_modal_ids is not None:
-                modal_id = email_modal_ids.get(email_id)
-                if modal_id:
-                    entry["email_modal_id"] = modal_id
-
-            entries.append(
-                entry
-            )
+            entries.append(entry)
 
         if n.content is not None and n.content.strip() != "":
-            bubble_style: str | None = None
-            if not is_self and n.username:
-                if is_custos:
-                    bubble_style = _custos_bubble_style()
-                else:
-                    bubble_style = _bubble_style_for_username(n.username.strip().lower())
-
             entries.append(
                 {
                     "kind": "message",
                     "note": n,
                     "rendered_content": _render_note_content(n),
                     "is_self": is_self,
-                    "avatar_user": avatar_user,
-                    "bubble_style": bubble_style,
                     "is_custos": is_custos,
-                    "display_username": display_username,
-                    "membership_request_id": membership_request_id,
-                    "membership_request_url": membership_request_url,
+                    "membership_request_id": n.membership_request_id,
                 }
             )
 

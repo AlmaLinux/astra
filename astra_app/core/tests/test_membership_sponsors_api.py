@@ -9,7 +9,7 @@ from django.utils import timezone
 from core.freeipa.user import FreeIPAUser
 from core.models import FreeIPAPermissionGrant, Membership, MembershipType, Organization
 from core.permissions import ASTRA_VIEW_MEMBERSHIP
-from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories
+from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories, grant_permission, login_as_freeipa
 
 
 class MembershipSponsorsApiTests(TestCase):
@@ -37,16 +37,11 @@ class MembershipSponsorsApiTests(TestCase):
             },
         )
 
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def _grant_membership_permission(self) -> None:
-        FreeIPAPermissionGrant.objects.get_or_create(
-            permission=ASTRA_VIEW_MEMBERSHIP,
+        grant_permission(
+            settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
+            ASTRA_VIEW_MEMBERSHIP,
             principal_type=FreeIPAPermissionGrant.PrincipalType.group,
-            principal_name=settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
         )
 
     def _reviewer_user(self, *, groups: list[str] | None = None) -> FreeIPAUser:
@@ -78,7 +73,7 @@ class MembershipSponsorsApiTests(TestCase):
         }
 
     def test_membership_sponsors_api_requires_permission(self) -> None:
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = self._reviewer_user(groups=[])
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
@@ -89,11 +84,11 @@ class MembershipSponsorsApiTests(TestCase):
             )
 
         self.assertEqual(response.status_code, 403)
-        self.assertEqual(response.json(), {"error": "Permission denied."})
+        self.assertEqual(response.json(), {"ok": False, "error": "Permission denied."})
 
     def test_membership_sponsors_api_returns_datatables_payload_and_sponsor_rows(self) -> None:
         self._grant_membership_permission()
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         sponsor_org = Organization.objects.create(name="Sponsor Org", representative="repuser")
         fallback_org = Organization.objects.create(name="Fallback Org", representative="repfallback")
@@ -124,17 +119,9 @@ class MembershipSponsorsApiTests(TestCase):
             },
         )
 
-        def _get_user(username: str) -> FreeIPAUser | None:
-            if username == "reviewer":
-                return reviewer
-            if username == "repuser":
-                return sponsor_rep
-            if username == "repfallback":
-                raise RuntimeError("FreeIPA unavailable")
-            return None
-
-        with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
-            with patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user):
+        # FreeIPA doesn't return repfallback, so the row keeps a blank full name.
+        with patch("core.freeipa.user.FreeIPAUser.find_lightweight_by_usernames", return_value={"repuser": sponsor_rep}):
+            with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
                 response = self.client.get(
                     reverse("api-membership-sponsors"),
                     data=self._datatables_query(),
@@ -144,8 +131,8 @@ class MembershipSponsorsApiTests(TestCase):
         self.assertEqual(response.status_code, 200)
         payload = response.json()
         self.assertEqual(payload["draw"], 3)
-        self.assertEqual(payload["recordsTotal"], 2)
-        self.assertEqual(payload["recordsFiltered"], 2)
+        self.assertEqual(payload["records_total"], 2)
+        self.assertEqual(payload["records_filtered"], 2)
         self.assertEqual(len(payload["data"]), 2)
 
         first = payload["data"][0]
@@ -153,25 +140,25 @@ class MembershipSponsorsApiTests(TestCase):
 
         self.assertEqual(first["organization"]["name"], "Sponsor Org")
         self.assertEqual(first["representative"]["username"], "repuser")
-        self.assertEqual(first["representative"]["display_label"], "Representative User (repuser)")
+        # Data only: the Vue formats the representative label and the expiry text.
+        self.assertEqual(first["representative"], {"username": "repuser", "full_name": "Representative User"})
         self.assertEqual(first["sponsorship_level"], "Sponsor Standard")
         self.assertTrue(first["is_expiring_soon"])
-        self.assertIn("days left", first["expires_display"])
+        self.assertNotIn("expires_display", first)
+        self.assertNotIn("expires_at_order", first)
         self.assertNotIn("url", first["organization"])
-        self.assertNotIn("url", first["representative"])
 
         self.assertEqual(second["organization"]["name"], "Fallback Org")
-        self.assertEqual(second["representative"]["username"], "repfallback")
-        self.assertEqual(second["representative"]["display_label"], "repfallback")
+        self.assertEqual(second["representative"], {"username": "repfallback", "full_name": ""})
         self.assertFalse(second["is_expiring_soon"])
-        self.assertEqual(second["expires_at_order"], "2099-01-01 00:00:00")
+        self.assertEqual(second["expires_at"], "2099-01-01T00:00:00+00:00")
 
     def test_membership_sponsors_api_returns_dues_and_latest_adjustment_reason(self) -> None:
         from core.membership_dues import change_membership_dues
         from core.membership_request_workflow import create_approved_membership_request
 
         self._grant_membership_permission()
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         MembershipType.objects.filter(code="sponsor-standard").update(annual_dues_usd=20000)
 
         discounted_org = Organization.objects.create(name="Discounted Org", representative="")
@@ -214,7 +201,7 @@ class MembershipSponsorsApiTests(TestCase):
 
     def test_membership_sponsors_api_rejects_invalid_query_parameters(self) -> None:
         self._grant_membership_permission()
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = self._reviewer_user(groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP])
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
@@ -225,7 +212,7 @@ class MembershipSponsorsApiTests(TestCase):
             )
 
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(response.json(), {"error": "Invalid query parameters."})
+        self.assertEqual(response.json(), {"ok": False, "error": "Invalid query parameters."})
 
     @override_settings(
         DJANGO_VITE={
@@ -240,7 +227,7 @@ class MembershipSponsorsApiTests(TestCase):
     )
     def test_membership_sponsors_page_renders_vue_shell_contract(self) -> None:
         self._grant_membership_permission()
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = self._reviewer_user(groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP])
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
@@ -251,6 +238,4 @@ class MembershipSponsorsApiTests(TestCase):
         self.assertContains(response, 'data-membership-sponsors-api-url="/api/v1/membership/sponsors"')
         self.assertContains(response, 'data-membership-sponsors-page-size="25"')
         self.assertContains(response, 'data-membership-sponsors-initial-q="sponsor"')
-        self.assertContains(response, 'data-membership-sponsors-organization-detail-url-template="/organization/__organization_id__/"')
-        self.assertContains(response, 'data-membership-sponsors-user-profile-url-template="/user/__username__/"')
         self.assertContains(response, 'src="http://localhost:5173/src/entrypoints/membershipSponsors.ts"')

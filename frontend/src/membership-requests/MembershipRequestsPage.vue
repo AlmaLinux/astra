@@ -1,21 +1,22 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { onMounted, ref } from "vue";
 
-import { useMembershipRequestsTable } from "./composables/useMembershipRequestsTable";
+import { useDataTablesPage, type DataTablesPayload } from "../shared/composables/useDataTablesPage";
+import { buildRouteUrl, readPageParam, readRouteParams, syncHistory } from "../shared/routeQuery";
+import { fillUrlTemplate } from "../shared/urlTemplates";
 import MembershipRequestActionModal from "./components/MembershipRequestActionModal.vue";
 import PendingRequestsTable from "./components/PendingRequestsTable.vue";
 import OnHoldRequestsTable from "./components/OnHoldRequestsTable.vue";
-import type { MembershipRequestActionIntent, MembershipRequestRow, MembershipRequestsBootstrap } from "./types";
-import { membershipRequestTargetContext, replaceTemplateToken } from "./types";
+import type {
+  MembershipActionSuccessEventDetail,
+  MembershipRequestActionIntent,
+  MembershipRequestRow,
+  MembershipRequestsBootstrap,
+  PendingFilterOption,
+} from "./types";
+import { membershipRequestTargetContext } from "./types";
 
 type TableScope = "pending" | "on_hold";
-
-interface MembershipActionSuccessEventDetail {
-  actionUrl?: string;
-  requestStatus?: string;
-  actionKind?: string;
-  payload?: unknown;
-}
 
 interface BulkApproveOnHoldPayload {
   requestIds: number[];
@@ -25,69 +26,70 @@ const props = defineProps<{
   bootstrap: MembershipRequestsBootstrap;
 }>();
 
-function readPageParam(name: string): number {
-  const params = new URLSearchParams(window.location.search);
-  const rawValue = Number.parseInt(params.get(name) || "1", 10);
-  return Number.isNaN(rawValue) || rawValue < 1 ? 1 : rawValue;
-}
+// Why the last action could not hand over to Send Mail for its custom email.
+const actionWarning = ref("");
 
-function syncUrl(pendingPage: number, onHoldPage: number, filter: string): void {
-  const params = new URLSearchParams(window.location.search);
-  if (filter === "all") {
-    params.delete("filter");
-  } else {
-    params.set("filter", filter);
-  }
-  if (pendingPage <= 1) {
-    params.delete("pending_page");
-  } else {
-    params.set("pending_page", String(pendingPage));
-  }
-  if (onHoldPage <= 1) {
-    params.delete("on_hold_page");
-  } else {
-    params.set("on_hold_page", String(onHoldPage));
-  }
-  const query = params.toString();
-  const nextUrl = `${window.location.pathname}${query ? `?${query}` : ""}`;
-  window.history.replaceState(null, "", nextUrl);
-}
+type PendingRequestsPayload = DataTablesPayload<MembershipRequestRow> & {
+  pending_filter?: { selected: string; options: PendingFilterOption[] };
+};
 
-const pendingTable = useMembershipRequestsTable({
+const initialParams = readRouteParams(window.location.href);
+const selectedFilter = ref(initialParams.get("filter") || "all");
+const filterOptions = ref<PendingFilterOption[]>([]);
+
+const pendingTable = useDataTablesPage<MembershipRequestRow, PendingRequestsPayload>({
   url: props.bootstrap.pendingApiUrl,
   pageSize: props.bootstrap.pendingPageSize,
+  idColumn: "request_id",
   orderName: "requested_at",
-  initialPage: readPageParam("pending_page"),
-  initialFilter: new URLSearchParams(window.location.search).get("filter") || "all",
+  orderDir: "asc",
+  initialPage: readPageParam(initialParams, "pending_page"),
+  extraParams: () => ({ queue_filter: selectedFilter.value }),
+  errorMessage: "Failed to load membership requests.",
+  onPayload: (payload) => {
+    if (payload.pending_filter) {
+      selectedFilter.value = payload.pending_filter.selected;
+      filterOptions.value = payload.pending_filter.options;
+    }
+  },
 });
 
-const onHoldTable = useMembershipRequestsTable({
+const onHoldTable = useDataTablesPage<MembershipRequestRow>({
   url: props.bootstrap.onHoldApiUrl,
   pageSize: props.bootstrap.onHoldPageSize,
+  idColumn: "request_id",
   orderName: "on_hold_at",
-  initialPage: readPageParam("on_hold_page"),
+  orderDir: "asc",
+  initialPage: readPageParam(initialParams, "on_hold_page"),
+  errorMessage: "Failed to load membership requests.",
 });
 
-onMounted(async () => {
-  await Promise.all([pendingTable.load(), onHoldTable.load()]);
-  syncUrl(pendingTable.currentPage.value, onHoldTable.currentPage.value, pendingTable.selectedFilter.value);
-});
+function syncUrl(): void {
+  const routeUrl = buildRouteUrl(
+    window.location.pathname,
+    { filter: selectedFilter.value, pending_page: pendingTable.currentPage.value, on_hold_page: onHoldTable.currentPage.value },
+    { defaults: { filter: "all" }, currentUrl: window.location.href },
+  );
+  syncHistory(routeUrl, false);
+}
 
 const activeAction = ref<MembershipRequestActionIntent | null>(null);
 
 async function refreshTables(): Promise<void> {
   await Promise.all([pendingTable.load(), onHoldTable.load()]);
-  syncUrl(pendingTable.currentPage.value, onHoldTable.currentPage.value, pendingTable.selectedFilter.value);
+  syncUrl();
 }
+
+onMounted(refreshTables);
 
 async function refreshPendingTable(): Promise<void> {
   await pendingTable.load();
-  syncUrl(pendingTable.currentPage.value, onHoldTable.currentPage.value, pendingTable.selectedFilter.value);
+  syncUrl();
 }
 
 async function refreshOnHoldTable(): Promise<void> {
   await onHoldTable.load();
-  syncUrl(pendingTable.currentPage.value, onHoldTable.currentPage.value, pendingTable.selectedFilter.value);
+  syncUrl();
 }
 
 async function refreshByScope(scope: TableScope): Promise<void> {
@@ -146,7 +148,7 @@ function onBulkApproveOnHold(payload: BulkApproveOnHoldPayload): void {
 
   const firstRow = selectedRows[0];
   const bulkActionUrls = selectedRows.map((row) => (
-    replaceTemplateToken(props.bootstrap.approveOnHoldTemplate, props.bootstrap.requestIdSentinel, row.request_id)
+    fillUrlTemplate(props.bootstrap.approveOnHoldTemplate, "__request_id__", row.request_id)
   ));
 
   activeAction.value = {
@@ -166,42 +168,41 @@ function closeActionModal(): void {
 }
 
 async function onActionModalSuccess(payload: MembershipActionSuccessEventDetail): Promise<void> {
+  actionWarning.value = payload.payload?.warning ?? "";
   await refreshByScopes(scopesForMembershipAction(payload));
 }
 
 async function onPendingFilterChange(filter: string): Promise<void> {
-  await pendingTable.reloadForFilter(filter);
-  syncUrl(pendingTable.currentPage.value, onHoldTable.currentPage.value, pendingTable.selectedFilter.value);
+  selectedFilter.value = filter;
+  await pendingTable.reloadForPage(1);
+  syncUrl();
 }
 
 async function onPendingPageChange(page: number): Promise<void> {
   await pendingTable.reloadForPage(page);
-  syncUrl(pendingTable.currentPage.value, onHoldTable.currentPage.value, pendingTable.selectedFilter.value);
+  syncUrl();
 }
 
 async function onOnHoldPageChange(page: number): Promise<void> {
   await onHoldTable.reloadForPage(page);
-  syncUrl(pendingTable.currentPage.value, onHoldTable.currentPage.value, pendingTable.selectedFilter.value);
+  syncUrl();
 }
 
 async function onBulkSuccess(payload: { scope: TableScope }): Promise<void> {
   await refreshByScope(payload.scope);
 }
-
-const pendingTotalPages = computed(() => Math.max(1, Math.ceil(pendingTable.totalRows.value / props.bootstrap.pendingPageSize)));
-const onHoldTotalPages = computed(() => Math.max(1, Math.ceil(onHoldTable.totalRows.value / props.bootstrap.onHoldPageSize)));
 </script>
 
 <template>
   <div data-membership-requests-vue-root>
+    <div v-if="actionWarning" class="alert alert-warning" role="status" data-test="membership-requests-action-warning">{{ actionWarning }}</div>
     <PendingRequestsTable
       :bootstrap="bootstrap"
       :rows="pendingTable.rows.value"
       :count="pendingTable.totalRows.value"
-      :filter-options="pendingTable.filterOptions.value"
-      :selected-filter="pendingTable.selectedFilter.value"
+      :filter-options="filterOptions"
+      :selected-filter="selectedFilter"
       :current-page="pendingTable.currentPage.value"
-      :total-pages="pendingTotalPages"
       :page-size="bootstrap.pendingPageSize"
       :is-loading="pendingTable.isLoading.value"
       :error="pendingTable.error.value"
@@ -216,7 +217,6 @@ const onHoldTotalPages = computed(() => Math.max(1, Math.ceil(onHoldTable.totalR
       :rows="onHoldTable.rows.value"
       :count="onHoldTable.totalRows.value"
       :current-page="onHoldTable.currentPage.value"
-      :total-pages="onHoldTotalPages"
       :page-size="bootstrap.onHoldPageSize"
       :is-loading="onHoldTable.isLoading.value"
       :error="onHoldTable.error.value"
@@ -227,7 +227,6 @@ const onHoldTotalPages = computed(() => Math.max(1, Math.ceil(onHoldTable.totalR
     />
     <MembershipRequestActionModal
       :action="activeAction"
-      :csrf-token="bootstrap.csrfToken || ''"
       @close="closeActionModal"
       @success="onActionModalSuccess"
     />

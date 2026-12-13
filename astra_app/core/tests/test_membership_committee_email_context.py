@@ -68,13 +68,6 @@ class MembershipCommitteeEmailContextTests(TestCase):
                 template_name=settings.MEMBERSHIP_EXPIRED_EMAIL_TEMPLATE_NAME,
                 expires_at=None,
                 force=True,
-                extra_context={
-                    "username": "alice",
-                    "first_name": "",
-                    "last_name": "",
-                    "full_name": "",
-                    "email": "alice@example.com",
-                },
             )
 
         queue_mail.assert_called_once()

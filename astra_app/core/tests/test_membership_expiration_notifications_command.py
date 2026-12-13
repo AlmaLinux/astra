@@ -1167,10 +1167,7 @@ class MembershipExpirationNotificationsCommandTests(TestCase):
                 expires_at=expires_at_utc,
             )
 
-            with self.assertLogs(
-                "core.management.commands.membership_expiration_notifications",
-                level="WARNING",
-            ) as logs:
+            with self.assertLogs("core.membership_notifications", level="WARNING") as logs:
                 with patch("core.freeipa.user.FreeIPAUser.get", side_effect=RuntimeError("ipa down")):
                     call_command("membership_expiration_notifications")
 
@@ -1184,7 +1181,10 @@ class MembershipExpirationNotificationsCommandTests(TestCase):
             ).exists()
         )
         self.assertTrue(
-            any("No recipient resolved for organization id=" in line for line in logs.output),
+            any(
+                f"No notification recipient resolved for organization id={organization.pk}" in line
+                for line in logs.output
+            ),
             f"Expected a warning about the missing recipient, got: {logs.output}",
         )
 
@@ -1251,7 +1251,7 @@ class SponsorshipExpiringSoonMattermostTests(TestCase):
             target_organization=organization, membership_type=self.sponsor_type, expires_at=self._expires_in(1)
         )
 
-        with self.assertLogs("core.management.commands.membership_expiration_notifications", level="WARNING"):
+        with self.assertLogs("core.membership_notifications", level="WARNING"):
             send_mock = self._run(rep_user=None)
 
         send_mock.assert_called_once_with(

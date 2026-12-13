@@ -1,13 +1,18 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 
 import { buildChatLink } from "../shared/chatLinks";
+import ConfirmModal from "../shared/components/ConfirmModal.vue";
 import GuardedButton from "../shared/components/GuardedButton.vue";
+import RemoteSelect from "../shared/components/RemoteSelect.vue";
+import SearchInput from "../shared/components/SearchInput.vue";
 import WidgetGrid from "../shared/components/WidgetGrid.vue";
 import WidgetUser from "../shared/components/WidgetUser.vue";
+import { useLatestRequest } from "../shared/composables/useLatestRequest";
+import { useRouteState } from "../shared/composables/useRoutedList";
+import { getJson, postJson } from "../shared/http";
+import { buildRouteUrl, readPageParam, routeQuery, syncHistory } from "../shared/routeQuery";
 import {
-  buildGroupDetailRouteUrl,
-  readGroupDetailRouteState,
   type GroupDetailBootstrap,
   type GroupMemberGroupsPayload,
   type GroupInfoResponse,
@@ -18,10 +23,10 @@ import {
   type GroupLeaderUserItem,
   type GroupMemberItem,
   type GroupMemberGroupItem,
-  type GroupDetailRouteState,
 } from "./types";
-import { fillUrlTemplate } from "../shared/urlTemplates";
-import { normalizeSelect2Results } from "./select2";
+import { plural } from "../shared/plural";
+import { groupChoices, userChoices } from "../shared/selectChoices";
+import { fillUrlTemplate, groupDetailUrl } from "../shared/urlTemplates";
 
 type MemberGridUserItem = {
   kind: "user";
@@ -35,19 +40,6 @@ type MemberGridGroupItem = {
 
 type MemberGridItem = MemberGridUserItem | MemberGridGroupItem;
 
-type JQueryCollection = {
-  select2?: (options?: unknown) => void;
-  on?: (events: string, handler: () => void) => void;
-  trigger?: (event: string) => void;
-  val?: (value?: string | null) => unknown;
-};
-
-type JQueryFunction = ((target: Element | string) => JQueryCollection) & {
-  fn?: {
-    select2?: unknown;
-  };
-};
-
 const props = defineProps<{
   bootstrap: GroupDetailBootstrap;
 }>();
@@ -55,13 +47,12 @@ const props = defineProps<{
 const groupInfo = ref<GroupInfoResponse["group"] | null>(null);
 const leadersPayload = ref<GroupLeadersResponse["leaders"] | null>(null);
 const membersPayload = ref<(GroupMembersResponse["members"] & { member_groups: GroupMemberGroupsPayload }) | null>(null);
-const error = ref("");
 const actionError = ref("");
-const isLoading = ref(false);
-const leadersLoading = ref(false);
-const membersLoading = ref(false);
-const leadersError = ref("");
-const membersError = ref("");
+// Reloads can overlap (e.g. a page change while an action's refresh is in flight); each section
+// only shows its newest answer.
+const { isLoading, error, run: runInfo } = useLatestRequest();
+const { isLoading: leadersLoading, error: leadersError, run: runLeaders } = useLatestRequest();
+const { isLoading: membersLoading, error: membersError, run: runMembers } = useLatestRequest();
 const actionSubmitting = ref(false);
 const q = ref("");
 const currentPage = ref(1);
@@ -119,80 +110,6 @@ function asMemberGridGroup(row: unknown): GroupMemberGroupItem {
   return (row as MemberGridGroupItem).group;
 }
 
-function getJQuery(): JQueryFunction | null {
-  const maybeJQuery = (window as typeof window & { jQuery?: JQueryFunction; $?: JQueryFunction }).jQuery
-    || (window as typeof window & { jQuery?: JQueryFunction; $?: JQueryFunction }).$;
-  return maybeJQuery || null;
-}
-
-function supportsSelect2(jquery: JQueryFunction | null): jquery is JQueryFunction {
-  return Boolean(jquery?.fn && typeof jquery.fn.select2 === "function");
-}
-
-
-function initSponsorSelect2(): void {
-  const jquery = getJQuery();
-  if (!supportsSelect2(jquery)) {
-    return;
-  }
-
-  document.querySelectorAll<HTMLSelectElement>("select.alx-select2").forEach((element) => {
-    if (element.dataset.alxSelect2Initialized === "true") {
-      return;
-    }
-
-    element.dataset.alxSelect2Initialized = "true";
-    const ajaxUrl = String(element.dataset.ajaxUrl || "").trim();
-    const placeholder = String(element.dataset.placeholder || "").trim();
-    const resultKind = String(element.dataset.resultKind || "groups").trim();
-
-    jquery(element).select2?.({
-      width: "100%",
-      allowClear: true,
-      placeholder,
-      minimumInputLength: 1,
-      ajax: {
-        url: ajaxUrl,
-        dataType: "json",
-        delay: 200,
-        data: (params: { term?: string } | undefined) => ({
-          q: params?.term != null ? String(params.term) : "",
-        }),
-        processResults: (payload: unknown) => normalizeSelect2Results(payload, resultKind),
-        cache: true,
-      },
-    });
-    // select2 announces picks through jQuery, which the native @change listeners never
-    // see; forward them. (Forwarding jQuery's own "change" would loop back through jQuery.)
-    jquery(element).on?.("select2:select select2:clear", () => {
-      element.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-  });
-}
-
-function resetSponsorSelect(fieldName: "username" | "group_name"): void {
-  const select = document.querySelector<HTMLSelectElement>(`select[name="${fieldName}"]`);
-  if (!select) {
-    return;
-  }
-
-  Array.from(select.options).forEach((option) => {
-    if (option.value) {
-      option.remove();
-    }
-  });
-
-  const jquery = getJQuery();
-  if (supportsSelect2(jquery)) {
-    jquery(select).val?.(null);
-    jquery(select).trigger?.("change");
-    return;
-  }
-
-  select.value = "";
-  select.dispatchEvent(new Event("change", { bubbles: true }));
-}
-
 function isLeaderGroup(item: GroupLeaderItem): item is GroupLeaderGroupItem {
   return item.kind === "group";
 }
@@ -201,44 +118,22 @@ function isMemberGridGroup(item: MemberGridItem): item is MemberGridGroupItem {
   return item.kind === "group";
 }
 
-function currentRouteState(): GroupDetailRouteState {
-  return {
-    pathname: window.location.pathname,
-    q: q.value,
-    page: currentPage.value,
-    leadersPage: leadersPage.value,
-  };
-}
-
-function applyRouteState(routeState: GroupDetailRouteState): void {
-  q.value = routeState.q;
-  currentPage.value = routeState.page;
-  leadersPage.value = routeState.leadersPage;
-}
-
-function syncUrl(pushState: boolean): void {
-  const nextUrl = buildGroupDetailRouteUrl(currentRouteState());
-  if (pushState) {
-    window.history.pushState(null, "", nextUrl);
-    return;
-  }
-  window.history.replaceState(null, "", nextUrl);
-}
+const { routeUrl } = useRouteState({
+  routeValues: () => ({ q: q.value, page: currentPage.value, leaders_page: leadersPage.value }),
+  applyRoute: (params) => {
+    q.value = params.get("q") || "";
+    currentPage.value = readPageParam(params);
+    leadersPage.value = readPageParam(params, "leaders_page");
+  },
+  load,
+});
 
 function buildPageHref(pageNumber: number): string {
-  const routeState = currentRouteState();
-  routeState.page = pageNumber;
-  return buildGroupDetailRouteUrl(routeState);
+  return routeUrl({ page: pageNumber });
 }
 
 function buildLeadersPageHref(pageNumber: number): string {
-  const routeState = currentRouteState();
-  routeState.leadersPage = pageNumber;
-  return buildGroupDetailRouteUrl(routeState);
-}
-
-function groupDetailHref(groupName: string): string {
-  return fillUrlTemplate(props.bootstrap.detailUrlTemplate, "__group_name__", groupName);
+  return routeUrl({ leaders_page: pageNumber });
 }
 
 function groupEditHref(groupName: string): string {
@@ -396,205 +291,68 @@ function sponsorGroupActions(groupName: string): Array<{
   ];
 }
 
-function getCsrfToken(): string {
-  const cookies = document.cookie.split(";");
-  for (const cookie of cookies) {
-    const trimmed = cookie.trim();
-    if (trimmed.startsWith("csrftoken=")) {
-      return decodeURIComponent(trimmed.slice("csrftoken=".length));
-    }
-  }
-  return "";
-}
-
-function membersApiQuery(): string {
-  const params = new URLSearchParams();
-  if (q.value) {
-    params.set("q", q.value);
-  }
-  if (currentPage.value > 1) {
-    params.set("page", String(currentPage.value));
-  }
-  const query = params.toString();
-  return query ? `?${query}` : "";
-}
-
-function leadersApiQuery(): string {
-  const params = new URLSearchParams();
-  if (leadersPage.value > 1) {
-    params.set("page", String(leadersPage.value));
-  }
-  const query = params.toString();
-  return query ? `?${query}` : "";
-}
-
 async function load(pushState: boolean): Promise<void> {
-  isLoading.value = true;
-  error.value = "";
-
-  try {
-    const [groupInfoLoaded] = await Promise.all([
-      loadGroupInfo(),
-      loadLeaders(false),
-      loadMembers(false),
-    ]);
-
-    if (!groupInfoLoaded) {
-      error.value = "Unable to load group details right now.";
-      return;
-    }
-
-    syncUrl(pushState);
-  } catch {
-    error.value = "Unable to load group details right now.";
-  } finally {
-    isLoading.value = false;
+  const [groupInfoLoaded] = await Promise.all([
+    runInfo(
+      () => getJson<GroupInfoResponse>(props.bootstrap.infoApiUrl),
+      (data) => {
+        groupInfo.value = data.group;
+      },
+      "Unable to load group details right now.",
+    ),
+    loadLeaders(false),
+    loadMembers(false),
+  ]);
+  if (groupInfoLoaded) {
+    syncHistory(routeUrl(), pushState);
   }
 }
 
-async function loadGroupInfo(): Promise<boolean> {
-  try {
-    const response = await fetch(props.bootstrap.infoApiUrl, {
-      headers: { Accept: "application/json" },
-      credentials: "same-origin",
-    });
-    if (!response.ok) {
-      return false;
-    }
-
-    const groupInfoData = (await response.json()) as GroupInfoResponse;
-    groupInfo.value = groupInfoData.group;
-    return true;
-  } catch {
-    return false;
-  }
+async function loadLeaders(pushState: boolean): Promise<void> {
+  const query = routeQuery(buildRouteUrl("/", { page: leadersPage.value }));
+  await runLeaders(
+    () => getJson<GroupLeadersResponse>(`${props.bootstrap.leadersApiUrl}${query}`),
+    (data) => {
+      leadersPayload.value = data.leaders;
+      leadersPage.value = data.leaders.pagination.page;
+      if (pushState) {
+        syncHistory(routeUrl(), true);
+      }
+    },
+    "Unable to load team leads right now.",
+  );
 }
 
-// Reloads can overlap (e.g. a page change while an action's refresh is in flight); only
-// the newest request may update the page, so a slow, outdated answer can't replace it.
-let leadersRequestId = 0;
-let membersRequestId = 0;
-
-async function loadLeaders(pushState: boolean): Promise<boolean> {
-  const requestId = ++leadersRequestId;
-  leadersLoading.value = true;
-  leadersError.value = "";
-
-  try {
-    const response = await fetch(`${props.bootstrap.leadersApiUrl}${leadersApiQuery()}`, {
-      headers: { Accept: "application/json" },
-      credentials: "same-origin",
-    });
-    if (requestId !== leadersRequestId) {
-      return true;
-    }
-    if (!response.ok) {
-      leadersError.value = "Unable to load team leads right now.";
-      return false;
-    }
-
-    const leadersData = (await response.json()) as GroupLeadersResponse;
-    if (requestId !== leadersRequestId) {
-      return true;
-    }
-    leadersPayload.value = leadersData.leaders;
-    leadersPage.value = leadersData.leaders.pagination.page;
-    if (pushState) {
-      syncUrl(true);
-    }
-    return true;
-  } catch {
-    if (requestId === leadersRequestId) {
-      leadersError.value = "Unable to load team leads right now.";
-    }
-    return false;
-  } finally {
-    if (requestId === leadersRequestId) {
-      leadersLoading.value = false;
-    }
-  }
-}
-
-async function loadMembers(pushState: boolean): Promise<boolean> {
-  const requestId = ++membersRequestId;
-  membersLoading.value = true;
-  membersError.value = "";
-
-  try {
-    const response = await fetch(`${props.bootstrap.membersApiUrl}${membersApiQuery()}`, {
-      headers: { Accept: "application/json" },
-      credentials: "same-origin",
-    });
-    if (requestId !== membersRequestId) {
-      return true;
-    }
-    if (!response.ok) {
-      membersError.value = "Unable to load members right now.";
-      return false;
-    }
-
-    const membersData = (await response.json()) as GroupMembersResponse;
-    if (requestId !== membersRequestId) {
-      return true;
-    }
-    membersPayload.value = {
-      ...membersData.members,
-      member_groups: membersData.member_groups,
-    };
-    q.value = membersData.members.q;
-    currentPage.value = membersData.members.pagination.page;
-    if (pushState) {
-      syncUrl(true);
-    }
-    return true;
-  } catch {
-    if (requestId === membersRequestId) {
-      membersError.value = "Unable to load members right now.";
-    }
-    return false;
-  } finally {
-    if (requestId === membersRequestId) {
-      membersLoading.value = false;
-    }
-  }
+async function loadMembers(pushState: boolean): Promise<void> {
+  const query = routeQuery(buildRouteUrl("/", { q: q.value, page: currentPage.value }));
+  await runMembers(
+    () => getJson<GroupMembersResponse>(`${props.bootstrap.membersApiUrl}${query}`),
+    (data) => {
+      membersPayload.value = { ...data.members, member_groups: data.member_groups };
+      q.value = data.members.q;
+      currentPage.value = data.members.pagination.page;
+      if (pushState) {
+        syncHistory(routeUrl(), true);
+      }
+    },
+    "Unable to load members right now.",
+  );
 }
 
 async function postAction(action: string, options?: { username?: string; groupName?: string }): Promise<void> {
   actionSubmitting.value = true;
   actionError.value = "";
-
-  try {
-    const payload: { action: string; username?: string; group_name?: string } = { action };
-    if (options?.username) {
-      payload.username = options.username;
-    }
-    if (options?.groupName) {
-      payload.group_name = options.groupName;
-    }
-
-    const response = await fetch(props.bootstrap.actionUrl, {
-      method: "POST",
-      headers: {
-        Accept: "application/json",
-        "Content-Type": "application/json",
-        "X-CSRFToken": getCsrfToken(),
-      },
-      credentials: "same-origin",
-      body: JSON.stringify(payload),
-    });
-
-    const responsePayload = (await response.json()) as { ok?: boolean; error?: string };
-    if (!response.ok || responsePayload.ok === false) {
-      actionError.value = responsePayload.error || "Unable to apply this action right now.";
-      return;
-    }
-
+  const result = await postJson(
+    props.bootstrap.actionUrl,
+    { action, username: options?.username || undefined, group_name: options?.groupName || undefined },
+    "Unable to apply this action right now.",
+  );
+  if (result.ok) {
     await load(false);
-  } catch {
-    actionError.value = "Unable to apply this action right now.";
-  } finally {
-    actionSubmitting.value = false;
+  } else {
+    actionError.value = result.error;
   }
+  actionSubmitting.value = false;
 }
 
 async function onMemberPageChange(pageNumber: number): Promise<void> {
@@ -612,11 +370,6 @@ async function onMemberSearch(): Promise<void> {
   await loadMembers(true);
 }
 
-async function clearMemberSearch(): Promise<void> {
-  q.value = "";
-  await onMemberSearch();
-}
-
 async function addMemberAction(event: Event): Promise<void> {
   event.preventDefault();
   if (!addMemberUsername.value.trim()) {
@@ -624,7 +377,6 @@ async function addMemberAction(event: Event): Promise<void> {
   }
   await postAction("add_member", { username: addMemberUsername.value.trim() });
   addMemberUsername.value = "";
-  resetSponsorSelect("username");
 }
 
 async function addMemberGroupAction(event: Event): Promise<void> {
@@ -634,25 +386,6 @@ async function addMemberGroupAction(event: Event): Promise<void> {
   }
   await postAction("add_member_group", { groupName: addMemberGroupName.value.trim() });
   addMemberGroupName.value = "";
-  resetSponsorSelect("group_name");
-}
-
-function onAddMemberSelectionChange(event: Event): void {
-  const select = event.target as HTMLSelectElement | null;
-  if (!select) {
-    return;
-  }
-
-  addMemberUsername.value = String(select.value || "").trim();
-}
-
-function onAddMemberGroupSelectionChange(event: Event): void {
-  const select = event.target as HTMLSelectElement | null;
-  if (!select) {
-    return;
-  }
-
-  addMemberGroupName.value = String(select.value || "").trim();
 }
 
 function openConfirmModal(action: string, username?: string, groupName?: string): void {
@@ -746,27 +479,6 @@ function confirmModalBody(): string {
   }
   return "Are you sure you want to continue?";
 }
-
-watch(
-  () => groupInfo.value?.is_sponsor,
-  async (isSponsor) => {
-    if (!isSponsor) {
-      return;
-    }
-    await nextTick();
-    initSponsorSelect2();
-  },
-  { flush: "post" },
-);
-
-onMounted(async () => {
-  applyRouteState(readGroupDetailRouteState(window.location.href));
-  window.addEventListener("popstate", () => {
-    applyRouteState(readGroupDetailRouteState(window.location.href));
-    void load(false);
-  });
-  await load(false);
-});
 </script>
 
 <template>
@@ -778,7 +490,7 @@ onMounted(async () => {
       <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
         <h1 class="m-0">
           Group: {{ groupInfo.cn }}
-          <small class="text-muted">({{ membersCount }} member{{ membersCount === 1 ? "" : "s" }})</small>
+          <small class="text-muted">({{ membersCount }} {{ plural(membersCount, "member") }})</small>
         </h1>
         <button
           v-if="groupInfo.is_member"
@@ -865,18 +577,17 @@ onMounted(async () => {
               <form class="mb-2" data-member-user-form="true" @submit.prevent="addMemberAction">
                 <div class="d-flex align-items-stretch" style="gap: .5rem;">
                   <div class="flex-grow-1" style="min-width: 0;">
-                    <select
+                    <RemoteSelect
                       name="username"
-                      class="form-select alx-select2"
-                      data-result-kind="users"
-                      :data-ajax-url="bootstrap.userSearchApiUrl"
-                      data-placeholder="Add member by username"
+                      :value="addMemberUsername"
+                      label=""
+                      :ajax-url="bootstrap.userSearchApiUrl"
+                      placeholder="Add member by username"
+                      :minimum-input-length="1"
+                      :to-choices="userChoices"
                       :disabled="actionSubmitting"
-                      @change="onAddMemberSelectionChange"
-                    >
-                      <!-- Only the placeholder: select2 owns the picked options, and resets them after an add. -->
-                      <option value=""></option>
-                    </select>
+                      @change="addMemberUsername = $event.id"
+                    />
                   </div>
                   <GuardedButton
                     class="btn btn-primary"
@@ -892,18 +603,17 @@ onMounted(async () => {
               <form class="mb-2" data-member-group-form="true" @submit.prevent="addMemberGroupAction">
                 <div class="d-flex align-items-stretch" style="gap: .5rem;">
                   <div class="flex-grow-1" style="min-width: 0;">
-                    <select
+                    <RemoteSelect
                       name="group_name"
-                      class="form-select alx-select2"
-                      data-result-kind="groups"
-                      :data-ajax-url="bootstrap.groupSearchApiUrl"
-                      data-placeholder="Add member group by name"
+                      :value="addMemberGroupName"
+                      label=""
+                      :ajax-url="bootstrap.groupSearchApiUrl"
+                      placeholder="Add member group by name"
+                      :minimum-input-length="1"
+                      :to-choices="groupChoices"
                       :disabled="actionSubmitting"
-                      @change="onAddMemberGroupSelectionChange"
-                    >
-                      <!-- Only the placeholder: select2 owns the picked options, and resets them after an add. -->
-                      <option value=""></option>
-                    </select>
+                      @change="addMemberGroupName = $event.id"
+                    />
                   </div>
                   <GuardedButton
                     class="btn btn-primary"
@@ -935,7 +645,7 @@ onMounted(async () => {
       <!-- Team Leads section (full width below columns) -->
       <div class="card">
         <div class="card-header">
-          <h3 class="card-title">Team Lead{{ (leadersPagination?.count || 0) === 1 ? "" : "s" }}</h3>
+          <h3 class="card-title">{{ plural(leadersPagination?.count ?? 0, "Team Lead") }}</h3>
         </div>
         <div class="card-body">
           <WidgetGrid
@@ -962,7 +672,7 @@ onMounted(async () => {
                 >
                   <i :class="action.iconClass" />
                 </button>
-                <a :href="groupDetailHref(asLeaderGroup(item).cn)" class="card" style="text-decoration: none; color: inherit;">
+                <a :href="groupDetailUrl(asLeaderGroup(item).cn)" class="card" style="text-decoration: none; color: inherit;">
                   <div class="card-body">
                     <h5 class="card-title">{{ asLeaderGroup(item).cn }}</h5>
                     <p class="card-text small text-muted">Group</p>
@@ -986,31 +696,16 @@ onMounted(async () => {
       <!-- Members section (full width) -->
       <div class="card">
         <div class="card-header d-flex align-items-center" style="gap: .5rem;">
-          <h3 class="card-title mb-0">Member{{ membersCount === 1 ? "" : "s" }}</h3>
+          <h3 class="card-title mb-0">{{ plural(membersCount, "Member") }}</h3>
           <div class="card-tools ms-auto">
-            <form method="get" class="input-group input-group-sm" style="width: 220px;" @submit.prevent="onMemberSearch">
-              <input
-                v-model="q"
-                type="text"
-                name="q"
-                class="form-control float-end"
-                placeholder="Search members..."
-                aria-label="Search members"
-              >
-              <button
-                v-if="q"
-                type="button"
-                class="btn btn-outline-secondary"
-                aria-label="Clear search"
-                title="Clear search filter"
-                @click="clearMemberSearch"
-              >
-                <i class="fas fa-times" />
-              </button>
-              <button type="submit" class="btn btn-outline-secondary" aria-label="Search" title="Search group members">
-                <i class="fas fa-search" />
-              </button>
-            </form>
+            <SearchInput
+              v-model="q"
+              name="q"
+              placeholder="Search members..."
+              label="Search members"
+              submit-title="Search group members"
+              @submit="onMemberSearch"
+            />
           </div>
         </div>
 
@@ -1039,7 +734,7 @@ onMounted(async () => {
                 >
                   <i :class="action.iconClass" />
                 </button>
-                <a :href="groupDetailHref(asMemberGridGroup(item).cn)" class="card" style="text-decoration: none; color: inherit;">
+                <a :href="groupDetailUrl(asMemberGridGroup(item).cn)" class="card" style="text-decoration: none; color: inherit;">
                   <div class="card-body d-flex flex-column">
                     <h5 class="card-title">{{ asMemberGridGroup(item).cn }}</h5>
                     <p class="card-text small text-muted mb-0">Group</p>
@@ -1060,31 +755,18 @@ onMounted(async () => {
           </div>
         </div>
 
-      <div
+      <ConfirmModal
         v-if="confirmModalOpen"
         :id="confirmModalId()"
-        class="modal d-block"
-        tabindex="-1"
-        role="dialog"
-        style="background: rgba(0, 0, 0, 0.5);"
-        @click.self="closeConfirmModal"
+        :title="confirmModalTitle()"
+        confirm-label="Confirm"
+        confirm-class="btn-primary"
+        :busy="actionSubmitting"
+        @confirm="confirmAndAct"
+        @close="closeConfirmModal"
       >
-        <div class="modal-dialog" role="document">
-          <div class="modal-content">
-            <div class="modal-header">
-              <h5 class="modal-title">{{ confirmModalTitle() }}</h5>
-              <button type="button" class="btn-close" aria-label="Close" @click="closeConfirmModal"></button>
-            </div>
-            <div class="modal-body">
-              <p class="mb-0">{{ confirmModalBody() }}</p>
-            </div>
-            <div class="modal-footer d-flex justify-content-between">
-              <button type="button" class="btn btn-secondary" @click="closeConfirmModal">Cancel</button>
-              <button type="button" class="btn btn-primary" :disabled="actionSubmitting" @click="confirmAndAct">Confirm</button>
-            </div>
-          </div>
-        </div>
-      </div>
+        <p class="mb-0">{{ confirmModalBody() }}</p>
+      </ConfirmModal>
     </template>
   </div>
 </template>

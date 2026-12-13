@@ -1,6 +1,7 @@
 import { mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import UserProfileMembershipPanel from "../UserProfileMembershipPanel.vue";
 import UserProfilePage from "../UserProfilePage.vue";
 import type { UserProfileBootstrap, UserProfileResponse } from "../types";
 
@@ -23,25 +24,11 @@ const bootstrap: UserProfileBootstrap = {
   settingsEmailsUrl: "/settings/?tab=emails",
   membershipHistoryUrlTemplate: "/membership/log/__username__/?username=__username__",
   membershipRequestUrl: "/membership/request/",
-  membershipRequestDetailUrlTemplate: "/membership/request/__request_id__/",
   membershipManagement: {
-    updateUrlTemplate: "/membership/__membership_id__/update/",
-    terminateUrlTemplate: "/membership/__membership_id__/terminate/",
-    csrfToken: "csrf-token",
-    nextUrl: "/user/alice/",
+    updateUrlTemplate: "/api/v1/membership/__membership_id__/update",
+    terminateUrlTemplate: "/api/v1/membership/__membership_id__/terminate",
   },
-  membershipNotes: {
-    summaryUrl: "/api/v1/membership-notes/aggregate/summary/?target_type=user&target=alice",
-    detailUrl: "/api/v1/membership-notes/aggregate/?target_type=user&target=alice",
-    addUrl: "/api/v1/membership-notes/aggregate/add/",
-    csrfToken: "csrf-token",
-    nextUrl: "/user/alice/",
-    canView: false,
-    canWrite: false,
-    targetType: "user",
-    target: "",
-  },
-  groupDetailUrlTemplate: "/group/__group_name__/",
+  membershipNotes: null,
   agreementsUrlTemplate: "/settings/?tab=agreements&agreement=__agreement_cn__",
   agreementDetailUrlTemplate: "/agreements/__agreement_cn__/",
 };
@@ -49,60 +36,59 @@ const bootstrap: UserProfileBootstrap = {
 function makePayload(overrides: Partial<UserProfileResponse> = {}): UserProfileResponse {
   const payload: UserProfileResponse = {
     summary: {
-      fullName: "Alice User",
+      full_name: "Alice User",
       username: "alice",
       email: "alice@example.test",
-      avatarUrl: "",
-      viewerIsMembershipCommittee: false,
-      countryCode: "",
+      avatar_url: "",
+      viewer_is_membership_committee: false,
+      country_code: "",
       pronouns: "she/her",
       locale: "en_US",
-      timezoneName: "UTC",
-      ircNicks: ["alice"],
-      socialProfiles: [],
-      websiteUrls: [],
-      rssUrls: [],
-      rhbzEmail: "",
-      githubUsername: "alice",
-      gitlabUsername: "",
-      gpgKeys: [],
-      sshKeys: [],
-      isSelf: true,
+      timezone_name: "UTC",
+      irc_nicks: ["alice"],
+      social_profiles: [],
+      website_urls: [],
+      rss_urls: [],
+      rhbz_email: "",
+      github_username: "alice",
+      gitlab_username: "",
+      gpg_keys: [],
+      ssh_keys: [],
+      is_self: true,
     },
     groups: {
       username: "alice",
       groups: [{ cn: "infra", role: "member" }],
       agreements: ["Code of Conduct"],
-      missingAgreements: [],
-      isSelf: true,
+      missing_agreements: [],
+      is_self: true,
     },
     membership: {
-      showCard: true,
+      show_card: true,
       username: "alice",
-      canViewHistory: true,
-      canRequestAny: true,
-      isOwner: true,
+      can_view_history: true,
+      can_request_any: true,
+      is_owner: true,
       entries: [
         {
           kind: "membership",
           key: "membership-individual",
-          requestId: null,
-          membershipType: { name: "Individual", code: "individual", description: "" },
-          createdAt: "2024-01-15T12:00:00Z",
-          expiresAt: "2027-01-15T12:00:00Z",
-          isExpiringSoon: false,
-          canRenew: false,
-          canRequestTierChange: false,
-          canManage: false,
+          request_id: null,
+          membership_type: { name: "Individual", code: "individual", description: "" },
+          created_at: "2024-01-15T12:00:00Z",
+          expires_at: "2027-01-15T12:00:00Z",
+          is_expiring_soon: false,
+          can_renew: false,
+          can_request_tier_change: false,
+          can_manage: false,
         },
       ],
-      pendingEntries: [],
+      pending_entries: [],
     },
-    accountSetup: {
-      requiredActions: [{ id: "country-code-missing-alert" }],
-      requiredIsRfi: false,
-      recommendedActions: [],
-      recommendedDismissKey: "",
+    account_setup: {
+      required_actions: [{ id: "country-code-missing-alert" }],
+      required_is_rfi: false,
+      recommended_actions: [],
     },
   };
 
@@ -154,20 +140,34 @@ describe("UserProfilePage", () => {
     expect(wrapper.find('a[href="/group/infra/"]').exists()).toBe(true);
   });
 
+  it("shows a saved membership change and reloads the profile", async () => {
+    const fetchMock = stubProfileFetch(makePayload());
+    const wrapper = mount(UserProfilePage, {
+      props: { bootstrap },
+    });
+    await flushPromises();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    wrapper.getComponent(UserProfileMembershipPanel).vm.$emit("membershipChanged", "Membership terminated.");
+    await flushPromises();
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(wrapper.get('[data-test="user-profile-action-message"]').text()).toBe("Membership terminated.");
+  });
+
   it("renders the fuller account setup alert copy for required and recommended actions", async () => {
     stubProfileFetch(
       makePayload({
-        accountSetup: {
-          requiredActions: [
-            { id: "coc-not-signed-alert", agreementCn: "community-code-of-conduct" },
+        account_setup: {
+          required_actions: [
+            { id: "coc-not-signed-alert", agreement_cn: "community-code-of-conduct" },
             { id: "country-code-missing-alert" },
             { id: "email-blacklisted-alert" },
-            { id: "membership-action-required-alert", requestId: 42 },
-            { id: "sponsorship-action-required-alert", requestId: 43 },
+            { id: "membership-action-required-alert", request_id: 42 },
+            { id: "sponsorship-action-required-alert", request_id: 43 },
           ],
-          requiredIsRfi: true,
-          recommendedActions: [{ id: "membership-request-recommended-alert" }],
-          recommendedDismissKey: "",
+          required_is_rfi: true,
+          recommended_actions: [{ id: "membership-request-recommended-alert" }],
         },
       }),
     );
@@ -193,15 +193,13 @@ describe("UserProfilePage", () => {
   });
 
   it("hides the recommended alert when it was previously dismissed", async () => {
-    const dismissKey = "astra:profile-recommended-dismissed:alice";
-    localStorage.setItem(dismissKey, "1");
+    localStorage.setItem("astra:profile-recommended-dismissed:alice", "1");
     stubProfileFetch(
       makePayload({
-        accountSetup: {
-          requiredActions: [],
-          requiredIsRfi: false,
-          recommendedActions: [{ id: "membership-request-recommended-alert" }],
-          recommendedDismissKey: dismissKey,
+        account_setup: {
+          required_actions: [],
+          required_is_rfi: false,
+          recommended_actions: [{ id: "membership-request-recommended-alert" }],
         },
       }),
     );
@@ -223,7 +221,7 @@ describe("UserProfilePage", () => {
       makePayload({
         summary: {
           ...makePayload().summary,
-          timezoneName: "UTC",
+          timezone_name: "UTC",
         },
       }),
     );
@@ -239,12 +237,12 @@ describe("UserProfilePage", () => {
     expect(wrapper.find("#user-time").text()).toBe("Thursday 12:34:56");
   });
 
-  it("hides the live clock when timezoneName is empty", async () => {
+  it("hides the live clock when timezone_name is empty", async () => {
     stubProfileFetch(
       makePayload({
         summary: {
           ...makePayload().summary,
-          timezoneName: "",
+          timezone_name: "",
         },
       }),
     );

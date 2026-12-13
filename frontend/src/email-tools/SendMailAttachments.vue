@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from "vue";
 
+import { postForm } from "../shared/http";
 import type { SendMailAttachment } from "./types";
 
 // Kept in its own component: the Send Mail form's inputs are uncontrolled, and any
@@ -8,7 +9,6 @@ import type { SendMailAttachment } from "./types";
 const props = defineProps<{
   initialAttachments: SendMailAttachment[];
   uploadUrl: string;
-  csrfToken: string;
 }>();
 
 const attachments = ref<SendMailAttachment[]>([...props.initialAttachments]);
@@ -33,26 +33,13 @@ async function upload(event: Event): Promise<void> {
     body.append("attachment", attachment.token);
   }
 
-  error.value = "";
   isUploading.value = true;
-  try {
-    const response = await fetch(props.uploadUrl, {
-      method: "POST",
-      headers: { Accept: "application/json", "X-CSRFToken": props.csrfToken },
-      body,
-      credentials: "same-origin",
-    });
-    const result = (await response.json().catch(() => ({}))) as { attachments?: SendMailAttachment[]; error?: string };
-    if (!response.ok || !result.attachments) {
-      error.value = result.error || "Unable to attach the file.";
-      return;
-    }
-    attachments.value = [...attachments.value, ...result.attachments];
-  } catch {
-    error.value = "Unable to attach the file.";
-  } finally {
-    isUploading.value = false;
-    input.value = "";
+  const result = await postForm<{ attachments: SendMailAttachment[] }>(props.uploadUrl, body, "Unable to attach the file.");
+  isUploading.value = false;
+  input.value = "";
+  error.value = result.error;
+  if (result.ok) {
+    attachments.value = [...attachments.value, ...result.data!.attachments];
   }
 }
 

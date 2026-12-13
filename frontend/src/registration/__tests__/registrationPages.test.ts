@@ -9,11 +9,10 @@ import type { RegisterActivateBootstrap, RegisterConfirmBootstrap, RegisterPageB
 describe("registration pages", () => {
   it("renders the register page from a data-only payload", () => {
     const bootstrap: RegisterPageBootstrap = {
-      apiUrl: "",
       loginUrl: "/login/",
       registerUrl: "/register/?invite=invite-token",
       submitUrl: "/register/",
-      initialPayload: {
+      payload: {
         registrationOpen: true,
         form: {
           isBound: false,
@@ -39,12 +38,36 @@ describe("registration pages", () => {
     expect(wrapper.get("#id_email").attributes("autocomplete")).toBe("email");
   });
 
+  it("keeps an incomplete registration on the page and shows what is missing", () => {
+    const bootstrap: RegisterPageBootstrap = {
+      loginUrl: "/login/",
+      registerUrl: "/register/",
+      submitUrl: "/register/",
+      payload: {
+        registrationOpen: true,
+        form: {
+          isBound: false,
+          nonFieldErrors: [],
+          fields: [{ name: "username", id: "id_username", widget: "text", value: "", required: true, disabled: false, errors: [], attrs: {} }],
+        },
+      },
+    };
+    const wrapper = mount(RegistrationPage, { props: { bootstrap }, attachTo: document.body });
+    const formElement = wrapper.get("form").element;
+
+    const submit = new Event("submit", { cancelable: true });
+    formElement.dispatchEvent(submit);
+
+    expect(submit.defaultPrevented).toBe(true);
+    expect(formElement.classList).toContain("was-validated");
+    wrapper.unmount();
+  });
+
   it("renders the confirm page from a data-only payload", () => {
     const bootstrap: RegisterConfirmBootstrap = {
-      apiUrl: "",
       submitUrl: "/register/confirm/?username=alice",
       loginUrl: "/login/",
-      initialPayload: {
+      payload: {
         username: "alice",
         email: "alice@example.com",
         form: {
@@ -67,10 +90,9 @@ describe("registration pages", () => {
 
   it("renders the activate page from a data-only payload", () => {
     const bootstrap: RegisterActivateBootstrap = {
-      apiUrl: "",
       submitUrl: "/register/activate/?token=abc",
       startOverUrl: "/register/",
-      initialPayload: {
+      payload: {
         username: "alice",
         form: {
           isBound: false,

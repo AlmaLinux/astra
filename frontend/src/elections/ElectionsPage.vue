@@ -1,15 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, ref } from "vue";
 
-import {
-  buildElectionsRouteUrl,
-  readElectionsRouteState,
-  type ElectionsBootstrap,
-  type ElectionsResponse,
-  type ElectionsRouteState,
-  type ElectionListItem,
-} from "./types";
-import { fillUrlTemplate } from "../shared/urlTemplates";
+import { electionStatusLabel, type ElectionsBootstrap, type ElectionsResponse, type ElectionListItem } from "./types";
+import PaginationNav from "../shared/components/PaginationNav.vue";
+import { useRoutedList } from "../shared/composables/useRoutedList";
+import { formatUtcDateTime } from "../shared/dateFormatting";
+import type { PaginationPayload } from "../shared/pagination";
+import { readPageParam } from "../shared/routeQuery";
+import { electionDetailUrl, fillUrlTemplate } from "../shared/urlTemplates";
 
 const props = defineProps<{
   bootstrap: ElectionsBootstrap;
@@ -17,46 +15,43 @@ const props = defineProps<{
 
 const rows = ref<ElectionListItem[]>([]);
 const currentPage = ref(1);
-const canManageElections = ref(false);
-const isLoading = ref(false);
-const error = ref("");
+const pagination = ref<PaginationPayload | null>(null);
+const { isLoading, error, routeUrl, load } = useRoutedList<ElectionsResponse>({
+  apiUrl: props.bootstrap.apiUrl,
+  routeValues: () => ({ page: currentPage.value }),
+  applyRoute: (params) => {
+    currentPage.value = readPageParam(params);
+  },
+  onPayload: (payload) => {
+    rows.value = payload.items;
+    pagination.value = payload.pagination;
+    currentPage.value = payload.pagination.page;
+  },
+  errorMessage: "Unable to load elections right now.",
+});
 
 const openRows = computed(() => rows.value.filter((row) => row.status === "open" || row.status === "draft"));
 const pastRows = computed(() => rows.value.filter((row) => row.status === "closed" || row.status === "tallied"));
 
-function currentRouteState(): ElectionsRouteState {
-  return {
-    pathname: window.location.pathname,
-    page: currentPage.value,
-  };
+function pageHref(page: number): string {
+  return routeUrl({ page });
 }
 
-function applyRouteState(routeState: ElectionsRouteState): void {
-  currentPage.value = routeState.page;
-}
-
-function syncUrl(pushState: boolean): void {
-  const nextUrl = buildElectionsRouteUrl(currentRouteState());
-  if (pushState) {
-    window.history.pushState(null, "", nextUrl);
-    return;
-  }
-  window.history.replaceState(null, "", nextUrl);
+async function onPageChange(pageNumber: number): Promise<void> {
+  currentPage.value = pageNumber;
+  await load(true);
 }
 
 function electionHref(row: ElectionListItem): string {
-  if (row.status === "draft" && canManageElections.value) {
+  // The API lists drafts to election managers only, and drafts are edited rather than viewed.
+  if (row.status === "draft") {
     return fillUrlTemplate(props.bootstrap.editUrlTemplate, "__election_id__", row.id);
   }
-  return fillUrlTemplate(props.bootstrap.detailUrlTemplate, "__election_id__", row.id);
+  return electionDetailUrl(row.id);
 }
 
 function formatWindow(row: ElectionListItem): string {
-  return `${formatDate(row.start_datetime)} UTC → ${formatDate(row.end_datetime)} UTC`;
-}
-
-function formatDate(value: string): string {
-  return value.replace("T", " ").replace(/([+-]\d\d:\d\d|Z)$/, "").slice(0, 16);
+  return `${formatUtcDateTime(row.start_datetime)} → ${formatUtcDateTime(row.end_datetime)}`;
 }
 
 function statusBadgeClass(status: string): string {
@@ -69,43 +64,6 @@ function statusBadgeClass(status: string): string {
   return "badge text-bg-secondary";
 }
 
-async function load(pushState: boolean): Promise<void> {
-  isLoading.value = true;
-  error.value = "";
-
-  try {
-    const routeUrl = buildElectionsRouteUrl(currentRouteState());
-    const query = routeUrl.includes("?") ? routeUrl.slice(routeUrl.indexOf("?")) : "";
-    const response = await fetch(`${props.bootstrap.apiUrl}${query}`, {
-      headers: { Accept: "application/json" },
-      credentials: "same-origin",
-    });
-
-    if (!response.ok) {
-      error.value = "Unable to load elections right now.";
-      return;
-    }
-
-    const payload = (await response.json()) as ElectionsResponse;
-    rows.value = payload.items;
-    currentPage.value = payload.pagination.page;
-    canManageElections.value = payload.can_manage_elections;
-    syncUrl(pushState);
-  } catch {
-    error.value = "Unable to load elections right now.";
-  } finally {
-    isLoading.value = false;
-  }
-}
-
-onMounted(async () => {
-  applyRouteState(readElectionsRouteState(window.location.href));
-  window.addEventListener("popstate", () => {
-    applyRouteState(readElectionsRouteState(window.location.href));
-    void load(false);
-  });
-  await load(false);
-});
 </script>
 
 <template>
@@ -131,7 +89,7 @@ onMounted(async () => {
                     <div class="fw-bold">{{ election.name }}</div>
                     <div class="text-muted small">{{ formatWindow(election) }}</div>
                   </div>
-                  <span :class="statusBadgeClass(election.status)">{{ election.status }}</span>
+                  <span :class="statusBadgeClass(election.status)">{{ electionStatusLabel(election.status) }}</span>
                 </a>
               </template>
               <div v-else class="list-group-item text-muted mb-0">No open elections.</div>
@@ -169,11 +127,13 @@ onMounted(async () => {
                     <div class="fw-bold">{{ election.name }}</div>
                     <div class="text-muted small">{{ formatWindow(election) }}</div>
                   </div>
-                  <span class="badge text-bg-secondary">{{ election.status }}</span>
+                  <span class="badge text-bg-secondary">{{ electionStatusLabel(election.status) }}</span>
                 </a>
               </template>
               <div v-else class="list-group-item text-muted mb-0">No past elections.</div>
             </div>
+            <!-- The API pages the whole list, open and past elections together, newest first. -->
+            <PaginationNav class="mt-2" :pagination="pagination" :build-page-href="pageHref" @page-change="onPageChange" />
           </div>
         </div>
       </div>

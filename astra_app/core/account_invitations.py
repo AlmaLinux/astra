@@ -13,7 +13,7 @@ from django.urls import reverse
 from post_office.models import EmailTemplate
 
 from core.account_invitation_reconcile import persist_non_org_invitation_acceptance
-from core.email_context import membership_committee_email_context, system_email_context
+from core.email_context import membership_committee_email_context
 from core.freeipa.user import FreeIPAUser
 from core.logging_extras import current_exception_log_fields
 from core.models import AccountInvitation, AccountInvitationSend, Organization
@@ -43,11 +43,7 @@ def bulk_invitation_template_names() -> list[str]:
 def _build_invitation_email_context(*, invitation: AccountInvitation, actor_username: str) -> dict[str, object]:
     invitation_token = invitation.invitation_token
     register_path = reverse("register")
-    if not register_path:
-        raise PublicBaseUrlConfigurationError("Register URL path is unavailable.")
     login_path = reverse("login")
-    if not login_path:
-        raise PublicBaseUrlConfigurationError("Login URL path is unavailable.")
     if invitation_token:
         invite_query = urlencode({"invite": invitation_token})
         register_path = f"{register_path}?{invite_query}"
@@ -58,17 +54,14 @@ def _build_invitation_email_context(*, invitation: AccountInvitation, actor_user
         "email": invitation.email,
         "invited_by_username": actor_username,
         "invitation_token": invitation_token,
-        **system_email_context(),
         "register_url": build_public_absolute_url(register_path, on_missing="raise"),
         "login_url": build_public_absolute_url(login_path, on_missing="raise"),
         **membership_committee_email_context(),
     }
 
-    if invitation.organization_id is not None:
-        organization = Organization.objects.filter(pk=invitation.organization_id).first()
-        if organization is not None:
-            context["organization_name"] = organization.name
-            context["claim_url"] = build_organization_claim_url(organization=organization)
+    if invitation.organization is not None:
+        context["organization_name"] = invitation.organization.name
+        context["claim_url"] = build_organization_claim_url(organization=invitation.organization)
 
     return context
 
@@ -137,6 +130,54 @@ def _send_account_invitation_email(
     return "queued"
 
 
+def send_organization_claim_invitation(
+    *,
+    organization: Organization,
+    actor_username: str,
+    recipient_email: str,
+    now: datetime,
+    cc: list[str] | None = None,
+    bcc: list[str] | None = None,
+    reply_to: list[str] | None = None,
+) -> tuple[str, AccountInvitation | None]:
+    normalized_email = normalize_invitation_email(recipient_email)
+    if not normalized_email:
+        return "invalid_email", None
+
+    try:
+        validate_email(normalized_email)
+    except ValidationError:
+        return "invalid_email", None
+
+    invitation, _created = AccountInvitation.objects.get_or_create(
+        email=normalized_email,
+        defaults={
+            "invited_by_username": actor_username,
+            "email_template_name": settings.ORG_CLAIM_INVITATION_EMAIL_TEMPLATE_NAME,
+            "organization": organization,
+        },
+    )
+
+    if invitation.organization_id is not None and invitation.organization_id != organization.pk:
+        return "conflict", invitation
+
+    invitation.organization = organization
+    invitation.invited_by_username = actor_username
+    invitation.email_template_name = settings.ORG_CLAIM_INVITATION_EMAIL_TEMPLATE_NAME
+    invitation.save(update_fields=["organization", "invited_by_username", "email_template_name"])
+
+    result = _send_account_invitation_email(
+        invitation=invitation,
+        actor_username=actor_username,
+        template_name=settings.ORG_CLAIM_INVITATION_EMAIL_TEMPLATE_NAME,
+        cc=cc,
+        bcc=bcc,
+        reply_to=reply_to,
+        now=now,
+    )
+    return result, invitation
+
+
 def resolve_invitation_template_selection(
     *,
     template_names: list[str],
@@ -157,25 +198,6 @@ def resolve_invitation_template_selection(
     if not EmailTemplate.objects.filter(name=template_name).exists():
         return None, "template_unavailable"
     return template_name, None
-
-
-def build_freeipa_email_lookup() -> dict[str, set[str]]:
-    users = FreeIPAUser.all(respect_privacy=False)
-    if not users:
-        logger.warning(
-            "Account invitation FreeIPA lookup: FreeIPAUser.all() returned 0 users; falling back to per-email lookup"
-        )
-        return {}
-
-    mapping: dict[str, set[str]] = {}
-    for user in users:
-        email = normalize_invitation_email(user.email)
-        username = user.username.lower()
-        if not email or not username:
-            continue
-        mapping.setdefault(email, set()).add(username)
-
-    return mapping
 
 
 def parse_invitation_csv(content: str, *, max_rows: int) -> list[dict[str, str]]:
@@ -230,25 +252,11 @@ class ClassifiedInvitationRow:
     full_name: str
     note: str
     status: str
+    # Why a row is invalid or existing, as a code the UI words: missing_email, invalid_email,
+    # duplicate_email, has_account or accepted_invitation; empty for new and resend rows.
     reason: str
     freeipa_usernames: list[str]
-    has_multiple_matches: bool
     existing_invitation: AccountInvitation | None
-
-
-def _get_cached_freeipa_matches(
-    *,
-    normalized_email: str,
-    freeipa_lookup: Callable[[str], list[str]],
-    freeipa_cache: dict[str, list[str]],
-) -> list[str]:
-    cached = freeipa_cache.get(normalized_email)
-    if cached is None:
-        cached = sorted(
-            {str(username or "").strip().lower() for username in freeipa_lookup(normalized_email) if str(username or "").strip()}
-        )
-        freeipa_cache[normalized_email] = cached
-    return cached
 
 
 def classify_invitation_upload_rows(
@@ -260,7 +268,6 @@ def classify_invitation_upload_rows(
     classified_rows: list[ClassifiedInvitationRow] = []
     counts: dict[str, int] = {"new": 0, "resend": 0, "existing": 0, "invalid": 0, "duplicate": 0}
     seen: set[str] = set()
-    freeipa_cache: dict[str, list[str]] = {}
 
     for row in rows:
         email_raw = str(row.get("email") or "")
@@ -275,31 +282,27 @@ def classify_invitation_upload_rows(
 
         if not normalized:
             status = "invalid"
-            reason = "Missing email"
+            reason = "missing_email"
         elif normalized in seen:
             status = "duplicate"
-            reason = "Duplicate email in upload"
+            reason = "duplicate_email"
         else:
             seen.add(normalized)
             try:
                 validate_email(normalized)
             except ValidationError:
                 status = "invalid"
-                reason = "Invalid email"
+                reason = "invalid_email"
             else:
-                matches = _get_cached_freeipa_matches(
-                    normalized_email=normalized,
-                    freeipa_lookup=freeipa_lookup,
-                    freeipa_cache=freeipa_cache,
-                )
+                matches = freeipa_lookup(normalized)
                 if matches:
                     status = "existing"
-                    reason = "Already has an account"
+                    reason = "has_account"
                 else:
                     existing_invitation = existing_invitations.get(normalized)
                     if existing_invitation is not None and existing_invitation.accepted_at:
                         status = "existing"
-                        reason = "Accepted invitation"
+                        reason = "accepted_invitation"
                         matches = list(existing_invitation.freeipa_matched_usernames)
                     else:
                         status = "resend" if existing_invitation is not None else "new"
@@ -313,7 +316,6 @@ def classify_invitation_upload_rows(
                 status=status,
                 reason=reason,
                 freeipa_usernames=matches,
-                has_multiple_matches=len(matches) > 1,
                 existing_invitation=existing_invitation,
             )
         )
@@ -428,43 +430,6 @@ def send_account_invitation_rows(
     )
 
 
-@dataclass(frozen=True)
-class AccountInvitationResendSummary:
-    queued: int = 0
-    accepted: int = 0
-    failed: int = 0
-    config_error: int = 0
-    template_error: int = 0
-
-
-def summarize_resend_results(results: Iterable[str]) -> AccountInvitationResendSummary:
-    queued = 0
-    accepted = 0
-    failed = 0
-    config_error = 0
-    template_error = 0
-
-    for result in results:
-        if result == "queued":
-            queued += 1
-        elif result == "accepted":
-            accepted += 1
-        elif result == "failed":
-            failed += 1
-        elif result == "config_error":
-            config_error += 1
-        else:
-            template_error += 1
-
-    return AccountInvitationResendSummary(
-        queued=queued,
-        accepted=accepted,
-        failed=failed,
-        config_error=config_error,
-        template_error=template_error,
-    )
-
-
 def confirm_existing_usernames(usernames: list[str]) -> tuple[list[str], bool]:
     confirmed: list[str] = []
     seen: set[str] = set()
@@ -503,21 +468,6 @@ def find_account_invitation_matches(email: str) -> list[str]:
     return confirmed
 
 
-def _mark_invitation_accepted_from_email_match(
-    *,
-    invitation: AccountInvitation,
-    matched_usernames: list[str],
-    actor_username: str,
-    now: datetime,
-) -> bool:
-    return persist_non_org_invitation_acceptance(
-        invitation=invitation,
-        matched_usernames=matched_usernames,
-        actor_username=actor_username,
-        now=now,
-    )
-
-
 @dataclass(frozen=True)
 class AccountInvitationRefreshSummary:
     pending_checked: int
@@ -538,7 +488,7 @@ def refresh_pending_invitations(
         checked += 1
         matches = find_account_invitation_matches(invitation.email)
         if matches:
-            if _mark_invitation_accepted_from_email_match(
+            if persist_non_org_invitation_acceptance(
                 invitation=invitation,
                 matched_usernames=matches,
                 actor_username=actor_username,

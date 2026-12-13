@@ -6,6 +6,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
+from core.tests.utils_test_data import login_as_freeipa
 
 
 class AdminSideMenuGroupTests(TestCase):
@@ -13,9 +14,7 @@ class AdminSideMenuGroupTests(TestCase):
 
     def setUp(self) -> None:
         super().setUp()
-        session = self.client.session
-        session["_freeipa_username"] = "alice"
-        session.save()
+        login_as_freeipa(self.client, "alice")
         patcher = patch(
             "core.freeipa.user.FreeIPAUser.get",
             return_value=FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]}),

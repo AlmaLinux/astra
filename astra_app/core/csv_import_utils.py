@@ -17,6 +17,7 @@ from tablib import Dataset
 
 from core.forms_membership import MembershipRequestForm
 from core.logging_extras import current_exception_log_fields
+from core.models import MembershipType
 from core.views_utils import _normalize_str
 
 logger = logging.getLogger(__name__)
@@ -200,6 +201,12 @@ def parse_csv_date(value: object) -> datetime.date | None:
     return parsed.date()
 
 
+def parse_csv_datetime_utc(value: object) -> datetime.datetime | None:
+    """A CSV date as midnight UTC, which the importers use for membership term boundaries."""
+    parsed = parse_csv_date(value)
+    return None if parsed is None else datetime.datetime.combine(parsed, datetime.time(), tzinfo=datetime.UTC)
+
+
 def extract_csv_headers_from_uploaded_file(uploaded: UploadedFile) -> list[str]:
     uploaded.seek(0)
     sample = uploaded.read(64 * 1024)
@@ -226,19 +233,25 @@ def extract_csv_headers_from_uploaded_file(uploaded: UploadedFile) -> list[str]:
     return [h.strip() for h in headers if str(h).strip()]
 
 
-def _question_column_field_names() -> tuple[str, ...]:
-    return tuple(f"{spec.field_name}_column" for spec in MembershipRequestForm.all_question_specs())
-
-
 class CSVColumnImportForm(ImportForm):
-    """Import form whose column dropdowns offer the uploaded file's headers.
+    """Import form with a dropdown per CSV column, offering the uploaded file's headers.
 
-    Subclasses name their dropdowns in column_field_names; with_question_columns adds one
-    for each membership question's answer.
+    Subclasses map each `<logical name>_column` dropdown to its help text in column_fields;
+    with_question_columns adds one for each membership question's answer. Their other declared
+    fields are import options, which the confirm form and the resource receive by name.
     """
 
-    column_field_names: ClassVar[tuple[str, ...]] = ()
+    column_fields: ClassVar[Mapping[str, str]] = {}
     with_question_columns: ClassVar[bool] = False
+
+    @classmethod
+    def column_field_names(cls) -> tuple[str, ...]:
+        question_fields = MembershipRequestForm.all_question_specs() if cls.with_question_columns else ()
+        return (*cls.column_fields, *(f"{spec.field_name}_column" for spec in question_fields))
+
+    @classmethod
+    def option_field_names(cls) -> tuple[str, ...]:
+        return tuple(name for name in cls.base_fields if name not in ImportForm.base_fields)
 
     @override
     def __init__(self, *args: Any, **kwargs: Any) -> None:
@@ -249,25 +262,27 @@ class CSVColumnImportForm(ImportForm):
             format_field.initial = format_field.choices[0][0]
             format_field.widget = forms.HiddenInput()
 
-        field_names = self.column_field_names
+        for field_name, help_text in self.column_fields.items():
+            self.fields[field_name] = forms.ChoiceField(required=False, choices=[AUTO_DETECT_CHOICE], help_text=help_text)
+        # The column dropdowns follow the membership type, ahead of the import options.
+        self.order_fields([*ImportForm.field_order, "membership_type", *self.column_fields])
+
         if self.with_question_columns:
             # Always shown; choices are filled client-side (JS) and below once a file is posted.
             for spec in MembershipRequestForm.all_question_specs():
-                field = self.fields.setdefault(
-                    f"{spec.field_name}_column",
-                    forms.ChoiceField(
-                        required=False,
-                        choices=[AUTO_DETECT_CHOICE],
-                        label=f"{spec.name} answer column",
-                        help_text=(
-                            "Optional: select which CSV column contains the answer for this membership question. "
-                            "Leave as Auto-detect to infer."
-                        ),
+                field = forms.ChoiceField(
+                    required=False,
+                    choices=[AUTO_DETECT_CHOICE],
+                    label=f"{spec.name} answer column",
+                    help_text=(
+                        "Optional: select which CSV column contains the answer for this membership question. "
+                        "Leave as Auto-detect to infer."
                     ),
                 )
-                preferred = (spec.title, spec.name, *spec.csv_header_aliases, spec.field_name, spec.field_name.removeprefix("q_"))
-                field.widget.attrs["data-preferred-norms"] = "|".join(filter(None, map(norm_csv_header, preferred)))
-            field_names = (*field_names, *_question_column_field_names())
+                field.widget.attrs["data-preferred-norms"] = "|".join(
+                    filter(None, map(norm_csv_header, spec.csv_header_candidates))
+                )
+                self.fields[f"{spec.field_name}_column"] = field
 
         uploaded = self.files.get("import_file")
         if uploaded is None:
@@ -278,30 +293,90 @@ class CSVColumnImportForm(ImportForm):
             logger.exception("Unable to read CSV headers for import form dropdowns", extra=current_exception_log_fields())
             return
         if headers:
-            set_form_column_field_choices(form=self, field_names=field_names, headers=headers)
+            set_form_column_field_choices(form=self, field_names=self.column_field_names(), headers=headers)
 
 
-class QuestionColumnsConfirmImportForm(ConfirmImportForm):
-    """Confirm form that carries each membership question's chosen answer column."""
+class CSVColumnConfirmImportForm(ConfirmImportForm):
+    """Confirm form that carries the import form's column choices and options, hidden, to the import."""
+
+    import_form_class: ClassVar[type[CSVColumnImportForm]]
 
     @override
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        for field_name in _question_column_field_names():
-            self.fields.setdefault(field_name, forms.CharField(required=False, widget=forms.HiddenInput))
+        for name in self.import_form_class.option_field_names():
+            field = self.import_form_class.base_fields[name]
+            if isinstance(field, forms.ModelChoiceField):
+                self.fields[name] = forms.ModelChoiceField(
+                    queryset=field.queryset, required=field.required, widget=forms.HiddenInput
+                )
+            else:
+                self.fields[name] = forms.BooleanField(required=False, widget=forms.HiddenInput)
+        for name in self.import_form_class.column_field_names():
+            self.fields[name] = forms.CharField(required=False, widget=forms.HiddenInput)
 
 
-class MembershipCSVImportLoggingMixin:
-    """Batch ids and operator logging shared by the membership CSV import resources.
+class CSVImportResourceMixin:
+    """Header resolution and cell access shared by the CSV import resources.
+
+    Column overrides are keyed by the import form's `<logical name>_column` field names.
+    """
+
+    _column_overrides: Mapping[str, str]
+    _headers: list[str]
+    _header_by_norm: dict[str, str]
+    _resolved_headers: dict[str, str | None]
+
+    def _resolve_headers(self, dataset: Dataset, column_aliases: Mapping[str, Sequence[str]]) -> None:
+        headers = list(dataset.headers or [])
+        if not headers:
+            raise ValueError("CSV has no headers")
+        self._headers = headers
+        self._header_by_norm = {norm_csv_header(header): header for header in headers if header}
+        self._resolved_headers = {
+            name: self._resolve_header(f"{name}_column", *aliases) for name, aliases in column_aliases.items()
+        }
+
+    def _resolve_header(self, field_name: str, *fallbacks: str) -> str | None:
+        return resolve_column_header(field_name, self._headers, self._header_by_norm, self._column_overrides, *fallbacks)
+
+    def _row_value(self, row: Mapping[str, object], logical_name: str) -> str:
+        header = self._resolved_headers.get(logical_name)
+        return _normalize_str(row.get(header)) if header else ""
+
+
+class MembershipCSVImportMixin(CSVImportResourceMixin):
+    """Question answers, batch ids and operator logging shared by the membership CSV import resources.
 
     Logs go to the subclass module's logger, under log_label.
     """
 
     log_label: ClassVar[str]
+    _membership_type: MembershipType
+    _question_header_by_name: dict[str, str]
     _import_batch_id: uuid.UUID | None
     _decision_counts: dict[str, int]
     _skip_reason_counts: dict[str, int]
     _unmatched: list[dict[str, str]]
+
+    def _resolve_question_headers(self) -> None:
+        self._question_header_by_name = {
+            spec.name: header
+            for spec in MembershipRequestForm.question_specs_for_membership_type(self._membership_type)
+            if (header := self._resolve_header(f"{spec.field_name}_column", *spec.csv_header_candidates))
+        }
+
+    def _row_responses(self, row: Mapping[str, object]) -> list[dict[str, str]]:
+        """The row's answers to the membership type's questions."""
+        responses: list[dict[str, str]] = []
+        for spec in MembershipRequestForm.question_specs_for_membership_type(self._membership_type):
+            header = self._question_header_by_name.get(spec.name)
+            if not header:
+                continue
+            value = _normalize_str(row.get(header))
+            if value or spec.required:
+                responses.append({spec.name: value})
+        return responses
 
     def _row_error_identity(self, row: Any) -> str:
         """Identifies the CSV row of a row exception in the logs."""

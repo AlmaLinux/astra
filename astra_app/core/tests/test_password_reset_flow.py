@@ -12,6 +12,7 @@ from python_freeipa import exceptions
 
 from core.models import AccountInvitation
 from core.password_reset import normalize_last_password_change
+from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 from core.tokens import make_password_reset_token, read_password_reset_token
 from core.views_auth import PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY
 
@@ -22,10 +23,8 @@ class PasswordResetFlowTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'data-auth-recovery-password-reset-root=""')
-        self.assertContains(
-            response,
-            f'data-auth-recovery-password-reset-api-url="{reverse("api-password-reset-detail")}"',
-        )
+        self.assertContains(response, "src/entrypoints/authRecovery.ts")
+        self.assertContains(response, 'id="auth-recovery-initial-payload"')
         self.assertContains(
             response,
             f'data-auth-recovery-password-reset-submit-url="{reverse("password-reset")}"',
@@ -36,44 +35,17 @@ class PasswordResetFlowTests(TestCase):
         )
         self.assertNotContains(response, 'id="id_username_or_email"')
 
-    def test_password_reset_detail_api_returns_data_only_payload(self) -> None:
-        response = self.client.get(reverse("api-password-reset-detail"))
-
-        self.assertEqual(response.status_code, 200)
-        payload = response.json()
+        payload = response.context["auth_recovery_password_reset_initial_payload"]
         self.assertFalse(payload["form"]["is_bound"])
         self.assertEqual(payload["form"]["fields"][0]["name"], "username_or_email")
         self.assertNotIn("submit_url", payload)
         self.assertNotIn("login_url", payload)
         self.assertNotIn("title", payload)
-        self.assertEqual(response["Cache-Control"], "private, no-cache")
 
-    def test_password_reset_detail_endpoints_are_public_but_neighboring_password_reset_api_paths_require_auth(self) -> None:
-        token = make_password_reset_token({"u": "alice", "e": "alice@example.com", "lpc": ""})
-        current_user = SimpleNamespace(
-            username="alice",
-            email="alice@example.com",
-            last_password_change="",
-            first_name="Alice",
-            last_name="User",
-            full_name="Alice User",
-        )
-        otp_lookup_client = SimpleNamespace(otptoken_find=lambda **_kwargs: {"result": []})
-
-        with (
-            patch("core.views_auth.find_user_for_password_reset", autospec=True, return_value=current_user),
-            patch("core.views_auth.FreeIPAUser.get_client", autospec=True, return_value=otp_lookup_client),
-        ):
-            request_response = self.client.get(reverse("api-password-reset-detail"), HTTP_ACCEPT="application/json")
-            confirm_response = self.client.get(
-                f'{reverse("api-password-reset-confirm-detail")}?token={token}',
-                HTTP_ACCEPT="application/json",
-            )
-
+    def test_password_reset_api_paths_require_auth(self) -> None:
+        # The public "/password-reset" prefix must not leak onto API paths.
         blocked_response = self.client.get("/api/v1/password-reset/probe", HTTP_ACCEPT="application/json")
 
-        self.assertEqual(request_response.status_code, 200)
-        self.assertEqual(confirm_response.status_code, 200)
         self.assertEqual(blocked_response.status_code, 403)
         self.assertEqual(blocked_response.json(), {"ok": False, "error": "Authentication required."})
 
@@ -158,7 +130,7 @@ class PasswordResetFlowTests(TestCase):
 
         self.assertEqual(resp.status_code, 302)
         context = queue_email_mock.call_args.kwargs["context"]
-        self.assertRegex(context["valid_until_utc"], r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC$")
+        self.assertRegex(context["valid_until_utc"], r"^[A-Z][a-z]{2} \d{2}, \d{4} \d{2}:\d{2} \(UTC\)$")
 
     def test_password_reset_request_does_not_send_for_unknown_user(self):
         client = Client()
@@ -658,10 +630,6 @@ class PasswordResetFlowTests(TestCase):
         self.assertContains(response, 'data-auth-recovery-password-reset-confirm-root=""')
         self.assertContains(
             response,
-                f'data-auth-recovery-password-reset-confirm-api-url="{reverse("api-password-reset-confirm-detail")}?token={quote(token)}"',
-        )
-        self.assertContains(
-            response,
                 f'data-auth-recovery-password-reset-confirm-submit-url="{reverse("password-reset-confirm")}?token={quote(token)}"',
         )
         self.assertContains(
@@ -670,88 +638,16 @@ class PasswordResetFlowTests(TestCase):
         )
         self.assertNotContains(response, 'id="id_password"')
 
-    @override_settings(PASSWORD_RESET_TOKEN_TTL_SECONDS=60 * 60)
-    def test_password_reset_confirm_detail_api_returns_data_only_payload(self) -> None:
-        token = make_password_reset_token(
-            {
-                "u": "alice",
-                "e": "alice@example.com",
-                "lpc": "",
-            }
-        )
-        current_user = SimpleNamespace(
-            username="alice",
-            email="alice@example.com",
-            last_password_change="",
-            first_name="Alice",
-            last_name="User",
-            full_name="Alice User",
-        )
-        otp_lookup_client = SimpleNamespace(otptoken_find=lambda **_kwargs: {"result": []})
-
-        with (
-            patch("core.views_auth.find_user_for_password_reset", autospec=True, return_value=current_user),
-            patch("core.views_auth.FreeIPAUser.get_client", autospec=True, return_value=otp_lookup_client),
-        ):
-            response = self.client.get(f'{reverse("api-password-reset-confirm-detail")}?token={token}')
-
-        self.assertEqual(response.status_code, 200)
-        payload = response.json()
+        payload = response.context["auth_recovery_password_reset_confirm_initial_payload"]
         self.assertEqual(payload["username"], "alice")
         self.assertFalse(payload["has_otp"])
         self.assertFalse(payload["form"]["is_bound"])
-        self.assertEqual(payload["form"]["fields"][0]["name"], "password")
-        self.assertEqual(payload["form"]["fields"][1]["name"], "password_confirm")
-        self.assertEqual(payload["form"]["fields"][2]["name"], "otp")
+        self.assertEqual(
+            [field["name"] for field in payload["form"]["fields"]],
+            ["password", "password_confirm", "otp"],
+        )
         self.assertNotIn("submit_url", payload)
         self.assertNotIn("login_url", payload)
-        self.assertEqual(response["Cache-Control"], "private, no-cache")
-
-    @override_settings(
-        PASSWORD_RESET_TOKEN_TTL_SECONDS=60 * 60,
-        AUTH_RATE_LIMIT_PASSWORD_RESET_LIMIT=1,
-        AUTH_RATE_LIMIT_PASSWORD_RESET_WINDOW_SECONDS=60,
-    )
-    def test_password_reset_confirm_detail_api_rate_limits_repeated_gets_before_repeated_ipa_lookups(self) -> None:
-        cache.clear()
-        token = make_password_reset_token(
-            {
-                "u": "alice",
-                "e": "alice@example.com",
-                "lpc": "",
-            }
-        )
-        current_user = SimpleNamespace(
-            username="alice",
-            email="alice@example.com",
-            last_password_change="",
-            first_name="Alice",
-            last_name="User",
-            full_name="Alice User",
-        )
-        otp_lookup_client = SimpleNamespace(otptoken_find=Mock(return_value={"result": []}))
-
-        with (
-            patch("core.views_auth.find_user_for_password_reset", autospec=True, return_value=current_user) as find_user_mock,
-            patch("core.views_auth.FreeIPAUser.get_client", autospec=True, return_value=otp_lookup_client),
-        ):
-            first_response = self.client.get(
-                f'{reverse("api-password-reset-confirm-detail")}?token={token}',
-                REMOTE_ADDR="198.51.100.31",
-            )
-            second_response = self.client.get(
-                f'{reverse("api-password-reset-confirm-detail")}?token={token}',
-                REMOTE_ADDR="198.51.100.31",
-            )
-
-        self.assertEqual(first_response.status_code, 200)
-        self.assertEqual(second_response.status_code, 429)
-        self.assertEqual(
-            second_response.json(),
-            {"error": "Too many password reset attempts. Please try again later."},
-        )
-        self.assertEqual(find_user_mock.call_count, 1)
-        self.assertEqual(otp_lookup_client.otptoken_find.call_count, 1)
 
     @override_settings(
         PASSWORD_RESET_TOKEN_TTL_SECONDS=60 * 60,
@@ -993,7 +889,7 @@ class PasswordResetFlowTests(TestCase):
         AUTH_RATE_LIMIT_PASSWORD_RESET_LIMIT=5,
         AUTH_RATE_LIMIT_PASSWORD_RESET_WINDOW_SECONDS=60,
     )
-    def test_password_reset_confirm_reused_token_message_wins_after_html_and_api_gets(self) -> None:
+    def test_password_reset_confirm_reused_token_message_wins_after_html_gets(self) -> None:
         cache.clear()
         client = Client()
         token = make_password_reset_token(
@@ -1024,7 +920,6 @@ class PasswordResetFlowTests(TestCase):
             patch("core.views_auth.send_password_reset_success_email", autospec=True),
         ):
             client.get(f'{reverse("password-reset-confirm")}?token={token}', follow=False)
-            client.get(f'{reverse("api-password-reset-confirm-detail")}?token={token}', follow=False)
             first_post = client.post(
                 reverse("password-reset-confirm"),
                 data={
@@ -1036,7 +931,6 @@ class PasswordResetFlowTests(TestCase):
                 follow=False,
             )
             client.get(f'{reverse("password-reset-confirm")}?token={token}', follow=False)
-            client.get(f'{reverse("api-password-reset-confirm-detail")}?token={token}', follow=False)
             second_post = client.post(
                 reverse("password-reset-confirm"),
                 data={
@@ -1209,29 +1103,17 @@ class PasswordResetFlowTests(TestCase):
 
 
 class AdminPasswordResetEmailTests(TestCase):
-    def _login_as_freeipa_admin(self, username: str = "alice") -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     @override_settings(DEFAULT_FROM_EMAIL="noreply@example.com")
     def test_admin_send_password_reset_email(self):
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
 
         from core.freeipa.user import FreeIPAUser
 
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"], "mail": ["alice@example.com"]})
         target_user = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "mail": ["bob@example.com"]})
 
-        def _fake_get(username: str):
-            if username == "alice":
-                return admin_user
-            if username == "bob":
-                return target_user
-            return None
-
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_fake_get),
+            patch_freeipa_users(admin_user, target_user),
             patch("core.password_reset.queue_templated_email", autospec=True) as queue_email_mock,
         ):
             url = reverse("admin:auth_ipauser_send_password_reset", args=["bob"])
@@ -1248,19 +1130,12 @@ class AdminPasswordResetEmailTests(TestCase):
         self.assertTrue((ctx.get("reset_url") or "").startswith("http://testserver/"))
 
     def test_admin_change_form_shows_password_reset_and_disable_otp_tools(self):
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
 
         from core.freeipa.user import FreeIPAUser
 
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"], "mail": ["alice@example.com"]})
         target_user = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "mail": ["bob@example.com"]})
-
-        def _fake_get(username: str):
-            if username == "alice":
-                return admin_user
-            if username == "bob":
-                return target_user
-            return None
 
         class DummyClient:
             def user_find(self, **kwargs):
@@ -1271,7 +1146,7 @@ class AdminPasswordResetEmailTests(TestCase):
                 return {"result": [{"ipatokenuniqueid": ["token-1"]}]}
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_fake_get),
+            patch_freeipa_users(admin_user, target_user),
             patch("core.freeipa.user.FreeIPAUser.get_client", autospec=True, return_value=DummyClient()),
         ):
             resp = self.client.get(reverse("admin:auth_ipauser_change", args=["bob"]))
@@ -1295,19 +1170,12 @@ class AdminPasswordResetEmailTests(TestCase):
         self.assertIn('id="admin-disable-otp-modal"', content)
 
     def test_admin_change_form_hides_disable_otp_when_none(self):
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
 
         from core.freeipa.user import FreeIPAUser
 
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"], "mail": ["alice@example.com"]})
         target_user = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "mail": ["bob@example.com"]})
-
-        def _fake_get(username: str):
-            if username == "alice":
-                return admin_user
-            if username == "bob":
-                return target_user
-            return None
 
         class DummyClient:
             def user_find(self, **kwargs):
@@ -1318,7 +1186,7 @@ class AdminPasswordResetEmailTests(TestCase):
                 return {"result": []}
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_fake_get),
+            patch_freeipa_users(admin_user, target_user),
             patch("core.freeipa.user.FreeIPAUser.get_client", autospec=True, return_value=DummyClient()),
         ):
             resp = self.client.get(reverse("admin:auth_ipauser_change", args=["bob"]))
@@ -1328,19 +1196,12 @@ class AdminPasswordResetEmailTests(TestCase):
         self.assertNotContains(resp, "Disable user's OTP tokens")
 
     def test_admin_disable_otp_tokens(self):
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
 
         from core.freeipa.user import FreeIPAUser
 
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"], "mail": ["alice@example.com"]})
         target_user = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "mail": ["bob@example.com"]})
-
-        def _fake_get(username: str):
-            if username == "alice":
-                return admin_user
-            if username == "bob":
-                return target_user
-            return None
 
         class DummyClient:
             def __init__(self):
@@ -1365,7 +1226,7 @@ class AdminPasswordResetEmailTests(TestCase):
         dummy = DummyClient()
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_fake_get),
+            patch_freeipa_users(admin_user, target_user),
             patch("core.freeipa.user.FreeIPAUser.get_client", autospec=True, return_value=dummy),
         ):
             url = reverse("admin:auth_ipauser_disable_otp_tokens", args=["bob"])

@@ -1,33 +1,20 @@
 
 import datetime
-import re
 
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 from post_office.models import EmailTemplate
 
-from core.models import Candidate, Election, FreeIPAPermissionGrant, Membership, MembershipType
+from core.models import Candidate, Election, Membership, MembershipType
 from core.permissions import ASTRA_ADD_ELECTION
-from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories
+from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories, grant_permission, login_as_freeipa
 
 
 class ElectionEditEmailSaveModeTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
         ensure_core_categories()
-
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
-    def _grant_manage_elections(self, username: str) -> None:
-        FreeIPAPermissionGrant.objects.create(
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name=username,
-            permission=ASTRA_ADD_ELECTION,
-        )
 
     def _make_eligible(self, *, election: Election, username: str) -> None:
         mt = MembershipType.objects.create(
@@ -46,7 +33,7 @@ class ElectionEditEmailSaveModeTests(TestCase):
             expires_at=FAR_FUTURE,
         )
 
-    def test_keep_existing_invalid_rerender_preserves_saved_baseline_for_followup_save(self) -> None:
+    def test_keep_existing_invalid_save_preserves_saved_email_for_followup_save(self) -> None:
         now = timezone.now()
         saved_template = EmailTemplate.objects.create(
             name="saved-template",
@@ -83,13 +70,12 @@ class ElectionEditEmailSaveModeTests(TestCase):
         self._make_eligible(election=election, username="alice")
         self._make_eligible(election=election, username="bob")
 
-        self._login_as_freeipa_user("admin")
-        self._grant_manage_elections("admin")
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
 
         invalid_response = self.client.post(
-            reverse("election-edit", args=[election.id]),
+            reverse("api-election-save-draft", args=[election.id]),
             data={
-                "action": "save_draft",
                 "email_save_mode": "keep_existing",
                 "name": "",
                 "description": election.description,
@@ -120,21 +106,8 @@ class ElectionEditEmailSaveModeTests(TestCase):
             follow=False,
         )
 
-        self.assertEqual(invalid_response.status_code, 200)
-        self.assertContains(
-            invalid_response,
-            f'id="election-edit-original-email-template-id" value="{saved_template.pk}"',
-        )
-
-        html = invalid_response.content.decode("utf-8")
-        select_match = re.search(
-            r'<select class="form-select" name="email_template_id">([\s\S]*?)</select>',
-            html,
-        )
-        self.assertIsNotNone(select_match)
-        selected_match = re.search(r'<option value="(\d+)" selected>', select_match.group(1))
-        self.assertIsNotNone(selected_match)
-        self.assertEqual(selected_match.group(1), str(changed_template.pk))
+        self.assertEqual(invalid_response.status_code, 400)
+        self.assertIn("name", invalid_response.json()["errors"])
 
         election.refresh_from_db()
         self.assertEqual(election.voting_email_template_id, saved_template.pk)
@@ -143,9 +116,8 @@ class ElectionEditEmailSaveModeTests(TestCase):
         self.assertEqual(election.voting_email_text, "Saved text")
 
         save_response = self.client.post(
-            reverse("election-edit", args=[election.id]),
+            reverse("api-election-save-draft", args=[election.id]),
             data={
-                "action": "save_draft",
                 "email_save_mode": "keep_existing",
                 "name": "Draft renamed",
                 "description": election.description,
@@ -176,7 +148,7 @@ class ElectionEditEmailSaveModeTests(TestCase):
             follow=False,
         )
 
-        self.assertEqual(save_response.status_code, 302)
+        self.assertEqual(save_response.status_code, 200)
         election.refresh_from_db()
         self.assertEqual(election.name, "Draft renamed")
         self.assertEqual(election.voting_email_template_id, saved_template.pk)
@@ -217,13 +189,12 @@ class ElectionEditEmailSaveModeTests(TestCase):
         self._make_eligible(election=election, username="alice")
         self._make_eligible(election=election, username="bob")
 
-        self._login_as_freeipa_user("admin")
-        self._grant_manage_elections("admin")
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
 
         resp = self.client.post(
-            reverse("election-edit", args=[election.id]),
+            reverse("api-election-save-draft", args=[election.id]),
             data={
-                "action": "save_draft",
                 "email_save_mode": "keep_existing",
                 "name": "Draft renamed",
                 "description": election.description,
@@ -257,7 +228,7 @@ class ElectionEditEmailSaveModeTests(TestCase):
             follow=False,
         )
 
-        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp.status_code, 200)
         election.refresh_from_db()
         self.assertEqual(election.name, "Draft renamed")
         self.assertEqual(election.voting_email_template_id, t1.pk)
@@ -288,13 +259,12 @@ class ElectionEditEmailSaveModeTests(TestCase):
         self._make_eligible(election=election, username="alice")
         self._make_eligible(election=election, username="bob")
 
-        self._login_as_freeipa_user("admin")
-        self._grant_manage_elections("admin")
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
 
         resp = self.client.post(
-            reverse("election-edit", args=[election.id]),
+            reverse("api-election-save-draft", args=[election.id]),
             data={
-                "action": "save_draft",
                 "name": election.name,
                 "description": election.description,
                 "url": election.url,
@@ -326,7 +296,7 @@ class ElectionEditEmailSaveModeTests(TestCase):
             follow=False,
         )
 
-        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp.status_code, 200)
         election.refresh_from_db()
         self.assertEqual(election.voting_email_template_id, t1.pk)
         self.assertEqual(election.voting_email_subject, "New subject")

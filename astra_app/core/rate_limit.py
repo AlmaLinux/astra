@@ -1,6 +1,24 @@
 import hashlib
 
+from django.conf import settings
 from django.core.cache import cache
+from django.http import HttpRequest
+
+
+def request_client_ip(request: HttpRequest) -> str:
+    """Return the client address for throttles and logs, or "" when unknown.
+
+    Only the rightmost TRUSTED_PROXY_HOPS entries of X-Forwarded-For were written by our own
+    proxies; anything left of them is client-controlled, so trusting it (e.g. the first entry)
+    would let a client pick a fresh throttle bucket per request.
+    """
+    hops = settings.TRUSTED_PROXY_HOPS
+    if hops > 0:
+        forwarded_for = [part.strip() for part in request.META.get("HTTP_X_FORWARDED_FOR", "").split(",")]
+        # A shorter header did not pass through all our proxies, so none of it is trustworthy.
+        if len(forwarded_for) >= hops and forwarded_for[-hops]:
+            return forwarded_for[-hops]
+    return str(request.META.get("REMOTE_ADDR") or "").strip()
 
 
 def _normalized_key_parts(scope: str, key_parts: list[str]) -> list[str]:
@@ -13,30 +31,9 @@ def _rate_limit_cache_key(scope: str, key_parts: list[str]) -> str:
     return f"astra:rl:{scope}:{digest}"
 
 
-def _rate_limit_subject_index_key(scope: str, subject: str) -> str:
-    normalized_subject = str(subject).strip().lower()
-    digest = hashlib.sha256(normalized_subject.encode("utf-8")).hexdigest()
-    return f"astra:rl-index:{scope}:{digest}"
-
-
-def _remember_rate_limit_subject_key(*, scope: str, subject: str, cache_key: str, window_seconds: int) -> None:
-    if not subject:
-        return
-
-    index_key = _rate_limit_subject_index_key(scope, subject)
-    existing_keys = cache.get(index_key)
-    remembered_keys = {str(value) for value in existing_keys if str(value).strip()} if isinstance(existing_keys, list) else set()
-    remembered_keys.add(cache_key)
-    cache.set(index_key, sorted(remembered_keys), timeout=window_seconds)
-
-
-def clear_subject_rate_limit(*, scope: str, subject: str) -> None:
-    index_key = _rate_limit_subject_index_key(scope, subject)
-    existing_keys = cache.get(index_key)
-    if isinstance(existing_keys, list):
-        for cache_key in existing_keys:
-            cache.delete(str(cache_key))
-    cache.delete(index_key)
+def clear_rate_limit(*, scope: str, key_parts: list[str]) -> None:
+    """Reset the `allow_request` counter for exactly these `scope` and `key_parts`."""
+    cache.delete(_rate_limit_cache_key(scope, key_parts))
 
 
 def allow_request(
@@ -59,14 +56,6 @@ def allow_request(
         return True
 
     cache_key = _rate_limit_cache_key(scope, key_parts)
-    subject = str(key_parts[-1]).strip().lower() if key_parts else ""
-    _remember_rate_limit_subject_key(
-        scope=scope,
-        subject=subject,
-        cache_key=cache_key,
-        window_seconds=window_seconds,
-    )
-
     if cache.add(cache_key, 1, timeout=window_seconds):
         return True
 

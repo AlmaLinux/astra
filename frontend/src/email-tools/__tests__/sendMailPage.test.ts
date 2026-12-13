@@ -1,17 +1,18 @@
 import { mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import SendMailForm from "../SendMailForm.vue";
 import SendMailPage from "../SendMailPage.vue";
-import type { SendMailBootstrap } from "../types";
+import type { SendMailBootstrap, SendMailPayload } from "../types";
 
-const initialPayload: NonNullable<SendMailBootstrap["initialPayload"]> = {
+const initialPayload: SendMailPayload = {
+  loadErrors: [],
   selectedRecipientMode: "manual",
   actionStatus: "approved",
   hasSavedCsvRecipients: false,
-  createdTemplateId: null,
   templates: [],
   form: {
-    isBound: true,
+    isBound: false,
     nonFieldErrors: [],
     fields: [
       {
@@ -19,6 +20,27 @@ const initialPayload: NonNullable<SendMailBootstrap["initialPayload"]> = {
         id: "send-mail-recipient-mode",
         widget: "hidden",
         value: "manual",
+        required: false,
+        disabled: false,
+        errors: [],
+        attrs: {},
+      },
+      {
+        name: "group_cn",
+        id: "id_group_cn",
+        widget: "select",
+        value: "",
+        required: false,
+        disabled: false,
+        errors: [],
+        attrs: { class: "form-select" },
+        options: [{ value: "infra", label: "infra" }],
+      },
+      {
+        name: "invitation_action",
+        id: "id_invitation_action",
+        widget: "hidden",
+        value: "",
         required: false,
         disabled: false,
         errors: [],
@@ -114,14 +136,15 @@ const initialPayload: NonNullable<SendMailBootstrap["initialPayload"]> = {
 };
 
 const bootstrap: SendMailBootstrap = {
-  apiUrl: "/api/v1/email-tools/send-mail/detail",
-  submitUrl: "/email-tools/send-mail/",
-  previewUrl: "/email-tools/send-mail/render-preview/",
-  attachmentsUploadUrl: "/email-tools/send-mail/attachments/",
+  detailUrl: "/api/v1/email-tools/send-mail/detail",
+  recipientsUrl: "/api/v1/email-tools/send-mail/recipients",
+  sendUrl: "/api/v1/email-tools/send-mail/send",
+  previewUrl: "/api/v1/email-tools/send-mail/render-preview",
+  templateSaveUrlTemplate: "/api/v1/email-tools/templates/__template_id__/edit",
+  templateSaveAsUrl: "/api/v1/email-tools/templates/create",
+  attachmentsUploadUrl: "/api/v1/email-tools/send-mail/attachments",
   mailProgressApiUrl: "/api/v1/mail-progress?kind=send_mail",
   mailProgressAckApiUrl: "/api/v1/mail-progress/ack",
-  csrfToken: "csrf-token",
-  initialPayload,
 };
 
 function flushPromises(): Promise<void> {
@@ -130,79 +153,303 @@ function flushPromises(): Promise<void> {
   });
 }
 
+type FetchHandler = (url: string, init?: RequestInit) => Response | Promise<Response>;
+
+// Routes the page's requests; delivery progress is polled on load and reports no run unless a test says otherwise.
+function stubApi(handlers: Record<string, FetchHandler>): ReturnType<typeof vi.fn> {
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    const handler = handlers[url];
+    if (handler) {
+      return handler(url, init);
+    }
+    return new Response(JSON.stringify({ ok: true, mail_progress: null }));
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+function callsTo(fetchMock: ReturnType<typeof vi.fn>, url: string): FormData[] {
+  return (fetchMock.mock.calls as Array<[string, RequestInit | undefined]>)
+    .filter(([calledUrl]) => calledUrl === url)
+    .map(([, init]) => init!.body as FormData);
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status });
+}
+
+const loadedRecipients = {
+  ok: true,
+  recipient_preview: {
+    variables: [{ name: "email", example: "ann@example.com" }, { name: "full_name", example: "Ann" }],
+    recipient_count: 3,
+    first_context: { email: "ann@example.com" },
+    skipped_count: 0,
+  },
+};
+
 describe("SendMailPage", () => {
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
-    delete (window as Window & { SendMailPage?: unknown }).SendMailPage;
+    vi.unstubAllGlobals();
     delete (window as Window & { TemplatedEmailComposeRegistry?: unknown }).TemplatedEmailComposeRegistry;
+    delete (window as Window & { TemplatedEmailComposePreview?: unknown }).TemplatedEmailComposePreview;
+    document.body.innerHTML = "";
   });
 
-  it("renders the send-mail shell from the data-only payload and marks preview bootstrap as authoritative", async () => {
+  it("loads the form with the page's prefill query from the API and reports what could not be applied", async () => {
     const initAll = vi.fn();
-    const initPage = vi.fn();
     (window as Window & { TemplatedEmailComposeRegistry?: { initAll: typeof initAll } }).TemplatedEmailComposeRegistry = { initAll };
-    (window as Window & { SendMailPage?: { init: typeof initPage } }).SendMailPage = { init: initPage };
-
-    const wrapper = mount(SendMailPage, {
-      props: { bootstrap },
-      attachTo: document.body,
+    window.history.replaceState(null, "", "/email-tools/send-mail/?type=manual&to=jim@example.com&template=gone");
+    const detailUrl = `${bootstrap.detailUrl}?type=manual&to=jim@example.com&template=gone`;
+    const fetchMock = stubApi({
+      [detailUrl]: () => jsonResponse({
+        load_errors: [
+          { code: "template_not_found", value: "gone" },
+          { code: "invalid_manual_recipients", value: "jim@" },
+          { code: "attachments", value: "Two attachments have the same file name. Rename one of them." },
+        ],
+        selected_recipient_mode: initialPayload.selectedRecipientMode,
+        action_status: initialPayload.actionStatus,
+        has_saved_csv_recipients: false,
+        templates: [],
+        form: { is_bound: false, non_field_errors: [], fields: initialPayload.form.fields },
+        recipient_preview: { variables: [], recipient_count: 2, first_context: {}, skipped_count: 0 },
+        compose: { selected_template_id: null, preview: initialPayload.compose.preview },
+        attachments: [],
+      }),
     });
 
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    const wrapper = mount(SendMailPage, { props: { bootstrap }, attachTo: document.body });
+    expect(wrapper.text()).toContain("Loading send mail form...");
+    expect(wrapper.find("#send-mail-form").exists()).toBe(false);
+    await flushPromises();
+    window.history.replaceState(null, "", "/");
 
-    expect(wrapper.find('form[action="/email-tools/send-mail/"]').exists()).toBe(true);
+    expect(callsTo(fetchMock, detailUrl)).toHaveLength(1);
+    expect(wrapper.findAll(".alert-danger").map((alert) => alert.text())).toEqual([
+      'Email template not found: "gone".',
+      "Invalid manual recipient list: jim@",
+      "Two attachments have the same file name. Rename one of them.",
+    ]);
+    expect(wrapper.get("#send-mail-form").attributes("action")).toBeUndefined();
     expect(wrapper.get("#send-mail-recipient-mode").element).toHaveProperty("value", "manual");
     expect(wrapper.text()).toContain("Recipient count");
-    expect(wrapper.text()).toContain("2");
-    expect(wrapper.find("[data-templated-email-compose]").attributes("data-compose-skip-initial-preview-refresh")).toBe("1");
+    expect(wrapper.get("#send-mail-recipient-count").text()).toBe("2");
     expect(wrapper.find('iframe[data-compose-preview-iframe="1"]').exists()).toBe(true);
+    expect(wrapper.find('form[action="#"]').exists()).toBe(false);
     expect(initAll).toHaveBeenCalled();
-    expect(initPage).toHaveBeenCalled();
+  });
+
+  it("says so when the form cannot be loaded", async () => {
+    stubApi({ [bootstrap.detailUrl]: () => jsonResponse({ ok: false, error: "Permission denied." }, 403) });
+
+    const wrapper = mount(SendMailPage, { props: { bootstrap } });
+    await flushPromises();
+
+    expect(wrapper.get(".alert-danger").text()).toBe("Unable to load the send mail form right now.");
+    expect(wrapper.find("#send-mail-form").exists()).toBe(false);
+  });
+
+  it("loads recipients through the API as manual addresses are typed", async () => {
+    vi.useFakeTimers();
+    const schedulePreviewRefresh = vi.fn();
+    const compose = { container: document.body };
+    (window as Window & { TemplatedEmailComposeRegistry?: unknown }).TemplatedEmailComposeRegistry = { initAll: vi.fn(), getAll: () => [compose] };
+    (window as Window & { TemplatedEmailComposePreview?: unknown }).TemplatedEmailComposePreview = { schedulePreviewRefresh };
+    const fetchMock = stubApi({ [bootstrap.recipientsUrl]: () => jsonResponse(loadedRecipients) });
+
+    const wrapper = mount(SendMailForm, { props: { bootstrap, payload: initialPayload }, attachTo: document.body });
+    await wrapper.get("#id_manual_to").setValue("ann@example.com, ben@example.com, cat@example.com");
+    await vi.advanceTimersByTimeAsync(500);
+    await vi.advanceTimersByTimeAsync(50);
+
+    const [body] = callsTo(fetchMock, bootstrap.recipientsUrl);
+    expect(body!.get("recipient_mode")).toBe("manual");
+    expect(body!.get("manual_to")).toBe("ann@example.com, ben@example.com, cat@example.com");
+    expect(wrapper.get("#send-mail-recipient-count").text()).toBe("3");
+    expect(wrapper.get("#send-mail-send-count").text()).toBe("3");
+    expect(wrapper.text()).toContain("{{ full_name }}");
+    expect(schedulePreviewRefresh).toHaveBeenCalledWith(compose, 0);
+  });
+
+  it("warns about invalid manual addresses instead of loading them", async () => {
+    vi.useFakeTimers();
+    const fetchMock = stubApi({});
+
+    const wrapper = mount(SendMailForm, { props: { bootstrap, payload: initialPayload } });
+    await wrapper.get("#id_manual_to").setValue("ann@example.com, not-an-email");
+    await vi.advanceTimersByTimeAsync(500);
+
+    expect(callsTo(fetchMock, bootstrap.recipientsUrl)).toHaveLength(0);
+    expect(wrapper.get("#send-mail-recipients-inline-warning").text()).toBe("Invalid email address(es): not-an-email");
+  });
+
+  it("reports why the server could not load recipients", async () => {
+    stubApi({ [bootstrap.recipientsUrl]: () => jsonResponse({ ok: false, error: "Upload a CSV." }, 400) });
+
+    const wrapper = mount(SendMailForm, {
+      props: { bootstrap, payload: { ...initialPayload, hasSavedCsvRecipients: true } },
+    });
+    await wrapper.get("#send-mail-recipients-csv-tab").trigger("click");
+    await flushPromises();
+
+    expect(wrapper.get("#send-mail-recipient-mode").element).toHaveProperty("value", "csv");
+    expect(wrapper.get("#send-mail-recipients-csv").classes()).toContain("active");
+    expect(wrapper.get("#send-mail-recipients-inline-warning").text()).toBe("Upload a CSV.");
+    expect(wrapper.get("#send-mail-recipient-count").text()).toBe("0");
+  });
+
+  it("loads a group's members when it is picked", async () => {
+    const fetchMock = stubApi({
+      [bootstrap.recipientsUrl]: () => jsonResponse({
+        ...loadedRecipients,
+        recipient_preview: { ...loadedRecipients.recipient_preview, skipped_count: 1 },
+      }),
+    });
+
+    const wrapper = mount(SendMailForm, { props: { bootstrap, payload: initialPayload } });
+    await wrapper.get("#send-mail-recipients-group-tab").trigger("click");
+    expect(callsTo(fetchMock, bootstrap.recipientsUrl)).toHaveLength(0);
+    await wrapper.get("#id_group_cn").setValue("infra");
+    await flushPromises();
+
+    const [body] = callsTo(fetchMock, bootstrap.recipientsUrl);
+    expect(body!.get("recipient_mode")).toBe("group");
+    expect(body!.get("group_cn")).toBe("infra");
+    expect(wrapper.get("#send-mail-recipient-count").text()).toBe("3");
+    expect(wrapper.text()).toContain("Skipped 1 recipient due to missing deliverable email address.");
+  });
+
+  it("keeps the subject the operator typed when recipients reload", async () => {
+    stubApi({ [bootstrap.recipientsUrl]: () => jsonResponse(loadedRecipients) });
+
+    const wrapper = mount(SendMailForm, { props: { bootstrap, payload: initialPayload }, attachTo: document.body });
+    const subject = wrapper.get("#id_subject").element as HTMLInputElement;
+    subject.value = "Typed subject";
+    await wrapper.get("#send-mail-recipients-group-tab").trigger("click");
+    await wrapper.get("#id_group_cn").setValue("infra");
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("{{ full_name }}");
+    expect(subject.value).toBe("Typed subject");
+  });
+
+  it("sends through the API after confirming in the modal and follows the delivery", async () => {
+    const fetchMock = stubApi({ [bootstrap.sendUrl]: () => jsonResponse({ ok: true, sent: 2 }) });
+
+    const wrapper = mount(SendMailForm, { props: { bootstrap, payload: initialPayload }, attachTo: document.body });
+    await flushPromises();
+    expect(wrapper.text()).toContain("This request has already been approved.");
+    expect(wrapper.find("#send-mail-send-confirm-modal").exists()).toBe(false);
+
+    await wrapper.get("#send-mail-send-btn").trigger("click");
+    expect(wrapper.get("#send-mail-send-confirm-modal").text()).toContain("Queue 2 emails for delivery");
+    const progressPolls = callsTo(fetchMock, bootstrap.mailProgressApiUrl).length;
+    await wrapper.get("#send-mail-send-confirm-btn").trigger("click");
+    await flushPromises();
+
+    const [body] = callsTo(fetchMock, bootstrap.sendUrl);
+    expect(body!.get("recipient_mode")).toBe("manual");
+    expect(body!.get("manual_to")).toBe("jim@example.com, bob@example.com");
+    expect(body!.get("subject")).toBe("Hello {{ email }}");
+    expect(body!.get("action_status")).toBe("approved");
+    expect(wrapper.find("#send-mail-send-confirm-modal").exists()).toBe(false);
+    expect(wrapper.get(".alert-success").text()).toBe("Sending 2 emails.");
+    expect(wrapper.text()).not.toContain("This request has already been approved.");
+    expect(callsTo(fetchMock, bootstrap.mailProgressApiUrl).length).toBeGreaterThan(progressPolls);
+  });
+
+  it("confirms a queued organization claim invitation", async () => {
+    stubApi({ [bootstrap.sendUrl]: () => jsonResponse({ ok: true, sent: 1 }) });
+    const orgClaimPayload = {
+      ...initialPayload,
+      form: {
+        ...initialPayload.form,
+        fields: initialPayload.form.fields.map((field) => (field.name === "invitation_action" ? { ...field, value: "org_claim" } : field)),
+      },
+    };
+
+    const wrapper = mount(SendMailForm, { props: { bootstrap, payload: orgClaimPayload } });
+    await wrapper.get("#send-mail-send-btn").trigger("click");
+    await wrapper.get("#send-mail-send-confirm-btn").trigger("click");
+    await flushPromises();
+
+    expect(wrapper.get(".alert-success").text()).toBe("Queued 1 email.");
+  });
+
+  it("shows why sending was refused and keeps the form as typed", async () => {
+    stubApi({
+      [bootstrap.sendUrl]: () => jsonResponse({ ok: false, errors: { reply_to: ["Invalid Reply-To address list: bad"] } }, 400),
+    });
+
+    const wrapper = mount(SendMailForm, { props: { bootstrap, payload: initialPayload }, attachTo: document.body });
+    const subject = wrapper.get("#id_subject").element as HTMLInputElement;
+    subject.value = "Typed subject";
+    await wrapper.get("#send-mail-send-btn").trigger("click");
+    await wrapper.get("#send-mail-send-confirm-btn").trigger("click");
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("Invalid Reply-To address list: bad");
+    expect(wrapper.get("#send-mail-extra-options").classes()).toContain("show");
+    expect(wrapper.text()).not.toContain("Sending");
+    expect(subject.value).toBe("Typed subject");
+
+    stubApi({ [bootstrap.sendUrl]: () => jsonResponse({ ok: false, error: "No recipients to send to." }, 400) });
+    await wrapper.get("#send-mail-send-btn").trigger("click");
+    await wrapper.get("#send-mail-send-confirm-btn").trigger("click");
+    await flushPromises();
+    expect(wrapper.get(".alert-danger").text()).toContain("No recipients to send to.");
+  });
+
+  it("checks the addresses before asking to send", async () => {
+    const wrapper = mount(SendMailForm, { props: { bootstrap, payload: initialPayload } });
+    await wrapper.get("#id_cc").setValue("nope");
+
+    expect(wrapper.get("#send-mail-recipients-inline-warning").text()).toBe("Invalid CC address(es): nope");
+    await wrapper.get("#send-mail-send-btn").trigger("click");
+    expect(wrapper.find("#send-mail-send-confirm-modal").exists()).toBe(false);
   });
 
   it("keeps Send disabled, saying why, until there are recipients", () => {
-    const withoutRecipients = mount(SendMailPage, {
+    const withoutRecipients = mount(SendMailForm, {
       props: {
-        bootstrap: {
-          ...bootstrap,
-          initialPayload: { ...initialPayload, recipientPreview: { ...initialPayload.recipientPreview, recipientCount: 0 } },
-        },
+        bootstrap,
+        payload: { ...initialPayload, recipientPreview: { ...initialPayload.recipientPreview, recipientCount: 0 } },
       },
     });
     const blocked = withoutRecipients.get("#send-mail-send-btn");
     expect(blocked.attributes("disabled")).toBeDefined();
     expect(blocked.element.parentElement?.getAttribute("title")).toBe("Add recipients first.");
 
-    const send = mount(SendMailPage, { props: { bootstrap } }).get("#send-mail-send-btn");
+    const send = mount(SendMailForm, { props: { bootstrap, payload: initialPayload } }).get("#send-mail-send-btn");
     expect(send.attributes("disabled")).toBeUndefined();
     expect(send.element.parentElement?.getAttribute("title")).toBe("Send emails now");
   });
 
-  it("renders the compose controls and selects a newly created template from the payload", async () => {
-    const wrapper = mount(SendMailPage, {
+  it("renders the compose controls and selects the payload's template", async () => {
+    const wrapper = mount(SendMailForm, {
       props: {
-        bootstrap: {
-          ...bootstrap,
-          initialPayload: {
-            ...initialPayload,
-            createdTemplateId: 32,
-            templates: [
-              { id: 31, name: "Original Send Mail Template" },
-              { id: 32, name: "New Send Mail Template" },
-            ],
-            recipientPreview: {
-              variables: [{ name: "full_name", example: "Alice User" }],
-              recipientCount: 1,
-              firstContext: { full_name: "Alice User" },
-              skippedCount: 0,
-            },
-            compose: {
-              selectedTemplateId: 32,
-              preview: {
-                subject: "Hello Alice User",
-                html: "<p>Hello Alice User</p>",
-                text: "Hello Alice User",
-              },
+        bootstrap,
+        payload: {
+          ...initialPayload,
+          templates: [
+            { id: 31, name: "Original Send Mail Template" },
+            { id: 32, name: "New Send Mail Template" },
+          ],
+          recipientPreview: {
+            variables: [{ name: "full_name", example: "Alice User" }],
+            recipientCount: 1,
+            firstContext: { full_name: "Alice User" },
+            skippedCount: 0,
+          },
+          compose: {
+            selectedTemplateId: 32,
+            preview: {
+              subject: "Hello Alice User",
+              html: "<p>Hello Alice User</p>",
+              text: "Hello Alice User",
             },
           },
         },
@@ -214,7 +461,6 @@ describe("SendMailPage", () => {
 
     expect(wrapper.text()).toContain("Available variables");
     expect(wrapper.find('[data-compose-action="copy-html-to-text"]').exists()).toBe(true);
-    expect(wrapper.get("#send-mail-autoload-template-id").element).toHaveProperty("value", "32");
     const selectedTemplate = wrapper.get('select[name="email_template_id"] option:checked');
     expect(selectedTemplate.element).toHaveProperty("value", "32");
     expect(selectedTemplate.text()).toBe("New Send Mail Template");
@@ -227,7 +473,7 @@ describe("SendMailPage", () => {
     };
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ok: true, mail_progress: running }), { status: 200 })));
 
-    const wrapper = mount(SendMailPage, { props: { bootstrap } });
+    const wrapper = mount(SendMailForm, { props: { bootstrap, payload: initialPayload } });
     await flushPromises();
 
     expect(wrapper.get(".modal-title").text()).toBe("Sending emails...");
@@ -238,7 +484,7 @@ describe("SendMailPage", () => {
   it("shows no progress dialog when the operator has no run in flight", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ok: true, mail_progress: null }), { status: 200 })));
 
-    const wrapper = mount(SendMailPage, { props: { bootstrap } });
+    const wrapper = mount(SendMailForm, { props: { bootstrap, payload: initialPayload } });
     await flushPromises();
 
     expect(wrapper.find("[data-mail-progress-counts]").exists()).toBe(false);
@@ -252,7 +498,7 @@ describe("SendMailPage", () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true, mail_progress: done }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
 
-    const wrapper = mount(SendMailPage, { props: { bootstrap } });
+    const wrapper = mount(SendMailForm, { props: { bootstrap, payload: initialPayload } });
     await flushPromises();
 
     expect(wrapper.get(".modal-title").text()).toBe("Emails sent");
@@ -264,17 +510,15 @@ describe("SendMailPage", () => {
   });
 
   it("keeps attached files as references and lets the operator remove them", async () => {
-    const wrapper = mount(SendMailPage, {
+    const wrapper = mount(SendMailForm, {
       props: {
-        bootstrap: {
-          ...bootstrap,
-          initialPayload: {
-            ...initialPayload,
-            attachments: [
-              { token: "tok-invoice", name: "AlmaLinux_OS_Foundation_Invoice_0042-2026-482915.pdf", size: 45122 },
-              { token: "tok-agenda", name: "agenda.pdf", size: 2048 },
-            ],
-          },
+        bootstrap,
+        payload: {
+          ...initialPayload,
+          attachments: [
+            { token: "tok-invoice", name: "AlmaLinux_OS_Foundation_Invoice_0042-2026-482915.pdf", size: 45122 },
+            { token: "tok-agenda", name: "agenda.pdf", size: 2048 },
+          ],
         },
       },
     });
@@ -295,7 +539,7 @@ describe("SendMailPage", () => {
   });
 
   it("offers a multi-file attachment input beside the address options", async () => {
-    const wrapper = mount(SendMailPage, { props: { bootstrap } });
+    const wrapper = mount(SendMailForm, { props: { bootstrap, payload: initialPayload } });
     await flushPromises();
 
     const columns = wrapper.get("#send-mail-extra-options").findAll(".row > .col-md-6");
@@ -309,7 +553,7 @@ describe("SendMailPage", () => {
   });
 
   it("places additional options below the recipient columns at full width", async () => {
-    const wrapper = mount(SendMailPage, { props: { bootstrap } });
+    const wrapper = mount(SendMailForm, { props: { bootstrap, payload: initialPayload } });
     await flushPromises();
 
     const options = wrapper.get("#send-mail-extra-options").element;
@@ -327,16 +571,12 @@ describe("SendMailPage", () => {
 
   it("uploads picked files right away and keeps the picker free for more", async () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      ok: true,
       attachments: [{ token: "tok-notes", name: "notes.txt", size: 5 }],
     })));
     vi.stubGlobal("fetch", fetchMock);
-    const wrapper = mount(SendMailPage, {
-      props: {
-        bootstrap: {
-          ...bootstrap,
-          initialPayload: { ...initialPayload, attachments: [{ token: "tok-agenda", name: "agenda.pdf", size: 2048 }] },
-        },
-      },
+    const wrapper = mount(SendMailForm, {
+      props: { bootstrap, payload: { ...initialPayload, attachments: [{ token: "tok-agenda", name: "agenda.pdf", size: 2048 }] } },
     });
     await flushPromises();
 
@@ -346,7 +586,7 @@ describe("SendMailPage", () => {
 
     // The page also polls delivery progress on load; only the upload matters here.
     const uploadCalls = (fetchMock.mock.calls as unknown as Array<[string, RequestInit]>).filter(
-      ([url]) => url === "/email-tools/send-mail/attachments/",
+      ([url]) => url === "/api/v1/email-tools/send-mail/attachments",
     );
     expect(uploadCalls).toHaveLength(1);
     const [, init] = uploadCalls[0]!;
@@ -364,16 +604,11 @@ describe("SendMailPage", () => {
 
   it("reports a rejected upload without losing the files already attached", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(
-      JSON.stringify({ error: "Attachments are too large: the total limit is 20 MB." }),
+      JSON.stringify({ ok: false, error: "Attachments are too large: the total limit is 20 MB." }),
       { status: 400 },
     )));
-    const wrapper = mount(SendMailPage, {
-      props: {
-        bootstrap: {
-          ...bootstrap,
-          initialPayload: { ...initialPayload, attachments: [{ token: "tok-agenda", name: "agenda.pdf", size: 2048 }] },
-        },
-      },
+    const wrapper = mount(SendMailForm, {
+      props: { bootstrap, payload: { ...initialPayload, attachments: [{ token: "tok-agenda", name: "agenda.pdf", size: 2048 }] } },
     });
     await flushPromises();
 
@@ -387,9 +622,10 @@ describe("SendMailPage", () => {
 
   it("keeps what the operator typed when a file is attached", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+      ok: true,
       attachments: [{ token: "tok-notes", name: "notes.txt", size: 5 }],
     }))));
-    const wrapper = mount(SendMailPage, { props: { bootstrap }, attachTo: document.body });
+    const wrapper = mount(SendMailForm, { props: { bootstrap, payload: initialPayload }, attachTo: document.body });
     await flushPromises();
 
     // The form's fields are plain inputs; a re-render of the page must not reset them.

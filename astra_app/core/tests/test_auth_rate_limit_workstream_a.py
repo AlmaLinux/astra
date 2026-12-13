@@ -5,12 +5,12 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from django.core.cache import cache
-from django.test import Client, TestCase
+from django.test import Client, RequestFactory, TestCase
 from django.test.utils import override_settings
 from django.urls import reverse
 from python_freeipa import exceptions
 
-from core.rate_limit import _rate_limit_cache_key, allow_request
+from core.rate_limit import _rate_limit_cache_key, allow_request, request_client_ip
 
 
 @dataclass
@@ -125,26 +125,63 @@ class RateLimitTtlBehaviorTests(TestCase):
             )
 
 
+class RequestClientIpTests(TestCase):
+    def test_reads_the_trusted_hop_from_the_right_of_forwarded_for(self) -> None:
+        cases = [
+            # (trusted hops, X-Forwarded-For, expected client IP)
+            (0, "203.0.113.9, 192.0.2.1", "10.0.0.2"),
+            (1, "203.0.113.9, 192.0.2.1", "192.0.2.1"),
+            (2, "203.0.113.9, 192.0.2.1", "203.0.113.9"),
+            # Fewer entries than trusted proxies: the header didn't come through them, ignore it.
+            (2, "192.0.2.1", "10.0.0.2"),
+            (1, "", "10.0.0.2"),
+        ]
+        for hops, forwarded_for, expected in cases:
+            with self.subTest(hops=hops, forwarded_for=forwarded_for), override_settings(TRUSTED_PROXY_HOPS=hops):
+                request = RequestFactory().get("/", REMOTE_ADDR="10.0.0.2", HTTP_X_FORWARDED_FOR=forwarded_for)
+                self.assertEqual(request_client_ip(request), expected)
+
+
+@override_settings(TRUSTED_PROXY_HOPS=1)
+class SpoofedForwardedForThrottleTests(TestCase):
+    """The leftmost X-Forwarded-For entries are client-controlled and must not pick the throttle bucket."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        cache.clear()
+
+    @override_settings(AUTH_RATE_LIMIT_LOGIN_LIMIT=2)
+    def test_login_throttle_survives_rotating_spoofed_forwarded_for(self) -> None:
+        statuses: list[int] = []
+        with patch("django.contrib.auth.forms.authenticate", autospec=True, return_value=None):
+            for attempt in range(3):
+                response = Client().post(
+                    reverse("login"),
+                    data={"username": "alice", "password": "bad-password"},
+                    REMOTE_ADDR="127.0.0.1",
+                    HTTP_X_FORWARDED_FOR=f"198.18.0.{attempt}, 203.0.113.7",
+                )
+                statuses.append(response.status_code)
+
+        self.assertEqual(statuses[-1], 429)
+
+    @override_settings(ELECTION_RATE_LIMIT_BALLOT_VERIFY_LIMIT=1)
+    def test_ballot_verify_throttles_each_forwarded_client_separately(self) -> None:
+        def verify(forwarded_for: str) -> int:
+            return Client().get(
+                reverse("api-ballot-verify"),
+                {"receipt": "0" * 64},
+                REMOTE_ADDR="127.0.0.1",
+                HTTP_X_FORWARDED_FOR=forwarded_for,
+            ).status_code
+
+        self.assertEqual(verify("203.0.113.1"), 200)
+        self.assertEqual(verify("198.18.0.1, 203.0.113.1"), 429)
+        # Another client behind the same proxy has its own bucket.
+        self.assertEqual(verify("203.0.113.2"), 200)
+
+
 class AuthRateLimitEndpointTests(TestCase):
-    def test_login_rate_limit_key_uses_forwarded_for_when_present(self) -> None:
-        client = Client()
-
-        with (
-            patch("core.views_auth.allow_request", return_value=False, create=True) as allow_mock,
-            patch("core.views_auth.logger.warning"),
-            patch("django.contrib.auth.forms.authenticate", autospec=True, return_value=None),
-        ):
-            response = client.post(
-                reverse("login"),
-                data={"username": "Alice", "password": "bad-password"},
-                REMOTE_ADDR="198.51.100.99",
-                HTTP_X_FORWARDED_FOR="203.0.113.7, 198.51.100.99",
-            )
-
-        self.assertEqual(response.status_code, 429)
-        allow_kwargs = allow_mock.call_args.kwargs
-        self.assertEqual(allow_kwargs["scope"], "auth.login")
-        self.assertEqual(allow_kwargs["key_parts"][0], "203.0.113.7")
 
     def test_login_denial_returns_error_and_emits_structured_log(self) -> None:
         client = Client()

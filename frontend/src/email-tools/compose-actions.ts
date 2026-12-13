@@ -1,213 +1,117 @@
 /**
- * Centralized save / save-as logic for the ComposeCard email editor.
+ * Save / save-as for the ComposeCard email editor.
  *
- * Consumers call `useComposeSaveHandlers()` to wire up the document-level
- * custom events dispatched by `templated_email.js` (save-confirmed,
- * save-as-confirmed).  The composable handles CSRF, fetch, alerting,
- * and updating the live template `<select>`.
+ * templated_email.js reports confirmed Save and Save-as dialogs as document events.
+ * `useComposeSaveHandlers()` posts the compose content to the URLs ComposeCard renders
+ * on its container, reports the outcome in the compose's notice modal, and selects a
+ * newly created template.
  */
-import { onBeforeUnmount, type Ref } from "vue";
+import { nextTick, onBeforeUnmount, type Ref } from "vue";
 
-import { readCsrfToken } from "../shared/csrf";
+import { postForm, type ApiFormResult } from "../shared/http";
+import { fillUrlTemplate } from "../shared/urlTemplates";
 import type { ComposeTemplateOption } from "./types";
 
-// -- low-level API (also usable from non-Vue code like controller.ts) --
-
-export interface ComposeInstance {
-  getTemplateId?: () => string;
-  getValues?: () => Record<string, string>;
-  getCsrfToken?: () => string;
-  container?: HTMLElement;
-  // Shows the compose's notice modal (templated_email.js); the project avoids browser alerts.
-  notify?: (title: string, message: string) => void;
-}
-
-/**
- * Save current compose content to an existing template.
- *
- * Returns `true` on success.
- */
-export async function saveComposeTemplate(
-  compose: ComposeInstance | null | undefined,
-  templateId: string,
-  values: { subject: string; html_content: string; text_content: string },
-  csrfToken?: string,
-): Promise<boolean> {
-  // The Save button stays disabled until a template is selected.
-  if (!templateId) {
-    return false;
-  }
-
-  const data = new FormData();
-  data.append("email_template_id", templateId);
-  data.append("subject", values.subject);
-  data.append("html_content", values.html_content);
-  data.append("text_content", values.text_content);
-
-  try {
-    const response = await fetch("/email-tools/templates/save/", {
-      method: "POST",
-      headers: { "X-CSRFToken": csrfToken || readCsrfToken(), Accept: "application/json" },
-      body: data,
-    });
-    const payload = (await response.json()) as { ok?: boolean };
-    if (!response.ok || payload.ok !== true) {
-      throw new Error("save failed");
-    }
-    compose?.notify?.("Template saved", "The selected template now has the current subject and contents.");
-    return true;
-  } catch {
-    compose?.notify?.("Template not saved", "The template could not be saved. Please try again.");
-    return false;
-  }
-}
-
-export interface SaveAsResult {
-  ok: boolean;
-  id?: number;
-  name?: string;
-}
-
-/**
- * Save current compose content as a new template.
- *
- * Returns the new template id/name on success, or `{ ok: false }`.
- */
-export async function saveAsComposeTemplate(
-  compose: ComposeInstance | null | undefined,
-  name: string,
-  values: { subject: string; html_content: string; text_content: string },
-  csrfToken?: string,
-): Promise<SaveAsResult> {
-  const trimmedName = name.trim();
-  if (!trimmedName) {
-    return { ok: false };
-  }
-
-  const data = new FormData();
-  data.append("name", trimmedName);
-  data.append("subject", values.subject);
-  data.append("html_content", values.html_content);
-  data.append("text_content", values.text_content);
-
-  try {
-    const response = await fetch("/email-tools/templates/save-as/", {
-      method: "POST",
-      headers: { "X-CSRFToken": csrfToken || readCsrfToken(), Accept: "application/json" },
-      body: data,
-    });
-    const payload = (await response.json()) as { ok?: boolean; id?: number; name?: string };
-    if (!response.ok || payload.ok !== true) {
-      throw new Error("save as failed");
-    }
-    const createdName = payload.name ?? trimmedName;
-    compose?.notify?.("Template created", `Created "${createdName}" from the current subject and contents.`);
-    return { ok: true, id: payload.id, name: createdName };
-  } catch {
-    compose?.notify?.("Template not created", "The template could not be created. Please try again.");
-    return { ok: false };
-  }
-}
-
-// -- helpers --
-
-function extractComposeValues(instance: ComposeInstance | undefined): {
+export interface ComposeValues {
   subject: string;
-  html_content: string;
-  text_content: string;
-} {
-  const raw = instance?.getValues?.();
-  return {
-    subject: raw?.subject ?? "",
-    html_content: raw?.html_content ?? raw?.html ?? "",
-    text_content: raw?.text_content ?? raw?.text ?? "",
-  };
+  html: string;
+  text: string;
 }
 
-function extractCsrfToken(instance: ComposeInstance | undefined): string {
-  return instance?.getCsrfToken?.() ?? readCsrfToken();
+/** The instance API templated_email.js creates for each compose container. */
+export interface ComposeInstance {
+  container: HTMLElement;
+  getValues: () => ComposeValues;
+  setValues: (values: ComposeValues) => void;
+  getTemplateId: () => string;
+  setTemplateId: (id: string) => void;
+  // Shows the compose's notice modal; the project avoids browser alerts.
+  notify: (title: string, message: string) => void;
+  // Makes the given (default: current) content the reference for the "Unsaved changes" badge and Restore.
+  markBaseline: (values?: ComposeValues) => void;
+  setRestoreEnabled: (enabled: boolean) => void;
 }
 
-/**
- * Add a template option to the live `<select>` element inside a compose
- * container so `templated_email.js` sees the new entry.
- */
-function addOptionToLiveSelect(
-  container: ParentNode | null | undefined,
-  id: number | string,
-  name: string,
-): void {
-  if (!container) return;
-  const selectEl = container.querySelector<HTMLSelectElement>('select[name="email_template_id"]');
-  if (!selectEl) return;
-  const option = new Option(name, String(id), true, true);
-  selectEl.append(option);
-  selectEl.value = String(id);
+/** The compose instance templated_email.js made for the card inside `root`, once initAll has run. */
+export function findComposeInstance(root: HTMLElement | null): ComposeInstance | null {
+  const instances = window.TemplatedEmailComposeRegistry?.getAll() ?? [];
+  return instances.find((instance) => root !== null && root.contains(instance.container)) ?? null;
 }
 
-// -- Vue composable --
+/** The editor API's rejection (e.g. a duplicate name or a template syntax error) as notice text. */
+function failureText(result: ApiFormResult<unknown>): string {
+  return [result.error, ...Object.values(result.errors).flat()].filter(Boolean).join(" ")
+    || "Something went wrong. Please try again.";
+}
+
+function composeFormData(instance: ComposeInstance): FormData {
+  const values = instance.getValues();
+  const data = new FormData();
+  data.append("subject", values.subject);
+  data.append("html_content", values.html);
+  data.append("text_content", values.text);
+  return data;
+}
 
 export interface UseComposeSaveOptions {
-  /** Reactive list of template options — updated in-place on save-as. */
+  /** Reactive list of template options rendered into the compose `<select>`; extended on save-as. */
   templateOptions: Ref<ComposeTemplateOption[]>;
-  /** Reactive selected template id — updated on save-as. */
+  /** Reactive selected template id, updated on save-as. */
   selectedTemplateId: Ref<number | null>;
   /**
-   * Optional container ref (e.g. modalRef) whose DOM contains the live
-   * `<select>`.  Falls back to the compose instance's container.
+   * Called after a successful save or save-as, before the new state re-renders the
+   * compose card (e.g. to keep uncontrolled inputs' values).
    */
-  containerRef?: Ref<HTMLElement | null>;
-  /** Called after a successful save or save-as.  Optional. */
   onAfterSave?: () => void;
 }
 
 /**
- * Wire up `templated-email-compose:save-confirmed` and
- * `templated-email-compose:save-as-confirmed` document events to the
- * centralized save / save-as logic.
- *
- * Automatically removes listeners on unmount.
+ * Wire up the `templated-email-compose:save-confirmed` and `:save-as-confirmed`
+ * document events until the calling component unmounts.
  */
 export function useComposeSaveHandlers(options: UseComposeSaveOptions): void {
   async function handleSaveConfirmed(event: Event): Promise<void> {
-    const detail = event instanceof CustomEvent ? (event.detail as { instance?: ComposeInstance }) : undefined;
-    const instance = detail?.instance;
-    const templateId = instance?.getTemplateId?.() ?? "";
-    const values = extractComposeValues(instance);
-    const token = extractCsrfToken(instance);
-
-    const ok = await saveComposeTemplate(instance, templateId, values, token);
-    if (ok) {
-      options.onAfterSave?.();
+    const instance = (event as CustomEvent<{ instance: ComposeInstance }>).detail.instance;
+    // The Save button stays disabled until a template is selected.
+    const templateId = instance.getTemplateId();
+    if (!templateId) {
+      return;
     }
+    const url = fillUrlTemplate(instance.container.dataset.composeSaveUrlTemplate!, "__template_id__", templateId);
+
+    const result = await postForm(url, composeFormData(instance));
+    if (!result.ok) {
+      instance.notify("Template not saved", failureText(result));
+      return;
+    }
+    instance.notify("Template saved", "The selected template now has the current subject and contents.");
+    instance.markBaseline();
+    options.onAfterSave?.();
   }
 
   async function handleSaveAsConfirmed(event: Event): Promise<void> {
-    const detail = event instanceof CustomEvent
-      ? (event.detail as { instance?: ComposeInstance; name?: string })
-      : undefined;
-    const name = String(detail?.name || "").trim();
-    if (!name) return;
+    const { instance, name } = (event as CustomEvent<{ instance: ComposeInstance; name: string }>).detail;
+    const data = composeFormData(instance);
+    // templated_email.js only confirms a non-blank, trimmed name.
+    data.append("name", name);
 
-    const instance = detail?.instance;
-    const values = extractComposeValues(instance);
-    const token = extractCsrfToken(instance);
+    const result = await postForm<{ id: number; name: string }>(instance.container.dataset.composeSaveAsUrl!, data);
+    if (!result.ok || result.data === null) {
+      instance.notify("Template not created", failureText(result));
+      return;
+    }
+    const created = result.data;
+    instance.notify("Template created", `Created "${created.name}" from the current subject and contents.`);
 
-    const result = await saveAsComposeTemplate(instance, name, values, token);
-    if (!result.ok || result.id == null) return;
-
-    // Update reactive state.
-    options.templateOptions.value = [
-      ...options.templateOptions.value,
-      { id: result.id, name: result.name ?? name },
-    ];
-    options.selectedTemplateId.value = result.id;
-
-    // Update the live <select> so templated_email.js sees the new entry.
-    const container = options.containerRef?.value ?? instance?.container;
-    addOptionToLiveSelect(container, result.id, result.name ?? name);
-
+    options.templateOptions.value = [...options.templateOptions.value, { id: created.id, name: created.name }];
+    options.selectedTemplateId.value = created.id;
     options.onAfterSave?.();
+
+    // Once Vue renders the new option, let templated_email.js treat it as the loaded template.
+    await nextTick();
+    instance.setTemplateId(String(created.id));
+    instance.markBaseline();
+    instance.setRestoreEnabled(true);
   }
 
   document.addEventListener("templated-email-compose:save-confirmed", handleSaveConfirmed);

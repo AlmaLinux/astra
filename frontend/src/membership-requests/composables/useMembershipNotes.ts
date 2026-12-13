@@ -1,5 +1,6 @@
 import { computed, ref } from "vue";
 
+import { getJson, postForm } from "../../shared/http";
 import type { NoteDetails, NoteSummary } from "../types";
 
 interface UseMembershipNotesOptions {
@@ -7,9 +8,6 @@ interface UseMembershipNotesOptions {
   summaryUrl: string;
   detailUrl: string;
   addUrl: string;
-  csrfToken: string;
-  nextUrl: string;
-  canView: boolean;
   initialOpen?: boolean;
   targetType?: string;
   target?: string;
@@ -26,22 +24,10 @@ export function useMembershipNotes(options: UseMembershipNotesOptions) {
   const postError = ref("");
 
   async function fetchSummary(): Promise<void> {
-    if (!options.canView) {
-      return;
-    }
     isSummaryLoading.value = true;
     isSummaryUnavailable.value = false;
     try {
-      const response = await fetch(options.summaryUrl, {
-        headers: { Accept: "application/json" },
-        credentials: "same-origin",
-      });
-      const payload = (await response.json()) as NoteSummary;
-      if (!response.ok) {
-        isSummaryUnavailable.value = true;
-        return;
-      }
-      summary.value = payload;
+      summary.value = await getJson<NoteSummary>(options.summaryUrl);
     } catch {
       isSummaryUnavailable.value = true;
     } finally {
@@ -51,22 +37,13 @@ export function useMembershipNotes(options: UseMembershipNotesOptions) {
 
   async function fetchDetails(fetchOptions: { force?: boolean } = {}): Promise<void> {
     const force = fetchOptions.force ?? false;
-    if (!options.canView || (!force && details.value !== null)) {
+    if (!force && details.value !== null) {
       return;
     }
     isDetailsLoading.value = true;
     error.value = "";
     try {
-      const response = await fetch(options.detailUrl, {
-        headers: { Accept: "application/json" },
-        credentials: "same-origin",
-      });
-      const payload = (await response.json()) as NoteDetails;
-      if (!response.ok) {
-        error.value = "Failed to load notes.";
-        return;
-      }
-      details.value = payload;
+      details.value = await getJson<NoteDetails>(options.detailUrl);
     } catch {
       error.value = "Failed to load notes.";
     } finally {
@@ -80,28 +57,14 @@ export function useMembershipNotes(options: UseMembershipNotesOptions) {
 
   async function postNote(noteAction: string, message: string): Promise<void> {
     postError.value = "";
-    const body = new URLSearchParams({
-      note_action: noteAction,
-      message,
-      next: options.nextUrl,
-    });
+    const body = new URLSearchParams({ note_action: noteAction, message });
     if (options.targetType && options.target) {
       body.set("target_type", options.targetType);
       body.set("target", options.target);
     }
-    const response = await fetch(options.addUrl, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
-        "X-CSRFToken": options.csrfToken,
-        "X-Requested-With": "XMLHttpRequest",
-      },
-      body: body.toString(),
-      credentials: "same-origin",
-    });
-    const payload = (await response.json()) as { ok?: boolean; error?: string };
-    if (!response.ok || !payload.ok) {
-      postError.value = payload.error ?? "Failed to add note.";
+    const result = await postForm(options.addUrl, body, "Failed to add note.");
+    if (!result.ok) {
+      postError.value = result.error || "Failed to add note.";
       return;
     }
     await Promise.all([fetchSummary(), fetchDetails({ force: true })]);

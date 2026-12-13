@@ -1,24 +1,24 @@
 import datetime
 import logging
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Mapping, Sequence
 from urllib.parse import urlencode
-from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.urls import reverse
 from django.utils import timezone
 
 from core.email_context import (
+    format_email_datetime,
     membership_committee_email_context,
     organization_sponsor_email_context,
-    system_email_context,
     user_email_context,
 )
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
-from core.membership import visible_committee_membership_requests
+from core.logging_extras import current_exception_log_fields
 from core.membership_notes import CUSTOS
 from core.models import FreeIPAPermissionGrant, Membership, MembershipRequest, MembershipType, Organization
+from core.permissions import ASTRA_ADD_MEMBERSHIP
 from core.public_urls import build_public_absolute_url
 from core.sponsorship_invoices import InvoiceTerm, invoice_eligible, invoice_email_parts
 from core.templated_email import queue_templated_email
@@ -26,88 +26,60 @@ from core.templated_email import queue_templated_email
 logger = logging.getLogger(__name__)
 
 
-def membership_extend_url(*, membership_type_code: str, base_url: str | None = None) -> str:
+def membership_extend_url(*, membership_type_code: str) -> str:
     path = f"{reverse('membership-request')}?{urlencode({'membership_type': membership_type_code})}"
-    return build_public_absolute_url(path=path, on_missing="relative", base_url=base_url)
+    return build_public_absolute_url(path=path, on_missing="relative")
 
 
-def membership_requests_url(*, base_url: str | None = None) -> str:
-    path = reverse("membership-requests")
-    return build_public_absolute_url(path=path, on_missing="relative", base_url=base_url)
+def membership_requests_url() -> str:
+    return build_public_absolute_url(path=reverse("membership-requests"), on_missing="relative")
 
 
-def organization_membership_request_url(
-    *,
-    organization_id: int,
-    membership_type_code: str | None = None,
-    base_url: str | None = None,
-) -> str:
+def organization_membership_request_url(*, organization_id: int, membership_type_code: str | None = None) -> str:
     path = reverse("organization-membership-request", kwargs={"organization_id": organization_id})
     if membership_type_code:
         path = f"{path}?{urlencode({'membership_type': membership_type_code})}"
 
-    return build_public_absolute_url(path=path, on_missing="relative", base_url=base_url)
+    return build_public_absolute_url(path=path, on_missing="relative")
 
 
-def organization_sponsor_notification_recipient_email(
-    *, organization: Organization, notification_kind: str,
-) -> tuple[str, str | None]:
-    representative_username = organization.representative
-    if representative_username:
+def organization_notification_recipient(organization: Organization) -> tuple[str, FreeIPAUser | None]:
+    """(email, representative) for notifying *organization*.
+
+    The email is the representative's when they resolve to a FreeIPA user with one, else the
+    organization's primary contact, else "" (logged). The representative is returned whenever
+    they resolve, as their timezone and username still apply when the contact is emailed.
+    """
+    representative: FreeIPAUser | None = None
+    if organization.representative:
         try:
-            representative = FreeIPAUser.get(representative_username, respect_privacy=False)
+            representative = FreeIPAUser.get(organization.representative, respect_privacy=False)
         except Exception:
-            representative = None
+            logger.exception(
+                "organization_notification_recipient: representative lookup failed org_id=%s representative=%r",
+                organization.pk,
+                organization.representative,
+                extra=current_exception_log_fields(),
+            )
         if representative is not None and representative.email:
-            return representative.email, None
+            return representative.email, representative
 
-    fallback_address = organization.primary_contact_email()
-    if fallback_address:
-        return fallback_address, None
-
-    return "", (
-        f"No recipient resolved for organization id={organization.pk}; "
-        f"notification_kind={notification_kind}"
-    )
+    email = organization.primary_contact_email()
+    if not email:
+        logger.warning("No notification recipient resolved for organization id=%s", organization.pk)
+    return email, representative
 
 
-def oldest_pending_membership_request_wait_time(
-    *,
-    live_usernames: Iterable[str] | None = None,
-    live_users_by_username: Mapping[str, FreeIPAUser] | None = None,
-) -> int | None:
-    oldest_request = visible_committee_membership_requests(
-        MembershipRequest.objects.select_related("requested_organization")
-        .filter(status=MembershipRequest.Status.pending)
-        .order_by("requested_at"),
-        live_usernames=live_usernames,
-        live_users_by_username=live_users_by_username,
-    )
-    if not oldest_request:
+def oldest_pending_membership_request_wait_time(pending_requests: Sequence[MembershipRequest]) -> int | None:
+    """Days the oldest of `pending_requests` (ordered oldest first) has waited, once that reaches 12."""
+    if not pending_requests:
         return None
 
-    oldest_request = oldest_request[0]
-
-    oldest_wait_time = timezone.now() - oldest_request.requested_at
+    oldest_wait_time = timezone.now() - pending_requests[0].requested_at
     if oldest_wait_time < datetime.timedelta(days=12):
         return None
 
     return oldest_wait_time.days
-
-
-def _format_expires_at(*, expires_at: datetime.datetime | None, tz_name: str | None) -> str:
-    if expires_at is None:
-        return ""
-
-    target_tz_name = str(tz_name or "").strip() or "UTC"
-    try:
-        tzinfo = ZoneInfo(target_tz_name)
-    except Exception:
-        target_tz_name = "UTC"
-        tzinfo = ZoneInfo("UTC")
-
-    local = timezone.localtime(expires_at, timezone=tzinfo)
-    return f"{local.strftime('%b %d, %Y %H:%M')} ({target_tz_name})"
 
 
 def already_sent_today(
@@ -161,15 +133,29 @@ def would_queue_membership_notification(
     )
 
 
-def admin_group_emails(
+def log_membership_notification_outcome(
+    command_logger: logging.Logger,
     *,
-    user_getter: Callable[[str], FreeIPAUser | None] | None = None,
-) -> list[str]:
+    dry_run: bool,
+    queued: bool,
+    template_name: str,
+    recipient_email: str,
+) -> None:
+    """Log what send_membership_notification did, on the calling command's logger."""
+    command_logger.info(
+        "%s%s %s to %s.",
+        "[dry-run] " if dry_run else "",
+        ("Would queue" if dry_run else "Queued") if queued else "Skipped (already queued today)",
+        template_name,
+        recipient_email,
+    )
+
+
+def admin_group_emails() -> list[str]:
     """Return the email addresses of the FreeIPA admin group, for operational alerts.
 
     Logs an error and returns an empty list when nobody can be reached.
     """
-    resolved_user_getter = user_getter or FreeIPAUser.get
     admin_group_cn = settings.FREEIPA_ADMIN_GROUP
     admin_group = FreeIPAGroup.get(admin_group_cn) if admin_group_cn else None
     if admin_group is None:
@@ -178,7 +164,7 @@ def admin_group_emails(
 
     emails: set[str] = set()
     for username in admin_group.members:
-        user = resolved_user_getter(username)
+        user = FreeIPAUser.get(username, respect_privacy=False)
         if user is not None and user.email:
             emails.add(user.email)
     if not emails:
@@ -186,19 +172,7 @@ def admin_group_emails(
     return sorted(emails, key=str.lower)
 
 
-def committee_recipient_emails_for_permission_graceful(
-    *,
-    permission: str,
-    group_getter: Callable[[str], FreeIPAGroup | None] | None = None,
-    user_getter: Callable[[str], FreeIPAUser | None] | None = None,
-) -> tuple[list[str], list[str]]:
-    resolved_group_getter = group_getter or FreeIPAGroup.get
-    if user_getter is None:
-        def resolved_user_getter(username: str) -> FreeIPAUser | None:
-            return FreeIPAUser.get(username, respect_privacy=False)
-    else:
-        resolved_user_getter = user_getter
-
+def committee_recipient_emails_for_permission_graceful(*, permission: str) -> tuple[list[str], list[str]]:
     warnings: list[str] = []
     grants = list(FreeIPAPermissionGrant.objects.filter(permission=permission))
     if not grants:
@@ -214,7 +188,7 @@ def committee_recipient_emails_for_permission_graceful(
 
     expanded_usernames: list[str] = [*direct_usernames]
     for group_name in group_names:
-        group = resolved_group_getter(group_name)
+        group = FreeIPAGroup.get(group_name)
         if group is None:
             warnings.append(
                 f"Unable to load FreeIPA group referenced by permission grant: {group_name}"
@@ -225,7 +199,7 @@ def committee_recipient_emails_for_permission_graceful(
     recipients: list[str] = []
     seen: set[str] = set()
     for username in expanded_usernames:
-        user = resolved_user_getter(username)
+        user = FreeIPAUser.get(username, respect_privacy=False)
         if user is None or not user.email or user.email in seen:
             continue
         seen.add(user.email)
@@ -235,6 +209,46 @@ def committee_recipient_emails_for_permission_graceful(
         warnings.append(f"No email addresses found for any principals with {permission}")
 
     return recipients, warnings
+
+
+def queue_committee_digest(
+    *,
+    template_name: str,
+    context: Mapping[str, object],
+    dry_run: bool,
+    command_logger: logging.Logger,
+) -> bool:
+    """Queue one digest email to the membership committee (everyone granted ASTRA_ADD_MEMBERSHIP).
+
+    Logs through `command_logger` so the scheduled command's own log stream shows the outcome.
+    Returns whether the email was queued (or, in a dry run, would have been).
+    """
+    recipients, recipient_warnings = committee_recipient_emails_for_permission_graceful(
+        permission=ASTRA_ADD_MEMBERSHIP,
+    )
+    for warning in recipient_warnings:
+        command_logger.warning("%s", warning)
+    if not recipients:
+        command_logger.info("[dry-run] Would skip; no recipients resolved." if dry_run else "Skipped; no recipients resolved.")
+        return False
+
+    if dry_run:
+        command_logger.info(
+            "[dry-run] Would queue 1 email to %s recipient(s): %s.",
+            len(recipients),
+            ", ".join(recipients),
+        )
+        return True
+
+    queue_templated_email(
+        recipients=recipients,
+        sender=settings.DEFAULT_FROM_EMAIL,
+        template_name=template_name,
+        context={**membership_committee_email_context(), **context},
+        reply_to=[settings.MEMBERSHIP_COMMITTEE_EMAIL],
+    )
+    command_logger.info("Queued 1 email to %s recipient(s).", len(recipients))
+    return True
 
 
 def send_membership_notification(
@@ -248,16 +262,16 @@ def send_membership_notification(
     membership: Membership | None = None,
     days: int | None = None,
     force: bool = False,
-    base_url: str | None = None,
+    dry_run: bool = False,
     tz_name: str | None = None,
-    extra_context: dict[str, str] | None = None,
 ) -> bool:
     """Queue a templated email via django-post-office.
 
     Passing an organization's paid *membership* attaches its renewal invoice and
     copies the business contact.
 
-    Returns True if an email was queued, False if skipped (e.g. deduped).
+    Returns True if an email was queued, False if skipped (e.g. deduped). With
+    *dry_run*, queues nothing and returns whether it would have.
     """
 
     address = str(recipient_email or "").strip()
@@ -274,45 +288,39 @@ def send_membership_notification(
         today=today,
     ):
         return False
+    if dry_run:
+        return True
 
     if organization is not None:
-        base_ctx = organization_sponsor_email_context(organization=organization)
+        target_context = {
+            **organization_sponsor_email_context(organization=organization),
+            "extend_url": organization_membership_request_url(
+                organization_id=organization.pk,
+                membership_type_code=membership_type.code,
+            ),
+        }
         committee_email = settings.MEMBERSHIP_COMMITTEE_EMAIL
         cc = [committee_email] if committee_email else None
         reply_to = [committee_email] if committee_email else None
-        context = {
-            **base_ctx,
-            **membership_committee_email_context(),
-            **system_email_context(),
-            "organization_id": organization.pk,
-            "organization_name": organization.name,
-            "membership_type": membership_type.name,
-            "membership_type_code": membership_type.code,
-            "expires_at": _format_expires_at(expires_at=expires_at, tz_name=tz_name),
-            "days": days,
-        }
     else:
         if username is None:
             return False
 
-        base_ctx = user_email_context(username=username)
+        target_context = {
+            **user_email_context(username=username, respect_privacy=False),
+            "extend_url": membership_extend_url(membership_type_code=membership_type.code),
+        }
         cc = None
         reply_to = [settings.MEMBERSHIP_COMMITTEE_EMAIL]
-        context = {
-            **base_ctx,
-            **membership_committee_email_context(),
-            "membership_type": membership_type.name,
-            "membership_type_code": membership_type.code,
-            "extend_url": membership_extend_url(
-                membership_type_code=membership_type.code,
-                base_url=base_url,
-            ),
-            "expires_at": _format_expires_at(expires_at=expires_at, tz_name=tz_name),
-            "days": days,
-        }
 
-    if extra_context:
-        context |= extra_context
+    context: dict[str, object] = {
+        **target_context,
+        **membership_committee_email_context(),
+        "membership_type": membership_type.name,
+        "membership_type_code": membership_type.code,
+        "expires_at": format_email_datetime(expires_at, tz_name),
+        "days": days,
+    }
 
     attachments: dict[str, object] | None = None
     if membership is not None and invoice_eligible(membership):
@@ -339,3 +347,40 @@ def send_membership_notification(
     )
 
     return True
+
+
+def send_organization_sponsor_notification(
+    *,
+    sponsorship: Membership,
+    template_name: str,
+    command_logger: logging.Logger,
+    days: int | None = None,
+    force: bool = False,
+    dry_run: bool = False,
+) -> tuple[bool, bool]:
+    """Email *sponsorship*'s organization (see organization_notification_recipient) in the
+    representative's timezone, logging the outcome on the calling command's logger.
+
+    Returns (whether anyone could be emailed, whether the email was queued).
+    """
+    organization = sponsorship.target_organization
+    recipient_email, representative = organization_notification_recipient(organization)
+    if not recipient_email:
+        return False, False
+
+    queued = send_membership_notification(
+        recipient_email=recipient_email,
+        membership_type=sponsorship.membership_type,
+        template_name=template_name,
+        expires_at=sponsorship.expires_at,
+        organization=organization,
+        membership=sponsorship,
+        days=days,
+        force=force,
+        dry_run=dry_run,
+        tz_name=None if representative is None else representative.timezone,
+    )
+    log_membership_notification_outcome(
+        command_logger, dry_run=dry_run, queued=queued, template_name=template_name, recipient_email=recipient_email
+    )
+    return True, queued

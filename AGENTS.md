@@ -79,10 +79,10 @@
 ## Template Coding Guidelines
 
 - Use `{% empty %}` in templates, instead of `{% if %}{% for _ in _ %}{% endfor %}{% else %}`
-- Don't use javascript confirmations, there are modals defined in `_modal_*.html`
+- Don't use javascript confirmations; use the Vue `ConfirmModal` / `VueModal` (`frontend/src/shared/components`). `ConfirmModal` can post by itself (`actionUrl`) and keeps errors inside the open modal. The `_modal_*.html` partials are only for Django admin templates.
 - If you add new email templates listed in `settings.py`, make sure they're listed in `configured_email_template_names`
 - never use the character `’` (U+2019), use `'`.
-- Form validation standard: prefer `StyledForm`/`StyledModelForm`, render fields with `core/_form_field*.html`, and opt forms into shared Bootstrap validation via `core/_form_validation_attrs.html` + `core/js/form_validation_bootstrap44.js`.
+- Form validation standard: forms inherit `StyledForm`/`StyledModelForm` and the server stays the authority (`form_payload` for the API, `form_errors_response` for rejections). In Vue, render every labelled control with `shared/components/FormField.vue` (label, required marker, help, errors), and gate `novalidate` forms with `shared/composables/useFormValidation.ts` (`validateForm` on submit, `onFieldBlur`/`onFieldInput` on the form; page-specific rules go in its callback via `setCustomValidity()`). See `docs/form-validation.md`.
 
 ## DRY + Single Source of Truth (required)
 
@@ -137,6 +137,9 @@ Pre-change checklist (must answer mentally before finishing):
   assertions that confirm the value of a constant setting.
 - DO NOT write trivial tests that test something we know already works, like
   instantiating a Pydantic object.
+- DO NOT write tests that read source files to assert that a helper, function name or string exists
+  or is absent; test behaviour through views/APIs instead. Name-pinning tests block refactors without
+  catching bugs. (Repo-wide policy lints, such as the brand style-book checks, are the exception.)
 
 ## Python dependencies
 
@@ -177,3 +180,11 @@ Pre-change checklist (must answer mentally before finishing):
 This project should expose a JSON REST API (under `/api/`) to retrieve the data needed by the Vue 3 interface. The REST API should return **data only**, no URLs, no text labels, no UI concerns at all. The Vue 3 layer should take care of formatting the input data as needed, generating URLs using the data from the API, etc. The API should return the minimal data needed by the UI, but it's 100% the UI's job to format it and present it as needed.
 
 The Djange page routes are a thin Vue shell, the REST endpoints are the data source.
+
+- All `/api/v1` JSON keys are snake_case (`core.tests.utils_test_data.camel_case_key_paths` checks a payload).
+- Errors: `json_error(msg, status)` for failures, `form_errors_response(form)` for form errors, `BlockedAction` for preconditions. `ApiJsonErrorMiddleware` turns `Http404`/`PermissionDenied` under `/api/` into JSON, so APIs may raise them. Every API view has a method decorator (`json_get_only`/`json_post_only`/`json_methods_only`); page views are `require_safe`.
+- Page shells don't embed `json_script` data payloads: the Vue fetches its API on mount and shows a loading state and a load-error alert. A page showing one resource in several places mounts one Vue app and `<Teleport>`s into the server-rendered slots, so the resource is fetched once.
+- URLs: build URL templates with `core.views_utils.url_template(route, **{kwarg: "name"})` (`__name__` placeholders, never numeric sentinels). Links to user profiles, organizations, membership requests, groups and elections come from `shared/urlTemplates.ts` (`userProfileUrl()` etc.), backed by base.html's `#site-url-templates`; don't add per-page templates for those.
+- CSRF: `shared/http.ts` sends the CSRF cookie itself; only the anonymous auth pages pass a token in their bootstrap.
+- Reuse before writing: `search_freeipa_groups` (sorts before callers limit), `user_helpers.full_names_by_username` / `user_list_items`, `shared/selectChoices.ts`, `shared/components/ListEditor.vue`, `shared/plural.ts`, `shared/dateFormatting.ts` (one calendar style: "Mar 6, 2026"), `shared/pagination.ts` + `PaginationNav`, `useRoutedList`.
+- Email templates are saved only through `api-email-template-edit` / `api-email-template-create` (send-mail permission). Compose cards get save buttons only when the page passes `saveUrlTemplate` + `saveAsUrl`.

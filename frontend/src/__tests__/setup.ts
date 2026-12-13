@@ -1,0 +1,24 @@
+import { beforeEach } from "vitest";
+
+// What base.html renders for these routes (core/tests/test_base_branding_shell.py checks the same values).
+const SITE_URL_TEMPLATES = {
+  user_profile: "/user/__username__/",
+  organization_detail: "/organization/__organization_id__/",
+  membership_request_detail: "/membership/request/__request_id__/",
+  group_detail: "/group/__group_name__/",
+  election_detail: "/elections/__election_id__/",
+  email_template_content: "/api/v1/email-tools/templates/__template_id__/content",
+  logo: "/static/core/images/almalinux-logo.svg",
+};
+
+// What base.html gives every page: Django's CSRF cookie (the logout form renders the token)
+// and the site URL templates. Re-added each time because some tests empty document.head.
+beforeEach(() => {
+  document.cookie = "csrftoken=csrf-token; path=/";
+  document.getElementById("site-url-templates")?.remove();
+  const script = document.createElement("script");
+  script.id = "site-url-templates";
+  script.type = "application/json";
+  script.textContent = JSON.stringify(SITE_URL_TEMPLATES);
+  document.head.append(script);
+});

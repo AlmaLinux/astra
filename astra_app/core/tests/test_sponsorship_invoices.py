@@ -14,7 +14,12 @@ from core.freeipa.user import FreeIPAUser
 from core.membership_notes import CUSTOS
 from core.models import Membership, MembershipLog, MembershipType, Organization
 from core.sponsorship_invoices import BILLING_NOTES_MAX_LINES, InvoiceTerm
-from core.tests.utils_test_data import ensure_core_categories
+from core.tests.utils_test_data import (
+    ensure_core_categories,
+    grant_permission,
+    login_as_freeipa,
+    patch_freeipa_users,
+)
 
 IN_MEMORY_STORAGES = {
     "default": {"BACKEND": "django.core.files.storage.InMemoryStorage"},
@@ -690,71 +695,59 @@ class SponsorshipWelcomeInvoiceTests(SponsorshipInvoiceTestMixin, TestCase):
         self.assertNotIn("invoice_url", email.context)
         self.assertEqual(self._invoice_logs(), [])
 
-    def _approve_with_custom_email(self) -> dict[str, list[str]]:
-        from urllib.parse import parse_qs, urlsplit
-
+    def _approve_with_custom_email(self) -> dict[str, object]:
+        """The Send Mail prefill the approval API hands to the page."""
         from django.urls import reverse
 
-        from core.models import FreeIPAPermissionGrant, MembershipRequest
+        from core.models import MembershipRequest
         from core.permissions import ASTRA_ADD_MEMBERSHIP
 
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_ADD_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="committee",
-        )
-        users = {
-            "rep1": self.rep,
-            "committee": FreeIPAUser("committee", {"uid": ["committee"], "mail": ["committee@example.com"], "memberof_group": []}),
-        }
-        session = self.client.session
-        session["_freeipa_username"] = "committee"
-        session.save()
+        grant_permission("committee", ASTRA_ADD_MEMBERSHIP)
+        committee = FreeIPAUser("committee", {"uid": ["committee"], "mail": ["committee@example.com"], "memberof_group": []})
+        login_as_freeipa(self.client, "committee")
         membership_request = MembershipRequest.objects.create(
             requested_organization=self.organization,
             membership_type=self.gold,
         )
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=lambda username, **_kwargs: users.get(username)),
+            patch_freeipa_users(self.rep, committee),
             patch.object(FreeIPAUser, "add_to_group", autospec=True),
             patch("core.sponsorship_invoices.render_invoice_pdf", return_value=b"%PDF-welcome"),
             self.captureOnCommitCallbacks(execute=True),
         ):
             response = self.client.post(
-                reverse("membership-request-approve", args=[membership_request.pk]),
+                reverse("api-membership-request-approve", args=[membership_request.pk]),
                 data={"custom_email": "1"},
             )
 
-        self.assertEqual(response.status_code, 302)
-        parts = urlsplit(response["Location"])
-        self.assertEqual(parts.path, reverse("send-mail"))
-        return parse_qs(parts.query)
+        self.assertEqual(response.status_code, 200)
+        return response.json()["send_mail"]
 
     def test_custom_email_approval_opens_send_mail_with_the_welcome_invoice_attached(self) -> None:
         from core.mail_attachments import mail_attachments_from_tokens
         from core.sponsorship_invoices import invoice_number
 
-        query = self._approve_with_custom_email()
+        send_mail = self._approve_with_custom_email()
 
         membership = Membership.objects.get(target_organization=self.organization, membership_type=self.gold)
         self.assertFalse(Email.objects.filter(context__template_name=self.welcome_template.name).exists())
-        [attachment] = mail_attachments_from_tokens(query["attachment"])
+        [attachment] = mail_attachments_from_tokens(send_mail["attachments"])
         self.assertEqual(attachment.key, self._invoice_key(membership, InvoiceTerm.current))
         self.assertEqual(attachment.name, self._invoice_filename(membership, InvoiceTerm.current))
-        self.assertEqual(query["cc"], ["billing@example.com"])
-        self.assertEqual(query["invoice_number"], [invoice_number(membership, InvoiceTerm.current)])
-        self.assertEqual(query["invoice_url"], [default_storage.url(attachment.key)])
+        self.assertEqual(send_mail["cc"], ["billing@example.com"])
+        self.assertEqual(send_mail["context"]["invoice_number"], invoice_number(membership, InvoiceTerm.current))
+        self.assertEqual(send_mail["context"]["invoice_url"], default_storage.url(attachment.key))
         [log] = self._invoice_logs()
         self.assertEqual(log["actor_username"], "committee")
 
     def test_custom_email_renewal_approval_has_no_invoice(self) -> None:
         self._membership(expires_at=datetime.datetime.now(tz=datetime.UTC) + datetime.timedelta(days=30))
 
-        query = self._approve_with_custom_email()
+        send_mail = self._approve_with_custom_email()
 
-        self.assertEqual(query["template"], [settings.ORGANIZATION_SPONSORSHIP_RENEWAL_APPROVED_EMAIL_TEMPLATE_NAME])
-        self.assertNotIn("attachment", query)
-        self.assertNotIn("invoice_number", query)
-        self.assertNotIn("cc", query)
+        self.assertEqual(send_mail["template"], settings.ORGANIZATION_SPONSORSHIP_RENEWAL_APPROVED_EMAIL_TEMPLATE_NAME)
+        self.assertEqual(send_mail["attachments"], [])
+        self.assertNotIn("invoice_number", send_mail["context"])
+        self.assertEqual(send_mail["cc"], [])
         self.assertEqual(self._invoice_logs(), [])

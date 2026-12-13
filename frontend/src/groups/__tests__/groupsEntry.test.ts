@@ -21,12 +21,11 @@ describe("mountGroupsPage", () => {
   it("mounts when required groups bootstrap data exists", () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => new Response(JSON.stringify({ q: "", items: [], pagination: { count: 0, page: 1, num_pages: 1, page_numbers: [1], show_first: false, show_last: false, has_previous: false, has_next: false, previous_page_number: null, next_page_number: null, start_index: 0, end_index: 0 } }))),
+      vi.fn(async () => new Response(JSON.stringify({ q: "", items: [], pagination: { count: 0, page: 1, num_pages: 1, page_size: 30 } }))),
     );
 
     const root = buildRoot({
       "data-groups-api-url": "/api/v1/groups",
-      "data-groups-detail-url-template": "/group/__group_name__/",
     });
 
     const app = mountGroupsPage(root);

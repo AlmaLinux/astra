@@ -1,9 +1,41 @@
 <script setup lang="ts">
-import type { OrganizationClaimBootstrap } from "./types";
+import { ref } from "vue";
 
-defineProps<{
+import { postForm } from "../shared/http";
+import { organizationDetailUrl } from "../shared/urlTemplates";
+import type { OrganizationClaimBootstrap, OrganizationClaimResponse, OrganizationClaimState } from "./types";
+
+const props = defineProps<{
   bootstrap: OrganizationClaimBootstrap;
 }>();
+
+// The API reports when the link stopped working after the page loaded.
+const state = ref<OrganizationClaimState>(props.bootstrap.state);
+const claimError = ref("");
+const isClaiming = ref(false);
+
+async function claim(): Promise<void> {
+  if (isClaiming.value) {
+    return;
+  }
+  isClaiming.value = true;
+  claimError.value = "";
+  const result = await postForm<OrganizationClaimResponse>(
+    props.bootstrap.apiUrl,
+    new FormData(),
+    "Unable to claim this organization right now.",
+  );
+  if (result.ok && result.data?.organization_id) {
+    window.location.assign(organizationDetailUrl(result.data.organization_id));
+    return;
+  }
+  isClaiming.value = false;
+  if (result.data?.state) {
+    state.value = result.data.state;
+    return;
+  }
+  claimError.value = result.error;
+}
 </script>
 
 <template>
@@ -12,9 +44,9 @@ defineProps<{
       <div class="col-lg-8">
         <div class="card">
           <div class="card-body">
-            <div v-if="bootstrap.state === 'invalid'" class="alert alert-danger mb-0">This claim link is invalid or has expired.</div>
+            <div v-if="state === 'invalid'" class="alert alert-danger mb-0">This claim link is invalid or has expired.</div>
 
-            <div v-else-if="bootstrap.state === 'already_claimed'" class="alert alert-warning mb-0">
+            <div v-else-if="state === 'already_claimed'" class="alert alert-warning mb-0">
               This organization has already been claimed. If you need access,
               <a :href="`mailto:${bootstrap.membershipCommitteeEmail}`">contact the Membership Committee</a>.
             </div>
@@ -39,10 +71,15 @@ defineProps<{
                 <dd class="col-sm-8">{{ bootstrap.organizationContactEmail || 'Not provided.' }}</dd>
               </dl>
 
-              <form method="post" :action="bootstrap.formAction">
-                <input v-if="bootstrap.csrfToken" type="hidden" name="csrfmiddlewaretoken" :value="bootstrap.csrfToken">
-                <button type="submit" class="btn btn-primary">Claim organization</button>
-              </form>
+              <div v-if="claimError" class="alert alert-danger" role="alert">{{ claimError }}</div>
+
+              <button
+                type="button"
+                class="btn btn-primary"
+                data-claim-action="claim"
+                :disabled="isClaiming"
+                @click="claim"
+              >Claim organization</button>
             </template>
           </div>
         </div>

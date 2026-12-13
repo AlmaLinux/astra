@@ -8,16 +8,11 @@ from django.urls import reverse
 from core.freeipa.exceptions import FreeIPAOperationFailed
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
-from core.models import FreeIPAPermissionGrant
 from core.permissions import ASTRA_ADD_ELECTION
+from core.tests.utils_test_data import grant_permission, login_as_freeipa
 
 
 class GroupsApiTests(TestCase):
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def _make_group(
         self,
         cn: str,
@@ -41,7 +36,7 @@ class GroupsApiTests(TestCase):
         )
 
     def test_groups_api_returns_description_matches_excludes_non_fas_groups_and_preserves_payload_shape(self) -> None:
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
         viewer = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
 
         alpha = self._make_group("alpha-team", description="Core Ops Team", members=["a", "b"])
@@ -80,7 +75,7 @@ class GroupsApiTests(TestCase):
         hidden.member_count_recursive.assert_not_called()
 
     def test_groups_api_sorts_items_by_lowercase_group_name(self) -> None:
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
         viewer = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
 
         zulu = self._make_group("Zulu", description="Zulu Team", members=["z"])
@@ -104,15 +99,14 @@ class GroupsApiTests(TestCase):
         self.assertEqual(payload["pagination"]["page"], 1)
 
     def test_groups_page_renders_route_templates_for_vue_shell(self) -> None:
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
         response = self.client.get(reverse("groups"))
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'data-groups-api-url="/api/v1/groups"')
-        self.assertContains(response, 'data-groups-detail-url-template="/group/__group_name__/"')
 
     def test_group_info_api_returns_group_info_without_paging(self) -> None:
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
         viewer = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
 
         group = self._make_group(
@@ -146,7 +140,7 @@ class GroupsApiTests(TestCase):
         self.assertNotIn("edit_url", payload["group"])
 
     def test_group_info_api_accepts_mixed_case_group_path(self) -> None:
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
         viewer = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
 
         group = self._make_group(
@@ -173,7 +167,7 @@ class GroupsApiTests(TestCase):
         self.assertEqual(payload["group"]["cn"], "infra-team")
 
     def test_group_info_api_omits_agreement_page_urls_from_required_agreements(self) -> None:
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
         viewer = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
 
         group = self._make_group(
@@ -202,22 +196,21 @@ class GroupsApiTests(TestCase):
         self.assertEqual(payload["group"]["unsigned_usernames"], ["bob"])
 
     def test_group_detail_page_renders_route_templates_for_vue_shell(self) -> None:
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
         group = self._make_group("infra-team", description="Infra Team")
 
         with patch("core.views_groups.FreeIPAGroup.get", return_value=group):
             response = self.client.get(reverse("group-detail", args=["infra-team"]))
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'data-group-detail-url-template="/group/__group_name__/"')
         self.assertContains(response, 'data-group-detail-edit-url-template="/group/__group_name__/edit/"')
-        self.assertContains(response, 'data-group-detail-user-search-api-url="/groups/member-users/search/"')
-        self.assertContains(response, 'data-group-detail-group-search-api-url="/groups/member-groups/search/"')
+        self.assertContains(response, 'data-group-detail-user-search-api-url="/api/v1/groups/member-users/search"')
+        self.assertContains(response, 'data-group-detail-group-search-api-url="/api/v1/groups/member-groups/search"')
         self.assertContains(response, 'data-group-detail-agreement-detail-url-template="/settings/?tab=agreements&amp;agreement=__agreement_cn__"')
         self.assertContains(response, 'data-group-detail-agreements-list-url="/settings/?tab=agreements"')
 
     def test_group_member_user_search_returns_users_for_logged_in_team_lead(self) -> None:
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
 
         group = self._make_group("infra-team", sponsors=["alice"])
 
@@ -227,7 +220,7 @@ class GroupsApiTests(TestCase):
                 return_value=[SimpleNamespace(username="bob", full_name="Bob Example")],
             ):
                 response = self.client.get(
-                    reverse("group-member-user-search"),
+                    reverse("api-group-member-users-search"),
                     {"q": "bob"},
                     HTTP_ACCEPT="application/json",
                 )
@@ -237,14 +230,14 @@ class GroupsApiTests(TestCase):
         self.assertEqual(payload["users"], [{"username": "bob", "full_name": "Bob Example"}])
 
     def test_group_member_user_search_rejects_logged_in_non_team_lead_without_election_permission(self) -> None:
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
 
         alpha = self._make_group("child-alpha", description="Alpha Child")
         beta = self._make_group("child-beta", description="Beta Child", sponsors=["carol"])
 
         with patch("core.views_groups.FreeIPAGroup.all", return_value=[beta, alpha]):
             response = self.client.get(
-                reverse("group-member-user-search"),
+                reverse("api-group-member-users-search"),
                 {"q": "bob"},
                 HTTP_ACCEPT="application/json",
             )
@@ -253,44 +246,8 @@ class GroupsApiTests(TestCase):
         payload = json.loads(response.content)
         self.assertEqual(payload["error"], "Permission denied.")
 
-    def test_group_search_returns_select2_results_for_logged_in_team_lead(self) -> None:
-        self._login_as_freeipa_user("alice")
-
-        alpha = self._make_group("child-alpha", description="Alpha Child")
-        beta = self._make_group("child-beta", description="Beta Child", sponsors=["alice"])
-        hidden = FreeIPAGroup(
-            "hidden-non-fas",
-            {
-                "cn": ["hidden-non-fas"],
-                "description": ["Hidden Child"],
-                "member_user": [],
-                "membermanager_user": [],
-                "membermanager_group": [],
-                "member_group": [],
-                "objectclass": [],
-            },
-        )
-
-        with patch("core.views_groups.FreeIPAGroup.all", return_value=[beta, hidden, alpha]):
-            response = self.client.get(
-                reverse("group-search"),
-                {"q": "child"},
-                HTTP_ACCEPT="application/json",
-            )
-
-        self.assertEqual(response.status_code, 200)
-        payload = json.loads(response.content)
-        self.assertEqual(
-            payload["results"],
-            [
-                {"id": "child-alpha", "text": "child-alpha — Alpha Child"},
-                {"id": "child-beta", "text": "child-beta — Beta Child"},
-                {"id": "hidden-non-fas", "text": "hidden-non-fas — Hidden Child"},
-            ],
-        )
-
     def test_group_member_group_search_returns_only_fas_groups_for_logged_in_team_lead(self) -> None:
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
 
         alpha = self._make_group("child-alpha", description="Alpha Child")
         beta = self._make_group("child-beta", description="Beta Child", sponsors=["alice"])
@@ -309,7 +266,7 @@ class GroupsApiTests(TestCase):
 
         with patch("core.views_groups.FreeIPAGroup.all", return_value=[beta, hidden, alpha]):
             response = self.client.get(
-                reverse("group-member-group-search"),
+                reverse("api-group-member-groups-search"),
                 {"q": "child"},
                 HTTP_ACCEPT="application/json",
             )
@@ -317,50 +274,42 @@ class GroupsApiTests(TestCase):
         self.assertEqual(response.status_code, 200)
         payload = json.loads(response.content)
         self.assertEqual(
-            payload["results"],
+            payload["groups"],
             [
-                {"id": "child-alpha", "text": "child-alpha — Alpha Child"},
-                {"id": "child-beta", "text": "child-beta — Beta Child"},
+                {"cn": "child-alpha", "description": "Alpha Child"},
+                {"cn": "child-beta", "description": "Beta Child"},
             ],
         )
 
-    def test_group_search_rejects_logged_in_non_team_lead_without_election_permission(self) -> None:
-        self._login_as_freeipa_user("alice")
+    def test_group_member_group_search_returns_alphabetically_first_groups_when_truncating(self) -> None:
+        login_as_freeipa(self.client, "alice")
+        groups = [self._make_group(f"child-{i:02d}", sponsors=["alice"]) for i in reversed(range(25))]
 
-        with patch("core.views_groups.FreeIPAGroup.all", return_value=[]):
-            response = self.client.get(
-                reverse("group-search"),
-                {"q": "child"},
-                HTTP_ACCEPT="application/json",
-            )
+        with patch("core.views_groups.FreeIPAGroup.all", return_value=groups):
+            response = self.client.get(reverse("api-group-member-groups-search"), {"q": "child"})
 
-        self.assertEqual(response.status_code, 403)
-        payload = json.loads(response.content)
-        self.assertEqual(payload["error"], "Permission denied.")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([group["cn"] for group in response.json()["groups"]], [f"child-{i:02d}" for i in range(20)])
 
-    def test_group_search_allows_election_manager_without_team_lead_membership(self) -> None:
-        self._login_as_freeipa_user("alice")
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_ADD_ELECTION,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="alice",
-        )
+    def test_group_member_group_search_allows_election_manager_without_team_lead_membership(self) -> None:
+        login_as_freeipa(self.client, "alice")
+        grant_permission("alice", ASTRA_ADD_ELECTION)
 
         alpha = self._make_group("child-alpha", description="Alpha Child")
 
         with patch("core.views_groups.FreeIPAGroup.all", return_value=[alpha]):
             response = self.client.get(
-                reverse("group-search"),
+                reverse("api-group-member-groups-search"),
                 {"q": "child"},
                 HTTP_ACCEPT="application/json",
             )
 
         self.assertEqual(response.status_code, 200)
         payload = json.loads(response.content)
-        self.assertEqual(payload["results"], [{"id": "child-alpha", "text": "child-alpha — Alpha Child"}])
+        self.assertEqual(payload["groups"], [{"cn": "child-alpha", "description": "Alpha Child"}])
 
     def test_group_leaders_api_returns_paginated_mixed_leader_items(self) -> None:
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
         viewer = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
         sponsor_user = FreeIPAUser("alice", {"uid": ["alice"], "cn": ["Alice Example"], "memberof_group": [], "c": ["US"]})
 
@@ -381,7 +330,7 @@ class GroupsApiTests(TestCase):
         with patch("core.freeipa.user.FreeIPAUser.get", side_effect=get_user):
             with patch("core.views_groups.FreeIPAGroup.get", side_effect=lambda cn: group if cn == "infra-team" else sponsor_subgroup):
                 with patch("core.views_groups.required_agreements_for_group", return_value=[]):
-                    with patch("core.views_groups.resolve_avatar_urls_for_users", return_value=({"alice": "/avatars/alice.png"}, 1, 0)):
+                    with patch("core.user_helpers.resolve_avatar_urls_for_users", return_value=({"alice": "/avatars/alice.png"}, 1, 0)):
                         response = self.client.get(
                             reverse("api-group-detail-leaders", args=["infra-team"]),
                             {"page": "1"},
@@ -401,7 +350,7 @@ class GroupsApiTests(TestCase):
         self.assertEqual(payload["leaders"]["items"][1]["avatar_url"], "/avatars/alice.png")
 
     def test_group_members_api_returns_paginated_member_items(self) -> None:
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
         viewer = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
         sponsor_user = FreeIPAUser("alice", {"uid": ["alice"], "cn": ["Alice Example"], "memberof_group": [], "c": ["US"]})
         member_user = FreeIPAUser("bob", {"uid": ["bob"], "cn": ["Bob Example"], "memberof_group": [], "c": ["US"]})
@@ -430,7 +379,7 @@ class GroupsApiTests(TestCase):
         with patch("core.freeipa.user.FreeIPAUser.get", side_effect=get_user):
             with patch("core.views_groups.FreeIPAGroup.get", side_effect=lambda cn: group if cn == "infra-team" else sponsor_subgroup):
                 with patch("core.views_groups.required_agreements_for_group", return_value=[]):
-                    with patch("core.views_groups.resolve_avatar_urls_for_users", return_value=({"alice": "/avatars/alice.png", "bob": "/avatars/bob.png"}, 2, 0)):
+                    with patch("core.user_helpers.resolve_avatar_urls_for_users", return_value=({"alice": "/avatars/alice.png", "bob": "/avatars/bob.png"}, 2, 0)):
                         response = self.client.get(
                             reverse("api-group-detail-members", args=["infra-team"]),
                             {"q": "bo", "page": "1"},
@@ -446,7 +395,7 @@ class GroupsApiTests(TestCase):
         self.assertEqual(payload["members"]["pagination"]["page"], 1)
 
     def test_group_members_api_includes_member_groups(self) -> None:
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
         viewer = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
 
         group = self._make_group(
@@ -462,7 +411,7 @@ class GroupsApiTests(TestCase):
             with patch("core.views_groups.FreeIPAGroup.get", return_value=group):
                 with patch("core.views_groups.required_agreements_for_group", return_value=[]):
                     with patch(
-                        "core.views_groups.resolve_avatar_urls_for_users",
+                        "core.user_helpers.resolve_avatar_urls_for_users",
                         return_value=({"alice": "/avatars/alice.png", "bob": "/avatars/bob.png"}, 2, 0),
                     ):
                         response = self.client.get(
@@ -475,7 +424,7 @@ class GroupsApiTests(TestCase):
         self.assertEqual([item["cn"] for item in payload["member_groups"]["items"]], ["child-alpha", "child-zulu"])
 
     def test_group_members_api_excludes_non_fas_member_groups(self) -> None:
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
         viewer = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
 
         group = self._make_group(
@@ -513,7 +462,7 @@ class GroupsApiTests(TestCase):
             with patch("core.views_groups.FreeIPAGroup.get", side_effect=get_group):
                 with patch("core.views_groups.required_agreements_for_group", return_value=[]):
                     with patch(
-                        "core.views_groups.resolve_avatar_urls_for_users",
+                        "core.user_helpers.resolve_avatar_urls_for_users",
                         return_value=({"alice": "/avatars/alice.png", "bob": "/avatars/bob.png"}, 2, 0),
                     ):
                         response = self.client.get(
@@ -526,7 +475,7 @@ class GroupsApiTests(TestCase):
         self.assertEqual([item["cn"] for item in payload["member_groups"]["items"]], ["child-visible"])
 
     def test_group_action_api_requires_team_lead_for_member_management(self) -> None:
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
         viewer = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
 
         group = self._make_group("infra-team", members=["alice"], sponsors=[])
@@ -547,7 +496,7 @@ class GroupsApiTests(TestCase):
         self.assertEqual(payload["error"], "Only Team Leads can manage group members.")
 
     def test_group_action_api_allows_team_lead_to_add_and_remove_member_groups(self) -> None:
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
         viewer = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
 
         group = self._make_group("infra-team", members=["alice"], sponsors=["alice"])
@@ -579,7 +528,7 @@ class GroupsApiTests(TestCase):
         group.remove_member_group.assert_called_once_with("child-team")
 
     def test_group_action_api_maps_member_group_operation_failure_to_400(self) -> None:
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
         viewer = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
 
         group = self._make_group("infra-team", members=["alice"], sponsors=["alice"])
@@ -601,7 +550,7 @@ class GroupsApiTests(TestCase):
         self.assertEqual(payload["error"], "Cannot remove child-team.")
 
     def test_group_action_api_allows_team_lead_to_manage_group_team_leads(self) -> None:
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
         viewer = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
 
         promote_group = self._make_group(
@@ -658,8 +607,47 @@ class GroupsApiTests(TestCase):
         self.assertTrue(demote_response.json()["ok"])
         demote_group.remove_sponsor_group.assert_called_once_with("child-team")
 
+    def test_group_action_api_lowercases_mixed_case_group_path(self) -> None:
+        login_as_freeipa(self.client, "alice")
+        viewer = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
+        viewer.remove_from_group = MagicMock()
+
+        group = self._make_group("infra-team", members=["alice"])
+
+        with patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer):
+            with patch(
+                "core.views_groups.FreeIPAGroup.get",
+                side_effect=lambda cn: group if cn == "infra-team" else None,
+            ):
+                with patch("core.views_groups.required_agreements_for_group", return_value=[]):
+                    response = self.client.post(
+                        reverse("api-group-action", args=["INFRA-Team"]),
+                        data=json.dumps({"action": "leave"}),
+                        content_type="application/json",
+                    )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["ok"])
+        viewer.remove_from_group.assert_called_once_with("infra-team")
+
+    def test_group_edit_api_lowercases_mixed_case_group_path(self) -> None:
+        login_as_freeipa(self.client, "alice")
+        viewer = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
+
+        group = self._make_group("infra-team", description="Infra Team", sponsors=["alice"])
+
+        with patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer):
+            with patch(
+                "core.views_groups.FreeIPAGroup.get",
+                side_effect=lambda cn: group if cn == "infra-team" else None,
+            ):
+                response = self.client.get(reverse("api-group-edit", args=["INFRA-Team"]))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["group"]["cn"], "infra-team")
+
     def test_group_edit_api_get_and_put_roundtrip(self) -> None:
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
         viewer = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
 
         group = self._make_group("infra-team", description="Infra Team", sponsors=["alice"])

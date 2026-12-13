@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readResetState } from "../support/resetState";
 
 const REQUIRED_HISTORY_ORDER = [
   "regular03_history_expiry_changed",
@@ -60,7 +60,6 @@ export type SelfServiceResetState = {
         created_at: string;
         expires_at: string | null;
         terminate_membership_type_code: string;
-        terminate_route: string;
       };
       ordered_history_aliases: string[];
       history_rows: Record<string, SettingsMembershipRow>;
@@ -92,14 +91,7 @@ function assertSelfServiceContract(state: SelfServiceResetState): void {
 }
 
 export function readSelfServiceResetState(): SelfServiceResetState {
-  const resetStatePath = process.env.ASTRA_E2E_SELF_SERVICE_RESET_STATE_FILE;
-  if (!resetStatePath) {
-    throw new Error(
-      "ASTRA_E2E_SELF_SERVICE_RESET_STATE_FILE is required for membership self-service Playwright specs.",
-    );
-  }
-
-  const state = JSON.parse(readFileSync(resetStatePath, "utf-8")) as SelfServiceResetState;
+  const state = readResetState<SelfServiceResetState>("ASTRA_E2E_SELF_SERVICE_RESET_STATE_FILE");
   assertSelfServiceContract(state);
   return state;
 }

@@ -1,9 +1,6 @@
 
 import json
-import subprocess
-import textwrap
 from datetime import timedelta
-from pathlib import Path
 from unittest.mock import patch
 
 from django.conf import settings
@@ -20,7 +17,12 @@ from core.permissions import (
     ASTRA_DELETE_MEMBERSHIP,
     ASTRA_VIEW_MEMBERSHIP,
 )
-from core.tests.utils_test_data import ensure_core_categories
+from core.tests.utils_test_data import (
+    ensure_core_categories,
+    grant_permission,
+    login_as_freeipa,
+    patch_freeipa_users,
+)
 
 
 class MembershipNotesAjaxTests(TestCase):
@@ -28,16 +30,12 @@ class MembershipNotesAjaxTests(TestCase):
         super().setUp()
         ensure_core_categories()
 
-        FreeIPAPermissionGrant.objects.get_or_create(
-            permission=ASTRA_ADD_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.group,
-            principal_name=settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
-        )
-        FreeIPAPermissionGrant.objects.get_or_create(
-            permission=ASTRA_VIEW_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.group,
-            principal_name=settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
-        )
+        for permission in (ASTRA_ADD_MEMBERSHIP, ASTRA_VIEW_MEMBERSHIP):
+            grant_permission(
+                settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
+                permission,
+                principal_type=FreeIPAPermissionGrant.PrincipalType.group,
+            )
 
         MembershipType.objects.update_or_create(
             code="individual",
@@ -50,11 +48,6 @@ class MembershipNotesAjaxTests(TestCase):
             },
         )
 
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def _reviewer_user(self) -> FreeIPAUser:
         return FreeIPAUser(
             "reviewer",
@@ -65,37 +58,8 @@ class MembershipNotesAjaxTests(TestCase):
             },
         )
 
-    def _group_html(self, html: str, username: str, *, next_username: str | None = None) -> str:
-        start_marker = f'data-membership-notes-group-username="{username}"'
-        start_index = html.find(start_marker)
-        self.assertNotEqual(start_index, -1)
-        if next_username is None:
-            return html[start_index:]
-
-        end_marker = f'data-membership-notes-group-username="{next_username}"'
-        end_index = html.find(end_marker, start_index + len(start_marker))
-        self.assertNotEqual(end_index, -1)
-        return html[start_index:end_index]
-
-    def _render_notes_html_via_ajax(self, membership_request_id: int) -> str:
-        self._login_as_freeipa_user("reviewer")
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer_user()):
-            resp = self.client.post(
-                reverse("api-membership-request-notes-add", args=[membership_request_id]),
-                data={
-                    "note_action": "message",
-                    "message": "render",
-                    "next": reverse("membership-requests"),
-                },
-                HTTP_X_REQUESTED_WITH="XMLHttpRequest",
-            )
-        self.assertEqual(resp.status_code, 200)
-        payload = json.loads(resp.content)
-        self.assertTrue(payload.get("ok"))
-        return str(payload.get("html", ""))
-
     def _fetch_request_notes_detail_payload(self, membership_request_id: int) -> dict[str, object]:
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer_user()):
             response = self.client.get(
                 reverse("api-membership-request-notes", args=[membership_request_id]),
@@ -105,7 +69,7 @@ class MembershipNotesAjaxTests(TestCase):
         return response.json()
 
     def _fetch_request_notes_summary_payload(self, membership_request_id: int) -> dict[str, object]:
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer_user()):
             response = self.client.get(
                 reverse("api-membership-request-notes-summary", args=[membership_request_id]),
@@ -115,7 +79,7 @@ class MembershipNotesAjaxTests(TestCase):
         return response.json()
 
     def _fetch_request_detail_payload(self, membership_request_id: int) -> dict[str, object]:
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer_user()):
             response = self.client.get(
                 reverse("api-membership-request-detail", args=[membership_request_id]),
@@ -142,7 +106,7 @@ class MembershipNotesAjaxTests(TestCase):
         expected_status: int = 200,
     ):
         membership_request = MembershipRequest.objects.get(pk=membership_request_id)
-        self._login_as_freeipa_user(viewer_username)
+        login_as_freeipa(self.client, viewer_username)
 
         def lookup_user(username: str, *, respect_privacy: bool = True):
             if username == "reviewer":
@@ -156,318 +120,10 @@ class MembershipNotesAjaxTests(TestCase):
         self.assertEqual(response.status_code, expected_status)
         return response
 
-    def _run_membership_notes_node_scenario(self, test_body: str) -> None:
-        script_path = Path(settings.BASE_DIR) / "core/static/core/js/membership_notes.js"
-        source = script_path.read_text(encoding="utf-8")
-        node_script = textwrap.dedent(
-            f"""
-                        const vm = require('vm');
-
-                        class EventTargetStub {{
-                            constructor() {{
-                                this._handlers = Object.create(null);
-                            }}
-
-                            addEventListener(type, handler) {{
-                                this._handlers[type] = this._handlers[type] || [];
-                                this._handlers[type].push(handler);
-                            }}
-
-                            dispatchEvent(event) {{
-                                event.target = event.target || this;
-                                event.currentTarget = this;
-                                (this._handlers[event.type] || []).forEach((handler) => handler.call(this, event));
-                                return !event.defaultPrevented;
-                            }}
-                        }}
-
-                        class ClassListStub {{
-                            constructor(element) {{
-                                this.element = element;
-                            }}
-
-                            _tokens() {{
-                                return String(this.element.className || '').split(/\s+/).filter(Boolean);
-                            }}
-
-                            contains(token) {{
-                                return this._tokens().includes(token);
-                            }}
-
-                            add(token) {{
-                                if (!this.contains(token)) {{
-                                    this.element.className = this._tokens().concat([token]).join(' ');
-                                }}
-                            }}
-
-                            remove(token) {{
-                                this.element.className = this._tokens().filter((item) => item !== token).join(' ');
-                            }}
-                        }}
-
-                        class ElementStub extends EventTargetStub {{
-                            constructor(document, options = {{}}) {{
-                                super();
-                                this.ownerDocument = document;
-                                this.id = options.id || '';
-                                this.tagName = String(options.tagName || 'div').toUpperCase();
-                                this.attributes = Object.assign({{}}, options.attributes || {{}});
-                                this.className = options.className || '';
-                                this.children = [];
-                                this.parentNode = null;
-                                this.innerHTML = options.innerHTML || '';
-                                this.textContent = options.textContent || '';
-                                this.value = options.value || '';
-                                this.disabled = !!options.disabled;
-                                this.style = {{}};
-                                this.dataset = {{}};
-                                Object.keys(this.attributes).forEach((key) => {{
-                                    if (key.startsWith('data-')) {{
-                                        const dataKey = key.slice(5).replace(/-([a-z])/g, (_m, chr) => chr.toUpperCase());
-                                        this.dataset[dataKey] = this.attributes[key];
-                                    }}
-                                }});
-                                this.classList = new ClassListStub(this);
-                            }}
-
-                            appendChild(child) {{
-                                child.parentNode = this;
-                                this.children.push(child);
-                                return child;
-                            }}
-
-                            setAttribute(name, value) {{
-                                this.attributes[name] = String(value);
-                                if (name === 'id') this.id = String(value);
-                                if (name === 'class') this.className = String(value);
-                                if (name.startsWith('data-')) {{
-                                    const dataKey = name.slice(5).replace(/-([a-z])/g, (_m, chr) => chr.toUpperCase());
-                                    this.dataset[dataKey] = String(value);
-                                }}
-                            }}
-
-                            getAttribute(name) {{
-                                if (name === 'id') return this.id;
-                                if (name === 'class') return this.className;
-                                return Object.prototype.hasOwnProperty.call(this.attributes, name) ? this.attributes[name] : null;
-                            }}
-
-                            querySelector(selector) {{
-                                return this.querySelectorAll(selector)[0] || null;
-                            }}
-
-                            querySelectorAll(selector) {{
-                                const results = [];
-                                const attrMatch = selector.match(/^\[([^=]+)=\"([^\"]+)\"\]$/);
-                                const nameMatch = selector.match(/^input\[name=\"([^\"]+)\"\]$/);
-                                const tagMatch = selector.match(/^[a-z]+$/i);
-
-                                function visit(node) {{
-                                    let matched = false;
-                                    if (selector.startsWith('#')) {{
-                                        matched = node.id === selector.slice(1);
-                                    }} else if (attrMatch) {{
-                                        matched = node.getAttribute(attrMatch[1]) === attrMatch[2];
-                                    }} else if (nameMatch) {{
-                                        matched = node.tagName === 'INPUT' && node.getAttribute('name') === nameMatch[1];
-                                    }} else if (tagMatch) {{
-                                        matched = node.tagName === selector.toUpperCase();
-                                    }}
-                                    if (matched) results.push(node);
-                                    node.children.forEach(visit);
-                                }}
-
-                                this.children.forEach(visit);
-                                return results;
-                            }}
-
-                            closest(selector) {{
-                                let node = this;
-                                while (node) {{
-                                    if (selector === '.card-tools' && String(node.className || '').split(/\s+/).includes('card-tools')) {{
-                                        return node;
-                                    }}
-                                    node = node.parentNode;
-                                }}
-                                return null;
-                            }}
-                        }}
-
-                        class DocumentStub extends EventTargetStub {{
-                            constructor() {{
-                                super();
-                                this._elementsById = Object.create(null);
-                            }}
-
-                            register(element) {{
-                                if (element.id) this._elementsById[element.id] = element;
-                                return element;
-                            }}
-
-                            getElementById(id) {{
-                                return this._elementsById[id] || null;
-                            }}
-
-                            createElement(tagName) {{
-                                return new ElementStub(this, {{ tagName }});
-                            }}
-                        }}
-
-                        function makeEvent(type, overrides = {{}}) {{
-                            return Object.assign({{
-                                type,
-                                bubbles: true,
-                                cancelable: true,
-                                defaultPrevented: false,
-                                preventDefault() {{ this.defaultPrevented = true; }},
-                            }}, overrides);
-                        }}
-
-                        function assert(condition, message) {{
-                            if (!condition) throw new Error(message);
-                        }}
-
-                        const document = new DocumentStub();
-                        const container = document.register(new ElementStub(document, {{
-                            id: 'membership-notes-container-77',
-                            attributes: {{
-                                'data-membership-notes-container': '77',
-                                'data-membership-notes-default-open': '1',
-                                'data-membership-notes-summary-url': '/summary',
-                                'data-membership-notes-detail-url': '/detail',
-                                'data-membership-notes-details-loaded': 'false',
-                            }},
-                        }}));
-                        const card = document.register(new ElementStub(document, {{
-                            id: 'membership-notes-card-77',
-                            className: 'card card-primary card-outline direct-chat direct-chat-primary mb-0',
-                        }}));
-                        const header = document.register(new ElementStub(document, {{
-                            id: 'membership-notes-header-77',
-                            className: 'card-header',
-                            attributes: {{ 'data-membership-notes-header': '77' }},
-                        }}));
-                        const cardTools = new ElementStub(document, {{ className: 'card-tools' }});
-                        const collapseBtn = new ElementStub(document, {{
-                            tagName: 'button',
-                            attributes: {{ 'data-membership-notes-collapse': '77' }},
-                        }});
-                        const countBadge = new ElementStub(document, {{ tagName: 'span', attributes: {{ 'data-membership-notes-count': '77' }} }});
-                        const approvalsBadge = new ElementStub(document, {{ tagName: 'span', attributes: {{ 'data-membership-notes-approvals': '77' }} }});
-                        const disapprovalsBadge = new ElementStub(document, {{ tagName: 'span', attributes: {{ 'data-membership-notes-disapprovals': '77' }} }});
-                        const messages = new ElementStub(document, {{ tagName: 'div', attributes: {{ 'data-membership-notes-messages': '77' }}, innerHTML: '<div class="text-muted small">Loading notes...</div>' }});
-                        const modals = new ElementStub(document, {{ tagName: 'div', attributes: {{ 'data-membership-notes-modals': '77' }} }});
-                        const footer = new ElementStub(document, {{ tagName: 'div' }});
-                        const form = document.register(new ElementStub(document, {{
-                            id: 'membership-notes-form-77',
-                            tagName: 'form',
-                            attributes: {{ 'data-membership-notes-form': '77' }},
-                        }}));
-                        const nextInput = new ElementStub(document, {{ tagName: 'input', attributes: {{ name: 'next' }}, value: '/membership/request/77/' }});
-                        const actionInput = new ElementStub(document, {{ tagName: 'input', attributes: {{ name: 'note_action' }}, value: 'message' }});
-                        const textarea = document.register(new ElementStub(document, {{ id: 'membership-notes-message-77', tagName: 'textarea' }}));
-                        const submitButton = new ElementStub(document, {{ tagName: 'button' }});
-                        const errorBox = document.register(new ElementStub(document, {{ id: 'membership-notes-error-77', className: 'd-none' }}));
-                        const errorText = document.register(new ElementStub(document, {{ id: 'membership-notes-error-text-77' }}));
-                        const errorClose = new ElementStub(document, {{ tagName: 'button', attributes: {{ 'data-membership-notes-error-close': '77' }} }});
-
-                        container.appendChild(card);
-                        card.appendChild(header);
-                        header.appendChild(cardTools);
-                        cardTools.appendChild(countBadge);
-                        cardTools.appendChild(approvalsBadge);
-                        cardTools.appendChild(disapprovalsBadge);
-                        cardTools.appendChild(collapseBtn);
-                        card.appendChild(messages);
-                        card.appendChild(footer);
-                        footer.appendChild(errorBox);
-                        footer.appendChild(errorText);
-                        footer.appendChild(errorClose);
-                        footer.appendChild(form);
-                        form.appendChild(nextInput);
-                        form.appendChild(actionInput);
-                        form.appendChild(textarea);
-                        form.appendChild(submitButton);
-                        container.appendChild(modals);
-
-                        collapseBtn.addEventListener('click', function () {{
-                            if (card.classList.contains('collapsed-card')) {{
-                                card.classList.remove('collapsed-card');
-                                card.dispatchEvent(makeEvent('expanded.lte.cardwidget'));
-                                return;
-                            }}
-                            card.classList.add('collapsed-card');
-                            card.dispatchEvent(makeEvent('collapsed.lte.cardwidget'));
-                        }});
-
-                        const localStorageData = Object.create(null);
-                        const window = {{
-                            document,
-                            localStorage: {{
-                                getItem(key) {{ return Object.prototype.hasOwnProperty.call(localStorageData, key) ? localStorageData[key] : null; }},
-                                setItem(key, value) {{ localStorageData[key] = String(value); }},
-                            }},
-                            fetchQueue: [],
-                            fetchCalls: [],
-                            fetch(url) {{
-                                window.fetchCalls.push({{ url }});
-                                if (!window.fetchQueue.length) throw new Error('Missing fetch payload for ' + url);
-                                const nextPayload = window.fetchQueue.shift();
-                                if (nextPayload && nextPayload.__fetchError) {{
-                                    return Promise.reject(new Error(String(nextPayload.__fetchError)));
-                                }}
-                                if (nextPayload && Object.prototype.hasOwnProperty.call(nextPayload, 'ok')) {{
-                                    return Promise.resolve({{
-                                        ok: !!nextPayload.ok,
-                                        json() {{
-                                            return Promise.resolve(nextPayload.payload || {{}});
-                                        }},
-                                    }});
-                                }}
-                                return Promise.resolve({{ ok: true, json() {{ return Promise.resolve(nextPayload); }} }});
-                            }},
-                            setTimeout,
-                            clearTimeout,
-                            Date,
-                            CustomEvent: function CustomEvent(type, init) {{ return makeEvent(type, init || {{}}); }},
-                        }};
-
-                        const context = vm.createContext({{ window, document, console, setTimeout, clearTimeout }});
-                        vm.runInContext({json.dumps(source)}, context);
-
-                        async function flushAsync() {{
-                            await Promise.resolve();
-                            await new Promise((resolve) => setTimeout(resolve, 0));
-                            await new Promise((resolve) => setTimeout(resolve, 0));
-                        }}
-
-                        async function runScenario() {{
-                            {test_body}
-                        }}
-
-                        runScenario().catch((error) => {{
-                            console.error(error && error.stack ? error.stack : String(error));
-                            process.exit(1);
-                        }});
-                        """
-        )
-
-        result = subprocess.run(
-            ["node"],
-            input=node_script,
-            capture_output=True,
-            text=True,
-            check=False,
-            cwd=str(settings.BASE_DIR),
-        )
-        if result.returncode != 0:
-            message = result.stderr.strip() or result.stdout.strip() or "membership_notes.js scenario failed"
-            self.fail(message)
-
     def test_note_add_returns_json_and_updated_html_for_ajax(self) -> None:
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer_user()):
             response = self.client.post(
                 reverse("api-membership-request-notes-add", args=[req.pk]),
@@ -480,7 +136,7 @@ class MembershipNotesAjaxTests(TestCase):
             )
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"ok": True, "message": "Note added."})
+        self.assertEqual(response.json(), {"ok": True})
 
         detail_payload = self._fetch_request_notes_detail_payload(req.pk)
         detail_json = json.dumps(detail_payload)
@@ -495,55 +151,7 @@ class MembershipNotesAjaxTests(TestCase):
             ).exists()
         )
 
-    def test_other_user_bubbles_get_deterministic_inline_bubble_style(self) -> None:
-        req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
-
-        self._login_as_freeipa_user("reviewer")
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer_user()):
-            resp1 = self.client.post(
-                reverse("api-membership-request-notes-add", args=[req.pk]),
-                data={
-                    "note_action": "message",
-                    "message": "Self note",
-                    "next": reverse("membership-requests"),
-                },
-                HTTP_X_REQUESTED_WITH="XMLHttpRequest",
-            )
-
-        self.assertEqual(resp1.status_code, 200)
-        payload1 = json.loads(resp1.content)
-        self.assertTrue(payload1.get("ok"))
-
-        Note.objects.create(
-            membership_request=req,
-            username="someone_else",
-            content="Other note",
-            action={},
-        )
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer_user()):
-            resp2 = self.client.post(
-                reverse("api-membership-request-notes-add", args=[req.pk]),
-                data={
-                    "note_action": "message",
-                    "message": "Another self note",
-                    "next": reverse("membership-requests"),
-                },
-                HTTP_X_REQUESTED_WITH="XMLHttpRequest",
-            )
-
-        self.assertEqual(resp2.status_code, 200)
-        payload2 = json.loads(resp2.content)
-        self.assertTrue(payload2.get("ok"))
-
-        detail_payload = self._fetch_request_notes_detail_payload(req.pk)
-        groups = detail_payload["groups"]
-        other_group = next(group for group in groups if group["username"] == "someone_else")
-        other_entry = other_group["entries"][0]
-        self.assertEqual(other_entry["kind"], "message")
-        self.assertIn("--bubble-bg:", str(other_entry.get("bubble_style") or ""))
-
-    def test_custos_notes_render_with_distinct_style_and_avatar(self) -> None:
+    def test_custos_notes_are_flagged_for_the_ui(self) -> None:
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
 
         # Pre-seed a system note so the rendered widget includes it.
@@ -554,7 +162,7 @@ class MembershipNotesAjaxTests(TestCase):
             action={},
         )
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer_user()):
             resp = self.client.post(
                 reverse("api-membership-request-notes-add", args=[req.pk]),
@@ -572,11 +180,9 @@ class MembershipNotesAjaxTests(TestCase):
 
         detail_payload = self._fetch_request_notes_detail_payload(req.pk)
         custos_group = next(group for group in detail_payload["groups"] if group["username"] == CUSTOS)
-        self.assertEqual(custos_group["avatar_kind"], "custos")
-        self.assertEqual(custos_group["is_custos"], True)
-        self.assertIn("almalinux-logo.svg", str(custos_group.get("avatar_url") or ""))
-        custos_entry = custos_group["entries"][0]
-        self.assertIn("--bubble-bg: #e9ecef", str(custos_entry.get("bubble_style") or ""))
+        self.assertIs(custos_group["is_custos"], True)
+        # The UI draws the custos logo itself; there is no FreeIPA avatar to look up.
+        self.assertNotIn(CUSTOS.lower(), detail_payload["avatar_urls"])
 
     def test_mirror_validation_notes_render_multiline_with_bold_result_values(self) -> None:
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
@@ -593,7 +199,7 @@ class MembershipNotesAjaxTests(TestCase):
             action={},
         )
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer_user()):
             resp = self.client.post(
                 reverse("api-membership-request-notes-add", args=[req.pk]),
@@ -634,7 +240,7 @@ class MembershipNotesAjaxTests(TestCase):
             action={},
         )
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer_user()):
             resp = self.client.post(
                 reverse("api-membership-request-notes-add", args=[req.pk]),
@@ -669,7 +275,7 @@ class MembershipNotesAjaxTests(TestCase):
             action={},
         )
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer_user()):
             resp = self.client.post(
                 reverse("api-membership-request-notes-add", args=[req.pk]),
@@ -710,7 +316,7 @@ class MembershipNotesAjaxTests(TestCase):
         Note.objects.filter(pk=n1.pk).update(timestamp=base)
         Note.objects.filter(pk=n2.pk).update(timestamp=base + timedelta(seconds=30))
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser(
             "reviewer",
             {
@@ -740,19 +346,15 @@ class MembershipNotesAjaxTests(TestCase):
         self.assertEqual(len(alex_group["entries"]), 2)
         self.assertEqual(alex_group["entries"][0]["kind"], "action")
         self.assertEqual(alex_group["entries"][1]["kind"], "action")
-        self.assertIn("Request on hold", str(alex_group["entries"][0].get("label") or ""))
-        self.assertIn("User contacted", str(alex_group["entries"][1].get("label") or ""))
+        self.assertEqual(alex_group["entries"][0]["action"], {"type": "request_on_hold"})
+        self.assertEqual(alex_group["entries"][1]["action"], {"type": "contacted"})
 
     def test_view_only_user_cannot_submit_vote_actions(self) -> None:
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
 
-        FreeIPAPermissionGrant.objects.get_or_create(
-            permission=ASTRA_VIEW_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="viewer",
-        )
+        grant_permission("viewer", ASTRA_VIEW_MEMBERSHIP)
 
-        self._login_as_freeipa_user("viewer")
+        login_as_freeipa(self.client, "viewer")
         viewer = FreeIPAUser(
             "viewer",
             {
@@ -785,13 +387,9 @@ class MembershipNotesAjaxTests(TestCase):
     def test_view_only_user_cannot_submit_plain_message_notes_with_deterministic_403(self) -> None:
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
 
-        FreeIPAPermissionGrant.objects.get_or_create(
-            permission=ASTRA_VIEW_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="viewer",
-        )
+        grant_permission("viewer", ASTRA_VIEW_MEMBERSHIP)
 
-        self._login_as_freeipa_user("viewer")
+        login_as_freeipa(self.client, "viewer")
         viewer = FreeIPAUser(
             "viewer",
             {
@@ -813,7 +411,7 @@ class MembershipNotesAjaxTests(TestCase):
             )
 
         self.assertEqual(resp.status_code, 403)
-        self.assertEqual(resp.json(), {"error": "Permission denied."})
+        self.assertEqual(resp.json(), {"ok": False, "error": "Permission denied."})
         self.assertFalse(
             Note.objects.filter(
                 membership_request=req,
@@ -825,13 +423,9 @@ class MembershipNotesAjaxTests(TestCase):
     def test_view_only_user_cannot_submit_plain_aggregate_notes_with_deterministic_403(self) -> None:
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
 
-        FreeIPAPermissionGrant.objects.get_or_create(
-            permission=ASTRA_VIEW_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="viewer",
-        )
+        grant_permission("viewer", ASTRA_VIEW_MEMBERSHIP)
 
-        self._login_as_freeipa_user("viewer")
+        login_as_freeipa(self.client, "viewer")
         viewer = FreeIPAUser(
             "viewer",
             {
@@ -856,7 +450,7 @@ class MembershipNotesAjaxTests(TestCase):
             )
 
         self.assertEqual(resp.status_code, 403)
-        self.assertEqual(resp.json(), {"error": "Permission denied."})
+        self.assertEqual(resp.json(), {"ok": False, "error": "Permission denied."})
         self.assertFalse(
             Note.objects.filter(
                 membership_request=req,
@@ -868,7 +462,7 @@ class MembershipNotesAjaxTests(TestCase):
     def test_manage_user_forged_aggregate_action_returns_deterministic_ajax_deny(self) -> None:
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = self._reviewer_user()
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
@@ -886,7 +480,7 @@ class MembershipNotesAjaxTests(TestCase):
             )
 
         self.assertEqual(resp.status_code, 400)
-        self.assertEqual(resp.json(), {"error": "Invalid note action."})
+        self.assertEqual(resp.json(), {"ok": False, "error": "Invalid note action."})
         self.assertFalse(
             Note.objects.filter(
                 membership_request=req,
@@ -898,7 +492,7 @@ class MembershipNotesAjaxTests(TestCase):
     def test_no_membership_permissions_user_cannot_submit_plain_detail_notes_with_deterministic_403(self) -> None:
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
 
-        self._login_as_freeipa_user("no_permissions")
+        login_as_freeipa(self.client, "no_permissions")
         no_permissions_user = FreeIPAUser(
             "no_permissions",
             {
@@ -920,7 +514,7 @@ class MembershipNotesAjaxTests(TestCase):
             )
 
         self.assertEqual(resp.status_code, 403)
-        self.assertEqual(resp.json(), {"error": "Permission denied."})
+        self.assertEqual(resp.json(), {"ok": False, "error": "Permission denied."})
         self.assertFalse(
             Note.objects.filter(
                 membership_request=req,
@@ -932,7 +526,7 @@ class MembershipNotesAjaxTests(TestCase):
     def test_no_membership_permissions_user_cannot_submit_plain_aggregate_notes_with_deterministic_403(self) -> None:
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
 
-        self._login_as_freeipa_user("no_permissions")
+        login_as_freeipa(self.client, "no_permissions")
         no_permissions_user = FreeIPAUser(
             "no_permissions",
             {
@@ -957,7 +551,7 @@ class MembershipNotesAjaxTests(TestCase):
             )
 
         self.assertEqual(resp.status_code, 403)
-        self.assertEqual(resp.json(), {"error": "Permission denied."})
+        self.assertEqual(resp.json(), {"ok": False, "error": "Permission denied."})
         self.assertFalse(
             Note.objects.filter(
                 membership_request=req,
@@ -970,7 +564,7 @@ class MembershipNotesAjaxTests(TestCase):
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
         missing_pk = req.pk + 999
 
-        self._login_as_freeipa_user("no_permissions")
+        login_as_freeipa(self.client, "no_permissions")
         no_permissions_user = FreeIPAUser(
             "no_permissions",
             {
@@ -1001,9 +595,9 @@ class MembershipNotesAjaxTests(TestCase):
             )
 
         self.assertEqual(existing_resp.status_code, 403)
-        self.assertEqual(existing_resp.json(), {"error": "Permission denied."})
+        self.assertEqual(existing_resp.json(), {"ok": False, "error": "Permission denied."})
         self.assertEqual(missing_resp.status_code, 403)
-        self.assertEqual(missing_resp.json(), {"error": "Permission denied."})
+        self.assertEqual(missing_resp.json(), {"ok": False, "error": "Permission denied."})
         self.assertFalse(
             Note.objects.filter(
                 membership_request=req,
@@ -1021,13 +615,9 @@ class MembershipNotesAjaxTests(TestCase):
             request_username = f"alice-manage-{index}"
             req = MembershipRequest.objects.create(requested_username=request_username, membership_type_id="individual")
 
-            FreeIPAPermissionGrant.objects.get_or_create(
-                permission=permission,
-                principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-                principal_name=username,
-            )
+            grant_permission(username, permission)
 
-            self._login_as_freeipa_user(username)
+            login_as_freeipa(self.client, username)
             manager = FreeIPAUser(
                 username,
                 {
@@ -1069,13 +659,9 @@ class MembershipNotesAjaxTests(TestCase):
             target_username = f"aggregate-target-{index}"
             req = MembershipRequest.objects.create(requested_username=target_username, membership_type_id="individual")
 
-            FreeIPAPermissionGrant.objects.get_or_create(
-                permission=permission,
-                principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-                principal_name=username,
-            )
+            grant_permission(username, permission)
 
-            self._login_as_freeipa_user(username)
+            login_as_freeipa(self.client, username)
             manager = FreeIPAUser(
                 username,
                 {
@@ -1115,13 +701,9 @@ class MembershipNotesAjaxTests(TestCase):
         req = MembershipRequest.objects.create(requested_username="aggregate-target", membership_type_id="individual")
 
         manager_username = "aggregate_context_manager"
-        FreeIPAPermissionGrant.objects.get_or_create(
-            permission=ASTRA_CHANGE_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name=manager_username,
-        )
+        grant_permission(manager_username, ASTRA_CHANGE_MEMBERSHIP)
 
-        self._login_as_freeipa_user(manager_username)
+        login_as_freeipa(self.client, manager_username)
         manager = FreeIPAUser(
             manager_username,
             {
@@ -1160,7 +742,7 @@ class MembershipNotesAjaxTests(TestCase):
         )
 
     def test_aggregate_malformed_org_target_returns_deterministic_400_without_persistence(self) -> None:
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = self._reviewer_user()
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
@@ -1178,7 +760,7 @@ class MembershipNotesAjaxTests(TestCase):
             )
 
         self.assertEqual(resp.status_code, 400)
-        self.assertEqual(resp.json(), {"error": "Invalid target."})
+        self.assertEqual(resp.json(), {"ok": False, "error": "Invalid target."})
         self.assertFalse(
             Note.objects.filter(
                 username="reviewer",
@@ -1196,7 +778,7 @@ class MembershipNotesAjaxTests(TestCase):
         Note.objects.create(membership_request=first_request, username="reviewer", action={"type": "vote", "value": "approve"})
         Note.objects.create(membership_request=second_request, username="reviewer", content="Aggregate note", action={})
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer_user()):
             response = self.client.get(
@@ -1243,14 +825,10 @@ class MembershipNotesAjaxTests(TestCase):
             action={"type": "vote", "value": "disapprove"},
         )
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer_user()),
-            patch(
-                "core.views_membership.committee._membership_notes_read_context",
-                side_effect=AssertionError("aggregate notes summary must not use the detail read context"),
-            ),
             patch(
                 "core.views_membership.committee.build_note_details",
                 side_effect=AssertionError("aggregate notes summary must not use detail builders"),
@@ -1282,7 +860,7 @@ class MembershipNotesAjaxTests(TestCase):
         Note.objects.create(membership_request=first_request, username="reviewer", content="First aggregate note", action={})
         Note.objects.create(membership_request=second_request, username="reviewer", content="Second aggregate note", action={})
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer_user()):
             response = self.client.get(
@@ -1302,7 +880,7 @@ class MembershipNotesAjaxTests(TestCase):
         )
 
     def test_aggregate_notes_api_rejects_invalid_org_target_with_json_400(self) -> None:
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer_user()):
             response = self.client.get(
@@ -1311,7 +889,7 @@ class MembershipNotesAjaxTests(TestCase):
             )
 
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(response.json(), {"error": "Invalid target."})
+        self.assertEqual(response.json(), {"ok": False, "error": "Invalid target."})
 
     def test_membership_request_detail_renders_notes_root_urls_for_reviewers(self) -> None:
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
@@ -1338,7 +916,7 @@ class MembershipNotesAjaxTests(TestCase):
             f'data-membership-request-detail-note-add-url="{reverse("api-membership-request-notes-add", args=[req.pk])}"',
         )
 
-    def test_membership_request_detail_marks_manage_user_as_can_write_and_vote(self) -> None:
+    def test_membership_request_detail_marks_manage_user_as_can_write(self) -> None:
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
 
         response = self._membership_request_detail_response(
@@ -1348,9 +926,7 @@ class MembershipNotesAjaxTests(TestCase):
         payload = self._fetch_request_detail_payload(req.pk)
 
         self.assertNotIn("notes", payload)
-        self.assertContains(response, 'data-membership-request-detail-notes-can-view="true"')
         self.assertContains(response, 'data-membership-request-detail-notes-can-write="true"')
-        self.assertContains(response, 'data-membership-request-detail-notes-can-vote="true"')
 
     def test_request_resubmitted_diff_values_are_escaped_and_preserve_linebreaks_in_api_payload(self) -> None:
         req = MembershipRequest.objects.create(
@@ -1388,13 +964,9 @@ class MembershipNotesAjaxTests(TestCase):
     def test_request_notes_apis_allow_read_only_viewers_to_read(self) -> None:
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
         Note.objects.create(membership_request=req, username="reviewer", content="Visible note")
-        FreeIPAPermissionGrant.objects.get_or_create(
-            permission=ASTRA_VIEW_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="viewer",
-        )
+        grant_permission("viewer", ASTRA_VIEW_MEMBERSHIP)
 
-        self._login_as_freeipa_user("viewer")
+        login_as_freeipa(self.client, "viewer")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._plain_user("viewer")):
             summary_response = self.client.get(
@@ -1440,9 +1012,7 @@ class MembershipNotesAjaxTests(TestCase):
 
         self.assertContains(response, 'data-membership-request-detail-root=""')
         self.assertNotIn("notes", payload)
-        self.assertContains(response, 'data-membership-request-detail-notes-can-view="true"')
         self.assertContains(response, 'data-membership-request-detail-notes-can-write="true"')
-        self.assertContains(response, 'data-membership-request-detail-notes-can-vote="true"')
         self.assertNotContains(response, "Visible note")
 
     def test_membership_request_detail_defaults_to_api_shell_without_direct_query_fallback(self) -> None:
@@ -1474,12 +1044,11 @@ class MembershipNotesAjaxTests(TestCase):
             f'data-membership-request-detail-note-add-url="{reverse("api-membership-request-notes-add", args=[req.pk])}"',
         )
         self.assertNotContains(response, "Visible note")
-        self.assertNotContains(response, 'data-membership-notes-group-username="reviewer"')
 
     def test_manage_user_can_submit_vote_actions(self) -> None:
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer_user()):
             resp = self.client.post(
                 reverse("api-membership-request-notes-add", args=[req.pk]),
@@ -1505,7 +1074,7 @@ class MembershipNotesAjaxTests(TestCase):
     def test_vote_badges_highlight_reviewers_latest_vote(self) -> None:
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer_user()):
             first = self.client.post(
                 reverse("api-membership-request-notes-add", args=[req.pk]),
@@ -1518,7 +1087,7 @@ class MembershipNotesAjaxTests(TestCase):
             )
 
         self.assertEqual(first.status_code, 200)
-        self.assertEqual(first.json(), {"ok": True, "message": "Recorded approve vote."})
+        self.assertEqual(first.json(), {"ok": True})
         self.assertEqual(
             self._fetch_request_notes_summary_payload(req.pk),
             {
@@ -1541,7 +1110,7 @@ class MembershipNotesAjaxTests(TestCase):
             )
 
         self.assertEqual(second.status_code, 200)
-        self.assertEqual(second.json(), {"ok": True, "message": "Recorded disapprove vote."})
+        self.assertEqual(second.json(), {"ok": True})
         self.assertEqual(
             self._fetch_request_notes_summary_payload(req.pk),
             {
@@ -1713,7 +1282,7 @@ class MembershipNotesAjaxTests(TestCase):
             for entry in group["entries"]
             if entry["kind"] == "action"
         )
-        self.assertEqual(entry["label"], "Request resubmitted")
+        self.assertEqual(entry["action"], {"type": "request_resubmitted"})
         self.assertEqual(entry["request_resubmitted_diff_rows"], [])
 
     def test_aggregate_note_ajax_rerender_ignores_untrusted_raw_target_identity_fields(self) -> None:
@@ -1734,7 +1303,7 @@ class MembershipNotesAjaxTests(TestCase):
             action={},
         )
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = self._reviewer_user()
         lightweight_lookup_usernames: list[tuple[str, ...]] = []
 
@@ -1745,7 +1314,7 @@ class MembershipNotesAjaxTests(TestCase):
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
             patch(
-                "core.membership_notes_timeline.FreeIPAUser.find_lightweight_by_usernames",
+                "core.membership_requests_datatables.FreeIPAUser.find_lightweight_by_usernames",
                 side_effect=_record_lightweight_lookup,
             ),
         ):
@@ -1768,7 +1337,6 @@ class MembershipNotesAjaxTests(TestCase):
         payload = response.json()
         self.assertEqual(payload.get("ok"), True)
         self.assertEqual(lightweight_lookup_usernames, [])
-        self.assertEqual(payload.get("message"), "Note added.")
         self.assertTrue(
             Note.objects.filter(
                 membership_request=membership_request,
@@ -1802,21 +1370,14 @@ class MembershipNotesAjaxTests(TestCase):
             },
         )
 
-        def _fake_get(username: str) -> FreeIPAUser | None:
-            if username == "committee2":
-                return committee2
-            if username == "reviewer":
-                return reviewer
-            return None
-
         with (
             patch(
                 "core.membership_requests_datatables.FreeIPAUser.find_lightweight_by_usernames",
                 side_effect=AssertionError("detail notes must stay on the existing full-detail author path"),
             ),
-            patch("core.membership_notes_timeline.FreeIPAUser.get", side_effect=_fake_get),
+            patch_freeipa_users(committee2, reviewer),
         ):
-            self._login_as_freeipa_user("reviewer")
+            login_as_freeipa(self.client, "reviewer")
             response = self.client.get(
                 reverse("api-membership-request-notes", args=[req.pk]),
                 HTTP_ACCEPT="application/json",

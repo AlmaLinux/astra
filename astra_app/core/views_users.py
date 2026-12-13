@@ -1,57 +1,52 @@
 import logging
 from typing import cast
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.contrib import messages
-from django.core.paginator import Paginator
 from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
-from django.middleware.csrf import get_token
 from django.shortcuts import redirect, render
 from django.urls import reverse
-from django.utils import timezone
-from django.views.decorators.http import require_GET
+from django.views.decorators.http import require_safe
 
 from core.agreements import (
     has_enabled_agreements,
     list_agreements_for_user,
     missing_required_agreements_for_user_in_group,
 )
-from core.api_pagination import serialize_pagination
+from core.api_pagination import paginate
 from core.avatar_providers import resolve_avatar_urls_for_users
-from core.country_codes import country_code_status_from_user_data, country_name_from_code
+from core.country_codes import country_code_status_from_user_data
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
+from core.freeipa.utils import _first_attr_ci, _get_attr_ci
 from core.freeipa_directory import normalize_user_search_query, snapshot_freeipa_users, user_matches_search_query
-from core.ipa_user_attrs import _data_get, _first, _get_full_user, _split_list_field, _value_to_text
-from core.membership import (
-    build_pending_request_context,
-    compute_membership_requestability_context,
-    expiring_soon_cutoff,
-    get_membership_request_eligibility,
-    get_valid_memberships,
-    resolve_request_ids_by_membership_type,
-    suggest_tier_change_membership_type_code,
-)
-from core.membership_notifications import membership_extend_url
+from core.ipa_user_attrs import _get_full_user, _split_list_field, _value_to_text
+from core.membership import MembershipPanelEntry, membership_panel
 from core.membership_payloads import (
     membership_action_url_templates,
     serialize_membership_entry,
     serialize_pending_membership_entry,
 )
-from core.models import MembershipRequest, MembershipType
-from core.permissions import can_view_user_directory, membership_review_permissions
-from core.user_helpers import try_get_full_name
+from core.models import MembershipRequest
+from core.permissions import (
+    ASTRA_VIEW_USER_DIRECTORY,
+    can_view_user_directory,
+    json_permission_required,
+    membership_review_permissions,
+)
+from core.user_helpers import user_list_items
+from core.views_membership.committee import membership_notes_bootstrap
 from core.views_utils import (
     _normalize_str,
     agreement_settings_url,
     chat_link_bootstrap_context,
     get_username,
-    normalize_freeipa_username,
-    pagination_window,
+    json_get_only,
+    normalize_freeipa_name,
     settings_url,
-    try_get_username_from_user,
+    url_template,
 )
 
 logger = logging.getLogger(__name__)
@@ -62,7 +57,6 @@ def _is_membership_committee_viewer(request: HttpRequest) -> bool:
 
 
 def _profile_context_for_user(
-    request: HttpRequest,
     *,
     fu: FreeIPAUser,
     is_self: bool,
@@ -70,18 +64,14 @@ def _profile_context_for_user(
 ) -> dict[str, object]:
     data = fu._user_data
 
-    fas_tz_name = _first(data, "fasTimezone", "")
+    fas_tz_name = fu.timezone
     tz_name = ""
-    tzinfo: ZoneInfo | None = None
     if fas_tz_name:
         try:
-            tzinfo = ZoneInfo(fas_tz_name)
+            ZoneInfo(fas_tz_name)
             tz_name = fas_tz_name
         except Exception:
             tz_name = ""
-            tzinfo = None
-
-    now_local = timezone.localtime(timezone.now(), timezone=tzinfo) if tzinfo else None
 
     groups_list = fu.groups_list
 
@@ -104,7 +94,7 @@ def _profile_context_for_user(
     groups = [
         {
             "cn": cn,
-            "role": "Sponsor" if cn in sponsor_groups else "Member",
+            "role": "sponsor" if cn in sponsor_groups else "member",
         }
         for cn in visible_groups
     ]
@@ -129,11 +119,6 @@ def _profile_context_for_user(
             None,
         )
         coc_signed = bool(coc_agreement and coc_agreement.signed)
-        coc_settings_url = (
-            agreement_settings_url(settings.COMMUNITY_CODE_OF_CONDUCT_AGREEMENT_CN, return_to="profile")
-            if is_self
-            else None
-        )
 
         missing_required: dict[str, set[str]] = {}
         for group_cn in sorted(member_groups, key=str.lower):
@@ -144,9 +129,6 @@ def _profile_context_for_user(
             {
                 "cn": agreement_cn,
                 "required_by": sorted(required_by, key=str.lower),
-                "settings_url": agreement_settings_url(agreement_cn)
-                if is_self
-                else None,
             }
             for agreement_cn, required_by in sorted(missing_required.items(), key=lambda kv: kv[0].lower())
         ]
@@ -154,7 +136,6 @@ def _profile_context_for_user(
         agreements = []
         missing_agreements = []
         coc_signed = True
-        coc_settings_url = None
 
     def _as_list(value: object) -> list[str]:
         if isinstance(value, list):
@@ -202,121 +183,6 @@ def _profile_context_for_user(
         "signal": ("signal.me", "signal.group"),
     }
 
-    social_platform_specs: dict[str, dict[str, str]] = {
-        "bluesky": {"label": "Bluesky", "title": "Bluesky URLs", "icon": "fab fa-bluesky"},
-        "mastodon": {"label": "Mastodon", "title": "Mastodon URLs", "icon": "fab fa-mastodon"},
-        "x": {"label": "X (Twitter)", "title": "X (Twitter) URLs", "icon": "fab fa-x-twitter"},
-        "linkedin": {"label": "LinkedIn", "title": "LinkedIn URLs", "icon": "fab fa-linkedin"},
-        "facebook": {"label": "Facebook", "title": "Facebook URLs", "icon": "fab fa-facebook"},
-        "instagram": {"label": "Instagram", "title": "Instagram URLs", "icon": "fab fa-instagram"},
-        "youtube": {"label": "YouTube", "title": "YouTube URLs", "icon": "fab fa-youtube"},
-        "reddit": {"label": "Reddit", "title": "Reddit URLs", "icon": "fab fa-reddit"},
-        "tiktok": {"label": "TikTok", "title": "TikTok URLs", "icon": "fab fa-tiktok"},
-        "signal": {"label": "Signal", "title": "Signal URLs", "icon": "fab fa-signal-messenger"},
-    }
-
-    def _safe_external_href(url: str) -> str | None:
-        """Return a safe external href for user-provided URLs.
-
-        Security/robustness:
-        - Treat scheme-less inputs like "example.com/path" as external by normalizing to https://.
-        - Treat protocol-relative inputs like "//example.com/path" as external by normalizing to https:.
-        - Block non-http(s) schemes (mailto:, javascript:, ftp:, ...): return None so templates render
-          plain text instead of a clickable link.
-        """
-
-        s = url.strip()
-        if not s:
-            return None
-
-        if s.startswith("//"):
-            parsed = urlsplit(s)
-            return f"https:{s}" if parsed.hostname else None
-
-        parsed = urlsplit(s)
-        if parsed.scheme:
-            if parsed.scheme in {"http", "https"} and parsed.hostname:
-                return s
-            return None
-
-        parsed = urlsplit(f"//{s}")
-        return f"https://{s}" if parsed.hostname else None
-
-    def _social_display_text(platform_key: str, url: str) -> str:
-        host = _host_for_url(url)
-        fallback = host or url.strip() or ""
-
-        s = url.strip()
-        if not s:
-            return fallback
-
-        parsed = urlsplit(s)
-        if not parsed.hostname:
-            parsed = urlsplit(f"//{s}")
-
-        path = parsed.path or ""
-        segments = [seg for seg in path.split("/") if seg]
-
-        match platform_key:
-            case "bluesky":
-                # Common forms: https://bsky.app/profile/<handle> or /profile/<handle>
-                if "profile" in segments:
-                    idx = segments.index("profile")
-                    if idx + 1 < len(segments):
-                        handle = segments[idx + 1].lstrip("@").strip()
-                        if handle:
-                            return f"@{handle}"
-                if host and host.endswith(".bsky.social") and host != "bsky.social":
-                    return f"@{host}"
-                return host or fallback
-            case "x":
-                if segments:
-                    user = segments[0].lstrip("@").strip()
-                    if user:
-                        return f"@{user}"
-                return host or fallback
-            case "instagram" | "tiktok":
-                if segments:
-                    user = segments[0].lstrip("@").strip()
-                    if user:
-                        return f"@{user}"
-                return host or fallback
-            case "reddit":
-                if len(segments) >= 2 and segments[0] in {"u", "user"}:
-                    name = segments[1].strip()
-                    if name:
-                        return f"u/{name}"
-                if len(segments) >= 2 and segments[0] == "r":
-                    name = segments[1].strip()
-                    if name:
-                        return f"r/{name}"
-                return host or fallback
-            case "mastodon":
-                if host:
-                    at_segment = next((seg for seg in segments if seg.startswith("@") and seg.strip("@")), "")
-                    if at_segment:
-                        user = at_segment.lstrip("@").strip()
-                        if user:
-                            return f"@{user}@{host}"
-                return host or fallback
-            case "signal":
-                # Do not attempt to surface phone numbers or group IDs.
-                return host or "Signal link"
-            case "youtube":
-                if segments and segments[0].startswith("@"):
-                    user = segments[0].lstrip("@").strip()
-                    if user:
-                        return f"@{user}"
-                return host or fallback
-            case "linkedin":
-                if len(segments) >= 2 and segments[0] == "in":
-                    name = segments[1].strip()
-                    if name:
-                        return name
-                return host or fallback
-            case _:
-                return host or fallback
-
     def _social_platform_key_for_url(url: str) -> str | None:
         host = _host_for_url(url)
         if not host:
@@ -333,11 +199,11 @@ def _profile_context_for_user(
                 return platform_key
         return None
 
-    irc_nicks = _as_list(_data_get(data, "fasIRCNick", []))
+    irc_nicks = _as_list(_get_attr_ci(data, "fasIRCNick", []))
     # FreeIPA generally stores `fasWebsiteUrl` as a multi-valued attribute, but some
     # legacy/hand-edited records may contain multiple URLs in a single value.
     fas_website_urls: list[str] = []
-    for value in _as_list(_data_get(data, "fasWebsiteUrl", [])):
+    for value in _as_list(_get_attr_ci(data, "fasWebsiteUrl", [])):
         if "\n" in value or "," in value:
             fas_website_urls.extend(_split_list_field(value))
         else:
@@ -351,135 +217,28 @@ def _profile_context_for_user(
         else:
             website_url_values.append(url)
 
-    social_profiles: list[dict[str, object]] = []
-    for platform_key in social_platform_domains:
-        platform_urls = social_urls_by_platform[platform_key]
-        if not platform_urls:
-            continue
-
-        spec = social_platform_specs[platform_key]
-        urls: list[dict[str, str | None]] = [
-            {"href": _safe_external_href(url), "text": _social_display_text(platform_key, url)}
-            for url in platform_urls
-        ]
-        social_profiles.append(
-            {
-                "platform": platform_key,
-                "label": spec["label"],
-                "title": spec["title"],
-                "icon": spec["icon"],
-                "urls": urls,
-            }
-        )
-
-    website_urls: list[dict[str, str | None]] = [
-        {"href": _safe_external_href(url), "text": url.strip()} for url in website_url_values if url.strip()
-    ]
-
-    rss_urls: list[dict[str, str | None]] = [
-        {"href": _safe_external_href(url), "text": url.strip()}
-        for url in _as_list(_data_get(data, "fasRssUrl", []))
-        if url.strip()
-    ]
-    gpg_keys = _as_list(_data_get(data, "fasGPGKeyId", []))
-    ssh_keys = _as_list(_data_get(data, "ipasshpubkey", []))
-
-    profile_avatar_user: object = fu
-
-    membership_request_url = reverse("membership-request")
-    valid_memberships = get_valid_memberships(username=fu.username)
-    membership_eligibility = get_membership_request_eligibility(username=fu.username)
-
-    has_individual_membership = any(m.membership_type.category.is_individual for m in valid_memberships)
-
-    membership_type_ids = {m.membership_type_id for m in valid_memberships}
-    request_id_by_membership_type_id = resolve_request_ids_by_membership_type(
-        username=fu.username,
-        membership_type_ids=membership_type_ids,
-    )
-    expiring_soon_by = expiring_soon_cutoff()
-
-    personal_pending_requests_qs = list(
-        MembershipRequest.objects.select_related("membership_type")
-        .filter(
-            requested_username=fu.username,
-            status__in=[MembershipRequest.Status.pending, MembershipRequest.Status.on_hold],
-        )
-        .order_by("requested_at")
+    membership_panel_data = membership_panel(username=fu.username)
+    personal_pending_requests = membership_panel_data.pending_requests
+    has_individual_membership = any(
+        entry.membership.membership_type.category.is_individual for entry in membership_panel_data.entries
     )
 
-    personal_pending_context = build_pending_request_context(
-        personal_pending_requests_qs,
-        is_organization=False,
-    )
-    pending_request_category_ids = personal_pending_context.category_ids
-
-    requestability_context = compute_membership_requestability_context(
-        username=fu.username,
-        eligibility=membership_eligibility,
-        held_category_ids={membership.membership_type.category_id for membership in valid_memberships},
-    )
-    requestable_codes_by_category = requestability_context.requestable_codes_by_category
-
-    memberships: list[dict[str, object]] = []
-    for membership in valid_memberships:
-        membership_category_id = membership.membership_type.category_id
-        expires_at = membership.expires_at
-        is_expiring_soon = expires_at <= expiring_soon_by
-        has_pending_request_in_category = membership_category_id in pending_request_category_ids
-        memberships.append(
-            {
-                "membership_id": membership.pk,
-                "membership_type": membership.membership_type,
-                "created_at": membership.created_at,
-                "expires_at": expires_at,
-                "is_expiring_soon": is_expiring_soon,
-                "has_pending_request_in_category": has_pending_request_in_category,
-                "extend_url": membership_extend_url(
-                    membership_type_code=membership.membership_type.code,
-                    base_url="",
-                ),
-                "can_request_tier_change": (
-                    any(
-                        code != membership.membership_type.code
-                        for code in requestable_codes_by_category.get(membership_category_id, set())
-                    )
-                    and not has_pending_request_in_category
-                ),
-                "tier_change_membership_type_code": suggest_tier_change_membership_type_code(
-                    current_membership_type=membership.membership_type,
-                    requestable_codes=requestable_codes_by_category.get(membership_category_id, set()),
-                ),
-                "request_id": request_id_by_membership_type_id.get(membership.membership_type_id),
-            }
-        )
-
-    org_pending_requests_qs = list(
-        MembershipRequest.objects.select_related("membership_type", "requested_organization")
+    # The profile also lists the sponsorship requests of the organization the user represents.
+    org_pending_requests = list(
+        MembershipRequest.objects.open()
+        .select_related("membership_type", "requested_organization")
         .filter(
             requested_username="",
             requested_organization__representative=fu.username,
-            status__in=[MembershipRequest.Status.pending, MembershipRequest.Status.on_hold],
         )
-        .order_by("requested_at")
+        .order_by("requested_at", "pk")
     )
-
-    personal_pending_requests = personal_pending_context.entries
-    org_pending_requests = build_pending_request_context(
-        org_pending_requests_qs,
-        is_organization=True,
-    ).entries
-
-    pending_requests: list[dict[str, object]] = sorted(
+    pending_requests = sorted(
         [*personal_pending_requests, *org_pending_requests],
-        key=lambda item: (item.get("requested_at"), item.get("request_id")),
+        key=lambda membership_request: (membership_request.requested_at, membership_request.pk),
     )
 
-    membership_action_required_requests: list[dict[str, object]] = [
-        r for r in pending_requests if r.get("status") == MembershipRequest.Status.on_hold
-    ]
-
-    membership_can_request_any = requestability_context.membership_can_request_any
+    membership_can_request_any = membership_panel_data.can_request_any
 
     email_is_blacklisted = False
     if is_self and fu.email:
@@ -489,12 +248,10 @@ def _profile_context_for_user(
         email_is_blacklisted = BlacklistedEmail.objects.filter(email__iexact=fu.email).exists()
 
     country_status = country_code_status_from_user_data(data)
-    profile_country = "Not provided"
-    if country_status.is_valid and country_status.code:
-        profile_country = country_name_from_code(country_status.code)
 
-    account_setup_required_actions: list[dict[str, str]] = []
-    account_setup_recommended_actions: list[dict[str, str]] = []
+    # Shaped for the API's account_setup actions: the Vue owns their wording and links.
+    account_setup_required_actions: list[dict[str, object]] = []
+    account_setup_recommended_actions: list[dict[str, object]] = []
 
     has_open_membership_request = bool(personal_pending_requests)
     has_rejected_membership_request = MembershipRequest.objects.filter(
@@ -503,59 +260,37 @@ def _profile_context_for_user(
     ).exists()
 
     if is_self:
-        if not coc_signed and coc_settings_url:
+        if not coc_signed:
             account_setup_required_actions.append(
                 {
                     "id": "coc-not-signed-alert",
-                    "label": f"Sign the {settings.COMMUNITY_CODE_OF_CONDUCT_AGREEMENT_CN}",
                     "agreement_cn": settings.COMMUNITY_CODE_OF_CONDUCT_AGREEMENT_CN,
-                    "url_label": "Review & sign",
                 }
             )
 
         if not country_status.is_valid:
-            account_setup_required_actions.append(
-                {
-                    "id": "country-code-missing-alert",
-                    "label": "Add a valid ISO 3166-1 alpha-2 country code",
-                    "url_label": "Set country code",
-                }
-            )
+            account_setup_required_actions.append({"id": "country-code-missing-alert"})
 
         if email_is_blacklisted:
-            account_setup_required_actions.append(
-                {
-                    "id": "email-blacklisted-alert",
-                    "label": "We're having trouble delivering your emails: your address may have bounced or been marked as spam",
-                    "url_label": "Update your email address",
-                }
-            )
+            account_setup_required_actions.append({"id": "email-blacklisted-alert"})
 
         personal_action_required = [
-            r for r in personal_pending_requests if r.get("status") == MembershipRequest.Status.on_hold
+            r for r in personal_pending_requests if r.status == MembershipRequest.Status.on_hold
         ]
         if personal_action_required:
-            request_id = int(personal_action_required[0]["request_id"])
             account_setup_required_actions.append(
                 {
                     "id": "membership-action-required-alert",
-                    "label": "Help us review your membership request",
-                    "request_id": str(request_id),
-                    "url_label": "Add details",
+                    "request_id": personal_action_required[0].pk,
                 }
             )
 
-        org_action_required = [
-            r for r in org_pending_requests if r.get("status") == MembershipRequest.Status.on_hold
-        ]
+        org_action_required = [r for r in org_pending_requests if r.status == MembershipRequest.Status.on_hold]
         if org_action_required:
-            request_id = int(org_action_required[0]["request_id"])
             account_setup_required_actions.append(
                 {
                     "id": "sponsorship-action-required-alert",
-                    "label": "Help us review your sponsorship request",
-                    "request_id": str(request_id),
-                    "url_label": "Add details",
+                    "request_id": org_action_required[0].pk,
                 }
             )
 
@@ -565,13 +300,7 @@ def _profile_context_for_user(
             and (not has_open_membership_request)
             and (not has_rejected_membership_request)
         ):
-            account_setup_recommended_actions.append(
-                {
-                    "id": "membership-request-recommended-alert",
-                    "label": "Request an individual membership",
-                    "url_label": "Request a membership",
-                }
-            )
+            account_setup_recommended_actions.append({"id": "membership-request-recommended-alert"})
 
     account_setup_required_is_rfi = any(
         action["id"] in {"membership-action-required-alert", "sponsorship-action-required-alert"}
@@ -583,150 +312,103 @@ def _profile_context_for_user(
     show_membership_card = (not profile_is_private) or is_self or viewer_is_membership_committee
 
     profile_email = fu.email
-    if profile_is_private and not is_self and viewer_is_membership_committee and not profile_email:
+    if (
+        profile_is_private
+        and not is_self
+        and viewer_is_membership_committee
+        and not (profile_email and country_status.code)
+    ):
+        # The committee reviews private profiles: fill the redacted email/country from the unredacted record.
         try:
             full_profile_user = FreeIPAUser.get(fu.username, respect_privacy=False)
         except Exception:
             full_profile_user = None
         if full_profile_user is not None:
-            profile_email = full_profile_user.email
-
-    if profile_is_private and not is_self and viewer_is_membership_committee and not country_status.code:
-        try:
-            full_profile_user = full_profile_user if 'full_profile_user' in locals() else FreeIPAUser.get(fu.username, respect_privacy=False)
-        except Exception:
-            full_profile_user = None
-        if full_profile_user is not None:
-            full_country_status = country_code_status_from_user_data(full_profile_user._user_data)
-            if full_country_status.code:
-                country_status = full_country_status
-                profile_country = country_name_from_code(full_country_status.code)
+            profile_email = profile_email or full_profile_user.email
+            if not country_status.code:
+                full_country_status = country_code_status_from_user_data(full_profile_user._user_data)
+                if full_country_status.code:
+                    country_status = full_country_status
 
     return {
         "fu": fu,
         "profile_email": profile_email,
-        "profile_avatar_user": profile_avatar_user,
         "is_self": is_self,
-        "email_is_blacklisted": email_is_blacklisted,
         "country_code": country_status.code,
-        "country_code_missing_or_invalid": not country_status.is_valid,
         "account_setup_required_actions": account_setup_required_actions,
         "account_setup_required_is_rfi": account_setup_required_is_rfi,
         "account_setup_recommended_actions": account_setup_recommended_actions,
-        "membership_request_url": membership_request_url,
         "show_membership_card": show_membership_card,
         "viewer_is_membership_committee": viewer_is_membership_committee,
-        "profile_country": profile_country,
         "social_profile_urls": [
-            {
-                "platform": platform_key,
-                "urls": [url for url in platform_urls if url.strip()],
-            }
+            {"platform": platform_key, "urls": platform_urls}
             for platform_key, platform_urls in social_urls_by_platform.items()
             if platform_urls
         ],
         "membership_can_request_any": membership_can_request_any,
-        "memberships": memberships,
+        "membership_entries": membership_panel_data.entries,
         "membership_pending_requests": pending_requests,
-        "membership_action_required_requests": membership_action_required_requests,
         "groups": groups,
         "agreements": agreements,
         "missing_agreements": missing_agreements,
         "timezone_name": tz_name,
-        "current_time": now_local,
-        "pronouns": _value_to_text(_data_get(data, "fasPronoun", "")),
-        "locale": _first(data, "fasLocale", "") or "",
+        "pronouns": _value_to_text(_get_attr_ci(data, "fasPronoun", "")),
+        "locale": _first_attr_ci(data, "fasLocale", "") or "",
         "irc_nicks": irc_nicks,
-        "social_profiles": social_profiles,
-        "website_urls": website_urls,
-        "website_url_values": [url.strip() for url in website_url_values if url.strip()],
-        "rss_urls": rss_urls,
-        "rss_url_values": _as_list(_data_get(data, "fasRssUrl", [])),
-        "rhbz_email": _first(data, "fasRHBZEmail", "") or "",
-        "github_username": _first(data, "fasGitHubUsername", "") or "",
-        "gitlab_username": _first(data, "fasGitLabUsername", "") or "",
-        "gpg_keys": gpg_keys,
-        "ssh_keys": ssh_keys,
+        "website_url_values": website_url_values,
+        "rss_url_values": _as_list(_get_attr_ci(data, "fasRssUrl", [])),
+        "rhbz_email": _first_attr_ci(data, "fasRHBZEmail", "") or "",
+        "github_username": _first_attr_ci(data, "fasGitHubUsername", "") or "",
+        "gitlab_username": _first_attr_ci(data, "fasGitLabUsername", "") or "",
+        "gpg_keys": _as_list(_get_attr_ci(data, "fasGPGKeyId", [])),
+        "ssh_keys": _as_list(_get_attr_ci(data, "ipasshpubkey", [])),
     }
 
 
-def _build_user_profile_summary_bootstrap(context: dict[str, object]) -> dict[str, object]:
+def _build_user_profile_summary_data(context: dict[str, object]) -> dict[str, object]:
     fu = cast(FreeIPAUser, context["fu"])
     avatar_url_by_username, _avatar_resolution_count, _avatar_fallback_count = resolve_avatar_urls_for_users(
         [fu],
         width=220,
         height=220,
     )
-
-    current_time = cast(object | None, context["current_time"])
-    current_time_label = current_time.strftime("%A %H:%M:%S") if current_time is not None else ""
+    viewer_is_membership_committee = bool(context["viewer_is_membership_committee"])
 
     return {
-        "fullName": fu.get_full_name(),
+        "full_name": fu.get_full_name(),
         "username": fu.username,
         "email": str(context["profile_email"]),
-        "avatarUrl": avatar_url_by_username.get(fu.username, ""),
-        "viewerIsMembershipCommittee": bool(context["viewer_is_membership_committee"]),
-        "profileCountry": str(context["profile_country"]) if bool(context["viewer_is_membership_committee"]) else "",
+        "avatar_url": avatar_url_by_username.get(fu.username, ""),
+        "viewer_is_membership_committee": viewer_is_membership_committee,
+        "country_code": (cast(str | None, context["country_code"]) or "") if viewer_is_membership_committee else "",
         "pronouns": str(context["pronouns"]),
         "locale": str(context["locale"]),
-        "timezoneName": str(context["timezone_name"]),
-        "currentTimeLabel": current_time_label,
-        "ircNicks": cast(list[str], context["irc_nicks"]),
-        "socialProfiles": cast(list[dict[str, object]], context["social_profiles"]),
-        "websiteUrls": cast(list[dict[str, str | None]], context["website_urls"]),
-        "rssUrls": cast(list[dict[str, str | None]], context["rss_urls"]),
-        "rhbzEmail": str(context["rhbz_email"]),
-        "githubUsername": str(context["github_username"]),
-        "gitlabUsername": str(context["gitlab_username"]),
-        "gpgKeys": cast(list[str], context["gpg_keys"]),
-        "sshKeys": cast(list[str], context["ssh_keys"]),
-        "isSelf": bool(context["is_self"]),
+        "timezone_name": str(context["timezone_name"]),
+        "irc_nicks": cast(list[str], context["irc_nicks"]),
+        "social_profiles": cast(list[dict[str, object]], context["social_profile_urls"]),
+        "website_urls": cast(list[str], context["website_url_values"]),
+        "rss_urls": cast(list[str], context["rss_url_values"]),
+        "rhbz_email": str(context["rhbz_email"]),
+        "github_username": str(context["github_username"]),
+        "gitlab_username": str(context["gitlab_username"]),
+        "gpg_keys": cast(list[str], context["gpg_keys"]),
+        "ssh_keys": cast(list[str], context["ssh_keys"]),
+        "is_self": bool(context["is_self"]),
     }
 
 
-def _build_user_profile_summary_data(context: dict[str, object]) -> dict[str, object]:
-    summary = _build_user_profile_summary_bootstrap(context)
-    summary.pop("currentTimeLabel", None)
-    summary.pop("profileCountry", None)
-    summary["countryCode"] = (
-        (cast(str | None, context["country_code"]) or "") if context["viewer_is_membership_committee"] else ""
-    )
-    summary["socialProfiles"] = cast(list[dict[str, object]], context["social_profile_urls"])
-    summary["websiteUrls"] = cast(list[str], context["website_url_values"])
-    summary["rssUrls"] = cast(list[str], context["rss_url_values"])
-    return summary
-
-
 def _build_user_profile_groups_data(context: dict[str, object]) -> dict[str, object]:
-    fu = cast(FreeIPAUser, context["fu"])
-    groups = cast(list[dict[str, str]], context["groups"])
-    agreements = cast(list[str], context["agreements"])
-    missing_agreements = cast(list[dict[str, object]], context["missing_agreements"])
-
     return {
-        "username": fu.username,
-        "groups": [
-            {
-                "cn": str(group["cn"]),
-                "role": "sponsor" if str(group["role"]).strip().lower() == "sponsor" else "member",
-            }
-            for group in groups
-        ],
-        "agreements": [str(agreement) for agreement in agreements],
-        "missingAgreements": [
-            {
-                "cn": str(agreement["cn"]),
-                "requiredBy": [str(group_cn) for group_cn in cast(list[str], agreement["required_by"])],
-            }
-            for agreement in missing_agreements
-        ],
-        "isSelf": bool(context["is_self"]),
+        "username": cast(FreeIPAUser, context["fu"]).username,
+        "groups": context["groups"],
+        "agreements": context["agreements"],
+        "missing_agreements": context["missing_agreements"],
+        "is_self": bool(context["is_self"]),
     }
 
 
 def _profile_context_for_request(request: HttpRequest, username: str) -> dict[str, object]:
-    username = normalize_freeipa_username(username)
+    username = normalize_freeipa_name(username)
     if not username:
         raise Http404("User not found")
 
@@ -737,116 +419,53 @@ def _profile_context_for_request(request: HttpRequest, username: str) -> dict[st
     if not fu:
         raise Http404("User not found")
 
-    resolved_username = normalize_freeipa_username(fu.username)
+    resolved_username = normalize_freeipa_name(fu.username)
 
     return _profile_context_for_user(
-        request,
         fu=fu,
         is_self=resolved_username == viewer_username,
         viewer_is_membership_committee=_is_membership_committee_viewer(request),
     )
 
 
-def _serialize_user_profile_action_data(action: dict[str, str]) -> dict[str, object]:
-    payload: dict[str, object] = {
-        "id": action["id"],
-    }
-    request_id = action.get("request_id")
-    if request_id:
-        payload["requestId"] = int(request_id)
-
-    agreement_cn = action.get("agreement_cn")
-    if agreement_cn:
-        payload["agreementCn"] = agreement_cn
-
-    return payload
-
-
 def _serialize_user_profile_account_setup_data(context: dict[str, object]) -> dict[str, object]:
-    required_actions = cast(list[dict[str, str]], context["account_setup_required_actions"])
-    recommended_actions = cast(list[dict[str, str]], context["account_setup_recommended_actions"])
-
     return {
-        "requiredActions": [_serialize_user_profile_action_data(action) for action in required_actions],
-        "requiredIsRfi": bool(context["account_setup_required_is_rfi"]),
-        "recommendedActions": [_serialize_user_profile_action_data(action) for action in recommended_actions],
-        "recommendedDismissKey": f"astra:profile-recommended-dismissed:{cast(FreeIPAUser, context['fu']).username}",
+        "required_actions": context["account_setup_required_actions"],
+        "required_is_rfi": bool(context["account_setup_required_is_rfi"]),
+        "recommended_actions": context["account_setup_recommended_actions"],
     }
-
-
-def _user_profile_membership_permissions(request: HttpRequest) -> tuple[bool, bool, bool]:
-    review_permissions = membership_review_permissions(request.user)
-    membership_can_view = bool(review_permissions["membership_can_view"])
-    membership_can_write = bool(
-        review_permissions["membership_can_add"]
-        or review_permissions["membership_can_change"]
-        or review_permissions["membership_can_delete"]
-    )
-    membership_can_manage = bool(review_permissions["membership_can_change"] and review_permissions["membership_can_delete"])
-    return membership_can_view, membership_can_write, membership_can_manage
-
-
-def _serialize_user_profile_membership_entry_data(
-    entry: dict[str, object],
-    *,
-    is_owner: bool,
-    can_view: bool,
-    can_manage: bool,
-) -> dict[str, object]:
-    membership_type = cast(MembershipType | dict[str, object], entry["membership_type"])
-    return serialize_membership_entry(
-        membership_id=cast(int, entry["membership_id"]),
-        membership_type=membership_type,
-        created_at=entry.get("created_at"),
-        expires_at=entry.get("expires_at"),
-        request_id=entry["request_id"],
-        is_expiring_soon=bool(entry["is_expiring_soon"]),
-        has_pending_request_in_category=bool(entry["has_pending_request_in_category"]),
-        can_request_tier_change=bool(entry["can_request_tier_change"]),
-        tier_change_membership_type_code=str(entry["tier_change_membership_type_code"]),
-        can_act=is_owner,
-        can_view=can_view,
-        can_manage=can_manage,
-        invoice=None,
-        dues_usd=None,
-    )
-
-
-def _serialize_user_profile_pending_membership_entry_data(entry: dict[str, object]) -> dict[str, object]:
-    return serialize_pending_membership_entry(
-        membership_type=cast(MembershipType | dict[str, object], entry["membership_type"]),
-        request_id=entry["request_id"],
-        status=str(entry["status"]),
-        organization_name=str(entry["organization_name"]),
-    )
 
 
 def _serialize_user_profile_membership_data(context: dict[str, object], request: HttpRequest) -> dict[str, object]:
     fu = cast(FreeIPAUser, context["fu"])
-    membership_can_view, _membership_can_write, membership_can_manage = _user_profile_membership_permissions(request)
+    review_permissions = membership_review_permissions(request.user)
+    membership_can_view = review_permissions["membership_can_view"]
     is_owner = bool(context["is_self"])
-    membership_entries = cast(list[dict[str, object]], context["memberships"])
-    pending_entries = cast(list[dict[str, object]], context["membership_pending_requests"])
+    pending_requests = cast(list[MembershipRequest], context["membership_pending_requests"])
 
-    visible_pending_entries = pending_entries if is_owner or membership_can_view else []
     return {
-        "showCard": bool(context["show_membership_card"]),
+        "show_card": bool(context["show_membership_card"]),
         "username": fu.username,
-        "canViewHistory": membership_can_view,
-        "canRequestAny": bool(context["membership_can_request_any"]),
-        "isOwner": is_owner,
+        "can_view_history": membership_can_view,
+        "can_request_any": bool(context["membership_can_request_any"]),
+        "is_owner": is_owner,
         "entries": [
-            _serialize_user_profile_membership_entry_data(
+            serialize_membership_entry(
                 entry,
-                is_owner=is_owner,
+                can_act=is_owner,
                 can_view=membership_can_view,
-                can_manage=membership_can_manage,
+                can_manage=review_permissions["membership_can_manage"],
+                invoice=None,
+                dues_usd=None,
             )
-            for entry in membership_entries
+            for entry in cast(list[MembershipPanelEntry], context["membership_entries"])
         ],
-        "pendingEntries": [
-            _serialize_user_profile_pending_membership_entry_data(entry)
-            for entry in visible_pending_entries
+        "pending_entries": [
+            serialize_pending_membership_entry(
+                membership_request,
+                organization_name=membership_request.organization_display_name,
+            )
+            for membership_request in (pending_requests if is_owner or membership_can_view else [])
         ],
     }
 
@@ -856,10 +475,11 @@ def _build_user_profile_detail_payload(context: dict[str, object], request: Http
         "summary": _build_user_profile_summary_data(context),
         "groups": _build_user_profile_groups_data(context),
         "membership": _serialize_user_profile_membership_data(context, request),
-        "accountSetup": _serialize_user_profile_account_setup_data(context),
+        "account_setup": _serialize_user_profile_account_setup_data(context),
     }
 
 
+@require_safe
 def home(request: HttpRequest) -> HttpResponse:
     username = get_username(request)
     if not username:
@@ -868,92 +488,52 @@ def home(request: HttpRequest) -> HttpResponse:
     return redirect("user-profile", username=username)
 
 
+@require_safe
 def user_profile(request: HttpRequest, username: str) -> HttpResponse:
-    username = normalize_freeipa_username(username)
+    username = normalize_freeipa_name(username)
     if not username:
         raise Http404("User not found")
 
     viewer_username = get_username(request)
     logger.debug("User profile shell view: username=%s viewer=%s", username, viewer_username)
-    membership_can_view, membership_can_write, _membership_can_manage = _user_profile_membership_permissions(request)
     return render(
         request,
         "core/user_profile.html",
         {
             "profile_username": username,
             "settings_profile_url": settings_url(tab="profile"),
-            "membership_history_url_template": f"{reverse('membership-audit-log-user', args=['__username__'])}?{urlencode({'username': '__username__'})}",
+            "membership_history_url_template": f"{reverse('membership-audit-log')}?username=__username__",
             "membership_request_url": reverse("membership-request"),
-            "membership_request_detail_url_template": reverse("membership-request-detail", args=[123456789]).replace(
-                "123456789", "__request_id__"
-            ),
             **membership_action_url_templates(),
-            "group_detail_url_template": reverse("group-detail", args=["__group_name__"]),
-            "agreements_url_template": f"{settings_url(tab='agreements')}&agreement=__agreement_cn__",
-            "agreement_detail_url_template": reverse("agreement-detail", args=["__agreement_cn__"]),
+            "agreements_url_template": agreement_settings_url("__agreement_cn__"),
+            "agreement_detail_url_template": url_template("agreement-detail", cn="agreement_cn"),
             "settings_country_code_url": settings_url(tab="profile", highlight="country_code"),
             "settings_emails_url": settings_url(tab="emails"),
-            "csrf_token": get_token(request),
-            "next_url": request.get_full_path(),
-            "membership_notes_summary_url": f"{reverse('api-membership-notes-aggregate-summary')}?{urlencode({'target_type': 'user', 'target': username})}",
-            "membership_notes_detail_url": f"{reverse('api-membership-notes-aggregate')}?{urlencode({'target_type': 'user', 'target': username})}",
-            "membership_notes_add_url": reverse("api-membership-notes-aggregate-add"),
-            "membership_notes_can_view": membership_can_view,
-            "membership_notes_can_write": membership_can_write,
+            "membership_notes": membership_notes_bootstrap(request, target_type="user", target=username),
+            "membership_notes_can_view": _is_membership_committee_viewer(request),
             **chat_link_bootstrap_context(),
         },
     )
 
 
-@require_GET
+@json_get_only
 def user_profile_detail_api(request: HttpRequest, username: str) -> JsonResponse:
     context = _profile_context_for_request(request, username)
     return JsonResponse(_build_user_profile_detail_payload(context, request))
 
 
+@require_safe
 def users(request: HttpRequest) -> HttpResponse:
     if not can_view_user_directory(request.user):
         raise Http404
 
-    q = _normalize_str(request.GET.get("q"))
-
-    return render(
-        request,
-        "core/users.html",
-        {
-            "q": q,
-        },
-    )
+    return render(request, "core/users.html")
 
 
+@json_get_only
+@json_permission_required(ASTRA_VIEW_USER_DIRECTORY)
 def users_api(request: HttpRequest) -> JsonResponse:
-    if not can_view_user_directory(request.user):
-        raise Http404
-
-    def _user_directory_display_username(user: object) -> str:
-        if hasattr(user, "username"):
-            try:
-                username_value = str(user.username or "").strip()
-            except Exception:
-                username_value = ""
-            if username_value:
-                return username_value
-
-        if hasattr(user, "get_username"):
-            try:
-                username_func = user.get_username
-            except Exception:
-                username_func = None
-            if callable(username_func):
-                try:
-                    username_value = str(username_func() or "").strip()
-                except Exception:
-                    username_value = ""
-                if username_value:
-                    return username_value
-
-        return ""
-
+    # The snapshot is already sorted by username.
     users_list = snapshot_freeipa_users()
     normalized_query = normalize_user_search_query(_normalize_str(request.GET.get("q")))
     if normalized_query:
@@ -962,57 +542,10 @@ def users_api(request: HttpRequest) -> JsonResponse:
             for user in users_list
             if user_matches_search_query(
                 normalized_query=normalized_query,
-                username=try_get_username_from_user(user),
-                full_name=try_get_full_name(user),
+                username=user.username,
+                full_name=user.full_name,
             )
         ]
-    users_sorted = sorted(users_list, key=lambda user: try_get_username_from_user(user).lower())
 
-    paginator = Paginator(users_sorted, 28)
-    page_obj = paginator.get_page(_normalize_str(request.GET.get("page")) or None)
-    page_numbers, show_first, show_last = pagination_window(paginator, page_obj.number)
-
-    users_page_list = list(page_obj.object_list)
-    avatar_url_by_username, avatar_resolution_count, avatar_fallback_count = resolve_avatar_urls_for_users(
-        users_page_list,
-        width=50,
-        height=50,
-    )
-
-    items: list[dict[str, str]] = []
-    for user in users_page_list:
-        username = _user_directory_display_username(user)
-        if not username:
-            continue
-        user_avatar_url = avatar_url_by_username.get(username, "") or avatar_url_by_username.get(
-            normalize_freeipa_username(username),
-            "",
-        )
-        items.append(
-            {
-                "username": username,
-                "full_name": try_get_full_name(user),
-                "avatar_url": user_avatar_url,
-            }
-        )
-
-    logger.info(
-        "users_api_metrics route=/api/v1/users page_size=%s avatar_resolution_count=%s avatar_fallback_count=%s",
-        len(items),
-        avatar_resolution_count,
-        avatar_fallback_count,
-    )
-
-    payload = {
-        "users": items,
-        "pagination": serialize_pagination(
-            {
-                "paginator": paginator,
-                "page_obj": page_obj,
-                "page_numbers": page_numbers,
-                "show_first": show_first,
-                "show_last": show_last,
-            }
-        ),
-    }
-    return JsonResponse(payload)
+    page_obj, pagination = paginate(users_list, request.GET.get("page"), 28)
+    return JsonResponse({"users": user_list_items(list(page_obj.object_list)), "pagination": pagination})

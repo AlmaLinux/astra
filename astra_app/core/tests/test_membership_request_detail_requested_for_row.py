@@ -1,6 +1,4 @@
 
-from unittest.mock import patch
-
 from django.conf import settings
 from django.test import TestCase
 from django.urls import reverse
@@ -8,6 +6,7 @@ from django.urls import reverse
 from core.freeipa.user import FreeIPAUser
 from core.models import FreeIPAPermissionGrant, MembershipLog, MembershipRequest, MembershipType, MembershipTypeCategory
 from core.permissions import ASTRA_VIEW_MEMBERSHIP
+from core.tests.utils_test_data import grant_permission, login_as_freeipa, patch_freeipa_users
 
 
 class MembershipRequestDetailRequestedForRowTests(TestCase):
@@ -19,16 +18,11 @@ class MembershipRequestDetailRequestedForRowTests(TestCase):
             defaults={"is_individual": True, "is_organization": False, "sort_order": 0},
         )
 
-        FreeIPAPermissionGrant.objects.get_or_create(
-            permission=ASTRA_VIEW_MEMBERSHIP,
+        grant_permission(
+            settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
+            ASTRA_VIEW_MEMBERSHIP,
             principal_type=FreeIPAPermissionGrant.PrincipalType.group,
-            principal_name=settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
         )
-
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
 
     def test_requested_for_row_hidden_when_same_as_requested_by(self) -> None:
         MembershipType.objects.update_or_create(
@@ -68,11 +62,8 @@ class MembershipRequestDetailRequestedForRowTests(TestCase):
             },
         )
 
-        def _get_user(username: str, **_kwargs) -> FreeIPAUser | None:
-            return {"reviewer": reviewer, "alice": alice}.get(username)
-
-        self._login_as_freeipa_user("reviewer")
-        with patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user):
+        login_as_freeipa(self.client, "reviewer")
+        with patch_freeipa_users(reviewer, alice):
             resp = self.client.get(reverse("api-membership-request-detail", args=[req.pk]))
 
         self.assertEqual(resp.status_code, 200)
@@ -129,11 +120,8 @@ class MembershipRequestDetailRequestedForRowTests(TestCase):
             },
         )
 
-        def _get_user(username: str, **_kwargs) -> FreeIPAUser | None:
-            return {"reviewer": reviewer, "alice": alice, "bob": bob}.get(username)
-
-        self._login_as_freeipa_user("reviewer")
-        with patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user):
+        login_as_freeipa(self.client, "reviewer")
+        with patch_freeipa_users(reviewer, alice, bob):
             resp = self.client.get(reverse("api-membership-request-detail", args=[req.pk]))
 
         self.assertEqual(resp.status_code, 200)
@@ -142,6 +130,7 @@ class MembershipRequestDetailRequestedForRowTests(TestCase):
         self.assertEqual(payload["request"]["requested_by"]["full_name"], "Alice User")
         self.assertTrue(payload["request"]["requested_for"]["show"])
         self.assertEqual(payload["request"]["requested_for"]["kind"], "user")
-        self.assertEqual(payload["request"]["requested_for"]["label"], "Bob User")
+        self.assertEqual(payload["request"]["requested_for"]["full_name"], "Bob User")
         self.assertEqual(payload["request"]["requested_for"]["username"], "bob")
         self.assertNotIn("url", payload["request"]["requested_for"])
+        self.assertNotIn("label", payload["request"]["requested_for"])

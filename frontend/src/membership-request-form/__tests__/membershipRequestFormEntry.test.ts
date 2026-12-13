@@ -2,18 +2,19 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { mountMembershipRequestFormPage } from "../../entrypoints/membershipRequestForm";
 
-function buildRoot(attributes: Record<string, string>, initialPayload?: object): HTMLDivElement {
+const attributes = {
+  "data-membership-request-form-api-url": "/api/v1/membership/request/detail",
+  "data-membership-request-form-cancel-url": "/user/alice/",
+  "data-membership-request-form-submit-url": "/api/v1/membership/request/submit",
+  "data-membership-request-form-page-title": "Request Membership",
+  "data-membership-request-form-privacy-policy-url": "/privacy-policy/",
+};
+
+function buildRoot(rootAttributes: Record<string, string>): HTMLDivElement {
   const root = document.createElement("div");
   root.setAttribute("data-membership-request-form-root", "");
-  for (const [key, value] of Object.entries(attributes)) {
+  for (const [key, value] of Object.entries(rootAttributes)) {
     root.setAttribute(key, value);
-  }
-  if (initialPayload) {
-    const script = document.createElement("script");
-    script.type = "application/json";
-    script.setAttribute("data-membership-request-form-initial-payload", "");
-    script.textContent = JSON.stringify(initialPayload);
-    root.appendChild(script);
   }
   document.body.appendChild(root);
   return root;
@@ -22,7 +23,7 @@ function buildRoot(attributes: Record<string, string>, initialPayload?: object):
 describe("mountMembershipRequestFormPage", () => {
   afterEach(() => {
     document.body.innerHTML = "";
-    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it("mounts when the form shell API bootstrap exists", () => {
@@ -40,13 +41,7 @@ describe("mountMembershipRequestFormPage", () => {
       }))),
     );
 
-    const root = buildRoot({
-      "data-membership-request-form-api-url": "/api/v1/membership/request/detail",
-      "data-membership-request-form-cancel-url": "/user/alice/",
-      "data-membership-request-form-submit-url": "/membership/request/",
-      "data-membership-request-form-page-title": "Request Membership",
-      "data-membership-request-form-privacy-policy-url": "/privacy-policy/",
-    });
+    const root = buildRoot(attributes);
 
     const app = mountMembershipRequestFormPage(root);
 
@@ -54,33 +49,14 @@ describe("mountMembershipRequestFormPage", () => {
     expect(root.querySelector("[data-membership-request-form-vue-root]")).not.toBeNull();
   });
 
-  it("mounts from initial payload without fetching", () => {
-    const fetchMock = vi.fn();
-    vi.stubGlobal("fetch", fetchMock);
+  it("does not mount without the URLs it loads from and submits to", () => {
+    for (const missing of [
+      "data-membership-request-form-api-url",
+      "data-membership-request-form-submit-url",
+    ]) {
+      const root = buildRoot(Object.fromEntries(Object.entries(attributes).filter(([key]) => key !== missing)));
 
-    const root = buildRoot(
-      {
-        "data-membership-request-form-cancel-url": "/user/alice/",
-        "data-membership-request-form-submit-url": "/membership/request/",
-        "data-membership-request-form-page-title": "Request Membership",
-        "data-membership-request-form-privacy-policy-url": "/privacy-policy/",
-      },
-      {
-        organization: null,
-        no_types_available: true,
-        prefill_type_unavailable_name: null,
-        form: {
-          is_bound: true,
-          non_field_errors: [],
-          fields: [],
-        },
-      },
-    );
-
-    const app = mountMembershipRequestFormPage(root);
-
-    expect(app).not.toBeNull();
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(root.querySelector("[data-membership-request-form-vue-root]")).not.toBeNull();
+      expect(mountMembershipRequestFormPage(root)).toBeNull();
+    }
   });
 });

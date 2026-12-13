@@ -5,14 +5,10 @@ from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
+from core.tests.utils_test_data import login_as_freeipa
 
 
 class AuthPagesRedirectLoggedInUsersTests(TestCase):
-    def _login_as_freeipa(self, client: Client, username: str) -> None:
-        session = client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def _make_freeipa_user(self, username: str) -> FreeIPAUser:
         return FreeIPAUser(
             username,
@@ -27,7 +23,7 @@ class AuthPagesRedirectLoggedInUsersTests(TestCase):
     @override_settings(DEFAULT_FROM_EMAIL="Astra Support <support-test@example.com>")
     def test_login_redirects_logged_in_user_to_profile(self) -> None:
         client = Client()
-        self._login_as_freeipa(client, "alice")
+        login_as_freeipa(client, "alice")
         freeipa_user = self._make_freeipa_user("alice")
 
         with (
@@ -62,7 +58,7 @@ class AuthPagesRedirectLoggedInUsersTests(TestCase):
 
     def test_password_expired_redirects_logged_in_user(self) -> None:
         client = Client()
-        self._login_as_freeipa(client, "alice")
+        login_as_freeipa(client, "alice")
         freeipa_user = self._make_freeipa_user("alice")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=freeipa_user):
@@ -74,7 +70,7 @@ class AuthPagesRedirectLoggedInUsersTests(TestCase):
 
     def test_otp_sync_redirects_logged_in_user(self) -> None:
         client = Client()
-        self._login_as_freeipa(client, "alice")
+        login_as_freeipa(client, "alice")
         freeipa_user = self._make_freeipa_user("alice")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=freeipa_user):

@@ -7,16 +7,12 @@ from python_freeipa.exceptions import Denied
 
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
+from core.tests.utils_test_data import login_as_freeipa
 
 
 class AdminDeleteSelectedIPAGroupTests(TestCase):
-    def _login_as_freeipa_admin(self, username: str = "alice") -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def test_bulk_delete_denied_shows_error_message(self) -> None:
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
 
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
         target_group = FreeIPAGroup("testgroup", {"cn": ["testgroup"], "description": ["d"], "member": []})
@@ -55,7 +51,7 @@ class AdminDeleteSelectedIPAGroupTests(TestCase):
         self.assertContains(resp, "Insufficient access")
 
     def test_delete_view_denied_shows_error_message(self) -> None:
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
 
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
         target_group = FreeIPAGroup("testgroup", {"cn": ["testgroup"], "description": ["d"], "member": []})

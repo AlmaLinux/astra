@@ -16,20 +16,25 @@ from django.urls import reverse
 from django.utils import timezone
 
 from core.freeipa.user import FreeIPAUser
+from core.membership import MembershipPanelEntry
 from core.membership_payloads import (
     MEMBERSHIP_ENTRY_CAPABILITY_KEYS,
     serialize_membership_entry,
     serialize_pending_membership_entry,
 )
 from core.models import (
-    FreeIPAPermissionGrant,
     Membership,
     MembershipRequest,
     MembershipType,
     Organization,
 )
 from core.permissions import ASTRA_ADD_MEMBERSHIP, ASTRA_VIEW_MEMBERSHIP
-from core.tests.utils_test_data import ensure_core_categories
+from core.tests.utils_test_data import (
+    camel_case_key_paths,
+    ensure_core_categories,
+    grant_permission,
+    login_as_freeipa,
+)
 
 
 class MembershipPayloadContractTests(TestCase):
@@ -94,12 +99,12 @@ class MembershipPayloadContractTests(TestCase):
             code__in=["gold", "platinum", "individual", "individual_plus"]
         ).update(enabled=False)
 
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def _organization_membership_entry(self, *, username: str) -> dict:
+        memberships = self._organization_detail_payload(username=username)["organization"]["memberships"]
+        self.assertTrue(memberships, "expected an active membership in the organization payload")
+        return memberships[0]
+
+    def _organization_detail_payload(self, *, username: str) -> dict:
         organization = Organization.objects.create(name="Acme", representative="bob")
         Membership.objects.create(
             target_organization=organization,
@@ -108,18 +113,21 @@ class MembershipPayloadContractTests(TestCase):
         )
 
         actor = FreeIPAUser(username, {"uid": [username], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user(username)
+        login_as_freeipa(self.client, username)
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=actor):
             response = self.client.get(
                 reverse("api-organization-detail-page", args=[organization.pk]),
                 HTTP_ACCEPT="application/json",
             )
         self.assertEqual(response.status_code, 200)
-        memberships = response.json()["organization"]["memberships"]
-        self.assertTrue(memberships, "expected an active membership in the organization payload")
-        return memberships[0]
+        return response.json()
 
     def _user_profile_membership_entry(self, *, username: str) -> dict:
+        entries = self._user_profile_payload(username=username)["membership"]["entries"]
+        self.assertTrue(entries, "expected an active membership in the user profile payload")
+        return entries[0]
+
+    def _user_profile_payload(self, *, username: str) -> dict:
         Membership.objects.create(
             target_username=username,
             membership_type_id="individual",
@@ -127,33 +135,39 @@ class MembershipPayloadContractTests(TestCase):
         )
 
         actor = FreeIPAUser(username, {"uid": [username], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user(username)
+        login_as_freeipa(self.client, username)
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=actor):
             response = self.client.get(
                 reverse("api-user-profile-detail", args=[username]),
                 HTTP_ACCEPT="application/json",
             )
         self.assertEqual(response.status_code, 200)
-        entries = response.json()["membership"]["entries"]
-        self.assertTrue(entries, "expected an active membership in the user profile payload")
-        return entries[0]
+        return response.json()
+
+    def test_both_surfaces_use_snake_case_keys(self) -> None:
+        MembershipRequest.objects.create(
+            requested_username="carol",
+            membership_type_id="individual_plus",
+            status=MembershipRequest.Status.pending,
+        )
+
+        self.assertEqual(camel_case_key_paths(self._organization_detail_payload(username="bob")), [])
+        self.assertEqual(camel_case_key_paths(self._user_profile_payload(username="carol")), [])
 
     def test_membership_type_payload_carries_annual_dues(self) -> None:
         MembershipType.objects.filter(code="gold").update(annual_dues_usd=20000)
 
         payload = serialize_pending_membership_entry(
-            membership_type=MembershipType.objects.get(code="gold"),
-            request_id=1,
-            status="pending",
+            MembershipRequest(pk=1, membership_type=MembershipType.objects.get(code="gold"), status="pending")
         )
 
         self.assertEqual(
-            payload["membershipType"],
+            payload["membership_type"],
             {
                 "name": "Gold Sponsor Member",
                 "code": "gold",
                 "description": "Gold Sponsor Member",
-                "annualDuesUsd": 20000,
+                "annual_dues_usd": 20000,
             },
         )
 
@@ -188,15 +202,19 @@ class MembershipPayloadContractTests(TestCase):
         """Guard the declaration itself: a new `can*` flag must join the frozenset."""
 
         entry = serialize_membership_entry(
-            membership_id=1,
-            membership_type=MembershipType.objects.get(code="gold"),
-            created_at=timezone.now(),
-            expires_at=timezone.now(),
-            request_id=None,
-            is_expiring_soon=True,
-            has_pending_request_in_category=False,
-            can_request_tier_change=True,
-            tier_change_membership_type_code="platinum",
+            MembershipPanelEntry(
+                membership=Membership(
+                    pk=1,
+                    membership_type=MembershipType.objects.get(code="gold"),
+                    created_at=timezone.now(),
+                    expires_at=timezone.now(),
+                ),
+                request_id=None,
+                is_expiring_soon=True,
+                has_pending_request_in_category=False,
+                can_request_tier_change=True,
+                tier_change_membership_type_code="platinum",
+            ),
             can_act=True,
             can_view=True,
             can_manage=True,
@@ -215,9 +233,7 @@ class MembershipPayloadContractTests(TestCase):
     def test_both_surfaces_emit_the_same_pending_entry_keys(self) -> None:
         shared = set(
             serialize_pending_membership_entry(
-                membership_type=MembershipType.objects.get(code="gold"),
-                request_id=7,
-                status="pending",
+                MembershipRequest(pk=7, membership_type=MembershipType.objects.get(code="gold"), status="pending")
             ).keys()
         )
 
@@ -229,7 +245,7 @@ class MembershipPayloadContractTests(TestCase):
             status=MembershipRequest.Status.pending,
         )
         bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["US"]})
-        self._login_as_freeipa_user("bob")
+        login_as_freeipa(self.client, "bob")
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=bob):
             response = self.client.get(
                 reverse("api-organization-detail-page", args=[organization.pk]),
@@ -247,10 +263,10 @@ class MembershipPayloadContractTests(TestCase):
         profile_entry = self._user_profile_membership_entry(username="carol")
 
         for surface, entry in (("organization", organization_entry), ("user profile", profile_entry)):
-            self.assertTrue(entry["canRenew"], f"{surface} entry should be renewable")
+            self.assertTrue(entry["can_renew"], f"{surface} entry should be renewable")
             self.assertEqual(
-                entry["renewalMembershipTypeCode"],
-                entry["membershipType"]["code"],
+                entry["renewal_membership_type_code"],
+                entry["membership_type"]["code"],
                 f"{surface} renewal CTA must target the held tier",
             )
 
@@ -265,42 +281,34 @@ class MembershipPayloadContractTests(TestCase):
             ("user profile", profile_entry, "individual_plus"),
         )
         for surface, entry, suggested_code in expected:
-            self.assertTrue(entry["canRequestTierChange"], f"{surface} entry should offer a tier change")
+            self.assertTrue(entry["can_request_tier_change"], f"{surface} entry should offer a tier change")
             self.assertEqual(
-                entry["tierChangeMembershipTypeCode"],
+                entry["tier_change_membership_type_code"],
                 suggested_code,
                 f"{surface} tier-change CTA should suggest the neighbouring tier",
             )
             self.assertNotEqual(
-                entry["tierChangeMembershipTypeCode"],
-                entry["membershipType"]["code"],
+                entry["tier_change_membership_type_code"],
+                entry["membership_type"]["code"],
                 f"{surface} tier-change CTA must not pre-fill the tier already held",
             )
 
     def test_capability_flags_are_withheld_from_a_read_only_reviewer(self) -> None:
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_VIEW_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="dave",
-        )
+        grant_permission("dave", ASTRA_VIEW_MEMBERSHIP)
 
         entry = self._organization_membership_entry(username="dave")
 
-        self.assertTrue(entry["isExpiringSoon"])
-        self.assertFalse(entry["canRenew"])
-        self.assertEqual(entry["renewalMembershipTypeCode"], "")
-        self.assertFalse(entry["canRequestTierChange"])
-        self.assertEqual(entry["tierChangeMembershipTypeCode"], "")
+        self.assertTrue(entry["is_expiring_soon"])
+        self.assertFalse(entry["can_renew"])
+        self.assertEqual(entry["renewal_membership_type_code"], "")
+        self.assertFalse(entry["can_request_tier_change"])
+        self.assertEqual(entry["tier_change_membership_type_code"], "")
 
     def test_capability_flags_are_granted_to_a_committee_member(self) -> None:
         for permission in (ASTRA_ADD_MEMBERSHIP, ASTRA_VIEW_MEMBERSHIP):
-            FreeIPAPermissionGrant.objects.create(
-                permission=permission,
-                principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-                principal_name="erin",
-            )
+            grant_permission("erin", permission)
 
         entry = self._organization_membership_entry(username="erin")
 
-        self.assertTrue(entry["canRenew"])
-        self.assertEqual(entry["renewalMembershipTypeCode"], "gold")
+        self.assertTrue(entry["can_renew"])
+        self.assertEqual(entry["renewal_membership_type_code"], "gold")

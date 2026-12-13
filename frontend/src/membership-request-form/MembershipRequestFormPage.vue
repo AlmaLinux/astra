@@ -1,17 +1,30 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, type ComponentPublicInstance } from "vue";
+import { computed, onMounted, ref } from "vue";
 
-import { fetchMembershipRequestFormPayload, type MembershipRequestFormBootstrap, type MembershipRequestFormField, type MembershipRequestFormPayload } from "./types";
+import FormField from "../shared/components/FormField.vue";
+import { useFormValidation } from "../shared/composables/useFormValidation";
+import { applyFieldErrors, errorMessage, postForm } from "../shared/http";
+import { fieldAttrs, fieldClass } from "../shared/serverForm";
+import { membershipRequestDetailUrl } from "../shared/urlTemplates";
+import {
+  fetchMembershipRequestFormPayload,
+  type MembershipRequestFormBootstrap,
+  type MembershipRequestFormField,
+  type MembershipRequestFormPayload,
+  type MembershipRequestSubmitResponse,
+} from "./types";
 
 const props = defineProps<{
   bootstrap: MembershipRequestFormBootstrap;
 }>();
 
-const payload = ref<MembershipRequestFormPayload | null>(props.bootstrap.initialPayload);
+const payload = ref<MembershipRequestFormPayload | null>(null);
 const loadError = ref("");
+const submitError = ref("");
+// The request already awaiting review in the chosen category, when that blocked the submission.
+const existingRequestUrl = ref("");
+const isSubmitting = ref(false);
 const formRef = ref<HTMLFormElement | null>(null);
-const touchedFields = new Set<string>();
-const fieldElements = new Map<string, HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>();
 
 const membershipTypeField = computed(() => payload.value?.form.fields.find((field) => field.name === "membership_type") ?? null);
 const selectedMembershipType = computed(() => membershipTypeField.value?.value || "");
@@ -64,18 +77,6 @@ const passthroughFieldAttrs = new Set([
   "step",
 ]);
 
-function setFieldElement(name: string) {
-  return (element: Element | ComponentPublicInstance | null): void => {
-    if (element === null) {
-      fieldElements.delete(name);
-      return;
-    }
-    if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement) {
-      fieldElements.set(name, element);
-    }
-  };
-}
-
 function dynamicRequired(fieldName: string): boolean {
   if (fieldName === "membership_type") {
     return true;
@@ -105,17 +106,14 @@ function isBareDomain(value: string): boolean {
   return !!value && !/\s/.test(value) && value.includes(".") && /^[A-Za-z0-9.-]+$/.test(value);
 }
 
+// Hidden mirror questions are checked as empty, which clears any earlier complaint.
 function validateMirrorFields(): void {
-  const domain = fieldElements.get("q_domain");
-  const pullRequest = fieldElements.get("q_pull_request");
-  if (!showMirrorQuestions.value) {
-    domain?.setCustomValidity("");
-    pullRequest?.setCustomValidity("");
-    return;
-  }
+  const elements = formRef.value?.elements;
+  const domain = elements?.namedItem("q_domain");
+  const pullRequest = elements?.namedItem("q_pull_request");
 
   if (domain instanceof HTMLInputElement) {
-    const value = domain.value.trim();
+    const value = showMirrorQuestions.value ? domain.value.trim() : "";
     if (!value) {
       domain.setCustomValidity("");
     } else if (value.includes("://")) {
@@ -126,44 +124,15 @@ function validateMirrorFields(): void {
   }
 
   if (pullRequest instanceof HTMLInputElement) {
-    const value = pullRequest.value.trim();
+    const value = showMirrorQuestions.value ? pullRequest.value.trim() : "";
     pullRequest.setCustomValidity(!value || isHttpUrl(value) ? "" : "Enter a valid http(s) URL.");
   }
 }
 
-function applyInvalidState(field: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement): void {
-  if (field.willValidate) {
-    field.classList.toggle("is-invalid", !field.checkValidity());
-  } else {
-    field.classList.remove("is-invalid");
-  }
-}
-
-function validateField(name: string): void {
-  validateMirrorFields();
-  const field = fieldElements.get(name);
-  if (!field) {
-    return;
-  }
-  applyInvalidState(field);
-}
-
-function handleBlur(name: string): void {
-  touchedFields.add(name);
-  validateField(name);
-}
-
-function handleInput(name: string): void {
-  if (name === "membership_type") {
-    validateMirrorFields();
-  }
-  if (touchedFields.has(name) || fieldElements.get(name)?.classList.contains("is-invalid")) {
-    validateField(name);
-  }
-}
+const { validateForm, onFieldBlur, onFieldInput } = useFormValidation(validateMirrorFields);
 
 function fieldClasses(field: MembershipRequestFormField): string {
-  return field.attrs.class || (field.widget === "select" ? "form-select" : "form-control");
+  return fieldClass(field, field.widget === "select" ? "form-select" : "form-control");
 }
 
 function fieldRows(field: MembershipRequestFormField): number {
@@ -171,16 +140,11 @@ function fieldRows(field: MembershipRequestFormField): number {
 }
 
 function fieldControlAttrs(field: MembershipRequestFormField): Record<string, string> {
-  const attrs: Record<string, string> = {};
-  for (const [name, value] of Object.entries(field.attrs)) {
-    if (name === "class" || name === "rows") {
-      continue;
-    }
-    if (passthroughFieldAttrs.has(name) || name.startsWith("aria-") || name.startsWith("data-")) {
-      attrs[name] = value;
-    }
-  }
-  return attrs;
+  return Object.fromEntries(
+    Object.entries(fieldAttrs(field)).filter(
+      ([name]) => passthroughFieldAttrs.has(name) || name.startsWith("aria-") || name.startsWith("data-"),
+    ),
+  );
 }
 
 function showField(field: MembershipRequestFormField): boolean {
@@ -196,33 +160,43 @@ function showField(field: MembershipRequestFormField): boolean {
   return showMirrorQuestions.value;
 }
 
-function handleSubmit(event: Event): void {
-  validateMirrorFields();
-  if (formRef.value) {
-    formRef.value.classList.add("was-validated");
-    if (!formRef.value.checkValidity()) {
-      event.preventDefault();
-      event.stopPropagation();
-    }
+async function handleSubmit(): Promise<void> {
+  const form = formRef.value;
+  if (!form || !payload.value || isSubmitting.value || !validateForm(form)) {
+    return;
+  }
+
+  isSubmitting.value = true;
+  submitError.value = "";
+  existingRequestUrl.value = "";
+  const result = await postForm<MembershipRequestSubmitResponse>(
+    props.bootstrap.submitUrl,
+    new FormData(form),
+    "Unable to submit membership request right now.",
+  );
+  isSubmitting.value = false;
+  if (result.ok && result.data?.id) {
+    window.location.assign(membershipRequestDetailUrl(result.data.id));
+    return;
+  }
+
+  payload.value.form.nonFieldErrors = applyFieldErrors(payload.value.form.fields, result.errors);
+  submitError.value = result.error;
+  if (result.data?.existing_request_id) {
+    existingRequestUrl.value = membershipRequestDetailUrl(result.data.existing_request_id);
   }
 }
 
 async function loadPayload(): Promise<void> {
-  if (payload.value !== null || !props.bootstrap.apiUrl) {
-    return;
-  }
-
   try {
     payload.value = await fetchMembershipRequestFormPayload(props.bootstrap.apiUrl);
-  } catch {
-    loadError.value = "Unable to load membership request form right now.";
+  } catch (error) {
+    // A blocked requester (e.g. unsigned Code of Conduct) gets the API's reason.
+    loadError.value = errorMessage(error, "Unable to load membership request form right now.");
   }
 }
 
-onMounted(async () => {
-  await loadPayload();
-  validateMirrorFields();
-});
+onMounted(loadPayload);
 </script>
 
 <template>
@@ -257,37 +231,30 @@ onMounted(async () => {
 
             <form
               ref="formRef"
-              :action="bootstrap.submitUrl"
-              method="post"
-              :class="payload.form.isBound ? 'needs-validation was-validated' : 'needs-validation'"
               novalidate
-              @submit="handleSubmit"
+              @submit.prevent="handleSubmit"
+              @focusout="onFieldBlur"
+              @input="onFieldInput"
+              @change="onFieldInput"
             >
-              <input type="hidden" name="csrfmiddlewaretoken" :value="bootstrap.csrfToken || ''">
-
-              <div v-if="payload.form.nonFieldErrors.length" class="alert alert-danger" role="alert">
+              <div v-if="submitError || payload.form.nonFieldErrors.length" class="alert alert-danger" role="alert">
+                <div v-if="submitError">
+                  {{ submitError }}
+                  <a v-if="existingRequestUrl" :href="existingRequestUrl">View the pending request</a>
+                </div>
                 <div v-for="errorItem in payload.form.nonFieldErrors" :key="errorItem">{{ errorItem }}</div>
               </div>
 
               <template v-for="field in payload.form.fields" :key="field.name">
-                <div v-if="field.name === 'membership_type'" class="mb-3">
-                  <label :for="field.id" class="form-label">
-                    {{ field.label }}
-                    <span v-if="dynamicRequired(field.name)" class="form-required-indicator text-danger fw-bold ms-1" title="Required" aria-hidden="true">*</span>
-                    <span v-if="dynamicRequired(field.name)" class="visually-hidden">Required</span>
-                  </label>
+                <FormField v-if="field.name === 'membership_type'" :field="field" :label="field.label" :required="dynamicRequired(field.name)">
                   <select
                     :id="field.id"
-                    :ref="setFieldElement(field.name)"
                     v-model="field.value"
                     :name="field.name"
                     :class="fieldClasses(field)"
                     v-bind="fieldControlAttrs(field)"
                     :disabled="field.disabled"
                     :required="dynamicRequired(field.name)"
-                    @input="handleInput(field.name)"
-                    @change="handleInput(field.name)"
-                    @blur="handleBlur(field.name)"
                   >
                     <template v-for="(group, groupIndex) in field.optionGroups" :key="`${field.name}-${groupIndex}`">
                       <optgroup v-if="group.label" :label="group.label">
@@ -298,13 +265,12 @@ onMounted(async () => {
                       </template>
                     </template>
                   </select>
-                  <div v-for="fieldError in field.errors" :key="fieldError" class="invalid-feedback d-block">{{ fieldError }}</div>
-                  <small class="form-text text-muted">
+                  <template #help>
                     Not sure which to choose?
                     <a href="https://almalinux.org/members/" target="_blank" rel="noopener">Compare the membership levels</a>
                     on almalinux.org.
-                  </small>
-                </div>
+                  </template>
+                </FormField>
               </template>
 
               <div
@@ -315,15 +281,9 @@ onMounted(async () => {
                 :style="section.show ? '' : 'display: none'"
               >
                 <h5>{{ section.title }}</h5>
-                <div v-for="field in section.fields" :key="field.name" class="mb-3">
-                  <label :for="field.id" class="form-label">
-                    {{ field.label }}
-                    <span v-if="dynamicRequired(field.name)" class="form-required-indicator text-danger fw-bold ms-1" title="Required" aria-hidden="true">*</span>
-                    <span v-if="dynamicRequired(field.name)" class="visually-hidden">Required</span>
-                  </label>
+                <FormField v-for="field in section.fields" :key="field.name" :field="field" :label="field.label" :required="dynamicRequired(field.name)">
                   <textarea
                     :id="field.id"
-                    :ref="setFieldElement(field.name)"
                     v-model="field.value"
                     :name="field.name"
                     :rows="fieldRows(field)"
@@ -331,26 +291,24 @@ onMounted(async () => {
                     v-bind="fieldControlAttrs(field)"
                     :disabled="field.disabled"
                     :required="dynamicRequired(field.name)"
-                    @input="handleInput(field.name)"
-                    @change="handleInput(field.name)"
-                    @blur="handleBlur(field.name)"
                   />
-                  <div v-for="fieldError in field.errors" :key="fieldError" class="invalid-feedback d-block">{{ fieldError }}</div>
-                </div>
+                </FormField>
               </div>
 
               <div data-test="questions-mirror" class="mt-3" :style="showMirrorQuestions ? '' : 'display: none'">
                 <h5>Mirror Membership</h5>
-                <div v-for="field in mirrorFields" :key="field.name" v-show="showField(field)" class="mb-3">
-                  <label :for="field.id" class="form-label">
-                    {{ field.label }}
-                    <span v-if="dynamicRequired(field.name)" class="form-required-indicator text-danger fw-bold ms-1" title="Required" aria-hidden="true">*</span>
-                    <span v-if="dynamicRequired(field.name)" class="visually-hidden">Required</span>
-                  </label>
+                <FormField
+                  v-for="field in mirrorFields"
+                  v-show="showField(field)"
+                  :key="field.name"
+                  :field="field"
+                  :label="field.label"
+                  :required="dynamicRequired(field.name)"
+                  :help-text="field.helpText"
+                >
                   <textarea
                     v-if="field.widget === 'textarea'"
                     :id="field.id"
-                    :ref="setFieldElement(field.name)"
                     v-model="field.value"
                     :name="field.name"
                     :rows="fieldRows(field)"
@@ -358,14 +316,10 @@ onMounted(async () => {
                     v-bind="fieldControlAttrs(field)"
                     :disabled="field.disabled"
                     :required="dynamicRequired(field.name)"
-                    @input="handleInput(field.name)"
-                    @change="handleInput(field.name)"
-                    @blur="handleBlur(field.name)"
                   />
                   <input
                     v-else
                     :id="field.id"
-                    :ref="setFieldElement(field.name)"
                     v-model="field.value"
                     :name="field.name"
                     type="text"
@@ -373,13 +327,8 @@ onMounted(async () => {
                     v-bind="fieldControlAttrs(field)"
                     :disabled="field.disabled"
                     :required="dynamicRequired(field.name)"
-                    @input="handleInput(field.name)"
-                    @change="handleInput(field.name)"
-                    @blur="handleBlur(field.name)"
                   >
-                  <small v-if="field.helpText" class="form-text text-muted">{{ field.helpText }}</small>
-                  <div v-for="fieldError in field.errors" :key="fieldError" class="invalid-feedback d-block">{{ fieldError }}</div>
-                </div>
+                </FormField>
               </div>
 
               <div class="mt-4 mb-3 text-muted">
@@ -388,7 +337,7 @@ onMounted(async () => {
 
               <div class="d-flex justify-content-between flex-wrap mt-3" style="gap: .5rem;">
                 <a :href="bootstrap.cancelUrl" class="btn btn-secondary" title="Return without changes">Cancel</a>
-                <button type="submit" class="btn btn-success" title="Submit membership request">Submit request</button>
+                <button type="submit" class="btn btn-success" title="Submit membership request" :disabled="isSubmitting">Submit request</button>
               </div>
             </form>
           </template>

@@ -1,16 +1,13 @@
 import datetime
 import json
-import re
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from django.conf import settings
-from django.contrib.messages import get_messages
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.contrib.sessions.middleware import SessionMiddleware
 from django.core.cache import cache
 from django.core.management import call_command
-from django.middleware.csrf import get_token
+from django.db import IntegrityError
 from django.test import RequestFactory, TestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -40,14 +37,6 @@ class SelfServiceMembershipPrivacyTests(TestCase):
         setattr(request, "_messages", FallbackStorage(request))
         return request
 
-    def _add_csrf(self, request) -> str:
-        token = get_token(request)
-        request.COOKIES[settings.CSRF_COOKIE_NAME] = request.META["CSRF_COOKIE"]
-        if request.method == "POST":
-            request.POST = request.POST.copy()
-            request.POST["csrfmiddlewaretoken"] = token
-        return token
-
     def _auth_user(self, username: str = "alice"):
         return SimpleNamespace(
             is_authenticated=True,
@@ -57,6 +46,22 @@ class SelfServiceMembershipPrivacyTests(TestCase):
             has_perm=lambda _perm: False,
             is_staff=False,
         )
+
+    def _api_post(self, path: str, data: dict[str, str] | None = None, **extra):
+        request = self.factory.post(path, data=data or {}, **extra)
+        self._add_session_and_messages(request)
+        request.user = self._auth_user("alice")
+        return request
+
+    def _terminate_request(self, data: dict[str, str], **extra):
+        return self._api_post(
+            reverse("api-settings-membership-terminate", kwargs={"membership_type_code": "individual"}),
+            data,
+            **extra,
+        )
+
+    def _json(self, response) -> dict[str, object]:
+        return json.loads(response.content)
 
     def _fake_freeipa_user(self, username: str = "alice") -> SimpleNamespace:
         return SimpleNamespace(
@@ -80,15 +85,13 @@ class SelfServiceMembershipPrivacyTests(TestCase):
             },
         )
 
-    def _settings_initial_payload(self, response) -> dict[str, object]:
-        html = response.content.decode("utf-8")
-        match = re.search(
-            r'<script id="settings-initial-payload" type="application/json">(?P<payload>.*?)</script>',
-            html,
-            re.DOTALL,
-        )
-        self.assertIsNotNone(match)
-        return json.loads(match.group("payload"))
+    def _settings_detail(self, tab: str) -> dict[str, object]:
+        request = self.factory.get(reverse("api-settings-detail"), {"tab": tab})
+        request.user = self._auth_user("alice")
+        with patch("core.views_settings._get_full_user", autospec=True, return_value=self._fake_freeipa_user()):
+            response = views_settings.settings_detail_api(request)
+        self.assertEqual(response.status_code, 200)
+        return self._json(response)
 
     def _create_membership_type(self, *, code: str, name: str, group_cn: str, category_id: str = "individual") -> None:
         MembershipType.objects.update_or_create(
@@ -100,6 +103,14 @@ class SelfServiceMembershipPrivacyTests(TestCase):
                 "sort_order": 0,
                 "enabled": True,
             },
+        )
+
+    def _create_active_individual_membership(self, *, group_cn: str = "almalinux-individual") -> None:
+        self._create_membership_type(code="individual", name="Individual", group_cn=group_cn)
+        Membership.objects.create(
+            target_username="alice",
+            membership_type_id="individual",
+            expires_at=timezone.now() + datetime.timedelta(days=60),
         )
 
     def test_new_forms_exist_for_privacy_termination_and_deletion(self) -> None:
@@ -119,77 +130,47 @@ class SelfServiceMembershipPrivacyTests(TestCase):
 
         termination_form = MembershipTerminationForm()
         self.assertIn("reason_category", termination_form.fields)
-        self.assertNotIn("confirm_membership_name", termination_form.fields)
         self.assertIn("current_password", termination_form.fields)
 
         deletion_form = AccountDeletionRequestForm()
         self.assertIn("acknowledge_retained_data", deletion_form.fields)
-        self.assertNotIn("confirm_account_name", deletion_form.fields)
         self.assertIn("current_password", deletion_form.fields)
 
-    def test_settings_shell_renders_membership_and_privacy_tabs(self) -> None:
-        request = self.factory.get("/settings/?tab=privacy")
-        self._add_session_and_messages(request)
-        request.user = self._auth_user("alice")
+    def test_settings_detail_includes_membership_and_privacy_tabs(self) -> None:
+        payload = self._settings_detail("privacy")
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=self._fake_freeipa_user()):
-            response = views_settings.settings_root(request)
-
-        self.assertEqual(response.status_code, 200)
-        html = response.content.decode("utf-8")
-        payload = self._settings_initial_payload(response)
-        self.assertIn('data-settings-root=""', html)
         self.assertEqual(payload["active_tab"], "privacy")
         self.assertIn("membership", payload["tabs"])
         self.assertIn("privacy", payload["tabs"])
         self.assertIn("account_deletion_form", payload["privacy"])
         self.assertIn("active_memberships", payload["membership"])
 
-    def test_profile_tab_no_longer_renders_private_profile_toggle(self) -> None:
-        request = self.factory.get("/settings/?tab=profile")
-        self._add_session_and_messages(request)
-        request.user = self._auth_user("alice")
+    def test_profile_tab_no_longer_includes_private_profile_toggle(self) -> None:
+        payload = self._settings_detail("profile")
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=self._fake_freeipa_user()):
-            response = views_settings.settings_root(request)
+        self.assertNotIn("fasIsPrivate", {field["name"] for field in payload["profile"]["form"]["fields"]})
 
-        self.assertEqual(response.status_code, 200)
-        html = response.content.decode("utf-8")
-        self.assertNotIn("Private profile", html)
+    def test_membership_termination_api_requires_current_password(self) -> None:
+        self._create_active_individual_membership()
 
-    def test_membership_termination_post_requires_current_password(self) -> None:
-        self._create_membership_type(
-            code="individual",
-            name="Individual",
-            group_cn="almalinux-individual",
-        )
-        Membership.objects.create(
-            target_username="alice",
-            membership_type_id="individual",
-            expires_at=timezone.now() + datetime.timedelta(days=60),
-        )
-
-        request = self.factory.post(
-            reverse("settings-membership-terminate", kwargs={"membership_type_code": "individual"}),
-            data={
+        request = self._terminate_request(
+            {
                 "reason_category": "privacy",
                 "reason_text": "Leaving the community for now.",
-            },
+            }
         )
-        self._add_session_and_messages(request)
-        self._add_csrf(request)
-        request.user = self._auth_user("alice")
-        request.session["_freeipa_username"] = "alice"
-        request.session.save()
 
         with (
-            patch("core.views_settings._get_freeipa_client", autospec=True),
+            patch("core.views_settings._get_freeipa_client", autospec=True) as reauth_client,
             patch("core.views_settings.transaction.on_commit", autospec=True, side_effect=lambda callback: callback()),
         ):
-            response = views_settings.settings_membership_terminate(request, membership_type_code="individual")
+            response = views_settings.settings_membership_terminate_api(request, membership_type_code="individual")
 
-        self.assertEqual(response.status_code, 302)
-        self.assertEqual(response["Location"], reverse("settings") + "?tab=membership")
+        self.assertEqual(response.status_code, 400)
+        payload = self._json(response)
+        self.assertFalse(payload["ok"])
+        self.assertIn("current_password", payload["errors"])
+        reauth_client.assert_not_called()
         self.assertFalse(
             MembershipLog.objects.filter(
                 actor_username="alice",
@@ -198,10 +179,8 @@ class SelfServiceMembershipPrivacyTests(TestCase):
                 action=MembershipLog.Action.terminated,
             ).exists()
         )
-        msgs = [message.message for message in get_messages(request)]
-        self.assertIn("Unable to terminate this membership.", msgs)
 
-    def test_membership_termination_post_creates_feedback_log_and_note(self) -> None:
+    def test_membership_termination_api_creates_feedback_log_and_note(self) -> None:
         from core.membership_request_workflow import create_approved_membership_request  # noqa: PLC0415
         from core.models import MembershipTerminationFeedback, Note  # noqa: PLC0415
 
@@ -225,31 +204,26 @@ class SelfServiceMembershipPrivacyTests(TestCase):
         ipa_user = self._fake_freeipa_user()
         ipa_user.groups_list = ["almalinux-individual"]
 
-        request = self.factory.post(
-            reverse("settings-membership-terminate", kwargs={"membership_type_code": "individual"}),
-            data={
+        request = self._terminate_request(
+            {
                 "reason_category": "privacy",
                 "reason_text": "Please remove all committee-only contact paths.",
                 "current_password": "correct horse battery staple",
-            },
+            }
         )
-        self._add_session_and_messages(request)
-        self._add_csrf(request)
-        request.user = self._auth_user("alice")
-        request.session["_freeipa_username"] = "alice"
-        request.session.save()
 
         with (
-            patch("core.views_settings._get_freeipa_client", autospec=True),
+            patch("core.views_settings._get_freeipa_client", autospec=True) as reauth_client,
             patch("core.membership.FreeIPAUser.get", autospec=True, return_value=ipa_user),
             patch.object(ipa_user, "remove_from_group", autospec=True),
             patch("core.views_settings.transaction.on_commit", autospec=True, side_effect=lambda callback: callback()),
             patch("core.views_settings.membership_self_terminated.send", autospec=True) as signal_send,
         ):
-            response = views_settings.settings_membership_terminate(request, membership_type_code="individual")
+            response = views_settings.settings_membership_terminate_api(request, membership_type_code="individual")
 
-        self.assertEqual(response.status_code, 302)
-        self.assertEqual(response["Location"], reverse("settings") + "?tab=membership&status=terminated")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self._json(response), {"ok": True})
+        reauth_client.assert_called_once_with("alice", "correct horse battery staple")
         log = MembershipLog.objects.get(
             actor_username="alice",
             target_username="alice",
@@ -273,150 +247,169 @@ class SelfServiceMembershipPrivacyTests(TestCase):
         self.assertIsNone(note.content)
 
     def test_membership_termination_works_for_a_tier_without_a_freeipa_group(self) -> None:
-        self._create_membership_type(code="individual", name="Individual", group_cn="")
-        Membership.objects.create(
-            target_username="alice",
-            membership_type_id="individual",
-            expires_at=timezone.now() + datetime.timedelta(days=60),
-        )
+        self._create_active_individual_membership(group_cn="")
 
-        request = self.factory.post(
-            reverse("settings-membership-terminate", kwargs={"membership_type_code": "individual"}),
-            data={"reason_category": "privacy", "reason_text": "", "current_password": "correct horse battery staple"},
+        request = self._terminate_request(
+            {"reason_category": "privacy", "reason_text": "", "current_password": "correct horse battery staple"}
         )
-        self._add_session_and_messages(request)
-        self._add_csrf(request)
-        request.user = self._auth_user("alice")
 
         with (
-            patch("core.views_settings._reauthenticate_destructive_action", autospec=True, return_value=True),
+            patch("core.views_settings._get_freeipa_client", autospec=True, return_value=True),
             patch("core.views_settings.membership_self_terminated.send", autospec=True),
         ):
-            response = views_settings.settings_membership_terminate(request, membership_type_code="individual")
+            response = views_settings.settings_membership_terminate_api(request, membership_type_code="individual")
 
-        self.assertEqual(response["Location"], reverse("settings") + "?tab=membership&status=terminated")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self._json(response), {"ok": True})
         self.assertFalse(Membership.objects.filter(target_username="alice").exists())
 
     def test_membership_termination_reauth_failure_logs_exception_object(self) -> None:
-        self._create_membership_type(
-            code="individual",
-            name="Individual",
-            group_cn="almalinux-individual",
-        )
-        Membership.objects.create(
-            target_username="alice",
-            membership_type_id="individual",
-            expires_at=timezone.now() + datetime.timedelta(days=60),
-        )
+        self._create_active_individual_membership()
 
-        request = self.factory.post(
-            reverse("settings-membership-terminate", kwargs={"membership_type_code": "individual"}),
-            data={
+        request = self._terminate_request(
+            {
                 "reason_category": "privacy",
                 "reason_text": "Need to leave.",
                 "current_password": "incorrect",
             },
             REMOTE_ADDR="198.51.100.20",
         )
-        self._add_session_and_messages(request)
-        self._add_csrf(request)
-        request.user = self._auth_user("alice")
 
         reauth_error = RuntimeError("reauth down")
         with (
-            patch("core.views_settings._reauthenticate_destructive_action", autospec=True, side_effect=reauth_error),
+            patch("core.views_settings._get_freeipa_client", autospec=True, side_effect=reauth_error),
             patch("core.views_settings.logger.info") as info_mock,
         ):
-            response = views_settings.settings_membership_terminate(request, membership_type_code="individual")
+            response = views_settings.settings_membership_terminate_api(request, membership_type_code="individual")
 
-        self.assertEqual(response.status_code, 302)
-        self.assertEqual(response["Location"], reverse("settings") + "?tab=membership")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            self._json(response),
+            {"ok": False, "errors": {"current_password": ["Unable to verify your current password."]}},
+        )
         info_mock.assert_called_once_with(
             "Membership self-termination reauthentication failed username=%s error=%s",
             "alice",
             reauth_error,
         )
-        messages_list = [message.message for message in get_messages(request)]
-        self.assertIn("Unable to verify your current password.", messages_list)
+        self.assertTrue(Membership.objects.filter(target_username="alice", membership_type_id="individual").exists())
 
     def test_membership_termination_reports_partial_failure_after_ipa_removal(self) -> None:
-        self._create_membership_type(
-            code="individual",
-            name="Individual",
-            group_cn="almalinux-individual",
-        )
-        Membership.objects.create(
-            target_username="alice",
-            membership_type_id="individual",
-            expires_at=timezone.now() + datetime.timedelta(days=60),
-        )
+        self._create_active_individual_membership()
 
-        request = self.factory.post(
-            reverse("settings-membership-terminate", kwargs={"membership_type_code": "individual"}),
-            data={
+        request = self._terminate_request(
+            {
                 "reason_category": "privacy",
                 "reason_text": "Please log and alert on DB failure.",
                 "current_password": "correct horse battery staple",
             },
             REMOTE_ADDR="198.51.100.11",
         )
-        self._add_session_and_messages(request)
-        self._add_csrf(request)
-        request.user = self._auth_user("alice")
 
         with (
-            patch("core.views_settings._reauthenticate_destructive_action", autospec=True, return_value=True),
-            patch("core.views_settings.revoke_membership_group_access", autospec=True, return_value=True),
+            patch("core.views_settings._get_freeipa_client", autospec=True, return_value=True),
+            patch("core.membership.revoke_membership_group_access", autospec=True, return_value=True),
             patch(
-                "core.views_settings.MembershipLog.create_for_termination",
+                "core.membership.MembershipLog.create_for_termination",
                 autospec=True,
                 side_effect=RuntimeError("database write failed"),
             ),
             patch("core.views_settings.logger.critical", autospec=True) as critical_log,
         ):
-            response = views_settings.settings_membership_terminate(request, membership_type_code="individual")
+            response = views_settings.settings_membership_terminate_api(request, membership_type_code="individual")
 
-        self.assertEqual(response.status_code, 302)
-        self.assertEqual(response["Location"], reverse("settings") + "?tab=membership")
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(
+            self._json(response),
+            {
+                "ok": False,
+                "error": (
+                    "We removed your membership in FreeIPA, but failed to finish recording the change locally. "
+                    "Please contact support so we can reconcile it."
+                ),
+            },
+        )
         self.assertTrue(Membership.objects.filter(target_username="alice", membership_type_id="individual").exists())
         self.assertTrue(critical_log.called)
-        messages_list = [message.message for message in get_messages(request)]
-        self.assertTrue(
-            any(
-                "We removed your membership in FreeIPA, but failed to finish recording the change locally."
-                in message
-                for message in messages_list
-            )
+
+    def test_membership_termination_reports_freeipa_revoke_failure(self) -> None:
+        self._create_active_individual_membership()
+
+        request = self._terminate_request(
+            {"reason_category": "privacy", "reason_text": "", "current_password": "correct horse battery staple"}
         )
+
+        with (
+            patch("core.views_settings._get_freeipa_client", autospec=True, return_value=True),
+            patch("core.membership.revoke_membership_group_access", autospec=True, return_value=False),
+        ):
+            response = views_settings.settings_membership_terminate_api(request, membership_type_code="individual")
+
+        self.assertEqual(response.status_code, 502)
+        self.assertEqual(self._json(response), {"ok": False, "error": "Failed to remove your membership from FreeIPA."})
+        self.assertFalse(MembershipLog.objects.filter(action=MembershipLog.Action.terminated).exists())
+
+    def test_membership_termination_rejects_inactive_membership(self) -> None:
+        self._create_membership_type(code="individual", name="Individual", group_cn="almalinux-individual")
+
+        request = self._terminate_request(
+            {"reason_category": "privacy", "reason_text": "", "current_password": "correct horse battery staple"}
+        )
+
+        with patch("core.views_settings._get_freeipa_client", autospec=True) as reauth:
+            response = views_settings.settings_membership_terminate_api(request, membership_type_code="individual")
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(self._json(response), {"ok": False, "error": "That membership is no longer active."})
+        reauth.assert_not_called()
+
+    def test_membership_termination_is_rate_limited(self) -> None:
+        self._create_active_individual_membership()
+
+        request = self._terminate_request(
+            {"reason_category": "privacy", "reason_text": "", "current_password": "correct horse battery staple"}
+        )
+
+        with (
+            patch("core.views_settings._allow_destructive_action", autospec=True, return_value=False) as allow_action,
+            patch("core.views_settings._get_freeipa_client", autospec=True) as reauth,
+        ):
+            response = views_settings.settings_membership_terminate_api(request, membership_type_code="individual")
+
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(
+            self._json(response),
+            {"ok": False, "error": "Too many membership termination attempts. Please try again later."},
+        )
+        self.assertEqual(allow_action.call_args.kwargs["scope"], "settings_membership_terminate")
+        reauth.assert_not_called()
+        self.assertTrue(Membership.objects.filter(target_username="alice").exists())
 
     def test_privacy_deletion_request_submission_creates_single_active_request(self) -> None:
         from core.models import AccountDeletionRequest  # noqa: PLC0415
 
-        request = self.factory.post(
-            reverse("settings-account-deletion-request"),
-            data={
+        request = self._api_post(
+            reverse("api-settings-account-deletion-request"),
+            {
                 "reason_category": "privacy",
                 "reason_text": "Please delete my account once review is complete.",
                 "acknowledge_retained_data": "on",
                 "current_password": "correct horse battery staple",
             },
         )
-        self._add_session_and_messages(request)
-        self._add_csrf(request)
-        request.user = self._auth_user("alice")
-        request.session["_freeipa_username"] = "alice"
-        request.session.save()
 
         with (
             patch("core.views_settings._get_freeipa_client", autospec=True),
             patch("core.views_settings.transaction.on_commit", autospec=True, side_effect=lambda callback: callback()),
-            patch("core.views_settings.account_deletion_requested.send", autospec=True) as signal_send,
+            patch("core.views_settings.astra_signals.account_deletion_requested.send", autospec=True) as signal_send,
         ):
-            first_response = views_settings.settings_account_deletion_request(request)
-            second_response = views_settings.settings_account_deletion_request(request)
+            first_response = views_settings.settings_account_deletion_request_api(request)
+            second_response = views_settings.settings_account_deletion_request_api(request)
 
-        self.assertEqual(first_response.status_code, 302)
-        self.assertEqual(second_response.status_code, 302)
+        self.assertEqual(first_response.status_code, 200)
+        self.assertEqual(self._json(first_response), {"ok": True, "created": True})
+        self.assertEqual(second_response.status_code, 200)
+        self.assertEqual(self._json(second_response), {"ok": True, "created": False})
         self.assertEqual(AccountDeletionRequest.objects.filter(username="alice").count(), 1)
         deletion_request = AccountDeletionRequest.objects.get(username="alice")
         self.assertEqual(deletion_request.status, AccountDeletionRequest.Status.pending_review)
@@ -428,6 +421,50 @@ class SelfServiceMembershipPrivacyTests(TestCase):
         self.assertIsNone(deletion_request.reason_cleanup_due_at)
         signal_send.assert_called_once()
 
+    def test_account_deletion_request_requires_acknowledgement(self) -> None:
+        from core.models import AccountDeletionRequest  # noqa: PLC0415
+
+        request = self._api_post(
+            reverse("api-settings-account-deletion-request"),
+            {"reason_category": "privacy", "reason_text": "", "current_password": "correct horse battery staple"},
+        )
+
+        with patch("core.views_settings._get_freeipa_client", autospec=True) as reauth:
+            response = views_settings.settings_account_deletion_request_api(request)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("acknowledge_retained_data", self._json(response)["errors"])
+        reauth.assert_not_called()
+        self.assertFalse(AccountDeletionRequest.objects.filter(username="alice").exists())
+
+    def test_account_deletion_request_is_rate_limited(self) -> None:
+        from core.models import AccountDeletionRequest  # noqa: PLC0415
+
+        request = self._api_post(
+            reverse("api-settings-account-deletion-request"),
+            {
+                "reason_category": "privacy",
+                "reason_text": "",
+                "acknowledge_retained_data": "on",
+                "current_password": "correct horse battery staple",
+            },
+        )
+
+        with (
+            patch("core.views_settings._allow_destructive_action", autospec=True, return_value=False) as allow_action,
+            patch("core.views_settings._get_freeipa_client", autospec=True) as reauth,
+        ):
+            response = views_settings.settings_account_deletion_request_api(request)
+
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(
+            self._json(response),
+            {"ok": False, "error": "Too many account deletion requests. Please try again later."},
+        )
+        self.assertEqual(allow_action.call_args.kwargs["scope"], "settings_account_deletion_request")
+        reauth.assert_not_called()
+        self.assertFalse(AccountDeletionRequest.objects.filter(username="alice").exists())
+
     def test_account_deletion_request_existing_active_request_short_circuits_before_reauth(self) -> None:
         from core.models import AccountDeletionRequest  # noqa: PLC0415
 
@@ -438,9 +475,9 @@ class SelfServiceMembershipPrivacyTests(TestCase):
             reason_text="Already pending.",
         )
 
-        request = self.factory.post(
-            reverse("settings-account-deletion-request"),
-            data={
+        request = self._api_post(
+            reverse("api-settings-account-deletion-request"),
+            {
                 "reason_category": "privacy",
                 "reason_text": "Please do not burn a new token.",
                 "acknowledge_retained_data": "on",
@@ -448,23 +485,18 @@ class SelfServiceMembershipPrivacyTests(TestCase):
             },
             REMOTE_ADDR="198.51.100.12",
         )
-        self._add_session_and_messages(request)
-        self._add_csrf(request)
-        request.user = self._auth_user("alice")
 
         with (
             patch("core.views_settings._allow_destructive_action", autospec=True, return_value=True) as allow_action,
-            patch("core.views_settings._reauthenticate_destructive_action", autospec=True, return_value=True) as reauth,
+            patch("core.views_settings._get_freeipa_client", autospec=True, return_value=True) as reauth,
         ):
-            response = views_settings.settings_account_deletion_request(request)
+            response = views_settings.settings_account_deletion_request_api(request)
 
-        self.assertEqual(response.status_code, 302)
-        self.assertEqual(response["Location"], reverse("settings") + "?tab=privacy&status=deletion-requested")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self._json(response), {"ok": True, "created": False})
         self.assertEqual(AccountDeletionRequest.objects.filter(username="alice").count(), 1)
         allow_action.assert_not_called()
         reauth.assert_not_called()
-        messages_list = [message.message for message in get_messages(request)]
-        self.assertIn("Your existing account deletion request is still pending review.", messages_list)
 
     def test_account_deletion_request_cancel_allows_user_to_close_pending_request(self) -> None:
         from core.models import AccountDeletionRequest  # noqa: PLC0415
@@ -476,30 +508,57 @@ class SelfServiceMembershipPrivacyTests(TestCase):
             reason_text="Please cancel this pending request.",
         )
 
-        request = self.factory.post(reverse("settings-account-deletion-cancel"))
-        self._add_session_and_messages(request)
-        self._add_csrf(request)
-        request.user = self._auth_user("alice")
+        request = self._api_post(reverse("api-settings-account-deletion-cancel"))
 
         with (
             patch("core.views_settings.transaction.on_commit", autospec=True, side_effect=lambda callback: callback()),
             patch("core.views_settings.astra_signals.account_deletion_cancelled.send", autospec=True) as signal_send,
         ):
-            response = views_settings.settings_account_deletion_cancel(request)
+            response = views_settings.settings_account_deletion_cancel_api(request)
 
-        self.assertEqual(response.status_code, 302)
-        self.assertEqual(response["Location"], reverse("settings") + "?tab=privacy&status=deletion-cancelled")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self._json(response), {"ok": True})
         deletion_request.refresh_from_db()
         self.assertEqual(deletion_request.status, AccountDeletionRequest.Status.cancelled)
         self.assertIsNotNone(deletion_request.reason_cleanup_due_at)
         signal_send.assert_called_once()
-        messages_list = [message.message for message in get_messages(request)]
-        self.assertIn("Your account deletion request has been cancelled.", messages_list)
+
+    def test_account_deletion_request_cancel_without_pending_request_is_not_found(self) -> None:
+        response = views_settings.settings_account_deletion_cancel_api(
+            self._api_post(reverse("api-settings-account-deletion-cancel"))
+        )
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(
+            self._json(response),
+            {"ok": False, "error": "There is no pending account deletion request to cancel."},
+        )
+
+    def test_account_deletion_request_cancel_reports_integrity_error(self) -> None:
+        from core.models import AccountDeletionRequest  # noqa: PLC0415
+
+        AccountDeletionRequest.objects.create(
+            username="alice",
+            status=AccountDeletionRequest.Status.pending_review,
+            reason_category=AccountDeletionRequest.ReasonCategory.privacy,
+            reason_text="",
+        )
+
+        with patch.object(AccountDeletionRequest, "save", autospec=True, side_effect=IntegrityError("conflict")):
+            response = views_settings.settings_account_deletion_cancel_api(
+                self._api_post(reverse("api-settings-account-deletion-cancel"))
+            )
+
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(
+            self._json(response),
+            {"ok": False, "error": "Unable to cancel your account deletion request right now."},
+        )
 
     def test_account_deletion_request_reauth_failure_logs_exception_object(self) -> None:
-        request = self.factory.post(
-            reverse("settings-account-deletion-request"),
-            data={
+        request = self._api_post(
+            reverse("api-settings-account-deletion-request"),
+            {
                 "reason_category": "privacy",
                 "reason_text": "Please delete my account.",
                 "acknowledge_retained_data": "on",
@@ -507,27 +566,25 @@ class SelfServiceMembershipPrivacyTests(TestCase):
             },
             REMOTE_ADDR="198.51.100.21",
         )
-        self._add_session_and_messages(request)
-        self._add_csrf(request)
-        request.user = self._auth_user("alice")
 
         reauth_error = RuntimeError("reauth down")
         with (
             patch("core.views_settings._allow_destructive_action", autospec=True, return_value=True),
-            patch("core.views_settings._reauthenticate_destructive_action", autospec=True, side_effect=reauth_error),
+            patch("core.views_settings._get_freeipa_client", autospec=True, side_effect=reauth_error),
             patch("core.views_settings.logger.info") as info_mock,
         ):
-            response = views_settings.settings_account_deletion_request(request)
+            response = views_settings.settings_account_deletion_request_api(request)
 
-        self.assertEqual(response.status_code, 302)
-        self.assertEqual(response["Location"], reverse("settings") + "?tab=privacy")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            self._json(response),
+            {"ok": False, "errors": {"current_password": ["Unable to verify your current password."]}},
+        )
         info_mock.assert_called_once_with(
             "Account deletion request reauthentication failed username=%s error=%s",
             "alice",
             reauth_error,
         )
-        messages_list = [message.message for message in get_messages(request)]
-        self.assertIn("Unable to verify your current password.", messages_list)
 
     def test_account_deletion_request_schedules_reason_cleanup_when_closed(self) -> None:
         from core.models import AccountDeletionRequest  # noqa: PLC0415
@@ -566,18 +623,11 @@ class SelfServiceMembershipPrivacyTests(TestCase):
             weight=1,
         )
 
-        request = self.factory.get("/settings/?tab=privacy")
-        self._add_session_and_messages(request)
-        request.user = self._auth_user("alice")
+        warnings = " ".join(self._settings_detail("privacy")["privacy"]["privacy_warnings"]).lower()
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=self._fake_freeipa_user()):
-            response = views_settings.settings_root(request)
-
-        self.assertEqual(response.status_code, 200)
-        html = response.content.decode("utf-8")
-        self.assertIn("manual review", html.lower())
-        self.assertIn("organization representative", html.lower())
-        self.assertIn("election", html.lower())
+        self.assertIn("manual review", warnings)
+        self.assertIn("organization representative", warnings)
+        self.assertIn("election", warnings)
 
     def test_privacy_tab_hides_live_deletion_form_when_request_is_active(self) -> None:
         from core.models import AccountDeletionRequest  # noqa: PLC0415
@@ -589,29 +639,14 @@ class SelfServiceMembershipPrivacyTests(TestCase):
             reason_text="Already pending.",
         )
 
-        request = self.factory.get("/settings/?tab=privacy")
-        self._add_session_and_messages(request)
-        request.user = self._auth_user("alice")
+        payload = self._settings_detail("privacy")
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=self._fake_freeipa_user()):
-            response = views_settings.settings_root(request)
-
-        self.assertEqual(response.status_code, 200)
-        payload = self._settings_initial_payload(response)
         self.assertEqual(payload["active_tab"], "privacy")
         self.assertIsNotNone(payload["privacy"]["active_deletion_request"])
         self.assertEqual(payload["privacy"]["active_deletion_request"]["status"], "pending_review")
 
     def test_privacy_toggle_save_does_not_require_country_code(self) -> None:
-        request = self.factory.post(
-            "/settings/",
-            data={
-                "tab": "privacy",
-                "fasIsPrivate": "on",
-            },
-        )
-        self._add_session_and_messages(request)
-        request.user = self._auth_user("alice")
+        request = self._api_post(reverse("api-settings-privacy"), {"fasIsPrivate": "on"})
         user_without_country = self._fake_freeipa_user()
         user_without_country._user_data.pop("fasstatusnote", None)
 
@@ -619,46 +654,68 @@ class SelfServiceMembershipPrivacyTests(TestCase):
             patch("core.views_settings._get_full_user", autospec=True, return_value=user_without_country),
             patch("core.views_settings._update_user_attrs", autospec=True, return_value=([], True)) as update_attrs,
         ):
-            response = views_settings.settings_root(request)
-
-        self.assertEqual(response.status_code, 302)
-        self.assertEqual(response["Location"], reverse("settings") + "?tab=privacy&status=saved")
-        update_attrs.assert_called_once()
-
-    def test_client_ip_for_rate_limit_uses_remote_addr_only(self) -> None:
-        request = self.factory.post(
-            "/settings/privacy/delete-request/",
-            REMOTE_ADDR="198.51.100.13",
-            HTTP_X_FORWARDED_FOR="203.0.113.5, 198.51.100.13",
-        )
-
-        self.assertEqual(views_settings._client_ip_for_rate_limit(request), "198.51.100.13")
-
-    def test_settings_shell_uses_password_only_confirmation_copy(self) -> None:
-        self._create_membership_type(
-            code="individual",
-            name="Individual",
-            group_cn="almalinux-individual",
-        )
-        Membership.objects.create(
-            target_username="alice",
-            membership_type_id="individual",
-            expires_at=timezone.now() + datetime.timedelta(days=60),
-        )
-
-        request = self.factory.get("/settings/?tab=privacy")
-        self._add_session_and_messages(request)
-        request.user = self._auth_user("alice")
-
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=self._fake_freeipa_user()):
-            response = views_settings.settings_root(request)
+            response = views_settings.settings_privacy_api(request)
 
         self.assertEqual(response.status_code, 200)
-        payload = self._settings_initial_payload(response)
+        self.assertEqual(self._json(response), {"ok": True, "changed": True, "skipped_fields": []})
+        update_attrs.assert_called_once()
+        self.assertEqual(update_attrs.call_args.kwargs["setattrs"], ["fasIsPrivate=TRUE"])
+
+    def test_privacy_toggle_without_changes_does_not_write_freeipa(self) -> None:
+        request = self._api_post(reverse("api-settings-privacy"), {})
+
+        with (
+            patch("core.views_settings._get_full_user", autospec=True, return_value=self._fake_freeipa_user()),
+            patch("core.views_settings._update_user_attrs", autospec=True) as update_attrs,
+        ):
+            response = views_settings.settings_privacy_api(request)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self._json(response), {"ok": True, "changed": False, "skipped_fields": []})
+        update_attrs.assert_not_called()
+
+    def test_privacy_toggle_reports_field_freeipa_refused(self) -> None:
+        request = self._api_post(reverse("api-settings-privacy"), {"fasIsPrivate": "on"})
+
+        with (
+            patch("core.views_settings._get_full_user", autospec=True, return_value=self._fake_freeipa_user()),
+            patch(
+                "core.views_settings._update_user_attrs",
+                autospec=True,
+                return_value=(["fasIsPrivate"], False),
+            ),
+        ):
+            response = views_settings.settings_privacy_api(request)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self._json(response), {"ok": True, "changed": False, "skipped_fields": ["fasIsPrivate"]})
+
+    def test_selfservice_post_apis_reject_get(self) -> None:
+        views = {
+            "privacy": lambda request: views_settings.settings_privacy_api(request),
+            "account deletion request": lambda request: views_settings.settings_account_deletion_request_api(request),
+            "account deletion cancel": lambda request: views_settings.settings_account_deletion_cancel_api(request),
+            "membership terminate": lambda request: views_settings.settings_membership_terminate_api(
+                request, membership_type_code="individual"
+            ),
+        }
+        for name, view in views.items():
+            with self.subTest(view=name):
+                request = self.factory.get("/api/v1/settings/")
+                self._add_session_and_messages(request)
+                request.user = self._auth_user("alice")
+
+                response = view(request)
+
+                self.assertEqual(response.status_code, 405)
+                self.assertEqual(self._json(response), {"ok": False, "error": "Method not allowed."})
+
+    def test_settings_shell_uses_password_only_confirmation_copy(self) -> None:
+        self._create_active_individual_membership()
+
+        payload = self._settings_detail("privacy")
         account_deletion_fields = payload["privacy"]["account_deletion_form"]["fields"]
-        self.assertNotIn("confirm_account_name", {field["name"] for field in account_deletion_fields})
         membership_fields = payload["membership"]["active_memberships"][0]["termination_form"]["fields"]
-        self.assertNotIn("confirm_membership_name", {field["name"] for field in membership_fields})
         self.assertIn("current_password", {field["name"] for field in account_deletion_fields})
         self.assertIn("current_password", {field["name"] for field in membership_fields})
 

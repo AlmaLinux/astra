@@ -9,14 +9,10 @@ from django.urls import reverse
 
 from core.freeipa.agreement import FreeIPAFASAgreement
 from core.freeipa.group import FreeIPAGroup
+from core.tests.utils_test_data import login_as_freeipa
 
 
 class GroupsResetCommandTests(TestCase):
-    def _login_as_freeipa(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     @override_settings(ASTRA_E2E_MODE=False, ASTRA_E2E_FAKE_FREEIPA_ENABLED=False)
     def test_command_rejects_runs_outside_fake_freeipa_e2e_mode(self) -> None:
         with self.assertRaisesMessage(CommandError, "ASTRA_E2E_FAKE_FREEIPA_ENABLED"):
@@ -83,7 +79,7 @@ class GroupsResetCommandTests(TestCase):
         call_command("groups_reset", stdout=stdout)
         payload = json.loads(stdout.getvalue())
 
-        self._login_as_freeipa(payload["actors"]["viewer"]["username"])
+        login_as_freeipa(self.client, payload["actors"]["viewer"]["username"])
         list_response = self.client.get(reverse("api-groups"), HTTP_ACCEPT="application/json")
         search_response = self.client.get(
             reverse("api-groups"),
@@ -115,7 +111,7 @@ class GroupsResetCommandTests(TestCase):
         )
 
         detail_cn = payload["groups"]["detail_focus_group"]["cn"]
-        self._login_as_freeipa(payload["actors"]["sponsor"]["username"])
+        login_as_freeipa(self.client, payload["actors"]["sponsor"]["username"])
         info_response = self.client.get(reverse("api-group-detail-info", args=[detail_cn]), HTTP_ACCEPT="application/json")
         members_response = self.client.get(reverse("api-group-detail-members", args=[detail_cn]), HTTP_ACCEPT="application/json")
         leaders_page_one = self.client.get(reverse("api-group-detail-leaders", args=[detail_cn]), HTTP_ACCEPT="application/json")
@@ -177,7 +173,7 @@ class GroupsResetCommandTests(TestCase):
         detail_search_username = payload["users"]["detail_member_search_user"]["username"]
         detail_page_two_username = payload["users"]["detail_member_page_two_user"]["username"]
 
-        self._login_as_freeipa(payload["actors"]["sponsor"]["username"])
+        login_as_freeipa(self.client, payload["actors"]["sponsor"]["username"])
         members_search_response = self.client.get(
             reverse("api-group-detail-members", args=[detail_cn]),
             {"q": detail_search_username},
@@ -222,7 +218,7 @@ class GroupsResetCommandTests(TestCase):
         detail_cn = payload["groups"]["detail_focus_group"]["cn"]
         agreement_cn = "wave5-group-access-agreement"
 
-        self._login_as_freeipa(payload["actors"]["sponsor"]["username"])
+        login_as_freeipa(self.client, payload["actors"]["sponsor"]["username"])
         info_response = self.client.get(
             reverse("api-group-detail-info", args=[detail_cn]),
             HTTP_ACCEPT="application/json",
@@ -254,7 +250,7 @@ class GroupsResetCommandTests(TestCase):
         self.assertEqual(settings.COMMUNITY_CODE_OF_CONDUCT_AGREEMENT_CN in agreement.groups, False)
 
         search_response = self.client.get(
-            reverse("global-search"),
+            reverse("api-search"),
             {"q": payload["actors"]["viewer"]["username"]},
             HTTP_ACCEPT="application/json",
         )
@@ -274,7 +270,7 @@ class GroupsResetCommandTests(TestCase):
         sponsor_username = payload["actors"]["sponsor"]["username"]
         direct_member_username = payload["users"]["detail_direct_member"]["username"]
 
-        self._login_as_freeipa(sponsor_username)
+        login_as_freeipa(self.client, sponsor_username)
         promote_response = self.client.post(
             reverse("api-group-action", args=[detail_cn]),
             data=json.dumps({"action": "promote_member", "username": direct_member_username}),

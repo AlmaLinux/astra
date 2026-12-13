@@ -1,17 +1,25 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
-
-import { fetchRegisterPagePayload, type RegisterPageBootstrap, type RegisterPagePayload, type RegistrationFormField } from "./types";
+import FormField from "../shared/components/FormField.vue";
+import { useFormValidation } from "../shared/composables/useFormValidation";
+import type { RegisterPageBootstrap, RegistrationFormField } from "./types";
 
 const props = defineProps<{
   bootstrap: RegisterPageBootstrap;
 }>();
 
-const payload = ref<RegisterPagePayload | null>(props.bootstrap.initialPayload);
-const loadError = ref("");
+const { validateForm, onFieldBlur, onFieldInput } = useFormValidation();
 
-const hiddenFields = computed(() => payload.value?.form.fields.filter((field) => field.widget === "hidden") ?? []);
-const visibleFields = computed(() => payload.value?.form.fields.filter((field) => field.widget !== "hidden") ?? []);
+// The form posts natively; stop only an invalid submit.
+function onSubmit(event: Event): void {
+  if (!validateForm(event.target as HTMLFormElement)) {
+    event.preventDefault();
+  }
+}
+
+const payload = props.bootstrap.payload;
+const hiddenFields = payload.form.fields.filter((field) => field.widget === "hidden");
+const visibleFields = payload.form.fields.filter((field) => field.widget !== "hidden");
+const nameFields = visibleFields.filter((field) => field.name === "first_name" || field.name === "last_name");
 
 const fieldLabels: Record<string, string> = {
   username: "Username",
@@ -24,39 +32,11 @@ const fieldLabels: Record<string, string> = {
 function fieldLabel(field: RegistrationFormField): string {
   return fieldLabels[field.name] || field.name;
 }
-
-function fieldHelpText(field: RegistrationFormField): string {
-  if (field.name === "username") {
-    return "Lowercase letters (a-z), digits (0-9), and hyphens only. 5-32 characters.";
-  }
-  return "";
-}
-
-function fieldInputClass(field: RegistrationFormField): string {
-  return field.widget === "checkbox" ? "form-check-input" : "form-control";
-}
-
-async function loadPayload(): Promise<void> {
-  if (payload.value !== null || !props.bootstrap.apiUrl) {
-    return;
-  }
-  try {
-    payload.value = await fetchRegisterPagePayload(props.bootstrap.apiUrl);
-  } catch {
-    loadError.value = "Unable to load registration form right now.";
-  }
-}
-
-onMounted(async () => {
-  await loadPayload();
-});
 </script>
 
 <template>
   <div data-register-shell>
-    <div v-if="loadError" class="alert alert-danger" role="alert">{{ loadError }}</div>
-    <div v-else-if="!payload" class="text-muted">Loading registration form...</div>
-    <div v-else class="row align-items-start public-auth-layout">
+    <div class="row align-items-start public-auth-layout">
       <div class="col-lg-7 d-none d-lg-block">
         <h1 class="public-auth-title">AlmaLinux Accounts</h1>
         <p class="public-auth-lead">
@@ -86,7 +66,15 @@ onMounted(async () => {
 
           <template v-else>
             <small class="text-muted d-block px-3 pt-2 pb-1">Step 1 of 3: Account details</small>
-            <form :action="bootstrap.submitUrl" method="post" class="needs-validation" novalidate>
+            <form
+              :action="bootstrap.submitUrl"
+              method="post"
+              novalidate
+              @submit="onSubmit"
+              @focusout="onFieldBlur"
+              @input="onFieldInput"
+              @change="onFieldInput"
+            >
               <input type="hidden" name="csrfmiddlewaretoken" :value="bootstrap.csrfToken || ''">
               <input
                 v-for="field in hiddenFields"
@@ -103,89 +91,51 @@ onMounted(async () => {
                 </div>
 
                 <template v-for="field in visibleFields" :key="field.name">
-                  <div v-if="field.widget === 'checkbox'" class="mb-3 form-check">
+                  <FormField v-if="field.widget === 'checkbox'" :field="field" :label="fieldLabel(field)" check>
                     <input
                       :id="field.id"
                       v-model="field.checked"
                       type="checkbox"
                       :name="field.name"
                       value="on"
-                      :class="fieldInputClass(field)"
+                      class="form-check-input"
                       :required="field.required"
                       :disabled="field.disabled"
                       v-bind="field.attrs"
                     >
-                    <label class="form-check-label" :for="field.id">
-                      {{ fieldLabel(field) }}
-                      <span v-if="field.required" class="form-required-indicator text-danger fw-bold ms-1" title="Required" aria-hidden="true">*</span>
-                      <span v-if="field.required" class="visually-hidden">Required</span>
-                    </label>
-                    <div v-for="fieldError in field.errors" :key="fieldError" class="invalid-feedback d-block">{{ fieldError }}</div>
+                  </FormField>
+
+                  <!-- First and last name share a row, rendered where the first name comes. -->
+                  <div v-else-if="field.name === 'first_name'" class="row gx-2">
+                    <FormField v-for="nameField in nameFields" :key="nameField.name" class="col-md-6" :field="nameField" :label="fieldLabel(nameField)">
+                      <input
+                        :id="nameField.id"
+                        v-model="nameField.value"
+                        :type="nameField.widget"
+                        :name="nameField.name"
+                        class="form-control"
+                        :required="nameField.required"
+                        :disabled="nameField.disabled"
+                        v-bind="nameField.attrs"
+                      >
+                    </FormField>
                   </div>
 
-                  <div v-else-if="field.name === 'first_name' || field.name === 'last_name'" class="row gx-2">
-                    <template v-if="field.name === 'first_name'">
-                      <div class="mb-3 col-md-6">
-                        <label class="form-label" :for="field.id">
-                          {{ fieldLabel(field) }}
-                          <span v-if="field.required" class="form-required-indicator text-danger fw-bold ms-1" title="Required" aria-hidden="true">*</span>
-                          <span v-if="field.required" class="visually-hidden">Required</span>
-                        </label>
-                        <input
-                          :id="field.id"
-                          v-model="field.value"
-                          :type="field.widget"
-                          :name="field.name"
-                          :class="fieldInputClass(field)"
-                          :required="field.required"
-                          :disabled="field.disabled"
-                          v-bind="field.attrs"
-                        >
-                        <div v-for="fieldError in field.errors" :key="fieldError" class="invalid-feedback d-block">{{ fieldError }}</div>
-                      </div>
-                      <div v-for="otherField in visibleFields.filter((candidate) => candidate.name === 'last_name')" :key="otherField.name" class="mb-3 col-md-6">
-                        <label class="form-label" :for="otherField.id">
-                          {{ fieldLabel(otherField) }}
-                          <span v-if="otherField.required" class="form-required-indicator text-danger fw-bold ms-1" title="Required" aria-hidden="true">*</span>
-                          <span v-if="otherField.required" class="visually-hidden">Required</span>
-                        </label>
-                        <input
-                          :id="otherField.id"
-                          v-model="otherField.value"
-                          :type="otherField.widget"
-                          :name="otherField.name"
-                          :class="fieldInputClass(otherField)"
-                          :required="otherField.required"
-                          :disabled="otherField.disabled"
-                          v-bind="otherField.attrs"
-                        >
-                        <div v-for="fieldError in otherField.errors" :key="fieldError" class="invalid-feedback d-block">{{ fieldError }}</div>
-                      </div>
-                    </template>
-                  </div>
-
-                  <div v-else-if="field.name !== 'last_name'" class="mb-3">
-                    <label class="form-label" :for="field.id">
-                      {{ fieldLabel(field) }}
-                      <span v-if="field.required" class="form-required-indicator text-danger fw-bold ms-1" title="Required" aria-hidden="true">*</span>
-                      <span v-if="field.required" class="visually-hidden">Required</span>
-                    </label>
+                  <FormField v-else-if="field.name !== 'last_name'" :field="field" :label="fieldLabel(field)">
                     <input
                       :id="field.id"
                       v-model="field.value"
                       :type="field.widget"
                       :name="field.name"
-                      :class="fieldInputClass(field)"
+                      class="form-control"
                       :required="field.required"
                       :disabled="field.disabled"
                       v-bind="field.attrs"
                     >
-                    <small v-if="fieldHelpText(field)" class="form-text text-muted">
-                      {{ fieldHelpText(field) }}
-                      <template v-if="field.name === 'username'"> Example: <code>alice-smith42</code></template>
-                    </small>
-                    <div v-for="fieldError in field.errors" :key="fieldError" class="invalid-feedback d-block">{{ fieldError }}</div>
-                  </div>
+                    <template v-if="field.name === 'username'" #help>
+                      Lowercase letters (a-z), digits (0-9), and hyphens only. 5-32 characters. Example: <code>alice-smith42</code>
+                    </template>
+                  </FormField>
                 </template>
               </div>
 

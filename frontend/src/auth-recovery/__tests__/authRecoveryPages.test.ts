@@ -5,20 +5,14 @@ import OtpSyncPage from "../OtpSyncPage.vue";
 import PasswordExpiredPage from "../PasswordExpiredPage.vue";
 import PasswordResetConfirmPage from "../PasswordResetConfirmPage.vue";
 import PasswordResetRequestPage from "../PasswordResetRequestPage.vue";
-import type {
-  OtpSyncBootstrap,
-  PasswordExpiredBootstrap,
-  PasswordResetConfirmBootstrap,
-  PasswordResetRequestBootstrap,
-} from "../types";
+import type { AuthRecoveryFormPageBootstrap, PasswordResetConfirmBootstrap } from "../types";
 
 describe("auth recovery pages", () => {
   it("renders the password reset request page from a data-only payload", () => {
-    const bootstrap: PasswordResetRequestBootstrap = {
-      apiUrl: "",
+    const bootstrap: AuthRecoveryFormPageBootstrap = {
       submitUrl: "/password-reset/",
       loginUrl: "/login/",
-      initialPayload: {
+      payload: {
         form: {
           isBound: false,
           nonFieldErrors: [],
@@ -48,11 +42,10 @@ describe("auth recovery pages", () => {
 
   it("renders the password reset confirm page from a data-only payload", () => {
     const bootstrap: PasswordResetConfirmBootstrap = {
-      apiUrl: "",
       submitUrl: "/password-reset/confirm/?token=abc",
       loginUrl: "/login/",
       token: "abc",
-      initialPayload: {
+      payload: {
         username: "alice",
         hasOtp: false,
         form: {
@@ -77,11 +70,10 @@ describe("auth recovery pages", () => {
   });
 
   it("renders the password expired page from a data-only payload", () => {
-    const bootstrap: PasswordExpiredBootstrap = {
-      apiUrl: "",
+    const bootstrap: AuthRecoveryFormPageBootstrap = {
       submitUrl: "/password-expired/",
       loginUrl: "/login/",
-      initialPayload: {
+      payload: {
         form: {
           isBound: false,
           nonFieldErrors: [],
@@ -105,11 +97,10 @@ describe("auth recovery pages", () => {
   });
 
   it("renders the otp sync page from a data-only payload", () => {
-    const bootstrap: OtpSyncBootstrap = {
-      apiUrl: "",
+    const bootstrap: AuthRecoveryFormPageBootstrap = {
       submitUrl: "/otp/sync/",
       loginUrl: "/login/",
-      initialPayload: {
+      payload: {
         form: {
           isBound: false,
           nonFieldErrors: [],

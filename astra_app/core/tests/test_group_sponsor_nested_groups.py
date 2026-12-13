@@ -5,16 +5,12 @@ from django.test import TestCase
 from django.urls import reverse
 
 from core.freeipa.group import FreeIPAGroup
+from core.tests.utils_test_data import login_as_freeipa
 
 
 class GroupSponsorNestedGroupsDisplayTests(TestCase):
-    def _login_as_freeipa(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def test_group_detail_shows_sponsor_groups_first_sorted_then_users(self) -> None:
-        self._login_as_freeipa("admin")
+        login_as_freeipa(self.client, "admin")
 
         group = FreeIPAGroup(
             "parent",
@@ -71,7 +67,7 @@ class GroupSponsorNestedGroupsDisplayTests(TestCase):
         self.assertEqual(items[2]["username"], "bob")
 
     def test_group_detail_skips_non_fasgroup_sponsor_groups(self) -> None:
-        self._login_as_freeipa("admin")
+        login_as_freeipa(self.client, "admin")
 
         group = FreeIPAGroup(
             "parent",
@@ -125,7 +121,7 @@ class GroupSponsorNestedGroupsDisplayTests(TestCase):
         self.assertNotIn({"kind": "group", "cn": "legacy"}, items)
 
     def test_group_detail_hides_sponsors_section_when_empty(self) -> None:
-        self._login_as_freeipa("admin")
+        login_as_freeipa(self.client, "admin")
 
         group = FreeIPAGroup(
             "parent",

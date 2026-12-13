@@ -84,7 +84,14 @@ class MembershipCountryRequirementsTests(TestCase):
 
     @staticmethod
     def _fake_freeipa_user(*, username: str, user_data: dict) -> SimpleNamespace:
-        return SimpleNamespace(username=username, _user_data=user_data, email=None)
+        return SimpleNamespace(
+            username=username,
+            _user_data=user_data,
+            email=None,
+            first_name="",
+            last_name="",
+            full_name=username,
+        )
 
     def _ensure_org_membership_type(self) -> MembershipType:
         MembershipTypeCategory.objects.update_or_create(
@@ -130,7 +137,7 @@ class MembershipCountryRequirementsTests(TestCase):
         request.user = self._auth_user("alice")
 
         fake_user = self._fake_freeipa_user(username="alice", user_data={})
-        with patch("core.views_membership.FreeIPAUser.get", autospec=True, return_value=fake_user):
+        with patch("core.freeipa.user.FreeIPAUser.get", autospec=True, return_value=fake_user):
             response = views_membership.membership_request(request)
 
         self.assertEqual(response.status_code, 302)
@@ -140,6 +147,24 @@ class MembershipCountryRequirementsTests(TestCase):
         self.assertIn("return=", location)
         msgs = [m.message for m in get_messages(request)]
         self.assertTrue(any("country" in m.lower() for m in msgs))
+
+    def test_membership_request_submit_api_blocks_when_country_missing_without_flash(self) -> None:
+        self._ensure_membership_type()
+
+        request = self.factory.post("/api/v1/membership/request/submit", {"membership_type": "individual"})
+        self._add_session_and_messages(request)
+        request.user = self._auth_user("alice")
+
+        fake_user = self._fake_freeipa_user(username="alice", user_data={})
+        with patch("core.freeipa.user.FreeIPAUser.get", autospec=True, return_value=fake_user):
+            response = views_membership.membership_request_submit_api(request)
+
+        self.assertEqual(response.status_code, 403)
+        payload = json.loads(response.content)
+        self.assertFalse(payload["ok"])
+        self.assertIn("country code is required", payload["error"])
+        # The API reports the block itself; a queued flash would resurface on the next page load.
+        self.assertEqual(list(get_messages(request)), [])
 
     def test_org_membership_request_blocks_when_representative_country_missing(self) -> None:
         self._ensure_org_membership_type()
@@ -154,7 +179,7 @@ class MembershipCountryRequirementsTests(TestCase):
         request.user = self._auth_user("bob")
 
         fake_user = self._fake_freeipa_user(username="bob", user_data={})
-        with patch("core.views_membership.FreeIPAUser.get", autospec=True, return_value=fake_user):
+        with patch("core.freeipa.user.FreeIPAUser.get", autospec=True, return_value=fake_user):
             response = views_membership.membership_request(request, organization_id=org.pk)
 
         self.assertEqual(response.status_code, 302)
@@ -187,7 +212,7 @@ class MembershipCountryRequirementsTests(TestCase):
             captured["context"] = context
             return HttpResponse("ok")
 
-        with patch("core.views_membership.FreeIPAUser.get", autospec=True, return_value=fake_user):
+        with patch("core.freeipa.user.FreeIPAUser.get", autospec=True, return_value=fake_user):
             with patch("core.views_membership.user.render", autospec=True, side_effect=fake_render):
                 response = views_membership.membership_request(request)
 
@@ -221,15 +246,14 @@ class MembershipCountryRequirementsTests(TestCase):
                     pending_membership_category_ids=set(),
                 ),
             ),
-            patch("core.views_membership.FreeIPAUser.get", autospec=True, return_value=fake_user),
+            patch("core.freeipa.user.FreeIPAUser.get", autospec=True, return_value=fake_user),
             self.captureOnCommitCallbacks(execute=True),
         ):
-            response = views_membership.membership_request(request)
-
-        self.assertEqual(response.status_code, 302)
-        self.assertEqual(response["Location"], reverse("user-profile", kwargs={"username": "alice"}))
+            response = views_membership.membership_request_submit_api(request)
 
         mr = MembershipRequest.objects.get(requested_username="alice")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(response.content), {"ok": True, "id": mr.pk})
         # Embargoed-country warning is computed at display time for committee review,
         # not persisted into the request itself.
         keys = {k.lower() for item in (mr.responses or []) for k in item.keys()}
@@ -280,15 +304,14 @@ class MembershipCountryRequirementsTests(TestCase):
         fake_user = self._fake_freeipa_user(username="bob", user_data={"fasstatusnote": ["RU"]})
 
         with (
-            patch("core.views_membership.FreeIPAUser.get", autospec=True, return_value=fake_user),
+            patch("core.freeipa.user.FreeIPAUser.get", autospec=True, return_value=fake_user),
             self.captureOnCommitCallbacks(execute=True),
         ):
-            response = views_membership.membership_request(request, organization_id=org.pk)
-
-        self.assertEqual(response.status_code, 302)
-        self.assertEqual(response["Location"], reverse("organization-detail", kwargs={"organization_id": org.pk}))
+            response = views_membership.membership_request_submit_api(request, organization_id=org.pk)
 
         mr = MembershipRequest.objects.get(requested_organization=org)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(response.content), {"ok": True, "id": mr.pk})
         system_note = mr.notes.filter(username=CUSTOS).first()
         self.assertIsNotNone(system_note)
         assert system_note is not None
@@ -323,13 +346,12 @@ class MembershipCountryRequirementsTests(TestCase):
         fake_user = self._fake_freeipa_user(username="bob", user_data={"fasstatusnote": ["US"]})
 
         with (
-            patch("core.views_membership.FreeIPAUser.get", autospec=True, return_value=fake_user),
+            patch("core.freeipa.user.FreeIPAUser.get", autospec=True, return_value=fake_user),
             self.captureOnCommitCallbacks(execute=True),
         ):
-            response = views_membership.membership_request(request, organization_id=org.pk)
+            response = views_membership.membership_request_submit_api(request, organization_id=org.pk)
 
-        self.assertEqual(response.status_code, 302)
-        self.assertEqual(response["Location"], reverse("organization-detail", kwargs={"organization_id": org.pk}))
+        self.assertEqual(response.status_code, 200)
 
         mr = MembershipRequest.objects.get(requested_organization=org)
         system_notes = list(mr.notes.filter(username=CUSTOS).order_by("timestamp", "pk"))
@@ -368,12 +390,12 @@ class MembershipCountryRequirementsTests(TestCase):
         fake_user = self._fake_freeipa_user(username="bob", user_data={"fasstatusnote": ["RU"]})
 
         with (
-            patch("core.views_membership.FreeIPAUser.get", autospec=True, return_value=fake_user),
+            patch("core.freeipa.user.FreeIPAUser.get", autospec=True, return_value=fake_user),
             self.captureOnCommitCallbacks(execute=True),
         ):
-            response = views_membership.membership_request(request, organization_id=org.pk)
+            response = views_membership.membership_request_submit_api(request, organization_id=org.pk)
 
-        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.status_code, 200)
 
         mr = MembershipRequest.objects.get(requested_organization=org)
         system_notes = list(mr.notes.filter(username=CUSTOS).order_by("timestamp", "pk"))
@@ -414,12 +436,12 @@ class MembershipCountryRequirementsTests(TestCase):
         fake_user = self._fake_freeipa_user(username="bob", user_data={"fasstatusnote": ["US"]})
 
         with (
-            patch("core.views_membership.FreeIPAUser.get", autospec=True, return_value=fake_user),
+            patch("core.freeipa.user.FreeIPAUser.get", autospec=True, return_value=fake_user),
             self.captureOnCommitCallbacks(execute=True),
         ):
-            response = views_membership.membership_request(request, organization_id=org.pk)
+            response = views_membership.membership_request_submit_api(request, organization_id=org.pk)
 
-        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.status_code, 200)
 
         mr = MembershipRequest.objects.get(requested_organization=org)
         self.assertFalse(mr.notes.filter(username=CUSTOS).exists())
@@ -445,7 +467,7 @@ class MembershipCountryRequirementsTests(TestCase):
             _user_data={"fasstatusnote": ["RU"]},
         )
 
-        with patch("core.views_membership.FreeIPAUser.get", autospec=True, return_value=fake_target) as get_mock:
+        with patch("core.freeipa.user.FreeIPAUser.get", autospec=True, return_value=fake_target) as get_mock:
             response = views_membership.membership_request_detail(request, pk=mr.pk)
 
             api_request = self.factory.get(f"/api/v1/membership/requests/{mr.pk}/detail")
@@ -463,7 +485,6 @@ class MembershipCountryRequirementsTests(TestCase):
             {
                 "country_code": "RU",
                 "country_label": f"{country_name_from_code('RU')} (RU)",
-                "message": f"This user's declared country, {country_name_from_code('RU')} (RU), is on the list of embargoed countries.",
             },
         )
         get_mock.assert_any_call("alice", respect_privacy=False)
@@ -495,7 +516,7 @@ class MembershipCountryRequirementsTests(TestCase):
             _user_data={"fasstatusnote": ["RU"]},
         )
 
-        with patch("core.views_membership.FreeIPAUser.get", autospec=True, return_value=fake_rep) as get_mock:
+        with patch("core.freeipa.user.FreeIPAUser.get", autospec=True, return_value=fake_rep) as get_mock:
             response = views_membership.membership_request_detail(request, pk=mr.pk)
 
             api_request = self.factory.get(f"/api/v1/membership/requests/{mr.pk}/detail")
@@ -513,7 +534,6 @@ class MembershipCountryRequirementsTests(TestCase):
             {
                 "country_code": "RU",
                 "country_label": f"{country_name_from_code('RU')} (RU)",
-                "message": f"This user's declared country, {country_name_from_code('RU')} (RU), is on the list of embargoed countries.",
             },
         )
         get_mock.assert_any_call("bob", respect_privacy=False)
@@ -529,9 +549,8 @@ class MembershipCountryRequirementsTests(TestCase):
         )
 
         request = self.factory.post(
-            "/settings/",
+            "/api/v1/settings/profile",
             data={
-                "tab": "profile",
                 "givenname": "Alice",
                 "sn": "User",
                 "country_code": "US",
@@ -543,10 +562,8 @@ class MembershipCountryRequirementsTests(TestCase):
                 "fasIRCNick": "",
                 "fasGitHubUsername": "",
                 "fasGitLabUsername": "",
-                "fasIsPrivate": "",
             },
         )
-        self._add_session_and_messages(request)
         request.user = self._auth_user("alice")
 
         fake_user = self._fake_freeipa_user(
@@ -564,10 +581,10 @@ class MembershipCountryRequirementsTests(TestCase):
             patch("core.views_settings._update_user_attrs", autospec=True, return_value=([], True)),
             self.captureOnCommitCallbacks(execute=True),
         ):
-            response = views_settings.settings_root(request)
+            response = views_settings.settings_profile_api(request)
 
-        self.assertEqual(response.status_code, 302)
-        self.assertEqual(response["Location"], reverse("settings") + "?tab=profile&status=saved")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(response.content), {"ok": True, "changed": True, "skipped_fields": []})
 
         notes = list(Note.objects.filter(membership_request=mr, username=CUSTOS).order_by("timestamp", "pk"))
         self.assertTrue(

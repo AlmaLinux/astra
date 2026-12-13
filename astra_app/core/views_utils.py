@@ -1,21 +1,21 @@
-"""Shared view utilities: authentication helpers, CoC enforcement, pagination.
+"""Shared view utilities: authentication helpers, CoC enforcement, JSON API plumbing.
 
 FreeIPA attribute manipulation helpers live in ``core.ipa_user_attrs``.
 """
 
+import json
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from functools import wraps
-from typing import Any
+from typing import Literal
 from urllib.parse import urlencode
 
 from django.conf import settings
 from django.contrib import messages
-from django.core.paginator import Paginator
-from django.http import Http404, HttpRequest, HttpResponse
+from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import redirect
 from django.urls import reverse
-from django.utils.http import url_has_allowed_host_and_scheme
 
 from core.agreements import get_agreement_for_user, has_enabled_agreements
 from core.country_codes import country_code_status_from_user_data
@@ -98,34 +98,68 @@ def send_mail_url(
     return f"{send_mail_path}?{urlencode(query_params, doseq=True)}"
 
 
-def require_post_or_404(request: HttpRequest, *, message: str = "Not found") -> None:
-    """Raise a 404 when an endpoint is accessed with a non-POST method.
+def url_template(route: str, *, fixed: Mapping[str, object] | None = None, **placeholders: str) -> str:
+    """A route's URL with `__name__` placeholders for the Vue to fill in (shared/urlTemplates.ts).
 
-    Astra has historical behavior where these endpoints intentionally return
-    404 (not 405) for non-POST access.
+    Each keyword maps a URL parameter to its placeholder name, so
+    ``url_template("membership-request-detail", pk="request_id")`` is "/membership/request/__request_id__/".
+    ``fixed`` gives the remaining URL parameters their real values.
+    """
+    # Digits pass every path converter (int and str alike); each is swapped for its placeholder afterwards.
+    sentinels = {name: str(987654321 + index) for index, name in enumerate(placeholders)}
+    url = reverse(route, kwargs={**(fixed or {}), **sentinels})
+    for name, placeholder in placeholders.items():
+        url = url.replace(sentinels[name], f"__{placeholder}__")
+    return url
+
+
+def json_error(message: str, *, status: int) -> JsonResponse:
+    """The /api/v1/ failure body that is not a form validation error (see form_errors_response)."""
+    return JsonResponse({"ok": False, "error": message}, status=status)
+
+
+def json_methods_only[**P](*methods: str) -> Callable[[Callable[P, HttpResponse]], Callable[P, HttpResponse]]:
+    """Answer other methods to a JSON endpoint with a JSON 405.
+
+    Django's require_GET/require_POST reply with an empty HTML 405, which shared/http.ts can't read.
     """
 
-    if request.method != "POST":
-        raise Http404(message)
+    def decorator(view_func: Callable[P, HttpResponse]) -> Callable[P, HttpResponse]:
+        @wraps(view_func)
+        def _wrapped(*args: P.args, **kwargs: P.kwargs) -> HttpResponse:
+            request = args[0]
+            if not isinstance(request, HttpRequest) or request.method not in methods:
+                response = json_error("Method not allowed.", status=405)
+                response["Allow"] = ", ".join(methods)
+                return response
+            return view_func(*args, **kwargs)
+
+        return _wrapped
+
+    return decorator
 
 
-def post_only_404[**P, R](view_func: Callable[P, R]) -> Callable[P, R]:
-    """Decorator variant of ``require_post_or_404`` for view functions."""
-
-    @wraps(view_func)
-    def _wrapped(*args: P.args, **kwargs: P.kwargs) -> R:
-        request = args[0]
-        require_post_or_404(request)
-        return view_func(*args, **kwargs)
-
-    return _wrapped
+json_get_only = json_methods_only("GET")
+json_post_only = json_methods_only("POST")
 
 
-def normalize_freeipa_username(value: object) -> str:
-    return str(value or "").strip().lower()
+def request_data(request: HttpRequest) -> Mapping[str, object]:
+    """The submitted fields of a JSON or form-encoded request body.
+
+    A body that is not a JSON object reads as empty, so the endpoint's own
+    validation reports what is missing instead of each caller handling bad JSON.
+    """
+    if not (request.content_type or "").startswith("application/json"):
+        return request.POST
+    try:
+        data = json.loads(request.body or b"{}")
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
-def normalize_freeipa_group_name(value: object) -> str:
+def normalize_freeipa_name(value: object) -> str:
+    """Canonical form of a FreeIPA user or group name: FreeIPA stores both lowercased."""
     return str(value or "").strip().lower()
 
 
@@ -144,7 +178,7 @@ def try_get_username_from_user(user: object) -> str:
             username_obj = user.username
         except Exception:
             username_obj = ""
-        username = normalize_freeipa_username(username_obj)
+        username = normalize_freeipa_name(username_obj)
         if username:
             return username
 
@@ -155,7 +189,7 @@ def try_get_username_from_user(user: object) -> str:
             username_func = None
         if callable(username_func):
             try:
-                username = normalize_freeipa_username(username_func())
+                username = normalize_freeipa_name(username_func())
             except Exception:
                 username = ""
             if username:
@@ -172,7 +206,7 @@ def get_username(request: HttpRequest, *, allow_user_fallback: bool = True) -> s
     object may be loaded from cache with a different casing or format.
     """
     session = request.session if hasattr(request, "session") else None
-    username = normalize_freeipa_username(session.get("_freeipa_username") if session else None)
+    username = normalize_freeipa_name(session.get("_freeipa_username") if session else None)
     if username or not allow_user_fallback:
         return username
     return try_get_username_from_user(request.user)
@@ -207,7 +241,6 @@ def settings_url(
     tab: str | None = None,
     agreement: str | None = None,
     highlight: str | None = None,
-    status: str | None = None,
     return_to: str | None = None,
 ) -> str:
     """Build canonical settings URL with allowlisted query parameters."""
@@ -222,9 +255,6 @@ def settings_url(
 
     if highlight in _SETTINGS_HIGHLIGHTS:
         params["highlight"] = highlight
-
-    if status:
-        params["status"] = status
 
     # Only allow safe relative paths or the legacy `profile` value.
     if return_to == "profile" or (return_to and return_to.startswith("/") and not return_to.startswith("//")):
@@ -251,12 +281,31 @@ def chat_link_bootstrap_context() -> dict[str, str]:
     }
 
 
+def country_code_required_message(action_label: str) -> str:
+    return f"A valid country code is required before you can {action_label}. Please set it on the Profile tab."
+
+
+@dataclass(frozen=True, slots=True)
+class BlockedAction:
+    """A precondition the user must meet before an action: why, and where they can fix it.
+
+    APIs report `reason` in their JSON error; page views use `page_response()`.
+    """
+
+    reason: str
+    fix_url: str
+
+    def page_response(self, request: HttpRequest) -> HttpResponse:
+        messages.error(request, self.reason)
+        return redirect(self.fix_url)
+
+
 def block_action_without_country_code(
     request: HttpRequest,
     *,
     user_data: dict | None,
     action_label: str,
-) -> HttpResponse | None:
+) -> BlockedAction | None:
     """Enforce that a user has a valid country code before performing an action.
 
     This is a legal/compliance requirement used across multiple flows (e.g.
@@ -267,11 +316,10 @@ def block_action_without_country_code(
     if status.is_valid:
         return None
 
-    messages.error(
-        request,
-        f"A valid country code is required before you can {action_label}. Please set it on the Profile tab.",
+    return BlockedAction(
+        reason=country_code_required_message(action_label),
+        fix_url=settings_url(tab="profile", highlight="country_code", return_to=request.get_full_path()),
     )
-    return redirect(settings_url(tab="profile", highlight="country_code", return_to=request.get_full_path()))
 
 
 def has_signed_coc(username: str) -> bool:
@@ -296,7 +344,7 @@ def block_action_without_coc(
     *,
     username: str,
     action_label: str,
-) -> HttpResponse | None:
+) -> BlockedAction | None:
     """Enforce signing the Community Code of Conduct before actions."""
 
     if has_signed_coc(username):
@@ -304,8 +352,10 @@ def block_action_without_coc(
 
     agreement_cn = settings.COMMUNITY_CODE_OF_CONDUCT_AGREEMENT_CN
     label = agreement_cn or "Community Code of Conduct"
-    messages.error(request, f"You must sign the {label} before you can {action_label}.")
-    return redirect(agreement_settings_url(agreement_cn, return_to=request.get_full_path()))
+    return BlockedAction(
+        reason=f"You must sign the {label} before you can {action_label}.",
+        fix_url=agreement_settings_url(agreement_cn, return_to=request.get_full_path()),
+    )
 
 
 def _normalize_str(value: object) -> str:
@@ -343,17 +393,31 @@ _DATATABLES_BASE_ALLOWED_PARAMS: frozenset[str] = frozenset(
 )
 
 
+@dataclass(frozen=True)
+class DataTablesOrder:
+    """The one ordering a server-side DataTables endpoint accepts: its first column, sorted one way.
+
+    With ``name`` set, ``order[0][name]`` and ``columns[0][name]`` must match it too.
+    """
+
+    data: str
+    direction: Literal["asc", "desc"]
+    name: str | None = None
+
+
 def parse_datatables_request_base(
     request: HttpRequest,
     *,
-    allowed_params: set[str] | frozenset[str] | None = None,
     additional_allowed_params: set[str] | frozenset[str] | None = None,
     allow_cache_buster: bool,
-    max_length: int = 100,
+    expected_order: DataTablesOrder | None = None,
 ) -> tuple[int, int, int]:
-    allowed_params_set = set(_DATATABLES_BASE_ALLOWED_PARAMS if allowed_params is None else allowed_params)
-    if additional_allowed_params is not None:
-        allowed_params_set.update(additional_allowed_params)
+    """Validate a DataTables query strictly and return ``(draw, start, length)``.
+
+    Raises ValueError on anything the endpoint does not support: unknown params,
+    client-side search, or an ordering other than ``expected_order``.
+    """
+    allowed_params = _DATATABLES_BASE_ALLOWED_PARAMS | (additional_allowed_params or frozenset())
 
     for key in request.GET.keys():
         if key == "_" and allow_cache_buster:
@@ -361,7 +425,7 @@ def parse_datatables_request_base(
             if not cache_buster.isdigit():
                 raise ValueError("Invalid query parameters.")
             continue
-        if key not in allowed_params_set:
+        if key not in allowed_params:
             raise ValueError("Invalid query parameters.")
 
     try:
@@ -373,8 +437,23 @@ def parse_datatables_request_base(
 
     if draw < 0 or start < 0:
         raise ValueError("Invalid query parameters.")
-    if length <= 0 or length > max_length:
+    if length <= 0 or length > 100:
         raise ValueError("Invalid query parameters.")
+    if expected_order is not None:
+        order = (
+            _normalize_str(request.GET.get("order[0][column]")),
+            _normalize_str(request.GET.get("order[0][dir]")).lower(),
+            _normalize_str(request.GET.get("columns[0][data]")),
+            _normalize_str(request.GET.get("columns[0][searchable]")).lower(),
+            _normalize_str(request.GET.get("columns[0][orderable]")).lower(),
+        )
+        if order != ("0", expected_order.direction, expected_order.data, "true", "true"):
+            raise ValueError("Invalid query parameters.")
+        if expected_order.name is not None and (
+            _normalize_str(request.GET.get("order[0][name]")) != expected_order.name
+            or _normalize_str(request.GET.get("columns[0][name]")) != expected_order.name
+        ):
+            raise ValueError("Invalid query parameters.")
     if _normalize_str(request.GET.get("search[regex]")).lower() == "true":
         raise ValueError("Invalid query parameters.")
     if _normalize_str(request.GET.get("columns[0][search][regex]")).lower() == "true":
@@ -387,114 +466,6 @@ def parse_datatables_request_base(
     return draw, start, length
 
 
-def pagination_window(paginator: Paginator, page_number: int) -> tuple[list[int], bool, bool]:
-    """Compute a sliding page-number window for paginated views.
-
-    Returns (page_numbers, show_first, show_last).
-    """
-    total_pages = paginator.num_pages
-    if total_pages <= 10:
-        return list(range(1, total_pages + 1)), False, False
-
-    start = max(1, page_number - 2)
-    end = min(total_pages, page_number + 2)
-    page_numbers = list(range(start, end + 1))
-    show_first = 1 not in page_numbers
-    show_last = total_pages not in page_numbers
-    return page_numbers, show_first, show_last
-
-
-def paginate_and_build_context(
-    items,
-    page_param: str | None,
-    per_page: int,
-    *,
-    page_url_prefix: str = "?page=",
-) -> dict[str, Any]:
-    """Build a complete pagination context dict, as consumed by ``serialize_pagination``.
-
-    Returns a dict with: paginator, page_obj, is_paginated, page_numbers,
-    show_first, show_last, page_url_prefix.
-    """
-    paginator = Paginator(items, per_page)
-    page_obj = paginator.get_page(page_param)
-    page_numbers, show_first, show_last = pagination_window(paginator, page_obj.number)
-    return {
-        "paginator": paginator,
-        "page_obj": page_obj,
-        "is_paginated": paginator.num_pages > 1,
-        "page_numbers": page_numbers,
-        "show_first": show_first,
-        "show_last": show_last,
-        "page_url_prefix": page_url_prefix,
-    }
-
-
-def build_page_url_prefix(query: object, *, page_param: str = "page") -> tuple[str, str]:
-    """Build ``(base_query, page_url_prefix)`` while retaining non-page params."""
-    if hasattr(query, "copy"):
-        params = query.copy()
-    elif isinstance(query, dict):
-        params = query.copy()
-    else:
-        params = {}
-
-    if hasattr(params, "pop"):
-        params.pop(page_param, None)
-
-    if hasattr(params, "urlencode"):
-        base_query = str(params.urlencode())
-    else:
-        base_query = urlencode(params, doseq=True)
-
-    page_url_prefix = f"?{base_query}&{page_param}=" if base_query else f"?{page_param}="
-    return base_query, page_url_prefix
-
-
-def build_url_for_page(
-    base_url: str,
-    *,
-    query: object,
-    page_param: str,
-    page_value: int | str,
-) -> str:
-    """Build a page URL preserving all query params except for the target page value."""
-    if hasattr(query, "copy"):
-        params = query.copy()
-    elif isinstance(query, dict):
-        params = query.copy()
-    else:
-        params = {}
-
-    params[page_param] = str(page_value)
-    if hasattr(params, "urlencode"):
-        encoded = str(params.urlencode())
-    else:
-        encoded = urlencode(params, doseq=True)
-    return f"{base_url}?{encoded}" if encoded else base_url
-
-
-def _resolve_post_redirect(
-    request: HttpRequest,
-    *,
-    default: str,
-    use_referer: bool = False,
-) -> str:
-    """Resolve a safe redirect URL from POST ``next``, optionally the Referer, or *default*."""
-    next_url = str(request.POST.get("next") or "").strip()
-    if next_url and url_has_allowed_host_and_scheme(
-        url=next_url,
-        allowed_hosts={request.get_host()},
-        require_https=request.is_secure(),
-    ):
-        return next_url
-    if use_referer:
-        referer = str(request.META.get("HTTP_REFERER") or "").strip()
-        candidate = referer or default
-        if candidate and url_has_allowed_host_and_scheme(
-            url=candidate,
-            allowed_hosts={request.get_host()},
-            require_https=request.is_secure(),
-        ):
-            return candidate
-    return default
+def datatables_payload(*, draw: int, records_total: int, records_filtered: int, data: list[object]) -> dict[str, object]:
+    """The DataTables server-side response envelope, with the API's snake_case keys."""
+    return {"draw": draw, "records_total": records_total, "records_filtered": records_filtered, "data": data}

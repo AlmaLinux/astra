@@ -1,12 +1,6 @@
-// The membership entries below are the shared membership-panel wire shape
-// (see core/membership_payloads.py), so they are camelCase like the user
-// profile payload. The organization-only envelope keys stay snake_case.
-export interface OrganizationDetailMembershipType {
-  name: string;
-  code: string;
-  description: string;
-  annualDuesUsd: number;
-}
+import type { MembershipEntryData } from "../shared/components/MembershipEntryItem.vue";
+import type { MembershipPendingEntry } from "../shared/components/MembershipPendingItem.vue";
+import { readDatasetBoolean, readDatasetString } from "../shared/dataset";
 
 // Present only when the viewer may (re)generate it; url is null until a PDF is stored.
 export interface OrganizationDetailInvoice {
@@ -14,32 +8,10 @@ export interface OrganizationDetailInvoice {
   url: string | null;
 }
 
-export interface OrganizationDetailMembership {
-  kind: "membership";
-  key: string;
-  id: number;
-  requestId: number | null;
-  membershipType: OrganizationDetailMembershipType;
-  createdAt: string | null;
-  expiresAt: string;
-  isExpiringSoon: boolean;
-  canRenew: boolean;
-  renewalMembershipTypeCode: string;
-  canRequestTierChange: boolean;
-  tierChangeMembershipTypeCode: string;
-  canManage: boolean;
+export interface OrganizationDetailMembership extends MembershipEntryData {
   invoice: OrganizationDetailInvoice | null;
   // What the sponsor pays per year after any in-kind discount.
-  duesUsd: number | null;
-}
-
-export interface OrganizationDetailPendingMembership {
-  kind: "pending";
-  key: string;
-  requestId: number;
-  status: string;
-  membershipType: OrganizationDetailMembershipType;
-  organizationName: string;
+  dues_usd: number | null;
 }
 
 export interface OrganizationDetailRepresentative {
@@ -66,9 +38,6 @@ export interface OrganizationDetailNotes {
   summaryUrl: string;
   detailUrl: string;
   addUrl: string;
-  csrfToken: string;
-  nextUrl: string;
-  canView: boolean;
   canWrite: boolean;
 }
 
@@ -83,7 +52,7 @@ export interface OrganizationDetailOrganization {
   can_request_any?: boolean;
   can_request_membership?: boolean;
   memberships: OrganizationDetailMembership[];
-  pending_memberships: OrganizationDetailPendingMembership[];
+  pending_memberships: MembershipPendingEntry[];
   representative: OrganizationDetailRepresentative;
   contact_groups: OrganizationDetailContactGroup[];
   address: OrganizationDetailAddress;
@@ -96,83 +65,55 @@ export interface OrganizationDetailResponse {
 
 export interface OrganizationDetailBootstrap {
   apiUrl: string;
-  membershipRequestDetailTemplate: string;
   membershipRequestUrl: string;
   membershipHistoryUrl: string;
   membershipUpdateUrlTemplate: string;
   membershipTerminateUrlTemplate: string;
   sponsorshipInvoiceRegenerateUrlTemplate: string;
-  csrfToken: string;
-  nextUrl: string;
-  expiryMinDate: string;
-  userProfileUrlTemplate: string;
   sendMailUrlTemplate: string;
   membershipNotes: OrganizationDetailNotes | null;
 }
 
-function readBooleanFlag(value: string | undefined): boolean {
-  return String(value || "").trim().toLowerCase() === "true";
-}
-
 export function readOrganizationDetailBootstrap(root: HTMLElement): OrganizationDetailBootstrap | null {
-  const apiUrl = String(root.dataset.organizationDetailApiUrl || "").trim();
-  const membershipRequestDetailTemplate = String(root.dataset.organizationDetailMembershipRequestDetailTemplate || "").trim();
-  const membershipRequestUrl = String(root.dataset.organizationDetailMembershipRequestUrl || "").trim();
-  const membershipHistoryUrl = String(root.dataset.organizationDetailMembershipHistoryUrl || "").trim();
-  const membershipUpdateUrlTemplate = String(root.dataset.organizationDetailMembershipUpdateUrlTemplate || "").trim();
-  const membershipTerminateUrlTemplate = String(root.dataset.organizationDetailMembershipTerminateUrlTemplate || "").trim();
-  const sponsorshipInvoiceRegenerateUrlTemplate = String(root.dataset.organizationDetailSponsorshipInvoiceRegenerateUrlTemplate || "").trim();
-  const csrfToken = String(root.dataset.organizationDetailCsrfToken || "").trim();
-  const nextUrl = String(root.dataset.organizationDetailNextUrl || "").trim();
-  const expiryMinDate = String(root.dataset.organizationDetailExpiryMinDate || "").trim();
-  const userProfileUrlTemplate = String(root.dataset.organizationDetailUserProfileUrlTemplate || "").trim();
-  const sendMailUrlTemplate = String(root.dataset.organizationDetailSendMailUrlTemplate || "").trim();
+  const apiUrl = readDatasetString(root.dataset.organizationDetailApiUrl);
+  const membershipRequestUrl = readDatasetString(root.dataset.organizationDetailMembershipRequestUrl);
+  const membershipHistoryUrl = readDatasetString(root.dataset.organizationDetailMembershipHistoryUrl);
+  const membershipUpdateUrlTemplate = readDatasetString(root.dataset.organizationDetailMembershipUpdateUrlTemplate);
+  const membershipTerminateUrlTemplate = readDatasetString(root.dataset.organizationDetailMembershipTerminateUrlTemplate);
+  const sponsorshipInvoiceRegenerateUrlTemplate = readDatasetString(root.dataset.organizationDetailSponsorshipInvoiceRegenerateUrlTemplate);
+  const sendMailUrlTemplate = readDatasetString(root.dataset.organizationDetailSendMailUrlTemplate);
   if (
     !apiUrl
-    || !membershipRequestDetailTemplate
     || !membershipRequestUrl
     || !membershipHistoryUrl
     || !membershipUpdateUrlTemplate
     || !membershipTerminateUrlTemplate
     || !sponsorshipInvoiceRegenerateUrlTemplate
-    || !csrfToken
-    || !nextUrl
-    || !expiryMinDate
-    || !userProfileUrlTemplate
     || !sendMailUrlTemplate
   ) {
     return null;
   }
 
   let membershipNotes: OrganizationDetailNotes | null = null;
-  const summaryUrl = String(root.dataset.organizationDetailMembershipNotesSummaryUrl || "").trim();
-  const detailUrl = String(root.dataset.organizationDetailMembershipNotesDetailUrl || "").trim();
-  const addUrl = String(root.dataset.organizationDetailMembershipNotesAddUrl || "").trim();
-  const notesCsrfToken = String(root.dataset.organizationDetailMembershipNotesCsrfToken || "").trim();
-  const notesNextUrl = String(root.dataset.organizationDetailMembershipNotesNextUrl || "").trim();
-  if (summaryUrl && detailUrl && addUrl && notesCsrfToken && notesNextUrl) {
+  const summaryUrl = readDatasetString(root.dataset.organizationDetailMembershipNotesSummaryUrl);
+  const detailUrl = readDatasetString(root.dataset.organizationDetailMembershipNotesDetailUrl);
+  const addUrl = readDatasetString(root.dataset.organizationDetailMembershipNotesAddUrl);
+  if (summaryUrl && detailUrl && addUrl) {
     membershipNotes = {
       summaryUrl,
       detailUrl,
       addUrl,
-      csrfToken: notesCsrfToken,
-      nextUrl: notesNextUrl,
-      canView: readBooleanFlag(root.dataset.organizationDetailMembershipNotesCanView),
-      canWrite: readBooleanFlag(root.dataset.organizationDetailMembershipNotesCanWrite),
+      canWrite: readDatasetBoolean(root.dataset.organizationDetailMembershipNotesCanWrite),
     };
   }
 
   return {
     apiUrl,
-    membershipRequestDetailTemplate,
     membershipRequestUrl,
     membershipHistoryUrl,
     membershipUpdateUrlTemplate,
     membershipTerminateUrlTemplate,
-    sponsorshipInvoiceRegenerateUrlTemplate,    csrfToken,
-    nextUrl,
-    expiryMinDate,
-    userProfileUrlTemplate,
+    sponsorshipInvoiceRegenerateUrlTemplate,
     sendMailUrlTemplate,
     membershipNotes,
   };

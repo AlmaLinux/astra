@@ -9,6 +9,7 @@ from django.utils import timezone
 
 from core.models import Ballot, Candidate, Election
 from core.tests.ballot_chain import compute_chain_hash
+from core.tests.utils_test_data import login_as_freeipa
 from core.tokens import election_genesis_chain_hash
 
 
@@ -54,13 +55,11 @@ class BallotVerificationPageTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, "data-ballot-verify-root")
         self.assertContains(resp, reverse("api-ballot-verify"))
-        self.assertContains(resp, 'data-ballot-verify-election-detail-url-template="/elections/__election_id__/"')
         self.assertContains(resp, 'data-ballot-verify-audit-log-url-template="/elections/__election_id__/audit/"')
 
         resp2 = self.client.get(reverse("api-ballot-verify"), data={"receipt": "not-a-hash"}, HTTP_ACCEPT="application/json")
         self.assertEqual(resp2.status_code, 200)
         payload = resp2.json()
-        self.assertTrue(payload["has_query"])
         self.assertFalse(payload["is_valid_receipt"])
 
     def test_verify_page_not_found_does_not_leak_election_info(self) -> None:
@@ -130,10 +129,10 @@ class BallotVerificationPageTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         payload = resp.json()
         self.assertEqual(payload["election_status"], "closed")
-        self.assertEqual(payload["public_ballots_url"], reverse("election-public-ballots", args=[election.id]))
+        self.assertNotIn("public_ballots_url", payload)
         self.assertNotIn("detail_url", payload["election"])
         self.assertNotIn("audit_log_url", payload)
-        self.assertTrue(payload["is_final_ballot"])
+        self.assertFalse(payload["is_superseded"])
 
     def test_verify_page_tallied_election_links_to_public_exports(self) -> None:
         now = timezone.now()
@@ -162,7 +161,6 @@ class BallotVerificationPageTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         payload = resp.json()
         self.assertEqual(payload["election_status"], "tallied")
-        self.assertEqual(payload["public_ballots_url"], reverse("election-public-ballots", args=[election.id]))
         self.assertNotIn("detail_url", payload["election"])
         self.assertNotIn("audit_log_url", payload)
         self.assertFalse(payload["is_superseded"])
@@ -242,12 +240,12 @@ class BallotVerificationPageTests(TestCase):
 
         resp = self.client.get(reverse("api-ballot-verify"), data={"receipt": ballot.ballot_hash}, HTTP_ACCEPT="application/json")
         self.assertEqual(resp.status_code, 200)
-        snippet = resp.json()["verification_snippet"]
-        self.assertIn(f"election_id = {election.id}", snippet)
-        self.assertNotIn("credential_public_id =", snippet)
-        self.assertNotIn("cred-1", snippet)
-        self.assertIn(f'"alice": {c1.id}', snippet)
-        self.assertIn(f'"bob": {c2.id}', snippet)
+        payload = resp.json()
+        self.assertEqual(
+            payload["candidates"],
+            [{"id": c1.id, "username": "alice"}, {"id": c2.id, "username": "bob"}],
+        )
+        self.assertNotIn("cred-1", str(payload))
 
     def test_ballot_verify_does_not_expose_credential_to_authenticated_non_owner(self) -> None:
         now = timezone.now()
@@ -272,14 +270,11 @@ class BallotVerificationPageTests(TestCase):
             created_at=created_at,
         )
 
-        session = self.client.session
-        session["_freeipa_username"] = "other-user"
-        session.save()
+        login_as_freeipa(self.client, "other-user")
 
         resp = self.client.get(reverse("api-ballot-verify"), data={"receipt": ballot.ballot_hash}, HTTP_ACCEPT="application/json")
         self.assertEqual(resp.status_code, 200)
-        self.assertNotIn("credential_public_id =", resp.json()["verification_snippet"])
-        self.assertNotIn("cred-owner-1", resp.json()["verification_snippet"])
+        self.assertNotIn("cred-owner-1", str(resp.json()))
 
     @override_settings(
         ELECTION_RATE_LIMIT_BALLOT_VERIFY_LIMIT=1,
@@ -300,5 +295,8 @@ class BallotVerificationPageTests(TestCase):
 
         resp2 = self.client.get(reverse("api-ballot-verify"), data={"receipt": unknown}, HTTP_ACCEPT="application/json")
         self.assertEqual(resp2.status_code, 429)
-        self.assertTrue(resp2.json()["rate_limited"])
+        self.assertEqual(
+            resp2.json(),
+            {"ok": False, "error": "Too many verification requests. Please wait a moment and try again."},
+        )
 

@@ -6,7 +6,7 @@ import secrets
 import uuid
 import warnings
 from io import BytesIO
-from typing import Literal, Self, override
+from typing import ClassVar, Literal, Self, override
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -21,8 +21,9 @@ from django.utils import timezone
 from PIL import Image
 from post_office.models import Email as PostOfficeEmail
 
+from core.membership_constants import MembershipCategoryCode
 from core.membership_log_side_effects import apply_membership_log_side_effects
-from core.membership_targets import MembershipTargetIdentity, MembershipTargetKind
+from core.membership_targets import MembershipTargetIdentity, MembershipTargetKind, MembershipTargetMixin
 from core.signals import CANONICAL_SIGNALS
 from core.tokens import make_account_invitation_token
 
@@ -430,7 +431,12 @@ class Organization(models.Model):
         self.logo.save(f"{self.pk}.png", content, save=False)
 
 
-class MembershipRequest(models.Model):
+class MembershipRequestQuerySet(models.QuerySet["MembershipRequest"]):
+    def open(self) -> MembershipRequestQuerySet:
+        return self.filter(status__in=MembershipRequest.OPEN_STATUSES)
+
+
+class MembershipRequest(MembershipTargetMixin, models.Model):
     class Status(models.TextChoices):
         pending = "pending", "Pending"
         on_hold = "on_hold", "On Hold"
@@ -438,6 +444,10 @@ class MembershipRequest(models.Model):
         rejected = "rejected", "Rejected"
         ignored = "ignored", "Ignored"
         rescinded = "rescinded", "Rescinded"
+
+    # Undecided requests. The open-request constraints in Meta spell these out as
+    # literals because Meta cannot see this class's namespace.
+    OPEN_STATUSES: ClassVar[tuple[str, ...]] = (Status.pending, Status.on_hold)
 
     requested_username = models.CharField(max_length=255, blank=True, default="")
     requested_organization = models.ForeignKey(
@@ -457,6 +467,8 @@ class MembershipRequest(models.Model):
     decided_at = models.DateTimeField(blank=True, null=True)
     decided_by_username = models.CharField(max_length=255, blank=True, default="")
     responses = models.JSONField(blank=True, default=list)
+
+    objects = MembershipRequestQuerySet.as_manager()
 
     class Meta:
         constraints = [
@@ -493,6 +505,7 @@ class MembershipRequest(models.Model):
         return f"org:{self.target_identifier} → {self.membership_type_id}"
 
     @property
+    @override
     def target_identity(self) -> MembershipTargetIdentity:
         return MembershipTargetIdentity.from_target_fields(
             username=self.requested_username,
@@ -502,22 +515,7 @@ class MembershipRequest(models.Model):
         )
 
     @property
-    def target_kind(self) -> MembershipTargetKind:
-        return self.target_identity.kind
-
-    @property
-    def is_user_target(self) -> bool:
-        return self.target_kind == MembershipTargetKind.user
-
-    @property
-    def is_organization_target(self) -> bool:
-        return self.target_kind == MembershipTargetKind.organization
-
-    @property
-    def organization_display_name(self) -> str:
-        return self.target_identity.organization_display_name
-
-    @property
+    @override
     def target_identifier(self) -> str:
         return self.target_identity.identifier or "?"
 
@@ -574,6 +572,22 @@ class MembershipQuerySet(models.QuerySet["Membership"]):
     ) -> MembershipQuerySet:
         reference = timezone.now() if at is None else at
         return self.filter(expires_at__gt=reference)
+
+    def ordered_for_display(self) -> MembershipQuerySet:
+        """Sponsorships first, then mirrors, then the rest in their category and tier order."""
+        return self.select_related("membership_type", "membership_type__category").order_by(
+            models.Case(
+                models.When(membership_type__category_id=MembershipCategoryCode.sponsorship, then=models.Value(0)),
+                models.When(membership_type__category_id=MembershipCategoryCode.mirror, then=models.Value(1)),
+                default=models.Value(2),
+                output_field=models.IntegerField(),
+            ),
+            "membership_type__category__sort_order",
+            "membership_type__category__name",
+            "membership_type__sort_order",
+            "membership_type__code",
+            "membership_type__pk",
+        )
 
 class AccountInvitation(models.Model):
     email = models.EmailField(unique=True)
@@ -719,7 +733,7 @@ class Note(models.Model):
             raise ValidationError("A note must have content and/or an action.")
 
 
-class Membership(models.Model):
+class Membership(MembershipTargetMixin, models.Model):
     """Active membership row for a user OR an organization.
 
     Exactly one of (target_username, target_organization) must be set.
@@ -789,6 +803,7 @@ class Membership(models.Model):
             super().save(*args, **kwargs)
 
     @property
+    @override
     def target_identity(self) -> MembershipTargetIdentity:
         # No deleted-organization snapshot: CASCADE means a membership never outlives its org.
         return MembershipTargetIdentity.from_target_fields(
@@ -796,17 +811,34 @@ class Membership(models.Model):
             organization=self.target_organization,
         )
 
-    @property
-    def target_kind(self) -> MembershipTargetKind:
-        return self.target_identity.kind
+    @classmethod
+    def for_target(
+        cls,
+        membership_type: MembershipType,
+        *,
+        target_username: str = "",
+        target_organization: Organization | None = None,
+    ) -> Membership | None:
+        """The target's membership of *membership_type*, expired or not (cleanup deletes it later).
+
+        None for a target without an identity (a blank username or a deleted organization).
+        """
+        target = MembershipTargetIdentity.from_target_fields(username=target_username, organization=target_organization)
+        if not target.identifier:
+            return None
+        return (
+            cls.objects.select_related("membership_type", "target_organization")
+            .filter(**target.for_membership_filter(), membership_type=membership_type)
+            .first()
+        )
 
     @property
-    def organization_display_name(self) -> str:
-        return self.target_identity.organization_display_name
-
-    @property
-    def target_identifier(self) -> str:
-        return self.target_identity.identifier
+    def group_holder(self) -> str:
+        """Who is in the tier's FreeIPA group for this membership: the member, or the
+        organization's representative (empty for an unclaimed organization)."""
+        if self.target_organization is not None:
+            return self.target_organization.representative
+        return self.target_username
 
     def __str__(self) -> str:
         if self.target_kind == MembershipTargetKind.user:
@@ -819,7 +851,7 @@ class MembershipLogQuerySet(models.QuerySet["MembershipLog"]):
         return self.filter(Q(target_organization_id=organization_id) | Q(deleted_organization_id=organization_id))
 
 
-class MembershipLog(models.Model):
+class MembershipLog(MembershipTargetMixin, models.Model):
     class Action(models.TextChoices):
         requested = "requested", "Requested"
         on_hold = "on_hold", "On Hold"
@@ -903,6 +935,7 @@ class MembershipLog(models.Model):
         ordering = ("-created_at",)
 
     @property
+    @override
     def target_identity(self) -> MembershipTargetIdentity:
         return MembershipTargetIdentity.from_target_fields(
             username=self.target_username,
@@ -910,18 +943,6 @@ class MembershipLog(models.Model):
             deleted_organization_id=self.deleted_organization_id,
             deleted_organization_name=self.deleted_organization_name,
         )
-
-    @property
-    def target_kind(self) -> MembershipTargetKind:
-        return self.target_identity.kind
-
-    @property
-    def organization_display_name(self) -> str:
-        return self.target_identity.organization_display_name
-
-    @property
-    def target_identifier(self) -> str:
-        return self.target_identity.identifier
 
     def __str__(self) -> str:
         prefix = "org:" if self.target_kind == MembershipTargetKind.organization else ""
@@ -994,18 +1015,23 @@ class MembershipLog(models.Model):
     def create_for_request(
         cls,
         *,
+        membership_request: MembershipRequest,
         actor_username: str,
-        membership_type: MembershipType,
-        target_username: str = "",
-        target_organization: Organization | None = None,
-        membership_request: MembershipRequest | None = None,
+        action: str = Action.requested,
+        rejection_reason: str = "",
         import_batch_id: uuid.UUID | None = None,
     ) -> MembershipLog:
+        """Record a status change of *membership_request* (none of these changes a membership)."""
         return cls._create_log(
-            actor_username=actor_username, target_username=target_username,
-            target_organization=target_organization,
-            membership_type=membership_type, membership_request=membership_request,
-            action=cls.Action.requested,
+            actor_username=actor_username,
+            target_username=membership_request.requested_username,
+            target_organization=membership_request.requested_organization,
+            deleted_organization_id=membership_request.deleted_organization_id,
+            deleted_organization_name=membership_request.deleted_organization_name,
+            membership_type=membership_request.membership_type,
+            membership_request=membership_request,
+            action=action,
+            rejection_reason=rejection_reason,
             import_batch_id=import_batch_id,
         )
 
@@ -1025,7 +1051,9 @@ class MembershipLog(models.Model):
     ) -> MembershipLog:
         """Record an approval; *dues_usd* "carry" keeps a same-tier waiver (renewals, imports)."""
         if dues_usd == "carry":
-            current = cls._current_membership(membership_type, target_username, target_organization)
+            current = Membership.for_target(
+                membership_type, target_username=target_username, target_organization=target_organization
+            )
             dues_usd = None if current is None else current.dues_usd
         log = cls._create_log(
             actor_username=actor_username, target_username=target_username,
@@ -1058,7 +1086,9 @@ class MembershipLog(models.Model):
         from core.membership import term_membership_request
         from core.membership_notes import add_note
 
-        current = cls._current_membership(membership_type, target_username, target_organization)
+        current = Membership.for_target(
+            membership_type, target_username=target_username, target_organization=target_organization
+        )
         old_expires_at = None if current is None else current.expires_at
         # A no-op would still log and note a "change", muddying the audit trail.
         if old_expires_at == expires_at:
@@ -1105,7 +1135,7 @@ class MembershipLog(models.Model):
         expires_at: datetime.datetime,
         dues_usd: int | None,
     ) -> MembershipLog:
-        current = cls._current_membership(membership_type, "", target_organization)
+        current = Membership.for_target(membership_type, target_organization=target_organization)
         log = cls._create_log(
             actor_username=actor_username,
             target_organization=target_organization,
@@ -1118,14 +1148,6 @@ class MembershipLog(models.Model):
         )
         apply_membership_log_side_effects(log=log)
         return log
-
-    @staticmethod
-    def _current_membership(
-        membership_type: MembershipType, target_username: str, target_organization: Organization | None
-    ) -> Membership | None:
-        """The target's membership of this tier, read before a log's side effects change it."""
-        target = MembershipTargetIdentity.from_target_fields(username=target_username, organization=target_organization)
-        return Membership.objects.filter(**target.for_membership_filter(), membership_type=membership_type).first()
 
     @classmethod
     def create_for_termination(
@@ -1146,7 +1168,9 @@ class MembershipLog(models.Model):
         from core.membership import term_membership_request
         from core.membership_notes import add_note
 
-        current = cls._current_membership(membership_type, target_username, target_organization)
+        current = Membership.for_target(
+            membership_type, target_username=target_username, target_organization=target_organization
+        )
         note_action: dict[str, object] = {
             "type": "terminated",
             "membership_type": membership_type.code,
@@ -1193,11 +1217,23 @@ class PrivacyReasonText(models.Model):
     class Meta:
         abstract = True
 
+    def reason_retention_started(self) -> bool:
+        """Whether the reason's privacy window has begun; it starts as soon as it is given."""
+        return True
+
+    @override
+    def save(self, *args, **kwargs) -> None:
+        if (
+            self.reason_text
+            and self.reason_cleanup_due_at is None
+            and self.reason_text_cleared_at is None
+            and self.reason_retention_started()
+        ):
+            self.reason_cleanup_due_at = privacy_reason_cleanup_due_at()
+        super().save(*args, **kwargs)
+
 
 class MembershipTerminationFeedback(PrivacyReasonText):
-    class TriggerSource(models.TextChoices):
-        settings_membership_tab = "settings_membership_tab", "Settings membership tab"
-
     class ReasonCategory(models.TextChoices):
         privacy = "privacy", "Privacy"
         no_longer_needed = "no_longer_needed", "No longer needed"
@@ -1208,11 +1244,6 @@ class MembershipTerminationFeedback(PrivacyReasonText):
         MembershipLog,
         on_delete=models.CASCADE,
         related_name="termination_feedback",
-    )
-    trigger_source = models.CharField(
-        max_length=64,
-        choices=TriggerSource.choices,
-        default=TriggerSource.settings_membership_tab,
     )
     reason_category = models.CharField(max_length=64, choices=ReasonCategory.choices)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -1230,10 +1261,6 @@ class AccountDeletionRequestQuerySet(PrivacyReasonTextQuerySet):
 
 
 class AccountDeletionRequest(PrivacyReasonText):
-    class RequestSource(models.TextChoices):
-        user_settings = "user_settings", "User settings"
-        admin_created = "admin_created", "Admin created"
-
     class Status(models.TextChoices):
         pending_review = "pending_review", "Pending review"
         pending_privilege_check = "pending_privilege_check", "Pending privilege check"
@@ -1260,11 +1287,6 @@ class AccountDeletionRequest(PrivacyReasonText):
     )
 
     username = models.CharField(max_length=255, db_index=True)
-    request_source = models.CharField(
-        max_length=32,
-        choices=RequestSource.choices,
-        default=RequestSource.user_settings,
-    )
     status = models.CharField(max_length=32, choices=Status.choices, default=Status.pending_review, db_index=True)
     reason_category = models.CharField(max_length=64, choices=ReasonCategory.choices)
     manual_review_required = models.BooleanField(default=False)
@@ -1294,16 +1316,9 @@ class AccountDeletionRequest(PrivacyReasonText):
         return f"Account deletion request {self.username} [{self.status}]"
 
     @override
-    def save(self, *args, **kwargs) -> None:
-        if (
-            self.reason_text
-            and self.status in self.CLOSED_STATUSES
-            and self.reason_cleanup_due_at is None
-            and self.reason_text_cleared_at is None
-        ):
-            self.reason_cleanup_due_at = privacy_reason_cleanup_due_at()
-
-        super().save(*args, **kwargs)
+    def reason_retention_started(self) -> bool:
+        # The reason may matter for the review, so its window starts once the request closes.
+        return self.status in self.CLOSED_STATUSES
 
 
 

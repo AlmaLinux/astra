@@ -7,6 +7,9 @@
 // pasted straight into Google Docs with formatting preserved.
 // ---------------------------------------------------------------------------
 
+import { formatUtcDate } from "../shared/dateFormatting";
+import { escapeHtml } from "../shared/html";
+import { fillUrlTemplate } from "../shared/urlTemplates";
 import type { MinutesCategory, MinutesCategoryCode, MinutesData, MinutesRequestRecord } from "./types";
 
 interface SectionConfig {
@@ -38,32 +41,18 @@ const SUBSECTION_LABELS = {
   accepted: "Accepted requests:",
 } as const;
 
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
-export function formatMinutesDate(isoDate: string): string {
-  const parsed = new Date(`${isoDate}T00:00:00Z`);
-  if (Number.isNaN(parsed.getTime())) {
-    return isoDate;
-  }
-  return new Intl.DateTimeFormat("en-US", {
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-    timeZone: "UTC",
-  }).format(parsed);
+interface RequestListOptions {
+  showTypeName: boolean;
+  showReason: boolean;
+  requestUrlTemplate: string;
 }
 
 function renderRequestItem(
   record: MinutesRequestRecord,
-  { showTypeName, showReason }: { showTypeName: boolean; showReason: boolean },
+  { showTypeName, showReason, requestUrlTemplate }: RequestListOptions,
 ): string {
-  let content = `<a href="${escapeHtml(record.url)}">#${record.id}</a>`;
+  const href = fillUrlTemplate(requestUrlTemplate, "__request_id__", record.id);
+  let content = `<a href="${escapeHtml(href)}">#${record.id}</a>`;
   if (showTypeName && record.membership_type_name) {
     content += ` (${escapeHtml(record.membership_type_name)})`;
   }
@@ -74,30 +63,27 @@ function renderRequestItem(
   return `<li>${content}</li>`;
 }
 
-function renderRequestList(
-  records: MinutesRequestRecord[],
-  options: { showTypeName: boolean; showReason: boolean },
-): string {
+function renderRequestList(records: MinutesRequestRecord[], options: RequestListOptions): string {
   if (records.length === 0) {
     return "<ul><li>None</li></ul>";
   }
   return `<ul>${records.map((record) => renderRequestItem(record, options)).join("")}</ul>`;
 }
 
-function renderSection(category: MinutesCategory): string {
+function renderSection(category: MinutesCategory, requestUrlTemplate: string): string {
   const config = SECTION_CONFIG[category.code];
-  const showTypeName = config.showTypeName;
+  const options = { showTypeName: config.showTypeName, requestUrlTemplate };
   const body =
-    `<li>${SUBSECTION_LABELS.rfi}${renderRequestList(category.rfi, { showTypeName, showReason: true })}</li>` +
-    `<li>${SUBSECTION_LABELS.declined}${renderRequestList(category.declined, { showTypeName, showReason: true })}</li>` +
-    `<li>${SUBSECTION_LABELS.accepted}${renderRequestList(category.accepted, { showTypeName, showReason: false })}</li>`;
+    `<li>${SUBSECTION_LABELS.rfi}${renderRequestList(category.rfi, { ...options, showReason: true })}</li>` +
+    `<li>${SUBSECTION_LABELS.declined}${renderRequestList(category.declined, { ...options, showReason: true })}</li>` +
+    `<li>${SUBSECTION_LABELS.accepted}${renderRequestList(category.accepted, { ...options, showReason: false })}</li>`;
   return `<li>${escapeHtml(config.heading)}<ul>${body}</ul></li>`;
 }
 
-export function renderMinutesHtml(data: MinutesData): string {
+export function renderMinutesHtml(data: MinutesData, requestUrlTemplate: string): string {
   const { summary } = data;
-  const startLabel = formatMinutesDate(data.start);
-  const endLabel = formatMinutesDate(data.end);
+  const startLabel = formatUtcDate(data.start);
+  const endLabel = formatUtcDate(data.end);
 
   const summarySection =
     `<li>Summary of requests between ${escapeHtml(startLabel)} and ${escapeHtml(endLabel)}:<ul>` +
@@ -111,7 +97,7 @@ export function renderMinutesHtml(data: MinutesData): string {
     `</ul></li>` +
     `</ul></li>`;
 
-  const sections = data.categories.map((category) => renderSection(category)).join("");
+  const sections = data.categories.map((category) => renderSection(category, requestUrlTemplate)).join("");
 
   return `<ul>${summarySection}${sections}</ul>`;
 }

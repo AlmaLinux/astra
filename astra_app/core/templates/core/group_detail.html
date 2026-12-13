@@ -6,7 +6,6 @@
 
 {% block extra_head %}
   {{ block.super }}
-  {% vite_hmr_client %}
   {% vite_asset 'src/entrypoints/groupDetail.ts' %}
   <link rel="stylesheet" href="{% static 'admin/css/vendor/select2/select2.css' %}">
   <link rel="stylesheet" href="{% static 'core/css/select2_overrides.css' %}">
@@ -27,7 +26,6 @@
     data-group-detail-chat-mattermost-default-team="{{ chat_mattermost_default_team }}"
     data-group-detail-chat-matrix-to-args="{{ chat_matrix_to_args }}"
     data-group-detail-current-username="{{ request.user.get_username }}"
-    data-group-detail-url-template="{{ group_detail_url_template }}"
     data-group-detail-edit-url-template="{{ group_edit_url_template }}"
     data-group-detail-user-search-api-url="{{ user_search_api_url }}"
     data-group-detail-group-search-api-url="{{ group_search_api_url }}"

@@ -7,27 +7,24 @@ from unittest.mock import patch
 from django.test import RequestFactory, TestCase, override_settings
 
 from core.freeipa.user import FreeIPAUser
+from core.tests.utils_test_data import login_as_freeipa
 from core.views_auth import FreeIPALoginView
 
 
 class UserRoutesTests(TestCase):
-    def _login_as_freeipa(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def _user_stub(self, username: str, full_name: str = "", email: str = "") -> SimpleNamespace:
         return SimpleNamespace(
             is_authenticated=True,
             get_username=lambda: username,
             username=username,
             email=email,
+            full_name=full_name,
             get_full_name=lambda: full_name,
         )
 
     def test_user_profile_route_renders(self) -> None:
         username = "admin"
-        self._login_as_freeipa(username)
+        login_as_freeipa(self.client, username)
 
         fu = FreeIPAUser(username, {"uid": [username], "givenname": ["A"], "sn": ["Dmin"], "mail": ["a@example.org"]})
 
@@ -49,7 +46,7 @@ class UserRoutesTests(TestCase):
         },
     )
     def test_users_list_route_renders_vue_shell_contract(self) -> None:
-        self._login_as_freeipa("admin")
+        login_as_freeipa(self.client, "admin")
 
         users = [
             self._user_stub("alice", full_name="Alice User", email="alice@example.org"),
@@ -66,8 +63,19 @@ class UserRoutesTests(TestCase):
         self.assertIn('src="http://localhost:5173/src/entrypoints/users.ts"', content)
         self.assertNotIn('href="/user/alice/"', content)
 
+    def test_users_api_refuses_viewers_without_directory_access_and_non_get_as_json(self) -> None:
+        login_as_freeipa(self.client, "nobody")
+        nobody = FreeIPAUser("nobody", {"uid": ["nobody"], "memberof_group": []})
+
+        with patch("core.freeipa.user.FreeIPAUser.get", return_value=nobody):
+            denied = self.client.get("/api/v1/users")
+            posted = self.client.post("/api/v1/users")
+
+        self.assertEqual((denied.status_code, denied.json()), (403, {"ok": False, "error": "Permission denied."}))
+        self.assertEqual((posted.status_code, posted.json()), (405, {"ok": False, "error": "Method not allowed."}))
+
     def test_users_api_paginates_28_per_page_and_returns_data_only_payload(self) -> None:
-        self._login_as_freeipa("admin")
+        login_as_freeipa(self.client, "admin")
 
         users = [
             self._user_stub(f"user{i:03d}", email=f"user{i:03d}@example.org")
@@ -93,20 +101,10 @@ class UserRoutesTests(TestCase):
             "count": 65,
             "page": 1,
             "num_pages": 3,
-            "page_numbers": [1, 2, 3],
-            "show_first": False,
-            "show_last": False,
-            "has_previous": False,
-            "has_next": True,
-            "previous_page_number": None,
-            "next_page_number": 2,
-            "start_index": 1,
-            "end_index": 28,
+            "page_size": 28,
         })
         self.assertEqual(payload_page_2["pagination"]["count"], 65)
         self.assertEqual(payload_page_2["pagination"]["page"], 2)
-        self.assertEqual(payload_page_2["pagination"]["start_index"], 29)
-        self.assertEqual(payload_page_2["pagination"]["end_index"], 56)
 
         usernames_page_1 = [item["username"] for item in payload_page_1.get("users", [])]
         usernames_page_2 = [item["username"] for item in payload_page_2.get("users", [])]
@@ -117,7 +115,7 @@ class UserRoutesTests(TestCase):
         self.assertIn("user028", usernames_page_2)
 
     def test_users_api_search_filters_results(self) -> None:
-        self._login_as_freeipa("admin")
+        login_as_freeipa(self.client, "admin")
 
         users = [
             self._user_stub("alice", full_name="Alice User", email="alice@example.org"),
@@ -146,7 +144,7 @@ class UserRoutesTests(TestCase):
         )
     )
     def test_users_api_minimal_payload(self) -> None:
-        self._login_as_freeipa("admin")
+        login_as_freeipa(self.client, "admin")
 
         users = [
             self._user_stub("alice", full_name="Alice User", email="alice@example.org"),
@@ -171,7 +169,7 @@ class UserRoutesTests(TestCase):
         self.assertIn("gravatar.com/avatar", items[0]["avatar_url"])
 
     def test_users_api_empty_response_returns_data_only_payload(self) -> None:
-        self._login_as_freeipa("admin")
+        login_as_freeipa(self.client, "admin")
 
         with (
             patch("core.views_users.snapshot_freeipa_users", return_value=[], create=True),
@@ -190,38 +188,12 @@ class UserRoutesTests(TestCase):
                 "count": 0,
                 "page": 1,
                 "num_pages": 1,
-                "page_numbers": [1],
-                "show_first": False,
-                "show_last": False,
-                "has_previous": False,
-                "has_next": False,
-                "previous_page_number": None,
-                "next_page_number": None,
-                "start_index": 0,
-                "end_index": 0,
+                "page_size": 28,
             },
         })
 
-    def test_users_api_uses_shared_pagination_serializer(self) -> None:
-        self._login_as_freeipa("admin")
-
-        users = [
-            self._user_stub("alice", full_name="Alice User", email="alice@example.org"),
-        ]
-
-        with (
-            patch("core.views_users.snapshot_freeipa_users", return_value=users, create=True),
-            patch("core.views_users.serialize_pagination", wraps=lambda page_ctx: {"count": 999}, create=True) as serialize_mock,
-        ):
-            response = self.client.get("/api/v1/users")
-
-        self.assertEqual(response.status_code, 200)
-        payload = json.loads(response.content)
-        self.assertEqual(payload["pagination"], {"count": 999})
-        serialize_mock.assert_called_once()
-
     def test_users_api_resolves_avatar_once_per_unique_username_within_request(self) -> None:
-        self._login_as_freeipa("admin")
+        login_as_freeipa(self.client, "admin")
 
         users = [
             self._user_stub("alice", full_name="Alice One", email="alice@example.org"),
@@ -252,6 +224,10 @@ class UserRoutesTests(TestCase):
         payload = json.loads(response.content)
         items = payload.get("users", [])
         self.assertEqual(["alice", "Alice", "bob"], [item["username"] for item in items])
+        self.assertEqual(
+            ["https://avatar.example/alice.png", "https://avatar.example/alice.png", "https://avatar.example/bob.png"],
+            [item["avatar_url"] for item in items],
+        )
         self.assertEqual(2, len(set(avatar_calls)))
         self.assertEqual(
             2,

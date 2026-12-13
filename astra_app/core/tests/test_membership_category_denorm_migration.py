@@ -115,23 +115,3 @@ class MembershipCategoryDenormMigrationTests(TestCase):
         migration = import_module(MIGRATION_MODULE)
         migration.validate_no_effective_category_duplicates(django_apps, None)
         migration.validate_no_effective_category_duplicates(django_apps, None)
-
-    def test_migration_0084_includes_schema_cleanup_ops(self) -> None:
-        migration = import_module(MIGRATION_MODULE)
-
-        remove_constraint_names = [
-            op.name
-            for op in migration.Migration.operations
-            if op.__class__.__name__ == "RemoveConstraint" and op.model_name == "membership"
-        ]
-        remove_field_names = [
-            op.name
-            for op in migration.Migration.operations
-            if op.__class__.__name__ == "RemoveField" and op.model_name == "membership"
-        ]
-
-        self.assertIn("uniq_membership_org_category", remove_constraint_names)
-        self.assertIn("category", remove_field_names)
-
-    def test_membership_model_no_longer_has_denormalized_category_field(self) -> None:
-        self.assertNotIn("category", {field.name for field in Membership._meta.fields})

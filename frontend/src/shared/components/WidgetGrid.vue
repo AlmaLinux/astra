@@ -1,22 +1,8 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import type { PaginationPayload } from "../pagination";
+import PaginationNav from "./PaginationNav.vue";
 
-interface PaginationPayload {
-  count: number;
-  page: number;
-  num_pages: number;
-  page_numbers: number[];
-  show_first: boolean;
-  show_last: boolean;
-  has_previous: boolean;
-  has_next: boolean;
-  previous_page_number: number | null;
-  next_page_number: number | null;
-  start_index: number;
-  end_index: number;
-}
-
-const props = defineProps<{
+defineProps<{
   items: unknown[];
   isLoading: boolean;
   error: string;
@@ -28,16 +14,6 @@ const props = defineProps<{
 const emit = defineEmits<{
   (event: "page-change", pageNumber: number): void;
 }>();
-
-const hasPagination = computed(() => (props.pagination?.num_pages || 0) > 1);
-
-function onPageLinkClick(event: Event, pageNumber: number, disabled: boolean): void {
-  event.preventDefault();
-  if (disabled || !props.pagination || pageNumber === props.pagination.page) {
-    return;
-  }
-  emit("page-change", pageNumber);
-}
 </script>
 
 <template>
@@ -53,51 +29,6 @@ function onPageLinkClick(event: Event, pageNumber: number, disabled: boolean): v
       </div>
     </div>
 
-    <div class="mt-2 clearfix">
-      <div class="float-start text-muted small" v-if="pagination && pagination.count">
-        Showing {{ pagination.start_index }}-{{ pagination.end_index }} of {{ pagination.count }}
-      </div>
-
-      <ul v-if="hasPagination" class="pagination pagination-sm m-0 float-end">
-        <li class="page-item" :class="{ disabled: !pagination?.has_previous }">
-          <a
-            class="page-link"
-            :href="pagination?.has_previous ? buildPageHref(Number(pagination?.previous_page_number)) : '#'"
-            aria-label="Previous"
-            @click="onPageLinkClick($event, Number(pagination?.previous_page_number), !pagination?.has_previous)"
-          >«</a>
-        </li>
-
-        <li v-if="pagination?.show_first" class="page-item">
-          <a class="page-link" :href="buildPageHref(1)" @click="onPageLinkClick($event, 1, false)">1</a>
-        </li>
-        <li v-if="pagination?.show_first" class="page-item disabled"><span class="page-link">…</span></li>
-
-        <li
-          v-for="pageNumber in pagination?.page_numbers || []"
-          :key="pageNumber"
-          class="page-item"
-          :class="{ active: pageNumber === pagination?.page }"
-        >
-          <a class="page-link" :href="buildPageHref(pageNumber)" @click="onPageLinkClick($event, pageNumber, false)">{{ pageNumber }}</a>
-        </li>
-
-        <li v-if="pagination?.show_last" class="page-item disabled"><span class="page-link">…</span></li>
-        <li v-if="pagination?.show_last" class="page-item">
-          <a class="page-link" :href="buildPageHref(Number(pagination?.num_pages))" @click="onPageLinkClick($event, Number(pagination?.num_pages), false)">
-            {{ pagination?.num_pages }}
-          </a>
-        </li>
-
-        <li class="page-item" :class="{ disabled: !pagination?.has_next }">
-          <a
-            class="page-link"
-            :href="pagination?.has_next ? buildPageHref(Number(pagination?.next_page_number)) : '#'"
-            aria-label="Next"
-            @click="onPageLinkClick($event, Number(pagination?.next_page_number), !pagination?.has_next)"
-          >»</a>
-        </li>
-      </ul>
-    </div>
+    <PaginationNav class="mt-2" :pagination="pagination" :build-page-href="buildPageHref" @page-change="emit('page-change', $event)" />
   </div>
 </template>

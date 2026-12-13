@@ -10,11 +10,12 @@ from django.utils import timezone
 from post_office.models import Email, EmailTemplate
 
 from core.account_invitations import find_account_invitation_matches
-from core.freeipa.e2e_registry import E2E_FREEIPA_REGULAR_USERNAMES
+from core.freeipa.e2e_registry import E2E_FREEIPA_REGULAR_USERNAMES, get_e2e_service_client
+from core.management.commands.account_invitations_reset import INVITATION_OPERATOR_USERNAME
 from core.models import AccountInvitation, AccountInvitationSend, FreeIPAPermissionGrant, Organization
 from core.permissions import ASTRA_ADD_MEMBERSHIP
 from core.rate_limit import _rate_limit_cache_key, allow_request
-from core.tests.utils_test_data import ensure_core_categories
+from core.tests.utils_test_data import ensure_core_categories, grant_permission
 
 
 class AccountInvitationsResetCommandTests(TestCase):
@@ -22,10 +23,10 @@ class AccountInvitationsResetCommandTests(TestCase):
     def setUpTestData(cls) -> None:
         super().setUpTestData()
         ensure_core_categories()
-        FreeIPAPermissionGrant.objects.get_or_create(
-            permission=ASTRA_ADD_MEMBERSHIP,
+        grant_permission(
+            settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
+            ASTRA_ADD_MEMBERSHIP,
             principal_type=FreeIPAPermissionGrant.PrincipalType.group,
-            principal_name=settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
         )
 
     def setUp(self) -> None:
@@ -38,6 +39,17 @@ class AccountInvitationsResetCommandTests(TestCase):
                 "html_content": "<p>Hello {{ email }}</p>",
             },
         )
+
+    @override_settings(
+        ASTRA_E2E_MODE=True,
+        ASTRA_E2E_FAKE_FREEIPA_ENABLED=True,
+        SELF_SERVICE_ADDRESS_COUNTRY_ATTR="fasstatusnote",
+    )
+    def test_command_seeds_the_operator_country_in_the_configured_attribute(self) -> None:
+        call_command("account_invitations_reset", stdout=io.StringIO())
+
+        operator = get_e2e_service_client().user_show(INVITATION_OPERATOR_USERNAME)["result"]
+        self.assertEqual(operator.get("fasstatusnote"), ["US"])
 
     @override_settings(ASTRA_E2E_MODE=False, ASTRA_E2E_FAKE_FREEIPA_ENABLED=False)
     def test_command_rejects_runs_outside_fake_freeipa_e2e_mode(self) -> None:

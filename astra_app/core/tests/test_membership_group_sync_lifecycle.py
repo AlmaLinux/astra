@@ -17,7 +17,13 @@ from core.models import (
     Organization,
 )
 from core.permissions import ASTRA_CHANGE_MEMBERSHIP, ASTRA_DELETE_MEMBERSHIP
-from core.tests.utils_test_data import ensure_core_categories, ensure_email_templates
+from core.tests.utils_test_data import (
+    ensure_core_categories,
+    ensure_email_templates,
+    grant_permission,
+    login_as_freeipa,
+    patch_freeipa_users,
+)
 
 
 class MembershipGroupSyncLifecycleTests(TestCase):
@@ -27,16 +33,11 @@ class MembershipGroupSyncLifecycleTests(TestCase):
         ensure_email_templates()
 
         for perm in (ASTRA_CHANGE_MEMBERSHIP, ASTRA_DELETE_MEMBERSHIP):
-            FreeIPAPermissionGrant.objects.get_or_create(
-                permission=perm,
+            grant_permission(
+                settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
+                perm,
                 principal_type=FreeIPAPermissionGrant.PrincipalType.group,
-                principal_name=settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
             )
-
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
 
     def test_membership_terminate_removes_user_from_group(self) -> None:
         MembershipType.objects.update_or_create(
@@ -75,24 +76,16 @@ class MembershipGroupSyncLifecycleTests(TestCase):
             },
         )
 
-        def _get_user(username: str, **_kwargs: object) -> FreeIPAUser | None:
-            if username == "reviewer":
-                return reviewer
-            if username == "alice":
-                return alice
-            return None
+        login_as_freeipa(self.client, "reviewer")
 
-        self._login_as_freeipa_user("reviewer")
-
-        with patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user):
+        with patch_freeipa_users(reviewer, alice):
             with patch.object(FreeIPAUser, "remove_from_group", autospec=True) as remove_mock:
                 resp = self.client.post(
-                    reverse("membership-terminate", args=[membership.pk]),
+                    reverse("api-membership-terminate", args=[membership.pk]),
                     data={"confirm": "alice"},
-                    follow=False,
                 )
 
-        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp.json(), {"ok": True})
         remove_mock.assert_called_once()
         _, remove_kwargs = remove_mock.call_args
         self.assertEqual(remove_kwargs["group_name"], "almalinux-individual")
@@ -135,24 +128,16 @@ class MembershipGroupSyncLifecycleTests(TestCase):
             },
         )
 
-        def _get_user(username: str, **_kwargs: object) -> FreeIPAUser | None:
-            if username == "reviewer":
-                return reviewer
-            if username == "bob":
-                return bob
-            return None
+        login_as_freeipa(self.client, "reviewer")
 
-        self._login_as_freeipa_user("reviewer")
-
-        with patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user):
+        with patch_freeipa_users(reviewer, bob):
             with patch.object(FreeIPAUser, "remove_from_group", autospec=True) as remove_mock:
                 resp = self.client.post(
-                    reverse("membership-terminate", args=[Membership.objects.get(target_organization=org).pk]),
+                    reverse("api-membership-terminate", args=[Membership.objects.get(target_organization=org).pk]),
                     data={"confirm": org.name},
-                    follow=False,
                 )
 
-        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp.json(), {"ok": True})
         remove_mock.assert_called_once()
         _, remove_kwargs = remove_mock.call_args
         self.assertEqual(remove_kwargs["group_name"], "almalinux-gold")
@@ -202,24 +187,15 @@ class MembershipGroupSyncLifecycleTests(TestCase):
             },
         )
 
-        def _get_user(username: str, **_kwargs: object) -> FreeIPAUser | None:
-            if username == "reviewer":
-                return reviewer
-            if username == "bob":
-                return bob
-            if username == "alice":
-                return alice
-            return None
+        login_as_freeipa(self.client, "reviewer")
 
-        self._login_as_freeipa_user("reviewer")
-
-        with patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user):
+        with patch_freeipa_users(reviewer, bob, alice):
             with (
                 patch.object(FreeIPAUser, "remove_from_group", autospec=True) as remove_mock,
                 patch.object(FreeIPAUser, "add_to_group", autospec=True) as add_mock,
             ):
                 resp = self.client.post(
-                    reverse("organization-edit", args=[org.pk]),
+                    reverse("api-organization-edit", args=[org.pk]),
                     data={
                         "name": org.name,
                         "country_code": "US",
@@ -236,7 +212,7 @@ class MembershipGroupSyncLifecycleTests(TestCase):
                     follow=False,
                 )
 
-        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp.status_code, 200)
         remove_mock.assert_called_once()
         _, remove_kwargs = remove_mock.call_args
         self.assertEqual(remove_kwargs["group_name"], "almalinux-gold")

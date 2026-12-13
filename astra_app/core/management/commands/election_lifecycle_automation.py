@@ -19,7 +19,6 @@ class Command(BaseCommand):
 
     @override
     def add_arguments(self, parser) -> None:
-        parser.add_argument("--force", action="store_true")
         parser.add_argument("--dry-run", action="store_true")
 
     @override
@@ -31,9 +30,6 @@ class Command(BaseCommand):
         now = timezone.now()
         dry_run = bool(options["dry_run"])
         verbosity = int(options["verbosity"])
-        if bool(options["force"]):
-            logger.info("election_lifecycle_automation: force requested; lifecycle policy is unchanged")
-            self.stdout.write("--force does not override election lifecycle policy.")
         due_starts = list(Election.objects.active().filter(
             status=Election.Status.draft,
             auto_start_enabled=True,

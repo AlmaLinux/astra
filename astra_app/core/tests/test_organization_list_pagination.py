@@ -2,7 +2,6 @@ import datetime
 import json
 import re
 from unittest.mock import patch
-from urllib.parse import quote_plus
 
 from django.db import connection
 from django.test import TestCase
@@ -13,7 +12,6 @@ from django.utils import timezone
 from core.freeipa.user import FreeIPAUser
 from core.models import (
     AccountInvitation,
-    FreeIPAPermissionGrant,
     Membership,
     MembershipRequest,
     MembershipType,
@@ -26,7 +24,7 @@ from core.permissions import (
     ASTRA_VIEW_MEMBERSHIP,
     ASTRA_VIEW_USER_DIRECTORY,
 )
-from core.tests.utils_test_data import FAR_FUTURE
+from core.tests.utils_test_data import FAR_FUTURE, grant_permission, login_as_freeipa
 from core.views_organizations import _filter_organization_queryset_by_search
 
 
@@ -43,9 +41,6 @@ class OrganizationListPaginationTests(TestCase):
             rf"(?<![a-z0-9_])(?:\"|`|\[)?{escaped_table_name}(?:\"|`|\])?(?![a-z0-9_])"
         )
         return sum(1 for query in queries if table_pattern.search(query["sql"].lower()))
-
-    def _query_count_for_pattern(self, queries: list[dict[str, str]], pattern: re.Pattern[str]) -> int:
-        return sum(1 for query in queries if pattern.search(query["sql"].lower()))
 
     def _is_membership_family_c_query(self, sql: str) -> bool:
         normalized_sql = sql.lower()
@@ -124,11 +119,6 @@ class OrganizationListPaginationTests(TestCase):
 
         self.assertEqual(self._query_count_for_membership_family_c(queries), 2)
 
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def _ensure_org_membership_types(self) -> tuple[MembershipType, MembershipType]:
         MembershipTypeCategory.objects.update_or_create(
             pk="mirror",
@@ -166,35 +156,23 @@ class OrganizationListPaginationTests(TestCase):
         )
         return mirror_type, sponsor_type
 
-    def _get_organizations_render_context(self, response) -> dict[str, object]:
-        for context_layer in response.context:
-            if "sponsor_organizations" in context_layer and "mirror_organizations" in context_layer:
-                return context_layer
-        self.fail("Organizations render context was not found in response context layers")
+    def _get_cards(self, params: dict[str, str] | None = None) -> dict[str, object]:
+        response = self.client.get(reverse("api-organizations"), params or {})
+        self.assertEqual(response.status_code, 200)
+        return response.json()
 
-    def _assert_no_legacy_unified_context(self, response) -> None:
-        render_context = self._get_organizations_render_context(response)
-        for key in (
-            "organizations",
-            "page_obj",
-            "paginator",
-            "is_paginated",
-            "page_numbers",
-            "show_first",
-            "show_last",
-            "page_url_prefix",
-            "q",
-        ):
-            self.assertFalse(key in render_context, f"Legacy context key {key} is still present")
+    @staticmethod
+    def _names(payload: dict[str, object], card: str) -> list[str]:
+        return [item["name"] for item in payload[f"{card}_card"]["items"]]
+
+    @staticmethod
+    def _pagination(payload: dict[str, object], card: str) -> dict[str, object]:
+        return payload[f"{card}_card"]["pagination"]
 
     def test_organizations_list_paginates_with_stable_ordering(self) -> None:
         _, sponsor_type = self._ensure_org_membership_types()
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_VIEW_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="reviewer",
-        )
-        self._login_as_freeipa_user("reviewer")
+        grant_permission("reviewer", ASTRA_VIEW_MEMBERSHIP)
+        login_as_freeipa(self.client, "reviewer")
 
         for index in range(26):
             organization = Organization.objects.create(
@@ -209,37 +187,27 @@ class OrganizationListPaginationTests(TestCase):
         )
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
-            page_1_response = self.client.get(reverse("organizations"))
+            page_1 = self._get_cards()
 
-        self.assertEqual(page_1_response.status_code, 200)
-        self._assert_no_legacy_unified_context(page_1_response)
-        self.assertTrue(page_1_response.context["sponsor_is_paginated"])
-        self.assertEqual(page_1_response.context["sponsor_page_obj"].number, 1)
-        self.assertEqual(page_1_response.context["sponsor_paginator"].num_pages, 2)
+        self.assertEqual(self._pagination(page_1, "sponsor")["page"], 1)
+        self.assertEqual(self._pagination(page_1, "sponsor")["num_pages"], 2)
 
-        page_1_names = [org.name for org in page_1_response.context["sponsor_organizations"]]
+        page_1_names = self._names(page_1, "sponsor")
         expected_names = [f"Org {index:02d}" for index in range(26)]
-        per_page = page_1_response.context["sponsor_paginator"].per_page
+        per_page = len(page_1_names)
         self.assertEqual(page_1_names, expected_names[:per_page])
-        self.assertEqual(list(page_1_response.context["mirror_organizations"]), [])
+        self.assertEqual(self._names(page_1, "mirror"), [])
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
-            page_2_response = self.client.get(reverse("organizations"), {"page_sponsor": "2"})
+            page_2 = self._get_cards({"page_sponsor": "2"})
 
-        self.assertEqual(page_2_response.status_code, 200)
-        self.assertEqual(page_2_response.context["sponsor_page_obj"].number, 2)
+        self.assertEqual(self._pagination(page_2, "sponsor")["page"], 2)
+        self.assertEqual(self._names(page_2, "sponsor"), expected_names[per_page:])
 
-        page_2_names = [org.name for org in page_2_response.context["sponsor_organizations"]]
-        self.assertEqual(page_2_names, expected_names[per_page:])
-
-    def test_organizations_list_preserves_query_string_across_pagination(self) -> None:
+    def test_organizations_list_paginates_search_results(self) -> None:
         _, sponsor_type = self._ensure_org_membership_types()
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_VIEW_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="reviewer",
-        )
-        self._login_as_freeipa_user("reviewer")
+        grant_permission("reviewer", ASTRA_VIEW_MEMBERSHIP)
+        login_as_freeipa(self.client, "reviewer")
 
         for index in range(26):
             match_org = Organization.objects.create(
@@ -260,35 +228,24 @@ class OrganizationListPaginationTests(TestCase):
         )
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
-            page_1_response = self.client.get(
-                reverse("organizations"),
-                {"q_sponsor": "match", "q_mirror": "mirror-term", "page_mirror": "2"},
-            )
+            page_1 = self._get_cards({"q_sponsor": "match", "q_mirror": "mirror-term", "page_mirror": "2"})
 
-        self.assertEqual(page_1_response.status_code, 200)
-        self._assert_no_legacy_unified_context(page_1_response)
-        self.assertTrue(page_1_response.context["sponsor_is_paginated"])
-        self.assertEqual(page_1_response.context["sponsor_page_obj"].number, 1)
-        self.assertIn("q_sponsor=match", page_1_response.context["sponsor_page_url_prefix"])
-        self.assertIn("q_mirror=mirror-term", page_1_response.context["sponsor_page_url_prefix"])
-        self.assertIn("page_mirror=2", page_1_response.context["sponsor_page_url_prefix"])
+        self.assertEqual(page_1["sponsor_card"]["q"], "match")
+        self.assertEqual(page_1["mirror_card"]["q"], "mirror-term")
+        self.assertEqual(self._pagination(page_1, "sponsor")["page"], 1)
+        self.assertEqual(self._pagination(page_1, "sponsor")["num_pages"], 2)
+        per_page = len(self._names(page_1, "sponsor"))
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
-            page_2_response = self.client.get(
-                reverse("organizations"),
-                {"q_sponsor": "match", "page_sponsor": "2"},
-            )
+            page_2 = self._get_cards({"q_sponsor": "match", "page_sponsor": "2"})
 
-        self.assertEqual(page_2_response.status_code, 200)
-        self.assertEqual(page_2_response.context["sponsor_page_obj"].number, 2)
-        per_page = page_2_response.context["sponsor_paginator"].per_page
+        self.assertEqual(self._pagination(page_2, "sponsor")["page"], 2)
         expected_names = [f"Match Org {index:02d}" for index in range(26)]
-        page_2_names = [org.name for org in page_2_response.context["sponsor_organizations"]]
-        self.assertEqual(page_2_names, expected_names[per_page:])
+        self.assertEqual(self._names(page_2, "sponsor"), expected_names[per_page:])
 
     def test_organizations_list_non_manager_shows_only_claimed_orgs(self) -> None:
         mirror_type, sponsor_type = self._ensure_org_membership_types()
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
 
         claimed_mirror = Organization.objects.create(name="Claimed Mirror", representative="alice")
         claimed_sponsor = Organization.objects.create(name="Claimed Sponsor", representative="bob")
@@ -305,52 +262,17 @@ class OrganizationListPaginationTests(TestCase):
         )
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=representative):
-            page_1_response = self.client.get(reverse("organizations"))
+            payload = self._get_cards()
 
-        self.assertEqual(page_1_response.status_code, 200)
-        self._assert_no_legacy_unified_context(page_1_response)
-        self.assertFalse(page_1_response.context["sponsor_is_paginated"])
-        self.assertFalse(page_1_response.context["mirror_is_paginated"])
-        self.assertEqual(page_1_response.context["sponsor_page_obj"].number, 1)
-        self.assertEqual(page_1_response.context["mirror_page_obj"].number, 1)
-        lower_orgs = [
-            *page_1_response.context["sponsor_organizations"],
-            *page_1_response.context["mirror_organizations"],
-        ]
-        self.assertEqual(len(lower_orgs), 2)
-        self.assertTrue(all(organization.status == Organization.Status.active for organization in lower_orgs))
-
-    def test_organizations_split_card_context_is_authoritative(self) -> None:
-        _, sponsor_type = self._ensure_org_membership_types()
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_VIEW_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="reviewer",
-        )
-        self._login_as_freeipa_user("reviewer")
-
-        organization = Organization.objects.create(name="Sponsor Org", representative="rep")
-        Membership.objects.create(expires_at=FAR_FUTURE, target_organization=organization, membership_type=sponsor_type)
-
-        reviewer = FreeIPAUser(
-            "reviewer",
-            {"uid": ["reviewer"], "memberof_group": [], "c": ["US"]},
-        )
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
-            response = self.client.get(reverse("organizations"))
-
-        self.assertEqual(response.status_code, 200)
-        self._assert_no_legacy_unified_context(response)
+        for card in ("sponsor", "mirror"):
+            self.assertEqual(self._pagination(payload, card)["num_pages"], 1)
+        self.assertEqual(self._names(payload, "sponsor"), ["Claimed Sponsor"])
+        self.assertEqual(self._names(payload, "mirror"), ["Claimed Mirror"])
 
     def test_manager_can_filter_organizations_by_claimed_status_token(self) -> None:
         _, sponsor_type = self._ensure_org_membership_types()
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_CHANGE_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="manager",
-        )
-        self._login_as_freeipa_user("manager")
+        grant_permission("manager", ASTRA_CHANGE_MEMBERSHIP)
+        login_as_freeipa(self.client, "manager")
 
         acme_claimed = Organization.objects.create(
             name="Acme Claimed",
@@ -372,26 +294,15 @@ class OrganizationListPaginationTests(TestCase):
             {"uid": ["manager"], "memberof_group": [], "c": ["US"]},
         )
 
-        query = "is:claimed acme"
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=manager):
-            response = self.client.get(reverse("organizations"), {"q_sponsor": query})
+            payload = self._get_cards({"q_sponsor": "is:claimed acme"})
 
-        self.assertEqual(response.status_code, 200)
-        self._assert_no_legacy_unified_context(response)
-        self.assertEqual(
-            [organization.name for organization in response.context["sponsor_organizations"]],
-            ["Acme Claimed"],
-        )
-        self.assertIn(f"q_sponsor={quote_plus(query)}", response.context["sponsor_page_url_prefix"])
+        self.assertEqual(self._names(payload, "sponsor"), ["Acme Claimed"])
 
     def test_manager_can_filter_organizations_by_unclaimed_status_token(self) -> None:
         _, sponsor_type = self._ensure_org_membership_types()
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_CHANGE_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="manager",
-        )
-        self._login_as_freeipa_user("manager")
+        grant_permission("manager", ASTRA_CHANGE_MEMBERSHIP)
+        login_as_freeipa(self.client, "manager")
 
         acme_claimed = Organization.objects.create(
             name="Acme Claimed",
@@ -414,23 +325,14 @@ class OrganizationListPaginationTests(TestCase):
         )
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=manager):
-            response = self.client.get(reverse("organizations"), {"q_sponsor": "is:unclaimed acme"})
+            payload = self._get_cards({"q_sponsor": "is:unclaimed acme"})
 
-        self.assertEqual(response.status_code, 200)
-        self._assert_no_legacy_unified_context(response)
-        self.assertEqual(
-            [organization.name for organization in response.context["sponsor_organizations"]],
-            ["Acme Unclaimed"],
-        )
+        self.assertEqual(self._names(payload, "sponsor"), ["Acme Unclaimed"])
 
     def test_view_only_user_can_filter_by_claimed_status_token_only_query(self) -> None:
         _, sponsor_type = self._ensure_org_membership_types()
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_VIEW_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="reviewer",
-        )
-        self._login_as_freeipa_user("reviewer")
+        grant_permission("reviewer", ASTRA_VIEW_MEMBERSHIP)
+        login_as_freeipa(self.client, "reviewer")
 
         acme_claimed = Organization.objects.create(
             name="Acme Claimed",
@@ -453,23 +355,14 @@ class OrganizationListPaginationTests(TestCase):
         )
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
-            response = self.client.get(reverse("organizations"), {"q_sponsor": "is:claimed"})
+            payload = self._get_cards({"q_sponsor": "is:claimed"})
 
-        self.assertEqual(response.status_code, 200)
-        self._assert_no_legacy_unified_context(response)
-        self.assertEqual(
-            [organization.name for organization in response.context["sponsor_organizations"]],
-            ["Acme Claimed", "Bravo Claimed"],
-        )
+        self.assertEqual(self._names(payload, "sponsor"), ["Acme Claimed", "Bravo Claimed"])
 
     def test_view_only_user_gets_no_results_for_conflicting_status_tokens(self) -> None:
         _, sponsor_type = self._ensure_org_membership_types()
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_VIEW_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="reviewer",
-        )
-        self._login_as_freeipa_user("reviewer")
+        grant_permission("reviewer", ASTRA_VIEW_MEMBERSHIP)
+        login_as_freeipa(self.client, "reviewer")
 
         acme_claimed = Organization.objects.create(
             name="Acme Claimed",
@@ -488,23 +381,14 @@ class OrganizationListPaginationTests(TestCase):
         )
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
-            response = self.client.get(
-                reverse("organizations"),
-                {"q_sponsor": "is:claimed is:unclaimed"},
-            )
+            payload = self._get_cards({"q_sponsor": "is:claimed is:unclaimed"})
 
-        self.assertEqual(response.status_code, 200)
-        self._assert_no_legacy_unified_context(response)
-        self.assertEqual(list(response.context["sponsor_organizations"]), [])
+        self.assertEqual(self._names(payload, "sponsor"), [])
 
     def test_manager_treats_unknown_status_token_as_plain_text(self) -> None:
         _, sponsor_type = self._ensure_org_membership_types()
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_CHANGE_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="manager",
-        )
-        self._login_as_freeipa_user("manager")
+        grant_permission("manager", ASTRA_CHANGE_MEMBERSHIP)
+        login_as_freeipa(self.client, "manager")
 
         organization = Organization.objects.create(
             name="Acme Claimed",
@@ -518,19 +402,13 @@ class OrganizationListPaginationTests(TestCase):
         )
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=manager):
-            response = self.client.get(reverse("organizations"), {"q_sponsor": "is:pending acme"})
+            payload = self._get_cards({"q_sponsor": "is:pending acme"})
 
-        self.assertEqual(response.status_code, 200)
-        self._assert_no_legacy_unified_context(response)
-        self.assertEqual(list(response.context["sponsor_organizations"]), [])
+        self.assertEqual(self._names(payload, "sponsor"), [])
 
     def test_manager_can_filter_organizations_by_membership_type_tokens(self) -> None:
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_CHANGE_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="manager",
-        )
-        self._login_as_freeipa_user("manager")
+        grant_permission("manager", ASTRA_CHANGE_MEMBERSHIP)
+        login_as_freeipa(self.client, "manager")
 
         MembershipTypeCategory.objects.update_or_create(
             pk="mirror",
@@ -612,32 +490,14 @@ class OrganizationListPaginationTests(TestCase):
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=manager):
             for query, (expected_sponsor_names, expected_mirror_names) in expected_results.items():
                 with self.subTest(query=query):
-                    response = self.client.get(
-                        reverse("organizations"),
-                        {
-                            "q_sponsor": query,
-                            "q_mirror": query,
-                        },
-                    )
-                    self.assertEqual(response.status_code, 200)
-                    self._assert_no_legacy_unified_context(response)
-                    self.assertEqual(
-                        [organization.name for organization in response.context["sponsor_organizations"]],
-                        expected_sponsor_names,
-                    )
-                    self.assertEqual(
-                        [organization.name for organization in response.context["mirror_organizations"]],
-                        expected_mirror_names,
-                    )
+                    payload = self._get_cards({"q_sponsor": query, "q_mirror": query})
+                    self.assertEqual(self._names(payload, "sponsor"), expected_sponsor_names)
+                    self.assertEqual(self._names(payload, "mirror"), expected_mirror_names)
 
-    def test_legacy_q_and_page_params_fallback_to_sponsor_card(self) -> None:
+    def test_each_card_searches_and_pages_independently(self) -> None:
         mirror_type, sponsor_type = self._ensure_org_membership_types()
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_VIEW_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="reviewer",
-        )
-        self._login_as_freeipa_user("reviewer")
+        grant_permission("reviewer", ASTRA_VIEW_MEMBERSHIP)
+        login_as_freeipa(self.client, "reviewer")
 
         for index in range(26):
             sponsor_org = Organization.objects.create(name=f"Sponsor Org {index:02d}", representative=f"s-{index}")
@@ -651,41 +511,23 @@ class OrganizationListPaginationTests(TestCase):
         )
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
-            response = self.client.get(
-                reverse("organizations"),
-                {
-                    "q": "Sponsor Org",
-                    "page": "2",
-                    "q_mirror": "Mirror Org",
-                    "page_mirror": "2",
-                },
+            payload = self._get_cards(
+                {"q_sponsor": "Sponsor Org", "page_sponsor": "2", "q_mirror": "Mirror Org", "page_mirror": "2"}
             )
 
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.context["q_sponsor"], "Sponsor Org")
-        self.assertEqual(response.context["q_mirror"], "Mirror Org")
-        self.assertEqual(response.context["sponsor_page_obj"].number, 2)
-        self.assertEqual(response.context["mirror_page_obj"].number, 2)
-        per_page = response.context["sponsor_paginator"].per_page
-        expected_tail = [f"Sponsor Org {index:02d}" for index in range(per_page, 26)]
-        self.assertEqual([org.name for org in response.context["sponsor_organizations"]], expected_tail)
-        expected_mirror_tail = [f"Mirror Org {index:02d}" for index in range(per_page, 26)]
-        self.assertEqual([org.name for org in response.context["mirror_organizations"]], expected_mirror_tail)
-
-        self.assertIn("q_sponsor=Sponsor+Org", response.context["sponsor_page_url_prefix"])
-        self.assertIn("q_mirror=Mirror+Org", response.context["sponsor_page_url_prefix"])
-        self.assertIn("page_mirror=2", response.context["sponsor_page_url_prefix"])
-        self.assertNotIn("q=Sponsor+Org", response.context["sponsor_page_url_prefix"])
-        self.assertNotIn("&page=2", response.context["sponsor_page_url_prefix"])
+        self.assertEqual(payload["sponsor_card"]["q"], "Sponsor Org")
+        self.assertEqual(payload["mirror_card"]["q"], "Mirror Org")
+        self.assertEqual(self._pagination(payload, "sponsor")["page"], 2)
+        self.assertEqual(self._pagination(payload, "mirror")["page"], 2)
+        sponsor_pagination = self._pagination(payload, "sponsor")
+        first_index = (sponsor_pagination["page"] - 1) * sponsor_pagination["page_size"]
+        self.assertEqual(self._names(payload, "sponsor"), [f"Sponsor Org {index:02d}" for index in range(first_index, 26)])
+        self.assertEqual(self._names(payload, "mirror"), [f"Mirror Org {index:02d}" for index in range(first_index, 26)])
 
     def test_mirror_search_filters_only_mirror_results(self) -> None:
         mirror_type, sponsor_type = self._ensure_org_membership_types()
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_VIEW_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="reviewer",
-        )
-        self._login_as_freeipa_user("reviewer")
+        grant_permission("reviewer", ASTRA_VIEW_MEMBERSHIP)
+        login_as_freeipa(self.client, "reviewer")
 
         sponsor_alpha = Organization.objects.create(name="Sponsor Alpha", representative="s-alpha")
         sponsor_beta = Organization.objects.create(name="Sponsor Beta", representative="s-beta")
@@ -703,22 +545,15 @@ class OrganizationListPaginationTests(TestCase):
         )
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
-            response = self.client.get(reverse("organizations"), {"q_mirror": "Match"})
+            payload = self._get_cards({"q_mirror": "Match"})
 
-        self.assertEqual(response.status_code, 200)
-        sponsor_names = {organization.name for organization in response.context["sponsor_organizations"]}
-        mirror_names = {organization.name for organization in response.context["mirror_organizations"]}
-        self.assertEqual(sponsor_names, {"Sponsor Alpha", "Sponsor Beta"})
-        self.assertEqual(mirror_names, {"Mirror Match"})
+        self.assertEqual(self._names(payload, "sponsor"), ["Sponsor Alpha", "Sponsor Beta"])
+        self.assertEqual(self._names(payload, "mirror"), ["Mirror Match"])
 
     def test_sponsor_search_matches_representative_display_name(self) -> None:
         _mirror_type, sponsor_type = self._ensure_org_membership_types()
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_VIEW_USER_DIRECTORY,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="alice",
-        )
-        self._login_as_freeipa_user("alice")
+        grant_permission("alice", ASTRA_VIEW_USER_DIRECTORY)
+        login_as_freeipa(self.client, "alice")
 
         matched_org = Organization.objects.create(name="Infra Services", representative="alice")
         other_org = Organization.objects.create(name="Other Services", representative="bob")
@@ -746,15 +581,13 @@ class OrganizationListPaginationTests(TestCase):
                 ],
             ),
         ):
-            response = self.client.get(reverse("organizations"), {"q_sponsor": "Example"})
+            payload = self._get_cards({"q_sponsor": "Example"})
 
-        self.assertEqual(response.status_code, 200)
-        sponsor_names = [organization.name for organization in response.context["sponsor_organizations"]]
-        self.assertEqual(sponsor_names, ["Infra Services"])
+        self.assertEqual(self._names(payload, "sponsor"), ["Infra Services"])
 
     def test_sponsor_search_does_not_lookup_representatives_without_directory_access(self) -> None:
         _mirror_type, sponsor_type = self._ensure_org_membership_types()
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
 
         matched_org = Organization.objects.create(name="Infra Services", representative="alice")
         Membership.objects.create(expires_at=FAR_FUTURE, target_organization=matched_org, membership_type=sponsor_type)
@@ -771,11 +604,9 @@ class OrganizationListPaginationTests(TestCase):
                 side_effect=AssertionError("directory lookup should not run without user-directory access"),
             ),
         ):
-            response = self.client.get(reverse("organizations"), {"q_sponsor": "Example"})
+            payload = self._get_cards({"q_sponsor": "Example"})
 
-        self.assertEqual(response.status_code, 200)
-        sponsor_names = [organization.name for organization in response.context["sponsor_organizations"]]
-        self.assertEqual(sponsor_names, [])
+        self.assertEqual(self._names(payload, "sponsor"), [])
 
     def test_filter_organization_queryset_by_search_is_input_driven_for_representatives(self) -> None:
         Organization.objects.create(name="Infra Services", representative="alice")
@@ -822,12 +653,8 @@ class OrganizationListPaginationTests(TestCase):
             enabled=True,
         )
 
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_VIEW_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="reviewer",
-        )
-        self._login_as_freeipa_user("reviewer")
+        grant_permission("reviewer", ASTRA_VIEW_MEMBERSHIP)
+        login_as_freeipa(self.client, "reviewer")
 
         org = Organization.objects.create(name="Badge Order Org", representative="org-rep")
         Membership.objects.create(expires_at=FAR_FUTURE, target_organization=org, membership_type=mirror_priority)
@@ -846,7 +673,7 @@ class OrganizationListPaginationTests(TestCase):
         sponsor_item = next(
             item for item in payload["sponsor_card"]["items"] if item["name"] == "Badge Order Org"
         )
-        badge_labels = [badge["label"] for badge in sponsor_item["memberships"]]
+        badge_labels = [badge["name"] for badge in sponsor_item["memberships"]]
         sponsor_position = badge_labels.index("Sponsor Priority Badge")
         mirror_position = badge_labels.index("Mirror Priority Badge")
         self.assertLess(
@@ -857,12 +684,8 @@ class OrganizationListPaginationTests(TestCase):
 
     def test_organizations_api_keeps_membership_review_query_families_constant(self) -> None:
         mirror_type, sponsor_type = self._ensure_org_membership_types()
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_ADD_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="reviewer",
-        )
-        self._login_as_freeipa_user("reviewer")
+        grant_permission("reviewer", ASTRA_ADD_MEMBERSHIP)
+        login_as_freeipa(self.client, "reviewer")
 
         MembershipRequest.objects.create(
             requested_username="pending-user",

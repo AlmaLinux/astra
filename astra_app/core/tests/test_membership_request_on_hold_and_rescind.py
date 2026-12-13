@@ -1,10 +1,8 @@
 
 import json
 from unittest.mock import patch
-from urllib.parse import parse_qs, urlparse
 
 from django.conf import settings
-from django.contrib.messages import get_messages
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -19,7 +17,12 @@ from core.permissions import (
     ASTRA_DELETE_MEMBERSHIP,
     ASTRA_VIEW_MEMBERSHIP,
 )
-from core.tests.utils_test_data import ensure_core_categories, ensure_email_templates
+from core.tests.utils_test_data import (
+    ensure_core_categories,
+    ensure_email_templates,
+    grant_permission,
+    login_as_freeipa,
+)
 
 
 class MembershipRequestOnHoldAndRescindTests(TestCase):
@@ -40,16 +43,11 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             ASTRA_VIEW_MEMBERSHIP,
             ASTRA_ADD_SEND_MAIL,
         ):
-            FreeIPAPermissionGrant.objects.get_or_create(
-                permission=perm,
+            grant_permission(
+                settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
+                perm,
                 principal_type=FreeIPAPermissionGrant.PrincipalType.group,
-                principal_name=settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
             )
-
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
 
     def _get_freeipa_user(self, username: str, **_kwargs) -> FreeIPAUser | None:
         return self._freeipa_users.get(str(username))
@@ -111,7 +109,7 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             first_name="Alice",
             last_name="User",
         )
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
 
         response = self.client.get(reverse("api-membership-request-detail", args=[req.pk]))
 
@@ -125,7 +123,7 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             ["q_domain", "q_pull_request", "q_additional_information"],
         )
 
-    def test_self_service_on_hold_post_compatibility_mode_returns_field_errors(self) -> None:
+    def test_self_service_resubmit_api_returns_field_errors(self) -> None:
         from core.models import MembershipType
 
         MembershipType.objects.update_or_create(
@@ -155,26 +153,25 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             first_name="Alice",
             last_name="User",
         )
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
 
         response = self.client.post(
-            reverse("membership-request-detail", args=[req.pk]),
+            reverse("api-membership-request-resubmit", args=[req.pk]),
             data={
                 "q_domain": "not a url",
                 "q_pull_request": "https://github.com/AlmaLinux/mirrors/pull/123",
                 "q_additional_information": "Updated details.",
             },
-            HTTP_X_ASTRA_COMPATIBILITY_MODE="json",
         )
 
         self.assertEqual(response.status_code, 400)
         payload = response.json()
         self.assertFalse(payload["ok"])
-        self.assertEqual(payload["redirect_url"], None)
-        self.assertIn("q_domain", payload["field_errors"])
-        self.assertEqual(payload["non_field_errors"], [])
+        self.assertEqual(list(payload["errors"]), ["q_domain"])
+        req.refresh_from_db()
+        self.assertEqual(req.status, MembershipRequest.Status.on_hold)
 
-    def test_self_service_on_hold_post_compatibility_mode_returns_reread_on_success(self) -> None:
+    def test_self_service_resubmit_api_returns_ok_and_moves_request_to_pending(self) -> None:
         from core.models import MembershipType
 
         MembershipType.objects.update_or_create(
@@ -204,23 +201,62 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             first_name="Alice",
             last_name="User",
         )
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
 
         response = self.client.post(
-            reverse("membership-request-detail", args=[req.pk]),
+            reverse("api-membership-request-resubmit", args=[req.pk]),
             data={
                 "q_domain": "mirror.example.org",
                 "q_pull_request": "https://github.com/AlmaLinux/mirrors/pull/456",
                 "q_additional_information": "Updated details.",
             },
-            HTTP_X_ASTRA_COMPATIBILITY_MODE="json",
         )
 
         self.assertEqual(response.status_code, 200)
-        payload = response.json()
-        self.assertTrue(payload["ok"])
-        self.assertEqual(payload["redirect_url"], None)
-        self.assertEqual(payload["reread_targets"], ["detail"])
+        self.assertEqual(response.json(), {"ok": True})
+        req.refresh_from_db()
+        self.assertEqual(req.status, MembershipRequest.Status.pending)
+
+    def test_self_service_resubmit_api_rejects_get(self) -> None:
+        self._add_freeipa_user(username="alice", email="alice@example.com")
+        login_as_freeipa(self.client, "alice")
+
+        response = self.client.get(reverse("api-membership-request-resubmit", args=[1]))
+
+        self.assertEqual(response.status_code, 405)
+        self.assertFalse(response.json()["ok"])
+
+    def test_self_service_resubmit_api_hides_other_users_requests(self) -> None:
+        from core.models import MembershipType
+
+        MembershipType.objects.update_or_create(
+            code="individual",
+            defaults={
+                "name": "Individual",
+                "group_cn": "almalinux-individual",
+                "category_id": "individual",
+                "sort_order": 0,
+                "enabled": True,
+            },
+        )
+        req = MembershipRequest.objects.create(
+            requested_username="alice",
+            membership_type_id="individual",
+            status=MembershipRequest.Status.on_hold,
+            responses=[{"Contributions": "Old"}],
+        )
+        self._add_freeipa_user(username="alice", email="alice@example.com")
+        # The committee may view the request, but only its requester may answer the RFI.
+        self._add_freeipa_user(username="bob", email="bob@example.com", groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP])
+        login_as_freeipa(self.client, "bob")
+
+        response = self.client.post(reverse("api-membership-request-resubmit", args=[req.pk]), data={"q_contributions": "New"})
+
+        self.assertEqual(response.status_code, 404)
+        self.assertFalse(response.json()["ok"])
+        req.refresh_from_db()
+        self.assertEqual(req.status, MembershipRequest.Status.on_hold)
+        self.assertEqual(req.responses, [{"Contributions": "Old"}])
 
     def test_committee_requester_can_post_on_hold_rfi_response_in_individual_capacity(self) -> None:
         from core.models import MembershipType
@@ -252,25 +288,21 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             first_name="Alice",
             last_name="Committee",
         )
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
 
         response = self.client.post(
-            reverse("membership-request-detail", args=[req.pk]),
+            reverse("api-membership-request-resubmit", args=[req.pk]),
             data={
                 "q_domain": "mirror.example.org",
                 "q_pull_request": "https://github.com/AlmaLinux/mirrors/pull/456",
                 "q_additional_information": "Updated details.",
             },
-            HTTP_X_ASTRA_COMPATIBILITY_MODE="json",
         )
 
         self.assertEqual(response.status_code, 200)
-        payload = response.json()
-        self.assertTrue(payload["ok"])
-        self.assertEqual(payload["redirect_url"], None)
-        self.assertEqual(payload["reread_targets"], ["detail"])
+        self.assertEqual(response.json(), {"ok": True})
 
-    def test_self_service_on_hold_invalid_html_post_keeps_detail_shell_with_initial_payload(self) -> None:
+    def test_membership_request_detail_page_is_get_only(self) -> None:
         from core.models import MembershipType
 
         MembershipType.objects.update_or_create(
@@ -300,21 +332,20 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             first_name="Alice",
             last_name="User",
         )
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
 
         response = self.client.post(
             reverse("membership-request-detail", args=[req.pk]),
             data={
-                "q_domain": "not a url",
-                "q_pull_request": "https://github.com/AlmaLinux/mirrors/pull/123",
+                "q_domain": "mirror.example.org",
+                "q_pull_request": "https://github.com/AlmaLinux/mirrors/pull/456",
                 "q_additional_information": "Updated details.",
             },
         )
 
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'data-membership-request-detail-root=""')
-        self.assertContains(response, 'data-membership-request-detail-initial-payload')
-        self.assertNotContains(response, 'id="membership-request-form"')
+        self.assertEqual(response.status_code, 405)
+        req.refresh_from_db()
+        self.assertEqual(req.status, MembershipRequest.Status.on_hold)
 
     def test_committee_can_rfi_request_sets_on_hold_sends_email_and_logs(self) -> None:
         from core.models import MembershipLog, MembershipType, Note
@@ -347,7 +378,7 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             last_name="User",
         )
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         email = Email.objects.create(
             from_email="noreply@example.com",
@@ -361,12 +392,11 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
 
         with patch("core.membership_request_workflow.queue_templated_email", autospec=True, return_value=email) as send_mock:
             resp = self.client.post(
-                reverse("membership-request-rfi", args=[req.pk]),
+                reverse("api-membership-request-rfi", args=[req.pk]),
                 data={"rfi_message": "Please clarify your contributions."},
-                follow=False,
             )
 
-        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp.status_code, 200)
         req.refresh_from_db()
         self.assertEqual(req.status, MembershipRequest.Status.on_hold)
         self.assertIsNotNone(req.on_hold_at)
@@ -411,7 +441,7 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         self.assertEqual(kwargs["template_name"], settings.MEMBERSHIP_REQUEST_RFI_EMAIL_TEMPLATE_NAME)
         self.assertIn("rfi_message", kwargs["context"])
         self.assertIn("application_url", kwargs["context"])
-        self.assertTrue(kwargs["context"]["application_url"].endswith(reverse("membership-request-self", args=[req.pk])))
+        self.assertTrue(kwargs["context"]["application_url"].endswith(reverse("membership-request-detail", args=[req.pk])))
 
     def test_committee_rfi_is_idempotent_for_on_hold(self) -> None:
         from core.models import MembershipLog, MembershipType
@@ -450,7 +480,7 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             last_name="User",
         )
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         existing_logs = MembershipLog.objects.filter(
             membership_request=req,
@@ -459,12 +489,11 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
 
         with patch("core.membership_request_workflow.queue_templated_email", autospec=True) as send_mock:
             resp = self.client.post(
-                reverse("membership-request-rfi", args=[req.pk]),
+                reverse("api-membership-request-rfi", args=[req.pk]),
                 data={"rfi_message": "Already on hold."},
-                follow=False,
             )
 
-        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp.status_code, 200)
         req.refresh_from_db()
         self.assertEqual(req.status, MembershipRequest.Status.on_hold)
 
@@ -508,19 +537,18 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             last_name="User",
         )
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with (
             patch("core.membership_request_workflow.queue_templated_email", autospec=True) as send_mock,
             self.assertLogs("core.membership_request_workflow", level="WARNING") as captured,
         ):
             resp = self.client.post(
-                reverse("membership-request-rfi", args=[req.pk]),
+                reverse("api-membership-request-rfi", args=[req.pk]),
                 data={"rfi_message": "Please add details."},
-                follow=False,
             )
 
-        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp.status_code, 200)
         req.refresh_from_db()
         self.assertEqual(req.status, MembershipRequest.Status.on_hold)
         send_mock.assert_not_called()
@@ -544,8 +572,8 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         self._add_freeipa_user(username="alice", email="alice@example.com")
         self._add_freeipa_user(username="bob", email="bob@example.com")
 
-        self._login_as_freeipa_user("bob")
-        resp = self.client.get(reverse("membership-request-self", args=[req.pk]))
+        login_as_freeipa(self.client, "bob")
+        resp = self.client.get(reverse("membership-request-detail", args=[req.pk]))
         self.assertEqual(resp.status_code, 404)
 
     def test_user_can_view_pending_request_but_cannot_edit(self) -> None:
@@ -570,8 +598,8 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
 
         self._add_freeipa_user(username="alice", email="alice@example.com")
 
-        self._login_as_freeipa_user("alice")
-        resp_get = self.client.get(reverse("membership-request-self", args=[req.pk]))
+        login_as_freeipa(self.client, "alice")
+        resp_get = self.client.get(reverse("membership-request-detail", args=[req.pk]))
         self.assertEqual(resp_get.status_code, 200)
         self.assertContains(resp_get, 'data-membership-request-detail-root=""')
         payload = self._detail_api_payload(req.pk)
@@ -579,11 +607,11 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         self.assertIsNone(payload["self_service"]["form"])
 
         resp_post = self.client.post(
-            reverse("membership-request-self", args=[req.pk]),
+            reverse("api-membership-request-resubmit", args=[req.pk]),
             data={"q_contributions": "New"},
-            follow=False,
         )
-        self.assertEqual(resp_post.status_code, 403)
+        self.assertEqual(resp_post.status_code, 400)
+        self.assertEqual(resp_post.json()["errors"], {"__all__": ["Only on-hold requests can be resubmitted"]})
 
         req.refresh_from_db()
         self.assertEqual(req.status, MembershipRequest.Status.pending)
@@ -610,7 +638,7 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         )
 
         self._add_freeipa_user(username="alice", email="alice@example.com")
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
 
         response = self.client.get(reverse("membership-request-detail-legacy", args=[req.pk]), follow=False)
 
@@ -641,9 +669,9 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         )
 
         self._add_freeipa_user(username="alice", email="alice@example.com")
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
 
-        resp = self.client.get(reverse("membership-request-self", args=[req.pk]))
+        resp = self.client.get(reverse("membership-request-detail", args=[req.pk]))
 
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, 'data-membership-request-detail-root=""')
@@ -691,15 +719,14 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             last_name="User",
         )
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         with patch("core.membership_request_workflow.queue_templated_email", autospec=True):
             resp = self.client.post(
-                reverse("membership-request-reject", args=[req.pk]),
+                reverse("api-membership-request-reject", args=[req.pk]),
                 data={"reason": "No."},
-                follow=False,
             )
 
-        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp.status_code, 200)
 
         req.refresh_from_db()
         self.assertEqual(req.status, MembershipRequest.Status.rejected)
@@ -743,16 +770,17 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             last_name="User",
         )
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with patch("core.views_membership.committee.approve_membership_request", autospec=True) as approve_mock:
             resp = self.client.post(
-                reverse("membership-request-approve", args=[req.pk]),
-                data={},
-                follow=False,
+                reverse("api-membership-request-approve", args=[req.pk]),
+                data={"custom_email": "1"},
             )
 
-        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp.status_code, 200)
+        # Nothing to write a custom email about: the request was approved before.
+        self.assertEqual(resp.json(), {"ok": True, "message": "Request for alice is already approved."})
         approve_mock.assert_not_called()
 
     def test_committee_can_approve_on_hold_request_and_records_override_note(self) -> None:
@@ -792,7 +820,7 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             last_name="User",
         )
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with (
             patch(
@@ -803,12 +831,12 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             patch("core.membership_request_workflow.queue_templated_email", autospec=True),
         ):
             resp = self.client.post(
-                reverse("membership-request-approve-on-hold", args=[req.pk]),
+                reverse("api-membership-request-approve-on-hold", args=[req.pk]),
                 data={"justification": "Agreement evidence verified by committee."},
-                follow=False,
             )
 
-        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["ok"], True)
 
         req.refresh_from_db()
         self.assertEqual(req.status, MembershipRequest.Status.approved)
@@ -858,14 +886,13 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             last_name="Sider",
         )
 
-        self._login_as_freeipa_user("outsider")
+        login_as_freeipa(self.client, "outsider")
         resp = self.client.post(
-            reverse("membership-request-approve-on-hold", args=[req.pk]),
+            reverse("api-membership-request-approve-on-hold", args=[req.pk]),
             data={"justification": "Not allowed"},
-            follow=False,
         )
 
-        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp.status_code, 403)
         req.refresh_from_db()
         self.assertEqual(req.status, MembershipRequest.Status.on_hold)
 
@@ -899,20 +926,16 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             last_name="User",
         )
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with patch("core.views_membership.committee.approve_on_hold_membership_request", autospec=True) as approve_mock:
             resp = self.client.post(
-                reverse("membership-request-approve-on-hold", args=[req.pk]),
+                reverse("api-membership-request-approve-on-hold", args=[req.pk]),
                 data={},
-                follow=True,
             )
 
-        self.assertEqual(resp.status_code, 200)
-        self.assertIn(
-            "Override justification is required.",
-            [str(message.message) for message in get_messages(resp.wsgi_request)],
-        )
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(resp.json()["error"], "Override justification is required.")
 
         req.refresh_from_db()
         self.assertEqual(req.status, MembershipRequest.Status.on_hold)
@@ -949,20 +972,16 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             last_name="User",
         )
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with patch("core.views_membership.committee.approve_on_hold_membership_request", autospec=True) as approve_mock:
             resp = self.client.post(
-                reverse("membership-request-approve-on-hold", args=[req.pk]),
+                reverse("api-membership-request-approve-on-hold", args=[req.pk]),
                 data={"justification": "Already approved guard should short-circuit."},
-                follow=True,
             )
 
         self.assertEqual(resp.status_code, 200)
-        self.assertIn(
-            "Request for alice is already approved.",
-            [str(message.message) for message in get_messages(resp.wsgi_request)],
-        )
+        self.assertEqual(resp.json()["message"], "Request for alice is already approved.")
 
         req.refresh_from_db()
         self.assertEqual(req.status, MembershipRequest.Status.approved)
@@ -1005,7 +1024,7 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             last_name="User",
         )
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         resp = self.client.get(reverse("membership-request-detail", args=[req.pk]))
 
@@ -1016,16 +1035,14 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         self.assertEqual(
             payload["committee"]["actions"],
             {
-                "canRequestInfo": True,
-                "showOnHoldApprove": True,
-                "canSetDues": True,
+                "can_request_info": True,
+                "show_on_hold_approve": True,
+                "can_set_dues": True,
             },
         )
         self.assertContains(resp, f'data-membership-request-detail-approve-on-hold-url="{approve_url}"')
-        # Form routes that approve/reject/RFI without emailing, then open Send Mail.
-        for action in ("approve", "reject", "rfi"):
-            custom_email_url = reverse(f"membership-request-{action}", args=[req.pk])
-            self.assertContains(resp, f'data-membership-request-detail-{action}-custom-email-url="{custom_email_url}"')
+        # Where the approve/reject/RFI custom-email flow continues.
+        self.assertContains(resp, f'data-membership-request-detail-send-mail-url="{reverse("send-mail")}"')
 
     def test_committee_cannot_use_on_hold_override_for_pending_request(self) -> None:
         from core.models import MembershipType
@@ -1063,15 +1080,14 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             last_name="User",
         )
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         resp = self.client.post(
-            reverse("membership-request-approve-on-hold", args=[req.pk]),
+            reverse("api-membership-request-approve-on-hold", args=[req.pk]),
             data={"justification": "Should fail for non-on-hold requests."},
-            follow=False,
         )
 
-        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp.status_code, 400)
         req.refresh_from_db()
         self.assertEqual(req.status, MembershipRequest.Status.pending)
 
@@ -1106,16 +1122,16 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             last_name="User",
         )
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with patch("core.views_membership.committee.reject_membership_request", autospec=True) as reject_mock:
             resp = self.client.post(
-                reverse("membership-request-reject", args=[req.pk]),
-                data={"reason": "No."},
-                follow=False,
+                reverse("api-membership-request-reject", args=[req.pk]),
+                data={"reason": "No.", "custom_email": "1"},
             )
 
-        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp.status_code, 200)
+        self.assertNotIn("send_mail", resp.json())
         reject_mock.assert_not_called()
 
     def test_committee_ignore_is_idempotent_for_ignored(self) -> None:
@@ -1149,16 +1165,13 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             last_name="User",
         )
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with patch("core.views_membership.committee.ignore_membership_request", autospec=True) as ignore_mock:
-            resp = self.client.post(
-                reverse("membership-request-ignore", args=[req.pk]),
-                data={},
-                follow=False,
-            )
+            resp = self.client.post(reverse("api-membership-request-ignore", args=[req.pk]))
 
-        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["message"], "Request for alice is already ignored.")
         ignore_mock.assert_not_called()
 
     def test_reject_preserves_original_org_request_responses(self) -> None:
@@ -1200,15 +1213,14 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             last_name="Rep",
         )
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         with patch("core.membership_request_workflow.queue_templated_email", autospec=True):
             resp = self.client.post(
-                reverse("membership-request-reject", args=[req.pk]),
+                reverse("api-membership-request-reject", args=[req.pk]),
                 data={"reason": "No."},
-                follow=False,
             )
 
-        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp.status_code, 200)
 
         req.refresh_from_db()
         self.assertEqual(req.status, MembershipRequest.Status.rejected)
@@ -1251,16 +1263,15 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
 
         self._add_freeipa_user(username="bob", email="bob@example.com")
 
-        self._login_as_freeipa_user("bob")
+        login_as_freeipa(self.client, "bob")
         resp_post = self.client.post(
-            reverse("membership-request-self", args=[req.pk]),
+            reverse("api-membership-request-resubmit", args=[req.pk]),
             data={
                 "q_additional_information": "New",
             },
-            follow=False,
         )
 
-        self.assertEqual(resp_post.status_code, 302)
+        self.assertEqual(resp_post.status_code, 200)
         req.refresh_from_db()
         self.assertEqual(req.status, MembershipRequest.Status.pending)
         self.assertIsNone(req.on_hold_at)
@@ -1303,17 +1314,16 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
                     responses=[{legacy_label: "Same details"}],
                 )
 
-                self._login_as_freeipa_user(representative_username)
+                login_as_freeipa(self.client, representative_username)
                 resp_post = self.client.post(
-                    reverse("membership-request-self", args=[req.pk]),
+                    reverse("api-membership-request-resubmit", args=[req.pk]),
                     data={
                         "q_additional_information": "Same details",
                     },
-                    follow=False,
                 )
 
-                self.assertEqual(resp_post.status_code, 200)
-                self.assertContains(resp_post, "Please update your request before resubmitting it")
+                self.assertEqual(resp_post.status_code, 400)
+                self.assertIn("Please update your request before resubmitting it", resp_post.json()["errors"]["__all__"][0])
 
                 req.refresh_from_db()
                 self.assertEqual(req.status, MembershipRequest.Status.on_hold)
@@ -1348,17 +1358,16 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         )
 
         self._add_freeipa_user(username="bob-canonical", email="bob-canonical@example.com")
-        self._login_as_freeipa_user("bob-canonical")
+        login_as_freeipa(self.client, "bob-canonical")
         resp_post = self.client.post(
-            reverse("membership-request-self", args=[req.pk]),
+            reverse("api-membership-request-resubmit", args=[req.pk]),
             data={
                 "q_additional_information": "Same details",
             },
-            follow=False,
         )
 
-        self.assertEqual(resp_post.status_code, 200)
-        self.assertContains(resp_post, "Please update your request before resubmitting it")
+        self.assertEqual(resp_post.status_code, 400)
+        self.assertIn("Please update your request before resubmitting it", resp_post.json()["errors"]["__all__"][0])
 
         req.refresh_from_db()
         self.assertEqual(req.status, MembershipRequest.Status.on_hold)
@@ -1399,7 +1408,7 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         )
 
         self._add_freeipa_user(username="alice", email="alice@example.com")
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
 
         detail_payload = self._detail_api_payload(req.pk)
         form_fields = {
@@ -1411,16 +1420,15 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         self.assertEqual(form_fields["q_additional_information"]["value"], "Newer note")
 
         resp_post = self.client.post(
-            reverse("membership-request-self", args=[req.pk]),
+            reverse("api-membership-request-resubmit", args=[req.pk]),
             data={
                 "q_domain": "https://mirror.example.org",
                 "q_pull_request": "https://github.com/AlmaLinux/mirrors/pull/123",
                 "q_additional_information": "Newest note",
             },
-            follow=False,
         )
 
-        self.assertEqual(resp_post.status_code, 302)
+        self.assertEqual(resp_post.status_code, 200)
         req.refresh_from_db()
         self.assertEqual(req.status, MembershipRequest.Status.pending)
         self.assertIsNone(req.on_hold_at)
@@ -1464,7 +1472,7 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         )
 
         self._add_freeipa_user(username="alice", email="alice@example.com")
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
 
         detail_payload = self._detail_api_payload(req.pk)
         form_fields = {
@@ -1499,7 +1507,7 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         )
 
         self._add_freeipa_user(username="bob", email="bob@example.com")
-        self._login_as_freeipa_user("bob")
+        login_as_freeipa(self.client, "bob")
 
         detail_payload = self._detail_api_payload(req.pk)
         matching_row = next(
@@ -1537,7 +1545,7 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         )
 
         self._add_freeipa_user(username="bob-canonical", email="bob-canonical@example.com")
-        self._login_as_freeipa_user("bob-canonical")
+        login_as_freeipa(self.client, "bob-canonical")
 
         detail_payload = self._detail_api_payload(req.pk)
         matching_row = next(
@@ -1571,18 +1579,17 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
 
         self._add_freeipa_user(username="alice", email="alice@example.com")
 
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
 
         resp_post = self.client.post(
-            reverse("membership-request-self", args=[req.pk]),
+            reverse("api-membership-request-resubmit", args=[req.pk]),
             data={
                 "q_contributions": "Updated",
                 "q_additional_information": "More details.",
             },
-            follow=False,
         )
 
-        self.assertEqual(resp_post.status_code, 302)
+        self.assertEqual(resp_post.status_code, 200)
         req.refresh_from_db()
         self.assertEqual(req.status, MembershipRequest.Status.pending)
         self.assertIsNone(req.on_hold_at)
@@ -1628,18 +1635,17 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         )
 
         self._add_freeipa_user(username="alice", email="alice@example.com")
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
 
         resp_post = self.client.post(
-            reverse("membership-request-self", args=[req.pk]),
+            reverse("api-membership-request-resubmit", args=[req.pk]),
             data={
                 "q_contributions": "Updated",
                 "q_additional_information": "Updated details",
             },
-            follow=False,
         )
 
-        self.assertEqual(resp_post.status_code, 302)
+        self.assertEqual(resp_post.status_code, 200)
 
         note = Note.objects.get(
             membership_request=req,
@@ -1652,8 +1658,6 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         old_snapshot = note.action["old_responses"]
         self.assertEqual(old_snapshot[0]["Contributions"], "Old")
         self.assertEqual(old_snapshot[1]["Additional information"], long_old_text)
-        self.assertNotIn("new_responses", note.action)
-        self.assertNotIn("schema_version", note.action)
 
     def test_user_cannot_resubmit_on_hold_request_without_changes(self) -> None:
         from core.models import MembershipType
@@ -1678,22 +1682,19 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
 
         self._add_freeipa_user(username="alice", email="alice@example.com")
 
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
         resp_post = self.client.post(
-            reverse("membership-request-self", args=[req.pk]),
+            reverse("api-membership-request-resubmit", args=[req.pk]),
             data={
                 "q_contributions": "Same",
                 "q_additional_information": "",
             },
-            follow=False,
         )
 
-        self.assertEqual(resp_post.status_code, 200)
-        self.assertContains(resp_post, "Please update your request before resubmitting it")
-        self.assertNotContains(resp_post, "['")
-        self.assertContains(resp_post, 'data-membership-request-detail-root=""')
-        self.assertContains(resp_post, 'data-membership-request-detail-initial-payload')
-        self.assertNotContains(resp_post, 'id="membership-request-form"')
+        self.assertEqual(resp_post.status_code, 400)
+        [form_error] = resp_post.json()["errors"]["__all__"]
+        self.assertIn("Please update your request before resubmitting it", form_error)
+        self.assertNotIn("['", form_error)
 
         req.refresh_from_db()
         self.assertEqual(req.status, MembershipRequest.Status.on_hold)
@@ -1723,9 +1724,9 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         )
 
         self._add_freeipa_user(username="alice", email="alice@example.com")
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
 
-        resp = self.client.get(reverse("membership-request-self", args=[req.pk]))
+        resp = self.client.get(reverse("membership-request-detail", args=[req.pk]))
         self.assertEqual(resp.status_code, 200)
         payload = self._detail_api_payload(req.pk)
         self.assertContains(resp, 'data-membership-request-detail-root=""')
@@ -1733,7 +1734,7 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         self.assertNotIn("rescind_url", payload["self_service"])
         self.assertContains(
             resp,
-            f'data-membership-request-detail-rescind-url="{reverse("membership-request-rescind", args=[req.pk])}"',
+            f'data-membership-request-detail-rescind-url="{reverse("api-membership-request-rescind", args=[req.pk])}"',
         )
 
     def test_on_hold_self_service_page_shows_committee_contact_email(self) -> None:
@@ -1759,15 +1760,15 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         )
 
         self._add_freeipa_user(username="alice", email="alice@example.com")
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
 
-        resp = self.client.get(reverse("membership-request-self", args=[req.pk]))
+        resp = self.client.get(reverse("membership-request-detail", args=[req.pk]))
         self.assertEqual(resp.status_code, 200)
         payload = self._detail_api_payload(req.pk)
         self.assertEqual(payload["self_service"]["committee_email"], settings.MEMBERSHIP_COMMITTEE_EMAIL)
         self.assertContains(
             resp,
-            f'data-membership-request-detail-form-action-url="{reverse("membership-request-detail", args=[req.pk])}"',
+            f'data-membership-request-detail-resubmit-url="{reverse("api-membership-request-resubmit", args=[req.pk])}"',
         )
 
     def test_on_hold_self_service_page_uses_modal_confirmation_for_rescind(self) -> None:
@@ -1793,19 +1794,19 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         )
 
         self._add_freeipa_user(username="alice", email="alice@example.com")
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
 
-        resp = self.client.get(reverse("membership-request-self", args=[req.pk]))
+        resp = self.client.get(reverse("membership-request-detail", args=[req.pk]))
         self.assertEqual(resp.status_code, 200)
         payload = self._detail_api_payload(req.pk)
         self.assertTrue(payload["self_service"]["can_rescind"])
         self.assertNotIn("rescind_url", payload["self_service"])
         self.assertContains(
             resp,
-            f'data-membership-request-detail-rescind-url="{reverse("membership-request-rescind", args=[req.pk])}"',
+            f'data-membership-request-detail-rescind-url="{reverse("api-membership-request-rescind", args=[req.pk])}"',
         )
 
-    def test_rfi_custom_email_redirects_to_send_mail_with_recipient_and_template(self) -> None:
+    def test_rfi_custom_email_returns_send_mail_prefill_with_recipient_and_template(self) -> None:
         from core.models import MembershipType
 
         MembershipType.objects.update_or_create(
@@ -1837,23 +1838,27 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             last_name="User",
         )
 
-        self._login_as_freeipa_user("reviewer")
-        resp = self.client.post(
-            reverse("membership-request-rfi", args=[req.pk]),
-            data={"rfi_message": "Please clarify.", "custom_email": "1"},
-            follow=False,
-        )
+        login_as_freeipa(self.client, "reviewer")
+        with patch("core.membership_request_workflow.queue_templated_email", autospec=True) as send_mock:
+            resp = self.client.post(
+                reverse("api-membership-request-rfi", args=[req.pk]),
+                data={"rfi_message": "Please clarify.", "custom_email": "1"},
+            )
 
-        self.assertEqual(resp.status_code, 302)
-        target = resp["Location"]
-        parsed = urlparse(target)
-        self.assertEqual(parsed.path, reverse("send-mail"))
-        qs = parse_qs(parsed.query)
-        self.assertEqual(qs.get("type"), ["users"])
-        self.assertEqual(qs.get("to"), ["alice"])
-        self.assertEqual(qs.get("template"), [settings.MEMBERSHIP_REQUEST_RFI_EMAIL_TEMPLATE_NAME])
+        self.assertEqual(resp.status_code, 200)
+        send_mail = resp.json()["send_mail"]
+        self.assertEqual(send_mail["type"], "users")
+        self.assertEqual(send_mail["to"], "alice")
+        self.assertEqual(send_mail["template"], settings.MEMBERSHIP_REQUEST_RFI_EMAIL_TEMPLATE_NAME)
+        self.assertEqual(send_mail["action_status"], "on_hold")
+        self.assertEqual(send_mail["reply_to"], settings.MEMBERSHIP_COMMITTEE_EMAIL)
+        self.assertEqual(send_mail["context"]["rfi_message"], "Please clarify.")
+        self.assertEqual(send_mail["context"]["membership_request_id"], str(req.pk))
+        send_mock.assert_not_called()
+        req.refresh_from_db()
+        self.assertEqual(req.status, MembershipRequest.Status.on_hold)
 
-    def test_rfi_custom_email_redirects_even_without_rfi_message(self) -> None:
+    def test_rfi_custom_email_returns_send_mail_prefill_even_without_rfi_message(self) -> None:
         from core.models import MembershipType
 
         MembershipType.objects.update_or_create(
@@ -1885,25 +1890,20 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             last_name="User",
         )
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         resp = self.client.post(
-            reverse("membership-request-rfi", args=[req.pk]),
+            reverse("api-membership-request-rfi", args=[req.pk]),
             data={"rfi_message": "", "custom_email": "1"},
-            follow=False,
         )
 
-        self.assertEqual(resp.status_code, 302)
-        target = resp["Location"]
-        parsed = urlparse(target)
-        self.assertEqual(parsed.path, reverse("send-mail"))
-        qs = parse_qs(parsed.query)
-        self.assertEqual(qs.get("type"), ["users"])
-        self.assertEqual(qs.get("to"), ["alice"])
-        self.assertEqual(qs.get("template"), [settings.MEMBERSHIP_REQUEST_RFI_EMAIL_TEMPLATE_NAME])
+        self.assertEqual(resp.status_code, 200)
+        send_mail = resp.json()["send_mail"]
+        self.assertEqual(send_mail["type"], "users")
+        self.assertEqual(send_mail["to"], "alice")
+        self.assertEqual(send_mail["template"], settings.MEMBERSHIP_REQUEST_RFI_EMAIL_TEMPLATE_NAME)
 
-    def test_rfi_without_message_is_rejected_on_both_routes(self) -> None:
+    def test_rfi_without_message_is_rejected_for_the_standard_email(self) -> None:
         """The standard RFI email needs a message; only the custom-email path may leave it empty."""
-        from django.contrib.messages import get_messages
 
         from core.models import MembershipLog, MembershipType
 
@@ -1936,26 +1936,17 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             last_name="User",
         )
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with patch("core.membership_request_workflow.queue_templated_email", autospec=True) as send_mock:
-            form_resp = self.client.post(
-                reverse("membership-request-rfi", args=[req.pk]),
-                data={"rfi_message": "   "},
-                follow=False,
-            )
-            api_resp = self.client.post(
-                reverse("api-membership-request-rfi", args=[req.pk]),
-                data={"rfi_message": ""},
-            )
+            responses = [
+                self.client.post(reverse("api-membership-request-rfi", args=[req.pk]), data={"rfi_message": message})
+                for message in ("   ", "")
+            ]
 
-        self.assertEqual(form_resp.status_code, 302)
-        self.assertIn(
-            "Enter the message for the request for information.",
-            [str(message) for message in get_messages(form_resp.wsgi_request)],
-        )
-        self.assertEqual(api_resp.status_code, 400)
-        self.assertEqual(api_resp.json()["error"], "Enter the message for the request for information.")
+        for api_resp in responses:
+            self.assertEqual(api_resp.status_code, 400)
+            self.assertEqual(api_resp.json()["error"], "Enter the message for the request for information.")
 
         req.refresh_from_db()
         self.assertEqual(req.status, MembershipRequest.Status.pending)
@@ -1983,9 +1974,10 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
 
         self._add_freeipa_user(username="alice", email="alice@example.com")
 
-        self._login_as_freeipa_user("alice")
-        resp = self.client.post(reverse("membership-request-rescind", args=[req.pk]), follow=False)
-        self.assertEqual(resp.status_code, 302)
+        login_as_freeipa(self.client, "alice")
+        resp = self.client.post(reverse("api-membership-request-rescind", args=[req.pk]))
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json(), {"ok": True})
 
         req.refresh_from_db()
         self.assertEqual(req.status, MembershipRequest.Status.rescinded)
@@ -2006,6 +1998,13 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
                 action__type="request_rescinded",
             ).exists()
         )
+
+    def test_rescind_api_rejects_get(self) -> None:
+        self._add_freeipa_user(username="alice", email="alice@example.com")
+        login_as_freeipa(self.client, "alice")
+
+        resp = self.client.get(reverse("api-membership-request-rescind", args=[1]))
+        self.assertEqual(resp.status_code, 405)
 
     def test_rescind_already_decided_request_shows_error_not_500(self) -> None:
         from core.models import MembershipType
@@ -2029,22 +2028,17 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         )
 
         self._add_freeipa_user(username="alice", email="alice@example.com")
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
 
-        resp = self.client.post(reverse("membership-request-rescind", args=[req.pk]), follow=False)
-        self.assertEqual(resp.status_code, 302)
-
-        follow = self.client.get(resp["Location"])
-        messages = [str(message.message) for message in get_messages(follow.wsgi_request)]
-        self.assertTrue(any("cannot" in message.lower() or "rescinded" in message.lower() for message in messages))
+        resp = self.client.post(reverse("api-membership-request-rescind", args=[req.pk]))
+        self.assertEqual(resp.status_code, 400)
+        payload = resp.json()
+        self.assertFalse(payload["ok"])
+        self.assertTrue("cannot" in payload["error"].lower() or "rescinded" in payload["error"].lower())
 
     def test_membership_action_api_urls_are_registered_under_singular_request_path(self) -> None:
         request_id = 42
 
-        self.assertEqual(
-            reverse("api-membership-request-rescind", args=[request_id]),
-            f"/api/v1/membership/request/{request_id}/rescind",
-        )
         self.assertEqual(
             reverse("api-membership-request-approve", args=[request_id]),
             f"/api/v1/membership/request/{request_id}/approve",
@@ -2114,7 +2108,7 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             first_name="Reviewer",
             last_name="User",
         )
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with (
             patch("core.views_membership.committee.approve_membership_request", autospec=True) as approve_mock,
@@ -2162,6 +2156,59 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         ignore_mock.assert_called_once()
         reopen_mock.assert_called_once()
 
+    def test_membership_action_api_endpoints_read_json_bodies(self) -> None:
+        from core.models import MembershipType
+
+        MembershipType.objects.update_or_create(
+            code="individual",
+            defaults={
+                "name": "Individual",
+                "group_cn": "almalinux-individual",
+                "category_id": "individual",
+                "sort_order": 0,
+                "enabled": True,
+            },
+        )
+        pending_req = MembershipRequest.objects.create(
+            requested_username="alice",
+            membership_type_id="individual",
+            status=MembershipRequest.Status.pending,
+        )
+        on_hold_req = MembershipRequest.objects.create(
+            requested_username="bob",
+            membership_type_id="individual",
+            status=MembershipRequest.Status.on_hold,
+            on_hold_at=timezone.now(),
+        )
+        self._add_freeipa_user(
+            username="reviewer",
+            email="reviewer@example.com",
+            groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
+        )
+        login_as_freeipa(self.client, "reviewer")
+
+        def post_json(url_name: str, pk: int, body: dict[str, str]) -> object:
+            return self.client.post(reverse(url_name, args=[pk]), data=body, content_type="application/json")
+
+        with (
+            patch("core.views_membership.committee.approve_on_hold_membership_request", autospec=True) as approve_on_hold_mock,
+            patch("core.views_membership.committee.reject_membership_request", autospec=True, return_value=(None, None)) as reject_mock,
+            patch("core.views_membership.committee.put_membership_request_on_hold", autospec=True, return_value=(None, None)) as rfi_mock,
+        ):
+            responses = [
+                post_json("api-membership-request-approve-on-hold", on_hold_req.pk, {"justification": "Urgent."}),
+                post_json("api-membership-request-reject", pending_req.pk, {"reason": "Missing details."}),
+                post_json("api-membership-request-rfi", pending_req.pk, {"rfi_message": "Add links."}),
+                post_json("api-membership-request-notes-add", pending_req.pk, {"message": "Looks good."}),
+            ]
+
+        for response in responses:
+            self.assertEqual((response.status_code, response.json().get("ok")), (200, True), response.json())
+        self.assertEqual(approve_on_hold_mock.call_args.kwargs["justification"], "Urgent.")
+        self.assertEqual(reject_mock.call_args.kwargs["rejection_reason"], "Missing details.")
+        self.assertEqual(rfi_mock.call_args.kwargs["rfi_message"], "Add links.")
+        self.assertTrue(pending_req.notes.filter(content="Looks good.").exists())
+
     def test_membership_action_api_rejects_get_requests(self) -> None:
         committee_cn = settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP
         self._add_freeipa_user(
@@ -2171,12 +2218,12 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             first_name="Reviewer",
             last_name="User",
         )
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         response = self.client.get(reverse("api-membership-requests-bulk"))
 
         self.assertEqual(response.status_code, 405)
-        self.assertEqual(response.json(), {"error": "Method not allowed."})
+        self.assertEqual(response.json(), {"ok": False, "error": "Method not allowed."})
 
     def test_membership_bulk_api_accepts_pending_json_payload(self) -> None:
         from core.models import MembershipType
@@ -2205,7 +2252,7 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             first_name="Reviewer",
             last_name="User",
         )
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with patch(
             "core.views_membership.committee.approve_membership_request",
@@ -2254,7 +2301,7 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             first_name="Reviewer",
             last_name="User",
         )
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with patch(
             "core.views_membership.committee.approve_membership_request",
@@ -2304,7 +2351,7 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             first_name="Reviewer",
             last_name="User",
         )
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with patch(
             "core.views_membership.committee.ignore_membership_request",
@@ -2354,7 +2401,7 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             first_name="Reviewer",
             last_name="User",
         )
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with patch(
             "core.views_membership.committee.reject_membership_request",
@@ -2405,7 +2452,7 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             first_name="Reviewer",
             last_name="User",
         )
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with patch(
             "core.views_membership.committee.approve_membership_request",
@@ -2455,7 +2502,7 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             first_name="Reviewer",
             last_name="User",
         )
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with patch(
             "core.views_membership.committee.approve_membership_request",
@@ -2509,7 +2556,7 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             first_name="Reviewer",
             last_name="User",
         )
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with patch(
             "core.views_membership.committee.reject_membership_request",
@@ -2563,7 +2610,7 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             first_name="Reviewer",
             last_name="User",
         )
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with patch(
             "core.views_membership.committee.ignore_membership_request",
@@ -2585,7 +2632,7 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         self.assertTrue(response.json()["ok"])
         ignore_mock.assert_called_once()
 
-    def test_membership_bulk_form_rejects_on_hold_accept_alias_payload(self) -> None:
+    def test_membership_bulk_api_rejects_on_hold_accept_alias_payload(self) -> None:
         from core.models import MembershipType
 
         MembershipType.objects.update_or_create(
@@ -2613,14 +2660,14 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             first_name="Reviewer",
             last_name="User",
         )
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with patch(
             "core.views_membership.committee.approve_membership_request",
             autospec=True,
         ) as approve_mock:
             response = self.client.post(
-                reverse("membership-requests-bulk"),
+                reverse("api-membership-requests-bulk"),
                 data={
                     "bulk_scope": "on_hold",
                     "bulk_action": "accept",
@@ -2628,12 +2675,11 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
                 },
             )
 
-        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.status_code, 400)
         approve_mock.assert_not_called()
-        messages = [message.message for message in get_messages(response.wsgi_request)]
-        self.assertEqual(messages, ["Choose a valid bulk action for on-hold requests."])
+        self.assertEqual(response.json()["error"], "Choose a valid bulk action for on-hold requests.")
 
-    def test_membership_bulk_form_rejects_on_hold_raw_approve_payload(self) -> None:
+    def test_membership_bulk_api_rejects_on_hold_raw_approve_payload(self) -> None:
         from core.models import MembershipType
 
         MembershipType.objects.update_or_create(
@@ -2661,14 +2707,14 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             first_name="Reviewer",
             last_name="User",
         )
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with patch(
             "core.views_membership.committee.approve_membership_request",
             autospec=True,
         ) as approve_mock:
             response = self.client.post(
-                reverse("membership-requests-bulk"),
+                reverse("api-membership-requests-bulk"),
                 data={
                     "bulk_scope": "on_hold",
                     "bulk_action": "approve",
@@ -2676,10 +2722,9 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
                 },
             )
 
-        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.status_code, 400)
         approve_mock.assert_not_called()
-        messages = [message.message for message in get_messages(response.wsgi_request)]
-        self.assertEqual(messages, ["Choose a valid bulk action for on-hold requests."])
+        self.assertEqual(response.json()["error"], "Choose a valid bulk action for on-hold requests.")
 
     def test_membership_bulk_api_preserves_form_encoded_payloads(self) -> None:
         from core.models import MembershipType
@@ -2708,7 +2753,7 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             first_name="Reviewer",
             last_name="User",
         )
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with patch(
             "core.views_membership.committee.approve_membership_request",
@@ -2759,7 +2804,7 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             first_name="Reviewer",
             last_name="User",
         )
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with patch(
             "core.views_membership.committee.reject_membership_request",
@@ -2792,7 +2837,7 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             first_name="Reviewer",
             last_name="User",
         )
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         response = self.client.post(
             reverse("api-membership-requests-bulk"),
@@ -2806,7 +2851,7 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             {"ok": False, "error": "Select one or more requests first."},
         )
 
-    def test_membership_rescind_api_requires_ownership(self) -> None:
+    def test_membership_rescind_requires_ownership(self) -> None:
         from core.models import MembershipType
 
         MembershipType.objects.update_or_create(
@@ -2830,12 +2875,12 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         self._add_freeipa_user(username="bob", email="bob@example.com")
 
         with patch("core.views_membership.user.rescind_membership_request", autospec=True) as rescind_mock:
-            self._login_as_freeipa_user("alice")
+            login_as_freeipa(self.client, "alice")
             ok_response = self.client.post(reverse("api-membership-request-rescind", args=[req.pk]))
             self.assertEqual(ok_response.status_code, 200)
-            self.assertEqual(ok_response.json().get("ok"), True)
             rescind_mock.assert_called_once()
 
-            self._login_as_freeipa_user("bob")
+            login_as_freeipa(self.client, "bob")
             not_found_response = self.client.post(reverse("api-membership-request-rescind", args=[req.pk]))
             self.assertEqual(not_found_response.status_code, 404)
+            self.assertEqual(not_found_response.json(), {"ok": False, "error": "Membership request not found."})

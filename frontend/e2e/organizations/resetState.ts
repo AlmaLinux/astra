@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readResetState } from "../support/resetState";
 
 export type OrganizationsResetState = {
   actors: {
@@ -57,10 +57,5 @@ export type OrganizationsResetState = {
 };
 
 export function readOrganizationsResetState(): OrganizationsResetState {
-  const resetStatePath = process.env.ASTRA_E2E_RESET_STATE_FILE;
-  if (!resetStatePath) {
-    throw new Error("ASTRA_E2E_RESET_STATE_FILE is required for organizations Playwright specs.");
-  }
-
-  return JSON.parse(readFileSync(resetStatePath, "utf-8")) as OrganizationsResetState;
+  return readResetState<OrganizationsResetState>("ASTRA_E2E_RESET_STATE_FILE");
 }

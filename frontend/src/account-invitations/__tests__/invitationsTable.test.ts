@@ -8,19 +8,11 @@ const bootstrap: AccountInvitationsBootstrap = {
   pendingApiUrl: "/api/v1/account/invitations/pending",
   acceptedApiUrl: "/api/v1/account/invitations/accepted",
   refreshApiUrl: "/api/v1/account/invitations/refresh",
-  resendApiUrl: "/api/v1/account/invitations/123456789/resend",
-  dismissApiUrl: "/api/v1/account/invitations/123456789/dismiss",
+  resendApiUrl: "/api/v1/account/invitations/__invitation_id__/resend",
+  dismissApiUrl: "/api/v1/account/invitations/__invitation_id__/dismiss",
   bulkApiUrl: "/api/v1/account/invitations/bulk",
   mailProgressApiUrl: "/api/v1/mail-progress?kind=invitation_resend",
-  listPageUrl: "/account/invitations/",
   pageSize: 50,
-  canManageInvitations: true,
-  canRefresh: true,
-  canResend: true,
-  canDismiss: true,
-  canBulkAction: true,
-  sentinelToken: "123456789",
-  csrfToken: "csrf-token",
 };
 
 const row: AccountInvitationRow = {
@@ -55,7 +47,9 @@ const acceptedRow: AccountInvitationRow = {
 };
 
 function flushPromises(): Promise<void> {
-  return Promise.resolve();
+  return new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
 }
 
 describe("InvitationsTable", () => {
@@ -70,7 +64,6 @@ describe("InvitationsTable", () => {
         rows: [],
         count: 0,
         currentPage: 1,
-        totalPages: 1,
         isLoading: true,
         error: null,
         scope: "pending",
@@ -94,7 +87,6 @@ describe("InvitationsTable", () => {
         rows: [row],
         count: 1,
         currentPage: 1,
-        totalPages: 1,
         isLoading: false,
         error: null,
         scope: "pending",
@@ -120,7 +112,6 @@ describe("InvitationsTable", () => {
         rows: [row],
         count: 1,
         currentPage: 1,
-        totalPages: 1,
         isLoading: false,
         error: null,
         scope: "pending",
@@ -140,7 +131,7 @@ describe("InvitationsTable", () => {
       method: "POST",
       credentials: "same-origin",
       headers: expect.objectContaining({
-        "X-CSRFToken": bootstrap.csrfToken,
+        "X-CSRFToken": "csrf-token",
         Accept: "application/json",
         "Content-Type": "application/json",
       }),
@@ -159,7 +150,6 @@ describe("InvitationsTable", () => {
         rows: [row],
         count: 1,
         currentPage: 1,
-        totalPages: 1,
         isLoading: false,
         error: null,
         scope: "pending",
@@ -173,7 +163,7 @@ describe("InvitationsTable", () => {
   });
 
   it("shows an inline success message after a resend action succeeds", async () => {
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true, message: "Invitation resent to alice@example.com" }), { status: 200 }));
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true, result: "queued" }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
 
     const wrapper = mount(InvitationsTable, {
@@ -182,7 +172,6 @@ describe("InvitationsTable", () => {
         rows: [row],
         count: 1,
         currentPage: 1,
-        totalPages: 1,
         isLoading: false,
         error: null,
         scope: "pending",
@@ -193,11 +182,38 @@ describe("InvitationsTable", () => {
     await wrapper.get('form.d-inline').trigger("submit");
     await flushPromises();
 
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/v1/account/invitations/10/resend");
     expect(wrapper.text()).toContain("Invitation resent to alice@example.com");
+    expect(wrapper.emitted("bulk-success")).toHaveLength(1);
+  });
+
+  it("says a resend was skipped when the invitation turns out to be accepted", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ok: true, result: "accepted" }), { status: 200 })));
+
+    const wrapper = mount(InvitationsTable, {
+      props: {
+        bootstrap,
+        rows: [row],
+        count: 1,
+        currentPage: 1,
+        isLoading: false,
+        error: null,
+        scope: "pending",
+        buildPageHref: (page: number) => `?page=${page}`,
+      },
+    });
+
+    await wrapper.get('form.d-inline').trigger("submit");
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("alice@example.com already has an account; the invitation is now accepted.");
+    expect(wrapper.text()).not.toContain("Invitation resent");
+    // The row moved to the accepted table, so the page must reload.
+    expect(wrapper.emitted("bulk-success")).toHaveLength(1);
   });
 
   it("shows an inline success message after a bulk action succeeds", async () => {
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true, message: "Dismissed 1 invitation(s)" }), { status: 200 }));
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true, dismissed: 1 }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
 
     const wrapper = mount(InvitationsTable, {
@@ -206,7 +222,6 @@ describe("InvitationsTable", () => {
         rows: [acceptedRow],
         count: 1,
         currentPage: 1,
-        totalPages: 1,
         isLoading: false,
         error: null,
         scope: "accepted",
@@ -239,7 +254,6 @@ describe("InvitationsTable", () => {
         rows: [row],
         count: 1,
         currentPage: 1,
-        totalPages: 1,
         isLoading: false,
         error: null,
         scope: "pending",
@@ -258,6 +272,40 @@ describe("InvitationsTable", () => {
     expect(wrapper.get("[data-mail-progress-counts]").text()).toContain("10 of 40");
   });
 
+  it("reports the invitations a bulk resend failed to queue", async () => {
+    const done = {
+      state: "done" as const,
+      total: 40, processed: 40, emailed: 37, skipped: 0, failures: 3, message: "", updated_at: 0,
+    };
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(
+      JSON.stringify({ ok: true, message: "Resending 40 invitation(s)", mail_progress: done }),
+      { status: 200 },
+    )));
+
+    const wrapper = mount(InvitationsTable, {
+      props: {
+        bootstrap,
+        rows: [row],
+        count: 1,
+        currentPage: 1,
+        isLoading: false,
+        error: null,
+        scope: "pending",
+        buildPageHref: (page: number) => `?page=${page}`,
+      },
+    });
+
+    await wrapper.get<HTMLInputElement>('tbody input[type="checkbox"][name="selected"][value="10"]').setValue(true);
+    await wrapper.get('select[name="bulk_action"]').setValue("resend");
+    await wrapper.get("form#bulk-invitations-pending-form").trigger("submit");
+    await flushPromises();
+    await wrapper.get("[data-mail-progress-continue]").trigger("click");
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("Resent 37 invitation(s)");
+    expect(wrapper.text()).toContain("Failed to queue 3 emails.");
+  });
+
   it("submits the accepted bulk action as JSON with scope and selected ids", async () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
@@ -268,7 +316,6 @@ describe("InvitationsTable", () => {
         rows: [acceptedRow],
         count: 1,
         currentPage: 1,
-        totalPages: 1,
         isLoading: false,
         error: null,
         scope: "accepted",
@@ -288,7 +335,7 @@ describe("InvitationsTable", () => {
       method: "POST",
       credentials: "same-origin",
       headers: expect.objectContaining({
-        "X-CSRFToken": bootstrap.csrfToken,
+        "X-CSRFToken": "csrf-token",
         Accept: "application/json",
         "Content-Type": "application/json",
       }),

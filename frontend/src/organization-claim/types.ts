@@ -6,8 +6,14 @@ export interface OrganizationClaimBootstrap {
   organizationName: string;
   organizationWebsite: string;
   organizationContactEmail: string;
-  csrfToken: string;
-  formAction: string;
+  apiUrl: string;
+}
+
+// The claim API's answers beyond the shared {ok, error, errors} contract.
+export interface OrganizationClaimResponse {
+  organization_id?: number;
+  // Set when the claim link is no longer usable.
+  state?: Exclude<OrganizationClaimState, "ready">;
 }
 
 function readString(root: HTMLElement, name: string): string {
@@ -26,7 +32,6 @@ export function readOrganizationClaimBootstrap(root: HTMLElement): OrganizationC
     organizationName: readString(root, "organizationName"),
     organizationWebsite: readString(root, "organizationWebsite"),
     organizationContactEmail: readString(root, "organizationContactEmail"),
-    csrfToken: readString(root, "csrfToken"),
-    formAction: readString(root, "formAction"),
+    apiUrl: readString(root, "organizationClaimApiUrl"),
   };
 }

@@ -20,6 +20,7 @@ class GroupsSponsorsAndAgreementsTests(TestCase):
             is_authenticated=True,
             get_username=lambda: "alice",
             groups_list=["g1", "g2"],
+            timezone="",
             _user_data={},
             email="a@example.org",
             get_full_name=lambda: "Alice User",
@@ -31,7 +32,6 @@ class GroupsSponsorsAndAgreementsTests(TestCase):
         with patch("core.views_users.FreeIPAGroup.all", autospec=True, return_value=[g1, g2]):
             with patch("core.views_users.has_enabled_agreements", autospec=True, return_value=False):
                 ctx = views_users._profile_context_for_user(
-                    request=SimpleNamespace(),
                     fu=fu,
                     is_self=True,
                     viewer_is_membership_committee=False,
@@ -40,5 +40,5 @@ class GroupsSponsorsAndAgreementsTests(TestCase):
         groups = ctx["groups"]
         self.assertEqual([g["cn"] for g in groups], ["g1", "g2"])
         roles = {g["cn"]: g["role"] for g in groups}
-        self.assertEqual(roles["g1"], "Member")
-        self.assertEqual(roles["g2"], "Sponsor")
+        self.assertEqual(roles["g1"], "member")
+        self.assertEqual(roles["g2"], "sponsor")

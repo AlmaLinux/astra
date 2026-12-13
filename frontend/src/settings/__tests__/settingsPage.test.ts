@@ -1,25 +1,51 @@
-import { mount } from "@vue/test-utils";
-import { nextTick } from "vue";
-import { describe, expect, it } from "vitest";
+import { flushPromises, mount } from "@vue/test-utils";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import SettingsPage from "../SettingsPage.vue";
-import type { SettingsBootstrap } from "../types";
+import SettingsTabs from "../SettingsTabs.vue";
+import type { SettingsBootstrap, SettingsField, SettingsForm, SettingsPayload } from "../types";
 
-const initialPayload: NonNullable<SettingsBootstrap["initialPayload"]> = {
-  activeTab: "emails",
+function field(name: string, widget: SettingsField["widget"], extra: Partial<SettingsField> = {}): SettingsField {
+  return { name, id: `id_${name}`, widget, value: "", required: false, disabled: false, errors: [], attrs: { class: "form-control" }, ...extra };
+}
+
+function form(fields: SettingsField[] = []): SettingsForm {
+  return { isBound: false, nonFieldErrors: [], fields };
+}
+
+function buildPayload(): SettingsPayload {
+  return {
+    activeTab: "emails",
+    tabs: ["profile", "emails", "keys", "security", "privacy", "membership"],
+    profile: { form: form([field("givenname", "text", { value: "Alice" })]), avatarUrl: "https://example.com/avatar.png", avatarProvider: "Libravatar", avatarIsLocal: false, avatarManageUrl: "", highlight: "", chatDefaults: { mattermostServer: "chat.almalinux.org", mattermostTeam: "almalinux", ircServer: "irc.libera.chat", matrixServer: "matrix.org" }, localeOptions: [], timezoneOptions: [] },
+    emails: { form: form([field("mail", "email", { value: "alice@example.org", required: true }), field("fasRHBZEmail", "email")]), emailIsBlacklisted: true },
+    keys: { form: form() },
+    security: { usingOtp: false, password: { form: form([field("current_password", "password"), field("new_password", "password"), field("confirm_new_password", "password")]) }, otpAdd: { form: form([field("description", "text", { id: "id_add-description" }), field("password", "password", { id: "id_add-password" })]) }, otpConfirm: { form: form([field("code", "text", { id: "id_confirm-code" })]) }, otpTokens: [] },
+    privacy: { form: form([field("fasIsPrivate", "checkbox", { attrs: { class: "form-check-input" }, checked: false })]), accountDeletionForm: null, activeDeletionRequest: null, privacyWarnings: [] },
+    membership: { activeMemberships: [], history: [] },
+  };
+}
+
+// The detail API's raw (snake_case) payload, returned when the page refetches after a successful submit.
+const detailApiPayload = {
+  active_tab: "profile",
   tabs: ["profile", "emails", "keys", "security", "privacy", "membership"],
-  profile: { form: { isBound: false, nonFieldErrors: [], fields: [] }, avatarUrl: "https://example.com/avatar.png", avatarProvider: "Libravatar", avatarIsLocal: false, avatarManageUrl: "", highlight: "", chatDefaults: { mattermostServer: "chat.almalinux.org", mattermostTeam: "almalinux", ircServer: "irc.libera.chat", matrixServer: "matrix.org" }, localeOptions: [], timezoneOptions: [] },
-  emails: { form: { isBound: false, nonFieldErrors: [], fields: [{ name: "mail", id: "id_mail", widget: "email", value: "alice@example.org", required: true, disabled: false, errors: [], attrs: { class: "form-control" } }] }, emailIsBlacklisted: true },
-  keys: { form: { isBound: false, nonFieldErrors: [], fields: [] } },
-  security: { usingOtp: false, password: { form: { isBound: false, nonFieldErrors: [], fields: [] } }, otpAdd: { form: { isBound: false, nonFieldErrors: [], fields: [] } }, otpConfirm: { form: { isBound: false, nonFieldErrors: [], fields: [] }, otpUri: null, otpQrPngB64: null }, otpTokens: [] },
-  privacy: { form: { isBound: false, nonFieldErrors: [], fields: [] }, accountDeletionForm: null, activeDeletionRequest: null, privacyWarnings: [] },
-  membership: { activeMemberships: [], history: [] },
+  profile: { form: { is_bound: false, non_field_errors: [], fields: [] } },
+  emails: { form: { is_bound: false, non_field_errors: [], fields: [] }, email_is_blacklisted: false },
+  keys: { form: { is_bound: false, non_field_errors: [], fields: [] } },
+  security: {
+    using_otp: true,
+    password: { form: { is_bound: false, non_field_errors: [], fields: [] } },
+    otp_add: { form: { is_bound: false, non_field_errors: [], fields: [] } },
+    otp_confirm: { form: { is_bound: false, non_field_errors: [], fields: [] } },
+    otp_tokens: [{ description: "Phone", unique_id: "token-9", disabled: false }],
+  },
+  privacy: { form: { is_bound: false, non_field_errors: [], fields: [] }, active_deletion_request: { status: "pending_review" }, privacy_warnings: [] },
+  membership: { active_memberships: [], history: [] },
 };
 
 const bootstrap: SettingsBootstrap = {
-  apiUrl: "/api/v1/settings/detail?tab=emails",
-  submitUrl: "/settings/",
-  csrfToken: "csrf-token",
+  apiUrl: "/api/v1/settings/detail",
   routeConfig: {
     profileUrl: "/settings/?tab=profile",
     emailsUrl: "/settings/?tab=emails",
@@ -29,375 +55,501 @@ const bootstrap: SettingsBootstrap = {
     membershipUrl: "/settings/?tab=membership",
     agreementsUrl: "/settings/?tab=agreements",
     userProfileUrl: "/users/alice/profile/",
-    accountDeletionSubmitUrl: "/settings/privacy/delete-request/",
-    accountDeletionCancelUrl: "/settings/privacy/delete-request/cancel/",
-    otpEnableUrl: "/settings/security/otp/enable/",
-    otpDisableUrl: "/settings/security/otp/disable/",
-    otpDeleteUrl: "/settings/security/otp/delete/",
-    otpRenameUrl: "/settings/security/otp/rename/",
-    membershipTerminateUrlTemplate: "/settings/membership/__membership_type_code__/terminate/",
-    groupDetailUrlTemplate: "/group/__group_name__/",
     agreementDetailUrlTemplate: "/settings/?tab=agreements&agreement=__agreement_cn__",
+    profileSubmitUrl: "/api/v1/settings/profile",
+    emailsSubmitUrl: "/api/v1/settings/emails",
+    keysSubmitUrl: "/api/v1/settings/keys",
+    passwordSubmitUrl: "/api/v1/settings/password",
+    privacySubmitUrl: "/api/v1/settings/privacy",
+    agreementSignUrl: "/api/v1/settings/agreements/sign",
+    otpAddUrl: "/api/v1/settings/otp/add",
+    otpConfirmUrl: "/api/v1/settings/otp/confirm",
+    otpEnableUrl: "/api/v1/settings/otp/enable",
+    otpDisableUrl: "/api/v1/settings/otp/disable",
+    otpDeleteUrl: "/api/v1/settings/otp/delete",
+    otpRenameUrl: "/api/v1/settings/otp/rename",
+    avatarUploadUrl: "/api/v1/settings/avatar/upload",
+    avatarDeleteUrl: "/api/v1/settings/avatar/delete",
+    accountDeletionSubmitUrl: "/api/v1/settings/account-deletion/request",
+    accountDeletionCancelUrl: "/api/v1/settings/account-deletion/cancel",
+    membershipTerminateUrlTemplate: "/api/v1/settings/membership/__membership_type_code__/terminate",
   },
-  initialPayload,
 };
 
+function mountWith(overrides: Partial<SettingsPayload>) {
+  return mount(SettingsTabs, {
+    props: { bootstrap, payload: { ...buildPayload(), ...overrides } },
+    attachTo: document.body,
+  });
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+}
+
+/** Answer POSTs with the given responses in order, and any GET with the detail payload. */
+function stubFetch(...postResponses: Array<[unknown, number?]>) {
+  const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      const [body, status] = postResponses.shift() ?? [{ ok: true }];
+      return jsonResponse(body, status);
+    }
+    return jsonResponse(detailApiPayload);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+function postedBody(fetchMock: ReturnType<typeof stubFetch>, index = 0): FormData {
+  return fetchMock.mock.calls[index][1]?.body as FormData;
+}
+
 describe("SettingsPage", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    document.body.innerHTML = "";
+    window.history.replaceState({}, "", "/");
+  });
+
+  it("shows a loading state, then the tabs loaded from the detail API for the page's own query string", async () => {
+    window.history.replaceState({}, "", "/settings/?tab=security&highlight=country_code");
+    const fetchMock = stubFetch();
+    const wrapper = mount(SettingsPage, { props: { bootstrap }, attachTo: document.body });
+
+    expect(wrapper.text()).toContain("Loading settings...");
+    await flushPromises();
+
+    expect(fetchMock).toHaveBeenCalledWith("/api/v1/settings/detail?tab=security&highlight=country_code", expect.anything());
+    expect(wrapper.text()).not.toContain("Loading settings...");
+    expect(wrapper.get('[data-settings-tab="profile"]').classes()).toContain("active");
+    expect(wrapper.text()).toContain("Phone");
+  });
+
+  it("shows the detail API's error when the settings cannot be loaded", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ ok: false, error: "Agreement not found." }, 404)));
+    const wrapper = mount(SettingsPage, { props: { bootstrap } });
+    await flushPromises();
+
+    expect(wrapper.get(".alert-danger").text()).toBe("Agreement not found.");
+    expect(wrapper.find("[data-settings-page]").exists()).toBe(false);
+  });
+
+  it("points the URL at the profile tab when the requested agreements tab is unavailable", async () => {
+    window.history.replaceState({}, "", "/settings/?tab=agreements&agreement=cla");
+    stubFetch();
+    mount(SettingsPage, { props: { bootstrap } });
+    await flushPromises();
+
+    expect(`${window.location.pathname}${window.location.search}`).toBe("/settings/?tab=profile");
+  });
+});
+
+describe("SettingsTabs", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    document.body.innerHTML = "";
+    window.history.replaceState({}, "", "/");
+  });
+
   it("renders the shell tabs and existing emails warning from the thin-shell payload", () => {
-    const wrapper = mount(SettingsPage, {
-      props: { bootstrap },
-      attachTo: document.body,
-    });
+    const wrapper = mountWith({});
 
     expect(wrapper.text()).toContain("Settings for");
     expect(wrapper.text()).toContain("Email delivery problem");
-    expect(wrapper.find('form[action="/settings/"]').exists()).toBe(true);
     expect(wrapper.find('[data-settings-tab="emails"]').exists()).toBe(true);
+    expect(wrapper.find("form[action]").exists()).toBe(false);
   });
 
-  it("renders inline field errors for bound settings forms", () => {
-    const wrapper = mount(SettingsPage, {
-      props: {
-        bootstrap: {
-          ...bootstrap,
-          initialPayload: {
-            ...initialPayload,
-            security: {
-              usingOtp: false,
-              password: {
-                form: {
-                  isBound: true,
-                  nonFieldErrors: [],
-                  fields: [
-                    { name: "current_password", id: "id_current_password", widget: "password", value: "", required: true, disabled: false, errors: ["Current password is required."], attrs: { class: "form-control" } },
-                    { name: "new_password", id: "id_new_password", widget: "password", value: "", required: true, disabled: false, errors: [], attrs: { class: "form-control" } },
-                    { name: "confirm_new_password", id: "id_confirm_new_password", widget: "password", value: "", required: true, disabled: false, errors: [], attrs: { class: "form-control" } },
-                  ],
-                },
-              },
-              otpAdd: { form: { isBound: false, nonFieldErrors: [], fields: [] } },
-              otpConfirm: { form: { isBound: false, nonFieldErrors: [], fields: [] }, otpUri: null, otpQrPngB64: null },
-              otpTokens: [],
-            },
-            privacy: {
-              form: { isBound: false, nonFieldErrors: [], fields: [] },
-              activeDeletionRequest: null,
-              privacyWarnings: [],
-              accountDeletionForm: {
-                isBound: true,
-                nonFieldErrors: [],
-                fields: [
-                  { name: "reason_category", id: "id_reason_category", widget: "select", value: "", required: true, disabled: false, errors: ["This field is required."], attrs: { class: "form-control" }, options: [{ value: "", label: "---------" }, { value: "privacy", label: "Privacy" }] },
-                  { name: "reason_text", id: "id_reason_text", widget: "textarea", value: "", required: false, disabled: false, errors: [], attrs: { class: "form-control", rows: "4" } },
-                  { name: "acknowledge_retained_data", id: "id_acknowledge_retained_data", widget: "checkbox", value: "", required: true, disabled: false, errors: [], attrs: { class: "custom-control-input" }, checked: false },
-                  { name: "current_password", id: "id_current_password_delete", widget: "password", value: "", required: true, disabled: false, errors: ["Current password is required."], attrs: { class: "form-control" } },
-                ],
-              },
-            },
-            membership: {
-              activeMemberships: [
-                {
-                  membershipTypeCode: "packager",
-                  membershipTypeName: "Packager",
-                  createdAt: "2026-04-01T00:00:00Z",
-                  expiresAt: "2027-01-15T12:00:00Z",
-                  terminationForm: {
-                    isBound: true,
-                    nonFieldErrors: [],
-                    fields: [
-                      { name: "reason_category", id: "id_membership_packager_reason_category", widget: "select", value: "", required: true, disabled: false, errors: [], attrs: { class: "form-control" }, options: [{ value: "", label: "---------" }, { value: "other", label: "Other" }] },
-                      { name: "reason_text", id: "id_membership_packager_reason_text", widget: "textarea", value: "", required: false, disabled: false, errors: [], attrs: { class: "form-control", rows: "4" } },
-                      { name: "current_password", id: "id_membership_packager_current_password", widget: "password", value: "", required: true, disabled: false, errors: ["Unable to verify your current password."], attrs: { class: "form-control" } },
-                    ],
-                  },
-                },
-              ],
-              history: [],
-            },
-            emails: {
-              form: {
-                isBound: true,
-                nonFieldErrors: [],
-                fields: [
-                  { name: "mail", id: "id_mail", widget: "email", value: "not-an-email", required: true, disabled: false, errors: ["Enter a valid email address."], attrs: { class: "form-control" } },
-                  { name: "fasRHBZEmail", id: "id_fasRHBZEmail", widget: "email", value: "", required: false, disabled: false, errors: [], attrs: { class: "form-control" } },
-                ],
-              },
-              emailIsBlacklisted: false,
-            },
-          },
-        },
-      },
-      attachTo: document.body,
-    });
+  it("saves the profile through the API, refetches the current tab and reports what FreeIPA refused", async () => {
+    const fetchMock = stubFetch([{ ok: true, changed: true, skipped_fields: ["fasGitHubUsername"] }]);
+    const wrapper = mountWith({ activeTab: "profile" });
 
+    await wrapper.get('[data-settings-tab-pane="profile"] form').trigger("submit");
+    await flushPromises();
+
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/v1/settings/profile");
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: "POST", headers: { "X-CSRFToken": "csrf-token" } });
+    expect(postedBody(fetchMock).get("givenname")).toBe("Alice");
+    expect(fetchMock.mock.calls[1][0]).toMatch(/^\/api\/v1\/settings\/detail\?.*tab=profile/);
+    expect(wrapper.text()).toContain("Profile updated in FreeIPA.");
+    expect(wrapper.text()).toContain("Saved, but 'GitHub Username' is not editable on this FreeIPA server.");
+  });
+
+  it("edits the list fields as rows and posts them one entry per line", async () => {
+    const fetchMock = stubFetch([{ ok: true, changed: true, skipped_fields: [] }]);
+    const wrapper = mountWith({
+      activeTab: "profile",
+      profile: {
+        ...buildPayload().profile,
+        form: form([
+          field("fasWebsiteUrl", "textarea", { value: "https://a.example, https://b.example" }),
+          field("fasRssUrl", "textarea"),
+          field("fasIRCNick", "textarea", { value: "mattermost://alice\nirc://alice" }),
+        ]),
+      },
+    });
+    const profile = wrapper.get('[data-settings-tab-pane="profile"]');
+
+    expect(profile.findAll<HTMLInputElement>('input[aria-label="Website or Blog URL"]').map((input) => input.element.value)).toEqual([
+      "https://a.example",
+      "https://b.example",
+    ]);
+    const nicknames = profile.findAll<HTMLInputElement>('input[aria-label="Chat Nicknames"]');
+    expect(nicknames[0].attributes("id")).toBe("id_fasIRCNick");
+    expect(nicknames.map((input) => input.element.value)).toEqual(["@alice", "alice"]);
+
+    await nicknames[1].setValue("alice:irc.oftc.net");
+    await profile.get("form").trigger("submit");
+    await flushPromises();
+
+    const body = postedBody(fetchMock);
+    expect(String(body.get("fasWebsiteUrl")).replaceAll("\r", "")).toBe("https://a.example\nhttps://b.example");
+    expect(body.get("fasRssUrl")).toBe("");
+    expect(String(body.get("fasIRCNick")).replaceAll("\r", "")).toBe("mattermost://alice\nirc://irc.oftc.net/alice");
+  });
+
+  it("follows a same-site ?return= target after a profile change", async () => {
+    window.history.replaceState({}, "", "/settings/?tab=profile&highlight=country_code&return=/membership/request/");
+    const assign = vi.fn();
+    const originalLocation = window.location;
+    Object.defineProperty(window, "location", { configurable: true, value: { ...originalLocation, search: originalLocation.search, origin: originalLocation.origin, assign } });
+    stubFetch([{ ok: true, changed: true, skipped_fields: [] }]);
+    const wrapper = mountWith({ activeTab: "profile" });
+
+    await wrapper.get('[data-settings-tab-pane="profile"] form').trigger("submit");
+    await flushPromises();
+    Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
+
+    expect(assign).toHaveBeenCalledWith("/membership/request/");
+  });
+
+  it("shows API field errors on the emails form without refetching", async () => {
+    const fetchMock = stubFetch([{ ok: false, errors: { mail: ["Enter a valid email address."] } }, 400]);
+    const wrapper = mountWith({});
+
+    await wrapper.get('[data-settings-tab-pane="emails"] form').trigger("submit");
+    await flushPromises();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/v1/settings/emails");
+    expect(wrapper.find("#id_mail.is-invalid").exists()).toBe(true);
     expect(wrapper.text()).toContain("Enter a valid email address.");
-    expect(wrapper.text()).toContain("Current password is required.");
-    expect(wrapper.text()).toContain("This field is required.");
-    expect(wrapper.text()).toContain("Unable to verify your current password.");
-    expect(wrapper.find('#id_mail.is-invalid').exists()).toBe(true);
-    expect(wrapper.find('#id_current_password.is-invalid').exists()).toBe(true);
-    expect(wrapper.find('#id_reason_category.is-invalid').exists()).toBe(true);
-    expect(wrapper.find('#id_membership_packager_current_password.is-invalid').exists()).toBe(true);
   });
 
-  it("restores inline OTP token rename controls using the dedicated Django POST route", async () => {
-    const wrapper = mount(SettingsPage, {
-      props: {
-        bootstrap: {
-          ...bootstrap,
-          initialPayload: {
-            ...initialPayload,
-            activeTab: "security",
-            security: {
-              usingOtp: true,
-              password: { form: { isBound: false, nonFieldErrors: [], fields: [] } },
-              otpAdd: { form: { isBound: false, nonFieldErrors: [], fields: [] } },
-              otpConfirm: { form: { isBound: false, nonFieldErrors: [], fields: [] }, otpUri: null, otpQrPngB64: null },
-              otpTokens: [
-                { description: "Laptop", uniqueId: "token-1", disabled: false },
-              ],
-            },
-          },
-        },
-      },
-      attachTo: document.body,
-    });
+  it("does not post a form the browser's constraint checks reject", async () => {
+    const fetchMock = stubFetch();
+    const wrapper = mountWith({});
 
-    expect(wrapper.find('button[title="Rename this token"]').exists()).toBe(true);
+    await wrapper.get("#id_mail").setValue("not-an-email");
+    const emailsForm = wrapper.get('[data-settings-tab-pane="emails"] form');
+    await emailsForm.trigger("submit");
+    await flushPromises();
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(emailsForm.classes()).toContain("was-validated");
+  });
+
+  it("reports a pending email validation after saving the emails tab", async () => {
+    stubFetch([{ ok: true, changed: false, skipped_fields: [], validation_sent: true }]);
+    const wrapper = mountWith({});
+
+    await wrapper.get('[data-settings-tab-pane="emails"] form').trigger("submit");
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("We sent you an email to validate your new email address. Please check your inbox.");
+  });
+
+  it("shows a request-level API error inside the form that was submitted", async () => {
+    stubFetch([{ ok: false, error: "Incorrect current password or OTP." }, 400]);
+    const wrapper = mountWith({ activeTab: "security" });
+
+    await wrapper.get('[data-settings-tab-pane="security"] form').trigger("submit");
+    await flushPromises();
+
+    expect(wrapper.get('[data-settings-tab-pane="security"] form .alert-danger').text()).toContain("Incorrect current password or OTP.");
+  });
+
+  it("changes the password and confirms it", async () => {
+    const fetchMock = stubFetch([{ ok: true }]);
+    const wrapper = mountWith({ activeTab: "security" });
+
+    await wrapper.get('[data-settings-tab-pane="security"] form').trigger("submit");
+    await flushPromises();
+
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/v1/settings/password");
+    expect(wrapper.text()).toContain("Password changed.");
+  });
+
+  it("adds an OTP token in two steps: the add API returns the secret and QR code, the confirm modal verifies it", async () => {
+    const fetchMock = stubFetch(
+      [{ ok: true, secret: "SECRET123", description: "Phone", otp_uri: "otpauth://totp/Phone?secret=SECRET123", otp_qr_png_b64: "UVJEQVRB" }],
+      [{ ok: true }],
+    );
+    const wrapper = mountWith({ activeTab: "security" });
+
+    expect(wrapper.find("#add-token-modal").exists()).toBe(false);
+    await wrapper.get('button[title="Add a new OTP token"]').trigger("click");
+    const addModal = wrapper.get("#add-token-modal");
+    expect(addModal.classes()).toContain("d-block");
+    expect(addModal.get('input[name="add-description"]').element.parentElement?.querySelector(".form-text")?.textContent?.trim()).toBe("Optional: helps you identify this token.");
+    expect(addModal.get('input[name="add-password"]').element.parentElement?.querySelector(".form-text")?.textContent?.trim()).toBe("Please reauthenticate so we know it is you.");
+
+    await addModal.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/v1/settings/otp/add");
+    expect(wrapper.find("#add-token-modal").exists()).toBe(false);
+    const confirmModal = wrapper.get("#otp-modal");
+    expect(confirmModal.get<HTMLInputElement>("#otp-uri").element.value).toBe("otpauth://totp/Phone?secret=SECRET123");
+    expect(confirmModal.find('img[alt="OTP QR code"]').exists()).toBe(false);
+    await confirmModal.get("#otp-toggle").trigger("click");
+    expect(confirmModal.get('img[alt="OTP QR code"]').attributes("src")).toBe("data:image/png;base64,UVJEQVRB");
+    expect(confirmModal.get('input[name="confirm-code"]').element.parentElement?.querySelector(".form-text")?.textContent?.trim()).toBe("Generate a code in your authenticator app and enter it here.");
+
+    await confirmModal.get('input[name="confirm-code"]').setValue("123456");
+    await confirmModal.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(fetchMock.mock.calls[1][0]).toBe("/api/v1/settings/otp/confirm");
+    const confirmBody = postedBody(fetchMock, 1);
+    expect(confirmBody.get("confirm-secret")).toBe("SECRET123");
+    expect(confirmBody.get("confirm-description")).toBe("Phone");
+    expect(confirmBody.get("confirm-code")).toBe("123456");
+    expect(wrapper.find("#otp-modal").exists()).toBe(false);
+    expect(wrapper.text()).toContain("The token has been created.");
+    expect(wrapper.text()).toContain("Phone");
+  });
+
+  it("keeps the OTP confirm modal open with the code error when verification fails", async () => {
+    stubFetch(
+      [{ ok: true, secret: "SECRET123", description: "", otp_uri: "otpauth://totp/x", otp_qr_png_b64: "UVI=" }],
+      [{ ok: false, errors: { code: ["The code is wrong, please try again."] } }, 400],
+    );
+    const wrapper = mountWith({ activeTab: "security" });
+
+    await wrapper.get('button[title="Add a new OTP token"]').trigger("click");
+    await wrapper.get("#add-token-modal form").trigger("submit");
+    await flushPromises();
+    await wrapper.get("#otp-modal form").trigger("submit");
+    await flushPromises();
+
+    expect(wrapper.find("#otp-modal").exists()).toBe(true);
+    expect(wrapper.find("#id_confirm-code.is-invalid").exists()).toBe(true);
+    expect(wrapper.get("#otp-modal").text()).toContain("The code is wrong, please try again.");
+  });
+
+  it("renames, disables and deletes OTP tokens through their API endpoints", async () => {
+    const fetchMock = stubFetch([{ ok: true }], [{ ok: true }], [{ ok: false, error: "Sorry, you cannot delete your last active token." }, 400]);
+    const wrapper = mountWith({
+      activeTab: "security",
+      security: { ...buildPayload().security, usingOtp: true, otpTokens: [{ description: "Laptop", uniqueId: "token-1", disabled: false }] },
+    });
 
     await wrapper.get('button[title="Rename this token"]').trigger("click");
+    await wrapper.get('.otp-rename-form input[name="description"]').setValue("Work laptop");
+    await wrapper.get(".otp-rename-form").trigger("submit");
+    await flushPromises();
 
-    const renameForm = wrapper.get('form[action="/settings/security/otp/rename/"]');
-    expect(renameForm.find('input[name="token"]').element.getAttribute("value")).toBe("token-1");
-    expect(renameForm.find('input[name="description"]').element.getAttribute("value")).toBe("Laptop");
-    expect(renameForm.text()).toContain("Rename");
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/v1/settings/otp/rename");
+    expect(postedBody(fetchMock).get("token")).toBe("token-1");
+    expect(postedBody(fetchMock).get("description")).toBe("Work laptop");
+    expect(wrapper.text()).toContain("OTP token renamed.");
+
+    await wrapper.get('button[title="Disable this token"]').trigger("click");
+    await flushPromises();
+    const disableCall = fetchMock.mock.calls.findIndex(([url]) => url === "/api/v1/settings/otp/disable");
+    expect(postedBody(fetchMock, disableCall).get("token")).toBe("token-9");
+    expect(wrapper.text()).toContain("OTP token disabled.");
+
+    await wrapper.get('button[title="Delete this token"]').trigger("click");
+    await flushPromises();
+    expect(fetchMock.mock.calls.some(([url]) => url === "/api/v1/settings/otp/delete")).toBe(true);
+    expect(wrapper.text()).toContain("Sorry, you cannot delete your last active token.");
   });
 
-  it("keeps the profile privacy checkbox on the legacy form-check contract", async () => {
-    const wrapper = mount(SettingsPage, {
-      props: {
-        bootstrap: {
-          ...bootstrap,
-          initialPayload: {
-            ...initialPayload,
-            activeTab: "privacy",
-            privacy: {
-              form: {
-                isBound: false,
-                nonFieldErrors: [],
-                fields: [
-                  {
-                    name: "fasIsPrivate",
-                    id: "id_fasIsPrivate",
-                    widget: "checkbox",
-                    value: "",
-                    required: false,
-                    disabled: false,
-                    errors: [],
-                    attrs: { class: "form-check-input" },
-                    checked: false,
-                  },
-                ],
-              },
-              accountDeletionForm: null,
-              activeDeletionRequest: null,
-              privacyWarnings: [],
-            },
-          },
-        },
+  it("uploads an avatar from a Vue-controlled modal", async () => {
+    const fetchMock = stubFetch([{ ok: true }]);
+    const wrapper = mountWith({ activeTab: "profile" });
+
+    expect(wrapper.find("#avatar-modal").exists()).toBe(false);
+    await wrapper.get('button[title="Update your avatar"]').trigger("click");
+    expect(wrapper.get("#avatar-modal").classes()).toContain("d-block");
+    // jsdom can't attach a file to the required file input, so let the form pass its constraint checks.
+    vi.spyOn(HTMLFormElement.prototype, "checkValidity").mockReturnValue(true);
+    await wrapper.get("#avatar-modal form").trigger("submit");
+    await flushPromises();
+
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/v1/settings/avatar/upload");
+    expect(postedBody(fetchMock).has("avatar")).toBe(true);
+    expect(wrapper.find("#avatar-modal").exists()).toBe(false);
+    expect(wrapper.text()).toContain("Avatar updated.");
+  });
+
+  it("renders inline field errors for the account deletion form", () => {
+    const wrapper = mountWith({
+      privacy: {
+        form: form(),
+        activeDeletionRequest: null,
+        privacyWarnings: [],
+        accountDeletionForm: form([
+          field("reason_category", "select", { errors: ["This field is required."], options: [{ value: "", label: "---------" }, { value: "privacy", label: "Privacy" }] }),
+          field("current_password", "password", { id: "id_current_password_delete", errors: ["Current password is required."] }),
+        ]),
       },
-      attachTo: document.body,
     });
 
-    const checkbox = wrapper.get<HTMLInputElement>("#id_fasIsPrivate");
-    const checkboxWrapper = checkbox.element.closest("div");
-    const checkboxLabel = wrapper.get('label[for="id_fasIsPrivate"]');
-    const form = checkbox.element.form;
-
-    expect(checkboxWrapper?.classList.contains("form-check")).toBe(true);
-    expect(checkbox.classes()).toContain("form-check-input");
-    expect(checkboxLabel.classes()).toContain("form-check-label");
-    expect(checkboxLabel.attributes("for")).toBe("id_fasIsPrivate");
-    expect(checkbox.element.checked).toBe(false);
-    expect(form).not.toBeNull();
-    expect(new FormData(form as HTMLFormElement).has("fasIsPrivate")).toBe(false);
-
-    await checkbox.trigger("click");
-
-    expect(checkbox.element.checked).toBe(true);
-    expect(new FormData(form as HTMLFormElement).has("fasIsPrivate")).toBe(true);
+    expect(wrapper.text()).toContain("This field is required.");
+    expect(wrapper.find("#id_reason_category.is-invalid").exists()).toBe(true);
+    expect(wrapper.find("#id_current_password_delete.is-invalid").exists()).toBe(true);
   });
 
-  it("keeps the deletion acknowledgement checkbox on the legacy form-check contract", async () => {
-    const wrapper = mount(SettingsPage, {
-      props: {
-        bootstrap: {
-          ...bootstrap,
-          initialPayload: {
-            ...initialPayload,
-            activeTab: "privacy",
-            privacy: {
-              form: { isBound: false, nonFieldErrors: [], fields: [] },
-              activeDeletionRequest: null,
-              privacyWarnings: [],
-              accountDeletionForm: {
-                isBound: false,
-                nonFieldErrors: [],
-                fields: [
-                  { name: "reason_category", id: "id_reason_category", widget: "select", value: "privacy", required: true, disabled: false, errors: [], attrs: { class: "form-control" }, options: [{ value: "", label: "---------" }, { value: "privacy", label: "Privacy" }] },
-                  { name: "reason_text", id: "id_reason_text", widget: "textarea", value: "", required: false, disabled: false, errors: [], attrs: { class: "form-control", rows: "4" } },
-                  { name: "acknowledge_retained_data", id: "id_acknowledge_retained_data", widget: "checkbox", value: "", required: true, disabled: false, errors: [], attrs: { class: "custom-control-input" }, checked: false },
-                  { name: "current_password", id: "id_current_password_delete", widget: "password", value: "", required: true, disabled: false, errors: [], attrs: { class: "form-control" } },
-                ],
-              },
-            },
+  it("leaves a membership from the toggled exit form and refetches", async () => {
+    const fetchMock = stubFetch([{ ok: false, errors: { current_password: ["Unable to verify your current password."] } }, 400], [{ ok: true }]);
+    const wrapper = mountWith({
+      activeTab: "membership",
+      membership: {
+        activeMemberships: [
+          {
+            membershipTypeCode: "packager",
+            membershipTypeName: "Packager",
+            createdAt: "2026-04-01T00:00:00Z",
+            expiresAt: "2027-01-15T12:00:00Z",
+            terminationForm: form([field("current_password", "password", { id: "id_membership_packager_current_password" })]),
           },
-        },
+        ],
+        history: [],
       },
-      attachTo: document.body,
+    });
+
+    expect(wrapper.find('[data-membership-exit-form="packager"]').exists()).toBe(false);
+    await wrapper.get('[data-settings-tab-pane="membership"] button.btn-outline-danger').trigger("click");
+    const exitForm = wrapper.get('[data-membership-exit-form="packager"]');
+    await exitForm.trigger("submit");
+    await flushPromises();
+
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/v1/settings/membership/packager/terminate");
+    expect(wrapper.find("#id_membership_packager_current_password.is-invalid").exists()).toBe(true);
+
+    await wrapper.get('[data-membership-exit-form="packager"]').trigger("submit");
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("Membership terminated.");
+    expect(wrapper.text()).toContain("You do not have any active memberships.");
+  });
+
+  it("submits and cancels account deletion requests through the API", async () => {
+    const fetchMock = stubFetch([{ ok: true, created: true }], [{ ok: true }]);
+    const wrapper = mountWith({
+      activeTab: "privacy",
+      privacy: {
+        form: form(),
+        activeDeletionRequest: null,
+        privacyWarnings: [],
+        accountDeletionForm: form([field("reason_category", "select", { value: "privacy", options: [{ value: "privacy", label: "Privacy" }] })]),
+      },
+    });
+
+    await wrapper.get('[data-settings-tab-pane="privacy"] .card.border-danger form').trigger("submit");
+    await flushPromises();
+
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/v1/settings/account-deletion/request");
+    expect(postedBody(fetchMock).get("reason_category")).toBe("privacy");
+    expect(wrapper.text()).toContain("Your account deletion request has been submitted for review.");
+    expect(wrapper.text()).toContain("Pending review");
+
+    await wrapper.get('[data-settings-tab-pane="privacy"] .card.border-danger form').trigger("submit");
+    await flushPromises();
+
+    expect(fetchMock.mock.calls.some(([url]) => url === "/api/v1/settings/account-deletion/cancel")).toBe(true);
+    expect(wrapper.text()).toContain("Your account deletion request has been cancelled.");
+  });
+
+  it("keeps the privacy checkbox on the form-check contract and saves it", async () => {
+    const fetchMock = stubFetch([{ ok: true, changed: true, skipped_fields: [] }]);
+    const wrapper = mountWith({ activeTab: "privacy" });
+
+    const checkbox = wrapper.get<HTMLInputElement>("#id_fasIsPrivate");
+    expect(checkbox.element.closest("div")?.classList.contains("form-check")).toBe(true);
+    expect(wrapper.get('label[for="id_fasIsPrivate"]').classes()).toContain("form-check-label");
+    expect(checkbox.element.checked).toBe(false);
+
+    await checkbox.trigger("click");
+    await wrapper.get('[data-settings-tab-pane="privacy"] form').trigger("submit");
+    await flushPromises();
+
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/v1/settings/privacy");
+    expect(postedBody(fetchMock).has("fasIsPrivate")).toBe(true);
+    expect(wrapper.text()).toContain("Privacy settings updated in FreeIPA.");
+  });
+
+  it("keeps the deletion acknowledgement checkbox on the form-check contract", () => {
+    const wrapper = mountWith({
+      activeTab: "privacy",
+      privacy: {
+        form: form(),
+        activeDeletionRequest: null,
+        privacyWarnings: [],
+        accountDeletionForm: form([field("acknowledge_retained_data", "checkbox", { required: true, attrs: { class: "custom-control-input" }, checked: false })]),
+      },
     });
 
     const checkbox = wrapper.get<HTMLInputElement>("#id_acknowledge_retained_data");
-    const checkboxWrapper = checkbox.element.closest("div");
-    const checkboxLabel = wrapper.get('label[for="id_acknowledge_retained_data"]');
-    const requiredIndicator = wrapper.find('[data-required-indicator-for="id_acknowledge_retained_data"]');
-    const requiredIndicatorText = wrapper.find('[data-required-indicator-text-for="id_acknowledge_retained_data"]');
-    const form = checkbox.element.form;
-
-    expect(checkboxWrapper?.classList.contains("form-check")).toBe(true);
     expect(checkbox.classes()).toContain("form-check-input");
     expect(checkbox.classes()).not.toContain("custom-control-input");
-    expect(checkboxLabel.classes()).toContain("form-check-label");
-    expect(checkboxLabel.attributes("for")).toBe("id_acknowledge_retained_data");
-    expect(requiredIndicator.exists()).toBe(true);
-    expect(requiredIndicator.text()).toBe("*");
-    expect(requiredIndicator.attributes("aria-hidden")).toBe("true");
-    expect(requiredIndicator.classes()).toContain("form-required-indicator");
-    expect(requiredIndicatorText.exists()).toBe(true);
-    expect(requiredIndicatorText.text()).toContain("Required");
-    expect(requiredIndicatorText.classes()).toContain("form-required-indicator-text");
-    expect(requiredIndicatorText.classes()).toContain("visually-hidden");
-    expect(checkbox.element.checked).toBe(false);
-    expect(form).not.toBeNull();
-    expect(new FormData(form as HTMLFormElement).has("acknowledge_retained_data")).toBe(false);
-
-    await checkbox.trigger("click");
-
-    expect(checkbox.element.checked).toBe(true);
-    expect(new FormData(form as HTMLFormElement).has("acknowledge_retained_data")).toBe(true);
+    expect(wrapper.get('label[for="id_acknowledge_retained_data"] .visually-hidden').text()).toBe("Required");
   });
 
-  it("renders a cancel form for pending account deletion requests", () => {
-    const wrapper = mount(SettingsPage, {
-      props: {
-        bootstrap: {
-          ...bootstrap,
-          initialPayload: {
-            ...initialPayload,
-            activeTab: "privacy",
-            privacy: {
-              form: { isBound: false, nonFieldErrors: [], fields: [] },
-              accountDeletionForm: null,
-              activeDeletionRequest: { status: "pending_review" },
-              privacyWarnings: [],
-            },
-          },
-        },
-      },
-      attachTo: document.body,
+  it("signs an agreement from the list and refetches the agreements tab", async () => {
+    const fetchMock = stubFetch([{ ok: true, already_signed: false }]);
+    const wrapper = mountWith({
+      activeTab: "agreements",
+      tabs: ["profile", "emails", "keys", "security", "privacy", "membership", "agreements"],
+      agreements: { agreement: null, agreements: [{ cn: "cla", groups: ["packagers"], signed: false }] },
     });
 
-    expect(wrapper.text()).toContain("Your current deletion request status is");
-    expect(wrapper.text()).toContain("Pending review");
-    expect(wrapper.find('form[action="/settings/privacy/delete-request/cancel/"]').exists()).toBe(true);
-    expect(wrapper.text()).toContain("Cancel deletion request");
+    await wrapper.get('[data-settings-tab-pane="agreements"] button[title="Sign this agreement"]').trigger("click");
+    await flushPromises();
+
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/v1/settings/agreements/sign");
+    expect(postedBody(fetchMock).get("cn")).toBe("cla");
+    expect(fetchMock.mock.calls[1][0]).toMatch(/tab=agreements/);
+    expect(wrapper.text()).toContain("Agreement signed.");
   });
 
-  it("explains the OTP token fields the way the original forms did", () => {
-    const wrapper = mount(SettingsPage, {
-      props: {
-        bootstrap: {
-          ...bootstrap,
-          initialPayload: { ...initialPayload, activeTab: "security", tabs: ["profile", "emails", "keys", "security", "privacy", "membership"] },
-        },
+  it("returns to the agreements list after signing from the agreement detail view", async () => {
+    window.history.replaceState({}, "", "/settings/?tab=agreements&agreement=cla");
+    const fetchMock = stubFetch([{ ok: true, already_signed: false }]);
+    const wrapper = mountWith({
+      activeTab: "agreements",
+      tabs: ["profile", "emails", "keys", "security", "privacy", "membership", "agreements"],
+      agreements: {
+        agreement: { cn: "cla", descriptionMarkdown: "Terms", groups: [], signed: false },
+        agreements: [{ cn: "cla", groups: [], signed: false }],
       },
     });
 
-    const helpFor = (inputName: string) => wrapper.get(`input[name="${inputName}"]`).element.parentElement?.querySelector(".form-text")?.textContent?.trim();
-    expect(helpFor("add-description")).toBe("Optional: helps you identify this token.");
-    expect(helpFor("add-password")).toBe("Please reauthenticate so we know it is you.");
-    expect(helpFor("confirm-code")).toBe("Generate a code in your authenticator app and enter it here.");
+    await wrapper.get('[data-settings-tab-pane="agreements"] form').trigger("submit");
+    await flushPromises();
+
+    expect(fetchMock.mock.calls[1][0]).not.toContain("agreement=");
+    expect(window.location.search).toBe("?tab=agreements");
+    expect(wrapper.text()).toContain("Agreement signed.");
   });
 
   it("explains why an already-signed agreement cannot be signed again", () => {
-    const wrapper = mount(SettingsPage, {
-      props: {
-        bootstrap: {
-          ...bootstrap,
-          initialPayload: {
-            ...initialPayload,
-            activeTab: "agreements",
-            tabs: ["profile", "emails", "keys", "security", "privacy", "membership", "agreements"],
-            agreements: {
-              agreement: { cn: "cla", descriptionMarkdown: "Terms", groups: [], signed: true },
-              agreements: [{ cn: "cla", groups: [], signed: true }],
-            },
-          },
-        },
+    const wrapper = mountWith({
+      activeTab: "agreements",
+      tabs: ["profile", "emails", "keys", "security", "privacy", "membership", "agreements"],
+      agreements: {
+        agreement: { cn: "cla", descriptionMarkdown: "Terms", groups: [], signed: true },
+        agreements: [{ cn: "cla", groups: [], signed: true }],
       },
     });
 
     const signed = wrapper.findAll("button").find((button) => button.text() === "Signed")!;
     expect(signed.attributes("disabled")).toBeDefined();
     expect(signed.element.parentElement?.getAttribute("title")).toBe("You have already signed this agreement.");
-  });
-
-  it("does not crash when modal enhancement is unavailable during agreements-tab render", async () => {
-    const errors: unknown[] = [];
-    window.jQuery = (() => ({})) as typeof window.jQuery;
-
-    mount(SettingsPage, {
-      props: {
-        bootstrap: {
-          ...bootstrap,
-          initialPayload: {
-            ...initialPayload,
-            activeTab: "agreements",
-            tabs: ["profile", "emails", "keys", "security", "privacy", "membership", "agreements"],
-            agreements: {
-              agreement: null,
-              agreements: [
-                {
-                  cn: "cla",
-                  signed: false,
-                  groups: ["packagers"],
-                },
-              ],
-            },
-            security: {
-              usingOtp: false,
-              password: { form: { isBound: false, nonFieldErrors: [], fields: [] } },
-              otpAdd: { form: { isBound: true, nonFieldErrors: ["OTP add failed."], fields: [] } },
-              otpConfirm: { form: { isBound: false, nonFieldErrors: [], fields: [] }, otpUri: null, otpQrPngB64: null },
-              otpTokens: [],
-            },
-          },
-        },
-      },
-      attachTo: document.body,
-      global: {
-        config: {
-          errorHandler: (error) => {
-            errors.push(error);
-          },
-        },
-      },
-    });
-
-    await nextTick();
-    await nextTick();
-
-    expect(errors).toEqual([]);
   });
 });

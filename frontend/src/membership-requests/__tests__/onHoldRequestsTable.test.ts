@@ -31,24 +31,15 @@ const bootstrap: MembershipRequestsBootstrap = {
   pendingPageSize: 25,
   onHoldPageSize: 10,
   bulkUrl: "/membership/requests/bulk/",
-  requestIdSentinel: "123456789",
-  requestDetailTemplate: "/membership/request/123456789/",
-  approveTemplate: "/membership/requests/123456789/approve/",
-  approveOnHoldTemplate: "/membership/requests/123456789/approve-on-hold/",
-  rejectTemplate: "/membership/requests/123456789/reject/",
-  requestInfoTemplate: "/membership/requests/123456789/rfi/",
-  ignoreTemplate: "/membership/requests/123456789/ignore/",
-  noteAddTemplate: "/membership/requests/123456789/notes/add/",
-  noteSummaryTemplate: "/api/v1/membership/notes/123456789/summary",
-  noteDetailTemplate: "/api/v1/membership/notes/123456789",
-  userProfileTemplate: "/user/__username__/",
-  organizationDetailTemplate: "/organization/123456789/",
-  nextUrl: "/membership/requests/",
-  csrfToken: "csrf-token",
+  approveTemplate: "/membership/requests/__request_id__/approve/",
+  approveOnHoldTemplate: "/membership/requests/__request_id__/approve-on-hold/",
+  rejectTemplate: "/membership/requests/__request_id__/reject/",
+  requestInfoTemplate: "/membership/requests/__request_id__/rfi/",
+  ignoreTemplate: "/membership/requests/__request_id__/ignore/",
+  noteAddTemplate: "/membership/requests/__request_id__/notes/add/",
+  noteSummaryTemplate: "/api/v1/membership/notes/__request_id__/summary",
+  noteDetailTemplate: "/api/v1/membership/notes/__request_id__",
   canRequestInfo: true,
-  notesCanView: true,
-  notesCanWrite: true,
-  notesCanVote: true,
 };
 
 const row: MembershipRequestRow = {
@@ -58,8 +49,7 @@ const row: MembershipRequestRow = {
   on_hold_since: "2026-04-21T12:00:00",
   target: {
     kind: "organization",
-    label: "Acme Org",
-    secondary_label: "sponsor@example.com",
+    name: "Acme Org",
     organization_id: 42,
     deleted: false,
   },
@@ -101,9 +91,8 @@ describe("OnHoldRequestsTable", () => {
       props: {
         bootstrap,
         rows: [row],
-        count: 12,
+        count: 60,
         currentPage: 3,
-        totalPages: 6,
         pageSize: 10,
         isLoading: false,
         error: "",
@@ -126,7 +115,7 @@ describe("OnHoldRequestsTable", () => {
     expect(requestCell?.attributes("style")).toContain("width: 1%;");
     expect(requestCell?.html()).toContain("<br>");
     expect(requestCell?.text()).toContain(expectedLocalTimestamp(row.requested_at));
-    expect(requestedForCell?.find('a[href="/organization/42/"]').text()).toContain("Acme Org (sponsor@example.com)");
+    expect(requestedForCell?.find('a[href="/organization/42/"]').text()).toBe("Acme Org");
     expect(requestedForCell?.text()).toContain("Requested by: Carol Example (carol)");
     expect(requestedForCell?.find('a[href="/user/carol/"]').text()).toBe("Carol Example (carol)");
     expect(requestedForCell?.find(".mt-1").exists()).toBe(false);
@@ -161,15 +150,13 @@ describe("OnHoldRequestsTable", () => {
           ...row,
           target: {
             kind: "organization",
-            label: "Deleted Org",
-            secondary_label: "deleted@example.com",
+            name: "Deleted Org",
             organization_id: 44,
             deleted: true,
           },
         }],
         count: 1,
         currentPage: 1,
-        totalPages: 1,
         pageSize: 10,
         isLoading: false,
         error: "",
@@ -194,7 +181,6 @@ describe("OnHoldRequestsTable", () => {
         rows: [],
         count: 0,
         currentPage: 1,
-        totalPages: 1,
         pageSize: 10,
         isLoading: true,
         error: "",
@@ -216,7 +202,6 @@ describe("OnHoldRequestsTable", () => {
         rows: [],
         count: 0,
         currentPage: 1,
-        totalPages: 1,
         pageSize: 10,
         isLoading: false,
         error: "Failed to load membership requests.",
@@ -239,7 +224,6 @@ describe("OnHoldRequestsTable", () => {
         rows: [row],
         count: 1,
         currentPage: 1,
-        totalPages: 1,
         pageSize: 10,
         isLoading: false,
         error: "",
@@ -273,7 +257,6 @@ describe("OnHoldRequestsTable", () => {
         rows: [row],
         count: 1,
         currentPage: 1,
-        totalPages: 1,
         pageSize: 10,
         isLoading: false,
         error: "",
@@ -298,10 +281,9 @@ describe("OnHoldRequestsTable", () => {
     const wrapper = mount(OnHoldRequestsTable, {
       props: {
         bootstrap,
-        rows: [row, { ...row, request_id: 89, target: { ...row.target, label: "Acme Org Two", secondary_label: "sponsor2@example.com", organization_id: 43 } }],
+        rows: [row, { ...row, request_id: 89, target: { ...row.target, name: "Acme Org Two", organization_id: 43 } }],
         count: 2,
         currentPage: 1,
-        totalPages: 1,
         pageSize: 10,
         isLoading: false,
         error: "",

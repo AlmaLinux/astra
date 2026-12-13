@@ -2,22 +2,22 @@
 import { computed, ref } from "vue";
 
 import { copyToClipboard } from "../../shared/clipboard";
+import SearchInput from "../../shared/components/SearchInput.vue";
 import TableBase from "../../shared/components/TableBase.vue";
+import { formatDateInputValue } from "../../shared/dateFormatting";
 import { formatUsd } from "../../shared/membershipPresentation";
-import { fillUrlTemplate } from "../../shared/urlTemplates";
+import { organizationDetailUrl, userProfileUrl } from "../../shared/urlTemplates";
+import { userLabel } from "../../shared/userLabel";
 import type { SponsorRow } from "../types";
 
 const props = defineProps<{
   rows: SponsorRow[];
   count: number;
   currentPage: number;
-  totalPages: number;
   pageSize: number;
   q: string;
   isLoading: boolean;
   error: string;
-  organizationDetailUrlTemplate: string;
-  userProfileUrlTemplate: string;
   buildPageHref: (pageNumber: number) => string;
 }>();
 
@@ -28,7 +28,6 @@ const emit = defineEmits<{
 
 const searchText = ref(props.q);
 const copyError = ref("");
-const hasSearchValue = computed(() => searchText.value.length > 0);
 
 interface ColumnState {
   key: "organization" | "representative" | "sponsorship_level" | "dues" | "expires";
@@ -63,24 +62,19 @@ function asRow(row: unknown): SponsorRow {
   return row as SponsorRow;
 }
 
-function organizationHref(row: SponsorRow): string {
-  return fillUrlTemplate(props.organizationDetailUrlTemplate, "__organization_id__", row.organization.id);
+function expiresText(row: SponsorRow): string {
+  return `${formatDateInputValue(row.expires_at)} (${row.days_left} days left)`;
 }
 
 function representativeHref(row: SponsorRow): string {
   if (!row.representative.username) {
     return "";
   }
-  return fillUrlTemplate(props.userProfileUrlTemplate, "__username__", row.representative.username);
+  return userProfileUrl(row.representative.username);
 }
 
 function submitSearch(): void {
   emit("search", searchText.value.trim());
-}
-
-function clearSearch(): void {
-  searchText.value = "";
-  submitSearch();
 }
 
 function toggleColumn(key: ColumnState["key"]): void {
@@ -105,7 +99,7 @@ function buildCsv(): string {
         return [row.organization.name];
       }
       if (column.key === "representative") {
-        return [row.representative.display_label || "-"];
+        return [userLabel(row.representative.username, row.representative.full_name) || "-"];
       }
       if (column.key === "sponsorship_level") {
         return [row.sponsorship_level];
@@ -113,7 +107,7 @@ function buildCsv(): string {
       if (column.key === "dues") {
         return [String(row.dues_usd), row.dues_reason ?? ""];
       }
-      return [row.expires_display];
+      return [expiresText(row)];
     });
     return values.map((value) => `"${String(value).replaceAll('"', '""')}"`).join(",");
   });
@@ -156,7 +150,6 @@ defineSlots<{
     :rows="rows"
     :count="count"
     :current-page="currentPage"
-    :total-pages="totalPages"
     :is-loading="isLoading"
     :error="error"
     loading-message="Loading sponsors..."
@@ -203,38 +196,24 @@ defineSlots<{
     </template>
 
     <template #header-meta>
-      <form data-sponsors-search-form class="input-group input-group-sm" style="width: 260px;" @submit.prevent="submitSearch">
-        <input
-          v-model="searchText"
-          type="text"
-          name="q"
-          class="form-control"
-          placeholder="Search"
-          aria-label="Search sponsors"
-        >
-        <button
-          v-if="hasSearchValue"
-          type="button"
-          class="btn btn-outline-secondary"
-          aria-label="Clear search"
-          title="Clear search filter"
-          @click="clearSearch"
-        >
-          <i class="fas fa-times" />
-        </button>
-        <button type="submit" class="btn btn-outline-secondary" aria-label="Search" title="Search sponsors">
-          <i class="fas fa-search" />
-        </button>
-      </form>
+      <SearchInput
+        v-model="searchText"
+        data-sponsors-search-form
+        name="q"
+        width="260px"
+        label="Search sponsors"
+        submit-title="Search sponsors"
+        @submit="submitSearch"
+      />
     </template>
 
     <template #row-cells="{ row }">
       <td v-if="columnState.find((item) => item.key === 'organization')?.visible">
-        <a :href="organizationHref(asRow(row))">{{ asRow(row).organization.name }}</a>
+        <a :href="organizationDetailUrl(asRow(row).organization.id)">{{ asRow(row).organization.name }}</a>
       </td>
       <td v-if="columnState.find((item) => item.key === 'representative')?.visible">
         <template v-if="asRow(row).representative.username">
-          <a :href="representativeHref(asRow(row))">{{ asRow(row).representative.display_label }}</a>
+          <a :href="representativeHref(asRow(row))">{{ userLabel(asRow(row).representative.username, asRow(row).representative.full_name) }}</a>
         </template>
         <template v-else>-</template>
       </td>
@@ -250,8 +229,8 @@ defineSlots<{
         class="text-nowrap"
         style="width: 1%;"
       >
-        <span v-if="asRow(row).is_expiring_soon" class="text-danger">{{ asRow(row).expires_display }}</span>
-        <template v-else>{{ asRow(row).expires_display }}</template>
+        <span v-if="asRow(row).is_expiring_soon" class="text-danger">{{ expiresText(asRow(row)) }}</span>
+        <template v-else>{{ expiresText(asRow(row)) }}</template>
       </td>
     </template>
   </TableBase>

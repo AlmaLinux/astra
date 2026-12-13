@@ -6,7 +6,6 @@ from django.test import TestCase
 from django.utils import timezone
 
 from core.freeipa.user import FreeIPAUser
-from core.membership import FreeIPACallerMode, FreeIPAMissingUserPolicy
 from core.membership_request_workflow import approve_membership_request
 from core.models import (
     Membership,
@@ -178,8 +177,6 @@ class MembershipRequestWorkflowAgreementTests(TestCase):
             old_group_cn_to_remove="almalinux-gold",
             membership_request_id=membership_request.pk,
             log_prefix="approve_membership_request",
-            caller_mode=FreeIPACallerMode.raise_on_error,
-            missing_user_policy=FreeIPAMissingUserPolicy.treat_as_error,
         )
         membership_request.refresh_from_db()
         self.assertEqual(membership_request.status, MembershipRequest.Status.approved)
@@ -256,140 +253,7 @@ class MembershipRequestWorkflowAgreementTests(TestCase):
             old_group_cn_to_remove=None,
             membership_request_id=membership_request.pk,
             log_prefix="approve_membership_request",
-            caller_mode=FreeIPACallerMode.raise_on_error,
-            missing_user_policy=FreeIPAMissingUserPolicy.treat_as_error,
         )
-        membership_request.refresh_from_db()
-        self.assertEqual(membership_request.status, MembershipRequest.Status.approved)
-
-    def test_user_approval_treats_already_member_error_as_idempotent_success(self) -> None:
-        MembershipTypeCategory.objects.update_or_create(
-            pk="individual",
-            defaults={
-                "is_individual": True,
-                "is_organization": False,
-                "sort_order": 0,
-            },
-        )
-        membership_type, _ = MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
-        membership_request = MembershipRequest.objects.create(
-            requested_username="alice",
-            membership_type=membership_type,
-            status=MembershipRequest.Status.pending,
-        )
-
-        alice = FreeIPAUser(
-            "alice",
-            {
-                "uid": ["alice"],
-                "mail": ["alice@example.com"],
-                "memberof_group": ["almalinux-individual"],
-            },
-        )
-
-        with (
-            patch(
-                "core.membership_request_workflow.missing_required_agreements_for_user_in_group",
-                return_value=[],
-            ),
-            patch("core.membership_request_workflow.FreeIPAUser.get", return_value=alice),
-            patch.object(
-                FreeIPAUser,
-                "add_to_group",
-                autospec=True,
-                side_effect=RuntimeError("This entry is already a member"),
-            ),
-        ):
-            approve_membership_request(
-                membership_request=membership_request,
-                actor_username="reviewer",
-                send_approved_email=False,
-            )
-
-        membership_request.refresh_from_db()
-        self.assertEqual(membership_request.status, MembershipRequest.Status.approved)
-
-    def test_org_approval_treats_not_member_remove_error_as_idempotent_success(self) -> None:
-        MembershipTypeCategory.objects.update_or_create(
-            pk="sponsorship",
-            defaults={
-                "is_organization": True,
-                "sort_order": 1,
-            },
-        )
-        membership_type_old, _ = MembershipType.objects.update_or_create(
-            code="gold",
-            defaults={
-                "name": "Gold",
-                "group_cn": "almalinux-gold",
-                "category_id": "sponsorship",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
-        membership_type_new, _ = MembershipType.objects.update_or_create(
-            code="platinum",
-            defaults={
-                "name": "Platinum",
-                "group_cn": "almalinux-platinum",
-                "category_id": "sponsorship",
-                "sort_order": 1,
-                "enabled": True,
-            },
-        )
-        org = Organization.objects.create(name="Acme", representative="bob")
-        membership_request = MembershipRequest.objects.create(
-            requested_username="",
-            requested_organization=org,
-            membership_type=membership_type_new,
-            status=MembershipRequest.Status.pending,
-        )
-        Membership.objects.create(
-            target_organization=org,
-            membership_type=membership_type_old,
-            expires_at=timezone.now() + datetime.timedelta(days=60),
-        )
-
-        bob = FreeIPAUser(
-            "bob",
-            {
-                "uid": ["bob"],
-                "mail": ["bob@example.com"],
-                "memberof_group": ["almalinux-platinum"],
-            },
-        )
-
-        with (
-            patch(
-                "core.membership_request_workflow.missing_required_agreements_for_user_in_group",
-                return_value=[],
-            ),
-            patch("core.membership_request_workflow.FreeIPAUser.get", return_value=bob),
-            patch(
-                "core.membership.remove_user_from_group_if_present",
-                side_effect=RuntimeError("This entry is not a member"),
-            ),
-            patch(
-                "core.membership.sync_organization_representative_groups",
-                autospec=True,
-            ),
-        ):
-            with self.captureOnCommitCallbacks(execute=True):
-                approve_membership_request(
-                    membership_request=membership_request,
-                    actor_username="reviewer",
-                    send_approved_email=False,
-                )
-
         membership_request.refresh_from_db()
         self.assertEqual(membership_request.status, MembershipRequest.Status.approved)
 
@@ -476,8 +340,6 @@ class MembershipRequestWorkflowAgreementTests(TestCase):
             old_group_cn_to_remove="almalinux-gold",
             membership_request_id=membership_request.pk,
             log_prefix="approve_membership_request",
-            caller_mode=FreeIPACallerMode.raise_on_error,
-            missing_user_policy=FreeIPAMissingUserPolicy.treat_as_error,
         )
 
     def test_user_approval_creates_membership_row_and_mutates_freeipa_group(self) -> None:
@@ -627,8 +489,6 @@ class MembershipRequestWorkflowAgreementTests(TestCase):
             old_group_cn_to_remove="almalinux-gold",
             membership_request_id=membership_request.pk,
             log_prefix="approve_membership_request",
-            caller_mode=FreeIPACallerMode.raise_on_error,
-            missing_user_policy=FreeIPAMissingUserPolicy.treat_as_error,
         )
 
     def test_direct_membership_log_create_does_not_apply_membership_side_effects(self) -> None:

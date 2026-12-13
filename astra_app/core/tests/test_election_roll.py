@@ -12,13 +12,18 @@ from core.freeipa.user import FreeIPAUser
 from core.models import (
     Election,
     ElectionRoll,
-    FreeIPAPermissionGrant,
     Membership,
     MembershipType,
     VotingCredential,
 )
 from core.permissions import ASTRA_ADD_ELECTION
-from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories
+from core.tests.utils_test_data import (
+    FAR_FUTURE,
+    ensure_core_categories,
+    grant_permission,
+    login_as_freeipa,
+    patch_freeipa_users,
+)
 
 
 class _CoreCategoriesTestCase(TestCase):
@@ -142,18 +147,9 @@ class ElectionRollPopulationTests(_CoreCategoriesTestCase):
 class ElectionRollEligibleVotersApiTests(_CoreCategoriesTestCase):
     """The eligible voters API must use ElectionRoll for closed/tallied elections."""
 
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def test_closed_election_eligible_voters_from_roll(self) -> None:
-        self._login_as_freeipa_user("admin")
-        FreeIPAPermissionGrant.objects.get_or_create(
-            permission=ASTRA_ADD_ELECTION,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="admin",
-        )
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
 
         now = timezone.now()
         election = Election.objects.create(
@@ -190,10 +186,7 @@ class ElectionRollEligibleVotersApiTests(_CoreCategoriesTestCase):
         bob = FreeIPAUser("bob", {"uid": ["bob"], "displayname": ["Bob"], "mail": ["bob@example.com"], "memberof_group": []})
         admin_user = FreeIPAUser("admin", {"uid": ["admin"], "displayname": ["Admin"], "mail": ["admin@example.com"], "memberof_group": []})
 
-        def _get_user(username, **_kw):
-            return {"alice": alice, "bob": bob, "admin": admin_user}.get(username)
-
-        with patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user):
+        with patch_freeipa_users(alice, bob, admin_user):
             resp = self.client.get(reverse("api-election-detail-eligible-voters", args=[election.id]))
 
         self.assertEqual(resp.status_code, 200)
@@ -208,18 +201,9 @@ class ElectionRollEligibleVotersApiTests(_CoreCategoriesTestCase):
 class ElectionRollSendEmailTests(_CoreCategoriesTestCase):
     """The email send API must use ElectionRoll for closed/tallied elections."""
 
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def test_closed_election_send_email_uses_roll(self) -> None:
-        self._login_as_freeipa_user("admin")
-        FreeIPAPermissionGrant.objects.get_or_create(
-            permission=ASTRA_ADD_ELECTION,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="admin",
-        )
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
 
         now = timezone.now()
         election = Election.objects.create(
@@ -237,11 +221,8 @@ class ElectionRollSendEmailTests(_CoreCategoriesTestCase):
         alice = FreeIPAUser("alice", {"uid": ["alice"], "displayname": ["Alice"], "mail": ["alice@example.com"], "memberof_group": []})
         admin_user = FreeIPAUser("admin", {"uid": ["admin"], "displayname": ["Admin"], "mail": ["admin@example.com"], "memberof_group": []})
 
-        def _get_user(username, **_kw):
-            return {"alice": alice, "admin": admin_user}.get(username)
-
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch_freeipa_users(alice, admin_user),
             patch("core.elections_services.send_voting_credential_email") as mock_send,
         ):
             resp = self.client.post(
@@ -260,12 +241,8 @@ class ElectionRollSendEmailTests(_CoreCategoriesTestCase):
         self.assertEqual(call_kwargs.kwargs["include_credentials"], False)
 
     def test_closed_election_send_email_rejects_user_not_on_roll(self) -> None:
-        self._login_as_freeipa_user("admin")
-        FreeIPAPermissionGrant.objects.get_or_create(
-            permission=ASTRA_ADD_ELECTION,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="admin",
-        )
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
 
         now = timezone.now()
         election = Election.objects.create(

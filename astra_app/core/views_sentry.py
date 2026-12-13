@@ -4,9 +4,11 @@ from urllib.parse import urlsplit
 
 import requests
 from django.conf import settings
-from django.http import HttpRequest, HttpResponse, JsonResponse
+from django.http import HttpRequest, HttpResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
+
+from core.views_utils import json_error
 
 logger = logging.getLogger(__name__)
 
@@ -62,14 +64,14 @@ def _read_envelope_dsn(envelope_body: bytes) -> str | None:
 def sentry_browser_tunnel(request: HttpRequest) -> HttpResponse:
     envelope_body = _read_bounded_envelope_body(request)
     if envelope_body is None:
-        return JsonResponse({"ok": False, "error": "Sentry envelope too large."}, status=400)
+        return json_error("Sentry envelope too large.", status=400)
 
     upstream_url = _configured_sentry_envelope_url()
     expected_dsn = _parse_sentry_dsn(settings.SENTRY_DSN)
     request_dsn = _parse_sentry_dsn(_read_envelope_dsn(envelope_body) or "")
 
     if upstream_url is None or expected_dsn is None or request_dsn != expected_dsn:
-        return JsonResponse({"ok": False, "error": "Invalid Sentry envelope DSN."}, status=400)
+        return json_error("Invalid Sentry envelope DSN.", status=400)
 
     try:
         upstream_response = requests.post(
@@ -81,7 +83,7 @@ def sentry_browser_tunnel(request: HttpRequest) -> HttpResponse:
         )
     except requests.RequestException:
         logger.warning("Failed to forward Sentry envelope", exc_info=True)
-        return JsonResponse({"ok": False, "error": "Failed to forward Sentry envelope."}, status=502)
+        return json_error("Failed to forward Sentry envelope.", status=502)
 
     response = HttpResponse(
         content=upstream_response.content,

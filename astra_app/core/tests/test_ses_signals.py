@@ -25,7 +25,7 @@ from core.ses_signals import (
 class SESOperationalVisibilityTests(SimpleTestCase):
     def test_send_signal_emits_info_not_warning_for_positive_event(self) -> None:
         with (
-            patch("core.ses_signals._handle_ses_post_office_event") as handle_event_mock,
+            patch("core.ses_signals._record_post_office_milestone") as handle_event_mock,
             patch("core.ses_signals.logger.info") as info_mock,
             patch("core.ses_signals.logger.warning") as warning_mock,
         ):

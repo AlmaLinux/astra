@@ -1,11 +1,12 @@
 {% extends "admin/change_form.html" %}
 
-{% load static %}
+{% load django_vite %}
 
 {% block extrahead %}
   {{ block.super }}
   {{ chat_networks|json_script:"admin-chat-networks" }}
-  <script src="{% static 'core/js/chat_channels_editor.js' %}"></script>
+  {% vite_hmr_client %}
+  {% vite_asset 'src/entrypoints/chatChannelsAdmin.ts' %}
 {% endblock %}
 
 {% block object-tools-items %}

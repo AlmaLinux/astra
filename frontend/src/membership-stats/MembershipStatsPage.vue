@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { nextTick, onMounted, ref, watch } from "vue";
 
+import { getChartConstructor } from "../shared/browserGlobals";
 import { useMembershipStats } from "./composables/useMembershipStats";
 import type { DaysPreset } from "./types";
 import { DAYS_PRESETS } from "./types";
@@ -125,29 +126,11 @@ function getCanvas(key: ChartKey): HTMLCanvasElement | null {
   return map[key] ?? null;
 }
 
-function resolveChartConstructor(): ChartConstructor | null {
-  const chartGlobal = window.Chart as unknown;
-  if (typeof chartGlobal === "function") {
-    return chartGlobal as ChartConstructor;
-  }
-
-  if (
-    chartGlobal &&
-    typeof chartGlobal === "object" &&
-    "Chart" in chartGlobal &&
-    typeof (chartGlobal as { Chart: unknown }).Chart === "function"
-  ) {
-    return (chartGlobal as { Chart: ChartConstructor }).Chart;
-  }
-
-  return null;
-}
-
 function buildChart(key: ChartKey, config: ChartConfiguration): void {
   destroyChart(key);
   const canvas = getCanvas(key);
   if (!canvas) return;
-  const ChartCtor = resolveChartConstructor();
+  const ChartCtor = getChartConstructor();
   if (!ChartCtor) return;
   const autocolorsPlugin = window["chartjs-plugin-autocolors"];
   if (!autocolorsRegistered && autocolorsPlugin && typeof ChartCtor.register === "function") {
@@ -199,20 +182,9 @@ function formatDoughnutTooltipLabel(context: {
   return `${label}: ${value} (${percentage.toFixed(1)}%)`;
 }
 
+// The page loads luxon with Chart.js (its time adapter), so tooltips always have it.
 function formatTimestampForBucket(timestamp: number, bucket: PeriodBucket): string {
-  const dateTime = window.luxon?.DateTime?.fromMillis?.(timestamp);
-  if (dateTime) {
-    if (bucket === "month") {
-      return dateTime.toFormat("yyyy-LL");
-    }
-    return dateTime.toFormat("yyyy-LL-dd");
-  }
-
-  const date = new Date(timestamp);
-  if (bucket === "month") {
-    return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
-  }
-  return date.toISOString().slice(0, 10);
+  return window.luxon?.DateTime.fromMillis(timestamp).toFormat(bucket === "month" ? "yyyy-LL" : "yyyy-LL-dd") ?? "";
 }
 
 function tooltipTitleForBucket(bucket: PeriodBucket) {

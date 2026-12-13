@@ -4,37 +4,15 @@ import { computed, nextTick, ref, watch } from "vue";
 import ComposeCard from "../email-tools/ComposeCard.vue";
 import MailProgressModal from "../mail-progress/MailProgressModal.vue";
 import { useMailProgress } from "../mail-progress/useMailProgress";
-import { useComposeSaveHandlers } from "../email-tools/compose-actions";
+import { findComposeInstance, useComposeSaveHandlers } from "../email-tools/compose-actions";
 import type { ComposeFieldSpec, ComposeTemplateOption, ComposeVariable } from "../email-tools/types";
+import { select2JQuery } from "../shared/browserGlobals";
 import GuardedButton from "../shared/components/GuardedButton.vue";
-import { readCsrfToken } from "../shared/csrf";
-import type { MailProgress } from "../mail-progress/types";
+import VueModal from "../shared/components/VueModal.vue";
+import { getJson, postJson } from "../shared/http";
+import { plural } from "../shared/plural";
+import { mailProgressProblem, type MailProgress } from "../mail-progress/types";
 import type { ElectionCredentialResendBootstrap } from "./types";
-
-declare global {
-  interface Window {
-    TemplatedEmailComposeRegistry?: {
-      initAll?: (root?: ParentNode) => void;
-      getAll?: () => unknown[];
-    };
-    TemplatedEmailComposePreview?: {
-      schedulePreviewRefresh?: (compose: unknown, delayMs: number) => void;
-    };
-  }
-}
-
-type JQueryCollection = {
-  select2?: (options?: unknown) => void;
-  trigger?: (event: string) => void;
-  val?: (value?: string | null) => unknown;
-  on?: (event: string, callback: (...args: unknown[]) => void) => void;
-};
-
-type JQueryFunction = ((target: Element | string) => JQueryCollection) & {
-  fn?: {
-    select2?: unknown;
-  };
-};
 
 interface TemplatePayload {
   subject: string;
@@ -63,6 +41,8 @@ const templateLoadError = ref("");
 const isSubmitting = ref(false);
 const submitError = ref("");
 const successMessage = ref("");
+// A send that only partly worked: shown instead of the success message.
+const warningMessage = ref("");
 
 // Emailing a whole electorate runs in the background, so the operator watches a
 // progress bar instead of a spinner that gives no sign of how far it has got.
@@ -127,7 +107,7 @@ const recipientCount = computed(() => {
 
 const sendButtonLabel = computed(() => {
   const n = recipientCount.value;
-  return `Send ${n} email${n === 1 ? "" : "s"}`;
+  return `Send ${n} ${plural(n, "email")}`;
 });
 
 const singleButtonLabel = computed(() => isOpen.value ? "Send reminder" : "Send email");
@@ -139,36 +119,11 @@ const recipientLabel = computed(() => {
   }
   if (modalMode.value === "pending_voters") {
     const count = pendingVoterCount.value;
-    return `${count} pending voter${count === 1 ? "" : "s"}`;
+    return `${count} pending ${plural(count, "voter")}`;
   }
   const count = props.bootstrap.eligibleUsernames.length;
-  return `all ${count} eligible voter${count === 1 ? "" : "s"}`;
+  return `all ${count} eligible ${plural(count, "voter")}`;
 });
-
-/**
- * Read current field values from the DOM, since ComposeCard binds
- * one-way (:value) and CodeMirror may have replaced the textareas.
- */
-function readFieldValues(): { subject: string; html: string; text: string } {
-  const root = modalRef.value;
-  if (!root) {
-    return { subject: subjectValue.value, html: htmlContentValue.value, text: textContentValue.value };
-  }
-
-  const subjectEl = root.querySelector<HTMLInputElement>('[name="subject"]');
-  const htmlEl = root.querySelector<HTMLTextAreaElement>('[name="html_content"]');
-  const textEl = root.querySelector<HTMLTextAreaElement>('[name="text_content"]');
-
-  // CodeMirror stores values on the element as .CodeMirror.getValue()
-  const cmHtml = (htmlEl as HTMLTextAreaElement & { CodeMirror?: { getValue: () => string } } | null)?.CodeMirror;
-  const cmText = (textEl as HTMLTextAreaElement & { CodeMirror?: { getValue: () => string } } | null)?.CodeMirror;
-
-  return {
-    subject: subjectEl?.value ?? subjectValue.value,
-    html: cmHtml ? cmHtml.getValue() : (htmlEl?.value ?? htmlContentValue.value),
-    text: cmText ? cmText.getValue() : (textEl?.value ?? textContentValue.value),
-  };
-}
 
 // The user whose info is shown in variable examples and the preview.
 // Single-user: the selected user. Send-all: the first eligible user.
@@ -192,6 +147,7 @@ async function openModal(mode: ModalMode): Promise<void> {
   templateLoadError.value = "";
   submitError.value = "";
   successMessage.value = "";
+  warningMessage.value = "";
 
   try {
     let apiUrl = props.bootstrap.credentialEmailTemplateApiUrl;
@@ -201,17 +157,7 @@ async function openModal(mode: ModalMode): Promise<void> {
       apiUrl = `${apiUrl}${sep}preview_username=${encodeURIComponent(targetUsername)}`;
     }
 
-    const response = await fetch(apiUrl, {
-      headers: { Accept: "application/json" },
-      credentials: "same-origin",
-    });
-
-    if (!response.ok) {
-      templateLoadError.value = "Unable to load the email template right now.";
-      return;
-    }
-
-    const payload = (await response.json()) as TemplatePayload;
+    const payload = await getJson<TemplatePayload>(apiUrl);
     subjectValue.value = payload.subject || "";
     htmlContentValue.value = payload.html_content || "";
     textContentValue.value = payload.text_content || "";
@@ -225,13 +171,12 @@ async function openModal(mode: ModalMode): Promise<void> {
 
     // Let Vue render ComposeCard, then init CodeMirror + preview refresh.
     await nextTick();
-    window.TemplatedEmailComposeRegistry?.initAll?.(modalRef.value ?? document);
+    window.TemplatedEmailComposeRegistry?.initAll(modalRef.value ?? document);
 
     // Trigger an initial preview render now that CodeMirror is ready.
-    const instances = window.TemplatedEmailComposeRegistry?.getAll?.() ?? [];
-    const lastInstance = instances[instances.length - 1];
-    if (lastInstance) {
-      window.TemplatedEmailComposePreview?.schedulePreviewRefresh?.(lastInstance, 0);
+    const compose = findComposeInstance(modalRef.value);
+    if (compose) {
+      window.TemplatedEmailComposePreview?.schedulePreviewRefresh(compose, 0);
     }
   } catch {
     templateLoadError.value = "Unable to load the email template right now.";
@@ -246,8 +191,13 @@ function closeModal(): void {
 function closeProgress(): void {
   const current = progress.value;
   if (current !== null) {
-    const noun = current.emailed === 1 ? "recipient" : "recipients";
-    successMessage.value = `Queued ${isOpen.value ? "voting credential email" : "email"} for ${current.emailed} ${noun}.`;
+    const summary = `Queued ${isOpen.value ? "voting credential email" : "email"} for ${current.emailed} ${plural(current.emailed, "recipient")}.`;
+    const problem = mailProgressProblem(current);
+    if (problem) {
+      warningMessage.value = `${summary} ${problem}`;
+    } else {
+      successMessage.value = summary;
+    }
   }
   resetProgress();
 }
@@ -256,7 +206,6 @@ function closeProgress(): void {
 useComposeSaveHandlers({
   templateOptions,
   selectedTemplateId,
-  containerRef: modalRef,
 });
 
 async function sendCredentials(): Promise<void> {
@@ -268,64 +217,40 @@ async function sendCredentials(): Promise<void> {
   submitError.value = "";
 
   const targetUsername = modalMode.value === "single" ? username.value : "";
-  const fields = readFieldValues();
+  // The card's inputs are uncontrolled (and may be CodeMirror editors), so ask templated_email.js.
+  const fields = findComposeInstance(modalRef.value)!.getValues();
 
-  try {
-    const response = await fetch(props.bootstrap.sendMailCredentialsApiUrl, {
-      method: "POST",
-      credentials: "same-origin",
-      headers: {
-        Accept: "application/json",
-        "Content-Type": "application/json",
-        "X-CSRFToken": readCsrfToken(),
-      },
-      body: JSON.stringify({
-        username: targetUsername,
-        pending_voters_only: modalMode.value === "pending_voters",
-        subject_template: fields.subject,
-        html_template: fields.html,
-        text_template: fields.text,
-      }),
-    });
+  const result = await postJson<{ message: string; error?: string; mail_progress?: MailProgress | null }>(
+    props.bootstrap.sendMailCredentialsApiUrl,
+    {
+      username: targetUsername,
+      pending_voters_only: modalMode.value === "pending_voters",
+      subject_template: fields.subject,
+      html_template: fields.html,
+      text_template: fields.text,
+    },
+    "Unable to send the credential emails right now.",
+  );
+  isSubmitting.value = false;
+  if (!result.ok || result.data === null) {
+    submitError.value = result.error;
+    return;
+  }
 
-    const payload = (await response.json().catch(() => ({
-      errors: ["Unable to send the credential emails right now."],
-    }))) as {
-      errors?: string[];
-      message?: string;
-      ok?: boolean;
-      mail_progress?: MailProgress | null;
-    };
-
-    if (!response.ok || payload.ok !== true || !payload.message) {
-      submitError.value = payload.errors?.[0] || "Unable to send the credential emails right now.";
-      return;
-    }
-
-    modalMode.value = null;
-    if (payload.mail_progress != null) {
-      track(payload.mail_progress);
-      return;
-    }
-    successMessage.value = payload.message;
-  } catch {
-    submitError.value = "Unable to send the credential emails right now.";
-  } finally {
-    isSubmitting.value = false;
+  modalMode.value = null;
+  if (result.data.mail_progress != null) {
+    track(result.data.mail_progress);
+    return;
+  }
+  // `error` on a successful response means some emails could not be queued; `message` already names them.
+  if (result.data.error) {
+    warningMessage.value = result.data.message;
+  } else {
+    successMessage.value = result.data.message;
   }
 }
 
 // --- Select2 integration ---
-
-function getJQuery(): JQueryFunction | null {
-  const maybeJQuery = (window as typeof window & { jQuery?: JQueryFunction; $?: JQueryFunction }).jQuery
-    || (window as typeof window & { jQuery?: JQueryFunction; $?: JQueryFunction }).$;
-  return maybeJQuery || null;
-}
-
-function supportsSelect2(jquery: JQueryFunction | null): jquery is JQueryFunction {
-  return Boolean(jquery?.fn && typeof jquery.fn.select2 === "function");
-}
 
 function initSelect2(): void {
   const el = selectRef.value;
@@ -333,8 +258,8 @@ function initSelect2(): void {
     return;
   }
 
-  const jquery = getJQuery();
-  if (!supportsSelect2(jquery)) {
+  const jquery = select2JQuery();
+  if (jquery === null) {
     return;
   }
 
@@ -374,6 +299,9 @@ watch(
   <div data-election-credential-resend-vue-root>
     <div v-if="successMessage" class="alert alert-success" role="status">
       <p class="mb-0">{{ successMessage }}</p>
+    </div>
+    <div v-if="warningMessage" class="alert alert-warning" role="status">
+      <p class="mb-0">{{ warningMessage }}</p>
     </div>
 
     <div class="d-flex align-items-center" style="gap: .5rem;">
@@ -445,84 +373,76 @@ watch(
       :running-title="isOpen ? 'Sending credential reminders...' : 'Sending emails...'"
       :finished-title="isOpen ? 'Reminders sent' : 'Emails sent'"
       :description="isOpen
-        ? 'Each recipient is being emailed their own reminder with their voting link — this can take a few minutes.'
-        : 'Each recipient is being emailed — this can take a few minutes.'"
+        ? 'Each recipient is being emailed their own reminder with their voting link. This can take a few minutes.'
+        : 'Each recipient is being emailed. This can take a few minutes.'"
       continue-label="Done"
-      unit-singular="credential email"
-      unit-plural="credential emails"
+      unit="credential email"
       @continue="closeProgress"
     />
 
     <!-- Compose + confirm modal -->
-    <div
+    <VueModal
       v-if="modalMode"
-      class="modal d-block"
-      tabindex="-1"
-      role="dialog"
-      style="background: rgba(0, 0, 0, 0.5);"
-      @click.self="closeModal"
+      :title="`${isOpen ? 'Send credential reminder to' : 'Send email to'} ${recipientLabel}`"
+      size="xl"
+      scrollable
+      :dismissible="!isSubmitting"
+      footer-class="justify-content-between"
+      @close="closeModal"
     >
-      <div class="modal-dialog modal-xl" role="document" style="max-height: calc(100vh - 3.5rem); display: flex; flex-direction: column;">
-        <div class="modal-content" style="max-height: inherit; display: flex; flex-direction: column;">
-          <div class="modal-header flex-shrink-0">
-            <h5 class="modal-title">{{ isOpen ? 'Send credential reminder to' : 'Send email to' }} {{ recipientLabel }}</h5>
-            <button type="button" class="btn-close" aria-label="Close" @click="closeModal"></button>
-          </div>
-          <div ref="modalRef" class="modal-body" style="overflow-y: auto; flex: 1 1 auto;">
-            <div v-if="isLoadingTemplate" class="text-muted">Loading template...</div>
-            <div v-else-if="templateLoadError" class="alert alert-danger mb-0">{{ templateLoadError }}</div>
-            <template v-else>
-              <div v-if="submitError" class="alert alert-danger">{{ submitError }}</div>
+      <div ref="modalRef">
+        <div v-if="isLoadingTemplate" class="text-muted">Loading template...</div>
+        <div v-else-if="templateLoadError" class="alert alert-danger mb-0">{{ templateLoadError }}</div>
+        <template v-else>
+          <div v-if="submitError" class="alert alert-danger">{{ submitError }}</div>
 
-              <p class="text-muted small mb-2">
-                {{ isOpen
-                  ? 'Edit the email content below. Each recipient will receive their own personalized email with their unique voting credential and link.'
-                  : 'Edit the email content below. Each recipient will receive their own personalized email.'
-                }}
-              </p>
+          <p class="text-muted small mb-2">
+            {{ isOpen
+              ? 'Edit the email content below. Each recipient will receive their own personalized email with their unique voting credential and link.'
+              : 'Edit the email content below. Each recipient will receive their own personalized email.'
+            }}
+          </p>
 
-              <ComposeCard
-                title="Credential email"
-                :help-text="isOpen ? 'Customize the credential reminder email.' : 'Customize the email content.'"
-                :show-card="false"
-                :show-save-buttons="true"
-                :template-options="templateOptions"
-                :selected-template-id="selectedTemplateId"
-                :available-variables="availableVariables"
-                :preview-url="previewUrl"
-                :skip-initial-preview-refresh="false"
-                :preview="emptyPreview"
-                :subject-field="subjectField"
-                :html-content-field="htmlContentField"
-                :text-content-field="textContentField"
+          <ComposeCard
+            title="Credential email"
+            :help-text="isOpen ? 'Customize the credential reminder email.' : 'Customize the email content.'"
+            :show-card="false"
+            :save-url-template="bootstrap.templateSaveUrlTemplate"
+            :save-as-url="bootstrap.templateSaveAsUrl"
+            :template-options="templateOptions"
+            :selected-template-id="selectedTemplateId"
+            :available-variables="availableVariables"
+            :preview-url="previewUrl"
+            :preview="emptyPreview"
+            :subject-field="subjectField"
+            :html-content-field="htmlContentField"
+            :text-content-field="textContentField"
+          >
+            <template #hidden-fields>
+              <input
+                v-if="previewUsername"
+                type="hidden"
+                name="preview_username"
+                data-compose-extra-field
+                :value="previewUsername"
               >
-                <template #hidden-fields>
-                  <input
-                    v-if="previewUsername"
-                    type="hidden"
-                    name="preview_username"
-                    data-compose-extra-field
-                    :value="previewUsername"
-                  >
-                </template>
-              </ComposeCard>
             </template>
-          </div>
-          <div v-if="!isLoadingTemplate && !templateLoadError" class="modal-footer flex-shrink-0 d-flex justify-content-between">
-            <button data-testid="send-credentials-cancel" type="button" class="btn btn-secondary" :disabled="isSubmitting" @click="closeModal">Cancel</button>
-            <button
-              data-testid="send-credentials-confirm"
-              type="button"
-              class="btn btn-danger"
-              :disabled="isSubmitting"
-              @click="sendCredentials"
-            >
-              <span v-if="isSubmitting">Sending...</span>
-              <span v-else>{{ sendButtonLabel }}</span>
-            </button>
-          </div>
-        </div>
+          </ComposeCard>
+        </template>
       </div>
-    </div>
+      <template v-if="!isLoadingTemplate && !templateLoadError" #footer>
+        <button data-testid="send-credentials-cancel" type="button" class="btn btn-secondary" :disabled="isSubmitting" @click="closeModal">Cancel</button>
+        <button
+          data-testid="send-credentials-confirm"
+          type="button"
+          class="btn btn-danger"
+          :disabled="isSubmitting"
+          @click="sendCredentials"
+        >
+          <span v-if="isSubmitting">Sending...</span>
+          <span v-else>{{ sendButtonLabel }}</span>
+        </button>
+      </template>
+    </VueModal>
   </div>
 </template>

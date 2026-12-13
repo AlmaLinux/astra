@@ -1,101 +1,108 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, ref } from "vue";
 
+import { applyFieldErrors, postForm } from "../shared/http";
+import ConfirmModal from "../shared/components/ConfirmModal.vue";
 import GuardedButton from "../shared/components/GuardedButton.vue";
+import { fieldAttrs, fieldClass } from "../shared/serverForm";
+import { fillUrlTemplate } from "../shared/urlTemplates";
 import ComposeCard from "./ComposeCard.vue";
-import { fetchEmailTemplateEditorPayload, toComposeFieldSpec, type EmailTemplateEditorBootstrap, type EmailTemplateEditorField, type EmailTemplateEditorPayload } from "./types";
-
-declare global {
-  interface Window {
-    TemplatedEmailComposeRegistry?: {
-      initAll?: (root?: ParentNode) => void;
-      getAll?: () => unknown[];
-    };
-  }
-}
+import {
+  fetchEmailTemplateEditorPayload,
+  toComposeFieldSpec,
+  type EmailTemplateEditorBootstrap,
+  type EmailTemplateEditorField,
+  type EmailTemplateEditorPayload,
+} from "./types";
 
 const props = defineProps<{
   bootstrap: EmailTemplateEditorBootstrap;
 }>();
 
-const payload = ref<EmailTemplateEditorPayload | null>(props.bootstrap.initialPayload);
+const payload = ref<EmailTemplateEditorPayload | null>(null);
 const loadError = ref("");
+const formEl = ref<HTMLFormElement | null>(null);
+const saving = ref(false);
+const successMessage = ref("");
+const deleteModalOpen = ref(false);
 
 const fieldLabels: Record<string, string> = {
   name: "Name",
   description: "Description",
 };
 
-const fieldByName = computed<Record<string, EmailTemplateEditorField>>(() => {
-  const fields = payload.value?.form.fields || [];
-  return Object.fromEntries(fields.map((field) => [field.name, field]));
-});
+const fieldByName = computed<Record<string, EmailTemplateEditorField>>(() => (
+  Object.fromEntries((payload.value?.form.fields ?? []).map((field) => [field.name, field]))
+));
 
 function templateField(name: string): EmailTemplateEditorField | null {
   return fieldByName.value[name] || null;
 }
 
-function fieldClass(field: EmailTemplateEditorField | null): string {
-  return field?.attrs.class || "form-control";
-}
-
-function fieldAttrs(field: EmailTemplateEditorField | null): Record<string, string> {
-  if (field === null) {
-    return {};
-  }
-
-  const attrs = { ...field.attrs };
-  delete attrs.class;
-  delete attrs.rows;
-  return attrs;
-}
-
 const subjectField = computed(() => toComposeFieldSpec(templateField("subject")));
 const htmlContentField = computed(() => toComposeFieldSpec(templateField("html_content")));
 const textContentField = computed(() => toComposeFieldSpec(templateField("text_content")));
-const composePreview = computed(() => payload.value?.compose.preview ?? { subject: "", html: "", text: "" });
 
-async function loadPayload(): Promise<void> {
-  if (payload.value !== null || !props.bootstrap.apiUrl) {
+async function save(): Promise<void> {
+  const current = payload.value;
+  if (current === null || formEl.value === null) {
     return;
   }
+  saving.value = true;
+  successMessage.value = "";
+  // FormData picks up the compose textareas, which templated_email.js keeps in sync with its editors.
+  const body = new FormData(formEl.value);
+  // The compose inputs aren't v-model bound; keep the payload in step so a re-render doesn't revert them.
+  for (const field of current.form.fields) {
+    const posted = body.get(field.name);
+    if (typeof posted === "string") {
+      field.value = posted;
+    }
+  }
+  const result = await postForm<{ id: number }>(props.bootstrap.submitUrl, body);
+  saving.value = false;
+  current.form.nonFieldErrors = applyFieldErrors(current.form.fields, result.errors);
+  if (!result.ok) {
+    if (result.error) {
+      current.form.nonFieldErrors.push(result.error);
+    }
+    return;
+  }
+  if (current.template === null) {
+    window.location.assign(fillUrlTemplate(props.bootstrap.editUrlTemplate, "__template_id__", result.data!.id));
+    return;
+  }
+  current.template.name = templateField("name")?.value ?? current.template.name;
+  successMessage.value = `Saved template: ${current.template.name}.`;
+  // The saved content is the new reference point for the compose card's "Unsaved changes" badge.
+  for (const compose of window.TemplatedEmailComposeRegistry?.getAll() ?? []) {
+    compose.markBaseline();
+  }
+}
 
+function onDeleted(): void {
+  window.location.assign(props.bootstrap.listUrl);
+}
+
+onMounted(async () => {
   try {
     payload.value = await fetchEmailTemplateEditorPayload(props.bootstrap.apiUrl);
   } catch {
-    loadError.value = "Unable to load the template editor right now.";
+    loadError.value = "Unable to load the email template right now.";
+    return;
   }
-}
-
-function initCompose(): void {
-  window.TemplatedEmailComposeRegistry?.initAll?.(document);
-}
-
-watch(
-  () => payload.value,
-  async (value) => {
-    if (value === null) {
-      return;
-    }
-
-    await nextTick();
-    initCompose();
-  },
-  { immediate: true },
-);
-
-onMounted(async () => {
-  await loadPayload();
+  // templated_email.js binds to the compose card, which renders once the payload is in.
+  await nextTick();
+  window.TemplatedEmailComposeRegistry?.initAll(document);
 });
 </script>
 
 <template>
   <div data-email-template-editor-vue-root>
     <div v-if="loadError" class="alert alert-danger" role="alert">{{ loadError }}</div>
-    <div v-else-if="!payload" class="text-muted">Loading template editor...</div>
-    <form v-else :action="bootstrap.submitUrl" method="post">
-      <input type="hidden" name="csrfmiddlewaretoken" :value="bootstrap.csrfToken">
-
+    <div v-else-if="payload === null" class="text-muted">Loading email template...</div>
+    <form v-else ref="formEl" @submit.prevent="save">
+      <div v-if="successMessage" class="alert alert-success" role="status">{{ successMessage }}</div>
       <div v-if="payload.form.nonFieldErrors.length" class="alert alert-danger" role="alert">
         <div v-for="errorItem in payload.form.nonFieldErrors" :key="errorItem">{{ errorItem }}</div>
       </div>
@@ -134,8 +141,7 @@ onMounted(async () => {
         :template-selector-disabled="payload.mode === 'edit'"
         :available-variables="payload.compose.availableVariables"
         :preview-url="bootstrap.previewUrl"
-        :skip-initial-preview-refresh="true"
-        :preview="composePreview"
+        :preview="payload.compose.preview"
         :subject-field="subjectField"
         :html-content-field="htmlContentField"
         :text-content-field="textContentField"
@@ -152,9 +158,8 @@ onMounted(async () => {
                   v-if="payload.template && !payload.template.isLocked && bootstrap.deleteUrl"
                   type="button"
                   class="btn btn-outline-danger"
-                  data-bs-toggle="modal"
-                  data-bs-target="#email-template-delete-modal"
                   title="Delete this template"
+                  @click="deleteModalOpen = true"
                 >
                   Delete
                 </button>
@@ -169,32 +174,25 @@ onMounted(async () => {
                 </GuardedButton>
               </div>
 
-              <button type="submit" class="btn btn-success ms-auto" title="Save template changes">Save</button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div v-if="payload.template && !payload.template.isLocked && bootstrap.deleteUrl" class="modal fade" id="email-template-delete-modal" tabindex="-1" role="dialog" aria-hidden="true" aria-labelledby="email-template-delete-modal-title">
-        <div class="modal-dialog" role="document">
-          <div class="modal-content">
-            <div class="modal-header">
-              <h5 id="email-template-delete-modal-title" class="modal-title">Delete email template?</h5>
-              <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close" title="Close dialog"></button>
-            </div>
-            <div class="modal-body">
-              <div class="mb-3">Delete template: <strong>{{ payload.template.name }}</strong><p>This cannot be undone.</p></div>
-              <form method="post" :action="bootstrap.deleteUrl" class="m-0">
-                <input type="hidden" name="csrfmiddlewaretoken" :value="bootstrap.csrfToken">
-                <div class="d-flex justify-content-between">
-                  <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" aria-label="Cancel" title="Close dialog without applying changes">Cancel</button>
-                  <button type="submit" class="btn btn-danger" title="Confirm and apply this action">Delete</button>
-                </div>
-              </form>
+              <button type="submit" class="btn btn-success ms-auto" title="Save template changes" :disabled="saving">Save</button>
             </div>
           </div>
         </div>
       </div>
     </form>
+
+    <ConfirmModal
+      v-if="deleteModalOpen && payload?.template && bootstrap.deleteUrl"
+      id="email-template-delete-modal"
+      title="Delete email template?"
+      confirm-label="Delete"
+      confirm-title="Delete this template"
+      :action-url="bootstrap.deleteUrl"
+      @done="onDeleted"
+      @close="deleteModalOpen = false"
+    >
+      Delete template: <strong>{{ payload.template.name }}</strong>
+      <p class="mb-0">This cannot be undone.</p>
+    </ConfirmModal>
   </div>
 </template>

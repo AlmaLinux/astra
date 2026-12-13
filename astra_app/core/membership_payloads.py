@@ -13,75 +13,41 @@ Both surfaces now build their entries here, and
 cannot silently skip the other.
 """
 
-from datetime import datetime
 from typing import Final
 
-from django.urls import reverse
-
-from core.models import MembershipType
+from core.membership import MembershipPanelEntry
+from core.models import MembershipRequest, MembershipType
+from core.views_utils import url_template
 
 # Every capability flag a membership entry exposes. Both surfaces must emit all
 # of these; the contract test fails if one drifts.
 MEMBERSHIP_ENTRY_CAPABILITY_KEYS: Final[frozenset[str]] = frozenset({
-    "canRenew",
-    "canRequestTierChange",
-    "canManage",
+    "can_renew",
+    "can_request_tier_change",
+    "can_manage",
 })
 
 
 def membership_action_url_templates() -> dict[str, str]:
     """The committee's manage-membership endpoints, with ``__membership_id__`` for an entry's ``id``."""
-    sentinel = 123456789
     return {
-        "membership_update_url_template": reverse("membership-update", args=[sentinel]).replace(
-            str(sentinel), "__membership_id__"
-        ),
-        "membership_terminate_url_template": reverse("membership-terminate", args=[sentinel]).replace(
-            str(sentinel), "__membership_id__"
-        ),
+        "membership_update_url_template": url_template("api-membership-update", membership_id="membership_id"),
+        "membership_terminate_url_template": url_template("api-membership-terminate", membership_id="membership_id"),
     }
 
 
-def serialize_datetime(value: object) -> str | None:
-    """Serialize a datetime (or pre-serialized ISO string) for the wire."""
-
-    if isinstance(value, datetime):
-        return value.isoformat()
-    if isinstance(value, str):
-        normalized = value.strip()
-        return normalized or None
-    return None
-
-
-def serialize_membership_type(membership_type: MembershipType | dict[str, object]) -> dict[str, object]:
-    if isinstance(membership_type, MembershipType):
-        return {
-            "name": membership_type.name,
-            "code": membership_type.code,
-            "description": membership_type.description,
-            "annualDuesUsd": membership_type.annual_dues_usd,
-        }
-    if isinstance(membership_type, dict):
-        return {
-            "name": str(membership_type.get("name", "")),
-            "code": str(membership_type.get("code", "")),
-            "description": str(membership_type.get("description", "")),
-            "annualDuesUsd": membership_type.get("annual_dues_usd", 0),
-        }
-    raise TypeError("Expected MembershipType data")
+def serialize_membership_type(membership_type: MembershipType) -> dict[str, object]:
+    return {
+        "name": membership_type.name,
+        "code": membership_type.code,
+        "description": membership_type.description,
+        "annual_dues_usd": membership_type.annual_dues_usd,
+    }
 
 
 def serialize_membership_entry(
+    entry: MembershipPanelEntry,
     *,
-    membership_id: int,
-    membership_type: MembershipType | dict[str, object],
-    created_at: object,
-    expires_at: object,
-    request_id: object,
-    is_expiring_soon: bool,
-    has_pending_request_in_category: bool,
-    can_request_tier_change: bool,
-    tier_change_membership_type_code: str,
     can_act: bool,
     can_view: bool,
     can_manage: bool,
@@ -95,10 +61,6 @@ def serialize_membership_entry(
     holder on an organization. It gates both request-driven CTAs so a read-only
     reviewer never sees an action they cannot take.
 
-    ``tier_change_membership_type_code`` is supplied by the caller because the
-    two surfaces genuinely differ: the organization page pre-fills a *suggested*
-    neighbouring tier, while the user profile pre-fills the held tier.
-
     ``invoice`` is the sponsorship invoice ({number, url}) the viewer may
     (re)generate, if any; individual memberships never have one.
 
@@ -106,48 +68,44 @@ def serialize_membership_entry(
     None for individual memberships.
     """
 
-    membership_type_data = serialize_membership_type(membership_type)
-    code = membership_type_data["code"]
-
-    can_renew = bool(can_act and is_expiring_soon and not has_pending_request_in_category)
-    can_change_tier = bool(can_act and can_request_tier_change)
+    membership = entry.membership
+    code = membership.membership_type.code
+    can_renew = can_act and entry.is_expiring_soon and not entry.has_pending_request_in_category
+    can_change_tier = can_act and entry.can_request_tier_change
 
     return {
         "kind": "membership",
         "key": f"membership-{code}",
         # Identifies the membership to the committee's manage-membership endpoints.
-        "id": membership_id,
-        "requestId": int(request_id) if request_id and (can_act or can_view) else None,
-        "membershipType": membership_type_data,
-        "createdAt": serialize_datetime(created_at),
-        "expiresAt": serialize_datetime(expires_at),
-        "isExpiringSoon": bool(is_expiring_soon),
-        "canRenew": can_renew,
+        "id": membership.pk,
+        "request_id": entry.request_id if can_act or can_view else None,
+        "membership_type": serialize_membership_type(membership.membership_type),
+        "created_at": membership.created_at.isoformat(),
+        "expires_at": membership.expires_at.isoformat(),
+        "is_expiring_soon": entry.is_expiring_soon,
+        "can_renew": can_renew,
         # Renewal always re-requests the tier already held.
-        "renewalMembershipTypeCode": code if can_renew else "",
-        "canRequestTierChange": can_change_tier,
-        "tierChangeMembershipTypeCode": str(tier_change_membership_type_code) if can_change_tier else "",
-        "canManage": bool(can_manage),
+        "renewal_membership_type_code": code if can_renew else "",
+        "can_request_tier_change": can_change_tier,
+        "tier_change_membership_type_code": entry.tier_change_membership_type_code if can_change_tier else "",
+        "can_manage": can_manage,
         "invoice": invoice,
-        "duesUsd": dues_usd,
+        "dues_usd": dues_usd,
     }
 
 
 def serialize_pending_membership_entry(
+    membership_request: MembershipRequest,
     *,
-    membership_type: MembershipType | dict[str, object],
-    request_id: object,
-    status: str,
     organization_name: str = "",
 ) -> dict[str, object]:
     """Serialize one pending membership request for the shared membership panel."""
 
-    resolved_request_id = int(request_id) if request_id else 0
     return {
         "kind": "pending",
-        "key": f"pending-{resolved_request_id}",
-        "membershipType": serialize_membership_type(membership_type),
-        "requestId": resolved_request_id,
-        "status": str(status),
-        "organizationName": organization_name,
+        "key": f"pending-{membership_request.pk}",
+        "membership_type": serialize_membership_type(membership_request.membership_type),
+        "request_id": membership_request.pk,
+        "status": membership_request.status,
+        "organization_name": organization_name,
     }

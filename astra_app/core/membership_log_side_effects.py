@@ -99,7 +99,7 @@ def apply_membership_log_side_effects(*, log: MembershipLog) -> None:
             log=log,
             existing=existing,
             log_filter={
-                **log.target_identity.for_membership_log_filter(),
+                **log.target_identity.for_membership_filter(),
                 "membership_type__category_id": category_id,
             },
         )

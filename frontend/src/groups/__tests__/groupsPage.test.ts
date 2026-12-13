@@ -12,7 +12,6 @@ function flushPromises(): Promise<void> {
 
 const bootstrap: GroupsBootstrap = {
   apiUrl: "/api/v1/groups",
-  detailUrlTemplate: "/group/__group_name__/",
 };
 
 describe("GroupsPage", () => {
@@ -36,15 +35,7 @@ describe("GroupsPage", () => {
             count: 1,
             page: 1,
             num_pages: 1,
-            page_numbers: [1],
-            show_first: false,
-            show_last: false,
-            has_previous: false,
-            has_next: false,
-            previous_page_number: null,
-            next_page_number: null,
-            start_index: 1,
-            end_index: 1,
+            page_size: 30,
           },
         }),
       );
@@ -75,15 +66,7 @@ describe("GroupsPage", () => {
             count: 0,
             page: 1,
             num_pages: 1,
-            page_numbers: [1],
-            show_first: false,
-            show_last: false,
-            has_previous: false,
-            has_next: false,
-            previous_page_number: null,
-            next_page_number: null,
-            start_index: 0,
-            end_index: 0,
+            page_size: 30,
           },
         }),
       );
@@ -104,5 +87,40 @@ describe("GroupsPage", () => {
 
     const fetchCalls = fetchMock.mock.calls.map(([url]) => String(url));
     expect(fetchCalls.some((url) => url.includes("q=infra"))).toBe(true);
+  });
+
+  it("ignores a slow response to a search the user has already replaced", async () => {
+    const groupsResponse = (q: string) => new Response(JSON.stringify({
+      q,
+      items: q ? [{ cn: `${q}-group`, description: "", member_count: 1 }] : [],
+      pagination: {
+        count: 1, page: 1, num_pages: 1, page_size: 30,
+      },
+    }));
+    const pending = new Map<string, (response: Response) => void>();
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+      const q = new URL(String(input), "https://example.test").searchParams.get("q") || "";
+      if (!q) {
+        return Promise.resolve(groupsResponse(""));
+      }
+      return new Promise<Response>((resolve) => pending.set(q, resolve));
+    }));
+
+    const wrapper = mount(GroupsPage, { props: { bootstrap } });
+    await flushPromises();
+
+    await wrapper.get('input[name="q"]').setValue("old");
+    await wrapper.get("form").trigger("submit");
+    await wrapper.get('input[name="q"]').setValue("new");
+    await wrapper.get("form").trigger("submit");
+
+    pending.get("new")?.(groupsResponse("new"));
+    await flushPromises();
+    pending.get("old")?.(groupsResponse("old"));
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("new-group");
+    expect(wrapper.text()).not.toContain("old-group");
+    expect((wrapper.get('input[name="q"]').element as HTMLInputElement).value).toBe("new");
   });
 });

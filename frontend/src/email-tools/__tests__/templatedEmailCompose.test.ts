@@ -3,9 +3,11 @@ import { resolve } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+/** Loads the script and initialises the compose markup already in the document, as the Vue pages do. */
 function loadTemplatedEmailComposeScript(): void {
   const scriptPath = resolve(process.cwd(), "../astra_app/core/static/core/js/templated_email.js");
   window.eval(readFileSync(scriptPath, "utf8"));
+  window.TemplatedEmailComposeRegistry!.initAll(document);
 }
 
 function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
@@ -21,7 +23,6 @@ describe("templated email compose", () => {
     document.body.innerHTML = "";
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
-    delete (window as Window & { TemplatedEmailCompose?: unknown }).TemplatedEmailCompose;
     delete (window as Window & { TemplatedEmailComposePreview?: unknown }).TemplatedEmailComposePreview;
     delete (window as Window & { TemplatedEmailComposeRegistry?: unknown }).TemplatedEmailComposeRegistry;
   });
@@ -65,6 +66,37 @@ describe("templated email compose", () => {
     expect(document.querySelector(".modal-body")?.textContent).toBe("The template could not be loaded. Please try again.");
     expect(shown).toHaveLength(2);
     expect(alert).not.toHaveBeenCalled();
+  });
+
+  it("fills subject and bodies from the template content API when a template is picked", async () => {
+    document.body.innerHTML = `
+      <div class="templated-email-compose" data-templated-email-compose>
+        <select name="email_template_id">
+          <option value="">(none)</option>
+          <option value="7">Election template</option>
+        </select>
+        <input name="subject" value="">
+        <textarea name="html_content"></textarea>
+        <textarea name="text_content"></textarea>
+      </div>
+    `;
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      subject: "Picked subject",
+      html_content: "<p>Picked HTML</p>",
+      text_content: "Picked text",
+    })));
+    vi.stubGlobal("fetch", fetchMock);
+    loadTemplatedEmailComposeScript();
+
+    const select = document.querySelector<HTMLSelectElement>('select[name="email_template_id"]')!;
+    select.value = "7";
+    select.dispatchEvent(new Event("change"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(fetchMock).toHaveBeenCalledWith("/api/v1/email-tools/templates/7/content", expect.anything());
+    expect(document.querySelector<HTMLInputElement>('[name="subject"]')!.value).toBe("Picked subject");
+    expect(document.querySelector<HTMLTextAreaElement>('[name="html_content"]')!.value).toBe("<p>Picked HTML</p>");
+    expect(document.querySelector<HTMLTextAreaElement>('[name="text_content"]')!.value).toBe("Picked text");
   });
 
   it("keeps Save and Restore disabled, saying why, until a template is loaded", async () => {
@@ -172,12 +204,11 @@ describe("templated email compose", () => {
 
     const textArea = document.querySelector<HTMLTextAreaElement>('textarea[name="text_content"]');
     const registry = window as Window & {
-      TemplatedEmailComposeRegistry?: { getDefault?: () => unknown };
       TemplatedEmailComposePreview?: { refreshPreview?: (compose: unknown) => Promise<void> };
     };
-    const compose = registry.TemplatedEmailComposeRegistry?.getDefault?.();
+    const compose = window.TemplatedEmailComposeRegistry!.getAll()[0];
 
-    expect(compose).not.toBeNull();
+    expect(compose).toBeDefined();
 
     textArea!.value = "Older text";
     const olderPreview = registry.TemplatedEmailComposePreview?.refreshPreview?.(compose);

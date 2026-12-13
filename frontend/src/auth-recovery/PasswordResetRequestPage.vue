@@ -1,41 +1,21 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
-
 import ServerFormFields from "../shared/components/ServerFormFields.vue";
-import { fetchPasswordResetRequestPayload, type PasswordResetRequestBootstrap, type PasswordResetRequestPayload } from "./types";
+import type { AuthRecoveryFormPageBootstrap } from "./types";
 
 const props = defineProps<{
-  bootstrap: PasswordResetRequestBootstrap;
+  bootstrap: AuthRecoveryFormPageBootstrap;
 }>();
 
-const payload = ref<PasswordResetRequestPayload | null>(props.bootstrap.initialPayload);
-const loadError = ref("");
+const payload = props.bootstrap.payload;
 
 const fieldLabels: Record<string, string> = {
   username_or_email: "Username or email",
 };
-
-async function loadPayload(): Promise<void> {
-  if (payload.value !== null || !props.bootstrap.apiUrl) {
-    return;
-  }
-  try {
-    payload.value = await fetchPasswordResetRequestPayload(props.bootstrap.apiUrl);
-  } catch {
-    loadError.value = "Unable to load password reset form right now.";
-  }
-}
-
-onMounted(async () => {
-  await loadPayload();
-});
 </script>
 
 <template>
   <div data-auth-recovery-password-reset-shell>
-    <div v-if="loadError" class="alert alert-danger" role="alert">{{ loadError }}</div>
-    <div v-else-if="!payload" class="text-muted">Loading password reset form...</div>
-    <div v-else class="row justify-content-center">
+    <div class="row justify-content-center">
       <div class="col-md-8 col-lg-6">
         <div class="card card-primary">
           <form :action="bootstrap.submitUrl" method="post" novalidate>

@@ -6,10 +6,7 @@ from django.conf import settings
 from django.core.cache import cache
 from django.test import TestCase
 
-from core.freeipa.circuit_breaker import (
-    _elections_freeipa_circuit_open,
-    _freeipa_circuit_open,
-)
+from core.freeipa.circuit_breaker import elections_freeipa_breaker, freeipa_breaker
 from core.freeipa.client import _with_freeipa_service_client_retry
 from core.freeipa.exceptions import FreeIPAUnavailableError
 from core.freeipa.group import get_freeipa_group_for_elections
@@ -36,7 +33,7 @@ class FreeIPACircuitBreakerTests(TestCase):
             with self.assertRaises(requests.exceptions.ConnectionError):
                 _with_freeipa_service_client_retry(get_client, fail)
 
-        self.assertTrue(_freeipa_circuit_open())
+        self.assertTrue(freeipa_breaker.is_open())
 
         calls["count"] = 0
         with self.assertRaises(FreeIPAUnavailableError):
@@ -59,12 +56,12 @@ class FreeIPACircuitBreakerTests(TestCase):
             with self.assertRaises(requests.exceptions.Timeout):
                 _with_freeipa_service_client_retry(get_client, fail)
 
-        self.assertFalse(_freeipa_circuit_open())
+        self.assertFalse(freeipa_breaker.is_open())
 
         with self.assertRaises(requests.exceptions.Timeout):
             _with_freeipa_service_client_retry(get_client, fail)
 
-        self.assertTrue(_freeipa_circuit_open())
+        self.assertTrue(freeipa_breaker.is_open())
 
     def test_elections_circuit_requires_failure_threshold_before_open(self) -> None:
         threshold = settings.FREEIPA_CIRCUIT_BREAKER_CONSECUTIVE_FAILURES
@@ -78,17 +75,17 @@ class FreeIPACircuitBreakerTests(TestCase):
         ):
             with self.assertRaises(FreeIPAUnavailableError):
                 get_freeipa_group_for_elections(cn="elections-voters", require_fresh=True)
-            self.assertFalse(_elections_freeipa_circuit_open())
+            self.assertFalse(elections_freeipa_breaker.is_open())
 
             for _ in range(max(threshold - 2, 0)):
                 with self.assertRaises(FreeIPAUnavailableError):
                     get_freeipa_group_for_elections(cn="elections-voters", require_fresh=True)
-                self.assertFalse(_elections_freeipa_circuit_open())
+                self.assertFalse(elections_freeipa_breaker.is_open())
 
             with self.assertRaises(FreeIPAUnavailableError):
                 get_freeipa_group_for_elections(cn="elections-voters", require_fresh=True)
 
-        self.assertTrue(_elections_freeipa_circuit_open())
+        self.assertTrue(elections_freeipa_breaker.is_open())
         self.assertTrue(any("astra.freeipa.circuit_breaker.transition" in entry for entry in captured.output))
         self.assertGreaterEqual(mocked_lookup.call_count, threshold)
 

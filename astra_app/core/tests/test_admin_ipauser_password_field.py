@@ -8,6 +8,7 @@ from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
 from core.models import IPAUser
+from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 
 
 class AdminIPAUserPasswordFieldTests(TestCase):
@@ -15,14 +16,9 @@ class AdminIPAUserPasswordFieldTests(TestCase):
     def setUpTestData(cls) -> None:
         ContentType.objects.get_for_model(IPAUser)
 
-    def _login_as_freeipa_admin(self, username: str = "alex") -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def test_admin_user_change_form_hides_password_field(self) -> None:
         username = "alex"
-        self._login_as_freeipa_admin(username)
+        login_as_freeipa(self.client, username)
         target_user = FreeIPAUser(
             username,
             {
@@ -34,14 +30,9 @@ class AdminIPAUserPasswordFieldTests(TestCase):
             },
         )
 
-        def fake_user_get(u: str):
-            # Middleware loads session user; admin change view loads edited user.
-            if u == username:
-                return target_user
-            return None
-
+        # Middleware loads session user; admin change view loads edited user.
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=fake_user_get),
+            patch_freeipa_users(target_user),
             patch(
                 "core.admin.FreeIPAGroup.all",
                 return_value=[SimpleNamespace(cn="admins"), SimpleNamespace(cn="ambassadors")],
@@ -54,7 +45,7 @@ class AdminIPAUserPasswordFieldTests(TestCase):
         self.assertNotIn('name="password"', content)
 
     def test_admin_user_add_form_shows_password_field(self) -> None:
-        self._login_as_freeipa_admin("alex")
+        login_as_freeipa(self.client, "alex")
 
         admin_user = FreeIPAUser("alex", {"uid": ["alex"], "memberof_group": ["admins"]})
 

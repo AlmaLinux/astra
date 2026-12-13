@@ -1,15 +1,9 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 
 import { readElectionsResetState } from "./resetState";
+import { loginViaForm } from "../support/auth";
 
 const resetState = readElectionsResetState();
-
-async function loginViaForm(page: Page, username: string, password: string): Promise<void> {
-  await page.goto("/login/");
-  await page.getByLabel("Username", { exact: true }).fill(username);
-  await page.getByLabel("Password", { exact: true }).fill(password);
-  await page.getByRole("button", { name: /log in/i }).click();
-}
 
 // As an ineligible viewer, I see the ineligible state and membership-request link rather than a vote CTA.
 test("elections-vote-ineligible-state shows the membership-request action on the open election detail page", async ({ page }) => {
@@ -33,7 +27,7 @@ test("elections-detail-operator-actions loads credential resend controls and vot
   await page.goto(resetState.scenarios["elections-detail-operator-actions"].route_target);
 
   await expect(page.locator("[data-election-detail-vue-root]")).toBeVisible();
-  await expect(page.locator("[data-election-extend-action-root]")).toBeVisible();
+  await expect(page.locator("[data-election-extend-action-vue-root]").getByRole("button", { name: "Extend Election", exact: true })).toBeVisible();
   await expect(page.locator("[data-election-conclude-action-vue-root]").getByRole("button", { name: "Conclude Election", exact: true })).toBeVisible();
   await expect(page.locator("[data-election-tally-action-vue-root]")).toHaveCount(0);
 
@@ -99,6 +93,9 @@ test("elections-audit-log-finished-shell renders jump links and the tally Sankey
   await summaryResponse;
 
   await expect(page.getByRole("group", { name: "Jump to", exact: true })).toBeVisible();
+  // The Vue derives jump links and their targets from the timeline's event types.
+  await expect(page.getByRole("group", { name: "Jump to", exact: true }).getByRole("link", { name: "Results", exact: true })).toBeVisible();
+  await expect(page.locator("#jump-tally-completed")).toContainText("Tally completed");
   await expect(page.getByRole("link", { name: "Back to election page", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Election algorithm", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Download ballots (JSON)", exact: true })).toBeVisible();

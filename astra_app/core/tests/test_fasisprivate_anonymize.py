@@ -113,12 +113,12 @@ class FASIsPrivateAnonymizeTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         payload = json.loads(resp.content)
         self.assertEqual(payload["summary"]["username"], "bob")
-        self.assertNotEqual(payload["summary"]["fullName"], "Bob User")
+        self.assertNotEqual(payload["summary"]["full_name"], "Bob User")
         self.assertEqual(payload["summary"]["email"], "")
         self.assertEqual(payload["summary"]["pronouns"], "")
-        self.assertEqual(payload["summary"]["websiteUrls"], [])
-        self.assertEqual(payload["summary"]["socialProfiles"], [])
-        self.assertFalse(payload["membership"]["showCard"])
+        self.assertEqual(payload["summary"]["website_urls"], [])
+        self.assertEqual(payload["summary"]["social_profiles"], [])
+        self.assertFalse(payload["membership"]["show_card"])
 
     def test_user_profile_detail_redacts_private_fields_from_full_loader_for_non_reviewer(self) -> None:
         factory = RequestFactory()
@@ -167,11 +167,11 @@ class FASIsPrivateAnonymizeTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         payload = json.loads(response.content)
-        self.assertEqual(payload["summary"]["fullName"], "bob")
+        self.assertEqual(payload["summary"]["full_name"], "bob")
         self.assertEqual(payload["summary"]["email"], "")
         self.assertEqual(payload["summary"]["pronouns"], "")
-        self.assertEqual(payload["summary"]["websiteUrls"], [])
-        self.assertEqual(payload["summary"]["githubUsername"], "")
+        self.assertEqual(payload["summary"]["website_urls"], [])
+        self.assertEqual(payload["summary"]["github_username"], "")
 
     def test_private_profile_membership_card_uses_effective_membership_permission(self) -> None:
         factory = RequestFactory()
@@ -205,9 +205,9 @@ class FASIsPrivateAnonymizeTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         payload = json.loads(response.content)
-        self.assertTrue(payload["summary"]["viewerIsMembershipCommittee"])
-        self.assertTrue(payload["membership"]["showCard"])
-        self.assertTrue(payload["membership"]["canViewHistory"])
+        self.assertTrue(payload["summary"]["viewer_is_membership_committee"])
+        self.assertTrue(payload["membership"]["show_card"])
+        self.assertTrue(payload["membership"]["can_view_history"])
 
     def test_private_profile_membership_card_denies_committee_group_without_effective_permission(self) -> None:
         factory = RequestFactory()
@@ -244,9 +244,9 @@ class FASIsPrivateAnonymizeTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         payload = json.loads(response.content)
-        self.assertFalse(payload["summary"]["viewerIsMembershipCommittee"])
-        self.assertFalse(payload["membership"]["showCard"])
-        self.assertFalse(payload["membership"]["canViewHistory"])
+        self.assertFalse(payload["summary"]["viewer_is_membership_committee"])
+        self.assertFalse(payload["membership"]["show_card"])
+        self.assertFalse(payload["membership"]["can_view_history"])
 
     def test_user_profile_detail_shows_private_user_fields_for_self_viewer(self) -> None:
         factory = RequestFactory()
@@ -294,11 +294,11 @@ class FASIsPrivateAnonymizeTests(TestCase):
 
         self.assertEqual(resp.status_code, 200)
         payload = json.loads(resp.content)
-        self.assertEqual(payload["summary"]["fullName"], "Bob User")
+        self.assertEqual(payload["summary"]["full_name"], "Bob User")
         self.assertEqual(payload["summary"]["email"], "bob@example.org")
         self.assertEqual(payload["summary"]["pronouns"], "they/them")
-        self.assertEqual(payload["summary"]["websiteUrls"], ["example.invalid/path"])
-        self.assertTrue(payload["membership"]["showCard"])
+        self.assertEqual(payload["summary"]["website_urls"], ["example.invalid/path"])
+        self.assertTrue(payload["membership"]["show_card"])
 
     def test_user_profile_detail_restores_committee_visible_private_fields_only(self) -> None:
         factory = RequestFactory()
@@ -363,11 +363,11 @@ class FASIsPrivateAnonymizeTests(TestCase):
 
         self.assertEqual(resp.status_code, 200)
         payload = json.loads(resp.content)
-        self.assertEqual(payload["summary"]["fullName"], "bob")
+        self.assertEqual(payload["summary"]["full_name"], "bob")
         self.assertEqual(payload["summary"]["email"], "bob@example.org")
-        self.assertEqual(payload["summary"]["websiteUrls"], [])
-        self.assertEqual(payload["summary"]["socialProfiles"], [])
-        self.assertTrue(payload["membership"]["showCard"])
+        self.assertEqual(payload["summary"]["website_urls"], [])
+        self.assertEqual(payload["summary"]["social_profiles"], [])
+        self.assertTrue(payload["membership"]["show_card"])
 
     def test_user_profile_detail_shows_membership_card_for_private_profile_committee_viewer_without_groups_list(self) -> None:
         factory = RequestFactory()
@@ -426,4 +426,4 @@ class FASIsPrivateAnonymizeTests(TestCase):
 
         self.assertEqual(resp.status_code, 200)
         payload = json.loads(resp.content)
-        self.assertTrue(payload["membership"]["showCard"])
+        self.assertTrue(payload["membership"]["show_card"])

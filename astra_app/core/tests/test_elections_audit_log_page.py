@@ -8,21 +8,17 @@ from django.utils import timezone
 
 from core import elections_services
 from core.freeipa.user import FreeIPAUser
-from core.models import AuditLogEntry, Ballot, Candidate, Election, FreeIPAPermissionGrant
+from core.models import AuditLogEntry, Ballot, Candidate, Election
 from core.permissions import ASTRA_ADD_ELECTION
 from core.tests.ballot_chain import compute_chain_hash
+from core.tests.utils_test_data import grant_permission, login_as_freeipa, patch_freeipa_users
 from core.tokens import election_genesis_chain_hash
 from core.views_elections._helpers import _elected_candidate_display
 
 
 class ElectionAuditLogPageTests(TestCase):
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def test_election_detail_shows_audit_log_button_when_tallied(self) -> None:
-        self._login_as_freeipa_user("viewer")
+        login_as_freeipa(self.client, "viewer")
 
         now = timezone.now()
         election = Election.objects.create(
@@ -44,16 +40,7 @@ class ElectionAuditLogPageTests(TestCase):
         alice = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": []})
         nominator = FreeIPAUser("nominator", {"uid": ["nominator"], "memberof_group": []})
 
-        def _get_user(username: str):
-            if username == "viewer":
-                return viewer
-            if username == "alice":
-                return alice
-            if username == "nominator":
-                return nominator
-            return None
-
-        with patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user):
+        with patch_freeipa_users(viewer, alice, nominator):
             resp = self.client.get(reverse("election-detail", args=[election.id]))
 
         self.assertEqual(resp.status_code, 200)
@@ -70,7 +57,7 @@ class ElectionAuditLogPageTests(TestCase):
         self.assertLess(html.find(audit_url), html.find(audit_json_url))
 
     def test_audit_log_page_is_vue_shell_without_context_builder(self) -> None:
-        self._login_as_freeipa_user("viewer")
+        login_as_freeipa(self.client, "viewer")
 
         now = timezone.now()
         election = Election.objects.create(
@@ -85,18 +72,20 @@ class ElectionAuditLogPageTests(TestCase):
         viewer = FreeIPAUser("viewer", {"uid": ["viewer"], "memberof_group": []})
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer),
-            patch("core.views_elections.audit._build_election_audit_log_context") as build_context,
+            patch("core.views_elections.audit._audit_log_page") as audit_log_page,
+            patch("core.views_elections.audit._audit_summary") as audit_summary,
         ):
             resp = self.client.get(reverse("election-audit-log", args=[election.id]))
 
         self.assertEqual(resp.status_code, 200)
-        build_context.assert_not_called()
+        audit_log_page.assert_not_called()
+        audit_summary.assert_not_called()
         self.assertContains(resp, 'data-election-audit-log-root')
         self.assertContains(resp, reverse("api-election-audit-log", args=[election.id]))
         self.assertContains(resp, reverse("api-election-audit-summary", args=[election.id]))
 
     def test_audit_log_api_returns_timeline_with_tally_rounds(self) -> None:
-        self._login_as_freeipa_user("viewer")
+        login_as_freeipa(self.client, "viewer")
 
         now = timezone.now()
         election = Election.objects.create(
@@ -157,7 +146,7 @@ class ElectionAuditLogPageTests(TestCase):
         self.assertEqual(str(summary_resp.json()["summary"]["quota"]), "1")
 
     def test_audit_log_shows_full_name_and_username_for_elected_candidates_in_both_sections(self) -> None:
-        self._login_as_freeipa_user("viewer")
+        login_as_freeipa(self.client, "viewer")
 
         now = timezone.now()
         election = Election.objects.create(
@@ -199,14 +188,7 @@ class ElectionAuditLogPageTests(TestCase):
         viewer = FreeIPAUser("viewer", {"uid": ["viewer"], "memberof_group": []})
         alice = FreeIPAUser("alice", {"uid": ["alice"], "cn": ["Alice Candidate"], "memberof_group": []})
 
-        def _get_user(username: str):
-            if username == "viewer":
-                return viewer
-            if username == "alice":
-                return alice
-            return None
-
-        with patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user):
+        with patch_freeipa_users(viewer, alice):
             page_resp = self.client.get(reverse("election-audit-log", args=[election.id]))
             api_resp = self.client.get(reverse("api-election-audit-log", args=[election.id]), HTTP_ACCEPT="application/json")
             summary_resp = self.client.get(reverse("api-election-audit-summary", args=[election.id]), HTTP_ACCEPT="application/json")
@@ -223,7 +205,7 @@ class ElectionAuditLogPageTests(TestCase):
         self.assertEqual(summary_resp.json()["summary"]["tally_elected_users"], [{"username": "alice", "full_name": "Alice Candidate"}])
 
     def test_tally_round_keeps_previous_round_elected_candidate_marked_elected(self) -> None:
-        self._login_as_freeipa_user("viewer")
+        login_as_freeipa(self.client, "viewer")
 
         now = timezone.now()
         election = Election.objects.create(
@@ -280,7 +262,7 @@ class ElectionAuditLogPageTests(TestCase):
         round_two_event = next(
             event
             for event in events
-            if event.get("event_type") == "tally_round" and event.get("title") == "Tally round 2"
+            if event.get("event_type") == "tally_round" and event["payload"].get("round") == 2
         )
         candidate_row = next(row for row in round_two_event["round_rows"] if row["candidate_id"] == candidate.id)
 
@@ -302,7 +284,7 @@ class ElectionAuditLogPageTests(TestCase):
         self.assertEqual(winners, [{"username": "alice", "full_name": "Alice Candidate"}])
 
     def test_audit_log_page_renders_tally_sankey_chart(self) -> None:
-        self._login_as_freeipa_user("viewer")
+        login_as_freeipa(self.client, "viewer")
 
         now = timezone.now()
         election = Election.objects.create(
@@ -350,22 +332,22 @@ class ElectionAuditLogPageTests(TestCase):
         self.assertEqual(page_resp.status_code, 200)
         self.assertContains(page_resp, 'data-election-audit-log-root')
         self.assertContains(page_resp, "chartjs-chart-sankey.js", html=False)
-        self.assertNotContains(page_resp, "tally-sankey-data")
         self.assertNotContains(page_resp, "Tally round 1")
 
         self.assertEqual(api_resp.status_code, 200)
-        self.assertTrue(any(item["title"] == "Tally round 1" for item in api_resp.json()["audit_log"]["items"]))
+        self.assertTrue(
+            any(
+                item["event_type"] == "tally_round" and item["payload"].get("round") == 1
+                for item in api_resp.json()["audit_log"]["items"]
+            )
+        )
 
         self.assertEqual(summary_resp.status_code, 200)
         self.assertGreater(len(summary_resp.json()["summary"]["sankey_flows"]), 0)
 
     def test_audit_log_groups_ballot_submissions_by_day_for_managers(self) -> None:
-        self._login_as_freeipa_user("admin")
-        FreeIPAPermissionGrant.objects.create(
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="admin",
-            permission=ASTRA_ADD_ELECTION,
-        )
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
 
         now = timezone.now()
         election = Election.objects.create(
@@ -421,7 +403,9 @@ class ElectionAuditLogPageTests(TestCase):
 
         self.assertEqual(api_resp.status_code, 200)
         payload = api_resp.json()
-        self.assertTrue(any(item["title"] == "Ballots submitted" for item in payload["audit_log"]["items"]))
+        self.assertTrue(
+            any(item["event_type"] == "ballots_submitted_summary" for item in payload["audit_log"]["items"])
+        )
         ballot_hashes = {
             entry["ballot_hash"]
             for item in payload["audit_log"]["items"]
@@ -430,7 +414,7 @@ class ElectionAuditLogPageTests(TestCase):
         self.assertEqual(ballot_hashes, {"hash-1", "hash-2", "hash-3", "hash-4"})
 
     def test_audit_log_renders_election_closed_and_anonymized_events_prettily(self) -> None:
-        self._login_as_freeipa_user("viewer")
+        login_as_freeipa(self.client, "viewer")
 
         now = timezone.now()
         election = Election.objects.create(
@@ -470,16 +454,15 @@ class ElectionAuditLogPageTests(TestCase):
         self.assertEqual(api_resp.status_code, 200)
         events = api_resp.json()["audit_log"]["items"]
         closed = next(item for item in events if item["event_type"] == "election_closed")
-        self.assertEqual(closed["title"], "Election closed")
+        self.assertNotIn("title", closed)
         self.assertEqual(closed["payload"]["chain_head"], "a" * 64)
 
         anonymized = next(item for item in events if item["event_type"] == "election_anonymized")
-        self.assertEqual(anonymized["title"], "Election anonymized")
         self.assertEqual(anonymized["payload"]["credentials_affected"], 5)
         self.assertEqual(anonymized["payload"]["emails_scrubbed"], 10)
 
     def test_audit_log_hides_quorum_reached_for_non_managers(self) -> None:
-        self._login_as_freeipa_user("viewer")
+        login_as_freeipa(self.client, "viewer")
 
         now = timezone.now()
         election = Election.objects.create(
@@ -526,12 +509,8 @@ class ElectionAuditLogPageTests(TestCase):
         self.assertTrue(closed["payload"]["emails_scrubbed"])
 
     def test_audit_log_shows_election_anonymized_counts_for_managers(self) -> None:
-        self._login_as_freeipa_user("admin")
-        FreeIPAPermissionGrant.objects.create(
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="admin",
-            permission=ASTRA_ADD_ELECTION,
-        )
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
 
         now = timezone.now()
         election = Election.objects.create(
@@ -565,12 +544,8 @@ class ElectionAuditLogPageTests(TestCase):
         self.assertEqual(anonymized["payload"]["emails_scrubbed"], 10)
 
     def test_audit_log_shows_quorum_reached_for_election_managers(self) -> None:
-        self._login_as_freeipa_user("admin")
-        FreeIPAPermissionGrant.objects.create(
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="admin",
-            permission=ASTRA_ADD_ELECTION,
-        )
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
 
         now = timezone.now()
         election = Election.objects.create(

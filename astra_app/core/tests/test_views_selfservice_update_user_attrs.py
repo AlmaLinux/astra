@@ -33,6 +33,30 @@ class UpdateUserAttrsTests(TestCase):
         self.assertEqual(kwargs.get("o_displayname"), "Bob User")
         self.assertEqual(kwargs.get("o_initials"), "BU")
 
+    def test_derived_name_fields_are_trimmed_and_fall_back_to_username(self) -> None:
+        existing = Mock()
+        existing.first_name = "Alice"
+        existing.last_name = ""
+
+        for direct_updates, expected_name in (
+            ({"o_givenname": "Bob"}, "Bob"),
+            ({"o_givenname": "", "o_sn": ""}, "alice"),
+        ):
+            with self.subTest(direct_updates=direct_updates):
+                client = Mock()
+                with (
+                    patch("core.ipa_user_attrs.FreeIPAUser.get_client", return_value=client, autospec=True),
+                    patch("core.ipa_user_attrs._invalidate_user_cache", autospec=True),
+                    patch("core.ipa_user_attrs._invalidate_users_list_cache", autospec=True),
+                    patch("core.ipa_user_attrs.FreeIPAUser.get", return_value=existing, autospec=True),
+                ):
+                    ipa_user_attrs._update_user_attrs("alice", direct_updates=direct_updates)
+
+                _, kwargs = client.user_mod.call_args
+                self.assertEqual(kwargs.get("o_cn"), expected_name)
+                self.assertEqual(kwargs.get("o_gecos"), expected_name)
+                self.assertEqual(kwargs.get("o_displayname"), expected_name)
+
     def test_skips_not_allowed_attribute_and_retries(self):
         client = Mock()
         # First call fails due to attr not allowed, second call succeeds.
@@ -132,6 +156,8 @@ class UpdateUserAttrsTests(TestCase):
             patch("core.ipa_user_attrs._invalidate_users_list_cache", autospec=True),
             patch("core.ipa_user_attrs.FreeIPAUser.get", autospec=True),
             patch("core.ipa_user_attrs.logger") as logger,
+            # The retry wrapper is the single place FreeIPA failures are logged.
+            patch("core.freeipa.client.logger") as client_logger,
         ):
             with self.assertRaises(Exception):
                 ipa_user_attrs._update_user_attrs(
@@ -153,7 +179,8 @@ class UpdateUserAttrsTests(TestCase):
             },
         )
 
-        self.assertTrue(logger.exception.called)
-        _args, exception_kwargs = logger.exception.call_args
+        self.assertFalse(logger.exception.called)
+        self.assertTrue(client_logger.exception.called)
+        _args, exception_kwargs = client_logger.exception.call_args
         self.assertIn("extra", exception_kwargs)
         self.assertEqual(exception_kwargs["extra"], warning_kwargs["extra"])

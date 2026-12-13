@@ -21,7 +21,7 @@ describe("mountUsersPage", () => {
   it("mounts when required users bootstrap data exists", () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => new Response(JSON.stringify({ users: [], pagination: { count: 0, page: 1, num_pages: 1, page_numbers: [1], show_first: false, show_last: false, has_previous: false, has_next: false, previous_page_number: null, next_page_number: null, start_index: 0, end_index: 0 } }))),
+      vi.fn(async () => new Response(JSON.stringify({ users: [], pagination: { count: 0, page: 1, num_pages: 1, page_size: 28 } }))),
     );
 
     const root = buildRoot({

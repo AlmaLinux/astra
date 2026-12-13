@@ -12,7 +12,7 @@ function flushPromises(): Promise<void> {
 
 const bootstrap: ElectionVoteBootstrap = {
   apiUrl: "/api/v1/elections/1/vote",
-  detailUrlTemplate: "/elections/__election_id__/",
+  submitApiUrl: "/api/v1/elections/1/vote/submit",
   verifyUrl: "/elections/ballot/verify/",
 };
 
@@ -37,12 +37,11 @@ describe("ElectionVotePage", () => {
               name: "Board election",
               start_datetime: "2026-04-01T10:00:00+00:00",
               end_datetime: "2026-04-10T10:00:00+00:00",
-              submit_url: "/api/v1/elections/1/vote/submit",
               can_submit_vote: true,
               voter_votes: 2,
             },
-            vote_weight_breakdown: [{ votes: 2, label: "Individual", org_name: null }],
-            candidates: [{ id: 11, username: "alice", label: "Alice User (alice)" }],
+            vote_weight_breakdown: [{ votes: 2, membership_type_name: "Individual", org_name: null }],
+            candidates: [{ id: 11, username: "alice", full_name: "Alice User" }],
           }),
         ),
       )
@@ -68,6 +67,9 @@ describe("ElectionVotePage", () => {
     await flushPromises();
     await flushPromises();
 
+    expect(wrapper.text()).toContain("Alice User (alice)");
+    expect(wrapper.text()).toContain("Individual member");
+
     await wrapper.get('button.btn-outline-primary').trigger("click");
     await wrapper.get('#election-credential').setValue("cred-1");
     await wrapper.get('#election-vote-form').trigger("submit.prevent");
@@ -76,6 +78,7 @@ describe("ElectionVotePage", () => {
     await flushPromises();
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1][0]).toBe("/api/v1/elections/1/vote/submit");
     expect(wrapper.text()).toContain("Your vote was recorded. A ballot receipt email was sent to your email address.");
     expect(wrapper.text()).toContain("Submit replacement ballot");
     expect(wrapper.get('#election-receipt').element.getAttribute("value")).toBe("receipt-123");
@@ -98,12 +101,11 @@ describe("ElectionVotePage", () => {
         name: "Board election",
         start_datetime: "2026-04-01T10:00:00+00:00",
         end_datetime: "2026-04-10T10:00:00+00:00",
-        submit_url: "/api/v1/elections/1/vote/submit",
         can_submit_vote: true,
         voter_votes: 2,
       },
       vote_weight_breakdown: [],
-      candidates: [{ id: 11, username: "alice", label: "Alice User (alice)" }],
+      candidates: [{ id: 11, username: "alice", full_name: "Alice User" }],
     }))));
     const wrapper = mount(ElectionVotePage, { props: { bootstrap } });
     await flushPromises();
@@ -124,6 +126,31 @@ describe("ElectionVotePage", () => {
     expect(wrapper.find('#election-ranking-error').exists()).toBe(false);
   });
 
+  it("names a candidate without a distinct full name by username only", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({
+      election: {
+        id: 1,
+        name: "Board election",
+        start_datetime: "2026-04-01T10:00:00+00:00",
+        end_datetime: "2026-04-10T10:00:00+00:00",
+        can_submit_vote: true,
+        voter_votes: 2,
+      },
+      vote_weight_breakdown: [],
+      // FreeIPA falls back to the username when there is no full name.
+      candidates: [
+        { id: 11, username: "alice", full_name: "Alice User" },
+        { id: 12, username: "bob", full_name: "bob" },
+      ],
+    }))));
+    const wrapper = mount(ElectionVotePage, { props: { bootstrap } });
+    await flushPromises();
+    await flushPromises();
+
+    const labels = wrapper.findAll("[data-candidate-label]").map((item) => item.attributes("data-candidate-label"));
+    expect(labels.sort()).toEqual(["Alice User (alice)", "bob"]);
+  });
+
   it("preserves the username ranking fallback when submitting through Vue", async () => {
     document.cookie = "csrftoken=test-token; path=/";
     const fetchMock = vi
@@ -136,12 +163,11 @@ describe("ElectionVotePage", () => {
               name: "Board election",
               start_datetime: "2026-04-01T10:00:00+00:00",
               end_datetime: "2026-04-10T10:00:00+00:00",
-              submit_url: "/api/v1/elections/1/vote/submit",
               can_submit_vote: true,
               voter_votes: 1,
             },
             vote_weight_breakdown: [],
-            candidates: [{ id: 11, username: "alice", label: "Alice User (alice)" }],
+            candidates: [{ id: 11, username: "alice", full_name: "Alice User" }],
           }),
         ),
       )
@@ -190,12 +216,11 @@ describe("ElectionVotePage", () => {
               name: "Board election",
               start_datetime: "2026-04-01T10:00:00+00:00",
               end_datetime: "2026-04-10T10:00:00+00:00",
-              submit_url: "/api/v1/elections/1/vote/submit",
               can_submit_vote: true,
               voter_votes: 1,
             },
             vote_weight_breakdown: [],
-            candidates: [{ id: 11, username: "alice", label: "Alice User (alice)" }],
+            candidates: [{ id: 11, username: "alice", full_name: "Alice User" }],
           }),
         ),
       )
@@ -238,11 +263,10 @@ describe("ElectionVotePage", () => {
               name: "Board election",
               start_datetime: "2026-04-01T10:00:00+00:00",
               end_datetime: "2026-04-10T10:00:00+00:00",
-              submit_url: "/api/v1/elections/1/vote/submit",
               can_submit_vote: true,
               voter_votes: 2,
             },
-            vote_weight_breakdown: [{ votes: 2, label: "Individual", org_name: null }],
+            vote_weight_breakdown: [{ votes: 2, membership_type_name: "Individual", org_name: null }],
             candidates: [],
           }),
         ),
@@ -261,10 +285,9 @@ describe("ElectionVotePage", () => {
     expect(tooltip.text()).toContain("Total Votes");
   });
 
-  it("falls back to selecting the receipt input when clipboard API is unavailable", async () => {
+  it("copies the receipt through the selection fallback when clipboard API is unavailable", async () => {
     document.cookie = "csrftoken=test-token; path=/";
     Object.defineProperty(document, "execCommand", { configurable: true, value: vi.fn(() => true) });
-    const selectMock = vi.spyOn(HTMLInputElement.prototype, "select").mockImplementation(() => {});
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(
@@ -275,12 +298,11 @@ describe("ElectionVotePage", () => {
               name: "Board election",
               start_datetime: "2026-04-01T10:00:00+00:00",
               end_datetime: "2026-04-10T10:00:00+00:00",
-              submit_url: "/api/v1/elections/1/vote/submit",
               can_submit_vote: true,
               voter_votes: 1,
             },
             vote_weight_breakdown: [],
-            candidates: [{ id: 11, username: "alice", label: "Alice User (alice)" }],
+            candidates: [{ id: 11, username: "alice", full_name: "Alice User" }],
           }),
         ),
       )
@@ -309,13 +331,13 @@ describe("ElectionVotePage", () => {
     await flushPromises();
     await flushPromises();
     await wrapper.get("#election-receipt-copy").trigger("click");
+    await flushPromises();
 
-    expect(selectMock).toHaveBeenCalled();
     expect(document.execCommand).toHaveBeenCalledWith("copy");
     expect(wrapper.text()).toContain("Ballot receipt code copied to clipboard.");
   });
 
-  it("shows the explicit ballot receipt code error when clipboard copy fails", async () => {
+  it("selects the visible receipt for manual copying when clipboard copy fails", async () => {
     document.cookie = "csrftoken=test-token; path=/";
     Object.defineProperty(document, "execCommand", { configurable: true, value: vi.fn(() => false) });
     const selectMock = vi.spyOn(HTMLInputElement.prototype, "select").mockImplementation(() => {});
@@ -329,12 +351,11 @@ describe("ElectionVotePage", () => {
               name: "Board election",
               start_datetime: "2026-04-01T10:00:00+00:00",
               end_datetime: "2026-04-10T10:00:00+00:00",
-              submit_url: "/api/v1/elections/1/vote/submit",
               can_submit_vote: true,
               voter_votes: 1,
             },
             vote_weight_breakdown: [],
-            candidates: [{ id: 11, username: "alice", label: "Alice User (alice)" }],
+            candidates: [{ id: 11, username: "alice", full_name: "Alice User" }],
           }),
         ),
       )
@@ -363,6 +384,7 @@ describe("ElectionVotePage", () => {
     await flushPromises();
     await flushPromises();
     await wrapper.get("#election-receipt-copy").trigger("click");
+    await flushPromises();
 
     expect(selectMock).toHaveBeenCalled();
     expect(document.execCommand).toHaveBeenCalledWith("copy");

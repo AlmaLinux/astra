@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { mountMembershipRequestsPage } from "../../entrypoints/membershipRequests";
+import { readMembershipRequestsBootstrap } from "../types";
 
 function buildRoot(attributes: Record<string, string>): HTMLDivElement {
   const root = document.createElement("div");
@@ -24,31 +25,25 @@ describe("mountMembershipRequestsPage", () => {
       vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input);
         if (url.includes("/pending")) {
-          return new Response(JSON.stringify({ draw: 1, recordsTotal: 0, recordsFiltered: 0, data: [] }));
+          return new Response(JSON.stringify({ draw: 1, records_total: 0, records_filtered: 0, data: [] }));
         }
-        return new Response(JSON.stringify({ draw: 1, recordsTotal: 0, recordsFiltered: 0, data: [] }));
+        return new Response(JSON.stringify({ draw: 1, records_total: 0, records_filtered: 0, data: [] }));
       }),
     );
 
     const root = buildRoot({
       "data-membership-requests-pending-api-url": "/api/v1/membership/requests/pending",
       "data-membership-requests-on-hold-api-url": "/api/v1/membership/requests/on-hold",
+      "data-membership-requests-bulk-url": "/api/v1/membership/requests/bulk",
       "data-membership-requests-clear-filter-url": "/membership/requests/",
-      "data-membership-request-id-sentinel": "123456789",
-      "data-membership-request-detail-template": "/membership/request/123456789/",
-      "data-membership-request-approve-template": "/membership/requests/123456789/approve/",
-      "data-membership-request-approve-on-hold-template": "/membership/requests/123456789/approve-on-hold/",
-      "data-membership-request-reject-template": "/membership/requests/123456789/reject/",
-      "data-membership-request-rfi-template": "/membership/requests/123456789/rfi/",
-      "data-membership-request-ignore-template": "/membership/requests/123456789/ignore/",
-      "data-membership-request-note-add-template": "/membership/requests/123456789/notes/add/",
-      "data-membership-request-note-summary-template": "/api/v1/membership/notes/123456789/summary",
-      "data-membership-request-note-detail-template": "/api/v1/membership/notes/123456789",
-      "data-membership-user-profile-template": "/user/__username__/",
-      "data-membership-organization-detail-template": "/organization/123456789/",
-      "data-membership-requests-notes-can-view": "true",
-      "data-membership-requests-notes-can-write": "true",
-      "data-membership-requests-notes-can-vote": "true",
+      "data-membership-request-approve-template": "/membership/requests/__request_id__/approve/",
+      "data-membership-request-approve-on-hold-template": "/membership/requests/__request_id__/approve-on-hold/",
+      "data-membership-request-reject-template": "/membership/requests/__request_id__/reject/",
+      "data-membership-request-rfi-template": "/membership/requests/__request_id__/rfi/",
+      "data-membership-request-ignore-template": "/membership/requests/__request_id__/ignore/",
+      "data-membership-request-note-add-template": "/membership/requests/__request_id__/notes/add/",
+      "data-membership-request-note-summary-template": "/api/v1/membership/notes/__request_id__/summary",
+      "data-membership-request-note-detail-template": "/api/v1/membership/notes/__request_id__",
       "data-membership-requests-can-request-info": "true",
     });
 
@@ -56,6 +51,26 @@ describe("mountMembershipRequestsPage", () => {
 
     expect(app).not.toBeNull();
     expect(root.querySelector("[data-membership-requests-vue-root]"))?.not.toBeNull();
+  });
+
+  it("reads the Send Mail URL that custom-email actions open", () => {
+    const root = buildRoot({
+      "data-membership-requests-pending-api-url": "/api/v1/membership/requests/pending",
+      "data-membership-requests-on-hold-api-url": "/api/v1/membership/requests/on-hold",
+      "data-membership-requests-bulk-url": "/api/v1/membership/requests/bulk",
+      "data-membership-requests-clear-filter-url": "/membership/requests/",
+      "data-membership-request-approve-template": "/api/v1/membership/request/__request_id__/approve",
+      "data-membership-request-approve-on-hold-template": "/api/v1/membership/request/__request_id__/approve-on-hold",
+      "data-membership-request-reject-template": "/api/v1/membership/request/__request_id__/reject",
+      "data-membership-request-rfi-template": "/api/v1/membership/request/__request_id__/rfi",
+      "data-membership-request-ignore-template": "/api/v1/membership/request/__request_id__/ignore",
+      "data-membership-request-note-add-template": "/membership/requests/__request_id__/notes/add/",
+      "data-membership-request-note-summary-template": "/api/v1/membership/notes/__request_id__/summary",
+      "data-membership-request-note-detail-template": "/api/v1/membership/notes/__request_id__",
+      "data-membership-requests-send-mail-url": "/email-tools/send-mail/",
+    });
+
+    expect(readMembershipRequestsBootstrap(root)?.sendMailUrl).toBe("/email-tools/send-mail/");
   });
 
   it("leaves the page inert when required bootstrap data is missing", () => {

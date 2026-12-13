@@ -1,6 +1,7 @@
 import { mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import MembershipRequestActionModal from "../components/MembershipRequestActionModal.vue";
 import MembershipRequestsPage from "../MembershipRequestsPage.vue";
 import type { MembershipRequestsBootstrap } from "../types";
 
@@ -16,22 +17,15 @@ const bootstrap: MembershipRequestsBootstrap = {
   onHoldApiUrl: "/api/v1/membership/requests/on-hold",
   pendingPageSize: 25,
   onHoldPageSize: 10,
-  requestIdSentinel: "123456789",
-  requestDetailTemplate: "/membership/request/123456789/",
-  approveTemplate: "/membership/requests/123456789/approve/",
-  approveOnHoldTemplate: "/api/v1/membership/request/123456789/approve-on-hold",
-  rejectTemplate: "/membership/requests/123456789/reject/",
-  requestInfoTemplate: "/membership/requests/123456789/rfi/",
-  ignoreTemplate: "/membership/requests/123456789/ignore/",
-  noteAddTemplate: "/membership/requests/123456789/notes/add/",
-  noteSummaryTemplate: "/api/v1/membership/notes/123456789/summary",
-  noteDetailTemplate: "/api/v1/membership/notes/123456789",
-  userProfileTemplate: "/user/__username__/",
-  organizationDetailTemplate: "/organization/123456789/",
+  approveTemplate: "/membership/requests/__request_id__/approve/",
+  approveOnHoldTemplate: "/api/v1/membership/request/__request_id__/approve-on-hold",
+  rejectTemplate: "/membership/requests/__request_id__/reject/",
+  requestInfoTemplate: "/membership/requests/__request_id__/rfi/",
+  ignoreTemplate: "/membership/requests/__request_id__/ignore/",
+  noteAddTemplate: "/membership/requests/__request_id__/notes/add/",
+  noteSummaryTemplate: "/api/v1/membership/notes/__request_id__/summary",
+  noteDetailTemplate: "/api/v1/membership/notes/__request_id__",
   canRequestInfo: true,
-  notesCanView: true,
-  notesCanWrite: true,
-  notesCanVote: true,
 };
 
 describe("MembershipRequestsPage", () => {
@@ -46,13 +40,13 @@ describe("MembershipRequestsPage", () => {
         return new Response(
           JSON.stringify({
             draw: 1,
-            recordsTotal: 1,
-            recordsFiltered: 1,
+            records_total: 1,
+            records_filtered: 1,
             pending_filter: {
               selected: "all",
               options: [
-                { value: "all", label: "All", count: 1 },
-                { value: "renewals", label: "Renewals", count: 0 },
+                { value: "all", count: 1 },
+                { value: "renewals", count: 0 },
               ],
             },
             data: [
@@ -63,8 +57,7 @@ describe("MembershipRequestsPage", () => {
                 on_hold_since: null,
                 target: {
                   kind: "user",
-                  label: "Alice Example",
-                  secondary_label: "alice",
+                  full_name: "Alice Example",
                   username: "alice",
                   deleted: false,
                 },
@@ -91,8 +84,8 @@ describe("MembershipRequestsPage", () => {
       return new Response(
         JSON.stringify({
           draw: 1,
-          recordsTotal: 1,
-          recordsFiltered: 1,
+          records_total: 1,
+          records_filtered: 1,
           data: [
             {
               request_id: 11,
@@ -101,8 +94,7 @@ describe("MembershipRequestsPage", () => {
               on_hold_since: "2026-04-20T12:00:00+00:00",
               target: {
                 kind: "organization",
-                label: "Acme Org",
-                secondary_label: "sponsor@example.com",
+                name: "Acme Org",
                 organization_id: 42,
                 deleted: false,
               },
@@ -140,10 +132,10 @@ describe("MembershipRequestsPage", () => {
     expect(fetchMock.mock.calls[1]?.[0]).toContain("length=10");
     expect(wrapper.text()).toContain("Pending: 1");
     expect(wrapper.text()).toContain("On hold: 1");
-    expect(wrapper.text()).toContain("Alice Example");
+    expect(wrapper.text()).toContain("Alice Example (alice)");
     expect(wrapper.text()).toContain("Acme Org");
     expect(wrapper.text()).toContain("Requested by: Bob Reviewer (bob)");
-    expect(wrapper.text()).toContain("sponsor@example.com");
+    expect(wrapper.findAll("#requests-filter option").map((option) => option.text())).toEqual(["All (1)", "Renewals (0)"]);
     expect(wrapper.text()).toContain("Approve");
     expect(wrapper.text()).toContain("Reject");
     expect(wrapper.find('a[href="/organization/42/"]').exists()).toBe(true);
@@ -173,6 +165,24 @@ describe("MembershipRequestsPage", () => {
     expect(wrapper.text()).toContain("Waiting for requester response");
   });
 
+  it("warns when an action taken for a custom email has nobody to email", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ draw: 1, records_total: 0, records_filtered: 0, data: [] })));
+    vi.stubGlobal("fetch", fetchMock);
+    const wrapper = mount(MembershipRequestsPage, { props: { bootstrap } });
+    await flushPromises();
+    const loadsBefore = fetchMock.mock.calls.length;
+
+    wrapper.getComponent(MembershipRequestActionModal).vm.$emit("success", {
+      actionKind: "reject",
+      requestStatus: "pending",
+      payload: { ok: true, warning: "No recipient is available for a custom email." },
+    });
+    await flushPromises();
+
+    expect(fetchMock.mock.calls.length).toBeGreaterThan(loadsBefore);
+    expect(wrapper.get('[data-test="membership-requests-action-warning"]').text()).toBe("No recipient is available for a custom email.");
+  });
+
   it("refetches the pending table when the queue filter changes", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
@@ -180,13 +190,13 @@ describe("MembershipRequestsPage", () => {
         return new Response(
           JSON.stringify({
             draw: 1,
-            recordsTotal: 0,
-            recordsFiltered: 0,
+            records_total: 0,
+            records_filtered: 0,
             pending_filter: {
               selected: "renewals",
               options: [
-                { value: "all", label: "All", count: 1 },
-                { value: "renewals", label: "Renewals", count: 0 },
+                { value: "all", count: 1 },
+                { value: "renewals", count: 0 },
               ],
             },
             data: [],
@@ -198,13 +208,13 @@ describe("MembershipRequestsPage", () => {
         return new Response(
           JSON.stringify({
             draw: 1,
-            recordsTotal: 1,
-            recordsFiltered: 1,
+            records_total: 1,
+            records_filtered: 1,
             pending_filter: {
               selected: "all",
               options: [
-                { value: "all", label: "All", count: 1 },
-                { value: "renewals", label: "Renewals", count: 0 },
+                { value: "all", count: 1 },
+                { value: "renewals", count: 0 },
               ],
             },
             data: [],
@@ -213,7 +223,7 @@ describe("MembershipRequestsPage", () => {
       }
 
       return new Response(
-        JSON.stringify({ draw: 1, recordsTotal: 0, recordsFiltered: 0, data: [] }),
+        JSON.stringify({ draw: 1, records_total: 0, records_filtered: 0, data: [] }),
       );
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -240,8 +250,7 @@ describe("MembershipRequestsPage", () => {
       on_hold_since: "2026-04-20T12:00:00+00:00",
       target: {
         kind: "organization" as const,
-        label: `Acme Org ${requestId}`,
-        secondary_label: `sponsor${requestId}@example.com`,
+        name: `Acme Org ${requestId}`,
         organization_id: requestId,
         deleted: false,
       },
@@ -267,13 +276,13 @@ describe("MembershipRequestsPage", () => {
         return new Response(
           JSON.stringify({
             draw: 1,
-            recordsTotal: 0,
-            recordsFiltered: 0,
+            records_total: 0,
+            records_filtered: 0,
             pending_filter: {
               selected: "all",
               options: [
-                { value: "all", label: "All", count: 0 },
-                { value: "renewals", label: "Renewals", count: 0 },
+                { value: "all", count: 0 },
+                { value: "renewals", count: 0 },
               ],
             },
             data: [],
@@ -285,8 +294,8 @@ describe("MembershipRequestsPage", () => {
         return new Response(
           JSON.stringify({
             draw: 1,
-            recordsTotal: onHoldRows.length,
-            recordsFiltered: onHoldRows.length,
+            records_total: onHoldRows.length,
+            records_filtered: onHoldRows.length,
             data: onHoldRows,
           }),
         );

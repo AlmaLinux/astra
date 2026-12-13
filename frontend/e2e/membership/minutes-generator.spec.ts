@@ -1,7 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { loginViaForm } from "../support/auth";
+
 const MINUTES_ROUTE = "/membership/minutes/";
-const MINUTES_DATA_URL = "/membership/minutes/data/";
+const MINUTES_DATA_URL = "/api/v1/membership/minutes";
 
 function isoDaysAgoUtc(days: number): string {
   const date = new Date();
@@ -9,22 +11,14 @@ function isoDaysAgoUtc(days: number): string {
   return date.toISOString().slice(0, 10);
 }
 
-function formatLong(isoDate: string): string {
+// The UI's one date style: "Mar 6, 2026".
+function formatDate(isoDate: string): string {
   return new Intl.DateTimeFormat("en-US", {
     year: "numeric",
-    month: "long",
+    month: "short",
     day: "numeric",
     timeZone: "UTC",
   }).format(new Date(`${isoDate}T00:00:00Z`));
-}
-
-async function loginViaForm(page: Page, username: string, password: string): Promise<void> {
-  await page.goto("/login/");
-  await page.getByLabel("Username", { exact: true }).fill(username);
-  await page.getByLabel("Password", { exact: true }).fill(password);
-  await page.getByRole("button", { name: /log in/i }).click();
-  await page.waitForURL((url) => !url.pathname.endsWith("/login/"));
-  await expect(page.getByRole("link", { name: username, exact: true })).toBeVisible();
 }
 
 async function generate(page: Page, start: string, end: string): Promise<void> {
@@ -66,7 +60,7 @@ test.describe("membership minutes generator", () => {
 
     // Summary heading uses the human-formatted selected dates.
     await expect(content).toContainText(
-      `Summary of requests between ${formatLong(start)} and ${formatLong(end)}:`,
+      `Summary of requests between ${formatDate(start)} and ${formatDate(end)}:`,
     );
     // Outcome breakdown and all three category sections are present.
     await expect(content).toContainText("Outcome of requests:");
@@ -98,7 +92,7 @@ test.describe("membership minutes generator", () => {
     const content = page.locator(".minutes-content");
     await expect(content).toBeVisible();
     await expect(content).toContainText(
-      `Summary of requests between ${formatLong(start)} and ${formatLong(end)}:`,
+      `Summary of requests between ${formatDate(start)} and ${formatDate(end)}:`,
     );
   });
 

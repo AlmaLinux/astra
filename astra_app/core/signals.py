@@ -3,7 +3,12 @@
 Canonical event registry.
 """
 
+import logging
+
+from django.db import models, transaction
 from django.dispatch import Signal
+
+logger = logging.getLogger(__name__)
 
 # Account invitations
 account_invitation_accepted = Signal()
@@ -91,6 +96,31 @@ CANONICAL_SIGNALS: dict[str, Signal] = {
     "user_embargoed_country_changed": user_embargoed_country_changed,
     "organization_embargoed_country_changed": organization_embargoed_country_changed,
 }
+
+
+def send_on_commit(
+    signal: Signal,
+    *,
+    sender: type[models.Model],
+    instance_kwarg: str,
+    pk: int,
+    **kwargs: object,
+) -> None:
+    """Send `signal` once the transaction commits, passing the committed `sender` row as `instance_kwarg`.
+
+    The row is re-fetched so receivers see the durable state. A row deleted before the
+    hook runs is skipped with a warning: raising inside an on-commit hook would only
+    abort the remaining hooks of an already-committed transaction.
+    """
+
+    def _send() -> None:
+        instance = sender._default_manager.filter(pk=pk).first()
+        if instance is None:
+            logger.warning("send_on_commit: %s pk=%s no longer exists; signal not sent", sender.__name__, pk)
+            return
+        signal.send(sender=sender, **{instance_kwarg: instance}, **kwargs)
+
+    transaction.on_commit(_send)
 
 
 class MembershipExpirationCommand:

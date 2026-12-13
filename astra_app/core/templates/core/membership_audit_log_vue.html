@@ -5,7 +5,6 @@
 
 {% block extra_head %}
   {{ block.super }}
-  {% vite_hmr_client %}
   {% vite_asset 'src/entrypoints/membershipAuditLog.ts' %}
 {% endblock %}
 
@@ -24,8 +23,5 @@
     data-membership-audit-log-initial-q="{{ initial_q }}"
     data-membership-audit-log-initial-username="{{ initial_username }}"
     data-membership-audit-log-initial-organization="{{ initial_organization }}"
-    data-membership-audit-log-user-profile-url-template="{{ user_profile_url_template }}"
-    data-membership-audit-log-organization-detail-url-template="{{ organization_detail_url_template }}"
-    data-membership-audit-log-membership-request-detail-url-template="{{ membership_request_detail_url_template }}"
   ></div>
 {% endblock %}

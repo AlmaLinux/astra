@@ -1,12 +1,12 @@
 from unittest.mock import patch
 
-from django.http import HttpResponse
 from django.test import TestCase
 from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
 from core.models import Membership, MembershipRequest, MembershipType, MembershipTypeCategory, Organization
-from core.tests.utils_test_data import FAR_FUTURE
+from core.tests.utils_test_data import FAR_FUTURE, login_as_freeipa
+from core.views_utils import BlockedAction
 
 
 class MembershipRequestFormApiTests(TestCase):
@@ -66,17 +66,12 @@ class MembershipRequestFormApiTests(TestCase):
             },
         )
 
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def test_membership_request_page_bootstrap_uses_canonical_form_detail_endpoint(self) -> None:
         alice = FreeIPAUser(
             "alice",
             {"uid": ["alice"], "mail": ["alice@example.com"], "memberof_group": [], "c": ["US"]},
         )
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=alice),
@@ -96,7 +91,9 @@ class MembershipRequestFormApiTests(TestCase):
             page_response,
             f'data-membership-request-form-cancel-url="{reverse("user-profile", kwargs={"username": "alice"})}"',
         )
-        self.assertContains(page_response, f'data-membership-request-form-submit-url="{reverse("membership-request")}"')
+        self.assertContains(
+            page_response, f'data-membership-request-form-submit-url="{reverse("api-membership-request-submit")}"'
+        )
         self.assertContains(page_response, f'data-membership-request-form-privacy-policy-url="{reverse("privacy-policy")}"')
         self.assertNotContains(page_response, 'id="id_membership_type"')
 
@@ -125,7 +122,7 @@ class MembershipRequestFormApiTests(TestCase):
             "bob",
             {"uid": ["bob"], "mail": ["bob@example.com"], "memberof_group": [], "c": ["US"]},
         )
-        self._login_as_freeipa_user("bob")
+        login_as_freeipa(self.client, "bob")
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=bob),
@@ -147,7 +144,7 @@ class MembershipRequestFormApiTests(TestCase):
         )
         self.assertContains(
             page_response,
-            f'data-membership-request-form-submit-url="{reverse("organization-membership-request", args=[organization.pk])}"',
+            f'data-membership-request-form-submit-url="{reverse("api-organization-membership-request-submit", args=[organization.pk])}"',
         )
         self.assertNotContains(page_response, 'id="id_membership_type"')
 
@@ -170,7 +167,7 @@ class MembershipRequestFormApiTests(TestCase):
             "alice",
             {"uid": ["alice"], "mail": ["alice@example.com"], "memberof_group": [], "c": ["US"]},
         )
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=alice),
@@ -201,7 +198,7 @@ class MembershipRequestFormApiTests(TestCase):
             "bob",
             {"uid": ["bob"], "mail": ["bob@example.com"], "memberof_group": [], "c": ["US"]},
         )
-        self._login_as_freeipa_user("bob")
+        login_as_freeipa(self.client, "bob")
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=bob),
@@ -221,7 +218,7 @@ class MembershipRequestFormApiTests(TestCase):
         self.assertEqual(option_values, [])
 
     def test_membership_request_form_detail_api_rejects_non_get_with_json_and_private_no_cache(self) -> None:
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
 
         with patch(
             "core.freeipa.user.FreeIPAUser.get",
@@ -230,29 +227,32 @@ class MembershipRequestFormApiTests(TestCase):
             response = self.client.post(reverse("api-membership-request-form-detail"))
 
         self.assertEqual(response.status_code, 405)
-        self.assertJSONEqual(response.content, {"error": "Method not allowed."})
+        self.assertJSONEqual(response.content, {"ok": False, "error": "Method not allowed."})
         self.assertEqual(response["Cache-Control"], "private, no-cache")
 
-    def test_membership_request_form_detail_api_returns_json_not_found_when_create_access_is_denied(self) -> None:
+    def test_membership_request_form_detail_api_reports_why_create_access_is_blocked(self) -> None:
         alice = FreeIPAUser(
             "alice",
             {"uid": ["alice"], "mail": ["alice@example.com"], "memberof_group": [], "c": ["US"]},
         )
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=alice),
-            patch("core.views_membership.user.block_action_without_coc", return_value=HttpResponse("blocked", status=403)),
+            patch(
+                "core.views_membership.user.block_action_without_coc",
+                return_value=BlockedAction(reason="Sign the CoC first.", fix_url="/settings/"),
+            ),
         ):
             response = self.client.get(reverse("api-membership-request-form-detail"))
 
-        self.assertEqual(response.status_code, 404)
-        self.assertJSONEqual(response.content, {"error": "Not found."})
+        self.assertEqual(response.status_code, 403)
+        self.assertJSONEqual(response.content, {"ok": False, "error": "Sign the CoC first."})
         self.assertEqual(response["Cache-Control"], "private, no-cache")
 
     def test_organization_membership_request_form_detail_api_rejects_non_get_with_json_and_private_no_cache(self) -> None:
         organization = Organization.objects.create(name="Acme Org", representative="bob")
-        self._login_as_freeipa_user("bob")
+        login_as_freeipa(self.client, "bob")
 
         with patch(
             "core.freeipa.user.FreeIPAUser.get",
@@ -261,7 +261,7 @@ class MembershipRequestFormApiTests(TestCase):
             response = self.client.post(reverse("api-organization-membership-request-form-detail", args=[organization.pk]))
 
         self.assertEqual(response.status_code, 405)
-        self.assertJSONEqual(response.content, {"error": "Method not allowed."})
+        self.assertJSONEqual(response.content, {"ok": False, "error": "Method not allowed."})
         self.assertEqual(response["Cache-Control"], "private, no-cache")
 
     def test_organization_membership_request_form_detail_api_returns_json_not_found_for_non_representative(self) -> None:
@@ -270,11 +270,11 @@ class MembershipRequestFormApiTests(TestCase):
             "alice",
             {"uid": ["alice"], "mail": ["alice@example.com"], "memberof_group": [], "c": ["US"]},
         )
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=alice):
             response = self.client.get(reverse("api-organization-membership-request-form-detail", args=[organization.pk]))
 
         self.assertEqual(response.status_code, 404)
-        self.assertJSONEqual(response.content, {"error": "Not found."})
+        self.assertJSONEqual(response.content, {"ok": False, "error": "Not found."})
         self.assertEqual(response["Cache-Control"], "private, no-cache")

@@ -1,18 +1,7 @@
 from django.urls import path
 
 from core import views_membership
-from core.views_auth import (
-    otp_sync_detail_api,
-    password_expired_detail_api,
-    password_reset_confirm_detail_api,
-    password_reset_detail_api,
-)
-from core.views_elections.audit import (
-    election_audit_log_api,
-    election_audit_summary_api,
-    election_public_audit,
-    election_public_ballots,
-)
+from core.views_elections.audit import election_audit_log_api, election_audit_summary_api
 from core.views_elections.ballot_verify import ballot_verify_api
 from core.views_elections.detail import (
     election_detail_candidates_api,
@@ -21,6 +10,7 @@ from core.views_elections.detail import (
     election_detail_page_api,
     elections_api,
 )
+from core.views_elections.edit import election_delete_draft_api, election_edit_api, election_save_draft_api
 from core.views_elections.lifecycle import (
     election_auto_end_api,
     election_auto_start_api,
@@ -34,7 +24,13 @@ from core.views_elections.lifecycle import (
     election_start_preview_api,
     election_tally_api,
 )
-from core.views_elections.reporting import elections_turnout_report_api, elections_turnout_report_detail_api
+from core.views_elections.reporting import elections_turnout_report_detail_api
+from core.views_elections.search import (
+    election_eligible_groups_search_api,
+    election_eligible_users_search_api,
+    election_email_render_preview_api,
+    election_nomination_users_search_api,
+)
 from core.views_elections.vote import election_vote_api, election_vote_submit
 from core.views_groups import (
     group_action_api,
@@ -42,46 +38,84 @@ from core.views_groups import (
     group_detail_leaders_api,
     group_detail_members_api,
     group_edit_api,
+    group_member_groups_search_api,
+    group_member_users_search_api,
     groups_api,
 )
 from core.views_invitations_api import (
-    account_invitations_accepted_api,
     account_invitations_accepted_detail_api,
     account_invitations_bulk_api,
     account_invitations_dismiss_api,
-    account_invitations_pending_api,
     account_invitations_pending_detail_api,
     account_invitations_refresh_api,
     account_invitations_resend_api,
+    account_invitations_send_api,
+    account_invitations_upload_api,
 )
-from core.views_mail_images import email_images_detail_api
+from core.views_mail_images import email_images_delete_api, email_images_detail_api, email_images_upload_api
 from core.views_mail_progress import mail_progress_ack_api, mail_progress_api
-from core.views_membership.admin import (
-    stats_membership_summary_api,
-)
 from core.views_membership_admin import (
     membership_audit_log_detail_api,
+    membership_minutes_api,
     stats_membership_active_memberships_chart_detail_api,
     stats_membership_composition_charts_detail_api,
     stats_membership_retention_chart_detail_api,
+    stats_membership_summary_api,
     stats_membership_trends_charts_detail_api,
 )
-from core.views_organizations import organization_detail_page_api, organizations_api
-from core.views_registration import (
-    register_activate_detail_api,
-    register_confirm_detail_api,
-    register_detail_api,
+from core.views_organizations import (
+    organization_claim_api,
+    organization_create_api,
+    organization_delete_api,
+    organization_detail_page_api,
+    organization_edit_api,
+    organization_form_detail_api,
+    organization_representatives_search_api,
+    organization_sponsorship_invoice_regenerate_api,
+    organizations_api,
 )
-from core.views_send_mail import send_mail_detail_api
-from core.views_settings import settings_detail_api, settings_email_validate_detail_api
+from core.views_search import global_search_api
+from core.views_send_mail import (
+    send_mail_attachments_upload,
+    send_mail_detail_api,
+    send_mail_recipients_api,
+    send_mail_render_preview,
+    send_mail_send_api,
+)
+from core.views_settings import (
+    settings_account_deletion_cancel_api,
+    settings_account_deletion_request_api,
+    settings_agreement_sign_api,
+    settings_avatar_delete_api,
+    settings_avatar_upload_api,
+    settings_detail_api,
+    settings_email_validate_api,
+    settings_email_validate_detail_api,
+    settings_emails_api,
+    settings_keys_api,
+    settings_membership_terminate_api,
+    settings_otp_add_api,
+    settings_otp_confirm_api,
+    settings_otp_delete_api,
+    settings_otp_disable_api,
+    settings_otp_enable_api,
+    settings_otp_rename_api,
+    settings_password_api,
+    settings_privacy_api,
+    settings_profile_api,
+)
 from core.views_templated_email import (
-    email_template_create_detail_api,
-    email_template_edit_detail_api,
+    email_template_content_api,
+    email_template_delete_api,
+    email_template_edit_api,
+    email_template_editor_api,
+    email_template_render_preview,
     email_templates_detail_api,
 )
 from core.views_users import user_profile_detail_api, users_api
 
 urlpatterns = [
+    path("search", global_search_api, name="api-search"),
     path(
         "users",
         users_api,
@@ -103,9 +137,24 @@ urlpatterns = [
         name="api-organizations",
     ),
     path(
+        "organizations/representatives/search",
+        organization_representatives_search_api,
+        name="api-organization-representatives-search",
+    ),
+    path(
         "groups",
         groups_api,
         name="api-groups",
+    ),
+    path(
+        "groups/member-groups/search",
+        group_member_groups_search_api,
+        name="api-group-member-groups-search",
+    ),
+    path(
+        "groups/member-users/search",
+        group_member_users_search_api,
+        name="api-group-member-users-search",
     ),
     path(
         "groups/<str:name>/info",
@@ -141,6 +190,30 @@ urlpatterns = [
         "elections/<int:election_id>/detail",
         election_detail_page_api,
         name="api-election-detail-page",
+    ),
+    # The draft editor; election id 0 is a new, unsaved election.
+    path("elections/<int:election_id>/edit", election_edit_api, name="api-election-edit"),
+    path("elections/<int:election_id>/edit/save", election_save_draft_api, name="api-election-save-draft"),
+    path("elections/<int:election_id>/delete", election_delete_draft_api, name="api-election-delete-draft"),
+    path(
+        "elections/<int:election_id>/eligible-users/search",
+        election_eligible_users_search_api,
+        name="api-election-eligible-users-search",
+    ),
+    path(
+        "elections/<int:election_id>/nomination-users/search",
+        election_nomination_users_search_api,
+        name="api-election-nomination-users-search",
+    ),
+    path(
+        "elections/eligible-groups/search",
+        election_eligible_groups_search_api,
+        name="api-election-eligible-groups-search",
+    ),
+    path(
+        "elections/<int:election_id>/email/render-preview",
+        election_email_render_preview_api,
+        name="api-election-email-render-preview",
     ),
     path(
         "elections/<int:election_id>/candidates",
@@ -213,21 +286,6 @@ urlpatterns = [
         name="api-election-credential-email-template",
     ),
     path(
-        "elections/<int:election_id>/public/ballots",
-        election_public_ballots,
-        name="api-election-public-ballots",
-    ),
-    path(
-        "elections/<int:election_id>/public/audit",
-        election_public_audit,
-        name="api-election-public-audit",
-    ),
-    path(
-        "elections/reports/turnout",
-        elections_turnout_report_api,
-        name="api-elections-turnout-report",
-    ),
-    path(
         "elections/reports/turnout/detail",
         elections_turnout_report_detail_api,
         name="api-elections-turnout-report-detail",
@@ -262,40 +320,35 @@ urlpatterns = [
         settings_email_validate_detail_api,
         name="api-settings-email-validate-detail",
     ),
+    path("settings/emails/validate", settings_email_validate_api, name="api-settings-email-validate"),
+    path("settings/profile", settings_profile_api, name="api-settings-profile"),
+    path("settings/emails", settings_emails_api, name="api-settings-emails"),
+    path("settings/keys", settings_keys_api, name="api-settings-keys"),
+    path("settings/password", settings_password_api, name="api-settings-password"),
+    path("settings/privacy", settings_privacy_api, name="api-settings-privacy"),
+    path("settings/agreements/sign", settings_agreement_sign_api, name="api-settings-agreement-sign"),
+    path("settings/otp/add", settings_otp_add_api, name="api-settings-otp-add"),
+    path("settings/otp/confirm", settings_otp_confirm_api, name="api-settings-otp-confirm"),
+    path("settings/otp/rename", settings_otp_rename_api, name="api-settings-otp-rename"),
+    path("settings/otp/enable", settings_otp_enable_api, name="api-settings-otp-enable"),
+    path("settings/otp/disable", settings_otp_disable_api, name="api-settings-otp-disable"),
+    path("settings/otp/delete", settings_otp_delete_api, name="api-settings-otp-delete"),
+    path("settings/avatar/upload", settings_avatar_upload_api, name="api-settings-avatar-upload"),
+    path("settings/avatar/delete", settings_avatar_delete_api, name="api-settings-avatar-delete"),
     path(
-        "password-reset/detail",
-        password_reset_detail_api,
-        name="api-password-reset-detail",
+        "settings/account-deletion/request",
+        settings_account_deletion_request_api,
+        name="api-settings-account-deletion-request",
     ),
     path(
-        "password-reset/confirm/detail",
-        password_reset_confirm_detail_api,
-        name="api-password-reset-confirm-detail",
+        "settings/account-deletion/cancel",
+        settings_account_deletion_cancel_api,
+        name="api-settings-account-deletion-cancel",
     ),
     path(
-        "password-expired/detail",
-        password_expired_detail_api,
-        name="api-password-expired-detail",
-    ),
-    path(
-        "otp/sync/detail",
-        otp_sync_detail_api,
-        name="api-otp-sync-detail",
-    ),
-    path(
-        "register/detail",
-        register_detail_api,
-        name="api-register-detail",
-    ),
-    path(
-        "register/confirm/detail",
-        register_confirm_detail_api,
-        name="api-register-confirm-detail",
-    ),
-    path(
-        "register/activate/detail",
-        register_activate_detail_api,
-        name="api-register-activate-detail",
+        "settings/membership/<str:membership_type_code>/terminate",
+        settings_membership_terminate_api,
+        name="api-settings-membership-terminate",
     ),
     path(
         "email-tools/templates/detail",
@@ -303,34 +356,36 @@ urlpatterns = [
         name="api-email-templates-detail",
     ),
     path(
-        "email-tools/templates/new/detail",
-        email_template_create_detail_api,
-        name="api-email-template-create-detail",
+        "email-tools/templates/<int:template_id>/content",
+        email_template_content_api,
+        name="api-email-template-content",
     ),
+    path("email-tools/templates/new/editor", email_template_editor_api, name="api-email-template-editor-new"),
+    path("email-tools/templates/<int:template_id>/editor", email_template_editor_api, name="api-email-template-editor"),
+    path("email-tools/templates/create", email_template_edit_api, name="api-email-template-create"),
+    path("email-tools/templates/<int:template_id>/edit", email_template_edit_api, name="api-email-template-edit"),
+    path("email-tools/templates/<int:template_id>/delete", email_template_delete_api, name="api-email-template-delete"),
     path(
-        "email-tools/templates/<int:template_id>/detail",
-        email_template_edit_detail_api,
-        name="api-email-template-edit-detail",
+        "email-tools/templates/render-preview",
+        email_template_render_preview,
+        name="api-email-template-render-preview",
     ),
     path(
         "email-tools/images/detail",
         email_images_detail_api,
         name="api-email-images-detail",
     ),
-    path(
-        "email-tools/send-mail/detail",
-        send_mail_detail_api,
-        name="api-send-mail-detail",
-    ),
+    path("email-tools/images/upload", email_images_upload_api, name="api-email-images-upload"),
+    path("email-tools/images/delete", email_images_delete_api, name="api-email-images-delete"),
+    path("email-tools/send-mail/detail", send_mail_detail_api, name="api-send-mail-detail"),
+    path("email-tools/send-mail/recipients", send_mail_recipients_api, name="api-send-mail-recipients"),
+    path("email-tools/send-mail/send", send_mail_send_api, name="api-send-mail-send"),
+    path("email-tools/send-mail/render-preview", send_mail_render_preview, name="api-send-mail-render-preview"),
+    path("email-tools/send-mail/attachments", send_mail_attachments_upload, name="api-send-mail-attachments"),
     path(
         "organizations/<int:organization_id>/membership/request/detail",
         views_membership.membership_request_form_detail_api,
         name="api-organization-membership-request-form-detail",
-    ),
-    path(
-        "membership/request/<int:pk>/rescind",
-        views_membership.membership_request_rescind_api,
-        name="api-membership-request-rescind",
     ),
     path(
         "membership/requests/<int:pk>/detail",
@@ -368,6 +423,71 @@ urlpatterns = [
         name="api-membership-request-reopen",
     ),
     path(
+        "membership/request/<int:pk>/rescind",
+        views_membership.membership_request_rescind_api,
+        name="api-membership-request-rescind",
+    ),
+    path(
+        "membership/request/<int:pk>/resubmit",
+        views_membership.membership_request_resubmit_api,
+        name="api-membership-request-resubmit",
+    ),
+    path(
+        "membership/request/submit",
+        views_membership.membership_request_submit_api,
+        name="api-membership-request-submit",
+    ),
+    path(
+        "organizations/<int:organization_id>/membership/request/submit",
+        views_membership.membership_request_submit_api,
+        name="api-organization-membership-request-submit",
+    ),
+    path(
+        "membership/<int:membership_id>/update",
+        views_membership.membership_update_api,
+        name="api-membership-update",
+    ),
+    path(
+        "membership/<int:membership_id>/terminate",
+        views_membership.membership_terminate_api,
+        name="api-membership-terminate",
+    ),
+    path(
+        "organizations/claim/<str:token>",
+        organization_claim_api,
+        name="api-organization-claim",
+    ),
+    path(
+        "organizations/<int:organization_id>/sponsorship/<str:membership_type_code>/invoice/regenerate",
+        organization_sponsorship_invoice_regenerate_api,
+        name="api-organization-sponsorship-invoice-regenerate",
+    ),
+    path(
+        "organizations/<int:organization_id>/delete",
+        organization_delete_api,
+        name="api-organization-delete",
+    ),
+    path(
+        "organizations/create/detail",
+        organization_form_detail_api,
+        name="api-organization-create-detail",
+    ),
+    path(
+        "organizations/create",
+        organization_create_api,
+        name="api-organization-create",
+    ),
+    path(
+        "organizations/<int:organization_id>/edit/detail",
+        organization_form_detail_api,
+        name="api-organization-edit-detail",
+    ),
+    path(
+        "organizations/<int:organization_id>/edit",
+        organization_edit_api,
+        name="api-organization-edit",
+    ),
+    path(
         "membership/requests/bulk",
         views_membership.membership_requests_bulk_api,
         name="api-membership-requests-bulk",
@@ -383,15 +503,11 @@ urlpatterns = [
         name="api-membership-requests-on-hold",
     ),
     path(
-        "membership/audit-log",
-        views_membership.membership_audit_log_api,
-        name="api-membership-audit-log",
-    ),
-    path(
         "membership/audit-log/detail",
         membership_audit_log_detail_api,
         name="api-membership-audit-log-detail",
     ),
+    path("membership/minutes", membership_minutes_api, name="api-membership-minutes"),
     path(
         "membership/sponsors",
         views_membership.membership_sponsors_api,
@@ -399,49 +515,39 @@ urlpatterns = [
     ),
     path(
         "membership/notes/<int:pk>/summary",
-        views_membership.membership_request_notes_summary_api,
+        views_membership.membership_notes_summary_api,
         name="api-membership-request-notes-summary",
     ),
     path(
         "membership/notes/<int:pk>",
-        views_membership.membership_request_notes_api,
+        views_membership.membership_notes_api,
         name="api-membership-request-notes",
     ),
     path(
         "membership/notes/aggregate/summary",
-        views_membership.membership_notes_aggregate_summary_api,
+        views_membership.membership_notes_summary_api,
         name="api-membership-notes-aggregate-summary",
     ),
     path(
         "membership/notes/aggregate",
-        views_membership.membership_notes_aggregate_api,
+        views_membership.membership_notes_api,
         name="api-membership-notes-aggregate",
     ),
     path(
         "membership/requests/<int:pk>/notes/add",
-        views_membership.membership_request_notes_add_api,
+        views_membership.membership_notes_add_api,
         name="api-membership-request-notes-add",
     ),
     path(
         "membership/notes/aggregate/add",
-        views_membership.membership_notes_aggregate_add_api,
+        views_membership.membership_notes_add_api,
         name="api-membership-notes-aggregate-add",
     ),
     # Account Invitations API endpoints
     path(
-        "membership/invitations/pending",
-        account_invitations_pending_api,
-        name="api-account-invitations-pending",
-    ),
-    path(
         "membership/invitations/pending/detail",
         account_invitations_pending_detail_api,
         name="api-account-invitations-pending-detail",
-    ),
-    path(
-        "membership/invitations/accepted",
-        account_invitations_accepted_api,
-        name="api-account-invitations-accepted",
     ),
     path(
         "membership/invitations/accepted/detail",
@@ -467,6 +573,16 @@ urlpatterns = [
         "membership/invitations/bulk",
         account_invitations_bulk_api,
         name="api-account-invitations-bulk",
+    ),
+    path(
+        "membership/invitations/upload",
+        account_invitations_upload_api,
+        name="api-account-invitations-upload",
+    ),
+    path(
+        "membership/invitations/send",
+        account_invitations_send_api,
+        name="api-account-invitations-send",
     ),
     # Stats API endpoints
     path(

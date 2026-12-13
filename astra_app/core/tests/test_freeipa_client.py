@@ -75,18 +75,14 @@ class FreeIPAClientTests(SimpleTestCase):
             }
         )
 
-    def test_reset_freeipa_client_clears_thread_local_service_client(self) -> None:
-        clear_freeipa_service_client_cache()
-
+    def test_clear_service_client_cache_clears_thread_local_service_client(self) -> None:
         with patch("core.freeipa.client._service_client_local", new=threading.local()):
             from core.freeipa.client import _service_client_local as patched_service_client_local
 
             patched_service_client_local.client = Mock()
             self.assertTrue(hasattr(patched_service_client_local, "client"))
 
-            from core.freeipa.client import reset_freeipa_client
-
-            reset_freeipa_client()
+            clear_freeipa_service_client_cache()
 
             self.assertFalse(hasattr(patched_service_client_local, "client"))
 

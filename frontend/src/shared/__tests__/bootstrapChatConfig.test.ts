@@ -16,7 +16,6 @@ function makeGroupDetailRoot(): HTMLDivElement {
   root.dataset.groupDetailChatMattermostDefaultServer = "chat.almalinux.org";
   root.dataset.groupDetailChatMattermostDefaultTeam = "almalinux";
   root.dataset.groupDetailCurrentUsername = "alice";
-  root.dataset.groupDetailUrlTemplate = "/group/__group_name__/";
   root.dataset.groupDetailEditUrlTemplate = "/group/__group_name__/edit/";
   root.dataset.groupDetailAgreementDetailUrlTemplate = "/settings/?tab=agreements&agreement=__agreement_cn__";
   root.dataset.groupDetailAgreementsListUrl = "/settings/?tab=agreements";
@@ -38,8 +37,6 @@ function makeUserProfileRoot(): HTMLDivElement {
   root.dataset.userProfileMembershipRequestDetailUrlTemplate = "/membership/request/__request_id__/";
   root.dataset.userProfileMembershipUpdateUrlTemplate = "/membership/__membership_id__/update/";
   root.dataset.userProfileMembershipTerminateUrlTemplate = "/membership/__membership_id__/terminate/";
-  root.dataset.userProfileCsrfToken = "csrf-token";
-  root.dataset.userProfileNextUrl = "/user/alice/";
   root.dataset.userProfileMembershipNotesSummaryUrl = "/api/v1/membership-notes/aggregate/summary/?target_type=user&target=alice";
   root.dataset.userProfileMembershipNotesDetailUrl = "/api/v1/membership-notes/aggregate/?target_type=user&target=alice";
   root.dataset.userProfileMembershipNotesAddUrl = "/api/v1/membership-notes/aggregate/add/";

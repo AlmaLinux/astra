@@ -1,15 +1,9 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 
 import { readElectionsResetState } from "./resetState";
+import { loginViaForm } from "../support/auth";
 
 const resetState = readElectionsResetState();
-
-async function loginViaForm(page: Page, username: string, password: string): Promise<void> {
-  await page.goto("/login/");
-  await page.getByLabel("Username", { exact: true }).fill(username);
-  await page.getByLabel("Password", { exact: true }).fill(password);
-  await page.getByRole("button", { name: /log in/i }).click();
-}
 
 // As a user, I can browse open and past elections.
 test("elections-list-viewer-shell shows the seeded open and past sections without manager-only draft rows", async ({ page }) => {

@@ -89,7 +89,6 @@ class ElectionEligibilityFactsCacheTests(TestCase):
             "alice": EligibilityFacts(
                 weight=1,
                 term_start_at=now - datetime.timedelta(days=120),
-                has_any_vote_eligible=True,
                 has_active_vote_eligible_at_reference=True,
             )
         }
@@ -119,7 +118,6 @@ class ElectionEligibilityFactsCacheTests(TestCase):
             "alice": EligibilityFacts(
                 weight=1,
                 term_start_at=now - datetime.timedelta(days=120),
-                has_any_vote_eligible=True,
                 has_active_vote_eligible_at_reference=True,
             )
         }
@@ -127,7 +125,6 @@ class ElectionEligibilityFactsCacheTests(TestCase):
             "alice": EligibilityFacts(
                 weight=2,
                 term_start_at=now - datetime.timedelta(days=120),
-                has_any_vote_eligible=True,
                 has_active_vote_eligible_at_reference=True,
             )
         }
@@ -181,7 +178,6 @@ class ElectionEligibilityFactsCacheTests(TestCase):
             "alice": EligibilityFacts(
                 weight=1,
                 term_start_at=now - datetime.timedelta(days=120),
-                has_any_vote_eligible=True,
                 has_active_vote_eligible_at_reference=True,
             )
         }
@@ -189,7 +185,6 @@ class ElectionEligibilityFactsCacheTests(TestCase):
             "bob": EligibilityFacts(
                 weight=2,
                 term_start_at=now - datetime.timedelta(days=120),
-                has_any_vote_eligible=True,
                 has_active_vote_eligible_at_reference=True,
             )
         }

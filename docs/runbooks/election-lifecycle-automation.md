@@ -16,5 +16,3 @@ Run the hourly operation in staging without mutation:
 ```bash
 python manage.py operations_hourly --dry-run
 ```
-
-`--force` is forwarded for operational consistency but does not override election lifecycle eligibility, quorum, timing, or opt-in policy.

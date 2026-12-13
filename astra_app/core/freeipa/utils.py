@@ -1,4 +1,5 @@
 import hashlib
+from collections.abc import Iterator
 from functools import lru_cache
 
 from django.conf import settings
@@ -38,30 +39,53 @@ def _clean_str_list(values: object) -> list[str]:
     return [s] if s else []
 
 
-def _first_attr_ci(data: dict[str, object], key: str, default: object | None = None) -> object | None:
-    """Return the first value for an attribute key, case-insensitively.
+def _get_attr_ci(data: dict[str, object], key: str, default: object | None = None) -> object | None:
+    """Return the raw value of an attribute key, case-insensitively.
 
-    FreeIPA extensions sometimes expose attributes in different casings
-    depending on client/server/plugin versions (e.g. `fasisprivate` vs
-    `fasIsPrivate`).
+    LDAP attribute names are case-insensitive and FreeIPA extensions expose
+    them in different casings depending on client/server/plugin versions
+    (e.g. `fasisprivate` vs `fasIsPrivate`).
     """
 
     if key in data:
-        value = data.get(key, default)
-    else:
-        key_lower = key.lower()
-        value = data.get(key_lower)
-        if value is None:
-            for k, v in data.items():
-                if str(k).lower() == key_lower:
-                    value = v
-                    break
-            else:
-                value = default
+        return data[key]
+    key_lower = key.lower()
+    for k, v in data.items():
+        if str(k).lower() == key_lower:
+            return v
+    return default
 
+
+def _first_attr_ci(data: dict[str, object], key: str, default: object | None = None) -> object | None:
+    """Return the first value of an attribute key, case-insensitively."""
+
+    value = _get_attr_ci(data, key, default)
     if isinstance(value, list):
         return value[0] if value else default
     return value
+
+
+def _username_from_row(row: dict[str, object]) -> str:
+    """Return the username (first `uid`) of a FreeIPA user row, or "" if missing."""
+
+    return str(_first_attr_ci(row, "uid") or "").strip()
+
+
+def _directory_user_rows(rows: object) -> Iterator[tuple[str, dict[str, object]]]:
+    """Yield (username, row) for the FreeIPA user rows a directory listing may show.
+
+    Skips malformed rows and FREEIPA_FILTERED_USERNAMES (service/admin accounts,
+    which can still log in but must not appear in listings or pickers).
+    """
+
+    if not isinstance(rows, list):
+        return
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        username = _username_from_row(row)
+        if username and username.lower() not in settings.FREEIPA_FILTERED_USERNAMES:
+            yield username, row
 
 
 def _compact_repr(value: object, *, limit: int = 400) -> str:
@@ -268,10 +292,12 @@ def _session_user_id_for_username(username: str) -> int:
 
 __all__ = [
     "_clean_str_list",
+    "_directory_user_rows",
+    "_get_attr_ci",
     "_first_attr_ci",
+    "_username_from_row",
     "_compact_repr",
     "_has_truthy_failure",
-    "_is_benign_membership_message",
     "_raise_if_freeipa_failed",
     "_user_cache_key",
     "_group_cache_key",

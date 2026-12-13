@@ -202,7 +202,11 @@ class FreeIPABackendBehaviorTests(TestCase):
             patch("core.freeipa.user._invalidate_user_cache", autospec=True),
             patch("core.freeipa.group._invalidate_group_cache", autospec=True),
             patch("core.freeipa.group._invalidate_groups_list_cache", autospec=True),
-            patch("core.freeipa.group.FreeIPAGroup.get", autospec=True),
+            patch(
+                "core.freeipa.group.FreeIPAGroup.get",
+                autospec=True,
+                return_value=FreeIPAGroup("almalinux-individual", {"cn": ["almalinux-individual"], "member_user": ["alice"]}),
+            ),
             patch("core.freeipa.user.FreeIPAUser.get", autospec=True, return_value=alice),
         ):
             alice.add_to_group("almalinux-individual")
@@ -239,7 +243,8 @@ class FreeIPABackendBehaviorTests(TestCase):
         group = FreeIPAGroup("parent", {"cn": ["parent"]})
 
         with (
-            patch("core.freeipa.group._with_freeipa_service_client_retry", side_effect=lambda _get_client, fn: fn(_Client())),
+            # Membership mutations run through the shared `_mutate` primitive in user.py.
+            patch("core.freeipa.user._with_freeipa_service_client_retry", side_effect=lambda _get_client, fn: fn(_Client())),
             patch("core.freeipa.group.FreeIPAGroup.get", autospec=True, return_value=group),
             patch("core.freeipa.group._invalidate_group_cache", autospec=True),
             patch("core.freeipa.group._invalidate_groups_list_cache", autospec=True),

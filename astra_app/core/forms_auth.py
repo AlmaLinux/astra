@@ -56,18 +56,10 @@ class FreeIPAAuthenticationForm(_StyledFormMixin, AuthenticationForm):
                 raise invalid_login_error
 
             try:
-                otp_lookup = FreeIPAUser.get_client().otptoken_find(
-                    o_ipatokenowner=resolved_username,
-                    o_all=True,
-                )
+                has_tokens = bool(FreeIPAUser.otp_tokens(resolved_username))
             except Exception:
                 raise invalid_login_error
-
-            if not isinstance(otp_lookup, dict):
-                raise invalid_login_error
-
-            tokens = otp_lookup.get("result")
-            if not isinstance(tokens, list) or tokens:
+            if has_tokens:
                 raise invalid_login_error
 
             self.cleaned_data["password"] = password

@@ -1,4 +1,3 @@
-import json
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -8,9 +7,9 @@ from django.test import RequestFactory, TestCase
 
 from core import views_users
 from core.freeipa.user import FreeIPAUser
-from core.models import FreeIPAPermissionGrant, MembershipRequest, MembershipType, Note
+from core.models import FreeIPAPermissionGrant, MembershipRequest, MembershipType
 from core.permissions import ASTRA_ADD_MEMBERSHIP, ASTRA_VIEW_MEMBERSHIP
-from core.tests.utils_test_data import ensure_core_categories
+from core.tests.utils_test_data import ensure_core_categories, grant_permission
 
 
 class UserProfileFreeIPARequestFanoutTests(TestCase):
@@ -18,16 +17,12 @@ class UserProfileFreeIPARequestFanoutTests(TestCase):
         super().setUp()
         ensure_core_categories()
 
-        FreeIPAPermissionGrant.objects.get_or_create(
-            permission=ASTRA_ADD_MEMBERSHIP,
+        grant_permission(
+            settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
+            ASTRA_ADD_MEMBERSHIP,
             principal_type=FreeIPAPermissionGrant.PrincipalType.group,
-            principal_name=settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
         )
-        FreeIPAPermissionGrant.objects.get_or_create(
-            permission=ASTRA_VIEW_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="viewer",
-        )
+        grant_permission("viewer", ASTRA_VIEW_MEMBERSHIP)
 
         MembershipType.objects.update_or_create(
             code="individual",
@@ -78,83 +73,6 @@ class UserProfileFreeIPARequestFanoutTests(TestCase):
             viewer_username = str(user.username or "").strip()
         request.session = {"_freeipa_username": viewer_username}
         return request
-
-    def _viewer_request_user(self, *, include_email: bool) -> SimpleNamespace:
-        viewer = SimpleNamespace(
-            username="viewer",
-            is_authenticated=True,
-            get_username=lambda: "viewer",
-            groups_list=[],
-            has_perm=lambda permission: permission == ASTRA_VIEW_MEMBERSHIP,
-        )
-        if include_email:
-            viewer.email = "viewer@example.com"
-        return viewer
-
-    def _create_aggregate_profile_notes(self) -> None:
-        membership_request = MembershipRequest.objects.create(
-            requested_username="alice",
-            membership_type_id="individual",
-        )
-        Note.objects.create(
-            membership_request=membership_request,
-            username="alice",
-            content="Target note",
-            action={},
-        )
-        Note.objects.create(
-            membership_request=membership_request,
-            username="viewer",
-            content="Viewer note",
-            action={},
-        )
-        Note.objects.create(
-            membership_request=membership_request,
-            username="ghost-user",
-            content="Ghost note",
-            action={},
-        )
-
-    def _render_profile_with_aggregate_trace(
-        self,
-        *,
-        request_user: SimpleNamespace,
-        lightweight_users_by_username: dict[str, FreeIPAUser],
-    ) -> tuple[object, list[str], list[tuple[str, ...]], dict[str, object]]:
-        request = self._request_for_user(request_user)
-        target_fetches: list[str] = []
-        aggregate_lookup_usernames: list[tuple[str, ...]] = []
-
-        def _record_target_fetch(username: str) -> FreeIPAUser:
-            target_fetches.append(username)
-            return self._target_user(username)
-
-        def _record_lightweight_lookup(usernames: set[str]) -> dict[str, FreeIPAUser]:
-            normalized = tuple(sorted(usernames))
-            aggregate_lookup_usernames.append(normalized)
-            return {
-                username: lightweight_users_by_username[username]
-                for username in usernames
-                if username in lightweight_users_by_username
-            }
-
-        with (
-            patch("core.views_users._get_full_user", side_effect=_record_target_fetch),
-            patch("core.views_users.FreeIPAGroup.all", return_value=[]),
-            patch("core.views_users.has_enabled_agreements", return_value=False),
-            patch("core.views_users.resolve_avatar_urls_for_users", return_value=({}, 0, 0)),
-            patch(
-                "core.membership_notes_timeline.FreeIPAUser.find_lightweight_by_usernames",
-                side_effect=_record_lightweight_lookup,
-            ),
-            patch(
-                "core.membership_notes_timeline.FreeIPAUser.get",
-                side_effect=AssertionError("profile aggregate note rendering must stay on the shared lightweight author-lookup path"),
-            ),
-        ):
-            response = views_users.user_profile_detail_api(request, "alice")
-
-        return response, target_fetches, aggregate_lookup_usernames, json.loads(response.content)
 
     def test_reviewer_profile_render_cold_cache_avoids_badge_username_fanout(self) -> None:
         MembershipRequest.objects.create(

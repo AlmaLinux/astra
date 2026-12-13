@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed } from "vue";
 
+import { fillUrlTemplate } from "../../shared/urlTemplates";
 import type { MembershipRequestActionIntent, MembershipRequestRow, MembershipRequestsBootstrap } from "../types";
-import { membershipRequestTargetContext, replaceTemplateToken } from "../types";
+import { membershipRequestTargetContext } from "../types";
 
 const props = defineProps<{
   row: MembershipRequestRow;
@@ -18,13 +19,14 @@ const requester = computed(() => {
 });
 
 function actionUrl(template: string): string {
-  return replaceTemplateToken(template, props.bootstrap.requestIdSentinel, props.row.request_id);
+  return fillUrlTemplate(template, "__request_id__", props.row.request_id);
 }
 
 function openAction(
   actionKind: MembershipRequestActionIntent["actionKind"],
   template: string,
-  customEmailTemplate?: string,
+  // Only actions that send an email can swap it for a custom one.
+  sendsEmail = false,
 ): void {
   emit("open-action", {
     requestId: props.row.request_id,
@@ -33,7 +35,7 @@ function openAction(
     actionUrl: actionUrl(template),
     requestTarget: requester.value,
     membershipType: props.row.membership_type.name,
-    ...(customEmailTemplate ? { customEmailUrl: actionUrl(customEmailTemplate) } : {}),
+    ...(sendsEmail && props.bootstrap.sendMailUrl ? { sendMailUrl: props.bootstrap.sendMailUrl } : {}),
     ...(actionKind === "approve" && props.bootstrap.canSetDues && props.row.dues ? { dues: props.row.dues } : {}),
   });
 }
@@ -47,7 +49,7 @@ function openAction(
       class="btn btn-sm btn-success"
       title="Approve this request"
       aria-label="Approve"
-      @click="openAction('approve', bootstrap.approveTemplate, bootstrap.approveCustomEmailTemplate)"
+      @click="openAction('approve', bootstrap.approveTemplate, true)"
     >Approve</button>
     <button
       v-if="row.status === 'on_hold'"
@@ -62,7 +64,7 @@ function openAction(
       class="btn btn-sm btn-danger"
       title="Reject this request"
       aria-label="Reject"
-      @click="openAction('reject', bootstrap.rejectTemplate, bootstrap.rejectCustomEmailTemplate)"
+      @click="openAction('reject', bootstrap.rejectTemplate, true)"
     >Reject</button>
     <button
       v-if="row.status === 'pending' && bootstrap.canRequestInfo"
@@ -70,7 +72,7 @@ function openAction(
       class="btn btn-sm btn-outline-primary"
       title="Request information and put on hold"
       aria-label="Request for Information"
-      @click="openAction('rfi', bootstrap.requestInfoTemplate, bootstrap.requestInfoCustomEmailTemplate)"
+      @click="openAction('rfi', bootstrap.requestInfoTemplate, true)"
     >RFI</button>
     <button
       type="button"

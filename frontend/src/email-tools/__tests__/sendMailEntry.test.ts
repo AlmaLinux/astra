@@ -1,19 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { mountSendMailPage } from "../../entrypoints/emailTools";
+import { mountSendMailPage } from "../../entrypoints/sendMail";
 
-function buildRoot(attributes: Record<string, string>, initialPayload?: object): HTMLDivElement {
+function buildRoot(attributes: Record<string, string>): HTMLDivElement {
   const root = document.createElement("div");
   root.setAttribute("data-send-mail-root", "");
   for (const [key, value] of Object.entries(attributes)) {
     root.setAttribute(key, value);
-  }
-  if (initialPayload) {
-    const script = document.createElement("script");
-    script.type = "application/json";
-    script.id = "send-mail-initial-payload";
-    script.textContent = JSON.stringify(initialPayload);
-    root.appendChild(script);
   }
   document.body.appendChild(root);
   return root;
@@ -23,38 +16,32 @@ describe("sendMail entrypoint", () => {
   afterEach(() => {
     document.body.innerHTML = "";
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
-  it("mounts the send-mail shell from embedded initial payload without fetching", () => {
-    const fetchMock = vi.fn();
-    vi.stubGlobal("fetch", fetchMock);
+  const attributes = {
+    "data-send-mail-detail-url": "/api/v1/email-tools/send-mail/detail",
+    "data-send-mail-recipients-url": "/api/v1/email-tools/send-mail/recipients",
+    "data-send-mail-send-url": "/api/v1/email-tools/send-mail/send",
+    "data-send-mail-preview-url": "/api/v1/email-tools/send-mail/render-preview",
+    "data-send-mail-template-save-url-template": "/api/v1/email-tools/templates/__template_id__/edit",
+    "data-send-mail-template-save-as-url": "/api/v1/email-tools/templates/create",
+    "data-send-mail-attachments-upload-url": "/api/v1/email-tools/send-mail/attachments",
+  };
 
-    const root = buildRoot(
-      {
-        "data-send-mail-api-url": "/api/v1/email-tools/send-mail/detail",
-        "data-send-mail-submit-url": "/email-tools/send-mail/",
-        "data-send-mail-preview-url": "/email-tools/send-mail/render-preview/",
-        "data-send-mail-attachments-upload-url": "/email-tools/send-mail/attachments/",
-        "data-send-mail-csrf-token": "csrf",
-      },
-      {
-        selected_recipient_mode: "",
-        action_status: "",
-        action_notice: "",
-        has_saved_csv_recipients: false,
-        created_template_id: null,
-        templates: [],
-        form: { is_bound: false, non_field_errors: [], fields: [] },
-        recipient_preview: { variables: [], recipient_count: 0, first_context: {}, skipped_count: 0 },
-        compose: { selected_template_id: null, preview: { subject: "", html: "", text: "" } },
-        attachments: [],
-      },
-    );
+  it("mounts the send-mail shell, which loads its form from the API", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
 
+    const root = buildRoot(attributes);
     const app = mountSendMailPage(root);
 
     expect(app).not.toBeNull();
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(root.querySelector("[data-send-mail-vue-root]")).not.toBeNull();
+    expect(root.querySelector("[data-send-mail-vue-root]")?.textContent).toContain("Loading send mail form...");
+    expect(fetch).toHaveBeenCalledWith("/api/v1/email-tools/send-mail/detail", expect.anything());
+  });
+
+  it("does not mount the send-mail shell without its detail API URL", () => {
+    const { "data-send-mail-detail-url": _detailUrl, ...withoutDetailUrl } = attributes;
+    expect(mountSendMailPage(buildRoot(withoutDetailUrl))).toBeNull();
   });
 });

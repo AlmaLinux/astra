@@ -1,15 +1,9 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 
 import { readAuthResetState } from "./resetState";
+import { loginViaForm } from "../support/auth";
 
 const authResetState = readAuthResetState();
-
-async function loginViaForm(page: Page, username: string, password: string): Promise<void> {
-  await page.goto(authResetState.routes.login);
-  await page.getByLabel("Username", { exact: true }).fill(username);
-  await page.getByLabel("Password", { exact: true }).fill(password);
-  await page.getByRole("button", { name: /log in/i }).click();
-}
 
 // As an authenticated user, I can navigate across settings tabs.
 // As a user, I can edit profile fields including names, pronouns, country, locale, timezone, websites, RSS URLs, chat nicknames, and GitHub/GitLab usernames.
@@ -25,9 +19,9 @@ test("settings-profile tabs expose the seeded profile editors and avatar control
   await expect(page.locator('input[name="fasPronoun"]')).toHaveAttribute("list", "pronoun-options");
   await expect(page.locator('input[name="fasLocale"]')).toHaveAttribute("list", "locale-options");
   await expect(page.locator('input[name="fasTimezone"]')).toHaveAttribute("list", "timezone-options");
-  expect(await page.locator("#pronoun-options option").count()).toBeGreaterThan(0);
-  expect(await page.locator("#locale-options option").count()).toBeGreaterThan(0);
-  expect(await page.locator("#timezone-options option").count()).toBeGreaterThan(0);
+  await expect(page.locator("#pronoun-options option")).not.toHaveCount(0);
+  await expect(page.locator("#locale-options option")).not.toHaveCount(0);
+  await expect(page.locator("#timezone-options option")).not.toHaveCount(0);
 
   await page.locator('[data-settings-tab="emails"]').click();
   await expect(page).toHaveURL(/tab=emails/);
@@ -62,9 +56,10 @@ test("settings-emails exposes both address fields and supports primary confirm p
   await expect(page.getByRole("link", { name: /^cancel$/i })).toHaveAttribute("href", authResetState.routes.settings_emails);
   await page.getByRole("button", { name: /^confirm$/i }).click();
 
+  await expect(page.locator("#main").getByText("Your email address has been validated.")).toBeVisible();
+  await page.getByRole("link", { name: "Back to email settings" }).click();
   await expect(page).toHaveURL(/tab=emails/);
   await expect(page.locator('[data-settings-tab-pane="emails"]')).toHaveClass(/active/);
-  await expect(page.getByText("Your email address has been validated.")).toBeVisible();
   await expect(page.getByLabel("E-mail Address")).toHaveValue("updated-regular08@example.test");
 
   await page.goto(authResetState.routes.settings_email_validate_bugzilla);
@@ -75,14 +70,15 @@ test("settings-emails exposes both address fields and supports primary confirm p
 });
 
 // As a user, I can manage keys.
-test("settings-keys exposes the fallback GPG and SSH editors", async ({ page }) => {
+test("settings-keys lists the GPG and SSH keys as editable rows", async ({ page }) => {
   const actor = authResetState.actors.regular09;
 
   await loginViaForm(page, actor.username, actor.password);
   await page.goto(authResetState.routes.settings_keys);
 
-  await expect(page.getByLabel("GPG Key IDs")).toContainText("ABCDEF0123456709");
-  await expect(page.getByLabel("SSH Public Keys")).toContainText("ssh-ed25519");
+  await expect(page.getByLabel("GPG Key IDs")).toHaveValue("ABCDEF0123456709");
+  await expect(page.getByLabel("SSH Public Keys")).toHaveValue(/^ssh-ed25519 /);
+  await expect(page.getByRole("button", { name: "Add SSH key" })).toBeVisible();
 });
 
 // As a user, I can change password and manage OTP tokens.
@@ -92,9 +88,10 @@ test("settings-security exposes password fields, no-token state, and the add-tok
   await loginViaForm(page, actor.username, actor.password);
   await page.goto(authResetState.routes.settings_security);
 
-  await expect(page.getByLabel("Current Password", { exact: true })).toBeVisible();
-  await expect(page.getByLabel("New Password", { exact: true })).toBeVisible();
-  await expect(page.getByLabel("Confirm New Password", { exact: true })).toBeVisible();
+  // Required fields' labels end with a visually hidden "Required", so match the start of the name.
+  await expect(page.getByLabel(/^Current Password/)).toBeVisible();
+  await expect(page.getByLabel(/^New Password/)).toBeVisible();
+  await expect(page.getByLabel(/^Confirm New Password/)).toBeVisible();
   await expect(page.getByRole("button", { name: /change password/i })).toBeVisible();
   await expect(page.getByText("You have no OTP tokens")).toBeVisible();
 
@@ -153,7 +150,7 @@ test("settings-membership exposes the self-service leave-membership form", async
 
   await expect(page.locator('[data-settings-tab-pane="membership"]')).toHaveClass(/active/);
   const membershipPane = page.locator('[data-settings-tab-pane="membership"]');
-  await membershipPane.locator('button[data-bs-toggle="collapse"]').click();
+  await membershipPane.getByRole("button", { name: "Leave membership", exact: true }).click();
 
   await expect(membershipPane.locator('select[name="reason_category"]')).toBeVisible();
   await expect(membershipPane.locator('textarea[name="reason_text"]')).toBeVisible();

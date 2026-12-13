@@ -10,7 +10,12 @@ from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
 from core.models import FreeIPAPermissionGrant, MembershipRequest, MembershipType
 from core.permissions import ASTRA_ADD_MEMBERSHIP
-from core.tests.utils_test_data import ensure_core_categories, ensure_email_templates
+from core.tests.utils_test_data import (
+    ensure_core_categories,
+    ensure_email_templates,
+    grant_permission,
+    patch_freeipa_users,
+)
 
 
 class MembershipCommitteePendingRequestsNotificationCommandTests(TestCase):
@@ -22,10 +27,10 @@ class MembershipCommitteePendingRequestsNotificationCommandTests(TestCase):
 
     def setUp(self) -> None:
         super().setUp()
-        FreeIPAPermissionGrant.objects.get_or_create(
-            permission=ASTRA_ADD_MEMBERSHIP,
+        grant_permission(
+            settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
+            ASTRA_ADD_MEMBERSHIP,
             principal_type=FreeIPAPermissionGrant.PrincipalType.group,
-            principal_name=settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
         )
 
     def _create_membership_type(self) -> None:
@@ -61,17 +66,13 @@ class MembershipCommitteePendingRequestsNotificationCommandTests(TestCase):
             {"uid": ["bob"], "mail": ["bob@example.com"], "memberof_group": []},
         )
 
-        def _get_user(username: str, *, respect_privacy: bool = True) -> FreeIPAUser | None:
-            del respect_privacy
-            return {"req1": req1, "alice": alice, "bob": bob}.get(username)
-
         with patch("django.utils.timezone.now", return_value=frozen_now):
             with self.assertLogs(
                 "core.management.commands.membership_pending_requests",
                 level="INFO",
             ) as logs:
                 with patch("core.freeipa.group.FreeIPAGroup.get", return_value=committee_group):
-                    with patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user):
+                    with patch_freeipa_users(req1, alice, bob):
                         with patch("core.freeipa.user.FreeIPAUser.all", return_value=[req1]) as all_mock:
                             call_command("membership_pending_requests")
 
@@ -140,10 +141,7 @@ class MembershipCommitteePendingRequestsNotificationCommandTests(TestCase):
 
         with patch("django.utils.timezone.now", return_value=frozen_now):
             with patch("core.freeipa.group.FreeIPAGroup.get", return_value=committee_group):
-                with patch(
-                    "core.freeipa.user.FreeIPAUser.get",
-                    side_effect=lambda username, *, respect_privacy=True: alice if username == "alice" else None,
-                ):
+                with patch_freeipa_users(alice):
                     with patch("core.freeipa.user.FreeIPAUser.all", return_value=[alice]):
                         with self.assertLogs(
                             "core.management.commands.membership_pending_requests",
@@ -190,7 +188,7 @@ class MembershipCommitteePendingRequestsNotificationCommandTests(TestCase):
             ).exists()
         )
 
-    def test_command_sends_on_every_run_without_force(self) -> None:
+    def test_command_sends_on_every_run(self) -> None:
         frozen_now = datetime.datetime(2026, 1, 1, 12, tzinfo=datetime.UTC)
         with patch("django.utils.timezone.now", return_value=frozen_now):
             self._create_membership_type()
@@ -216,36 +214,6 @@ class MembershipCommitteePendingRequestsNotificationCommandTests(TestCase):
                     first = Email.objects.count()
                     with patch("core.freeipa.user.FreeIPAUser.all", return_value=[req1]):
                         call_command("membership_pending_requests")
-                    second = Email.objects.count()
-
-        self.assertEqual(first + 1, second)
-
-    def test_force_also_sends_on_repeat_runs(self) -> None:
-        frozen_now = datetime.datetime(2026, 1, 1, 12, tzinfo=datetime.UTC)
-        with patch("django.utils.timezone.now", return_value=frozen_now):
-            self._create_membership_type()
-            MembershipRequest.objects.create(requested_username="req1", membership_type_id="individual")
-
-        committee_group = FreeIPAGroup(settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP, {"member_user": ["alice"]})
-        alice = FreeIPAUser(
-            "alice",
-            {"uid": ["alice"], "mail": ["alice@example.com"], "memberof_group": []},
-        )
-        req1 = FreeIPAUser(
-            "req1",
-            {"uid": ["req1"], "mail": ["req1@example.com"], "memberof_group": []},
-        )
-
-        from post_office.models import Email
-
-        with patch("django.utils.timezone.now", return_value=frozen_now):
-            with patch("core.freeipa.group.FreeIPAGroup.get", return_value=committee_group):
-                with patch("core.freeipa.user.FreeIPAUser.get", return_value=alice):
-                    with patch("core.freeipa.user.FreeIPAUser.all", return_value=[req1]):
-                        call_command("membership_pending_requests")
-                    first = Email.objects.count()
-                    with patch("core.freeipa.user.FreeIPAUser.all", return_value=[req1]):
-                        call_command("membership_pending_requests", "--force")
                     second = Email.objects.count()
 
         self.assertEqual(first + 1, second)
@@ -328,6 +296,16 @@ class MembershipCommitteePendingRequestsNotificationCommandTests(TestCase):
             stale = MembershipRequest.objects.create(requested_username="req1", membership_type_id="individual")
             MembershipRequest.objects.filter(pk=stale.pk).update(
                 requested_at=datetime.datetime(2026, 1, 9, 12, tzinfo=datetime.UTC),
+            )
+            # Older requests that are not pending, or whose user is gone, must not count as the oldest.
+            approved = MembershipRequest.objects.create(
+                requested_username="approved-user",
+                membership_type_id="individual",
+                status=MembershipRequest.Status.approved,
+            )
+            orphan = MembershipRequest.objects.create(requested_username="orphan-user", membership_type_id="individual")
+            MembershipRequest.objects.filter(pk__in=[approved.pk, orphan.pk]).update(
+                requested_at=datetime.datetime(2025, 12, 22, 12, tzinfo=datetime.UTC),
             )
 
         committee_group = FreeIPAGroup(settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP, {"member_user": ["alice"]})

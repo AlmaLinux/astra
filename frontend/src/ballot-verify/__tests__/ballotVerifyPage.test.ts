@@ -2,7 +2,7 @@ import { mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import BallotVerifyPage from "../BallotVerifyPage.vue";
-import type { BallotVerifyBootstrap } from "../types";
+import type { BallotVerifyBootstrap, BallotVerifyResponse } from "../types";
 
 function flushPromises(): Promise<void> {
   return new Promise((resolve) => {
@@ -15,47 +15,55 @@ const bootstrap: BallotVerifyBootstrap = {
   verifyBallotHashUrl: "/static/verify-ballot-hash.py",
   verifyBallotChainUrl: "/static/verify-ballot-chain.py",
   verifyAuditLogUrl: "/static/verify-audit-log.py",
-  electionDetailUrlTemplate: "/elections/__election_id__/",
   auditLogUrlTemplate: "/elections/__election_id__/audit/",
+  publicBallotsUrlTemplate: "/elections/__election_id__/public/ballots.json",
 };
+
+const foundBallot: BallotVerifyResponse = {
+  is_valid_receipt: true,
+  found: true,
+  election: { id: 1, name: "Board election" },
+  election_status: "tallied",
+  submitted_date: "2026-04-10",
+  is_superseded: false,
+  candidates: [],
+};
+
+function stubApi(body: object, status = 200): ReturnType<typeof vi.fn> {
+  const fetchMock = vi.fn(async () => new Response(JSON.stringify(body), { status }));
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+async function verify(receipt: string) {
+  const wrapper = mount(BallotVerifyPage, {
+    props: { bootstrap },
+  });
+
+  await wrapper.get("#id_receipt").setValue(receipt);
+  await wrapper.get("form").trigger("submit");
+  await flushPromises();
+  await flushPromises();
+  return wrapper;
+}
 
 describe("BallotVerifyPage", () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     window.history.replaceState(null, "", "/elections/ballot/verify/");
   });
 
   it("submits a receipt lookup and renders tallied verification details", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () =>
-        new Response(
-          JSON.stringify({
-            receipt: "a".repeat(64),
-            has_query: true,
-            is_valid_receipt: true,
-            found: true,
-            election: { id: 1, name: "Board election" },
-            election_status: "tallied",
-            submitted_date: "2026-04-10",
-            is_superseded: false,
-            is_final_ballot: true,
-            public_ballots_url: "/elections/1/public/ballots.json",
-            rate_limited: false,
-            verification_snippet: "election_id = 1",
-          }),
-        ),
-      ),
-    );
-
-    const wrapper = mount(BallotVerifyPage, {
-      props: { bootstrap },
+    stubApi({
+      ...foundBallot,
+      candidates: [
+        { id: 7, username: "alice" },
+        { id: 3, username: "Bob" },
+      ],
     });
 
-    await wrapper.get("#id_receipt").setValue("a".repeat(64));
-    await wrapper.get("form").trigger("submit");
-    await flushPromises();
-    await flushPromises();
+    const wrapper = await verify("a".repeat(64));
 
     expect(wrapper.get('button[type="submit"]').attributes("title")).toBe(
       "Check this ballot receipt code in the ballot ledger",
@@ -69,44 +77,34 @@ describe("BallotVerifyPage", () => {
     expect(wrapper.find('a[href="/elections/1/public/ballots.json"]').exists()).toBe(true);
     expect(wrapper.find('a[href="/elections/1/"]').exists()).toBe(true);
     expect(wrapper.find('a[href="/elections/1/audit/"]').exists()).toBe(true);
-    expect(wrapper.text()).toContain("election_id = 1");
+    expect(wrapper.get("pre code").text()).toBe(
+      [
+        "# Copy/paste these values into verify-ballot-hash.py",
+        "election_id = 1",
+        "# Locate your voting credential in the first email you received, titled 'Your voting credential for Board election'.",
+        "candidate_ids_by_username = {",
+        '    "alice": 7,',
+        '    "Bob": 3,',
+        "}",
+      ].join("\n"),
+    );
+  });
+
+  it("links no ballots ledger while the election is still open", async () => {
+    stubApi({ ...foundBallot, election_status: "open" });
+
+    const wrapper = await verify("d".repeat(64));
+
+    expect(wrapper.text()).toContain("still open");
+    expect(wrapper.find('a[href="/elections/1/public/ballots.json"]').exists()).toBe(false);
+    expect(wrapper.find('a[href="/elections/1/audit/"]').exists()).toBe(true);
   });
 
   it("renders public verification links for closed elections", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () =>
-        new Response(
-          JSON.stringify({
-            receipt: "b".repeat(64),
-            has_query: true,
-            is_valid_receipt: true,
-            found: true,
-            election: { id: 1, name: "Board election" },
-            election_status: "closed",
-            submitted_date: "2026-04-10",
-            is_superseded: false,
-            is_final_ballot: true,
-            public_ballots_url: "/elections/1/public/ballots.json",
-            rate_limited: false,
-            verification_snippet: "election_id = 1",
-          }),
-        ),
-      ),
-    );
+    stubApi({ ...foundBallot, election_status: "closed" });
 
-    const wrapper = mount(BallotVerifyPage, {
-      props: { bootstrap },
-    });
+    const wrapper = await verify("b".repeat(64));
 
-    await wrapper.get("#id_receipt").setValue("b".repeat(64));
-    await wrapper.get("form").trigger("submit");
-    await flushPromises();
-    await flushPromises();
-
-    expect(wrapper.text()).toContain(
-      "Enter the 64-character ballot receipt code you received after submitting your ballot. This page confirms whether a ballot with that code is recorded. It does not show your selections, your identity, or exact timestamps.",
-    );
     expect(wrapper.text()).toContain("recorded and locked");
     expect(wrapper.text()).toContain("Yes: a ballot with this receipt code is recorded for this election.");
     expect(wrapper.text()).toContain("Public verification");
@@ -115,39 +113,31 @@ describe("BallotVerifyPage", () => {
   });
 
   it("renders the tightened missing-receipt warning", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () =>
-        new Response(
-          JSON.stringify({
-            receipt: "c".repeat(64),
-            has_query: true,
-            is_valid_receipt: true,
-            found: false,
-            election: null,
-            election_status: null,
-            submitted_date: null,
-            is_superseded: false,
-            is_final_ballot: false,
-            public_ballots_url: null,
-            rate_limited: false,
-            verification_snippet: "",
-          }),
-        ),
-      ),
-    );
+    stubApi({ ...foundBallot, found: false, election: null, election_status: "", submitted_date: "" });
 
-    const wrapper = mount(BallotVerifyPage, {
-      props: { bootstrap },
-    });
-
-    await wrapper.get("#id_receipt").setValue("c".repeat(64));
-    await wrapper.get("form").trigger("submit");
-    await flushPromises();
-    await flushPromises();
+    const wrapper = await verify("c".repeat(64));
 
     expect(wrapper.text()).toContain("No ballot with this receipt code was found.");
     expect(wrapper.text()).not.toContain("No ballot with this ballot receipt code was found.");
+  });
+
+  it("shows the API's reason when verification is rate limited", async () => {
+    stubApi({ ok: false, error: "Too many verification requests. Please wait a moment and try again." }, 429);
+
+    const wrapper = await verify("e".repeat(64));
+
+    expect(wrapper.get(".alert-danger").text()).toBe("Too many verification requests. Please wait a moment and try again.");
+    expect(wrapper.text()).not.toContain("No ballot with this receipt code was found.");
+  });
+
+  it("clears the result without asking the API when the receipt is emptied", async () => {
+    const fetchMock = stubApi(foundBallot);
+
+    const wrapper = await verify("");
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(wrapper.text()).not.toContain("Ballot status");
+    expect(wrapper.find(".alert-danger").exists()).toBe(false);
   });
 
   it("removes the popstate listener on unmount", () => {

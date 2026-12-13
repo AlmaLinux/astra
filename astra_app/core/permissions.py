@@ -1,11 +1,12 @@
 import logging
 from collections.abc import Callable, Collection
 from functools import wraps
-from typing import ParamSpec, TypeVar
+from typing import Concatenate
 
-from django.http import HttpRequest, HttpResponse, JsonResponse
+from django.http import HttpRequest, HttpResponse
 
 from core.logging_extras import current_exception_log_fields
+from core.views_utils import json_error
 
 ASTRA_ADD_MEMBERSHIP = "astra.add_membership"
 ASTRA_CHANGE_MEMBERSHIP = "astra.change_membership"
@@ -44,13 +45,15 @@ MEMBERSHIP_REVIEW_PERMISSION_MAP: dict[str, str] = {
 }
 
 
-P = ParamSpec("P")
-R = TypeVar("R", bound=HttpResponse)
-
 logger = logging.getLogger(__name__)
 
 
-def json_permission_required(permission: str) -> Callable[[Callable[P, R]], Callable[P, HttpResponse]]:
+type _JsonView[**P, R: HttpResponse] = Callable[Concatenate[HttpRequest, P], R]
+
+
+def json_permission_required[**P, R: HttpResponse](
+    permission: str,
+) -> Callable[[_JsonView[P, R]], _JsonView[P, HttpResponse]]:
     """Decorator for JSON endpoints that require a single Django permission.
 
     This returns a JSON 403 response instead of redirecting or rendering HTML.
@@ -59,36 +62,21 @@ def json_permission_required(permission: str) -> Callable[[Callable[P, R]], Call
     return json_permission_required_any({permission})
 
 
-def json_permission_required_any(permissions: Collection[str]) -> Callable[[Callable[P, R]], Callable[P, HttpResponse]]:
+def json_permission_required_any[**P, R: HttpResponse](
+    permissions: Collection[str],
+) -> Callable[[_JsonView[P, R]], _JsonView[P, HttpResponse]]:
     """Decorator for JSON endpoints that accept any one of several permissions."""
 
     perms = tuple(permissions)
     if not perms:
         raise ValueError("permissions must not be empty")
 
-    def decorator(view_func: Callable[P, R]) -> Callable[P, HttpResponse]:
+    def decorator(view_func: _JsonView[P, R]) -> _JsonView[P, HttpResponse]:
         @wraps(view_func)
-        def wrapper(*args: P.args, **kwargs: P.kwargs) -> HttpResponse:
-            if not args:
-                return JsonResponse({"error": "Permission denied."}, status=403)
-
-            request = args[0]
-            if not isinstance(request, HttpRequest):
-                return JsonResponse({"error": "Permission denied."}, status=403)
-
-            allowed = False
-            for perm in perms:
-                try:
-                    if request.user.has_perm(perm):
-                        allowed = True
-                        break
-                except Exception:
-                    continue
-
-            if not allowed:
-                return JsonResponse({"error": "Permission denied."}, status=403)
-
-            return view_func(*args, **kwargs)
+        def wrapper(request: HttpRequest, *args: P.args, **kwargs: P.kwargs) -> HttpResponse:
+            if not _has_any_permission(user=request.user, permissions=perms):
+                return json_error("Permission denied.", status=403)
+            return view_func(request, *args, **kwargs)
 
         return wrapper
 
@@ -113,13 +101,15 @@ def membership_review_permissions(user: object) -> dict[str, bool]:
         for key, perm in MEMBERSHIP_REVIEW_PERMISSION_MAP.items()
     }
 
-    # Manage grants are treated as effective view grants for membership review surfaces.
-    if not permissions["membership_can_view"]:
-        permissions["membership_can_view"] = (
-            permissions["membership_can_add"]
-            or permissions["membership_can_change"]
-            or permissions["membership_can_delete"]
-        )
+    # Any manage grant lets a reviewer write notes and vote, and counts as an effective view grant.
+    permissions["membership_can_write"] = (
+        permissions["membership_can_add"]
+        or permissions["membership_can_change"]
+        or permissions["membership_can_delete"]
+    )
+    permissions["membership_can_view"] = permissions["membership_can_view"] or permissions["membership_can_write"]
+    # Managing an existing membership (edit expiry, terminate) needs both change and delete.
+    permissions["membership_can_manage"] = permissions["membership_can_change"] and permissions["membership_can_delete"]
 
     return permissions
 

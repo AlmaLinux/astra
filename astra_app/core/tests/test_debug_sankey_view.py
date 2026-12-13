@@ -37,13 +37,15 @@ class SankeyDebugViewTests(TestCase):
         self.assertIn("debug-sankey-data", html)
         self.assertIn("debug-sankey-elected", html)
         self.assertIn("debug-sankey-eliminated", html)
-        self.assertNotIn("election_sankey.js", html)
         self.assertIn("Pear", html)
         self.assertIn("Voters", html)
         self.assertIn("Round 1", html)
         self.assertIn("Wikipedia", html)
         self.assertIn("Tally completed", html)
         self.assertIn("Tally round 1", html)
+        # The page's scripts must extend base.html's block once, not re-render it inside content.
+        self.assertEqual(html.count("vendor/adminlte/js/adminlte.min.js"), 1)
+        self.assertEqual(html.count('<script id="debug-sankey-data"'), 1)
 
     def test_non_superuser_is_redirected(self) -> None:
         request = self.factory.get("/__debug__/sankey/")

@@ -159,10 +159,7 @@ def mirror_request_answers_from_responses(
     if membership_type.category_id != MembershipCategoryCode.mirror:
         return None
 
-    normalized_responses = normalize_membership_request_responses(
-        responses=responses,
-        is_mirror_membership=True,
-    )
+    normalized_responses = normalize_membership_request_responses(responses=responses)
     response_by_name = normalized_responses.as_response_map()
     specs = MembershipRequestForm.question_specs_for_membership_type(membership_type)
 

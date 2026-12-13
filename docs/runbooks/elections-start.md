@@ -52,10 +52,10 @@ Starting an election is a high-impact operation. It sets the election status to 
    - Prepare a short help response for "I did not get my credential".
 
 ### 2) Start the election
-1. In the election edit page, click the action to start the election.
-2. Wait for the result message.
-3. Confirm you see a success message like "Election started; emailed N voter(s)."
-4. If you see warnings about skipped voters or failures, do not ignore them.
+1. Open the election detail page and, in the Actions card, click "Start election". (The edit page offers the same action.)
+2. Review the "Start election?" preview, then click "Start election & send credentials".
+3. Wait for the progress dialog to report "Election started" and the credential emails as queued.
+4. If the dialog reports failed or stalled emails, or an interrupted start warning appears on the detail page, do not ignore it.
 
 ### 3) Verify the election opened
 1. Open the election detail page.

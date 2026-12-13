@@ -1,7 +1,7 @@
 import datetime
 import json
-import re
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.core.files.base import ContentFile
@@ -14,25 +14,19 @@ from django.utils import timezone
 from post_office.models import Email
 
 from core.freeipa.user import FreeIPAUser
-from core.models import FreeIPAPermissionGrant
 from core.permissions import ASTRA_ADD_SEND_MAIL
 from core.tests.test_send_mail import _deliver_send_mail_inline
 from core.tests.test_sponsorship_invoices import IN_MEMORY_STORAGES
+from core.tests.utils_test_data import grant_permission, login_as_freeipa
 
 
 @override_settings(STORAGES=IN_MEMORY_STORAGES)
 class SendMailAttachmentTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
-        FreeIPAPermissionGrant.objects.get_or_create(
-            permission=ASTRA_ADD_SEND_MAIL,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="reviewer",
-        )
+        grant_permission("reviewer", ASTRA_ADD_SEND_MAIL)
         _deliver_send_mail_inline(self)
-        session = self.client.session
-        session["_freeipa_username"] = "reviewer"
-        session.save()
+        login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": []})
         for target, kwargs in (
             ("core.freeipa.user.FreeIPAUser.get", {"return_value": reviewer}),
@@ -43,18 +37,9 @@ class SendMailAttachmentTests(TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def _payload(self, response) -> dict[str, object]:
-        match = re.search(
-            r'<script id="send-mail-initial-payload" type="application/json">(?P<payload>.*?)</script>',
-            response.content.decode("utf-8"),
-            re.DOTALL,
-        )
-        self.assertIsNotNone(match)
-        return json.loads(match.group("payload"))
-
-    def _post(self, **data):
+    def _send(self, **data):
         return self.client.post(
-            reverse("send-mail"),
+            reverse("api-send-mail-send"),
             data={
                 "recipient_mode": "manual",
                 "manual_to": "jim@example.com, bob@example.com",
@@ -67,7 +52,7 @@ class SendMailAttachmentTests(TestCase):
 
     def _upload(self, *files: SimpleUploadedFile, attached: list[str] | None = None):
         return self.client.post(
-            reverse("send-mail-attachments-upload"),
+            reverse("api-send-mail-attachments"),
             data={"files": list(files), "attachment": attached or []},
         )
 
@@ -76,6 +61,7 @@ class SendMailAttachmentTests(TestCase):
 
         first = self._upload(SimpleUploadedFile("agenda.pdf", b"%PDF-agenda", content_type="application/pdf"))
         self.assertEqual(first.status_code, 200)
+        self.assertTrue(first.json()["ok"])
         [agenda] = first.json()["attachments"]
         self.assertEqual((agenda["name"], agenda["size"]), ("agenda.pdf", len(b"%PDF-agenda")))
         # A second pick adds to what is already attached.
@@ -84,7 +70,7 @@ class SendMailAttachmentTests(TestCase):
             attached=[agenda["token"]],
         ).json()["attachments"]
 
-        self._post(action="send", attachment=[agenda["token"], notes["token"]])
+        self.assertEqual(self._send(attachment=[agenda["token"], notes["token"]]).json(), {"ok": True, "sent": 2})
 
         emails = list(Email.objects.filter(subject="Hello"))
         self.assertEqual(len(emails), 2)
@@ -104,6 +90,7 @@ class SendMailAttachmentTests(TestCase):
         response = self._upload(SimpleUploadedFile("agenda.pdf", b"two"), attached=[agenda["token"]])
 
         self.assertEqual(response.status_code, 400)
+        self.assertFalse(response.json()["ok"])
         self.assertIn("same file name", response.json()["error"])
 
     @patch("core.mail_attachments.MAIL_ATTACHMENTS_MAX_TOTAL_BYTES", 10)
@@ -116,9 +103,7 @@ class SendMailAttachmentTests(TestCase):
         store_mock.assert_not_called()
 
     def test_upload_requires_send_mail_permission(self) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = "stranger"
-        session.save()
+        login_as_freeipa(self.client, "stranger")
         stranger = FreeIPAUser("stranger", {"uid": ["stranger"], "memberof_group": []})
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=stranger):
@@ -135,19 +120,18 @@ class SendMailAttachmentTests(TestCase):
         [expired] = mail_attachments_from_tokens([agenda["token"]])
         default_storage.delete(expired.key)
 
-        response = self._post(action="send", attachment=[agenda["token"], notes["token"]])
+        response = self._send(attachment=[agenda["token"], notes["token"]])
 
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 400)
         self.assertFalse(Email.objects.filter(subject="Hello").exists())
-        self.assertEqual([attachment["name"] for attachment in self._payload(response)["attachments"]], ["notes.txt"])
-        self.assertContains(response, "no longer available")
+        self.assertEqual(response.json(), {"ok": False, "error": "agenda.pdf is no longer available. Please attach it again."})
 
     def test_tampered_attachment_references_are_rejected(self) -> None:
-        response = self._post(action="send", attachment=["not-a-valid-token"])
+        response = self._send(attachment=["not-a-valid-token"])
 
+        self.assertEqual(response.status_code, 400)
         self.assertFalse(Email.objects.filter(subject="Hello").exists())
-        self.assertEqual(self._payload(response)["attachments"], [])
-        self.assertContains(response, "attachment")
+        self.assertIn("attachment", response.json()["error"])
 
     def test_deep_link_pre_attaches_a_stored_file_without_leaking_it_into_the_template_context(self) -> None:
         from core.mail_attachments import MailAttachment
@@ -170,9 +154,11 @@ class SendMailAttachmentTests(TestCase):
             cc="billing@example.com",
             attachment_tokens=[token],
         )
-        response = self.client.get(url)
+        # The page passes its own query string on to the detail API.
+        response = self.client.get(f"{reverse('api-send-mail-detail')}?{urlsplit(url).query}")
 
-        payload = self._payload(response)
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
         self.assertEqual([attachment["name"] for attachment in payload["attachments"]], ["invoice.pdf"])
         cc_field = next(field for field in payload["form"]["fields"] if field["name"] == "cc")
         self.assertEqual(cc_field["value"], "billing@example.com")

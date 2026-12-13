@@ -2,25 +2,8 @@
 
 import { expect, test, type Page } from "@playwright/test";
 
-async function loginViaForm(page: Page, username: string, password: string): Promise<void> {
-  await page.goto("/login/");
-  await page.getByLabel("Username", { exact: true }).fill(username);
-  await page.getByLabel("Password", { exact: true }).fill(password);
-  await page.getByRole("button", { name: /log in/i }).click();
-}
-
-async function logoutViaForm(page: Page): Promise<void> {
-  await page.locator('form[action="/logout/"] button').click();
-}
-
-async function ensureMembershipManagementOpen(page: Page): Promise<void> {
-  // AdminLTE's script at the end of the page wires treeview clicks; an earlier click just follows href="#".
-  await page.waitForLoadState("load");
-  const auditLink = page.getByRole("link", { name: /Audit Log/ });
-  if (!(await auditLink.isVisible())) {
-    await page.getByRole("link", { name: /Membership Management/ }).click();
-  }
-}
+import { loginViaForm, logoutViaForm } from "./support/auth";
+import { ensureMembershipManagementOpen } from "./support/ui";
 
 async function uploadAndPreviewIfNeeded(page: Page): Promise<void> {
   const button = page.getByRole("button", { name: "Upload and Preview", exact: true });

@@ -2,6 +2,7 @@ from email.utils import parseaddr
 
 import sentry_sdk
 from django.conf import settings
+from django.templatetags.static import static
 from django.urls import reverse
 
 from core.build_info import get_build_sha
@@ -10,7 +11,7 @@ from core.models import AccountInvitation
 from core.permissions import (
     membership_review_permissions,
 )
-from core.views_utils import get_username, normalize_freeipa_username
+from core.views_utils import get_username, normalize_freeipa_name, url_template
 
 
 def membership_review(request) -> dict[str, object]:
@@ -32,17 +33,6 @@ def membership_review(request) -> dict[str, object]:
         ).count()
 
     return perms
-
-
-def organization_nav(request) -> dict[str, object]:
-    """Navigation visibility for organizations; True for any authenticated user."""
-    if hasattr(request, "user") and request.user.is_authenticated:
-        return {"has_organizations": True}
-    return {"has_organizations": False}
-
-
-def chat_networks(_request) -> dict[str, object]:
-    return {"chat_networks": settings.CHAT_NETWORKS}
 
 
 def build_info(_request) -> dict[str, object]:
@@ -75,9 +65,24 @@ def build_info(_request) -> dict[str, object]:
     }
 
 
+def site_url_templates(_request) -> dict[str, object]:
+    """URLs Vue links to from many pages, rendered once by base.html for shared/urlTemplates.ts."""
+    return {
+        "site_url_templates": {
+            "user_profile": url_template("user-profile", username="username"),
+            "organization_detail": url_template("organization-detail", organization_id="organization_id"),
+            "membership_request_detail": url_template("membership-request-detail", pk="request_id"),
+            "group_detail": url_template("group-detail", name="group_name"),
+            "election_detail": url_template("election-detail", election_id="election_id"),
+            "email_template_content": url_template("api-email-template-content", template_id="template_id"),
+            "logo": static("core/images/almalinux-logo.svg"),
+        },
+    }
+
+
 _MEMBERSHIP_NAV_URLS = frozenset({
     "membership-requests", "account-invitations", "account-invitations-upload",
-    "account-invitations-send", "membership-audit-log", "membership-audit-log-user",
+    "membership-audit-log",
     "membership-stats", "membership-sponsors", "membership-minutes",
 })
 
@@ -94,7 +99,7 @@ def sidebar_active_flags(request) -> dict[str, bool]:
     return {
         # Other users' profiles share the URL name; only the viewer's own is "My Profile".
         "profile_nav_active": url_name == "user-profile"
-        and normalize_freeipa_username(resolver_match.kwargs["username"]) == get_username(request),
+        and normalize_freeipa_name(resolver_match.kwargs["username"]) == get_username(request),
         "membership_nav_active": url_name in _MEMBERSHIP_NAV_URLS,
         "mail_nav_active": url_name in _MAIL_NAV_URLS,
     }

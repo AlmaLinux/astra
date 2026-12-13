@@ -1,5 +1,8 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
 import { mount } from "@vue/test-utils";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 
 import ElectionCredentialResendControls from "../ElectionCredentialResendControls.vue";
@@ -9,6 +12,8 @@ const bootstrap: ElectionCredentialResendBootstrap = {
   sendMailCredentialsApiUrl: "/api/v1/elections/1/send-mail-credentials",
   credentialEmailTemplateApiUrl: "/api/v1/elections/1/credential-email-template",
   credentialEmailPreviewUrl: "/elections/1/email/render-preview/",
+  templateSaveUrlTemplate: "/api/v1/email-tools/templates/__template_id__/edit",
+  templateSaveAsUrl: "/api/v1/email-tools/templates/create",
   reminderProgressApiUrl: "/api/v1/elections/1/mail-progress?kind=reminder",
   electionStatus: "open",
   eligibleUsernames: ["alice", "bob"],
@@ -47,8 +52,16 @@ function mockTemplateFetch(): ReturnType<typeof vi.fn> {
 }
 
 describe("ElectionCredentialResendControls", () => {
+  // The page loads templated_email.js, which drives the compose card the modal sends from.
+  beforeEach(() => {
+    window.eval(readFileSync(resolve(process.cwd(), "../astra_app/core/static/core/js/templated_email.js"), "utf8"));
+  });
+
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    delete window.TemplatedEmailComposeRegistry;
+    delete window.TemplatedEmailComposePreview;
   });
 
   it("renders the resend controls and select options", () => {
@@ -90,11 +103,7 @@ describe("ElectionCredentialResendControls", () => {
 
   it("resend-all button is disabled when there are no eligible usernames", () => {
     const emptyBootstrap: ElectionCredentialResendBootstrap = {
-      sendMailCredentialsApiUrl: "/api/v1/elections/1/send-mail-credentials",
-      credentialEmailTemplateApiUrl: "/api/v1/elections/1/credential-email-template",
-      credentialEmailPreviewUrl: "/elections/1/email/render-preview/",
-      reminderProgressApiUrl: "/api/v1/elections/1/mail-progress?kind=reminder",
-      electionStatus: "open",
+      ...bootstrap,
       eligibleUsernames: [],
       pendingVoterCount: 0,
     };
@@ -132,6 +141,21 @@ describe("ElectionCredentialResendControls", () => {
     // Variables should be shown
     expect(wrapper.text()).toContain("first_name");
     expect(wrapper.text()).toContain("Jane");
+  });
+
+  it("reports a template the server refused to load instead of loading forever", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response(JSON.stringify({ ok: false, error: "Server error" }), { status: 500 }))));
+
+    const wrapper = mount(ElectionCredentialResendControls, {
+      props: { bootstrap },
+    });
+
+    await wrapper.find("[data-testid='send-reminder-all']").trigger("click");
+    await flushPromises();
+    await nextTick();
+
+    expect(wrapper.text()).toContain("Unable to load the email template right now.");
+    expect(wrapper.text()).not.toContain("Loading template...");
   });
 
   it("opens a compose modal for all voters when clicking send-reminder-all", async () => {
@@ -258,6 +282,74 @@ describe("ElectionCredentialResendControls", () => {
     expect(wrapper.find("[data-testid='send-reminder-all']").attributes("disabled")).toBeUndefined();
   });
 
+  async function acknowledgeBulkRun(finalProgress: ElectionMailProgress): Promise<ReturnType<typeof mount>> {
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url.includes("credential-email-template")) {
+        return Promise.resolve(new Response(JSON.stringify(templatePayload), { status: 200 }));
+      }
+      return Promise.resolve(new Response(
+        JSON.stringify({ ok: true, message: "Sending voting credential emails to 260 recipients.", recipient_count: 260, mail_progress: finalProgress }),
+        { status: 200 },
+      ));
+    }));
+    const wrapper = mount(ElectionCredentialResendControls, { props: { bootstrap } });
+    await wrapper.find("[data-testid='send-reminder-all']").trigger("click");
+    await flushPromises();
+    await nextTick();
+    await wrapper.find("[data-testid='send-credentials-confirm']").trigger("click");
+    await flushPromises();
+    await nextTick();
+    await wrapper.find("[data-mail-progress-continue]").trigger("click");
+    await nextTick();
+    return wrapper;
+  }
+
+  it("keeps the failures in the run summary instead of reporting plain success", async () => {
+    const wrapper = await acknowledgeBulkRun({
+      state: "done", total: 260, processed: 260, emailed: 255, skipped: 2, failures: 3, message: "", updated_at: 0,
+    });
+
+    expect(wrapper.find(".alert-success").exists()).toBe(false);
+    const warning = wrapper.get(".alert-warning").text();
+    expect(warning).toContain("Queued voting credential email for 255 recipients.");
+    expect(warning).toContain("Failed to queue 3 emails.");
+  });
+
+  it("reports a run that stopped early as incomplete", async () => {
+    const wrapper = await acknowledgeBulkRun({
+      state: "stalled", total: 260, processed: 120, emailed: 120, skipped: 0, failures: 0,
+      message: "Email delivery stopped before it finished. Some recipients were not emailed.", updated_at: 0,
+    });
+
+    expect(wrapper.find(".alert-success").exists()).toBe(false);
+    expect(wrapper.get(".alert-warning").text()).toContain("Email delivery stopped before it finished.");
+  });
+
+  it("warns when a single send only partly succeeded", async () => {
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url.includes("credential-email-template")) {
+        return Promise.resolve(new Response(JSON.stringify(templatePayload), { status: 200 }));
+      }
+      return Promise.resolve(new Response(JSON.stringify({
+        ok: true,
+        message: "Queued voting credential email for 1 recipient. Failed to queue 1 email.",
+        recipient_count: 1,
+        error: "Failed to queue 1 email.",
+      }), { status: 200 }));
+    }));
+    const wrapper = mount(ElectionCredentialResendControls, { props: { bootstrap } });
+    await wrapper.get("#resend-credential-username").setValue("alice");
+    await wrapper.find("[data-testid='send-reminder-single']").trigger("click");
+    await flushPromises();
+    await nextTick();
+    await wrapper.find("[data-testid='send-credentials-confirm']").trigger("click");
+    await flushPromises();
+    await nextTick();
+
+    expect(wrapper.find(".alert-success").exists()).toBe(false);
+    expect(wrapper.get(".alert-warning").text()).toContain("Failed to queue 1 email.");
+  });
+
   it("offers a pending voter reminder just before send-to-all while the election is open", () => {
     const wrapper = mount(ElectionCredentialResendControls, { props: { bootstrap } });
 
@@ -336,5 +428,51 @@ describe("ElectionCredentialResendControls", () => {
       (call: unknown[]) => typeof call[0] === "string" && call[0].includes("send-mail-credentials"),
     );
     expect(sendCalls).toHaveLength(0);
+  });
+
+  it("asks before Save overwrites the shared template, like the other compose pages", async () => {
+    const fetchMock = mockTemplateFetch();
+    vi.stubGlobal("fetch", fetchMock);
+    const shownModals: Element[] = [];
+    vi.stubGlobal("jQuery", Object.assign(
+      (target: Element) => ({ modal: (action: string) => { if (action === "show") shownModals.push(target); } }),
+      { fn: { modal: vi.fn() } },
+    ));
+
+    const wrapper = mount(ElectionCredentialResendControls, {
+      props: { bootstrap },
+      attachTo: document.body,
+    });
+    await wrapper.find("[data-testid='send-reminder-all']").trigger("click");
+    await flushPromises();
+    await nextTick();
+
+    await wrapper.get('[data-compose-action="save"]').trigger("click");
+    await flushPromises();
+
+    const savedSelectedTemplate = () => fetchMock.mock.calls.some(([url]) => String(url) === "/api/v1/email-tools/templates/10/edit");
+    expect(shownModals).toEqual([wrapper.get('[data-compose-modal="save"] .modal').element]);
+    expect(savedSelectedTemplate()).toBe(false);
+
+    await wrapper.get('[data-compose-modal="save"] form').trigger("submit");
+    await flushPromises();
+
+    expect(savedSelectedTemplate()).toBe(true);
+    wrapper.unmount();
+  });
+
+  it("offers no template saving to an election manager without the send-mail permission", async () => {
+    vi.stubGlobal("fetch", mockTemplateFetch());
+
+    const wrapper = mount(ElectionCredentialResendControls, {
+      props: { bootstrap: { ...bootstrap, templateSaveUrlTemplate: null, templateSaveAsUrl: null } },
+    });
+    await wrapper.find("[data-testid='send-reminder-all']").trigger("click");
+    await flushPromises();
+    await nextTick();
+
+    expect(wrapper.find('select[name="email_template_id"]').exists()).toBe(true);
+    expect(wrapper.find("[data-compose-action]:not([data-compose-action='copy-html-to-text'])").exists()).toBe(false);
+    expect(wrapper.find("[data-compose-modal='save']").exists()).toBe(false);
   });
 });

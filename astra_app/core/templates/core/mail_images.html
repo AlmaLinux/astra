@@ -6,7 +6,6 @@
 
 {% block extra_head %}
   {{ block.super }}
-  {% vite_hmr_client %}
   {% vite_asset 'src/entrypoints/mailImages.ts' %}
 {% endblock %}
 
@@ -20,10 +19,9 @@
   <div
     data-mail-images-root=""
     data-mail-images-api-url="{{ mail_images_api_url }}"
-    data-mail-images-submit-url="{{ mail_images_submit_url }}"
-    data-mail-images-csrf-token="{{ csrf_token }}"
+    data-mail-images-upload-url="{{ mail_images_upload_url }}"
+    data-mail-images-delete-url="{{ mail_images_delete_url }}"
   >
-    {{ mail_images_initial_payload|json_script:"mail-images-initial-payload" }}
     <div class="text-muted">Loading images...</div>
   </div>
 {% endblock %}

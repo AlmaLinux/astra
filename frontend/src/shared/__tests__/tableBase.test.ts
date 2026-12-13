@@ -15,7 +15,7 @@ describe("TableBase", () => {
         rows,
         count: 2,
         currentPage: 1,
-        totalPages: 1,
+        pageSize: 30,
         isLoading: false,
         error: "",
         getRowId: (row) => (row as { id: number }).id,
@@ -23,9 +23,9 @@ describe("TableBase", () => {
           { key: "name", label: "Name" },
           { key: "status", label: "Status" },
         ],
-        colspan: 3,
         checkboxClass: "shared-checkbox",
         paginationAriaLabel: "Shared pagination",
+        buildPageHref: (pageNumber: number) => `?page=${pageNumber}`,
         bulkActions: [
           { value: "approve", label: "Approve" },
         ],
@@ -52,20 +52,52 @@ describe("TableBase", () => {
     expect(wrapper.find(".name-cell").text()).toBe("Alice");
   });
 
+  it("pages through the shared pager and clears the selection on page change", async () => {
+    const wrapper = mount(TableBase, {
+      props: {
+        rows,
+        count: 75,
+        currentPage: 2,
+        pageSize: 30,
+        isLoading: false,
+        error: "",
+        getRowId: (row) => (row as { id: number }).id,
+        columns: [{ key: "name", label: "Name" }],
+        checkboxClass: "shared-checkbox",
+        paginationAriaLabel: "Shared pagination",
+        buildPageHref: (pageNumber: number) => `?page=${pageNumber}`,
+      },
+      slots: {
+        "row-cells": "<td>{{ row.name }}</td>",
+        "footer-meta": "<span class='selected-meta'>{{ selectedCount }} selected</span>",
+      },
+    });
+
+    expect(wrapper.text()).toContain("Showing 31-60 of 75");
+    expect(wrapper.get("ul.pagination").attributes("aria-label")).toBe("Shared pagination");
+
+    await wrapper.get<HTMLInputElement>('tbody input[value="11"]').setValue(true);
+    expect(wrapper.get(".selected-meta").text()).toBe("1 selected");
+
+    await wrapper.get('a[aria-label="Next"]').trigger("click");
+    expect(wrapper.emitted("page-change")).toEqual([[3]]);
+    expect(wrapper.get(".selected-meta").text()).toBe("0 selected");
+  });
+
   it("renders loading, error, and empty states inside tbody rows", async () => {
     const loadingWrapper = mount(TableBase, {
       props: {
         rows: [],
         count: 0,
         currentPage: 1,
-        totalPages: 1,
+        pageSize: 30,
         isLoading: true,
         error: "",
         getRowId: (row) => (row as { id: number }).id,
         columns: [{ key: "name", label: "Name" }],
-        colspan: 2,
         checkboxClass: "shared-checkbox",
         paginationAriaLabel: "Shared pagination",
+        buildPageHref: (pageNumber: number) => `?page=${pageNumber}`,
       },
       slots: {
         "header-tools": "",

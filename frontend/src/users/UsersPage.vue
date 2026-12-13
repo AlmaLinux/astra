@@ -1,101 +1,89 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { ref } from "vue";
 
+import SearchInput from "../shared/components/SearchInput.vue";
 import WidgetGrid from "../shared/components/WidgetGrid.vue";
 import WidgetUser from "../shared/components/WidgetUser.vue";
-import type { UsersBootstrap, UsersGridItem, UsersGridResponse, UsersPagination } from "./types";
+import { useRoutedList } from "../shared/composables/useRoutedList";
+import type { PaginationPayload } from "../shared/pagination";
+import { readPageParam } from "../shared/routeQuery";
+import type { UsersBootstrap, UsersGridItem, UsersGridResponse } from "./types";
 
 const props = defineProps<{
   bootstrap: UsersBootstrap;
 }>();
 
 const items = ref<UsersGridItem[]>([]);
-const pagination = ref<UsersPagination | null>(null);
-const emptyMessage = ref("No users found.");
-const isLoading = ref(false);
-const error = ref("");
-const currentSearch = ref(window.location.search);
-
-function buildPageHref(pageNumber: number): string {
-  const params = new URLSearchParams(currentSearch.value);
-  if (pageNumber <= 1) {
-    params.delete("page");
-  } else {
-    params.set("page", String(pageNumber));
-  }
-  const query = params.toString();
-  return query ? `${window.location.pathname}?${query}` : window.location.pathname;
-}
-
-async function loadForQuery(search: string, pushState: boolean): Promise<void> {
-  isLoading.value = true;
-  error.value = "";
-
-  try {
-    const response = await fetch(`${props.bootstrap.usersApiUrl}${search || ""}`, {
-      headers: {
-        Accept: "application/json",
-      },
-      credentials: "same-origin",
-    });
-
-    if (!response.ok) {
-      error.value = "Unable to load users right now.";
-      return;
-    }
-
-    const payload = (await response.json()) as UsersGridResponse;
+const pagination = ref<PaginationPayload | null>(null);
+const q = ref("");
+const currentPage = ref(1);
+const { isLoading, error, routeUrl, load } = useRoutedList<UsersGridResponse>({
+  apiUrl: props.bootstrap.usersApiUrl,
+  routeValues: () => ({ q: q.value.trim(), page: currentPage.value }),
+  applyRoute: (params) => {
+    q.value = params.get("q") || "";
+    currentPage.value = readPageParam(params);
+  },
+  onPayload: (payload) => {
     items.value = payload.users;
     pagination.value = payload.pagination;
-    currentSearch.value = search;
+    currentPage.value = payload.pagination.page;
+  },
+  errorMessage: "Unable to load users right now.",
+});
 
-    if (pushState) {
-      window.history.pushState({ usersGrid: true }, "", `${window.location.pathname}${search}`);
-    }
-  } catch {
-    error.value = "Unable to load users right now.";
-  } finally {
-    isLoading.value = false;
-  }
+function pageHref(page: number): string {
+  return routeUrl({ page });
+}
+
+function asItem(item: unknown): UsersGridItem {
+  return item as UsersGridItem;
 }
 
 async function onPageChange(pageNumber: number): Promise<void> {
-  const href = buildPageHref(pageNumber);
-  if (!href || href === "#") {
-    return;
-  }
-  const destination = new URL(href, window.location.origin);
-  await loadForQuery(destination.search, true);
+  currentPage.value = pageNumber;
+  await load(true);
 }
 
-onMounted(async () => {
-  window.addEventListener("popstate", () => {
-    currentSearch.value = window.location.search;
-    void loadForQuery(window.location.search, false);
-  });
-
-  await loadForQuery(window.location.search, false);
-});
+async function submitSearch(): Promise<void> {
+  currentPage.value = 1;
+  await load(true);
+}
 </script>
 
 <template>
-  <div data-users-vue-root>
-    <WidgetGrid
-      :items="items"
-      :is-loading="isLoading"
-      :error="error"
-      :empty-message="emptyMessage"
-      :pagination="pagination"
-      :build-page-href="buildPageHref"
-      @page-change="onPageChange"
-    >
-      <template #item="{ item }">
-        <WidgetUser
-          :username="(item as UsersGridItem).username"
-          :full-name="(item as UsersGridItem).full_name"
-          :avatar-url="(item as UsersGridItem).avatar_url"
+  <div class="card" data-users-vue-root>
+    <div class="card-header">
+      <div class="card-tools">
+        <SearchInput
+          v-model="q"
+          name="q"
+          placeholder="Search users..."
+          label="Search users"
+          submit-title="Search users"
+          @submit="submitSearch"
         />
-      </template>
-    </WidgetGrid>
+      </div>
+    </div>
+
+    <div class="card-body">
+      <WidgetGrid
+        :items="items"
+        :is-loading="isLoading"
+        :error="error"
+        empty-message="No users found."
+        :pagination="pagination"
+        :build-page-href="pageHref"
+        @page-change="onPageChange"
+      >
+        <template #item="{ item }">
+          <WidgetUser
+            :username="asItem(item).username"
+            :full-name="asItem(item).full_name"
+            :avatar-url="asItem(item).avatar_url"
+          />
+        </template>
+      </WidgetGrid>
+    </div>
   </div>
 </template>

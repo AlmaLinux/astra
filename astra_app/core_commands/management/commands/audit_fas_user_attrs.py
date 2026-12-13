@@ -5,17 +5,16 @@ import io
 import logging
 from typing import Any, override
 
-from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
 from core.fas_user_attr_audit import audit_fas_user_attributes
 from core.forms_selfservice import _get_timezones
+from core.freeipa.client import _with_freeipa_service_client_retry
 from core.freeipa.user import FreeIPAUser
+from core.freeipa.utils import _directory_user_rows, _first_attr_ci, _get_attr_ci
 from core.ipa_user_attrs import (
+    _add_change,
     _add_change_list_setattr,
-    _add_change_setattr,
-    _data_get,
-    _first,
     _split_lines,
     _update_user_attrs,
 )
@@ -96,8 +95,10 @@ class Command(BaseCommand):
         valid_timezones: set[str] = set(_get_timezones())
 
         try:
-            client = FreeIPAUser.get_client()
-            result = client.user_find(o_all=True, o_no_members=False, o_sizelimit=0, o_timelimit=0)
+            result = _with_freeipa_service_client_retry(
+                FreeIPAUser.get_client,
+                lambda client: client.user_find(o_all=True, o_no_members=False, o_sizelimit=0, o_timelimit=0),
+            )
         except Exception as exc:
             raise CommandError(f"Failed to query FreeIPA users: {exc}") from exc
 
@@ -105,31 +106,14 @@ class Command(BaseCommand):
         if not isinstance(users, list):
             raise CommandError("Unexpected FreeIPA response: result is not a list")
 
-        excluded = {str(u).strip().lower() for u in settings.FREEIPA_FILTERED_USERNAMES}
-
         all_findings: list[tuple[str, str, str, str, str, str]] = []
         total_users = 0
         total_users_with_findings = 0
         fixed_users = 0
         fixed_attributes = 0
 
-        for user_data in users:
-            if not isinstance(user_data, dict):
-                continue
-
-            uid = user_data.get("uid")
-            if isinstance(uid, list):
-                username = uid[0] if uid else ""
-            else:
-                username = uid or ""
-            username = str(username).strip()
-            if not username:
-                continue
-
+        for username, user_data in _directory_user_rows(users):
             if username_filter and username != username_filter:
-                continue
-
-            if username.lower() in excluded:
                 continue
 
             total_users += 1
@@ -184,7 +168,7 @@ class Command(BaseCommand):
 
                     for attr, desired in sorted(desired_by_attr.items()):
                         if attr in _MULTI_VALUED_FAS_ATTRS:
-                            current_values = _data_get(user_data, attr, [])
+                            current_values = _get_attr_ci(user_data, attr, [])
                             _add_change_list_setattr(
                                 addattrs=addattrs,
                                 setattrs=setattrs,
@@ -194,8 +178,8 @@ class Command(BaseCommand):
                                 new_values=_split_lines(desired),
                             )
                         else:
-                            current_value = _first(user_data, attr, "")
-                            _add_change_setattr(
+                            current_value = _first_attr_ci(user_data, attr, "")
+                            _add_change(
                                 setattrs=setattrs,
                                 delattrs=delattrs,
                                 attr=attr,

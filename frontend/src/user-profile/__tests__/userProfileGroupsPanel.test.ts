@@ -8,8 +8,8 @@ const bootstrap: UserProfileGroupsBootstrap = {
   username: "alice",
   groups: [{ cn: "infra", role: "member" }, { cn: "sig-core", role: "sponsor" }],
   agreements: ["Code of Conduct"],
-  missingAgreements: [{ cn: "Export Policy", requiredBy: ["infra"] }],
-  isSelf: true,
+  missing_agreements: [{ cn: "Export Policy", required_by: ["infra"] }],
+  is_self: true,
 };
 
 describe("UserProfileGroupsPanel", () => {
@@ -17,7 +17,6 @@ describe("UserProfileGroupsPanel", () => {
     const wrapper = mount(UserProfileGroupsPanel, {
       props: {
         bootstrap,
-        groupDetailUrlTemplate: "/group/__group_name__/",
         agreementsUrlTemplate: "/settings/?tab=agreements&agreement=__agreement_cn__",
         agreementDetailUrlTemplate: "/agreements/__agreement_cn__/",
       },
@@ -35,8 +34,7 @@ describe("UserProfileGroupsPanel", () => {
   it("links signed agreements to their document for any viewer", () => {
     const wrapper = mount(UserProfileGroupsPanel, {
       props: {
-        bootstrap: { ...bootstrap, isSelf: false },
-        groupDetailUrlTemplate: "/group/__group_name__/",
+        bootstrap: { ...bootstrap, is_self: false },
         agreementsUrlTemplate: "/settings/?tab=agreements&agreement=__agreement_cn__",
         agreementDetailUrlTemplate: "/agreements/__agreement_cn__/",
       },
@@ -53,10 +51,9 @@ describe("UserProfileGroupsPanel", () => {
           username: "alice",
           groups: [],
           agreements: [],
-          missingAgreements: [],
-          isSelf: false,
+          missing_agreements: [],
+          is_self: false,
         } satisfies UserProfileGroupsBootstrap,
-        groupDetailUrlTemplate: "/group/__group_name__/",
         agreementsUrlTemplate: "/settings/?tab=agreements&agreement=__agreement_cn__",
         agreementDetailUrlTemplate: "/agreements/__agreement_cn__/",
       },

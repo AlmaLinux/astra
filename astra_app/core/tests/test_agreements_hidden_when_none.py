@@ -6,17 +6,13 @@ from django.test import TestCase
 from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
+from core.tests.utils_test_data import login_as_freeipa
 
 
 class AgreementsHiddenWhenNoneTests(TestCase):
-    def _login_as_freeipa(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def test_profile_hides_agreement_count_when_no_agreements_exist(self):
         username = "admin"
-        self._login_as_freeipa(username)
+        login_as_freeipa(self.client, username)
 
         fu = FreeIPAUser(username, {"uid": [username], "givenname": ["A"], "sn": ["Dmin"], "mail": [""]})
 
@@ -30,7 +26,7 @@ class AgreementsHiddenWhenNoneTests(TestCase):
 
     def test_settings_tabs_hide_agreements_when_no_agreements_exist(self):
         username = "alice"
-        self._login_as_freeipa(username)
+        login_as_freeipa(self.client, username)
 
         middleware_user = FreeIPAUser(username, {"uid": [username], "givenname": ["Alice"], "sn": ["User"]})
 

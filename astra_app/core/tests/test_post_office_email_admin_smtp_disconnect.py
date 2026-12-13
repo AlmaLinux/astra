@@ -7,14 +7,10 @@ from django.test import TestCase
 from post_office.models import RecipientDeliveryStatus
 
 from core.freeipa.user import FreeIPAUser
+from core.tests.utils_test_data import login_as_freeipa
 
 
 class PostOfficeEmailAdminSMTPDisconnectTests(TestCase):
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def test_admin_email_change_view_does_not_500_if_smtp_disconnects(self) -> None:
         from post_office.models import Email
 
@@ -36,7 +32,7 @@ class PostOfficeEmailAdminSMTPDisconnectTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_user("admin")
+        login_as_freeipa(self.client, "admin")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
             with patch(
@@ -69,7 +65,7 @@ class PostOfficeEmailAdminSMTPDisconnectTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_user("admin")
+        login_as_freeipa(self.client, "admin")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
             resp = self.client.get(f"/admin/post_office/email/{email.pk}/change/")
@@ -102,7 +98,7 @@ class PostOfficeEmailAdminSMTPDisconnectTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_user("admin")
+        login_as_freeipa(self.client, "admin")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
             resp = self.client.get("/admin/post_office/email/")

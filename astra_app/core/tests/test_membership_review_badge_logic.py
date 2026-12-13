@@ -12,15 +12,16 @@ from core.freeipa.user import FreeIPAUser
 from core.membership import visible_committee_membership_requests
 from core.models import AccountInvitation, FreeIPAPermissionGrant, MembershipRequest, MembershipType
 from core.permissions import ASTRA_ADD_MEMBERSHIP, ASTRA_VIEW_MEMBERSHIP
+from core.tests.utils_test_data import grant_permission
 
 
 class MembershipReviewBadgeLogicTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
-        FreeIPAPermissionGrant.objects.get_or_create(
-            permission=ASTRA_ADD_MEMBERSHIP,
+        grant_permission(
+            settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
+            ASTRA_ADD_MEMBERSHIP,
             principal_type=FreeIPAPermissionGrant.PrincipalType.group,
-            principal_name=settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
         )
         MembershipType.objects.update_or_create(
             code="individual",
@@ -198,11 +199,7 @@ class MembershipReviewBadgeLogicTests(TestCase):
             accepted_at=timezone.now(),
         )
 
-        FreeIPAPermissionGrant.objects.get_or_create(
-            permission=ASTRA_VIEW_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="viewer",
-        )
+        grant_permission("viewer", ASTRA_VIEW_MEMBERSHIP)
 
         viewer = FreeIPAUser(
             "viewer",

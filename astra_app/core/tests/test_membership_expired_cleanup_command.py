@@ -11,7 +11,6 @@ from post_office.models import EmailTemplate
 
 from core import signals as astra_signals
 from core.freeipa.user import FreeIPAUser
-from core.membership import FreeIPAGroupRemovalOutcome
 from core.membership_log_side_effects import apply_membership_log_side_effects
 from core.models import (
     Membership,
@@ -85,7 +84,7 @@ class MembershipExpiredCleanupCommandTests(TestCase):
                 "uid": ["alice"],
                 "mail": ["alice@example.com"],
                 "fasTimezone": ["UTC"],
-                "memberof_group": [],
+                "memberof_group": ["almalinux-individual"],
             },
         )
 
@@ -211,14 +210,14 @@ class MembershipExpiredCleanupCommandTests(TestCase):
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=None),
             patch(
-                "core.management.commands.membership_expired_cleanup.remove_user_from_group",
+                "core.management.commands.membership_expired_cleanup.revoke_membership_group_access",
                 autospec=True,
-            ) as remove_user_from_group_mock,
+            ) as revoke_mock,
             self.assertLogs("core.management.commands.membership_expired_cleanup", level="INFO") as logs,
         ):
             call_command("membership_expired_cleanup")
 
-        remove_user_from_group_mock.assert_not_called()
+        revoke_mock.assert_not_called()
         self.assertFalse(
             Membership.objects.filter(target_username="missing-user", membership_type_id="individual").exists()
         )
@@ -278,9 +277,9 @@ class MembershipExpiredCleanupCommandTests(TestCase):
             with (
                 patch("core.freeipa.user.FreeIPAUser.get", return_value=alice),
                 patch(
-                    "core.management.commands.membership_expired_cleanup.remove_user_from_group",
+                    "core.management.commands.membership_expired_cleanup.revoke_membership_group_access",
                     autospec=True,
-                ) as remove_user_from_group_mock,
+                ) as revoke_mock,
                 patch(
                     "core.management.commands.membership_expired_cleanup.send_membership_notification",
                     autospec=True,
@@ -300,7 +299,7 @@ class MembershipExpiredCleanupCommandTests(TestCase):
                 membership_type_id="individual",
             ).exists()
         )
-        remove_user_from_group_mock.assert_not_called()
+        revoke_mock.assert_not_called()
         send_membership_notification_mock.assert_not_called()
         membership_expired_send_mock.assert_not_called()
 
@@ -502,7 +501,7 @@ class MembershipExpiredCleanupCommandTests(TestCase):
             with (
                 patch("core.freeipa.user.FreeIPAUser.get", return_value=rep),
                 patch(
-                    "core.management.commands.membership_expired_cleanup.remove_user_from_group_if_present",
+                    "core.management.commands.membership_expired_cleanup.revoke_membership_group_access",
                     autospec=True,
                 ) as remove_rep_from_group_mock,
                 patch(
@@ -576,9 +575,8 @@ class MembershipExpiredCleanupCommandTests(TestCase):
 
             with patch("core.freeipa.user.FreeIPAUser.get", return_value=alice):
                 with patch(
-                    "core.management.commands.membership_expired_cleanup.remove_user_from_group",
+                    "core.management.commands.membership_expired_cleanup.revoke_membership_group_access",
                     return_value=False,
-                    create=True,
                 ):
                     call_command("membership_expired_cleanup")
 
@@ -639,9 +637,8 @@ class MembershipExpiredCleanupCommandTests(TestCase):
         with patch("django.utils.timezone.now", return_value=frozen_now):
             with patch("core.freeipa.user.FreeIPAUser.get", return_value=rep):
                 with patch(
-                    "core.management.commands.membership_expired_cleanup.remove_user_from_group_if_present",
-                    return_value=FreeIPAGroupRemovalOutcome.failed,
-                    create=True,
+                    "core.management.commands.membership_expired_cleanup.revoke_membership_group_access",
+                    return_value=False,
                 ):
                     call_command("membership_expired_cleanup")
 
@@ -740,11 +737,7 @@ class MembershipExpiredCleanupCommandTests(TestCase):
 
         with patch("django.utils.timezone.now", return_value=frozen_now):
             with (
-                patch(
-                    "core.management.commands.membership_expired_cleanup.organization_sponsor_email_context",
-                    return_value={},
-                ),
-                self.assertLogs("core.management.commands.membership_expired_cleanup", level="WARNING") as logs,
+                self.assertLogs("core.membership_notifications", level="WARNING") as logs,
                 patch("core.freeipa.user.FreeIPAUser.get", side_effect=RuntimeError("ipa down")),
             ):
                 call_command("membership_expired_cleanup")
@@ -759,7 +752,7 @@ class MembershipExpiredCleanupCommandTests(TestCase):
             ).exists()
         )
         self.assertTrue(
-            any("No recipient resolved for organization id=" in line for line in logs.output),
+            any(f"No notification recipient resolved for organization id={org.pk}" in line for line in logs.output),
             f"Expected a warning about the missing recipient, got: {logs.output}",
         )
 
@@ -792,15 +785,13 @@ class SponsorshipExpiredMattermostTests(TestCase):
             {"uid": ["rep1"], "mail": ["rep1@example.com"], "memberof_group": ["almalinux-gold"]},
         )
 
-    def _run(
-        self, *args: str, removal_outcome: FreeIPAGroupRemovalOutcome = FreeIPAGroupRemovalOutcome.removed
-    ) -> Mock:
+    def _run(self, *args: str, revoked: bool = True) -> Mock:
         with (
             patch("django.utils.timezone.now", return_value=self.frozen_now),
             patch("core.freeipa.user.FreeIPAUser.get", return_value=self.rep),
             patch(
-                "core.management.commands.membership_expired_cleanup.remove_user_from_group_if_present",
-                return_value=removal_outcome,
+                "core.management.commands.membership_expired_cleanup.revoke_membership_group_access",
+                return_value=revoked,
             ),
             patch("core.signals.organization_membership_expired.send", autospec=True) as send_mock,
         ):
@@ -829,7 +820,7 @@ class SponsorshipExpiredMattermostTests(TestCase):
         self.assertFalse(Membership.objects.filter(target_organization=self.org).exists())
 
     def test_posts_failed_cleanup_every_run_until_it_succeeds(self) -> None:
-        send_mock = self._run(removal_outcome=FreeIPAGroupRemovalOutcome.failed)
+        send_mock = self._run(revoked=False)
 
         self._assert_posted(send_mock, sponsor_notified=False, cleanup_failed=True)
         self.assertTrue(Membership.objects.filter(target_organization=self.org).exists())

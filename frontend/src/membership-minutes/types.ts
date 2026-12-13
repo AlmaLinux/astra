@@ -3,7 +3,6 @@ export type MinutesCategoryCode = (typeof MINUTES_CATEGORY_CODES)[number];
 
 export interface MinutesRequestRecord {
   id: number;
-  url: string;
   membership_type_name: string;
   reason?: string;
 }
@@ -33,12 +32,13 @@ export interface MinutesData {
 
 export interface MembershipMinutesBootstrap {
   apiUrl: string;
+  requestUrlTemplate: string;
 }
 
 export function readMembershipMinutesBootstrap(root: HTMLElement): MembershipMinutesBootstrap | null {
-  const { membershipMinutesApiUrl } = root.dataset;
-  if (!membershipMinutesApiUrl) {
+  const { membershipMinutesApiUrl, membershipMinutesRequestUrlTemplate } = root.dataset;
+  if (!membershipMinutesApiUrl || !membershipMinutesRequestUrlTemplate) {
     return null;
   }
-  return { apiUrl: membershipMinutesApiUrl };
+  return { apiUrl: membershipMinutesApiUrl, requestUrlTemplate: membershipMinutesRequestUrlTemplate };
 }

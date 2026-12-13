@@ -1,12 +1,17 @@
+import datetime
 import html
 import logging
 from typing import TYPE_CHECKING
+from urllib.parse import quote
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django.conf import settings
+from django.http import HttpRequest
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.safestring import SafeString, mark_safe
 
-from core.freeipa.user import FreeIPAUser
+from core.freeipa.user import DegradedFreeIPAUser, FreeIPAUser
 from core.public_urls import build_public_absolute_url, normalize_public_base_url
 
 if TYPE_CHECKING:
@@ -16,8 +21,14 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def user_email_context(*, username: str) -> dict[str, str]:
-    """Return canonical user variables for templated emails.
+def user_email_context(
+    *,
+    username: str,
+    user: FreeIPAUser | DegradedFreeIPAUser | None = None,
+    respect_privacy: bool = True,
+) -> dict[str, str]:
+    """Return canonical user variables for templated emails, from *user* when the caller
+    already has it, else looked up by *username*.
 
     The email templates assume these variables exist, even if blank:
     - username
@@ -26,42 +37,30 @@ def user_email_context(*, username: str) -> dict[str, str]:
     - full_name
     - email
 
-    We intentionally do not expose `displayname` to templates.
+    We intentionally do not expose `displayname` to templates. Delivery paths pass
+    respect_privacy=False: privacy hides a profile from viewers, but the user's own
+    email must still reach them.
     """
 
-    if not username:
-        return {"username": "", "first_name": "", "last_name": "", "full_name": "", "email": ""}
-
-    try:
-        user = FreeIPAUser.get(username)
-    except Exception as exc:
-        reason_code = exc.__class__.__name__
-        logger.warning(
-            "Email context degraded due to FreeIPA lookup failure",
-            extra={
-                "event": "astra.email.context.degraded",
-                "component": "email",
-                "outcome": "warning",
-                "template_name": "unknown",
-                "reason_code": reason_code,
-                "freeipa_operation": "FreeIPAUser.get",
-                "correlation_id": "email_context.user_email_context",
-            },
-        )
-        user = None
+    if user is None and username:
+        try:
+            user = FreeIPAUser.get(username, respect_privacy=respect_privacy)
+        except Exception as exc:
+            logger.warning(
+                "Email context degraded due to FreeIPA lookup failure",
+                extra={
+                    "event": "astra.email.context.degraded",
+                    "component": "email",
+                    "outcome": "warning",
+                    "template_name": "unknown",
+                    "reason_code": exc.__class__.__name__,
+                    "freeipa_operation": "FreeIPAUser.get",
+                    "correlation_id": "email_context.user_email_context",
+                },
+            )
     if user is None:
-        return {
-            "username": username,
-            "first_name": "",
-            "last_name": "",
-            "full_name": username,
-            "email": "",
-        }
+        return {"username": username, "first_name": "", "last_name": "", "full_name": username, "email": ""}
 
-    return user_email_context_from_user(user=user)
-
-
-def user_email_context_from_user(*, user: FreeIPAUser) -> dict[str, str]:
     return {
         "username": user.username,
         "first_name": user.first_name,
@@ -69,45 +68,6 @@ def user_email_context_from_user(*, user: FreeIPAUser) -> dict[str, str]:
         "full_name": user.full_name,
         "email": user.email,
     }
-
-
-def user_email_delivery_context(*, username: str) -> dict[str, str]:
-    """Return user email context for operational delivery paths.
-
-    Privacy settings control profile visibility, but delivery pathways must
-    always resolve the real address when available.
-    """
-
-    if not username:
-        return {"username": "", "first_name": "", "last_name": "", "full_name": "", "email": ""}
-
-    try:
-        user = FreeIPAUser.get(username, respect_privacy=False)
-    except Exception as exc:
-        reason_code = exc.__class__.__name__
-        logger.warning(
-            "Delivery email context degraded due to FreeIPA lookup failure",
-            extra={
-                "event": "astra.email.delivery_context.degraded",
-                "component": "email",
-                "outcome": "warning",
-                "reason_code": reason_code,
-                "freeipa_operation": "FreeIPAUser.get",
-                "correlation_id": "email_context.user_email_delivery_context",
-            },
-        )
-        user = None
-
-    if user is None:
-        return {
-            "username": username,
-            "first_name": "",
-            "last_name": "",
-            "full_name": username,
-            "email": "",
-        }
-
-    return user_email_context_from_user(user=user)
 
 
 def organization_email_context_from_organization(*, organization: Organization) -> dict[str, str]:
@@ -129,24 +89,16 @@ def organization_email_context_from_organization(*, organization: Organization) 
     }
 
 
-def organization_sponsor_email_context(*, organization: Organization) -> dict[str, str]:
-    """Return sponsor email context: org contact fields + representative user variables."""
+def organization_sponsor_email_context(*, organization: Organization) -> dict[str, str | int]:
+    """Return sponsor email context: the organization (its id keys the notification de-duplication),
+    its contact fields, and the representative's user variables."""
 
-    representative_username = organization.representative
-    if representative_username:
-        try:
-            representative = FreeIPAUser.get(representative_username, respect_privacy=False)
-        except Exception:
-            representative = None
-        representative_context = (
-            user_email_context_from_user(user=representative)
-            if representative is not None
-            else user_email_context(username=representative_username)
-        )
-    else:
-        representative_context = user_email_context(username="")
-
-    return organization_email_context_from_organization(organization=organization) | representative_context
+    return {
+        "organization_id": organization.pk,
+        "organization_name": organization.name,
+        **organization_email_context_from_organization(organization=organization),
+        **user_email_context(username=organization.representative, respect_privacy=False),
+    }
 
 
 def membership_committee_email_context() -> dict[str, str]:
@@ -169,6 +121,37 @@ def system_email_context() -> dict[str, str]:
         "public_base_url": public_base_url,
         "register_url": register_url,
         "login_url": login_url,
+    }
+
+
+def format_email_datetime(dt: datetime.datetime | None, tz_name: str | None = None) -> str:
+    """A moment as every email shows it, e.g. "Mar 06, 2026 14:00 (Europe/Madrid)", in the
+    recipient's timezone (UTC when unknown or invalid); "" for no moment."""
+    if dt is None:
+        return ""
+    name = (tz_name or "").strip() or "UTC"
+    try:
+        tz = ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError):
+        name, tz = "UTC", ZoneInfo("UTC")
+    return f"{dt.astimezone(tz):%b %d, %Y %H:%M} ({name})"
+
+
+def token_email_context(
+    *,
+    request: HttpRequest,
+    url_name: str,
+    url_key: str,
+    token: str,
+    ttl_seconds: int,
+) -> dict[str, str | int]:
+    """The link and expiry variables for an emailed single-use token link."""
+    valid_until = timezone.now() + datetime.timedelta(seconds=ttl_seconds)
+    return {
+        url_key: request.build_absolute_uri(reverse(url_name)) + f"?token={quote(token)}",
+        "ttl_minutes": max(1, int((ttl_seconds + 59) / 60)),
+        # Date and time, as the expiry can roll into the next day.
+        "valid_until_utc": format_email_datetime(valid_until),
     }
 
 

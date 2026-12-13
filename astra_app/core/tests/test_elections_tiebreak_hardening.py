@@ -20,6 +20,7 @@ from django.utils import timezone
 from core.freeipa.user import FreeIPAUser
 from core.models import AuditLogEntry, Ballot, Candidate, Election
 from core.tests.ballot_chain import compute_chain_hash
+from core.tests.utils_test_data import login_as_freeipa
 from core.tokens import election_genesis_chain_hash
 
 
@@ -98,11 +99,6 @@ class CandidateTiebreakImmutabilityTests(TestCase):
 class ElectionStartedAuditPayloadTests(TestCase):
     """election_started AuditLogEntry payload must include candidate tiebreak UUIDs."""
 
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def test_election_started_payload_includes_candidates(self) -> None:
         election = _make_election(Election.Status.open)
         c1 = _make_candidate(election, username="alice")
@@ -139,13 +135,8 @@ class ElectionStartedAuditPayloadTests(TestCase):
 class ElectionStartedAuditLogTemplateTests(TestCase):
     """Audit log template must render candidate tiebreak UUIDs from election_started payload."""
 
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def test_audit_log_renders_candidates_from_election_started(self) -> None:
-        self._login_as_freeipa_user("viewer")
+        login_as_freeipa(self.client, "viewer")
 
         election = _make_election(Election.Status.closed)
         c1 = _make_candidate(election, username="alice")

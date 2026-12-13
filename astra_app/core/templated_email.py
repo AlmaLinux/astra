@@ -17,13 +17,13 @@ from django.core.mail import EmailMultiAlternatives
 from django.db.models import QuerySet
 from django.http import HttpRequest, JsonResponse
 from django.template import Context, Origin, Template, TemplateDoesNotExist, engines
-from django.template.exceptions import TemplateSyntaxError
 from django.template.loaders.base import Loader
 from post_office.models import Attachment, Email, EmailTemplate
 from post_office.utils import create_attachments
 
 from core.email_context import system_email_context
 from core.logging_extras import current_exception_log_fields
+from core.views_utils import json_error
 
 _VAR_PATTERN = re.compile(r"{{\s*([A-Za-z0-9_]+)")
 _PLURALIZE_PATTERN = re.compile(
@@ -46,8 +46,6 @@ _INLINE_IMAGE_CID_PATTERN = re.compile(r"cid:([0-9a-f]{32})")
 _MAX_INLINE_IMAGE_BYTES: int = 10 * 1024 * 1024
 
 logger = logging.getLogger(__name__)
-
-_REQUIRED_TEMPLATE_VAR_PATTERN = re.compile(r"{{\s*(?P<var>[A-Za-z0-9_]+)\b")
 
 # Shared layout that other templates `{% extends %}`. Not configurable: existing
 # templates reference this name literally.
@@ -304,12 +302,9 @@ def queue_templated_email(
     # Templates are editable via the django-post-office UI. For critical workflows,
     # warn operators if the effective template stops rendering required variables.
     if template_name == settings.ELECTION_VOTE_RECEIPT_EMAIL_TEMPLATE_NAME:
-        sources = (template.subject or "", template.content or "", template.html_content or "")
-        rendered_vars = {
-            m.group("var")
-            for src in sources
-            for m in _REQUIRED_TEMPLATE_VAR_PATTERN.finditer(src)
-        }
+        rendered_vars = placeholder_context_from_sources(
+            template.subject or "", template.content or "", template.html_content or ""
+        )
         for var in ["ballot_hash", "nonce", "weight", "chain_hash", "previous_chain_hash"]:
             if var not in rendered_vars:
                 logger.warning(
@@ -715,27 +710,12 @@ def render_template_string(value: str, context: Mapping[str, object], *, autoesc
     surface user-facing messages.
     """
 
-    post_office_engine = None
+    post_office_engine = engines["post_office"]
     try:
-        post_office_engine = engines["post_office"]
-    except Exception:
-        post_office_engine = None
-
-    if post_office_engine is not None:
-        try:
-            if not autoescape:
-                return post_office_engine.engine.from_string(value or "").render(
-                    Context(dict(context), autoescape=False)
-                )
-            return post_office_engine.from_string(value or "").render(dict(context))
-        except TemplateSyntaxError as exc:
-            raise ValueError(str(exc)) from exc
-        except Exception as exc:
-            raise ValueError(str(exc)) from exc
-
-    try:
-        return Template(value or "").render(Context(dict(context), autoescape=autoescape))
-    except TemplateSyntaxError as exc:
+        if not autoescape:
+            return post_office_engine.engine.from_string(value or "").render(Context(dict(context), autoescape=False))
+        return post_office_engine.from_string(value or "").render(dict(context))
+    except Exception as exc:
         raise ValueError(str(exc)) from exc
 
 
@@ -762,37 +742,6 @@ def validate_email_template_sources(*, name: str, subject: str, html_content: st
         )
     except ValueError as exc:
         raise ValueError(f"Template error: {exc}") from exc
-
-
-def execute_email_template_save(
-    *,
-    template: EmailTemplate | None,
-    raw_name: str | None,
-    subject: str,
-    html_content: str,
-    text_content: str,
-) -> EmailTemplate:
-    validate_email_template_sources(
-        name=template.name if template is not None else raw_name or "",
-        subject=subject,
-        html_content=html_content,
-        text_content=text_content,
-    )
-    if template is not None:
-        update_email_template(
-            template=template,
-            subject=subject,
-            html_content=html_content,
-            text_content=text_content,
-        )
-        return template
-
-    return create_email_template_unique(
-        raw_name=raw_name or "",
-        subject=subject,
-        html_content=html_content,
-        text_content=text_content,
-    )
 
 
 def render_templated_email_preview(*, subject: str, html_content: str, text_content: str, context: Mapping[str, object]) -> dict[str, str]:
@@ -842,40 +791,4 @@ def render_templated_email_preview_response(*, request: HttpRequest, context: Ma
             )
         )
     except ValueError as exc:
-        return JsonResponse({"error": f"Template error: {exc}"}, status=400)
-
-
-def email_template_to_dict(template: EmailTemplate) -> dict[str, object]:
-    return {
-        "id": template.pk,
-        "name": template.name,
-        "subject": template.subject or "",
-        "html_content": template.html_content or "",
-        "text_content": template.content or "",
-    }
-
-
-def update_email_template(*, template: EmailTemplate, subject: str, html_content: str, text_content: str) -> None:
-    template.subject = subject
-    template.html_content = html_content
-    template.content = text_content
-    template.save(update_fields=["subject", "html_content", "content"])
-
-
-def unique_email_template_name(raw_name: str) -> str:
-    name = raw_name
-    suffix = 2
-    while EmailTemplate.objects.filter(name=name).exists():
-        name = f"{raw_name}-{suffix}"
-        suffix += 1
-    return name
-
-
-def create_email_template_unique(*, raw_name: str, subject: str, html_content: str, text_content: str) -> EmailTemplate:
-    name = unique_email_template_name(raw_name)
-    return EmailTemplate.objects.create(
-        name=name,
-        subject=subject,
-        html_content=html_content,
-        content=text_content,
-    )
+        return json_error(f"Template error: {exc}", status=400)

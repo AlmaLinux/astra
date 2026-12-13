@@ -22,6 +22,7 @@ from core.models import (
     VotingCredential,
 )
 from core.permissions import ASTRA_ADD_ELECTION, ASTRA_ADD_MEMBERSHIP, ASTRA_ADD_SEND_MAIL
+from core.tests.utils_test_data import grant_permission, login_as_freeipa
 
 
 def _run_inline(target, *, name: str) -> None:
@@ -79,24 +80,15 @@ class PersonalMailProgressApiTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
         cache.clear()
-        session = self.client.session
-        session["_freeipa_username"] = "operator"
-        session.save()
+        login_as_freeipa(self.client, "operator")
         self.operator = FreeIPAUser("operator", {"uid": ["operator"], "memberof_group": []})
-
-    def _grant(self, permission: str) -> None:
-        FreeIPAPermissionGrant.objects.create(
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="operator",
-            permission=permission,
-        )
 
     def _get(self, kind: str):
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self.operator):
             return self.client.get(reverse("api-mail-progress") + f"?kind={kind}")
 
     def test_progress_is_reported_for_the_callers_own_run(self) -> None:
-        self._grant(ASTRA_ADD_SEND_MAIL)
+        grant_permission("operator", ASTRA_ADD_SEND_MAIL)
         mail_progress.write(
             scope="operator",
             kind=MailRunKind.send_mail,
@@ -109,7 +101,7 @@ class PersonalMailProgressApiTests(TestCase):
         self.assertEqual(response.json()["mail_progress"]["processed"], 120)
 
     def test_another_operators_run_is_never_reported(self) -> None:
-        self._grant(ASTRA_ADD_SEND_MAIL)
+        grant_permission("operator", ASTRA_ADD_SEND_MAIL)
         mail_progress.write(
             scope="someone-else",
             kind=MailRunKind.send_mail,
@@ -119,18 +111,18 @@ class PersonalMailProgressApiTests(TestCase):
         self.assertIsNone(self._get("send_mail").json()["mail_progress"])
 
     def test_each_run_kind_requires_the_permission_that_starts_it(self) -> None:
-        self._grant(ASTRA_ADD_SEND_MAIL)
+        grant_permission("operator", ASTRA_ADD_SEND_MAIL)
 
         self.assertEqual(self._get("send_mail").status_code, 200)
         self.assertEqual(self._get("invitation_resend").status_code, 403)
 
     def test_election_runs_are_not_addressable_here(self) -> None:
-        self._grant(ASTRA_ADD_SEND_MAIL)
+        grant_permission("operator", ASTRA_ADD_SEND_MAIL)
 
         self.assertEqual(self._get("start").status_code, 400)
 
     def test_acknowledging_a_run_drops_its_record(self) -> None:
-        self._grant(ASTRA_ADD_MEMBERSHIP)
+        grant_permission("operator", ASTRA_ADD_MEMBERSHIP)
         mail_progress.write(
             scope="operator",
             kind=MailRunKind.invitation_resend,
@@ -150,14 +142,12 @@ class SendMailProgressTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
         cache.clear()
-        FreeIPAPermissionGrant.objects.get_or_create(
-            permission=ASTRA_ADD_SEND_MAIL,
+        grant_permission(
+            settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
+            ASTRA_ADD_SEND_MAIL,
             principal_type=FreeIPAPermissionGrant.PrincipalType.group,
-            principal_name=settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
         )
-        session = self.client.session
-        session["_freeipa_username"] = "reviewer"
-        session.save()
+        login_as_freeipa(self.client, "reviewer")
         self.reviewer = FreeIPAUser(
             "reviewer",
             {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]},
@@ -173,19 +163,18 @@ class SendMailProgressTests(TestCase):
             patch("core.views_send_mail.queue_composed_email") as queue_mock,
         ):
             response = self.client.post(
-                reverse("send-mail"),
+                reverse("api-send-mail-send"),
                 data={
                     "recipient_mode": "manual",
                     "manual_to": recipients,
                     "subject": "Hello {{ email }}",
                     "text_content": "Hi {{ email }}",
                     "html_content": "<p>Hi {{ email }}</p>",
-                    "action": "send",
                 },
-                follow=True,
             )
 
         self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"ok": True, "sent": 25})
         self.assertEqual(queue_mock.call_count, 25)
 
         progress = mail_progress.read(scope="reviewer", kind=MailRunKind.send_mail)
@@ -211,14 +200,12 @@ class InvitationResendProgressTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
         cache.clear()
-        FreeIPAPermissionGrant.objects.get_or_create(
-            permission=ASTRA_ADD_MEMBERSHIP,
+        grant_permission(
+            settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
+            ASTRA_ADD_MEMBERSHIP,
             principal_type=FreeIPAPermissionGrant.PrincipalType.group,
-            principal_name=settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
         )
-        session = self.client.session
-        session["_freeipa_username"] = "committee"
-        session.save()
+        login_as_freeipa(self.client, "committee")
         self.committee = FreeIPAUser(
             "committee",
             {"uid": ["committee"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]},
@@ -314,14 +301,8 @@ class InterruptedStartRecoveryTests(TestCase):
             for index in range(5)
         ]
 
-        session = self.client.session
-        session["_freeipa_username"] = "admin"
-        session.save()
-        FreeIPAPermissionGrant.objects.create(
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="admin",
-            permission=ASTRA_ADD_ELECTION,
-        )
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
 
     def _get_user(self, username: str, **_: object) -> FreeIPAUser:
         return FreeIPAUser(
@@ -429,26 +410,34 @@ class InterruptedStartRecoveryTests(TestCase):
             )
 
         self.assertEqual(response.status_code, 400)
-        self.assertIn("already finished", response.json()["errors"][0])
+        self.assertIn("already finished", response.json()["error"])
 
-    def test_the_warning_is_shown_on_the_election_page_only_while_work_is_outstanding(self) -> None:
+    def test_the_election_api_reports_the_interrupted_start_only_while_work_is_outstanding(self) -> None:
         self._queue_credential_email_for("voter0")
+        detail_api_url = reverse("api-election-detail-page", args=[self.election.id])
 
         with patch("core.freeipa.user.FreeIPAUser.get", side_effect=self._get_user):
-            response = self.client.get(reverse("election-detail", args=[self.election.id]))
+            payload = self.client.get(detail_api_url).json()["election"]
 
-        self.assertContains(response, "data-election-interrupted-start-root")
-        self.assertContains(response, 'data-election-interrupted-start-missing-count="4"')
-        self.assertContains(response, 'data-election-interrupted-start-recorded="false"')
+        self.assertEqual(payload["interrupted_start"], {"missing_email_count": 4, "start_recorded": False})
 
         for credential in self.credentials[1:]:
             self._queue_credential_email_for(str(credential.freeipa_username))
         self._record_start()
 
         with patch("core.freeipa.user.FreeIPAUser.get", side_effect=self._get_user):
-            response = self.client.get(reverse("election-detail", args=[self.election.id]))
+            payload = self.client.get(detail_api_url).json()["election"]
 
-        self.assertNotContains(response, "data-election-interrupted-start-root")
+        self.assertIsNone(payload["interrupted_start"])
+
+    def test_the_election_api_hides_the_interrupted_start_from_non_managers(self) -> None:
+        self._queue_credential_email_for("voter0")
+        FreeIPAPermissionGrant.objects.all().delete()
+
+        with patch("core.freeipa.user.FreeIPAUser.get", side_effect=self._get_user):
+            payload = self.client.get(reverse("api-election-detail-page", args=[self.election.id])).json()["election"]
+
+        self.assertNotIn("interrupted_start", payload)
 
     def test_finishing_records_and_announces_a_start_that_was_never_recorded(self) -> None:
         for credential in self.credentials:

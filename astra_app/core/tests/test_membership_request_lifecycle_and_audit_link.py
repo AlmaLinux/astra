@@ -14,7 +14,12 @@ from core.permissions import (
     ASTRA_DELETE_MEMBERSHIP,
     ASTRA_VIEW_MEMBERSHIP,
 )
-from core.tests.utils_test_data import ensure_core_categories
+from core.tests.utils_test_data import (
+    ensure_core_categories,
+    grant_permission,
+    login_as_freeipa,
+    patch_freeipa_users,
+)
 
 
 class MembershipRequestLifecycleAndAuditLinkTests(TestCase):
@@ -23,16 +28,11 @@ class MembershipRequestLifecycleAndAuditLinkTests(TestCase):
         ensure_core_categories()
 
         for perm in (ASTRA_ADD_MEMBERSHIP, ASTRA_CHANGE_MEMBERSHIP, ASTRA_DELETE_MEMBERSHIP, ASTRA_VIEW_MEMBERSHIP):
-            FreeIPAPermissionGrant.objects.get_or_create(
-                permission=perm,
+            grant_permission(
+                settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
+                perm,
                 principal_type=FreeIPAPermissionGrant.PrincipalType.group,
-                principal_name=settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
             )
-
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
 
     def test_multiple_requests_allowed_but_only_one_pending(self) -> None:
         from core.models import MembershipRequest, MembershipType
@@ -104,17 +104,10 @@ class MembershipRequestLifecycleAndAuditLinkTests(TestCase):
             },
         )
 
-        def _get_user(username: str, *, respect_privacy: bool = True) -> FreeIPAUser | None:
-            if username == "reviewer":
-                return reviewer
-            if username == "alice":
-                return alice
-            return None
-
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch_freeipa_users(reviewer, alice),
             patch.object(FreeIPAUser, "add_to_group", autospec=True),
             patch(
                 "core.membership_request_workflow.missing_required_agreements_for_user_in_group",
@@ -122,12 +115,12 @@ class MembershipRequestLifecycleAndAuditLinkTests(TestCase):
             ),
         ):
             resp = self.client.post(
-                reverse("membership-request-approve", args=[req.pk]),
+                reverse("api-membership-request-approve", args=[req.pk]),
                 data={"custom_email": "1"},
-                follow=False,
             )
 
-        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["send_mail"]["to"], "alice")
 
         req.refresh_from_db()
         self.assertEqual(req.status, MembershipRequest.Status.approved)

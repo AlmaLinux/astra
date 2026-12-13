@@ -10,12 +10,7 @@ from django.core.signals import setting_changed
 from django.dispatch import receiver
 from python_freeipa import ClientMeta, exceptions
 
-from core.freeipa.circuit_breaker import (
-    _freeipa_circuit_open,
-    _is_freeipa_availability_error,
-    _record_freeipa_availability_failure,
-    _reset_freeipa_circuit_failures,
-)
+from core.freeipa.circuit_breaker import _is_freeipa_availability_error, freeipa_breaker
 from core.freeipa.e2e_registry import (
     get_e2e_auth_client,
     get_e2e_service_client,
@@ -28,8 +23,6 @@ logger = logging.getLogger("core.backends")
 
 _service_client_local = threading.local()
 _viewer_username_local = threading.local()
-
-_FREEIPA_REQUEST_TIMEOUT_SECONDS: int = settings.FREEIPA_REQUEST_TIMEOUT_SECONDS
 
 
 def _freeipa_rpc_span_data_from_body(body: object) -> dict[str, object] | None:
@@ -132,7 +125,7 @@ class _FreeIPATimeoutSession(requests.Session):
 
 def _build_freeipa_client() -> ClientMeta:
     client = ClientMeta(host=settings.FREEIPA_HOST, verify_ssl=settings.FREEIPA_VERIFY_SSL)
-    client._session = _FreeIPATimeoutSession(_FREEIPA_REQUEST_TIMEOUT_SECONDS)
+    client._session = _FreeIPATimeoutSession(settings.FREEIPA_REQUEST_TIMEOUT_SECONDS)
     return client
 
 
@@ -174,15 +167,6 @@ def _clear_service_client_on_fake_freeipa_toggle(*, setting: str, **kwargs: obje
         clear_freeipa_service_client_cache()
 
 
-def reset_freeipa_client() -> None:
-    """Force a fresh FreeIPA connection on the next request.
-
-    Call this at the top of long management-command loops so each iteration
-    starts with a live connection rather than a potentially stale or
-    timed-out one.
-    """
-    clear_freeipa_service_client_cache()
-
 
 def set_current_viewer_username(username: str | None) -> None:
     if username is None:
@@ -215,64 +199,35 @@ def _get_current_viewer_username() -> str | None:
 
 
 def _with_freeipa_service_client_retry[T](get_client: Callable[[], ClientMeta], fn: Callable[[ClientMeta], T]) -> T:
-    if _freeipa_circuit_open():
+    """Run `fn` with the service client; the single place FreeIPA RPC failures are logged.
+
+    Re-logs in once when the cached session has expired, and feeds the
+    circuit breaker so callers fail fast while FreeIPA is unreachable.
+    """
+    if freeipa_breaker.is_open():
         raise FreeIPAUnavailableError("FreeIPA circuit breaker is open")
 
-    def _is_noop_no_modifications(exc: Exception) -> bool:
-        return isinstance(exc, exceptions.BadRequest) and "no modifications to be performed" in str(exc).lower()
-
     try:
-        client = get_client()
-        result = fn(client)
-    except exceptions.PasswordExpired as exc:
-        logger.exception(
-            "FreeIPA service account password expired: %s",
-            exc,
-            extra=current_exception_log_fields(),
-        )
-        clear_freeipa_service_client_cache()
-        raise
-    except exceptions.Unauthorized:
-        clear_freeipa_service_client_cache()
-        client = get_client()
         try:
-            result = fn(client)
-        except Exception as exc:
-            if isinstance(exc, exceptions.PasswordExpired):
-                clear_freeipa_service_client_cache()
-            if _is_freeipa_availability_error(exc):
-                _record_freeipa_availability_failure()
-            if _is_noop_no_modifications(exc):
-                logger.info(
-                    "FreeIPA service account operation was a no-op: %s",
-                    exc,
-                    extra=current_exception_log_fields(),
-                )
-            else:
-                logger.exception(
-                    "FreeIPA service account operation failed: %s",
-                    exc,
-                    extra=current_exception_log_fields(),
-                )
-            raise
+            result = fn(get_client())
+        except exceptions.Unauthorized:
+            clear_freeipa_service_client_cache()
+            result = fn(get_client())
     except Exception as exc:
+        if isinstance(exc, exceptions.PasswordExpired):
+            clear_freeipa_service_client_cache()
         if _is_freeipa_availability_error(exc):
-            _record_freeipa_availability_failure()
-        if _is_noop_no_modifications(exc):
-            logger.info(
-                "FreeIPA service account operation was a no-op: %s",
-                exc,
-                extra=current_exception_log_fields(),
-            )
+            freeipa_breaker.record_failure()
+
+        if isinstance(exc, exceptions.BadRequest) and "no modifications to be performed" in str(exc).lower():
+            logger.info("FreeIPA service account operation was a no-op: %s", exc, extra=current_exception_log_fields())
+        elif isinstance(exc, exceptions.PasswordExpired):
+            logger.exception("FreeIPA service account password expired: %s", exc, extra=current_exception_log_fields())
         else:
-            logger.exception(
-                "FreeIPA service account operation failed: %s",
-                exc,
-                extra=current_exception_log_fields(),
-            )
+            logger.exception("FreeIPA service account operation failed: %s", exc, extra=current_exception_log_fields())
         raise
 
-    _reset_freeipa_circuit_failures()
+    freeipa_breaker.reset()
     return result
 
 
@@ -284,7 +239,6 @@ __all__ = [
     "_get_freeipa_client",
     "_get_freeipa_service_client_cached",
     "clear_freeipa_service_client_cache",
-    "reset_freeipa_client",
     "set_current_viewer_username",
     "clear_current_viewer_username",
     "_get_current_viewer_username",

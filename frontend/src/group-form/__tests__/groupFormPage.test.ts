@@ -1,16 +1,8 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-
 import { mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import GroupFormPage from "../GroupFormPage.vue";
 import type { GroupFormBootstrap } from "../types";
-
-const chatChannelsEditorSource = readFileSync(
-  resolve(process.cwd(), "../astra_app/core/static/core/js/chat_channels_editor.js"),
-  "utf8",
-);
 
 function flushPromises(): Promise<void> {
   return new Promise((resolve) => {
@@ -32,7 +24,6 @@ const bootstrap: GroupFormBootstrap = {
 describe("GroupFormPage", () => {
   afterEach(() => {
     document.body.innerHTML = "";
-    delete (window as Window & { ChatChannelsEditor?: unknown }).ChatChannelsEditor;
     vi.restoreAllMocks();
   });
 
@@ -62,10 +53,13 @@ describe("GroupFormPage", () => {
 
     expect(wrapper.text()).toContain("Group info");
     expect((wrapper.get('textarea[name="description"]').element as HTMLTextAreaElement).value).toBe("Infrastructure");
-    expect((wrapper.get('textarea[name="fas_irc_channels"]').element as HTMLTextAreaElement).value).toContain("irc://#infra");
+    expect(wrapper.findAll<HTMLInputElement>('input[aria-label="Chat channel"]').map((input) => input.element.value)).toEqual([
+      "#infra",
+      "#infra-dev",
+    ]);
   });
 
-  it("renders the shared chat channel widget and displays canonical Mattermost values after loading", async () => {
+  it("shows stored Mattermost channels in their short form", async () => {
     const fetchMock = vi.fn(async () =>
       new Response(
         JSON.stringify({
@@ -81,25 +75,18 @@ describe("GroupFormPage", () => {
       ),
     );
     vi.stubGlobal("fetch", fetchMock);
-    window.eval(chatChannelsEditorSource);
 
     const wrapper = mount(GroupFormPage, {
       props: { bootstrap },
-      attachTo: document.body,
     });
 
     await flushPromises();
     await flushPromises();
 
-    expect(wrapper.find(".js-chat-channels-editor").exists()).toBe(true);
-    expect(wrapper.get('[data-mattermost-default-server="chat.almalinux.org"]').exists()).toBe(true);
-    expect((wrapper.get('textarea[name="fas_irc_channels"]').element as HTMLTextAreaElement).value).toBe(
-      "mattermost://channels/atomicsig",
-    );
-    expect((wrapper.get(".chat-channels-value").element as HTMLInputElement).value).toBe("~atomicsig");
+    expect(wrapper.get<HTMLInputElement>('input[aria-label="Chat channel"]').element.value).toBe("~atomicsig");
   });
 
-  it("submits widget-edited chat values instead of stale Vue state", async () => {
+  it("submits the edited chat channels in their stored form", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(
@@ -118,19 +105,15 @@ describe("GroupFormPage", () => {
       )
       .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, group: { cn: "infra" } })));
     vi.stubGlobal("fetch", fetchMock);
-    window.eval(chatChannelsEditorSource);
 
     const wrapper = mount(GroupFormPage, {
       props: { bootstrap },
-      attachTo: document.body,
     });
 
     await flushPromises();
     await flushPromises();
 
-    const channelInput = wrapper.get(".chat-channels-value").element as HTMLInputElement;
-    channelInput.value = "~sig-core";
-    channelInput.dispatchEvent(new Event("input", { bubbles: true }));
+    await wrapper.get('input[aria-label="Chat channel"]').setValue("~sig-core");
 
     await wrapper.get("form").trigger("submit");
     await flushPromises();
@@ -142,7 +125,7 @@ describe("GroupFormPage", () => {
     });
   });
 
-  it("keeps chat field errors visible after a failed save while the widget is active", async () => {
+  it("shows chat field errors after a failed save", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(
@@ -172,28 +155,21 @@ describe("GroupFormPage", () => {
         ),
       );
     vi.stubGlobal("fetch", fetchMock);
-    window.eval(chatChannelsEditorSource);
 
     const wrapper = mount(GroupFormPage, {
       props: { bootstrap },
-      attachTo: document.body,
     });
 
     await flushPromises();
     await flushPromises();
 
-    expect(wrapper.get("#group-chat-channels-fallback").classes()).toContain("d-none");
-
     await wrapper.get("form").trigger("submit");
     await flushPromises();
     await flushPromises();
 
-    const chatError = wrapper
-      .findAll(".invalid-feedback")
-      .find((item) => item.text() === "Enter a valid chat channel.");
-
-    expect(chatError).toBeDefined();
-    expect(chatError?.element.closest("#group-chat-channels-fallback")).toBeNull();
+    expect(wrapper.get("[data-chat-channels-error]").text()).toBe("Enter a valid chat channel.");
+    // The rows the operator is fixing stay in place.
+    expect(wrapper.get<HTMLInputElement>('input[aria-label="Chat channel"]').element.value).toBe("~atomicsig");
   });
 
   it("submits updates and redirects on success", async () => {

@@ -2,6 +2,7 @@ import { mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import MembershipNotesCard from "../components/MembershipNotesCard.vue";
+import { noteBubbleBackground } from "../noteActions";
 
 function expectedLocalTimestamp(value: string): string {
   const parsed = new Date(value);
@@ -48,12 +49,7 @@ describe("MembershipNotesCard", () => {
         summaryUrl: "/api/v1/membership/notes/15/summary",
         detailUrl: "/api/v1/membership/notes/15",
         addUrl: "/membership/requests/15/notes/add/",
-        requestDetailTemplate: "/membership/request/__request_id__/",
-        csrfToken: "csrf-token",
-        nextUrl: "/membership/requests/",
-        canView: true,
         canWrite: true,
-        canVote: true,
       },
     });
 
@@ -76,7 +72,7 @@ describe("MembershipNotesCard", () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (init?.method === "POST") {
-        return new Response(JSON.stringify({ ok: true, message: "Note added." }));
+        return new Response(JSON.stringify({ ok: true }));
       }
       if (url.endsWith("/summary")) {
         return new Response(
@@ -93,23 +89,13 @@ describe("MembershipNotesCard", () => {
           groups: [
             {
               username: "reviewer",
-              display_username: "reviewer",
               is_self: true,
               is_custos: false,
-              avatar_kind: "user",
-              avatar_url: "",
-              timestamp_display: "April 21, 2026, noon",
-              entries: [
-                {
-                  kind: "message",
-                  rendered_html: "<p>First note</p>",
-                  is_self: true,
-                  is_custos: false,
-                  bubble_style: "",
-                },
-              ],
+              timestamp: "2026-04-21T12:00:00+00:00",
+              entries: [{ kind: "message", note_id: 1, rendered_html: "<p>First note</p>" }],
             },
           ],
+          avatar_urls: {},
         }),
       );
     });
@@ -121,12 +107,7 @@ describe("MembershipNotesCard", () => {
         summaryUrl: "/api/v1/membership/notes/10/summary",
         detailUrl: "/api/v1/membership/notes/10",
         addUrl: "/membership/requests/10/notes/add/",
-        requestDetailTemplate: "/membership/request/__request_id__/",
-        csrfToken: "csrf-token",
-        nextUrl: "/membership/requests/",
-        canView: true,
         canWrite: true,
-        canVote: true,
       },
     });
 
@@ -190,22 +171,20 @@ describe("MembershipNotesCard", () => {
       if (url.endsWith("/summary")) {
         return new Response(JSON.stringify({ note_count: 0, approvals: 0, disapprovals: 0, current_user_vote: null }));
       }
-      return new Response(JSON.stringify({ groups: [] }));
+      return new Response(JSON.stringify({ groups: [], avatar_urls: {} }));
     });
     vi.stubGlobal("fetch", fetchMock);
 
+    // A user's timeline spans requests, so it takes messages but no votes.
     const wrapper = mount(MembershipNotesCard, {
       props: {
         requestId: 11,
         summaryUrl: "/api/v1/membership/notes/11/summary",
         detailUrl: "/api/v1/membership/notes/11",
         addUrl: "/membership/requests/11/notes/add/",
-        requestDetailTemplate: "/membership/request/__request_id__/",
-        csrfToken: "csrf-token",
-        nextUrl: "/membership/requests/",
-        canView: true,
         canWrite: true,
-        canVote: false,
+        targetType: "user",
+        target: "alice",
       },
     });
 
@@ -217,6 +196,7 @@ describe("MembershipNotesCard", () => {
     await flushPromises();
 
     expect(wrapper.find('[data-membership-notes-approvals="11"]').exists()).toBe(false);
+    expect(wrapper.find('[data-note-action="vote_approve"]').exists()).toBe(false);
     expect(wrapper.text()).toContain("Failed to add note.");
     expect(wrapper.text()).toContain("No notes yet.");
     expect(wrapper.find(".card-footer .alert .btn-close").exists()).toBe(true);
@@ -226,12 +206,12 @@ describe("MembershipNotesCard", () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (init?.method === "POST") {
-        return new Response(JSON.stringify({ ok: true, message: "Note added." }));
+        return new Response(JSON.stringify({ ok: true }));
       }
       if (url.endsWith("/summary")) {
         return new Response(JSON.stringify({ note_count: 0, approvals: 0, disapprovals: 0, current_user_vote: null }));
       }
-      return new Response(JSON.stringify({ groups: [] }));
+      return new Response(JSON.stringify({ groups: [], avatar_urls: {} }));
     });
     vi.stubGlobal("fetch", fetchMock);
 
@@ -241,12 +221,7 @@ describe("MembershipNotesCard", () => {
         summaryUrl: "/api/v1/membership/notes/17/summary",
         detailUrl: "/api/v1/membership/notes/17",
         addUrl: "/membership/requests/17/notes/add/",
-        requestDetailTemplate: "/membership/request/__request_id__/",
-        csrfToken: "csrf-token",
-        nextUrl: "/membership/requests/",
-        canView: true,
         canWrite: true,
-        canVote: false,
       },
     });
 
@@ -283,12 +258,7 @@ describe("MembershipNotesCard", () => {
         summaryUrl: "/api/v1/membership/notes/12/summary",
         detailUrl: "/api/v1/membership/notes/12",
         addUrl: "/membership/requests/12/notes/add/",
-        requestDetailTemplate: "/membership/request/__request_id__/",
-        csrfToken: "csrf-token",
-        nextUrl: "/membership/requests/",
-        canView: true,
         canWrite: false,
-        canVote: false,
       },
     });
 
@@ -296,18 +266,19 @@ describe("MembershipNotesCard", () => {
 
     expect(wrapper.find('textarea[name="message"]').exists()).toBe(false);
     expect(wrapper.find('button[data-note-action="message"]').exists()).toBe(false);
+    expect(wrapper.find('[data-membership-notes-approvals="12"]').exists()).toBe(false);
   });
 
   it("submits message on Ctrl+Enter in the composer", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (init?.method === "POST") {
-        return new Response(JSON.stringify({ ok: true, message: "Note added." }));
+        return new Response(JSON.stringify({ ok: true }));
       }
       if (url.endsWith("/summary")) {
         return new Response(JSON.stringify({ note_count: 0, approvals: 0, disapprovals: 0, current_user_vote: null }));
       }
-      return new Response(JSON.stringify({ groups: [] }));
+      return new Response(JSON.stringify({ groups: [], avatar_urls: {} }));
     });
     vi.stubGlobal("fetch", fetchMock);
 
@@ -317,12 +288,7 @@ describe("MembershipNotesCard", () => {
         summaryUrl: "/api/v1/membership/notes/99/summary",
         detailUrl: "/api/v1/membership/notes/99",
         addUrl: "/membership/requests/99/notes/add/",
-        requestDetailTemplate: "/membership/request/__request_id__/",
-        csrfToken: "csrf-token",
-        nextUrl: "/membership/requests/",
-        canView: true,
         canWrite: true,
-        canVote: false,
       },
     });
 
@@ -356,12 +322,7 @@ describe("MembershipNotesCard", () => {
         summaryUrl: "/api/v1/membership/notes/13/summary",
         detailUrl: "/api/v1/membership/notes/13",
         addUrl: "/membership/requests/13/notes/add/",
-        requestDetailTemplate: "/membership/request/__request_id__/",
-        csrfToken: "csrf-token",
-        nextUrl: "/membership/requests/",
-        canView: true,
         canWrite: true,
-        canVote: false,
       },
     });
 
@@ -394,27 +355,17 @@ describe("MembershipNotesCard", () => {
           JSON.stringify({
             groups: [
               {
-                username: "custos",
-                display_username: "Astra Custodia",
+                username: "astra-custodia",
                 is_self: false,
                 is_custos: true,
-                avatar_kind: "custos",
-                avatar_url: "/static/core/images/almalinux-logo.svg",
-                timestamp_display: "2026-04-21 12:00",
+                timestamp: "2026-04-21T12:00:00+00:00",
                 membership_request_id: 123,
                 entries: [
-                  {
-                    kind: "message",
-                    rendered_html: "<p>Styled note</p>",
-                    is_self: false,
-                    is_custos: true,
-                    bubble_style: "background-color: rgb(255, 245, 200); color: rgb(10, 10, 10);",
-                  },
+                  { kind: "message", note_id: 1, rendered_html: "<p>Styled note</p>" },
                   {
                     kind: "action",
-                    label: "Request resubmitted",
-                    icon: "fa-sync",
-                    bubble_style: "background-color: rgb(240, 240, 240); color: rgb(20, 20, 20);",
+                    note_id: 2,
+                    action: { type: "request_resubmitted" },
                     request_resubmitted_diff_rows: [
                       {
                         question: "Why?",
@@ -425,7 +376,16 @@ describe("MembershipNotesCard", () => {
                   },
                 ],
               },
+              {
+                username: "Bob",
+                is_self: false,
+                is_custos: false,
+                timestamp: "2026-04-22T12:00:00+00:00",
+                membership_request_id: 123,
+                entries: [{ kind: "message", note_id: 3, rendered_html: "<p>Bob's note</p>" }],
+              },
             ],
+            avatar_urls: { bob: "https://avatars.example/bob.png" },
           }),
         );
       }),
@@ -437,12 +397,9 @@ describe("MembershipNotesCard", () => {
         summaryUrl: "/api/v1/membership/notes/16/summary",
         detailUrl: "/api/v1/membership/notes/16",
         addUrl: "/membership/requests/16/notes/add/",
-        requestDetailTemplate: "/membership/request/__request_id__/",
-        csrfToken: "csrf-token",
-        nextUrl: "/membership/requests/",
-        canView: true,
         canWrite: true,
-        canVote: false,
+        targetType: "user",
+        target: "alice",
       },
     });
 
@@ -452,14 +409,28 @@ describe("MembershipNotesCard", () => {
     await flushPromises();
 
     expect(wrapper.find(".direct-chat-messages").attributes("style")).toContain("max-height: 260px");
-    expect(wrapper.find(".direct-chat-infos .direct-chat-name.float-start").text()).toBe("Astra Custodia");
-    expect(wrapper.find(".direct-chat-infos .direct-chat-timestamp.float-end").text()).toContain("2026-04-21 12:00");
-    expect(wrapper.find('.direct-chat-infos a[href="/membership/request/123/"]').text()).toContain("(req. #123)");
-    expect(wrapper.find(".direct-chat-img").attributes("src")).toBe("/static/core/images/almalinux-logo.svg");
-    expect(wrapper.findAll(".membership-notes-bubbles .direct-chat-text").at(0)?.attributes("style")).toContain("border: 1px dashed rgba(0, 0, 0, 0.15)");
-    expect(wrapper.findAll(".membership-notes-bubbles .direct-chat-text").at(1)?.attributes("style")).toContain("background-color: rgb(240, 240, 240)");
-    expect(wrapper.find('[data-request-resubmitted-old]').html()).toContain("Line one<br>");
-    expect(wrapper.find('[data-request-resubmitted-new]').html()).toContain("Updated one<br>");
+    const [custosGroup, bobGroup] = wrapper.findAll(".direct-chat-msg");
+    expect(custosGroup?.find(".direct-chat-infos .direct-chat-name.float-start").text()).toBe("Astra Custodia");
+    expect(custosGroup?.find(".direct-chat-infos .direct-chat-timestamp.float-end").text()).toContain(
+      expectedLocalTimestamp("2026-04-21T12:00:00+00:00"),
+    );
+    expect(custosGroup?.find('.direct-chat-infos a[href="/membership/request/123/"]').text()).toContain("(req. #123)");
+    expect(custosGroup?.find(".direct-chat-img").attributes("src")).toBe("/static/core/images/almalinux-logo.svg");
+    const custosBubbles = custosGroup?.findAll(".membership-notes-bubbles .direct-chat-text") ?? [];
+    expect(custosBubbles[0]?.attributes("style")).toContain("border: 1px dashed rgba(0, 0, 0, 0.15)");
+    expect(custosBubbles[1]?.attributes("style")).toContain("--bubble-bg: #f8f9fa");
+    expect(custosBubbles[1]?.text()).toContain("Request resubmitted");
+    expect(custosBubbles[1]?.find("i").classes()).toContain("fa-rotate-right");
+
+    // Avatars are keyed by lowercased username; another author's bubble takes their colour.
+    expect(bobGroup?.find(".direct-chat-img").attributes("src")).toBe("https://avatars.example/bob.png");
+    expect(bobGroup?.find(".direct-chat-text").attributes("style")).toContain(`--bubble-bg: ${noteBubbleBackground("Bob", false)}`);
+    const oldResponse = wrapper.get('[data-request-resubmitted-old]');
+    const newResponse = wrapper.get('[data-request-resubmitted-new]');
+    expect(oldResponse.element.textContent).toBe("Line one\nLine two");
+    expect(oldResponse.attributes("style")).toContain("white-space: pre-line");
+    expect(newResponse.element.textContent).toBe("Updated one\nUpdated two");
+    expect(newResponse.attributes("style")).toContain("white-space: pre-line");
     expect(wrapper.find('[data-membership-notes-disapprovals="16"]').exists()).toBe(false);
   });
 
@@ -476,18 +447,14 @@ describe("MembershipNotesCard", () => {
             groups: [
               {
                 username: "reviewer",
-                display_username: "reviewer",
                 is_self: true,
                 is_custos: false,
-                avatar_kind: "user",
-                avatar_url: "",
                 timestamp: "2026-04-21T13:45:00+00:00",
-                timestamp_display: "April 21, 2026, 1:45 p.m.",
                 entries: [
                   {
                     kind: "action",
-                    label: "Contacted requester",
-                    icon: "fa-envelope",
+                    note_id: 5,
+                    action: { type: "contacted", kind: "approved", email_id: 77 },
                     contacted_email: {
                       email_id: 77,
                       to: ["alice@example.com"],
@@ -496,17 +463,15 @@ describe("MembershipNotesCard", () => {
                       subject: "Approval notice",
                       from_email: "noreply@example.com",
                       reply_to: "committee@example.com",
-                      recipient_delivery_summary: "1 delivered",
-                      recipient_delivery_summary_note: "Delivered via SES",
+                      recipient_delivery_status: 20,
                       headers: [["X-Test", "value"]],
                       html: "<img src=x onerror=alert('boom')><p>HTML body</p>",
                       text: "Plain text body",
                       logs: [
                         {
                           date: "2026-04-21T13:45:00+00:00",
-                          date_display: "April 21, 2026, 1:45 p.m.",
-                          status: "sent",
-                          message: "sent",
+                          status: 0,
+                          message: "accepted by relay",
                           exception_type: "",
                         },
                       ],
@@ -515,6 +480,7 @@ describe("MembershipNotesCard", () => {
                 ],
               },
             ],
+            avatar_urls: {},
           }),
         );
       }),
@@ -526,12 +492,7 @@ describe("MembershipNotesCard", () => {
         summaryUrl: "/api/v1/membership/notes/14/summary",
         detailUrl: "/api/v1/membership/notes/14",
         addUrl: "/membership/requests/14/notes/add/",
-        requestDetailTemplate: "/membership/request/__request_id__/",
-        csrfToken: "csrf-token",
-        nextUrl: "/membership/requests/",
-        canView: true,
         canWrite: false,
-        canVote: false,
       },
     });
 
@@ -540,29 +501,33 @@ describe("MembershipNotesCard", () => {
     await flushPromises();
     await flushPromises();
 
-    expect(wrapper.text()).toContain("View email");
-    expect(wrapper.text()).toContain("From");
-    expect(wrapper.text()).toContain("Reply-To");
-    expect(wrapper.text()).toContain("Recipient delivery summary");
-    expect(wrapper.text()).toContain("Other headers");
-    expect(wrapper.text()).toContain("Delivery logs");
-    expect(wrapper.text()).toContain("Plain text body");
+    expect(wrapper.find(".direct-chat-text").text()).toContain("Approval email sent");
+    expect(wrapper.get('button[aria-label="View email"]').attributes("data-bs-target")).toBe("#membership-email-modal-14-77");
+    const modal = wrapper.get("#membership-email-modal-14-77");
+    expect(modal.text()).toContain("From");
+    expect(modal.text()).toContain("Reply-To");
+    expect(modal.text()).toContain("Other headers");
+    expect(modal.text()).toContain("Plain text body");
+    // Status codes are named in the UI; three recipients share one rolled-up status.
+    expect(modal.text()).toContain("Delivered");
+    expect(modal.text()).toContain("Single rolled-up status across all recipients.");
+    const logCells = modal.findAll("tbody td").map((cell) => cell.text());
     const expectedTimestamp = expectedLocalTimestamp("2026-04-21T13:45:00+00:00");
+    expect(logCells[0]).toBe(expectedTimestamp);
+    expect(logCells[1]).toBe("sent");
+    expect(logCells[2]).toContain("accepted by relay");
 
     expect(wrapper.find(".direct-chat-infos .direct-chat-timestamp.float-start").text()).toContain(expectedTimestamp);
-    expect(wrapper.text()).toContain(expectedTimestamp);
-    expect(wrapper.text()).not.toContain("April 21, 2026, 1:45 p.m.");
     expect(wrapper.find('iframe[title="Email HTML preview"]').attributes("srcdoc")).toContain("<img src=x onerror=alert('boom')><p>HTML body</p>");
     expect(wrapper.find('.modal-body img').exists()).toBe(false);
     expect(wrapper.find('.modal-body script').exists()).toBe(false);
   });
 
   it("links the old and new representatives of a representative change to their profiles", async () => {
-    const representativeChange = (old: string) => ({
+    const representativeChange = (noteId: number, old: string) => ({
       kind: "action",
-      label: "Representative changed",
-      icon: "fa-user-check",
-      representative: { old, new: "bob" },
+      note_id: noteId,
+      action: { type: "representative_changed", old, new: "bob" },
     });
     vi.stubGlobal(
       "fetch",
@@ -575,15 +540,13 @@ describe("MembershipNotesCard", () => {
             groups: [
               {
                 username: "reviewer",
-                display_username: "reviewer",
                 is_self: true,
                 is_custos: false,
-                avatar_kind: "user",
-                avatar_url: "",
-                timestamp_display: "2026-10-18 10:00",
-                entries: [representativeChange("carol"), representativeChange("")],
+                timestamp: "2026-10-18T10:00:00+00:00",
+                entries: [representativeChange(1, "carol"), representativeChange(2, "")],
               },
             ],
+            avatar_urls: {},
           }),
         );
       }),
@@ -595,11 +558,7 @@ describe("MembershipNotesCard", () => {
         summaryUrl: "/api/v1/membership/notes/15/summary",
         detailUrl: "/api/v1/membership/notes/15",
         addUrl: "/membership/requests/15/notes/add/",
-        csrfToken: "csrf-token",
-        nextUrl: "/membership/requests/",
-        canView: true,
         canWrite: false,
-        canVote: false,
       },
     });
 

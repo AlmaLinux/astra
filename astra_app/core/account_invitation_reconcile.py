@@ -5,6 +5,7 @@ from django.db import transaction
 
 from core import signals as astra_signals
 from core.models import AccountInvitation
+from core.signals import send_on_commit
 from core.tokens import (
     _read_signed_token_unbounded_legacy,
     read_account_invitation_token_unbounded,
@@ -44,20 +45,13 @@ def load_account_invitation_from_token(invitation_token: str) -> AccountInvitati
 
 
 def schedule_account_invitation_accepted_signal(*, invitation_id: int, actor: str) -> None:
-    normalized_actor = str(actor or "").strip().lower()
-
-    def _send_signal() -> None:
-        # Re-query after commit so receivers observe the durable row state.
-        invitation = AccountInvitation.objects.filter(pk=invitation_id).first()
-        if invitation is None:
-            return
-        astra_signals.account_invitation_accepted.send(
-            sender=AccountInvitation,
-            account_invitation=invitation,
-            actor=normalized_actor,
-        )
-
-    transaction.on_commit(_send_signal)
+    send_on_commit(
+        astra_signals.account_invitation_accepted,
+        sender=AccountInvitation,
+        instance_kwarg="account_invitation",
+        pk=invitation_id,
+        actor=actor,
+    )
 
 
 def persist_non_org_invitation_acceptance(

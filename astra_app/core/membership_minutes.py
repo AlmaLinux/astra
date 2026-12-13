@@ -11,9 +11,7 @@ from __future__ import annotations
 import datetime
 from collections import defaultdict
 
-from django.conf import settings
 from django.db.models import Q
-from django.urls import reverse
 
 from core.membership_constants import MembershipCategoryCode
 from core.models import MembershipLog, MembershipRequest
@@ -58,11 +56,6 @@ def _window_bounds(
     window_start = datetime.datetime.combine(start_date, datetime.time.min, tzinfo=datetime.UTC)
     window_end = datetime.datetime.combine(end_date, datetime.time.max, tzinfo=datetime.UTC)
     return window_start, window_end
-
-
-def _request_url(request_id: int) -> str:
-    path = reverse("membership-request-detail", args=[request_id])
-    return f"{settings.PUBLIC_BASE_URL.rstrip('/')}{path}"
 
 
 def _effective_status(
@@ -157,7 +150,7 @@ def build_minutes_data(start_date: datetime.date, end_date: datetime.date) -> di
 
             if had_intake:
                 group = "received_or_updated"
-            elif status_before in {MembershipRequest.Status.pending, MembershipRequest.Status.on_hold}:
+            elif status_before in MembershipRequest.OPEN_STATUSES:
                 group = "earlier_pending"
             else:
                 # Decided before the window with no intake in it (e.g. a stray
@@ -174,7 +167,6 @@ def build_minutes_data(start_date: datetime.date, end_date: datetime.date) -> di
             category = categories.get(category_code)
             record: dict[str, object] = {
                 "id": req.id,
-                "url": _request_url(req.id),
                 "membership_type_name": req.membership_type.name,
             }
 

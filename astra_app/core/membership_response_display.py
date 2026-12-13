@@ -1,8 +1,8 @@
 from urllib.parse import urlsplit
 
-from django.utils.html import escape, format_html
-
 from core.forms_membership import MembershipRequestForm
+from core.membership_response_normalization import normalize_membership_request_responses
+from core.models import MembershipRequest
 
 
 def _is_http_url(url: str) -> bool:
@@ -21,6 +21,7 @@ def membership_response_segments(value: object, question: object) -> list[dict[s
         return [{"kind": "text", "text": raw_value}]
 
     href = raw_value
+    # Older stored responses hold bare domains; link them as https.
     if "://" not in href:
         href = f"https://{href}"
 
@@ -30,28 +31,10 @@ def membership_response_segments(value: object, question: object) -> list[dict[s
     return [{"kind": "link", "text": raw_value, "url": href}]
 
 
-def serialize_membership_response(value: object, question: object) -> dict[str, object]:
-    return {
-        "question": str(question or "").strip(),
-        "answer_text": str(value or "").strip(),
-        "segments": membership_response_segments(value, question),
-    }
-
-
-def membership_response_value(value: object, question: object) -> str:
-    """Render a membership-request response value.
-
-    If the question is a URL-typed question (currently only Mirror: Domain and Pull request),
-    render a clickable link. For backward compatibility with older stored responses, bare
-    domains are treated as https URLs when linking.
-    """
-
-    segments = membership_response_segments(value, question)
-    if not segments:
-        return ""
-
-    first_segment = segments[0]
-    if first_segment["kind"] == "link":
-        return format_html('<a href="{}">{}</a>', first_segment["url"], first_segment["text"])
-
-    return escape(first_segment["text"])
+def membership_request_response_items(membership_request: MembershipRequest) -> list[dict[str, object]]:
+    """A request's answers as every surface shows them: canonical questions, blank answers dropped."""
+    normalized = normalize_membership_request_responses(responses=membership_request.responses)
+    return [
+        {"question": question, "answer_text": answer, "segments": membership_response_segments(answer, question)}
+        for question, answer in normalized.entries
+    ]

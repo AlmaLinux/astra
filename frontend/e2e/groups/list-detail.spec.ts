@@ -1,4 +1,7 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+
+import { loginViaForm } from "../support/auth";
+import { cardByHeading } from "../support/ui";
 
 const VIEWER = {
   username: "regular16",
@@ -28,13 +31,6 @@ const USERS = {
   detailMemberPageTwo: "regular59",
   detailLeaderPageTwo: "regular49",
 };
-
-async function loginViaForm(page: Page, username: string, password: string): Promise<void> {
-  await page.goto("/login/");
-  await page.getByLabel("Username", { exact: true }).fill(username);
-  await page.getByLabel("Password", { exact: true }).fill(password);
-  await page.getByRole("button", { name: /log in/i }).click();
-}
 
 // As a user, I can browse groups, search, clear search, and paginate.
 test("groups-list-shell renders the real groups shell with deterministic page-one rows", async ({ page }) => {
@@ -157,7 +153,7 @@ test("groups-detail-leaders-pagination shows one mixed leaders page and advances
   await page.goto(`/group/${GROUPS.detailFocus}/`);
   await expect(page.locator("[data-group-detail-root]")).toBeVisible();
 
-  const teamLeadsCard = page.locator(".card").filter({ has: page.getByRole("heading", { name: "Team Leads" }) }).first();
+  const teamLeadsCard = cardByHeading(page, "Team Leads");
 
   await expect(page.getByRole("heading", { name: "Team Leads" })).toBeVisible();
   await expect(teamLeadsCard.locator(`a[href="/group/${GROUPS.detailLeader}/"]`).first()).toBeVisible();
@@ -180,8 +176,8 @@ test("groups-detail-member-search-and-pagination keeps member search and member 
   await page.goto(`/group/${GROUPS.detailMemberPagination}/`);
   await expect(page.locator("[data-group-detail-root]")).toBeVisible();
 
-  const membersCard = page.locator(".card").filter({ has: page.getByRole("heading", { name: /^Members$/ }) }).first();
-  const teamLeadsCard = page.locator(".card").filter({ has: page.getByRole("heading", { name: /^Team Leads$/ }) }).first();
+  const membersCard = cardByHeading(page, /^Members$/);
+  const teamLeadsCard = cardByHeading(page, /^Team Leads$/);
 
   const searchResponse = page.waitForResponse((response) => {
     return response.url().includes(`/api/v1/groups/${GROUPS.detailMemberPagination}/members?q=${USERS.detailMemberSearch}`)

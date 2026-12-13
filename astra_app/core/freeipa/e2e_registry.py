@@ -1,5 +1,6 @@
+from collections.abc import Callable, Iterable
 from copy import deepcopy
-from typing import cast
+from typing import Literal, cast
 
 from django.conf import settings
 from django.core.cache import cache
@@ -19,14 +20,9 @@ from core.freeipa.utils import (
 
 E2E_FREEIPA_REGULAR_USERNAMES = tuple(f"regular{index:02d}" for index in range(1, 61))
 E2E_FREEIPA_USERNAMES = (*E2E_FREEIPA_REGULAR_USERNAMES, "regular", "admin")
-_E2E_USER_REGISTRY: dict[str, dict[str, object]] | None = None
-_E2E_STAGEUSER_REGISTRY: dict[str, dict[str, object]] | None = None
-_E2E_GROUP_REGISTRY: dict[str, dict[str, object]] | None = None
-_E2E_AGREEMENT_REGISTRY: dict[str, dict[str, object]] | None = None
-_E2E_USER_REGISTRY_CACHE_KEY = "astra:e2e_freeipa:users"
-_E2E_STAGEUSER_REGISTRY_CACHE_KEY = "astra:e2e_freeipa:stageusers"
-_E2E_GROUP_REGISTRY_CACHE_KEY = "astra:e2e_freeipa:groups"
-_E2E_AGREEMENT_REGISTRY_CACHE_KEY = "astra:e2e_freeipa:agreements"
+
+type E2ERegistry = dict[str, dict[str, object]]
+type E2ERegistryKind = Literal["users", "stageusers", "groups", "agreements"]
 
 
 def is_e2e_fake_freeipa_enabled() -> bool:
@@ -46,232 +42,114 @@ def _normalize_username(username: str) -> str:
     return username.strip().lower()
 
 
-def _normalize_agreement_cn(cn: str) -> str:
-    return cn.strip()
-
-
-def _build_e2e_user_registry() -> dict[str, dict[str, object]]:
-    admin_group = settings.FREEIPA_ADMIN_GROUP
-    registry: dict[str, dict[str, object]] = {
-        "regular": {
-            "password": "regular-password",
-            "user": {
-                "uid": ["regular"],
-                "givenname": ["Regular"],
-                "sn": ["User"],
-                "displayname": ["Regular User"],
-                "cn": ["Regular User"],
-                "mail": ["regular@example.test"],
-                "memberof_group": ["packagers"],
-                "timezone": ["UTC"],
-                "fasIsPrivate": ["FALSE"],
-            },
-        },
-        "admin": {
-            "password": "admin-password",
-            "user": {
-                "uid": ["admin"],
-                "givenname": ["Admin"],
-                "sn": ["User"],
-                "displayname": ["Admin User"],
-                "cn": ["Admin User"],
-                "mail": ["admin@example.test"],
-                "memberof_group": [admin_group],
-                "timezone": ["UTC"],
-                "fasIsPrivate": ["FALSE"],
-            },
-        },
-    }
-
-    for index, username in enumerate(E2E_FREEIPA_REGULAR_USERNAMES, start=1):
-        suffix = f"{index:02d}"
-        registry[username] = {
-            "password": "password",
+def _build_e2e_user_registry() -> E2ERegistry:
+    def _user(username: str, *, password: str, given_name: str, groups: list[str]) -> dict[str, object]:
+        return {
+            "password": password,
             "user": {
                 "uid": [username],
-                "givenname": [f"Regular {suffix}"],
+                "givenname": [given_name],
                 "sn": ["User"],
-                "displayname": [f"Regular {suffix} User"],
-                "cn": [f"Regular {suffix} User"],
+                "displayname": [f"{given_name} User"],
+                "cn": [f"{given_name} User"],
                 "mail": [f"{username}@example.test"],
-                "memberof_group": ["packagers"],
+                "memberof_group": groups,
                 "timezone": ["UTC"],
                 "fasIsPrivate": ["FALSE"],
             },
         }
 
+    registry = {
+        "regular": _user("regular", password="regular-password", given_name="Regular", groups=["packagers"]),
+        "admin": _user(
+            "admin", password="admin-password", given_name="Admin", groups=[settings.FREEIPA_ADMIN_GROUP]
+        ),
+    }
+    for index, username in enumerate(E2E_FREEIPA_REGULAR_USERNAMES, start=1):
+        registry[username] = _user(username, password="password", given_name=f"Regular {index:02d}", groups=["packagers"])
     return registry
 
 
-def _e2e_registry() -> dict[str, dict[str, object]]:
-    global _E2E_USER_REGISTRY
-
-    if _E2E_USER_REGISTRY is not None:
-        return cast(dict[str, dict[str, object]], deepcopy(_E2E_USER_REGISTRY))
-
-    cached = cache.get(_E2E_USER_REGISTRY_CACHE_KEY)
-    if isinstance(cached, dict):
-        _E2E_USER_REGISTRY = cast(dict[str, dict[str, object]], deepcopy(cached))
-        return cast(dict[str, dict[str, object]], deepcopy(_E2E_USER_REGISTRY))
-
-    registry = _build_e2e_user_registry()
-    _write_e2e_user_registry(registry)
-    return cast(dict[str, dict[str, object]], deepcopy(registry))
-
-
-def _write_e2e_user_registry(registry: dict[str, dict[str, object]]) -> None:
-    global _E2E_USER_REGISTRY
-
-    _E2E_USER_REGISTRY = cast(dict[str, dict[str, object]], deepcopy(registry))
-    cache.set(_E2E_USER_REGISTRY_CACHE_KEY, deepcopy(registry), timeout=None)
-
-
-def _build_e2e_group_registry() -> dict[str, dict[str, object]]:
-    admin_group = settings.FREEIPA_ADMIN_GROUP
+def _new_group(cn: str, *, description: str, members: list[str] | None = None, fas_group: bool = False) -> dict[str, object]:
     return {
-        "packagers": {
-            "cn": ["packagers"],
-            "description": ["Fake E2E packagers group"],
-            "member_user": [*E2E_FREEIPA_REGULAR_USERNAMES, "regular"],
-            "member_group": [],
-            "membermanager_user": [],
-            "membermanager_group": [],
-            "fasgroup": ["FALSE"],
-        },
-        admin_group: {
-            "cn": [admin_group],
-            "description": ["Fake E2E admin group"],
-            "member_user": ["admin"],
-            "member_group": [],
-            "membermanager_user": [],
-            "membermanager_group": [],
-            "fasgroup": ["FALSE"],
-        },
+        "cn": [cn],
+        "description": [description] if description else [],
+        "member_user": list(members or []),
+        "member_group": [],
+        "membermanager_user": [],
+        "membermanager_group": [],
+        "fasgroup": ["TRUE" if fas_group else "FALSE"],
     }
 
 
-def _build_e2e_stageuser_registry() -> dict[str, dict[str, object]]:
-    return {}
+def _build_e2e_group_registry() -> E2ERegistry:
+    admin_group = settings.FREEIPA_ADMIN_GROUP
+    return {
+        "packagers": _new_group(
+            "packagers",
+            description="Fake E2E packagers group",
+            members=[*E2E_FREEIPA_REGULAR_USERNAMES, "regular"],
+        ),
+        admin_group: _new_group(admin_group, description="Fake E2E admin group", members=["admin"]),
+    }
 
 
-def _e2e_stageuser_registry() -> dict[str, dict[str, object]]:
-    global _E2E_STAGEUSER_REGISTRY
-
-    if _E2E_STAGEUSER_REGISTRY is not None:
-        return cast(dict[str, dict[str, object]], deepcopy(_E2E_STAGEUSER_REGISTRY))
-
-    cached = cache.get(_E2E_STAGEUSER_REGISTRY_CACHE_KEY)
-    if isinstance(cached, dict):
-        _E2E_STAGEUSER_REGISTRY = cast(dict[str, dict[str, object]], deepcopy(cached))
-        return cast(dict[str, dict[str, object]], deepcopy(_E2E_STAGEUSER_REGISTRY))
-
-    registry = _build_e2e_stageuser_registry()
-    _write_e2e_stageuser_registry(registry)
-    return cast(dict[str, dict[str, object]], deepcopy(registry))
-
-
-def _write_e2e_stageuser_registry(registry: dict[str, dict[str, object]]) -> None:
-    global _E2E_STAGEUSER_REGISTRY
-
-    _E2E_STAGEUSER_REGISTRY = cast(dict[str, dict[str, object]], deepcopy(registry))
-    cache.set(_E2E_STAGEUSER_REGISTRY_CACHE_KEY, deepcopy(registry), timeout=None)
+_E2E_REGISTRY_BUILDERS: dict[E2ERegistryKind, Callable[[], E2ERegistry]] = {
+    "users": _build_e2e_user_registry,
+    "stageusers": dict,
+    "groups": _build_e2e_group_registry,
+    "agreements": dict,
+}
+_E2E_REGISTRY_CACHE_KEYS: dict[E2ERegistryKind, str] = {
+    "users": "astra:e2e_freeipa:users",
+    "stageusers": "astra:e2e_freeipa:stageusers",
+    "groups": "astra:e2e_freeipa:groups",
+    "agreements": "astra:e2e_freeipa:agreements",
+}
+# The cache is the copy shared between the web and management-command processes;
+# this dict shadows it so the fake still works with a non-storing cache backend.
+_E2E_REGISTRIES: dict[E2ERegistryKind, E2ERegistry] = {}
 
 
-def _e2e_group_registry() -> dict[str, dict[str, object]]:
-    global _E2E_GROUP_REGISTRY
+def load_e2e_registry(kind: E2ERegistryKind) -> E2ERegistry:
+    """Return a private copy of a fake directory registry; persist changes with `store_e2e_registry`."""
 
-    if _E2E_GROUP_REGISTRY is not None:
-        return cast(dict[str, dict[str, object]], deepcopy(_E2E_GROUP_REGISTRY))
-
-    cached = cache.get(_E2E_GROUP_REGISTRY_CACHE_KEY)
-    if isinstance(cached, dict):
-        _E2E_GROUP_REGISTRY = cast(dict[str, dict[str, object]], deepcopy(cached))
-        return cast(dict[str, dict[str, object]], deepcopy(_E2E_GROUP_REGISTRY))
-
-    registry = _build_e2e_group_registry()
-    _write_e2e_group_registry(registry)
-    return cast(dict[str, dict[str, object]], deepcopy(registry))
+    if kind not in _E2E_REGISTRIES:
+        cached = cache.get(_E2E_REGISTRY_CACHE_KEYS[kind])
+        if isinstance(cached, dict):
+            _E2E_REGISTRIES[kind] = deepcopy(cached)
+        else:
+            store_e2e_registry(kind, _E2E_REGISTRY_BUILDERS[kind]())
+    return deepcopy(_E2E_REGISTRIES[kind])
 
 
-def _write_e2e_group_registry(registry: dict[str, dict[str, object]]) -> None:
-    global _E2E_GROUP_REGISTRY
-
-    _E2E_GROUP_REGISTRY = cast(dict[str, dict[str, object]], deepcopy(registry))
-    cache.set(_E2E_GROUP_REGISTRY_CACHE_KEY, deepcopy(registry), timeout=None)
-
-
-def _build_e2e_agreement_registry() -> dict[str, dict[str, object]]:
-    return {}
-
-
-def _e2e_agreement_registry() -> dict[str, dict[str, object]]:
-    global _E2E_AGREEMENT_REGISTRY
-
-    if _E2E_AGREEMENT_REGISTRY is not None:
-        return cast(dict[str, dict[str, object]], deepcopy(_E2E_AGREEMENT_REGISTRY))
-
-    cached = cache.get(_E2E_AGREEMENT_REGISTRY_CACHE_KEY)
-    if isinstance(cached, dict):
-        _E2E_AGREEMENT_REGISTRY = cast(dict[str, dict[str, object]], deepcopy(cached))
-        return cast(dict[str, dict[str, object]], deepcopy(_E2E_AGREEMENT_REGISTRY))
-
-    registry = _build_e2e_agreement_registry()
-    _write_e2e_agreement_registry(registry)
-    return cast(dict[str, dict[str, object]], deepcopy(registry))
-
-
-def _write_e2e_agreement_registry(registry: dict[str, dict[str, object]]) -> None:
-    global _E2E_AGREEMENT_REGISTRY
-
-    _E2E_AGREEMENT_REGISTRY = cast(dict[str, dict[str, object]], deepcopy(registry))
-    cache.set(_E2E_AGREEMENT_REGISTRY_CACHE_KEY, deepcopy(registry), timeout=None)
+def store_e2e_registry(kind: E2ERegistryKind, registry: E2ERegistry) -> None:
+    _E2E_REGISTRIES[kind] = deepcopy(registry)
+    cache.set(_E2E_REGISTRY_CACHE_KEYS[kind], deepcopy(registry), timeout=None)
 
 
 @receiver(setting_changed)
 def _drop_in_process_registries_on_fake_freeipa_toggle(*, setting: str, **kwargs: object) -> None:
-    # The cache is the shared copy; the module globals only shadow it for this
-    # process. Re-read it whenever override_settings flips the mode, so state left
-    # by an earlier test (whose cache rows were rolled back) does not leak in.
-    if setting not in {"ASTRA_E2E_MODE", "ASTRA_E2E_FAKE_FREEIPA_ENABLED"}:
-        return
-
-    global _E2E_USER_REGISTRY, _E2E_STAGEUSER_REGISTRY, _E2E_GROUP_REGISTRY, _E2E_AGREEMENT_REGISTRY
-    _E2E_USER_REGISTRY = None
-    _E2E_STAGEUSER_REGISTRY = None
-    _E2E_GROUP_REGISTRY = None
-    _E2E_AGREEMENT_REGISTRY = None
+    # Re-read the shared cache whenever override_settings flips the mode, so state
+    # left by an earlier test (whose cache rows were rolled back) does not leak in.
+    if setting in {"ASTRA_E2E_MODE", "ASTRA_E2E_FAKE_FREEIPA_ENABLED"}:
+        _E2E_REGISTRIES.clear()
 
 
 def reset_e2e_fake_freeipa_state() -> None:
     _require_e2e_fake_freeipa_enabled()
 
-    global _E2E_USER_REGISTRY, _E2E_STAGEUSER_REGISTRY, _E2E_GROUP_REGISTRY, _E2E_AGREEMENT_REGISTRY
+    existing = {kind: tuple(load_e2e_registry(kind)) for kind in _E2E_REGISTRY_BUILDERS}
+    _E2E_REGISTRIES.clear()
+    for kind, build in _E2E_REGISTRY_BUILDERS.items():
+        store_e2e_registry(kind, build())
 
-    existing_usernames = tuple(_e2e_registry())
-    existing_stageusernames = tuple(_e2e_stageuser_registry())
-    existing_group_cns = tuple(_e2e_group_registry())
-    existing_agreement_cns = tuple(_e2e_agreement_registry())
-
-    new_user_registry = _build_e2e_user_registry()
-    new_stageuser_registry = _build_e2e_stageuser_registry()
-    new_group_registry = _build_e2e_group_registry()
-    new_agreement_registry = _build_e2e_agreement_registry()
-    _E2E_USER_REGISTRY = None
-    _E2E_STAGEUSER_REGISTRY = None
-    _E2E_GROUP_REGISTRY = None
-    _E2E_AGREEMENT_REGISTRY = None
-    _write_e2e_user_registry(new_user_registry)
-    _write_e2e_stageuser_registry(new_stageuser_registry)
-    _write_e2e_group_registry(new_group_registry)
-    _write_e2e_agreement_registry(new_agreement_registry)
-
-    for username in {*existing_usernames, *new_user_registry}:
+    # This rewrites the directory behind the app's back, so drop everything it cached.
+    for username in {*existing["users"], *existing["stageusers"], *_E2E_REGISTRIES["users"]}:
         _invalidate_user_cache(username)
-    for username in existing_stageusernames:
-        _invalidate_user_cache(username)
-    for group_cn in {*existing_group_cns, *new_group_registry}:
+    for group_cn in {*existing["groups"], *_E2E_REGISTRIES["groups"]}:
         _invalidate_group_cache(group_cn)
-    for agreement_cn in existing_agreement_cns:
+    for agreement_cn in existing["agreements"]:
         _invalidate_agreement_cache(agreement_cn)
 
     _invalidate_users_list_cache()
@@ -303,14 +181,6 @@ def _group_membership_response() -> dict[str, object]:
     }
 
 
-def _agreement_record(cn: str) -> dict[str, object]:
-    normalized_cn = _normalize_agreement_cn(cn)
-    record = _e2e_agreement_registry().get(normalized_cn)
-    if record is None:
-        raise exceptions.BadRequest("agreement not found")
-    return record
-
-
 def _set_membership_values(record: dict[str, object], key: str, values: list[str]) -> None:
     cleaned_values = [value for value in values if value]
     if cleaned_values:
@@ -330,440 +200,283 @@ def _normalized_rpc_values(value: object) -> list[str]:
     return [str(item).strip() for item in values if str(item).strip()]
 
 
+def _rpc_target(rpc_args: list[object]) -> str:
+    return str(rpc_args[0] if rpc_args else "").strip()
+
+
 def _registry_user(username: str) -> dict[str, object] | None:
-    normalized_username = _normalize_username(username)
-    record = _e2e_registry().get(normalized_username)
+    record = load_e2e_registry("users").get(_normalize_username(username))
     if record is None:
         return None
     return cast(dict[str, object], record["user"])
 
 
-def _registry_stageuser(username: str) -> dict[str, object] | None:
-    normalized_username = _normalize_username(username)
-    return _e2e_stageuser_registry().get(normalized_username)
+def _record_attrs(kwargs: dict[str, object]) -> Iterable[tuple[str, object]]:
+    """Yield (attribute, value) pairs of a user_mod/stageuser_add call, minus the `o_` prefix."""
+
+    for key, value in kwargs.items():
+        yield key.removeprefix("o_"), value
+
+
+def _as_attr_values(value: object) -> list[str]:
+    if isinstance(value, list):
+        return [str(item) for item in value if str(item).strip()]
+    return [str(value)]
+
+
+def _is_blank(value: object) -> bool:
+    return value is None or (isinstance(value, str) and not value.strip())
 
 
 class E2EFreeIPAClient:
+    """In-memory FreeIPA for E2E runs.
+
+    Like the real server it knows nothing about the app's caches: invalidating
+    them after a write is the app layer's job, and the fake must not hide a
+    missing invalidation.
+    """
+
     def _request(self, method: str, args: list[object] | None, params: dict[str, object] | None) -> dict[str, object]:
         rpc_args = args or []
         rpc_params = params or {}
 
-        if method == "fasagreement_find":
-            agreements = list(_e2e_agreement_registry().values())
+        if method.startswith("fasagreement_"):
+            return self._agreement_request(method.removeprefix("fasagreement_"), rpc_args, rpc_params)
+
+        if method in {"group_add_member_manager", "group_remove_member_manager"}:
+            group_cn = _rpc_target(rpc_args)
+            registry = load_e2e_registry("groups")
+            group = registry.get(group_cn)
+            if group is None:
+                raise exceptions.NotFound("group not found")
+
+            usernames = [_normalize_username(value) for value in _normalized_rpc_values(rpc_params.get("user"))]
+            sponsors = list(cast(list[str], group.get("membermanager_user", [])))
+            if method == "group_add_member_manager":
+                user_registry = load_e2e_registry("users")
+                for username in usernames:
+                    if username not in user_registry:
+                        raise exceptions.NotFound("user not found")
+                    if username not in {_normalize_username(value) for value in sponsors}:
+                        sponsors.append(username)
+            else:
+                sponsors = [value for value in sponsors if _normalize_username(value) not in usernames]
+
+            _set_membership_values(group, "membermanager_user", sponsors)
+            store_e2e_registry("groups", registry)
+            return _group_membership_response()
+
+        raise exceptions.BadRequest(f"unsupported e2e fake FreeIPA method: {method}")
+
+    def _agreement_request(self, action: str, rpc_args: list[object], rpc_params: dict[str, object]) -> dict[str, object]:
+        registry = load_e2e_registry("agreements")
+
+        if action == "find":
+            agreements = list(registry.values())
             return {"count": len(agreements), "result": agreements}
 
-        if method == "fasagreement_show":
-            agreement = _agreement_record(str(rpc_args[0] if rpc_args else ""))
-            return {"result": agreement}
+        cn = _rpc_target(rpc_args)
+        description = str(rpc_params.get("description") or "").strip()
 
-        if method == "fasagreement_add":
-            registry = _e2e_agreement_registry()
-            cn = _normalize_agreement_cn(str(rpc_args[0] if rpc_args else ""))
-            description = str(rpc_params.get("description") or "").strip()
+        if action == "add":
             agreement: dict[str, object] = {
                 "cn": [cn],
                 "description": [description] if description else [],
                 "ipaenabledflag": ["TRUE"],
             }
             registry[cn] = agreement
-            _write_e2e_agreement_registry(registry)
+            store_e2e_registry("agreements", registry)
             return {"result": agreement}
 
-        if method == "fasagreement_mod":
-            registry = _e2e_agreement_registry()
-            cn = _normalize_agreement_cn(str(rpc_args[0] if rpc_args else ""))
-            agreement = registry.get(cn)
-            if agreement is None:
-                raise exceptions.BadRequest("agreement not found")
-            description = str(rpc_params.get("description") or "").strip()
-            agreement["description"] = [description] if description else []
-            _write_e2e_agreement_registry(registry)
-            return {"result": agreement}
-
-        if method == "fasagreement_enable":
-            registry = _e2e_agreement_registry()
-            cn = _normalize_agreement_cn(str(rpc_args[0] if rpc_args else ""))
-            agreement = registry.get(cn)
-            if agreement is None:
-                raise exceptions.BadRequest("agreement not found")
-            agreement["ipaenabledflag"] = ["TRUE"]
-            _write_e2e_agreement_registry(registry)
-            return {"result": agreement}
-
-        if method == "fasagreement_disable":
-            registry = _e2e_agreement_registry()
-            cn = _normalize_agreement_cn(str(rpc_args[0] if rpc_args else ""))
-            agreement = registry.get(cn)
-            if agreement is None:
-                raise exceptions.BadRequest("agreement not found")
-            agreement["ipaenabledflag"] = ["FALSE"]
-            _write_e2e_agreement_registry(registry)
-            return {"result": agreement}
-
-        if method == "fasagreement_add_group":
-            registry = _e2e_agreement_registry()
-            cn = _normalize_agreement_cn(str(rpc_args[0] if rpc_args else ""))
-            agreement = registry.get(cn)
-            if agreement is None:
-                raise exceptions.BadRequest("agreement not found")
-            group_cn = _normalize_agreement_cn(str(rpc_params.get("group") or rpc_params.get("groups") or ""))
-            groups = list(cast(list[str], agreement.get("member_group", [])))
-            if group_cn and group_cn not in groups:
-                groups.append(group_cn)
-            _set_membership_values(agreement, "member_group", groups)
-            _write_e2e_agreement_registry(registry)
-            return _agreement_membership_response()
-
-        if method == "fasagreement_remove_group":
-            registry = _e2e_agreement_registry()
-            cn = _normalize_agreement_cn(str(rpc_args[0] if rpc_args else ""))
-            agreement = registry.get(cn)
-            if agreement is None:
-                raise exceptions.BadRequest("agreement not found")
-            group_cn = _normalize_agreement_cn(str(rpc_params.get("group") or rpc_params.get("groups") or ""))
-            groups = [value for value in cast(list[str], agreement.get("member_group", [])) if value != group_cn]
-            _set_membership_values(agreement, "member_group", groups)
-            _write_e2e_agreement_registry(registry)
-            return _agreement_membership_response()
-
-        if method == "fasagreement_add_user":
-            registry = _e2e_agreement_registry()
-            cn = _normalize_agreement_cn(str(rpc_args[0] if rpc_args else ""))
-            agreement = registry.get(cn)
-            if agreement is None:
-                raise exceptions.BadRequest("agreement not found")
-            username = _normalize_username(str(rpc_params.get("user") or rpc_params.get("users") or ""))
-            users = list(cast(list[str], agreement.get("memberuser_user", [])))
-            if username and username not in {_normalize_username(value) for value in users}:
-                users.append(username)
-            _set_membership_values(agreement, "memberuser_user", users)
-            _write_e2e_agreement_registry(registry)
-            return _agreement_membership_response()
-
-        if method == "fasagreement_remove_user":
-            registry = _e2e_agreement_registry()
-            cn = _normalize_agreement_cn(str(rpc_args[0] if rpc_args else ""))
-            agreement = registry.get(cn)
-            if agreement is None:
-                raise exceptions.BadRequest("agreement not found")
-            username = _normalize_username(str(rpc_params.get("user") or rpc_params.get("users") or ""))
-            users = [
-                value for value in cast(list[str], agreement.get("memberuser_user", [])) if _normalize_username(value) != username
-            ]
-            _set_membership_values(agreement, "memberuser_user", users)
-            _write_e2e_agreement_registry(registry)
-            return _agreement_membership_response()
-
-        if method == "fasagreement_del":
-            registry = _e2e_agreement_registry()
-            cn = _normalize_agreement_cn(str(rpc_args[0] if rpc_args else ""))
+        if action == "del":
             registry.pop(cn, None)
-            _write_e2e_agreement_registry(registry)
+            store_e2e_registry("agreements", registry)
             return {"result": {}}
 
-        if method == "group_add_member_manager":
-            group_cn = str(rpc_args[0] if rpc_args else "").strip()
-            registry = _e2e_group_registry()
-            group = registry.get(group_cn)
-            if group is None:
-                raise exceptions.NotFound("group not found")
+        found = registry.get(cn)
+        if found is None:
+            raise exceptions.BadRequest("agreement not found")
+        agreement = found
 
-            usernames = [
-                _normalize_username(value)
-                for value in _normalized_rpc_values(rpc_params.get("user") or rpc_params.get("users"))
-                if _normalize_username(value)
+        if action == "show":
+            return {"result": agreement}
+
+        if action == "mod":
+            agreement["description"] = [description] if description else []
+        elif action in {"enable", "disable"}:
+            agreement["ipaenabledflag"] = ["TRUE" if action == "enable" else "FALSE"]
+        elif action in {"add_group", "remove_group"}:
+            group_cn = str(rpc_params.get("group") or "").strip()
+            groups = [value for value in cast(list[str], agreement.get("member_group", [])) if value != group_cn]
+            if action == "add_group":
+                groups.append(group_cn)
+            _set_membership_values(agreement, "member_group", groups)
+        elif action in {"add_user", "remove_user"}:
+            username = _normalize_username(str(rpc_params.get("user") or ""))
+            users = [
+                value
+                for value in cast(list[str], agreement.get("memberuser_user", []))
+                if _normalize_username(value) != username
             ]
-            user_registry = _e2e_registry()
-            sponsors = list(cast(list[str], group.get("membermanager_user", [])))
-            sponsor_set = {_normalize_username(value) for value in sponsors}
+            if action == "add_user":
+                users.append(username)
+            _set_membership_values(agreement, "memberuser_user", users)
+        else:
+            raise exceptions.BadRequest(f"unsupported e2e fake FreeIPA method: fasagreement_{action}")
 
-            for username in usernames:
-                if username not in user_registry:
-                    raise exceptions.NotFound("user not found")
-                if username not in sponsor_set:
-                    sponsors.append(username)
-                    sponsor_set.add(username)
+        store_e2e_registry("agreements", registry)
+        if action in {"mod", "enable", "disable"}:
+            return {"result": agreement}
+        return _agreement_membership_response()
 
-            _set_membership_values(group, "membermanager_user", sponsors)
-            registry[group_cn] = group
-            _write_e2e_group_registry(registry)
-            _invalidate_group_cache(group_cn)
-            _invalidate_groups_list_cache()
-            return _group_membership_response()
-
-        if method == "group_remove_member_manager":
-            group_cn = str(rpc_args[0] if rpc_args else "").strip()
-            registry = _e2e_group_registry()
-            group = registry.get(group_cn)
-            if group is None:
-                raise exceptions.NotFound("group not found")
-
-            usernames = {
-                _normalize_username(value)
-                for value in _normalized_rpc_values(rpc_params.get("user") or rpc_params.get("users"))
-                if _normalize_username(value)
-            }
-            sponsors = [
-                value for value in cast(list[str], group.get("membermanager_user", [])) if _normalize_username(value) not in usernames
-            ]
-
-            _set_membership_values(group, "membermanager_user", sponsors)
-            registry[group_cn] = group
-            _write_e2e_group_registry(registry)
-            _invalidate_group_cache(group_cn)
-            _invalidate_groups_list_cache()
-            return _group_membership_response()
-
-        raise exceptions.BadRequest(f"unsupported e2e fake FreeIPA method: {method}")
-
-    def user_mod(self, username: str | None = None, *args: object, **kwargs: object) -> dict[str, object]:
-        del args
-
-        target_username = _normalize_username(str(username or kwargs.pop("a_uid", "") or ""))
-        if not target_username:
-            raise exceptions.BadRequest("user not found")
-
-        registry = _e2e_registry()
+    def user_mod(self, username: str, **kwargs: object) -> dict[str, object]:
+        target_username = _normalize_username(username)
+        registry = load_e2e_registry("users")
         record = registry.get(target_username)
         if record is None:
             raise exceptions.BadRequest("user not found")
 
         user = cast(dict[str, object], record["user"])
-        for key, value in kwargs.items():
-            attr_name = str(key)
-            if attr_name.startswith("o_"):
-                attr_name = attr_name[2:]
-
+        for attr_name, value in _record_attrs(kwargs):
             if attr_name == "userpassword":
                 record["password"] = str(value)
-                continue
-
-            if value is None or (isinstance(value, str) and not value.strip()):
+            elif _is_blank(value):
                 user.pop(attr_name, None)
-                continue
+            else:
+                user[attr_name] = _as_attr_values(value)
 
-            if isinstance(value, list):
-                user[attr_name] = [str(item) for item in value if str(item).strip()]
-                continue
-
-            user[attr_name] = [str(value)]
-
-        registry[target_username] = record
-        _write_e2e_user_registry(registry)
-        _invalidate_user_cache(target_username)
-        _invalidate_users_list_cache()
+        store_e2e_registry("users", registry)
         return {"result": user}
 
-    def stageuser_add(self, username: str | None = None, *args: object, **kwargs: object) -> dict[str, object]:
-        del args
-
-        target_username = _normalize_username(str(username or kwargs.pop("a_uid", "") or ""))
-        if not target_username:
-            raise exceptions.BadRequest("stage user not found")
-
-        registry = _e2e_stageuser_registry()
+    def stageuser_add(self, username: str, **kwargs: object) -> dict[str, object]:
+        target_username = _normalize_username(username)
+        registry = load_e2e_registry("stageusers")
         stageuser: dict[str, object] = {"uid": [target_username]}
-        for key, value in kwargs.items():
-            attr_name = str(key)
-            if attr_name.startswith("o_"):
-                attr_name = attr_name[2:]
-
-            if value is None or (isinstance(value, str) and not value.strip()):
-                continue
-
-            if isinstance(value, list):
-                stageuser[attr_name] = [str(item) for item in value if str(item).strip()]
-                continue
-
-            stageuser[attr_name] = [str(value)]
+        for attr_name, value in _record_attrs(kwargs):
+            if not _is_blank(value):
+                stageuser[attr_name] = _as_attr_values(value)
 
         registry[target_username] = stageuser
-        _write_e2e_stageuser_registry(registry)
-        _invalidate_user_cache(target_username)
+        store_e2e_registry("stageusers", registry)
         return {"result": stageuser}
 
-    def stageuser_show(self, username: str | None = None, *args: object, **kwargs: object) -> dict[str, object]:
-        del args
-
-        target_username = _normalize_username(str(username or kwargs.pop("a_uid", "") or ""))
-        stageuser = _registry_stageuser(target_username)
+    def stageuser_show(self, username: str, **kwargs: object) -> dict[str, object]:
+        stageuser = load_e2e_registry("stageusers").get(_normalize_username(username))
         if stageuser is None:
             raise exceptions.NotFound("stage user not found")
         return {"result": stageuser}
 
-    def stageuser_activate(self, username: str | None = None, *args: object, **kwargs: object) -> dict[str, object]:
-        del args
-
-        target_username = _normalize_username(str(username or kwargs.pop("a_uid", "") or ""))
-        registry = _e2e_stageuser_registry()
-        stageuser = registry.get(target_username)
+    def stageuser_activate(self, username: str, **kwargs: object) -> dict[str, object]:
+        target_username = _normalize_username(username)
+        registry = load_e2e_registry("stageusers")
+        stageuser = registry.pop(target_username, None)
         if stageuser is None:
             raise exceptions.NotFound("stage user not found")
 
-        user_registry = _e2e_registry()
-        user_registry[target_username] = {
-            "password": "",
-            "user": deepcopy(stageuser),
-        }
-        registry.pop(target_username, None)
-        _write_e2e_user_registry(user_registry)
-        _write_e2e_stageuser_registry(registry)
-        _invalidate_user_cache(target_username)
-        _invalidate_users_list_cache()
-        return {"result": cast(dict[str, object], user_registry[target_username]["user"])}
+        user_registry = load_e2e_registry("users")
+        user_registry[target_username] = {"password": "", "user": stageuser}
+        store_e2e_registry("users", user_registry)
+        store_e2e_registry("stageusers", registry)
+        return {"result": stageuser}
 
-    def group_add(self, cn: str, *args: object, **kwargs: object) -> dict[str, object]:
-        del args
-        registry = _e2e_group_registry()
+    def group_add(self, cn: str, **kwargs: object) -> dict[str, object]:
+        registry = load_e2e_registry("groups")
         group_cn = cn.strip()
-        description = str(kwargs.get("o_description") or "").strip()
-        fas_group = bool(kwargs.get("fasgroup"))
-        group = {
-            "cn": [group_cn],
-            "description": [description] if description else [],
-            "member_user": [],
-            "member_group": [],
-            "membermanager_user": [],
-            "membermanager_group": [],
-            "fasgroup": ["TRUE" if fas_group else "FALSE"],
-        }
+        group = _new_group(
+            group_cn,
+            description=str(kwargs.get("o_description") or "").strip(),
+            fas_group=bool(kwargs.get("fasgroup")),
+        )
         registry[group_cn] = group
-        _write_e2e_group_registry(registry)
+        store_e2e_registry("groups", registry)
         return {"result": group}
 
-    def group_find(self, *args: object, **kwargs: object) -> dict[str, object]:
-        del args
+    def group_find(self, **kwargs: object) -> dict[str, object]:
         group_cn = str(kwargs.get("o_cn") or "").strip().lower()
-        groups = _e2e_group_registry()
+        groups = load_e2e_registry("groups")
         if group_cn:
             matches = [group for name, group in groups.items() if name.lower() == group_cn]
             return {"count": len(matches), "result": matches}
         return {"count": len(groups), "result": list(groups.values())}
 
-    def group_add_member(self, cn: str, *args: object, **kwargs: object) -> dict[str, object]:
-        del args
+    def _change_group_members(self, cn: str, usernames: object, *, add: bool) -> dict[str, object]:
         group_cn = cn.strip()
-        registry = _e2e_group_registry()
+        registry = load_e2e_registry("groups")
         group = registry.get(group_cn)
         if group is None:
             raise exceptions.NotFound("group not found")
 
-        usernames = [
-            _normalize_username(str(value))
-            for value in cast(list[object], kwargs.get("o_user") or [])
-            if _normalize_username(str(value))
-        ]
-        user_registry = _e2e_registry()
-        members = list(cast(list[str], group.get("member_user", [])))
-        member_set = {_normalize_username(value) for value in members}
+        targets = [_normalize_username(value) for value in _normalized_rpc_values(usernames)]
+        user_registry = load_e2e_registry("users")
+        if add and any(username not in user_registry for username in targets):
+            raise exceptions.NotFound("user not found")
 
-        for username in usernames:
-            record = user_registry.get(username)
-            if record is None:
-                raise exceptions.NotFound("user not found")
-
-            user = cast(dict[str, object], record["user"])
-            if username not in member_set:
-                members.append(username)
-                member_set.add(username)
-
-            current_groups = list(cast(list[str], user.get("memberof_group", [])))
-            if group_cn not in current_groups:
-                current_groups.append(group_cn)
-            user["memberof_group"] = current_groups
-
+        members = [value for value in cast(list[str], group.get("member_user", [])) if _normalize_username(value) not in targets]
+        if add:
+            members.extend(targets)
         group["member_user"] = members
-        registry[group_cn] = group
-        _write_e2e_group_registry(registry)
-        _write_e2e_user_registry(user_registry)
-        return _group_membership_response()
 
-    def group_remove_member(self, cn: str, *args: object, **kwargs: object) -> dict[str, object]:
-        del args
-        group_cn = cn.strip()
-        registry = _e2e_group_registry()
-        group = registry.get(group_cn)
-        if group is None:
-            raise exceptions.NotFound("group not found")
-
-        usernames = {
-            _normalize_username(str(value))
-            for value in cast(list[object], kwargs.get("o_user") or [])
-            if _normalize_username(str(value))
-        }
-        user_registry = _e2e_registry()
-        group["member_user"] = [
-            value for value in cast(list[str], group.get("member_user", [])) if _normalize_username(value) not in usernames
-        ]
-
-        for username in usernames:
+        for username in targets:
             record = user_registry.get(username)
             if record is None:
                 continue
-
             user = cast(dict[str, object], record["user"])
-            user["memberof_group"] = [value for value in cast(list[str], user.get("memberof_group", [])) if value != group_cn]
+            groups = [value for value in cast(list[str], user.get("memberof_group", [])) if value != group_cn]
+            if add:
+                groups.append(group_cn)
+            user["memberof_group"] = groups
 
-        registry[group_cn] = group
-        _write_e2e_group_registry(registry)
-        _write_e2e_user_registry(user_registry)
+        store_e2e_registry("groups", registry)
+        store_e2e_registry("users", user_registry)
         return _group_membership_response()
 
-    def user_show(self, username: str, *args: object, **kwargs: object) -> dict[str, object]:
-        del args, kwargs
+    def group_add_member(self, cn: str, **kwargs: object) -> dict[str, object]:
+        return self._change_group_members(cn, kwargs.get("o_user"), add=True)
+
+    def group_remove_member(self, cn: str, **kwargs: object) -> dict[str, object]:
+        return self._change_group_members(cn, kwargs.get("o_user"), add=False)
+
+    def user_show(self, username: str, **kwargs: object) -> dict[str, object]:
         user = _registry_user(username)
         if user is None:
             raise exceptions.BadRequest("user not found")
         return {"result": user}
 
-    def user_find(self, *args: object, **kwargs: object) -> dict[str, object]:
-        del args
+    def user_find(self, **kwargs: object) -> dict[str, object]:
+        users = [cast(dict[str, object], entry["user"]) for entry in load_e2e_registry("users").values()]
+
         username = _normalize_username(str(kwargs.get("o_uid") or ""))
         if username:
-            user = _registry_user(username)
-            if user is None:
-                return {"count": 0, "result": []}
-            return {"count": 1, "result": [user]}
+            matches = [user for user in users if user["uid"] == [username]]
+            return {"count": len(matches), "result": matches}
 
         email = str(kwargs.get("o_mail") or "").strip().lower()
         if email:
-            matches = [user for entry in _e2e_registry().values() if email in {value.lower() for value in cast(list[str], cast(dict[str, object], entry["user"])["mail"])} for user in [cast(dict[str, object], entry["user"])]]
+            matches = [user for user in users if email in {value.lower() for value in cast(list[str], user["mail"])}]
             return {"count": len(matches), "result": matches}
 
         criteria = _normalize_username(str(kwargs.get("a_criteria") or ""))
         if criteria:
-            matches: list[dict[str, object]] = []
-            limit_raw = kwargs.get("o_sizelimit")
-            try:
-                limit = int(str(limit_raw)) if limit_raw is not None else 0
-            except (TypeError, ValueError):
-                limit = 0
-
-            for entry in _e2e_registry().values():
-                user = cast(dict[str, object], entry["user"])
-                searchable_values: list[str] = []
-                for key in ("uid", "displayname", "cn", "givenname", "sn", "mail"):
-                    value = user.get(key)
-                    if isinstance(value, list):
-                        searchable_values.extend(str(item).strip().lower() for item in value if str(item).strip())
-                    elif value is not None and str(value).strip():
-                        searchable_values.append(str(value).strip().lower())
-
-                if any(criteria in value for value in searchable_values):
+            limit = int(str(kwargs.get("o_sizelimit") or 0))
+            matches = []
+            for user in users:
+                searchable = (
+                    str(item).strip().lower()
+                    for key in ("uid", "displayname", "cn", "givenname", "sn", "mail")
+                    for item in _normalized_rpc_values(user.get(key))
+                )
+                if any(criteria in value for value in searchable):
                     matches.append(user)
-                    if limit > 0 and len(matches) >= limit:
+                    if 0 < limit <= len(matches):
                         break
-
             return {"count": len(matches), "result": matches}
 
-        users = [cast(dict[str, object], entry["user"]) for entry in _e2e_registry().values()]
         return {"count": len(users), "result": users}
 
 
 def get_e2e_auth_client(*, username: str, password: str) -> ClientMeta:
     _require_e2e_fake_freeipa_enabled()
-    normalized_username = _normalize_username(username)
-    record = _e2e_registry().get(normalized_username)
+    record = load_e2e_registry("users").get(_normalize_username(username))
     if record is None or str(record["password"]) != str(password):
         raise exceptions.InvalidSessionPassword()
     return cast(ClientMeta, E2EFreeIPAClient())
@@ -774,10 +487,45 @@ def get_e2e_service_client() -> ClientMeta:
     return cast(ClientMeta, E2EFreeIPAClient())
 
 
+def seed_e2e_user(username: str, **attrs: object) -> None:
+    """Write user attributes straight into the fake directory for E2E seeding.
+
+    Seed commands bypass the app layer, so they drop the app's caches here
+    rather than relying on the fake to do it.
+    """
+
+    get_e2e_service_client().user_mod(username, **attrs)
+    _invalidate_user_cache(_normalize_username(username))
+    _invalidate_users_list_cache()
+
+
+def ensure_e2e_actors(usernames: Iterable[str], *, country: str = "US", sign_coc: bool = True) -> None:
+    """Prepare E2E actors for self-service: declare their country and, unless told not to,
+    sign the Code of Conduct, which membership actions require."""
+    # Imported here: core.freeipa.agreement imports core.freeipa.client, which imports this module.
+    from core.freeipa.agreement import FreeIPAFASAgreement
+
+    usernames = list(usernames)
+    for username in usernames:
+        seed_e2e_user(username, **{settings.SELF_SERVICE_ADDRESS_COUNTRY_ATTR: country})
+
+    if not sign_coc:
+        return
+    agreement_cn = settings.COMMUNITY_CODE_OF_CONDUCT_AGREEMENT_CN
+    agreement = FreeIPAFASAgreement.get(agreement_cn) or FreeIPAFASAgreement.create(agreement_cn, description="CoC")
+    for username in usernames:
+        if username not in agreement.users:
+            agreement.add_user(username)
+
+
 __all__ = [
     "E2E_FREEIPA_USERNAMES",
+    "ensure_e2e_actors",
     "get_e2e_auth_client",
     "get_e2e_service_client",
     "is_e2e_fake_freeipa_enabled",
+    "load_e2e_registry",
     "reset_e2e_fake_freeipa_state",
+    "seed_e2e_user",
+    "store_e2e_registry",
 ]

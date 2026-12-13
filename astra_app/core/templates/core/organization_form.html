@@ -2,15 +2,14 @@
 {% load django_vite %}
 {% load static %}
 
-{% block title %}{% if is_create %}Create organization{% else %}Edit {{ organization.name }}{% endif %}{% endblock %}
+{% block title %}{% if organization %}Edit {{ organization.name }}{% else %}Create organization{% endif %}{% endblock %}
 
 {% block header %}
-  <h1 class="h3 m-0">{% if is_create %}Create organization{% else %}Edit {{ organization.name }}{% endif %}</h1>
+  <h1 class="h3 m-0">{% if organization %}Edit {{ organization.name }}{% else %}Create organization{% endif %}</h1>
 {% endblock %}
 
 {% block extra_head %}
   {{ block.super }}
-  {% vite_hmr_client %}
   {% vite_asset 'src/entrypoints/organizationForm.ts' %}
   {% if show_representatives %}
     <link rel="stylesheet" href="{% static 'admin/css/vendor/select2/select2.css' %}">
@@ -19,83 +18,17 @@
 {% endblock %}
 
 {% block content %}
-  <div class="organization-page" data-organization-form-root>
-    <form method="post" enctype="multipart/form-data" {% include 'core/_form_validation_attrs.html' with form=form %}>
-      {% csrf_token %}
-
-    {% if form.non_field_errors %}
-      <div class="alert alert-danger">{{ form.non_field_errors }}</div>
-    {% endif %}
-
-      {% if is_create %}
-        <div class="alert alert-info">
-          Create an organization profile only if you are an employee or authorized representative of the organization applying to sponsor AlmaLinux.
-          You will be listed as the initial representative.
-        </div>
-      {% endif %}
-
-      <div class="card">
-      <div class="card-header">
-        <h3 class="card-title">Branding</h3>
-      </div>
-      <div class="card-body">
-        {% include 'core/_form_field.html' with field=form.name %}
-
-        {% include 'core/_form_field.html' with field=form.website_logo %}
-
-        {% include 'core/_form_field.html' with field=form.website %}
-
-        {% include 'core/_form_field.html' with field=form.logo %}
-          {% if not is_create and organization and organization.logo %}
-            <div class="mt-2">
-              <img src="{{ organization.logo.url }}" alt="{{ organization.name }} logo" style="max-height: 120px;" />
-            </div>
-            <div class="mt-2">
-              <a href="{{ organization.logo.url }}" rel="noopener noreferrer">View current uploaded logo</a>
-            </div>
-          {% endif %}
-      </div>
-    </div>
-
-      <div class="card">
-      <div class="card-header">
-        <h3 class="card-title">Address</h3>
-      </div>
-      <div class="card-body">
-        {% include 'core/_form_field.html' with field=form.street %}
-        {% include 'core/_form_field.html' with field=form.city %}
-        {% include 'core/_form_field.html' with field=form.state %}
-        {% include 'core/_form_field.html' with field=form.postal_code %}
-        {% include 'core/_form_field.html' with field=form.country_code %}
-        {% include 'core/_form_field.html' with field=form.billing_notes %}
-      </div>
-    </div>
-
-    {% include "core/_organization_contacts_tabs.html" %}
-
-      <div class="card organization-form-footer">
-        <div class="card-body">
-          <div class="mb-0 text-muted">
-            By clicking "{% if is_create %}Create{% else %}Save{% endif %}", you acknowledge and agree that, when accepted by AlmaLinux OS Foundation, this application represents a binding
-            contract between the parties and commits the applicant to comply with all the terms and conditions of AlmaLinux OS Foundation's Bylaws and such rules and policies as the Board of Directors
-            and/or committees may from time to time adopt. Additionally, the applicant hereby acknowledges and consents to the terms set forth in the
-            <a href="{% url 'privacy-policy' %}">AlmaLinux OS Foundation Privacy Policy</a>.
-          </div>
-        </div>
-        <div class="card-footer d-flex justify-content-between align-items-center flex-wrap" style="gap: .75rem;">
-          <div>
-            {% if is_create %}
-              <a class="btn btn-secondary" href="{{ cancel_url }}" title="Cancel and discard changes">Cancel</a>
-            {% else %}
-              <a class="btn btn-secondary" href="{% url 'organization-detail' organization.pk %}" title="Cancel and discard changes">Cancel</a>
-            {% endif %}
-          </div>
-          <div>
-            <button type="submit" class="btn btn-primary" title="{% if is_create %}Create organization{% else %}Save organization changes{% endif %}">{% if is_create %}Create{% else %}Save{% endif %}</button>
-          </div>
-        </div>
-      </div>
-    </form>
+  <div
+    data-organization-form-root
+    data-organization-form-mode="{% if organization %}edit{% else %}create{% endif %}"
+    data-organization-form-api-url="{{ api_url }}"
+    data-organization-form-submit-url="{{ submit_url }}"
+    data-organization-form-cancel-url="{{ cancel_url }}"
+    data-organization-form-membership-request-url-template="{{ membership_request_url_template }}"
+    data-organization-form-representative-search-url="{{ representative_search_url }}"
+    data-organization-form-privacy-policy-url="{% url 'privacy-policy' %}"
+  >
+    <div class="text-muted">Loading organization form...</div>
   </div>
 {% endblock %}
 

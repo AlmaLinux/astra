@@ -1,3 +1,16 @@
+{
+    servers {
+        # Only Cloudflare's edge may name the client. These are Cloudflare's published ranges
+        # (https://www.cloudflare.com/ips-v4 and https://www.cloudflare.com/ips-v6, fetched
+        # 2026-12-13); update them when Cloudflare changes the lists. A request from any other
+        # address keeps its connection address as the client IP, whatever headers it sends.
+        trusted_proxies static 173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32
+        client_ip_headers CF-Connecting-IP X-Forwarded-For
+        # Read X-Forwarded-For right to left: entries left of Cloudflare's own are client-supplied.
+        trusted_proxies_strict
+    }
+}
+
 accounts.almalinux.org {
     @blocked_health {
         path /healthz /readyz
@@ -10,23 +23,14 @@ accounts.almalinux.org {
     }
     abort @blocked_scanners
 
-    @cf header CF-Connecting-IP *
-    reverse_proxy @cf 127.0.0.1:8001 127.0.0.1:8002 {
-        lb_policy least_conn
-        lb_try_duration 30s
-        lb_try_interval 250ms
-        fail_duration 5s
-        header_up X-Forwarded-For {http.request.header.CF-Connecting-IP}
-        header_up sentry-trace {http.request.header.sentry-trace}
-        header_up baggage {http.request.header.baggage}
-    }
-
     reverse_proxy 127.0.0.1:8001 127.0.0.1:8002 {
         lb_policy least_conn
         lb_try_duration 30s
         lb_try_interval 250ms
         fail_duration 5s
-        header_up X-Forwarded-For {http.request.remote.host}
+        # Exactly one entry, so the app's TRUSTED_PROXY_HOPS = 1 reads the client Caddy resolved.
+        # Caddy's default would append the Cloudflare edge address after the client's.
+        header_up X-Forwarded-For {client_ip}
         header_up sentry-trace {http.request.header.sentry-trace}
         header_up baggage {http.request.header.baggage}
     }

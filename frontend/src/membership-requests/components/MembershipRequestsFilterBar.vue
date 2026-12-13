@@ -9,6 +9,14 @@ defineProps<{
 const emit = defineEmits<{
   (event: "change", value: string): void;
 }>();
+
+const FILTER_LABELS: Record<string, string> = {
+  all: "All",
+  renewals: "Renewals",
+  sponsorships: "Sponsorships",
+  individuals: "Individuals",
+  mirrors: "Mirrors",
+};
 </script>
 
 <template>
@@ -23,7 +31,7 @@ const emit = defineEmits<{
       @change="emit('change', ($event.target as HTMLSelectElement).value)"
     >
       <option v-for="option in options" :key="option.value" :value="option.value">
-        {{ option.label }}{{ option.count >= 0 ? ` (${option.count})` : '' }}
+        {{ FILTER_LABELS[option.value] ?? option.value }}{{ option.count >= 0 ? ` (${option.count})` : '' }}
       </option>
     </select>
   </form>

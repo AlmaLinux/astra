@@ -6,8 +6,6 @@
 
 {% block extra_head %}
   {{ block.super }}
-  <meta name="sentry-replay-disabled" content="true">
-  {% vite_hmr_client %}
   {% vite_asset 'src/entrypoints/registration.ts' %}
 {% endblock %}
 
@@ -18,14 +16,12 @@
 {% block content %}
 <div
   data-register-root=""
-  data-sentry-replay-disabled=""
-  data-register-api-url="{{ register_api_url }}"
   data-register-login-url="{{ register_login_url }}"
   data-register-register-url="{{ register_register_url }}"
   data-register-submit-url="{{ register_submit_url }}"
-  data-register-csrf-token="{{ register_csrf_token }}"
+  data-register-csrf-token="{{ csrf_token }}"
 >
-  <script type="application/json" data-registration-initial-payload>{{ register_initial_payload_json|safe }}</script>
+  {{ register_initial_payload|json_script:"registration-initial-payload" }}
   <div class="text-muted">Loading registration form...</div>
 </div>
 {% endblock %}

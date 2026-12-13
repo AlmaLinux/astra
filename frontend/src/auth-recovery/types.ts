@@ -1,23 +1,13 @@
-type AuthRecoveryWidget = "text" | "email" | "password" | "hidden";
+import { readDatasetString } from "../shared/dataset";
+import { readJsonScript } from "../shared/jsonScript";
+import { normalizeServerForm, type ServerForm, type ServerFormApiPayload, type ServerFormField } from "../shared/serverForm";
 
-export interface AuthRecoveryFormField {
-  name: string;
-  id: string;
-  widget: AuthRecoveryWidget;
-  value: string;
-  required: boolean;
-  disabled: boolean;
-  errors: string[];
-  attrs: Record<string, string>;
-}
+type AuthRecoveryFormField = ServerFormField<"text" | "email" | "password" | "hidden">;
 
-export interface AuthRecoveryFormPayload {
-  isBound: boolean;
-  nonFieldErrors: string[];
-  fields: AuthRecoveryFormField[];
-}
+type AuthRecoveryFormPayload = ServerForm<AuthRecoveryFormField>;
 
-export interface PasswordResetRequestPayload {
+/** Payload of the pages whose only data is the form: password reset request, password expired, OTP sync. */
+export interface AuthRecoveryFormPagePayload {
   form: AuthRecoveryFormPayload;
 }
 
@@ -27,32 +17,7 @@ export interface PasswordResetConfirmPayload {
   form: AuthRecoveryFormPayload;
 }
 
-export interface PasswordExpiredPayload {
-  form: AuthRecoveryFormPayload;
-}
-
-export interface OtpSyncPayload {
-  form: AuthRecoveryFormPayload;
-}
-
-interface AuthRecoveryFormApiPayload {
-  is_bound: boolean;
-  non_field_errors: string[];
-  fields: Array<{
-    name: string;
-    id: string;
-    widget: AuthRecoveryWidget;
-    value: string;
-    required: boolean;
-    disabled: boolean;
-    errors: string[];
-    attrs: Record<string, string>;
-  }>;
-}
-
-interface PasswordResetRequestApiPayload {
-  form: AuthRecoveryFormApiPayload;
-}
+type AuthRecoveryFormApiPayload = ServerFormApiPayload<AuthRecoveryFormField>;
 
 interface PasswordResetConfirmApiPayload {
   username: string;
@@ -60,167 +25,64 @@ interface PasswordResetConfirmApiPayload {
   form: AuthRecoveryFormApiPayload;
 }
 
-interface PasswordExpiredApiPayload {
-  form: AuthRecoveryFormApiPayload;
-}
-
-interface OtpSyncApiPayload {
-  form: AuthRecoveryFormApiPayload;
-}
-
-export interface PasswordResetRequestBootstrap {
-  apiUrl: string;
+export interface AuthRecoveryFormPageBootstrap {
   submitUrl: string;
   loginUrl: string;
   csrfToken?: string;
-  initialPayload: PasswordResetRequestPayload | null;
+  payload: AuthRecoveryFormPagePayload;
 }
 
 export interface PasswordResetConfirmBootstrap {
-  apiUrl: string;
   submitUrl: string;
   loginUrl: string;
   token: string;
   csrfToken?: string;
-  initialPayload: PasswordResetConfirmPayload | null;
+  payload: PasswordResetConfirmPayload;
 }
 
-export interface PasswordExpiredBootstrap {
-  apiUrl: string;
-  submitUrl: string;
-  loginUrl: string;
-  csrfToken?: string;
-  initialPayload: PasswordExpiredPayload | null;
-}
+const PAYLOAD_SELECTOR = "#auth-recovery-initial-payload";
 
-export interface OtpSyncBootstrap {
-  apiUrl: string;
-  submitUrl: string;
-  loginUrl: string;
-  csrfToken?: string;
-  initialPayload: OtpSyncPayload | null;
-}
-
-function normalizeFormPayload(payload: AuthRecoveryFormApiPayload): AuthRecoveryFormPayload {
-  return {
-    isBound: payload.is_bound,
-    nonFieldErrors: payload.non_field_errors,
-    fields: payload.fields.map((field) => ({
-      name: field.name,
-      id: field.id,
-      widget: field.widget,
-      value: field.value,
-      required: field.required,
-      disabled: field.disabled,
-      errors: field.errors,
-      attrs: field.attrs,
-    })),
-  };
-}
-
-function readInitialPayload<TApiPayload, TPayload>(
-  root: HTMLElement,
-  normalizer: (payload: TApiPayload) => TPayload,
-): TPayload | null {
-  const script = root.querySelector<HTMLScriptElement>("script[data-auth-recovery-initial-payload]");
-  if (!script?.textContent) {
+/**
+ * Reads a form-only page's bootstrap. `prefix` is the camel-cased data attribute prefix, e.g.
+ * "authRecoveryOtpSync" for `data-auth-recovery-otp-sync-submit-url`.
+ */
+function readFormPageBootstrap(root: HTMLElement, prefix: string): AuthRecoveryFormPageBootstrap | null {
+  const submitUrl = readDatasetString(root.dataset[`${prefix}SubmitUrl`]);
+  const loginUrl = readDatasetString(root.dataset[`${prefix}LoginUrl`]);
+  const csrfToken = readDatasetString(root.dataset[`${prefix}CsrfToken`]);
+  const payload = readJsonScript<{ form: AuthRecoveryFormApiPayload }>(root, PAYLOAD_SELECTOR);
+  if (!submitUrl || !loginUrl || payload === null) {
     return null;
   }
-  return normalizer(JSON.parse(script.textContent) as TApiPayload);
+  return { submitUrl, loginUrl, csrfToken, payload: { form: normalizeServerForm(payload.form) } };
 }
 
-function normalizePasswordResetRequestPayload(payload: PasswordResetRequestApiPayload): PasswordResetRequestPayload {
-  return { form: normalizeFormPayload(payload.form) };
+export function readPasswordResetRequestBootstrap(root: HTMLElement): AuthRecoveryFormPageBootstrap | null {
+  return readFormPageBootstrap(root, "authRecoveryPasswordReset");
 }
 
-function normalizePasswordResetConfirmPayload(payload: PasswordResetConfirmApiPayload): PasswordResetConfirmPayload {
-  return {
-    username: payload.username,
-    hasOtp: payload.has_otp,
-    form: normalizeFormPayload(payload.form),
-  };
+export function readPasswordExpiredBootstrap(root: HTMLElement): AuthRecoveryFormPageBootstrap | null {
+  return readFormPageBootstrap(root, "authRecoveryPasswordExpired");
 }
 
-function normalizePasswordExpiredPayload(payload: PasswordExpiredApiPayload): PasswordExpiredPayload {
-  return { form: normalizeFormPayload(payload.form) };
-}
-
-function normalizeOtpSyncPayload(payload: OtpSyncApiPayload): OtpSyncPayload {
-  return { form: normalizeFormPayload(payload.form) };
-}
-
-async function fetchPayload<TApiPayload, TPayload>(apiUrl: string, errorMessage: string, normalizer: (payload: TApiPayload) => TPayload): Promise<TPayload> {
-  const response = await fetch(apiUrl, {
-    headers: { Accept: "application/json" },
-    credentials: "same-origin",
-  });
-  if (!response.ok) {
-    throw new Error(errorMessage);
-  }
-  return normalizer((await response.json()) as TApiPayload);
-}
-
-export function fetchPasswordResetRequestPayload(apiUrl: string): Promise<PasswordResetRequestPayload> {
-  return fetchPayload(apiUrl, "Unable to load password reset form.", normalizePasswordResetRequestPayload);
-}
-
-export function fetchPasswordResetConfirmPayload(apiUrl: string): Promise<PasswordResetConfirmPayload> {
-  return fetchPayload(apiUrl, "Unable to load password reset confirmation form.", normalizePasswordResetConfirmPayload);
-}
-
-export function fetchPasswordExpiredPayload(apiUrl: string): Promise<PasswordExpiredPayload> {
-  return fetchPayload(apiUrl, "Unable to load password expired form.", normalizePasswordExpiredPayload);
-}
-
-export function fetchOtpSyncPayload(apiUrl: string): Promise<OtpSyncPayload> {
-  return fetchPayload(apiUrl, "Unable to load OTP sync form.", normalizeOtpSyncPayload);
-}
-
-export function readPasswordResetRequestBootstrap(root: HTMLElement): PasswordResetRequestBootstrap | null {
-  const apiUrl = String(root.dataset.authRecoveryPasswordResetApiUrl || "").trim();
-  const submitUrl = String(root.dataset.authRecoveryPasswordResetSubmitUrl || "").trim();
-  const loginUrl = String(root.dataset.authRecoveryPasswordResetLoginUrl || "").trim();
-  const csrfToken = String(root.dataset.authRecoveryPasswordResetCsrfToken || "").trim();
-  const initialPayload = readInitialPayload(root, normalizePasswordResetRequestPayload);
-  if (!submitUrl || !loginUrl || (!apiUrl && initialPayload === null)) {
-    return null;
-  }
-  return { apiUrl, submitUrl, loginUrl, csrfToken, initialPayload };
+export function readOtpSyncBootstrap(root: HTMLElement): AuthRecoveryFormPageBootstrap | null {
+  return readFormPageBootstrap(root, "authRecoveryOtpSync");
 }
 
 export function readPasswordResetConfirmBootstrap(root: HTMLElement): PasswordResetConfirmBootstrap | null {
-  const apiUrl = String(root.dataset.authRecoveryPasswordResetConfirmApiUrl || "").trim();
-  const submitUrl = String(root.dataset.authRecoveryPasswordResetConfirmSubmitUrl || "").trim();
-  const loginUrl = String(root.dataset.authRecoveryPasswordResetConfirmLoginUrl || "").trim();
-  const token = String(root.dataset.authRecoveryPasswordResetConfirmToken || "").trim();
-  const csrfToken = String(root.dataset.authRecoveryPasswordResetConfirmCsrfToken || "").trim();
-  const initialPayload = readInitialPayload(root, normalizePasswordResetConfirmPayload);
-  if (!submitUrl || !loginUrl || !token || (!apiUrl && initialPayload === null)) {
+  const submitUrl = readDatasetString(root.dataset.authRecoveryPasswordResetConfirmSubmitUrl);
+  const loginUrl = readDatasetString(root.dataset.authRecoveryPasswordResetConfirmLoginUrl);
+  const token = readDatasetString(root.dataset.authRecoveryPasswordResetConfirmToken);
+  const csrfToken = readDatasetString(root.dataset.authRecoveryPasswordResetConfirmCsrfToken);
+  const payload = readJsonScript<PasswordResetConfirmApiPayload>(root, PAYLOAD_SELECTOR);
+  if (!submitUrl || !loginUrl || !token || payload === null) {
     return null;
   }
-  return { apiUrl, submitUrl, loginUrl, token, csrfToken, initialPayload };
-}
-
-export function readPasswordExpiredBootstrap(root: HTMLElement): PasswordExpiredBootstrap | null {
-  const apiUrl = String(root.dataset.authRecoveryPasswordExpiredApiUrl || "").trim();
-  const submitUrl = String(root.dataset.authRecoveryPasswordExpiredSubmitUrl || "").trim();
-  const loginUrl = String(root.dataset.authRecoveryPasswordExpiredLoginUrl || "").trim();
-  const csrfToken = String(root.dataset.authRecoveryPasswordExpiredCsrfToken || "").trim();
-  const initialPayload = readInitialPayload(root, normalizePasswordExpiredPayload);
-  if (!submitUrl || !loginUrl || (!apiUrl && initialPayload === null)) {
-    return null;
-  }
-  return { apiUrl, submitUrl, loginUrl, csrfToken, initialPayload };
-}
-
-export function readOtpSyncBootstrap(root: HTMLElement): OtpSyncBootstrap | null {
-  const apiUrl = String(root.dataset.authRecoveryOtpSyncApiUrl || "").trim();
-  const submitUrl = String(root.dataset.authRecoveryOtpSyncSubmitUrl || "").trim();
-  const loginUrl = String(root.dataset.authRecoveryOtpSyncLoginUrl || "").trim();
-  const csrfToken = String(root.dataset.authRecoveryOtpSyncCsrfToken || "").trim();
-  const initialPayload = readInitialPayload(root, normalizeOtpSyncPayload);
-  if (!submitUrl || !loginUrl || (!apiUrl && initialPayload === null)) {
-    return null;
-  }
-  return { apiUrl, submitUrl, loginUrl, csrfToken, initialPayload };
+  return {
+    submitUrl,
+    loginUrl,
+    token,
+    csrfToken,
+    payload: { username: payload.username, hasOtp: payload.has_otp, form: normalizeServerForm(payload.form) },
+  };
 }

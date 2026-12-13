@@ -7,14 +7,10 @@ from django.urls import reverse
 from python_freeipa.exceptions import BadRequest
 
 from core.freeipa.user import FreeIPAUser
+from core.tests.utils_test_data import login_as_freeipa
 
 
 class AdminIPAUserNoOpSaveTests(TestCase):
-    def _login_as_freeipa_admin(self, username: str = "alex") -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def test_admin_user_change_noop_does_not_500(self) -> None:
         """Submitting an unchanged admin user form should not 500.
 
@@ -34,7 +30,7 @@ class AdminIPAUserNoOpSaveTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_admin(username)
+        login_as_freeipa(self.client, username)
 
         def fake_retry(get_client, fn):
             class DummyClient:

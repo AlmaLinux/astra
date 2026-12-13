@@ -14,8 +14,6 @@ const bootstrap: MembershipSponsorsBootstrap = {
   apiUrl: "/api/v1/membership/sponsors",
   pageSize: 25,
   initialQ: "",
-  organizationDetailUrlTemplate: "/organization/__organization_id__/",
-  userProfileUrlTemplate: "/user/__username__/",
 };
 
 describe("MembershipSponsorsPage", () => {
@@ -28,8 +26,8 @@ describe("MembershipSponsorsPage", () => {
       return new Response(
         JSON.stringify({
           draw: 1,
-          recordsTotal: 1,
-          recordsFiltered: 1,
+          records_total: 1,
+          records_filtered: 1,
           data: [
             {
               membership_id: 17,
@@ -40,15 +38,13 @@ describe("MembershipSponsorsPage", () => {
               representative: {
                 username: "repuser",
                 full_name: "Representative User",
-                display_label: "Representative User (repuser)",
               },
               sponsorship_level: "Gold Sponsor",
               dues_usd: 20000,
               dues_reason: null,
               days_left: 5,
               is_expiring_soon: true,
-              expires_display: "2026-04-28 (5 days left)",
-              expires_at_order: "2026-04-28 23:59:59",
+              expires_at: "2026-04-28T23:59:59+00:00",
             },
           ],
         }),
@@ -78,8 +74,8 @@ describe("MembershipSponsorsPage", () => {
       return new Response(
         JSON.stringify({
           draw: 1,
-          recordsTotal: 0,
-          recordsFiltered: 0,
+          records_total: 0,
+          records_filtered: 0,
           data: [],
         }),
       );
@@ -124,20 +120,47 @@ describe("MembershipSponsorsPage", () => {
     expect(wrapper.find('[data-colvis-toggle]').exists()).toBe(true);
   });
 
+  it("drops the previous rows when a reload fails, so they can't pass for the new page", async () => {
+    const sponsorRow = {
+      membership_id: 17,
+      organization: { id: 42, name: "Sponsor Org" },
+      representative: { username: "", full_name: "" },
+      sponsorship_level: "Gold Sponsor",
+      dues_usd: 20000,
+      dues_reason: null,
+      days_left: 5,
+      is_expiring_soon: false,
+      expires_at: "2026-04-28T23:59:59+00:00",
+    };
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ draw: 1, records_total: 1, records_filtered: 1, data: [sponsorRow] })))
+      .mockResolvedValueOnce(new Response("<html>Server Error</html>", { status: 500 })));
+
+    const wrapper = mount(MembershipSponsorsPage, { props: { bootstrap } });
+    await flushPromises();
+    expect(wrapper.text()).toContain("Sponsor Org");
+
+    await wrapper.get('input[name="q"]').setValue("other");
+    await wrapper.get("form[data-sponsors-search-form]").trigger("submit");
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("Failed to load sponsors.");
+    expect(wrapper.text()).not.toContain("Sponsor Org");
+  });
+
   it("shows and exports the dues amount and adjustment reason", async () => {
     const sponsorRow = {
       organization: { id: 42, name: "Sponsor Org" },
-      representative: { username: "", full_name: "", display_label: "" },
+      representative: { username: "", full_name: "" },
       sponsorship_level: "Gold Sponsor",
       days_left: 5,
       is_expiring_soon: false,
-      expires_display: "2026-04-28 (5 days left)",
-      expires_at_order: "2026-04-28 23:59:59",
+      expires_at: "2026-04-28T23:59:59+00:00",
     };
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
       draw: 1,
-      recordsTotal: 2,
-      recordsFiltered: 2,
+      records_total: 2,
+      records_filtered: 2,
       data: [
         { ...sponsorRow, membership_id: 1, dues_usd: 5000, dues_reason: "Hosting \"in-kind\"" },
         { ...sponsorRow, membership_id: 2, dues_usd: 20000, dues_reason: null },

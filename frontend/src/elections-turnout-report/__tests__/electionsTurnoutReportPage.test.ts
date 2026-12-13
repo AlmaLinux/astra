@@ -13,7 +13,6 @@ function flushPromises(): Promise<void> {
 const bootstrap: ElectionsTurnoutReportBootstrap = {
   apiUrl: "/api/v1/elections/reports/turnout/detail",
   electionsUrl: "/elections/",
-  electionDetailUrlTemplate: "/elections/123456789/",
 };
 
 describe("ElectionsTurnoutReportPage", () => {

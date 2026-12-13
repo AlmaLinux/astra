@@ -14,10 +14,6 @@ from core.forms_membership import MembershipRequestForm, MembershipRequestUpdate
 from core.forms_organizations import OrganizationEditForm
 
 
-class _ValidationProbeForm(StyledForm):
-    required_value = forms.CharField(required=True)
-
-
 class _TextareaProbeForm(StyledForm):
     notes = forms.CharField(max_length=5, widget=forms.Textarea)
 
@@ -75,14 +71,3 @@ class FormsStylingSSOTTests(TestCase):
             for field in form:
                 with self.subTest(form=type(form).__name__, field=field.name):
                     self.assertIn('class="form-label', field.label_tag())
-
-    def test_styled_form_exposes_bootstrap_validation_classes(self) -> None:
-        unbound_form = _ValidationProbeForm()
-        self.assertEqual(unbound_form.bootstrap_validation_css_classes, "needs-validation")
-
-        invalid_bound_form = _ValidationProbeForm(data={"required_value": ""})
-        self.assertFalse(invalid_bound_form.is_valid())
-        self.assertEqual(
-            invalid_bound_form.bootstrap_validation_css_classes,
-            "needs-validation was-validated",
-        )

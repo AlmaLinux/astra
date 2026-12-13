@@ -3,16 +3,13 @@ from __future__ import annotations
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
+
+from core.tests.utils_test_data import login_as_freeipa
 
 
 class SettingsShellApiTests(TestCase):
-    def _login_as_freeipa_user(self, username: str = "alice") -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def _fake_user(self) -> SimpleNamespace:
         return SimpleNamespace(
             username="alice",
@@ -29,31 +26,56 @@ class SettingsShellApiTests(TestCase):
         )
 
     def test_settings_page_bootstrap_uses_canonical_detail_endpoint(self) -> None:
-        self._login_as_freeipa_user()
-        otp_client = SimpleNamespace(otptoken_find=lambda **_kwargs: {"result": []})
+        login_as_freeipa(self.client, "alice")
 
         with (
             patch("core.views_settings._get_full_user", autospec=True, return_value=self._fake_user()),
             patch("core.views_settings.has_enabled_agreements", autospec=True, return_value=False),
-            patch("core.views_settings._get_freeipa_client", autospec=True, return_value=otp_client),
+            patch("core.views_settings.FreeIPAUser.otp_tokens", autospec=True, return_value=[]),
         ):
             page_response = self.client.get(f'{reverse("settings")}?tab=security')
             api_response = self.client.get(f'{reverse("api-settings-detail")}?tab=security')
 
         self.assertEqual(page_response.status_code, 200)
         self.assertContains(page_response, 'data-settings-root=""')
-        self.assertContains(
-            page_response,
-            f'data-settings-api-url="{reverse("api-settings-detail")}?tab=security"',
-        )
-        self.assertContains(page_response, f'data-settings-submit-url="{reverse("settings")}"')
+        self.assertContains(page_response, f'data-settings-api-url="{reverse("api-settings-detail")}"')
         self.assertNotContains(page_response, 'id="id_current_password"')
+        # Every settings form submits to an /api/v1/ endpoint, never back to a page route.
+        route_config = page_response.context["settings_route_config"]
+        self.assertEqual(route_config["profile_submit_url"], reverse("api-settings-profile"))
+        self.assertEqual(route_config["emails_submit_url"], reverse("api-settings-emails"))
+        self.assertEqual(route_config["keys_submit_url"], reverse("api-settings-keys"))
+        self.assertEqual(route_config["password_submit_url"], reverse("api-settings-password"))
+        self.assertEqual(route_config["privacy_submit_url"], reverse("api-settings-privacy"))
+        self.assertEqual(route_config["agreement_sign_url"], reverse("api-settings-agreement-sign"))
+        self.assertEqual(route_config["otp_add_url"], reverse("api-settings-otp-add"))
+        self.assertEqual(route_config["otp_confirm_url"], reverse("api-settings-otp-confirm"))
+        self.assertEqual(route_config["otp_enable_url"], reverse("api-settings-otp-enable"))
+        self.assertEqual(route_config["otp_disable_url"], reverse("api-settings-otp-disable"))
+        self.assertEqual(route_config["otp_delete_url"], reverse("api-settings-otp-delete"))
+        self.assertEqual(route_config["otp_rename_url"], reverse("api-settings-otp-rename"))
+        self.assertEqual(route_config["avatar_upload_url"], reverse("api-settings-avatar-upload"))
+        self.assertEqual(route_config["avatar_delete_url"], reverse("api-settings-avatar-delete"))
+        self.assertEqual(
+            route_config["account_deletion_submit_url"],
+            reverse("api-settings-account-deletion-request"),
+        )
+        self.assertEqual(
+            route_config["account_deletion_cancel_url"],
+            reverse("api-settings-account-deletion-cancel"),
+        )
+        self.assertEqual(
+            route_config["membership_terminate_url_template"],
+            reverse("api-settings-membership-terminate", kwargs={"membership_type_code": "__membership_type_code__"}),
+        )
 
         self.assertEqual(api_response.status_code, 200)
         payload = api_response.json()
         self.assertEqual(payload["active_tab"], "security")
         self.assertEqual(payload["tabs"], ["profile", "emails", "keys", "security", "privacy", "membership"])
         self.assertIn("password", payload["security"])
+        # The new token's secret/URI/QR come back from the OTP add API, not the detail payload.
+        self.assertEqual(set(payload["security"]["otp_confirm"]), {"form"})
         self.assertNotIn("submit_url", payload)
         self.assertNotIn("settings_url", payload)
         self.assertNotIn("tab_labels", payload)
@@ -61,7 +83,7 @@ class SettingsShellApiTests(TestCase):
 
     def test_settings_profile_select_value_is_the_selected_option(self) -> None:
         # The Vue page preselects the option whose value equals field.value, so it must be a string.
-        self._login_as_freeipa_user()
+        login_as_freeipa(self.client, "alice")
 
         with (
             patch("core.views_settings._get_full_user", autospec=True, return_value=self._fake_user()),
@@ -74,23 +96,41 @@ class SettingsShellApiTests(TestCase):
         self.assertEqual(fields["country_code"]["widget"], "select")
         self.assertEqual(fields["country_code"]["value"], "US")
 
+    def test_settings_profile_avatar_manage_url_follows_first_avatar_provider(self) -> None:
+        login_as_freeipa(self.client, "alice")
+        cases = [
+            (("avatar.providers.LibRAvatarProvider", "avatar.providers.GravatarAvatarProvider"), "https://www.libravatar.org/"),
+            (("avatar.providers.GravatarAvatarProvider", "avatar.providers.DefaultAvatarProvider"), "https://gravatar.com/"),
+        ]
+
+        for providers, expected_url in cases:
+            with (
+                self.subTest(providers=providers),
+                override_settings(AVATAR_PROVIDERS=providers),
+                patch("core.views_settings._get_full_user", autospec=True, return_value=self._fake_user()),
+                patch("core.views_settings.has_enabled_agreements", autospec=True, return_value=False),
+            ):
+                response = self.client.get(f'{reverse("api-settings-detail")}?tab=profile')
+
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["profile"]["avatar_manage_url"], expected_url)
+
     def test_settings_detail_api_rejects_non_get(self) -> None:
-        self._login_as_freeipa_user()
+        login_as_freeipa(self.client, "alice")
 
         response = self.client.post(reverse("api-settings-detail"))
 
         self.assertEqual(response.status_code, 405)
-        self.assertJSONEqual(response.content, {"error": "Method not allowed."})
+        self.assertJSONEqual(response.content, {"ok": False, "error": "Method not allowed."})
         self.assertEqual(response["Cache-Control"], "private, no-cache")
 
     def test_settings_detail_api_builds_json_without_rendering_shell(self) -> None:
-        self._login_as_freeipa_user()
-        otp_client = SimpleNamespace(otptoken_find=lambda **_kwargs: {"result": []})
+        login_as_freeipa(self.client, "alice")
 
         with (
             patch("core.views_settings._get_full_user", autospec=True, return_value=self._fake_user()),
             patch("core.views_settings.has_enabled_agreements", autospec=True, return_value=False),
-            patch("core.views_settings._get_freeipa_client", autospec=True, return_value=otp_client),
+            patch("core.views_settings.FreeIPAUser.otp_tokens", autospec=True, return_value=[]),
             patch("core.views_settings.render", autospec=True, side_effect=AssertionError("render should not be called")),
         ):
             response = self.client.get(f'{reverse("api-settings-detail")}?tab=security')
@@ -100,3 +140,62 @@ class SettingsShellApiTests(TestCase):
         self.assertEqual(payload["active_tab"], "security")
         self.assertIn("security", payload)
         self.assertEqual(response["Cache-Control"], "private, no-cache")
+
+    def test_settings_detail_security_lists_otp_tokens_from_a_single_lookup(self) -> None:
+        login_as_freeipa(self.client, "alice")
+        raw_tokens = [
+            {"ipatokenuniqueid": ["tok-b"], "description": ["Phone"], "ipatokendisabled": [False]},
+            {"ipatokenuniqueid": ["tok-a"], "description": ["laptop"], "ipatokendisabled": ["TRUE"]},
+            {"ipatokenuniqueid": ["tok-c"]},
+        ]
+
+        with (
+            patch("core.views_settings._get_full_user", autospec=True, return_value=self._fake_user()),
+            patch("core.views_settings.has_enabled_agreements", autospec=True, return_value=False),
+            patch("core.views_settings.FreeIPAUser.otp_tokens", autospec=True, return_value=raw_tokens) as otp_tokens,
+        ):
+            response = self.client.get(f'{reverse("api-settings-detail")}?tab=security')
+
+        self.assertEqual(response.status_code, 200)
+        security = response.json()["security"]
+        self.assertTrue(security["using_otp"])
+        # Sorted by name; FreeIPA's list-wrapped booleans are parsed, not truth-tested.
+        self.assertEqual(
+            security["otp_tokens"],
+            [
+                {"description": "", "unique_id": "tok-c", "disabled": False},
+                {"description": "laptop", "unique_id": "tok-a", "disabled": True},
+                {"description": "Phone", "unique_id": "tok-b", "disabled": False},
+            ],
+        )
+        otp_tokens.assert_called_once_with("alice")
+
+    def test_settings_detail_security_survives_otp_lookup_failure(self) -> None:
+        login_as_freeipa(self.client, "alice")
+
+        with (
+            patch("core.views_settings._get_full_user", autospec=True, return_value=self._fake_user()),
+            patch("core.views_settings.has_enabled_agreements", autospec=True, return_value=False),
+            patch(
+                "core.views_settings.FreeIPAUser.otp_tokens", autospec=True, side_effect=RuntimeError("otp api down")
+            ),
+        ):
+            response = self.client.get(f'{reverse("api-settings-detail")}?tab=security')
+
+        self.assertEqual(response.status_code, 200)
+        security = response.json()["security"]
+        self.assertFalse(security["using_otp"])
+        self.assertEqual(security["otp_tokens"], [])
+
+    def test_settings_detail_unknown_agreement_returns_json_404(self) -> None:
+        login_as_freeipa(self.client, "alice")
+
+        with (
+            patch("core.views_settings._get_full_user", autospec=True, return_value=self._fake_user()),
+            patch("core.views_settings.has_enabled_agreements", autospec=True, return_value=True),
+            patch("core.views_settings.list_agreements_for_user", autospec=True, return_value=[]),
+        ):
+            response = self.client.get(f'{reverse("api-settings-detail")}?tab=agreements&agreement=missing')
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.json(), {"ok": False, "error": "Agreement not found."})

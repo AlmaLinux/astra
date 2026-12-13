@@ -8,10 +8,11 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from core.management.commands.elections_reset import _dt
+from core.freeipa.e2e_registry import get_e2e_service_client
+from core.management.commands.elections_reset import MANAGER_USERNAME, VIEWER_USERNAME, _dt
 from core.models import AuditLogEntry, Ballot, Candidate, Election, FreeIPAPermissionGrant, VotingCredential
 from core.permissions import ASTRA_ADD_ELECTION
-from core.tests.utils_test_data import ensure_core_categories
+from core.tests.utils_test_data import ensure_core_categories, login_as_freeipa
 from core.tokens import election_chain_next_hash, election_genesis_chain_hash
 
 
@@ -21,16 +22,24 @@ class ElectionsResetCommandTests(TestCase):
         super().setUpTestData()
         ensure_core_categories()
 
-    def _login_as_freeipa(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def _run_reset(self) -> dict[str, object]:
         call_command("auth_profile_reset")
         stdout = io.StringIO()
         call_command("elections_reset", stdout=stdout)
         return json.loads(stdout.getvalue())
+
+    @override_settings(
+        ASTRA_E2E_MODE=True,
+        ASTRA_E2E_FAKE_FREEIPA_ENABLED=True,
+        SELF_SERVICE_ADDRESS_COUNTRY_ATTR="fasstatusnote",
+    )
+    def test_command_seeds_actor_countries_in_the_configured_attribute(self) -> None:
+        self._run_reset()
+
+        client = get_e2e_service_client()
+        for username in (VIEWER_USERNAME, MANAGER_USERNAME):
+            with self.subTest(username):
+                self.assertEqual(client.user_show(username)["result"].get("fasstatusnote"), ["US"])
 
     @override_settings(ASTRA_E2E_MODE=False, ASTRA_E2E_FAKE_FREEIPA_ENABLED=False)
     def test_command_rejects_runs_outside_fake_freeipa_e2e_mode(self) -> None:
@@ -144,7 +153,7 @@ class ElectionsResetCommandTests(TestCase):
             AuditLogEntry.objects.filter(election=tallied_election, event_type="ballot_submitted").exists()
         )
 
-        self._login_as_freeipa(viewer_username)
+        login_as_freeipa(self.client, viewer_username)
         viewer_list_response = self.client.get(reverse("api-elections"), HTTP_ACCEPT="application/json")
         self.assertEqual(viewer_list_response.status_code, 200)
         viewer_names = [item["name"] for item in viewer_list_response.json()["items"]]
@@ -171,7 +180,7 @@ class ElectionsResetCommandTests(TestCase):
         open_candidates = open_candidates_response.json()["candidates"]["items"]
         self.assertEqual([candidate["username"] for candidate in open_candidates], ["alice", "bob"])
 
-        self._login_as_freeipa(manager_username)
+        login_as_freeipa(self.client, manager_username)
         manager_list_response = self.client.get(reverse("api-elections"), HTTP_ACCEPT="application/json")
         self.assertEqual(manager_list_response.status_code, 200)
         manager_names = [item["name"] for item in manager_list_response.json()["items"]]
@@ -201,7 +210,6 @@ class ElectionsResetCommandTests(TestCase):
         self.assertEqual(closed_verify_response.status_code, 200)
         closed_verify_payload = closed_verify_response.json()
         self.assertEqual(closed_verify_payload["election_status"], "closed")
-        self.assertTrue(closed_verify_payload["is_final_ballot"])
         self.assertFalse(closed_verify_payload["is_superseded"])
 
         tallied_verify_response = self.client.get(
@@ -212,7 +220,6 @@ class ElectionsResetCommandTests(TestCase):
         self.assertEqual(tallied_verify_response.status_code, 200)
         tallied_verify_payload = tallied_verify_response.json()
         self.assertEqual(tallied_verify_payload["election_status"], "tallied")
-        self.assertTrue(tallied_verify_payload["is_final_ballot"])
         self.assertFalse(tallied_verify_payload["is_superseded"])
 
         superseded_verify_response = self.client.get(
@@ -223,7 +230,6 @@ class ElectionsResetCommandTests(TestCase):
         self.assertEqual(superseded_verify_response.status_code, 200)
         superseded_verify_payload = superseded_verify_response.json()
         self.assertEqual(superseded_verify_payload["election_status"], "tallied")
-        self.assertFalse(superseded_verify_payload["is_final_ballot"])
         self.assertTrue(superseded_verify_payload["is_superseded"])
 
     @override_settings(ASTRA_E2E_MODE=True, ASTRA_E2E_FAKE_FREEIPA_ENABLED=True)
@@ -232,10 +238,10 @@ class ElectionsResetCommandTests(TestCase):
         manager_username = payload["actors"]["manager"]["username"]
         draft_election_id = payload["elections"]["draft_manager_election"]["id"]
 
-        self._login_as_freeipa(manager_username)
+        login_as_freeipa(self.client, manager_username)
 
         candidate_response = self.client.get(
-            reverse("election-eligible-users-search", args=[draft_election_id]),
+            reverse("api-election-eligible-users-search", args=[draft_election_id]),
             {
                 "q": "regular18",
                 "eligible_group_cn": "wave6-e2e-electorate",
@@ -243,7 +249,7 @@ class ElectionsResetCommandTests(TestCase):
             HTTP_ACCEPT="application/json",
         )
         nominator_response = self.client.get(
-            reverse("election-nomination-users-search", args=[draft_election_id]),
+            reverse("api-election-nomination-users-search", args=[draft_election_id]),
             {
                 "q": "regular19",
             },
@@ -253,12 +259,12 @@ class ElectionsResetCommandTests(TestCase):
         self.assertEqual(candidate_response.status_code, 200)
         self.assertEqual(nominator_response.status_code, 200)
         self.assertEqual(
-            candidate_response.json()["results"],
-            [{"id": "regular18", "text": "Regular 18 User (regular18)"}],
+            candidate_response.json()["users"],
+            [{"username": "regular18", "full_name": "Regular 18 User"}],
         )
         self.assertEqual(
-            nominator_response.json()["results"],
-            [{"id": "regular19", "text": "Regular 19 User (regular19)"}],
+            nominator_response.json()["users"],
+            [{"username": "regular19", "full_name": "Regular 19 User"}],
         )
 
     @override_settings(ASTRA_E2E_MODE=True, ASTRA_E2E_FAKE_FREEIPA_ENABLED=True)
@@ -318,7 +324,7 @@ class ElectionsResetCommandTests(TestCase):
             payload["scenarios"]["elections-start-large-electorate-progress"]["route_target"],
         )
 
-        self._login_as_freeipa(payload["actors"]["manager"]["username"])
+        login_as_freeipa(self.client, payload["actors"]["manager"]["username"])
         vote_response = self.client.get(payload["routes"]["open_vote"], HTTP_ACCEPT="text/html")
         self.assertEqual(vote_response.status_code, 200)
         self.assertContains(vote_response, "data-election-vote-root", html=False)
@@ -333,11 +339,10 @@ class ElectionsResetCommandTests(TestCase):
 
         edit_response = self.client.get(payload["routes"]["edit_draft"], HTTP_ACCEPT="text/html")
         self.assertEqual(edit_response.status_code, 200)
-        self.assertContains(edit_response, "Save Draft", html=False)
-        self.assertContains(edit_response, "data-election-start-automation-root", html=False)
-        self.assertContains(edit_response, "data-election-auto-start-api-url", html=False)
+        self.assertContains(edit_response, "data-election-edit-root", html=False)
+        self.assertContains(edit_response, "data-election-edit-auto-start-api-url", html=False)
 
-        self._login_as_freeipa(payload["actors"]["viewer"]["username"])
+        login_as_freeipa(self.client, payload["actors"]["viewer"]["username"])
         detail_response = self.client.get(
             reverse("api-election-detail-page", args=[payload["elections"]["detail_open_election"]["id"]]),
             HTTP_ACCEPT="application/json",
@@ -439,7 +444,7 @@ class ElectionsResetCommandTests(TestCase):
             ],
         )
 
-        self._login_as_freeipa(second_payload["actors"]["manager"]["username"])
+        login_as_freeipa(self.client, second_payload["actors"]["manager"]["username"])
         tallied_detail_response = self.client.get(
             reverse("api-election-detail-page", args=[reconverged_tallied_election.id]),
             HTTP_ACCEPT="application/json",

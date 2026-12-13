@@ -9,6 +9,7 @@ from django.utils import timezone
 from core.context_processors import build_info
 from core.freeipa.user import FreeIPAUser
 from core.models import Election
+from core.tests.utils_test_data import login_as_freeipa
 
 
 class SentryBrowserContextTests(SimpleTestCase):
@@ -91,16 +92,9 @@ class SentryBrowserContextTests(SimpleTestCase):
 
 
 class SentryBrowserTemplateTests(TestCase):
-    def _login_as_freeipa(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def _assert_rendered_page_disables_sentry_replay(self, response) -> None:
         self.assertContains(response, 'id="sentry-browser-config"')
         self.assertContains(response, "window.Sentry && window.Sentry.init")
-        self.assertContains(response, '<meta name="sentry-replay-disabled" content="true">', html=True)
-        self.assertContains(response, 'data-sentry-replay-disabled=""')
         self.assertNotContains(response, "window.Sentry.replayIntegration")
 
     @override_settings(
@@ -113,7 +107,7 @@ class SentryBrowserTemplateTests(TestCase):
     )
     def test_groups_page_includes_sentry_browser_bundle_and_tunnel_config(self) -> None:
         username = "admin"
-        self._login_as_freeipa(username)
+        login_as_freeipa(self.client, username)
 
         freeipa_user = FreeIPAUser(
             username,
@@ -171,8 +165,6 @@ class SentryBrowserTemplateTests(TestCase):
         response = self.client.get("/login/")
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, '<meta name="sentry-replay-disabled" content="true">', html=True)
-        self.assertContains(response, 'data-sentry-replay-disabled=""')
         self.assertContains(response, "window.Sentry.feedbackIntegration")
         self.assertNotContains(response, "window.Sentry.replayIntegration")
 
@@ -202,7 +194,7 @@ class SentryBrowserTemplateTests(TestCase):
         SENTRY_REPLAY_ON_ERROR_SAMPLE_RATE=0.0,
     )
     def test_settings_security_shell_runtime_disables_sentry_replay(self) -> None:
-        self._login_as_freeipa("alice")
+        login_as_freeipa(self.client, "alice")
         otp_client = SimpleNamespace(otptoken_find=lambda **_kwargs: {"result": []})
         fake_user = SimpleNamespace(
             username="alice",
@@ -247,7 +239,7 @@ class SentryBrowserTemplateTests(TestCase):
         SENTRY_REPLAY_ON_ERROR_SAMPLE_RATE=0.0,
     )
     def test_election_vote_runtime_disables_sentry_replay(self) -> None:
-        self._login_as_freeipa("voter")
+        login_as_freeipa(self.client, "voter")
 
         now = timezone.now()
         election = Election.objects.create(
@@ -263,21 +255,10 @@ class SentryBrowserTemplateTests(TestCase):
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=voter),
             patch("core.views_elections.vote.block_action_without_coc", return_value=None),
-            patch(
-                "core.views_elections.vote._election_vote_page_context",
-                return_value={
-                    "election": election,
-                    "candidates": [],
-                    "voter_votes": None,
-                    "voter_vote_breakdown": [],
-                    "can_submit_vote": False,
-                },
-            ) as page_context,
         ):
             response = self.client.get(f"/elections/{election.id}/vote/")
 
         self.assertEqual(response.status_code, 200)
-        page_context.assert_not_called()
         self.assertContains(response, "data-election-vote-root")
         self._assert_rendered_page_disables_sentry_replay(response)
 
@@ -307,103 +288,40 @@ class SentryBrowserTemplateTests(TestCase):
         self.assertNotContains(response, 'btn btn-link', html=False)
 
 
-class SentryBlockedTemplateMarkerTests(SimpleTestCase):
-    def test_login_marks_root_as_sentry_capture_disabled(self) -> None:
+class SentryReplayOptOutTemplateTests(SimpleTestCase):
+    """Pages where people type secrets empty the replay block, which drops the replay integration."""
+
+    replay_opt_out = "{% block sentry_replay_integration %}{% endblock %}"
+
+    def _template_source(self, template_name: str) -> str:
         repo_root = Path(__file__).resolve().parents[3]
-        source = (repo_root / "astra_app/core/templates/core/login.html").read_text(encoding="utf-8")
+        return (repo_root / f"astra_app/core/templates/core/{template_name}").read_text(encoding="utf-8")
 
-        self.assertIn('<meta name="sentry-replay-disabled" content="true">', source)
-        self.assertIn('data-sentry-replay-disabled=""', source)
-        self.assertIn("{% block sentry_replay_integration %}{% endblock %}", source)
-
-    def test_register_marks_root_as_sentry_capture_disabled(self) -> None:
-        repo_root = Path(__file__).resolve().parents[3]
-        source = (repo_root / "astra_app/core/templates/core/register.html").read_text(encoding="utf-8")
-
-        self.assertIn('<meta name="sentry-replay-disabled" content="true">', source)
-        self.assertIn('data-register-root=""', source)
-        self.assertIn('data-sentry-replay-disabled=""', source)
-        self.assertIn("{% block sentry_replay_integration %}{% endblock %}", source)
-
-    def test_settings_email_validation_marks_root_as_sentry_capture_disabled(self) -> None:
-        repo_root = Path(__file__).resolve().parents[3]
-        source = (repo_root / "astra_app/core/templates/core/settings_email_validation.html").read_text(
-            encoding="utf-8"
-        )
-
-        self.assertIn('<meta name="sentry-replay-disabled" content="true">', source)
-        self.assertIn('data-settings-email-validation-root=""', source)
-        self.assertIn('data-sentry-replay-disabled=""', source)
-        self.assertIn("{% block sentry_replay_integration %}{% endblock %}", source)
-
-    def test_user_profile_does_not_mark_root_as_sentry_capture_disabled(self) -> None:
-        repo_root = Path(__file__).resolve().parents[3]
-        source = (repo_root / "astra_app/core/templates/core/user_profile.html").read_text(encoding="utf-8")
-
-        self.assertIn("data-user-profile-root", source)
-        self.assertNotIn('<meta name="sentry-replay-disabled" content="true">', source)
-        self.assertNotIn('data-sentry-replay-disabled=""', source)
-        self.assertNotIn("{% block sentry_replay_integration %}{% endblock %}", source)
-
-    def test_membership_request_templates_do_not_mark_root_as_sentry_capture_disabled(self) -> None:
-        repo_root = Path(__file__).resolve().parents[3]
-        unblocked_templates = {
-            "membership_request.html": 'data-membership-request-form-root=""',
-            "membership_request_detail.html": 'data-membership-request-detail-root=""',
-            "membership_audit_log_vue.html": 'data-membership-audit-log-root',
-        }
-
-        for template_name, root_marker in unblocked_templates.items():
+    def test_secret_entry_pages_opt_out_of_replay(self) -> None:
+        for template_name in (
+            "login.html",
+            "register.html",
+            "register_activate.html",
+            "settings_shell.html",
+            "settings_email_validation.html",
+            "election_vote.html",
+            "sync_token.html",
+            "password_reset_request.html",
+            "password_reset_confirm.html",
+            "password_expired.html",
+        ):
             with self.subTest(template=template_name):
-                source = (repo_root / f"astra_app/core/templates/core/{template_name}").read_text(
-                    encoding="utf-8"
-                )
+                self.assertIn(self.replay_opt_out, self._template_source(template_name))
 
-                self.assertIn(root_marker, source)
-                self.assertNotIn('<meta name="sentry-replay-disabled" content="true">', source)
-                self.assertNotIn('data-sentry-replay-disabled=""', source)
-                self.assertNotIn("{% block sentry_replay_integration %}{% endblock %}", source)
-
-    def test_settings_shell_marks_root_as_sentry_capture_disabled(self) -> None:
-        repo_root = Path(__file__).resolve().parents[3]
-        source = (repo_root / "astra_app/core/templates/core/settings_shell.html").read_text(encoding="utf-8")
-
-        self.assertIn('data-settings-root=""', source)
-        self.assertIn('data-sentry-replay-disabled=""', source)
-        self.assertIn("{% block sentry_replay_integration %}{% endblock %}", source)
-
-    def test_election_vote_marks_root_as_sentry_capture_disabled(self) -> None:
-        repo_root = Path(__file__).resolve().parents[3]
-        source = (repo_root / "astra_app/core/templates/core/election_vote.html").read_text(encoding="utf-8")
-
-        self.assertIn("data-election-vote-root", source)
-        self.assertIn("data-sentry-replay-disabled", source)
-        self.assertIn("{% block sentry_replay_integration %}{% endblock %}", source)
-
-    def test_sync_token_marks_root_as_sentry_capture_disabled(self) -> None:
-        repo_root = Path(__file__).resolve().parents[3]
-        source = (repo_root / "astra_app/core/templates/core/sync_token.html").read_text(encoding="utf-8")
-
-        self.assertIn('data-auth-recovery-otp-sync-root=""', source)
-        self.assertIn('data-sentry-replay-disabled=""', source)
-        self.assertIn("{% block sentry_replay_integration %}{% endblock %}", source)
-
-    def test_auth_recovery_templates_mark_capture_as_disabled(self) -> None:
-        repo_root = Path(__file__).resolve().parents[3]
-        blocked_templates = {
-            "password_reset_request.html": 'data-auth-recovery-password-reset-root=""',
-            "password_reset_confirm.html": 'data-auth-recovery-password-reset-confirm-root=""',
-            "password_expired.html": 'data-auth-recovery-password-expired-root=""',
-        }
-
-        for template_name, root_marker in blocked_templates.items():
+    def test_membership_pages_keep_replay(self) -> None:
+        for template_name in (
+            "user_profile.html",
+            "membership_request.html",
+            "membership_request_detail.html",
+            "membership_audit_log_vue.html",
+        ):
             with self.subTest(template=template_name):
-                source = (repo_root / f"astra_app/core/templates/core/{template_name}").read_text(encoding="utf-8")
-
-                self.assertIn('<meta name="sentry-replay-disabled" content="true">', source)
-                self.assertIn(root_marker, source)
-                self.assertIn('data-sentry-replay-disabled=""', source)
-                self.assertIn("{% block sentry_replay_integration %}{% endblock %}", source)
+                self.assertNotIn(self.replay_opt_out, self._template_source(template_name))
 
 
 class SentryCaddyConfigTests(SimpleTestCase):

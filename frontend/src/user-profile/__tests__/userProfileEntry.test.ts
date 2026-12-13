@@ -11,7 +11,7 @@ describe("mountUserProfilePage", () => {
   it("mounts when the user profile API URL exists", () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => new Response(JSON.stringify({ summary: null, groups: null, membership: null, accountSetup: { requiredActions: [], recommendedActions: [], recommendedDismissKey: "" } }))),
+      vi.fn(async () => new Response(JSON.stringify({ summary: null, groups: null, membership: null, account_setup: { required_actions: [], recommended_actions: [] } }))),
     );
 
     const root = document.createElement("div");
@@ -26,17 +26,13 @@ describe("mountUserProfilePage", () => {
     root.setAttribute("data-user-profile-settings-emails-url", "/settings/?tab=emails");
     root.setAttribute("data-user-profile-membership-history-url-template", "/membership/log/__username__/?username=__username__");
     root.setAttribute("data-user-profile-membership-request-url", "/membership/request/");
-    root.setAttribute("data-user-profile-membership-request-detail-url-template", "/membership/request/__request_id__/");
     root.setAttribute("data-user-profile-membership-update-url-template", "/membership/__membership_id__/update/");
     root.setAttribute("data-user-profile-membership-terminate-url-template", "/membership/__membership_id__/terminate/");
-    root.setAttribute("data-user-profile-csrf-token", "csrf-token");
-    root.setAttribute("data-user-profile-next-url", "/user/alice/");
     root.setAttribute("data-user-profile-membership-notes-summary-url", "/api/v1/membership-notes/aggregate/summary/?target_type=user&target=alice");
     root.setAttribute("data-user-profile-membership-notes-detail-url", "/api/v1/membership-notes/aggregate/?target_type=user&target=alice");
     root.setAttribute("data-user-profile-membership-notes-add-url", "/api/v1/membership-notes/aggregate/add/");
     root.setAttribute("data-user-profile-membership-notes-can-view", "false");
     root.setAttribute("data-user-profile-membership-notes-can-write", "false");
-    root.setAttribute("data-user-profile-group-detail-url-template", "/group/__group_name__/");
     root.setAttribute("data-user-profile-agreements-url-template", "/settings/?tab=agreements&agreement=__agreement_cn__");
     root.setAttribute("data-user-profile-agreement-detail-url-template", "/agreements/__agreement_cn__/");
     document.body.appendChild(root);

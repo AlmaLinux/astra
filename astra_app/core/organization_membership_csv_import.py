@@ -1,42 +1,31 @@
 import datetime
 import logging
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, override
 
 from django import forms
-from django.db import transaction
 from django.utils import timezone
 from import_export import fields, resources
 from tablib import Dataset
 
-from core import signals as astra_signals
 from core.csv_import_utils import (
     TERM_COLUMN_ALIASES,
+    CSVColumnConfirmImportForm,
     CSVColumnImportForm,
-    MembershipCSVImportLoggingMixin,
-    QuestionColumnsConfirmImportForm,
+    MembershipCSVImportMixin,
     attach_unmatched_csv_to_result,
-    norm_csv_header,
-    parse_csv_date,
-    resolve_column_header,
+    parse_csv_datetime_utc,
     sanitize_csv_cell,
 )
-from core.forms_membership import MembershipRequestForm
-from core.membership import (
-    FreeIPACallerMode,
-    FreeIPAMissingUserPolicy,
-    sync_organization_representative_membership_groups,
-)
-from core.membership_notes import add_note
-from core.membership_request_workflow import (
-    create_approved_membership_request,
-    emit_membership_request_signal_on_commit,
-)
-from core.models import Membership, MembershipLog, MembershipType, Organization
-from core.views_utils import _normalize_str
+from core.membership_request_workflow import grant_direct_membership
+from core.models import Membership, MembershipType, Organization
 
 logger = logging.getLogger(__name__)
+
+UNMATCHED_CACHE_KEY_PREFIX = "organization-membership-import-unmatched"
+
 
 @dataclass(frozen=True)
 class _ColumnSpec:
@@ -87,19 +76,6 @@ _COLUMN_SPECS: tuple[_ColumnSpec, ...] = (
     ),
 )
 
-_ORG_MEMBERSHIP_COLUMN_FIELDS = tuple(spec.field_name for spec in _COLUMN_SPECS)
-
-
-def organization_membership_csv_column_specs() -> tuple[_ColumnSpec, ...]:
-    return _COLUMN_SPECS
-
-
-def _column_help_text(field_name: str) -> str:
-    for spec in _COLUMN_SPECS:
-        if spec.field_name == field_name:
-            return spec.help_text
-    raise ValueError(f"Unknown organization membership CSV field: {field_name}")
-
 
 def _display_names_for_specs(*, required: bool) -> tuple[str, ...]:
     names = [
@@ -120,43 +96,13 @@ def optional_organization_membership_csv_columns() -> tuple[str, ...]:
 
 
 class OrganizationMembershipCSVImportForm(CSVColumnImportForm):
-    column_field_names = _ORG_MEMBERSHIP_COLUMN_FIELDS
+    column_fields = {spec.field_name: spec.help_text for spec in _COLUMN_SPECS}
     with_question_columns = True
 
     membership_type = forms.ModelChoiceField(
-        queryset=MembershipType.objects.filter(enabled=True, category__is_organization=True).order_by(
-            "category__sort_order",
-            "sort_order",
-            "name",
-        ),
+        queryset=MembershipType.objects.enabled().filter(category__is_organization=True).ordered_for_display(),
         required=True,
         help_text="Membership type to grant for all imported rows.",
-    )
-
-    organization_id_column = forms.ChoiceField(
-        required=False,
-        choices=[("", "Auto-detect")],
-        help_text=_column_help_text("organization_id_column"),
-    )
-    organization_name_column = forms.ChoiceField(
-        required=False,
-        choices=[("", "Auto-detect")],
-        help_text=_column_help_text("organization_name_column"),
-    )
-    membership_start_date_column = forms.ChoiceField(
-        required=False,
-        choices=[("", "Auto-detect")],
-        help_text=_column_help_text("membership_start_date_column"),
-    )
-    membership_end_date_column = forms.ChoiceField(
-        required=False,
-        choices=[("", "Auto-detect")],
-        help_text=_column_help_text("membership_end_date_column"),
-    )
-    committee_notes_column = forms.ChoiceField(
-        required=False,
-        choices=[("", "Auto-detect")],
-        help_text=_column_help_text("committee_notes_column"),
     )
     skip_existing_active_membership = forms.BooleanField(
         required=False,
@@ -167,27 +113,13 @@ class OrganizationMembershipCSVImportForm(CSVColumnImportForm):
     )
 
 
-class OrganizationMembershipCSVConfirmImportForm(QuestionColumnsConfirmImportForm):
-    membership_type = forms.ModelChoiceField(
-        queryset=MembershipType.objects.filter(enabled=True, category__is_organization=True).order_by(
-            "category__sort_order",
-            "sort_order",
-            "name",
-        ),
-        required=True,
-        widget=forms.HiddenInput,
-    )
+class OrganizationMembershipCSVConfirmImportForm(CSVColumnConfirmImportForm):
+    import_form_class = OrganizationMembershipCSVImportForm
 
-    organization_id_column = forms.CharField(required=False, widget=forms.HiddenInput)
-    organization_name_column = forms.CharField(required=False, widget=forms.HiddenInput)
-    membership_start_date_column = forms.CharField(required=False, widget=forms.HiddenInput)
-    membership_end_date_column = forms.CharField(required=False, widget=forms.HiddenInput)
-    committee_notes_column = forms.CharField(required=False, widget=forms.HiddenInput)
-    skip_existing_active_membership = forms.CharField(required=False, widget=forms.HiddenInput)
     selected_row_numbers = forms.CharField(required=False, widget=forms.HiddenInput)
 
 
-class OrganizationMembershipCSVImportResource(MembershipCSVImportLoggingMixin, resources.ModelResource):
+class OrganizationMembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResource):
     log_label = "Organization membership CSV import"
 
     organization_id = fields.Field(attribute="csv_organization_id", column_name="Organization ID", readonly=True)
@@ -226,37 +158,24 @@ class OrganizationMembershipCSVImportResource(MembershipCSVImportLoggingMixin, r
     def __init__(
         self,
         *,
-        membership_type: MembershipType | None = None,
+        membership_type: MembershipType,
         actor_username: str = "",
-        organization_id_column: str = "",
-        organization_name_column: str = "",
-        membership_start_date_column: str = "",
-        membership_end_date_column: str = "",
-        committee_notes_column: str = "",
+        column_overrides: Mapping[str, str] | None = None,
         skip_existing_active_membership: bool = True,
-        question_column_overrides: dict[str, str] | None = None,
     ) -> None:
         super().__init__()
         self._membership_type = membership_type
         self._actor_username = actor_username
+        self._column_overrides = column_overrides or {}
+        self._skip_existing_active_membership = skip_existing_active_membership
 
-        self._column_overrides = {
-            "organization_id": organization_id_column,
-            "organization_name": organization_name_column,
-            "membership_start_date": membership_start_date_column,
-            "membership_end_date": membership_end_date_column,
-            "committee_notes": committee_notes_column,
-        }
-        self._skip_existing_active_membership = bool(skip_existing_active_membership)
-        self._question_column_overrides = question_column_overrides or {}
-
-        self._resolved_headers: dict[str, str | None] = {}
-        self._question_header_by_name: dict[str, str | None] = {}
+        self._resolved_headers = {}
+        self._question_header_by_name = {}
         self._organizations_by_id: dict[int, Organization] = {}
         self._organizations_by_name: dict[str, list[Organization]] = {}
-        self._unmatched: list[dict[str, str]] = []
-        self._decision_counts: dict[str, int] = {}
-        self._skip_reason_counts: dict[str, int] = {}
+        self._unmatched = []
+        self._decision_counts = {}
+        self._skip_reason_counts = {}
         self._import_batch_id: uuid.UUID | None = None
 
     @override
@@ -268,47 +187,18 @@ class OrganizationMembershipCSVImportResource(MembershipCSVImportLoggingMixin, r
 
     @override
     def before_import(self, dataset: Dataset, **kwargs: Any) -> None:
-        if self._membership_type is None:
-            raise ValueError("membership_type is required")
-
-        headers = list(dataset.headers or [])
-        if not headers:
-            raise ValueError("CSV has no headers")
-
-        header_by_norm = {norm_csv_header(header): header for header in headers if header}
-
-        self._resolved_headers = {
-            name: resolve_column_header(name, headers, header_by_norm, self._column_overrides, *aliases)
-            for name, aliases in {
+        self._resolve_headers(
+            dataset,
+            {
                 "organization_id": ("organizationid", "orgid", "id"),
                 "organization_name": ("organizationname", "orgname", "name"),
                 **TERM_COLUMN_ALIASES,
                 "committee_notes": ("committeenotes", "committeenote", "note", "notes"),
-            }.items()
-        }
-
+            },
+        )
         if self._resolved_headers["organization_id"] is None and self._resolved_headers["organization_name"] is None:
             raise ValueError("CSV must include organization_id and/or organization_name columns")
-
-        membership_type = self._membership_type
-        if membership_type is None:
-            raise ValueError("membership_type is required")
-
-        self._question_header_by_name = {}
-        for spec in MembershipRequestForm.question_specs_for_membership_type(membership_type):
-            key = f"{spec.field_name}_column"
-            resolved = resolve_column_header(
-                key,
-                headers,
-                header_by_norm,
-                self._question_column_overrides,
-                spec.title,
-                spec.name,
-                *spec.csv_header_aliases,
-                spec.field_name,
-                spec.field_name.removeprefix("q_"),
-            )
-            self._question_header_by_name[spec.name] = resolved
+        self._resolve_question_headers()
 
         self._organizations_by_id = {}
         self._organizations_by_name = {}
@@ -321,33 +211,6 @@ class OrganizationMembershipCSVImportResource(MembershipCSVImportLoggingMixin, r
         self._unmatched = []
         self._decision_counts = {}
         self._skip_reason_counts = {}
-
-    def _row_value(self, row: Any, logical_name: str) -> str:
-        header = self._resolved_headers.get(logical_name)
-        if not header:
-            return ""
-        try:
-            return _normalize_str(row.get(header, ""))
-        except AttributeError:
-            return ""
-
-    def _row_start_at(self, row: Any) -> datetime.datetime | None:
-        start_date = parse_csv_date(self._row_value(row, "membership_start_date"))
-        if start_date is None:
-            return None
-        return datetime.datetime.combine(start_date, datetime.time(0, 0, 0), tzinfo=datetime.UTC)
-
-    def _row_end_at(self, row: Any) -> datetime.datetime | None:
-        end_date = parse_csv_date(self._row_value(row, "membership_end_date"))
-        if end_date is None:
-            return None
-        return datetime.datetime.combine(end_date, datetime.time(0, 0, 0), tzinfo=datetime.UTC)
-
-    def _row_has_start_value(self, row: Any) -> bool:
-        return bool(self._row_value(row, "membership_start_date"))
-
-    def _row_has_end_value(self, row: Any) -> bool:
-        return bool(self._row_value(row, "membership_end_date"))
 
     def _match_organization(self, row: Any) -> tuple[Organization | None, str]:
         raw_id = self._row_value(row, "organization_id")
@@ -380,32 +243,11 @@ class OrganizationMembershipCSVImportResource(MembershipCSVImportLoggingMixin, r
 
         return None, "Organization not found"
 
-    def _row_responses(self, row: Any) -> list[dict[str, str]]:
-        membership_type = self._membership_type
-        if membership_type is None:
-            raise ValueError("membership_type is required")
-
-        responses: list[dict[str, str]] = []
-        for spec in MembershipRequestForm.question_specs_for_membership_type(membership_type):
-            header = self._question_header_by_name.get(spec.name)
-            if not header:
-                continue
-            try:
-                value = _normalize_str(row.get(header, ""))
-            except AttributeError:
-                value = ""
-            if value or spec.required:
-                responses.append({spec.name: value})
-        return responses
-
     def _decision_for_row(
         self,
         row: Any,
     ) -> tuple[str, str, Organization | None, str, list[dict[str, str]], datetime.datetime | None, datetime.datetime | None]:
         membership_type = self._membership_type
-        if membership_type is None:
-            raise ValueError("membership_type is required")
-
         responses = self._row_responses(row)
 
         if not membership_type.category.is_organization:
@@ -415,12 +257,14 @@ class OrganizationMembershipCSVImportResource(MembershipCSVImportLoggingMixin, r
         if organization is None:
             return "SKIP", match_reason, None, "", responses, None, None
 
-        start_at = self._row_start_at(row)
-        if self._row_has_start_value(row) and start_at is None:
+        raw_start = self._row_value(row, "membership_start_date")
+        start_at = parse_csv_datetime_utc(raw_start)
+        if raw_start and start_at is None:
             return "SKIP", "Invalid membership start date", None, "", responses, None, None
 
-        end_at = self._row_end_at(row)
-        if self._row_has_end_value(row) and end_at is None:
+        raw_end = self._row_value(row, "membership_end_date")
+        end_at = parse_csv_datetime_utc(raw_end)
+        if raw_end and end_at is None:
             return "SKIP", "Invalid membership end date", None, "", responses, None, None
 
         if start_at is not None and end_at is not None and end_at <= start_at:
@@ -487,153 +331,6 @@ class OrganizationMembershipCSVImportResource(MembershipCSVImportLoggingMixin, r
             self._skip_reason_counts[reason] = self._skip_reason_counts.get(reason, 0) + 1
         return decision != "IMPORT"
 
-    def _previous_expires_at(self, *, organization: Organization, approved_at: datetime.datetime) -> datetime.datetime | None:
-        membership_type = self._membership_type
-        if membership_type is None:
-            raise ValueError("membership_type is required")
-
-        existing = (
-            Membership.objects.filter(
-                target_organization=organization,
-                membership_type__category=membership_type.category,
-            )
-            .only("expires_at")
-            .first()
-        )
-        if existing is None or existing.expires_at <= approved_at:
-            return None
-        return existing.expires_at
-
-    def _apply_row(
-        self,
-        *,
-        organization: Organization,
-        row_note: str,
-        responses: list[dict[str, str]],
-        start_at: datetime.datetime | None,
-        end_at: datetime.datetime | None,
-        row_number: int,
-    ) -> None:
-        membership_type = self._membership_type
-        if membership_type is None:
-            raise ValueError("membership_type is required")
-
-        approved_at = timezone.now().astimezone(datetime.UTC)
-        representative_sync_payload: tuple[str, tuple[str, ...], str | None] | None = None
-
-        new_group_cn = membership_type.group_cn
-
-        if new_group_cn and organization.representative:
-            old_membership = (
-                Membership.objects.select_related("membership_type")
-                .filter(
-                    target_organization=organization,
-                    membership_type__category=membership_type.category,
-                )
-                .first()
-            )
-            old_group_cn_for_cleanup: str | None = None
-            if old_membership is not None and old_membership.membership_type.group_cn:
-                old_group_cn = old_membership.membership_type.group_cn
-                if old_group_cn != new_group_cn:
-                    old_group_cn_for_cleanup = old_group_cn
-            representative_sync_payload = (
-                organization.representative,
-                (new_group_cn,),
-                old_group_cn_for_cleanup,
-            )
-
-        membership_request = create_approved_membership_request(
-            actor_username=self._actor_username,
-            membership_type=membership_type,
-            decided_at=approved_at,
-            requested_at=start_at,
-            target_organization=organization,
-            responses=responses,
-        )
-
-        MembershipLog.create_for_request(
-            actor_username=self._actor_username,
-            membership_type=membership_type,
-            target_organization=organization,
-            membership_request=membership_request,
-            import_batch_id=self._import_batch_id,
-        )
-
-        previous_expires_at = self._previous_expires_at(
-            organization=organization,
-            approved_at=approved_at,
-        )
-
-        # `create_for_approval()` persists the MembershipLog row and applies
-        # DB membership side effects through the membership log service; any
-        # FreeIPA representative-group sync still belongs to the caller.
-        approval_log = MembershipLog.create_for_approval(
-            actor_username=self._actor_username,
-            membership_type=membership_type,
-            approved_at=approved_at,
-            target_organization=organization,
-            previous_expires_at=previous_expires_at,
-            membership_request=membership_request,
-            import_batch_id=self._import_batch_id,
-        )
-
-        if representative_sync_payload is not None:
-            representative_username, group_cns, old_group_cn_to_remove = representative_sync_payload
-
-            def _on_commit_sync_representative_groups() -> None:
-                sync_organization_representative_membership_groups(
-                    representative_username=representative_username,
-                    group_cns=group_cns,
-                    old_group_cn_to_remove=old_group_cn_to_remove,
-                    membership_request_id=membership_request.pk,
-                    log_prefix="organization_membership_csv_import",
-                    caller_mode=FreeIPACallerMode.raise_on_error,
-                    missing_user_policy=FreeIPAMissingUserPolicy.treat_as_error,
-                )
-
-            transaction.on_commit(_on_commit_sync_representative_groups)
-
-        if end_at is not None and approval_log.expires_at != end_at:
-            MembershipLog.create_for_expiry_change(
-                actor_username=self._actor_username,
-                membership_type=membership_type,
-                target_organization=organization,
-                expires_at=end_at,
-                membership_request=membership_request,
-                import_batch_id=self._import_batch_id,
-            )
-
-        membership_qs = Membership.objects.filter(
-            target_organization=organization,
-            membership_type=membership_type,
-        )
-        if start_at is not None:
-            membership_qs.update(created_at=start_at)
-
-        if row_note:
-            add_note(
-                membership_request=membership_request,
-                username=self._actor_username,
-                content=f"[Import] {row_note}",
-            )
-
-        # Emit the standard lifecycle events so downstream receivers (compliance
-        # embargo notes, Mattermost, etc.) fire for imported memberships exactly
-        # as they do for the individual importer and the interactive UI flow.
-        emit_membership_request_signal_on_commit(
-            membership_request=membership_request,
-            actor_username=self._actor_username,
-            user_signal=astra_signals.membership_request_submitted,
-            organization_signal=astra_signals.organization_membership_request_submitted,
-        )
-        emit_membership_request_signal_on_commit(
-            membership_request=membership_request,
-            actor_username=self._actor_username,
-            user_signal=astra_signals.membership_request_approved,
-            organization_signal=astra_signals.organization_membership_request_approved,
-        )
-
     @override
     def save_instance(self, instance: Any, is_create: bool, row: Any, **kwargs: Any) -> None:
         if bool(kwargs.get("dry_run")):
@@ -643,22 +340,35 @@ class OrganizationMembershipCSVImportResource(MembershipCSVImportLoggingMixin, r
         if decision != "IMPORT" or organization is None:
             return
 
-        row_number = kwargs.get("row_number")
-        if not isinstance(row_number, int):
-            row_number = 0
-
-        self._apply_row(
-            organization=organization,
-            row_note=row_note,
+        approved_at = timezone.now()
+        grant_direct_membership(
+            actor_username=self._actor_username,
+            membership_type=self._membership_type,
+            # The CSV start date only backdates the term: its default expiry runs from the import.
+            starts_at=start_at,
+            expires_at=end_at,
+            target_organization=organization,
+            approved_at=approved_at,
+            # Unlike a request approval, which extends the same tier only, an import extends the
+            # organization's current term in the whole category, so a tier change keeps its paid-up time.
+            previous_expires_at=Membership.objects.filter(
+                target_organization=organization,
+                membership_type__category=self._membership_type.category,
+                expires_at__gt=approved_at,
+            )
+            .values_list("expires_at", flat=True)
+            .first(),
             responses=responses,
-            start_at=start_at,
-            end_at=end_at,
-            row_number=row_number,
+            note=f"[Import] {row_note}" if row_note else "",
+            import_batch_id=self._import_batch_id,
+            # Imports record memberships agreed elsewhere, so they don't wait on the representative's
+            # agreements or FreeIPA account.
+            verify_representative=False,
         )
 
         # This importer must not persist preview `Organization` instances.
         # Preserve import-export lifecycle hooks for compatibility while
-        # skipping model saves; all intended writes happen in `_apply_row()`.
+        # skipping model saves; all intended writes happen in grant_direct_membership().
         self.before_save_instance(instance, row, **kwargs)
         self.after_save_instance(instance, row, **kwargs)
 
@@ -685,6 +395,6 @@ class OrganizationMembershipCSVImportResource(MembershipCSVImportLoggingMixin, r
         attach_unmatched_csv_to_result(
             result,
             unmatched_dataset,
-            "organization-membership-import-unmatched",
+            UNMATCHED_CACHE_KEY_PREFIX,
             "admin:core_organizationmembershipcsvimportlink_download_unmatched",
         )

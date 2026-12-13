@@ -5,14 +5,14 @@ from unittest.mock import patch
 from django.contrib.auth.models import AnonymousUser
 from django.contrib.sessions.middleware import SessionMiddleware
 from django.http import HttpResponse
-from django.test import RequestFactory, TestCase
+from django.test import RequestFactory, TestCase, override_settings
 from django.utils import timezone
 from django.utils.functional import SimpleLazyObject
 
 from config.logging_context import get_request_log_context
-from core.freeipa.circuit_breaker import _open_freeipa_circuit, _reset_freeipa_circuit_failures
+from core.freeipa.circuit_breaker import freeipa_breaker
 from core.freeipa.exceptions import FreeIPAUnavailableError
-from core.freeipa.user import DegradedFreeIPAUser
+from core.freeipa.user import DegradedFreeIPAUser, FreeIPAUser
 from core.middleware import (
     FreeIPAAuthenticationMiddleware,
     FreeIPAUnavailableMiddleware,
@@ -71,11 +71,7 @@ class FreeIPAMiddlewareRestoreTests(TestCase):
         request.session["_freeipa_username"] = "alice"
         request.session.save()
 
-        fake_user = SimpleNamespace(
-            is_authenticated=True,
-            username="alice",
-            _user_data={"fasTimezone": "Europe/Paris"},
-        )
+        fake_user = FreeIPAUser("alice", {"uid": ["alice"], "fasTimezone": ["Europe/Paris"]})
 
         observed = {}
 
@@ -103,11 +99,7 @@ class FreeIPAMiddlewareRestoreTests(TestCase):
         request.session["_freeipa_username"] = "alice"
         request.session.save()
 
-        fake_user = SimpleNamespace(
-            is_authenticated=True,
-            username="alice",
-            _user_data={"fasTimezone": "Not/AZone"},
-        )
+        fake_user = FreeIPAUser("alice", {"uid": ["alice"], "fasTimezone": ["Not/AZone"]})
 
         observed = {}
 
@@ -128,7 +120,7 @@ class FreeIPAMiddlewareRestoreTests(TestCase):
         self._add_session(request)
 
         # Simulate Django already having an authenticated user.
-        request.user = SimpleNamespace(is_authenticated=True, _user_data={"fasTimezone": "UTC"})
+        request.user = FreeIPAUser("already", {"uid": ["already"], "fasTimezone": ["UTC"]})
 
         with patch("core.middleware.FreeIPAUser.get", autospec=True) as mocked_get:
             middleware = FreeIPAAuthenticationMiddleware(lambda req: req.user)
@@ -142,11 +134,7 @@ class FreeIPAMiddlewareRestoreTests(TestCase):
         request = factory.get("/")
         self._add_session(request)
 
-        request.user = SimpleNamespace(
-            is_authenticated=True,
-            username="already",
-            _user_data={"fasTimezone": "Europe/Paris"},
-        )
+        request.user = FreeIPAUser("already", {"uid": ["already"], "fasTimezone": ["Europe/Paris"]})
 
         observed = {}
 
@@ -169,7 +157,7 @@ class FreeIPAMiddlewareRestoreTests(TestCase):
         request.session["_freeipa_username"] = "alice"
         request.session.save()
 
-        _open_freeipa_circuit()
+        freeipa_breaker.open()
 
         def get_response(req):
             return req.user
@@ -181,7 +169,7 @@ class FreeIPAMiddlewareRestoreTests(TestCase):
 
         self.assertIsInstance(user, DegradedFreeIPAUser)
         mocked_get.assert_not_called()
-        _reset_freeipa_circuit_failures()
+        freeipa_breaker.reset()
 
     def test_freeipa_unavailable_middleware_returns_503(self):
         factory = RequestFactory()
@@ -218,13 +206,13 @@ class FreeIPAMiddlewareRestoreTests(TestCase):
         request.user = SimpleLazyObject(
             lambda: (_ for _ in ()).throw(FreeIPAUnavailableError("open"))
         )
-        _open_freeipa_circuit()
+        freeipa_breaker.open()
 
         middleware = FreeIPAAuthenticationMiddleware(lambda req: req.user)
         user = middleware(request)
 
         self.assertIsInstance(user, DegradedFreeIPAUser)
-        _reset_freeipa_circuit_failures()
+        freeipa_breaker.reset()
 
     def test_username_ssot_session_authoritative_across_layers_without_lazy_evaluation(self):
         factory = RequestFactory()
@@ -252,11 +240,13 @@ class FreeIPAMiddlewareRestoreTests(TestCase):
         self.assertEqual(get_username(request, allow_user_fallback=False), "alice")
         self.assertEqual(lazy_eval_count["count"], 0)
 
+    @override_settings(TRUSTED_PROXY_HOPS=1)
     def test_sentry_request_context_middleware_sets_user_and_tags(self):
         factory = RequestFactory()
         request = factory.get(
             "/organizations/",
-            HTTP_X_FORWARDED_FOR="203.0.113.8, 10.0.0.1",
+            # The client sent the first entry itself; our proxy appended the real peer.
+            HTTP_X_FORWARDED_FOR="198.18.0.9, 203.0.113.8",
             HTTP_X_REQUEST_ID="req-42",
         )
         request.user = SimpleNamespace(is_authenticated=True, username="alice")
@@ -390,49 +380,31 @@ class FreeIPAMiddlewareRestoreTests(TestCase):
             REMOTE_ADDR="198.51.100.16",
         )
         html_request.user = AnonymousUser()
-        api_request = factory.get(
-            "/api/v1/password-reset/confirm/detail?token=secret-reset-token&foo=bar",
-            HTTP_USER_AGENT="pytest-agent",
-            REMOTE_ADDR="198.51.100.17",
-        )
-        api_request.user = AnonymousUser()
 
         with (
             patch(
                 "core.middleware.time.monotonic",
-                side_effect=[30.0, 30.05, 31.0, 31.05],
+                side_effect=[30.0, 30.05],
                 autospec=True,
             ),
             patch(
                 "core.middleware._format_access_log_timestamp",
-                side_effect=[
-                    "[14/Mar/2026:19:32:00 +0000]",
-                    "[14/Mar/2026:19:32:01 +0000]",
-                ],
+                return_value="[14/Mar/2026:19:32:00 +0000]",
             ),
             patch("core.middleware.access_logger.info", autospec=True) as mocked_info,
         ):
             middleware = StructuredAccessLogMiddleware(lambda _req: HttpResponse("ok", status=200))
             middleware(html_request)
-            middleware(api_request)
 
-        self.assertEqual(mocked_info.call_count, 2)
+        self.assertEqual(mocked_info.call_count, 1)
 
-        first_atoms = mocked_info.call_args_list[0].args[1]
-        first_extra = mocked_info.call_args_list[0].kwargs["extra"]
-        self.assertEqual(first_atoms["q"], "token=[redacted]&foo=bar")
-        self.assertIn("token=[redacted]", first_atoms["r"])
-        self.assertEqual(first_extra["request_query"], "token=[redacted]&foo=bar")
-        self.assertNotIn("secret-reset-token", first_atoms["r"])
-        self.assertNotIn("secret-reset-token", str(first_extra))
-
-        second_atoms = mocked_info.call_args_list[1].args[1]
-        second_extra = mocked_info.call_args_list[1].kwargs["extra"]
-        self.assertEqual(second_atoms["q"], "token=[redacted]&foo=bar")
-        self.assertIn("token=[redacted]", second_atoms["r"])
-        self.assertEqual(second_extra["request_query"], "token=[redacted]&foo=bar")
-        self.assertNotIn("secret-reset-token", second_atoms["r"])
-        self.assertNotIn("secret-reset-token", str(second_extra))
+        atoms = mocked_info.call_args.args[1]
+        extra = mocked_info.call_args.kwargs["extra"]
+        self.assertEqual(atoms["q"], "token=[redacted]&foo=bar")
+        self.assertIn("token=[redacted]", atoms["r"])
+        self.assertEqual(extra["request_query"], "token=[redacted]&foo=bar")
+        self.assertNotIn("secret-reset-token", atoms["r"])
+        self.assertNotIn("secret-reset-token", str(extra))
 
     def test_structured_access_log_middleware_redacts_settings_email_validation_tokens(self):
         factory = RequestFactory()
@@ -442,49 +414,31 @@ class FreeIPAMiddlewareRestoreTests(TestCase):
             REMOTE_ADDR="198.51.100.18",
         )
         html_request.user = AnonymousUser()
-        api_request = factory.get(
-            "/api/v1/settings/emails/validate/detail?token=secret-settings-token&foo=bar",
-            HTTP_USER_AGENT="pytest-agent",
-            REMOTE_ADDR="198.51.100.19",
-        )
-        api_request.user = AnonymousUser()
 
         with (
             patch(
                 "core.middleware.time.monotonic",
-                side_effect=[40.0, 40.05, 41.0, 41.05],
+                side_effect=[40.0, 40.05],
                 autospec=True,
             ),
             patch(
                 "core.middleware._format_access_log_timestamp",
-                side_effect=[
-                    "[14/Mar/2026:19:33:00 +0000]",
-                    "[14/Mar/2026:19:33:01 +0000]",
-                ],
+                return_value="[14/Mar/2026:19:33:00 +0000]",
             ),
             patch("core.middleware.access_logger.info", autospec=True) as mocked_info,
         ):
             middleware = StructuredAccessLogMiddleware(lambda _req: HttpResponse("ok", status=200))
             middleware(html_request)
-            middleware(api_request)
 
-        self.assertEqual(mocked_info.call_count, 2)
+        self.assertEqual(mocked_info.call_count, 1)
 
-        first_atoms = mocked_info.call_args_list[0].args[1]
-        first_extra = mocked_info.call_args_list[0].kwargs["extra"]
-        self.assertEqual(first_atoms["q"], "token=[redacted]&foo=bar")
-        self.assertIn("token=[redacted]", first_atoms["r"])
-        self.assertEqual(first_extra["request_query"], "token=[redacted]&foo=bar")
-        self.assertNotIn("secret-settings-token", first_atoms["r"])
-        self.assertNotIn("secret-settings-token", str(first_extra))
-
-        second_atoms = mocked_info.call_args_list[1].args[1]
-        second_extra = mocked_info.call_args_list[1].kwargs["extra"]
-        self.assertEqual(second_atoms["q"], "token=[redacted]&foo=bar")
-        self.assertIn("token=[redacted]", second_atoms["r"])
-        self.assertEqual(second_extra["request_query"], "token=[redacted]&foo=bar")
-        self.assertNotIn("secret-settings-token", second_atoms["r"])
-        self.assertNotIn("secret-settings-token", str(second_extra))
+        atoms = mocked_info.call_args.args[1]
+        extra = mocked_info.call_args.kwargs["extra"]
+        self.assertEqual(atoms["q"], "token=[redacted]&foo=bar")
+        self.assertIn("token=[redacted]", atoms["r"])
+        self.assertEqual(extra["request_query"], "token=[redacted]&foo=bar")
+        self.assertNotIn("secret-settings-token", atoms["r"])
+        self.assertNotIn("secret-settings-token", str(extra))
 
     def test_structured_access_log_middleware_skips_sentry_tunnel_requests(self):
         factory = RequestFactory()

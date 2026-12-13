@@ -9,33 +9,26 @@ from django.urls import reverse
 from django.utils import timezone
 
 from core.freeipa.user import FreeIPAUser
-from core.models import FreeIPAPermissionGrant, Membership, MembershipType
+from core.models import Membership, MembershipType
 from core.permissions import ASTRA_CHANGE_MEMBERSHIP
 from core.sponsorship_invoices import InvoiceTerm
 from core.tests.test_sponsorship_invoices import SponsorshipInvoiceTestMixin
+from core.tests.utils_test_data import grant_permission, login_as_freeipa, patch_freeipa_users
 
 
 class SponsorshipInvoiceViewTests(SponsorshipInvoiceTestMixin, TestCase):
     def setUp(self) -> None:
         super().setUp()
         cache.clear()
-        FreeIPAPermissionGrant.objects.create(
-            permission=ASTRA_CHANGE_MEMBERSHIP,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="committee",
+        grant_permission("committee", ASTRA_CHANGE_MEMBERSHIP)
+        self.enterContext(
+            patch_freeipa_users(
+                *(
+                    FreeIPAUser(username, {"uid": [username], "mail": [f"{username}@example.com"], "memberof_group": []})
+                    for username in ("rep1", "committee", "stranger")
+                )
+            )
         )
-        self.users = {
-            username: FreeIPAUser(username, {"uid": [username], "mail": [f"{username}@example.com"], "memberof_group": []})
-            for username in ("rep1", "committee", "stranger")
-        }
-        user_patch = patch("core.freeipa.user.FreeIPAUser.get", side_effect=self.users.get)
-        user_patch.start()
-        self.addCleanup(user_patch.stop)
-
-    def _login(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
 
     def _membership_expiring_in(self, days: int, *, membership_type: MembershipType | None = None) -> Membership:
         return self._membership(
@@ -52,7 +45,7 @@ class SponsorshipInvoiceViewTests(SponsorshipInvoiceTestMixin, TestCase):
     def _regenerate(self, membership: Membership):
         return self.client.post(
             reverse(
-                "organization-sponsorship-invoice-regenerate",
+                "api-organization-sponsorship-invoice-regenerate",
                 args=[self.organization.pk, membership.membership_type_id],
             )
         )
@@ -61,7 +54,7 @@ class SponsorshipInvoiceViewTests(SponsorshipInvoiceTestMixin, TestCase):
         from core.sponsorship_invoices import invoice_number
 
         membership = self._membership_expiring_in(30)
-        self._login("rep1")
+        login_as_freeipa(self.client, "rep1")
 
         self.assertEqual(
             self._api_invoice(),
@@ -74,7 +67,7 @@ class SponsorshipInvoiceViewTests(SponsorshipInvoiceTestMixin, TestCase):
 
     def test_representative_gets_no_invoice_outside_the_renewal_window(self) -> None:
         self._membership_expiring_in(200)
-        self._login("rep1")
+        login_as_freeipa(self.client, "rep1")
 
         self.assertIsNone(self._api_invoice())
 
@@ -83,7 +76,7 @@ class SponsorshipInvoiceViewTests(SponsorshipInvoiceTestMixin, TestCase):
 
         # e.g. a newly approved sponsor whose welcome invoice needs correcting.
         membership = self._membership_expiring_in(200)
-        self._login("committee")
+        login_as_freeipa(self.client, "committee")
 
         self.assertEqual(
             self._api_invoice(),
@@ -105,23 +98,19 @@ class SponsorshipInvoiceViewTests(SponsorshipInvoiceTestMixin, TestCase):
             annual_dues_usd=0,
         )
         self._membership_expiring_in(30, membership_type=free_tier)
-        self._login("committee")
+        login_as_freeipa(self.client, "committee")
 
         self.assertIsNone(self._api_invoice())
 
     def test_representative_regenerates_invoice_while_renewal_is_pending(self) -> None:
 
         membership = self._membership_expiring_in(30)
-        self._login("rep1")
+        login_as_freeipa(self.client, "rep1")
 
         with patch("core.sponsorship_invoices.render_invoice_pdf", return_value=b"%PDF-new") as render_mock:
             response = self._regenerate(membership)
 
-        self.assertRedirects(
-            response,
-            reverse("organization-detail", args=[self.organization.pk]),
-            fetch_redirect_response=False,
-        )
+        self.assertEqual(response.json(), {"ok": True})
         render_mock.assert_called_once()
         with default_storage.open(self._invoice_key(membership, InvoiceTerm.renewal), "rb") as stored:
             self.assertEqual(stored.read(), b"%PDF-new")
@@ -133,31 +122,47 @@ class SponsorshipInvoiceViewTests(SponsorshipInvoiceTestMixin, TestCase):
 
         for username in ("rep1", "stranger"):
             with self.subTest(username=username):
-                self._login(username)
+                login_as_freeipa(self.client, username)
                 with patch("core.sponsorship_invoices.render_invoice_pdf") as render_mock:
                     response = self._regenerate(membership)
                 self.assertEqual(response.status_code, 404)
+                self.assertFalse(response.json()["ok"])
                 render_mock.assert_not_called()
+
+    def test_regenerate_requires_post(self) -> None:
+        membership = self._membership_expiring_in(30)
+        login_as_freeipa(self.client, "rep1")
+
+        with patch("core.sponsorship_invoices.render_invoice_pdf") as render_mock:
+            response = self.client.get(
+                reverse(
+                    "api-organization-sponsorship-invoice-regenerate",
+                    args=[self.organization.pk, membership.membership_type_id],
+                )
+            )
+
+        self.assertEqual(response.status_code, 405)
+        render_mock.assert_not_called()
 
     @override_settings(SPONSORSHIP_INVOICE_REGENERATE_LIMIT=1)
     def test_regenerate_is_rate_limited(self) -> None:
         membership = self._membership_expiring_in(30)
-        self._login("rep1")
+        login_as_freeipa(self.client, "rep1")
 
         with patch("core.sponsorship_invoices.render_invoice_pdf", return_value=b"%PDF-new") as render_mock:
             self._regenerate(membership)
             response = self._regenerate(membership)
 
         render_mock.assert_called_once()
-        self.assertRedirects(
-            response,
-            reverse("organization-detail", args=[self.organization.pk]),
-            fetch_redirect_response=False,
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(
+            response.json(),
+            {"ok": False, "error": "Too many invoice regenerations. Please try again later."},
         )
 
     def test_regenerate_failure_is_reported_without_crashing(self) -> None:
         membership = self._membership_expiring_in(30)
-        self._login("rep1")
+        login_as_freeipa(self.client, "rep1")
 
         with (
             patch("core.sponsorship_invoices.render_invoice_pdf", side_effect=RuntimeError("pango exploded")),
@@ -165,23 +170,27 @@ class SponsorshipInvoiceViewTests(SponsorshipInvoiceTestMixin, TestCase):
         ):
             response = self._regenerate(membership)
 
-        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(
+            response.json(),
+            {"ok": False, "error": "The invoice could not be generated. Please try again later."},
+        )
         self.assertEqual(self._invoice_logs(), [])
 
     def test_detail_payload_includes_billing_notes(self) -> None:
-        self._login("rep1")
+        login_as_freeipa(self.client, "rep1")
 
         response = self.client.get(reverse("api-organization-detail-page", args=[self.organization.pk]))
 
         self.assertEqual(response.json()["organization"]["billing_notes"], "PO: 70001165892")
 
     def test_detail_page_bootstraps_regenerate_url_template(self) -> None:
-        self._login("rep1")
+        login_as_freeipa(self.client, "rep1")
 
         response = self.client.get(reverse("organization-detail", args=[self.organization.pk]))
 
         template = reverse(
-            "organization-sponsorship-invoice-regenerate",
+            "api-organization-sponsorship-invoice-regenerate",
             args=[self.organization.pk, "__membership_type_code__"],
         )
         self.assertContains(
@@ -190,7 +199,7 @@ class SponsorshipInvoiceViewTests(SponsorshipInvoiceTestMixin, TestCase):
         )
 
     def test_representative_edits_billing_notes(self) -> None:
-        self._login("rep1")
+        login_as_freeipa(self.client, "rep1")
         org = self.organization
         payload = {
             "name": org.name,
@@ -205,8 +214,8 @@ class SponsorshipInvoiceViewTests(SponsorshipInvoiceTestMixin, TestCase):
             "billing_notes": "PO: 123\nAttn: Accounts payable",
         }
 
-        response = self.client.post(reverse("organization-edit", args=[org.pk]), data=payload)
+        response = self.client.post(reverse("api-organization-edit", args=[org.pk]), data=payload)
 
-        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.status_code, 200)
         org.refresh_from_db()
         self.assertEqual(org.billing_notes, "PO: 123\nAttn: Accounts payable")

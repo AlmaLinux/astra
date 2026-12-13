@@ -1,0 +1,169 @@
+import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import AccountInvitationsUploadPage from "../AccountInvitationsUploadPage.vue";
+import type { AccountInvitationsUploadBootstrap } from "../types";
+
+const bootstrap: AccountInvitationsUploadBootstrap = {
+  uploadApiUrl: "/api/v1/membership/invitations/upload",
+  sendApiUrl: "/api/v1/membership/invitations/send",
+};
+
+const previewPayload = {
+  ok: true,
+  rows: [
+    { email: "new@example.com", full_name: "New Person", note: "Hi", status: "new", reason: "", freeipa_usernames: [] },
+    { email: "again@example.com", full_name: "", note: "", status: "resend", reason: "", freeipa_usernames: [] },
+    {
+      email: "taken@example.com",
+      full_name: "",
+      note: "",
+      status: "existing",
+      reason: "has_account",
+      freeipa_usernames: ["taken1", "taken2"],
+    },
+    { email: "not-an-email", full_name: "", note: "", status: "invalid", reason: "invalid_email", freeipa_usernames: [] },
+    { email: "new@example.com", full_name: "", note: "", status: "duplicate", reason: "duplicate_email", freeipa_usernames: [] },
+  ],
+  counts: { new: 1, resend: 1, existing: 1, invalid: 1, duplicate: 1 },
+  email_templates: [
+    { name: "account-invite", description: "" },
+    { name: "account-invite-alt", description: "Alternate wording" },
+  ],
+};
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status });
+}
+
+async function uploadCsv(wrapper: VueWrapper): Promise<void> {
+  const input = wrapper.get<HTMLInputElement>('input[type="file"][name="csv_file"]');
+  const file = new File(["email\nnew@example.com\n"], "invites.csv", { type: "text/csv" });
+  Object.defineProperty(input.element, "files", { value: [file] });
+  await wrapper.get("form[data-test='upload-form']").trigger("submit");
+  await flushPromises();
+}
+
+describe("AccountInvitationsUploadPage", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("uploads the CSV to the API and shows the classified preview", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse(previewPayload));
+    vi.stubGlobal("fetch", fetchMock);
+    const wrapper = mount(AccountInvitationsUploadPage, { props: { bootstrap } });
+
+    await uploadCsv(wrapper);
+
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe(bootstrap.uploadApiUrl);
+    expect(init.method).toBe("POST");
+    expect((init.body as FormData).get("csv_file")).toBeInstanceOf(File);
+
+    const counts = wrapper.get("[data-test='preview-counts']").text();
+    expect(counts).toContain("New: 1");
+    expect(counts).toContain("Resend: 1");
+    expect(counts).toContain("Existing: 1");
+    expect(counts).toContain("Invalid: 1");
+    expect(counts).toContain("Duplicates: 1");
+
+    const rows = wrapper.findAll("tbody tr");
+    expect(rows).toHaveLength(5);
+    expect(rows[0].text()).toContain("New invite");
+    expect(rows[1].text()).toContain("Resend");
+    expect(rows[2].text()).toContain("Already exists (multiple matches)");
+    expect(rows[2].get("a[href='/user/taken2/']").text()).toBe("taken2");
+    expect(rows[3].text()).toContain("Invalid");
+    expect(rows[3].text()).toContain("Invalid email");
+    expect(rows[4].text()).toContain("Duplicate email in upload");
+    expect(wrapper.find("form[data-test='upload-form']").exists()).toBe(false);
+  });
+
+  it("shows CSV validation errors on the file field", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ ok: false, errors: { csv_file: ["CSV file must be UTF-8 encoded."] } }, 400)));
+    const wrapper = mount(AccountInvitationsUploadPage, { props: { bootstrap } });
+
+    await uploadCsv(wrapper);
+
+    expect(wrapper.get('input[name="csv_file"]').classes()).toContain("is-invalid");
+    expect(wrapper.get(".invalid-feedback").text()).toBe("CSV file must be UTF-8 encoded.");
+    expect(wrapper.find("[data-test='preview-counts']").exists()).toBe(false);
+  });
+
+  it("confirms in a modal, sends with the chosen template, and reports the counts", async () => {
+    const fetchMock = vi.fn(async (url: unknown) =>
+      String(url) === bootstrap.uploadApiUrl
+        ? jsonResponse(previewPayload)
+        : jsonResponse({
+            ok: true,
+            queued: 2,
+            existing: 1,
+            invalid: 1,
+            duplicate: 1,
+            skipped_org_linked: 0,
+            config_error: 0,
+            failed: 1,
+          }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const wrapper = mount(AccountInvitationsUploadPage, { props: { bootstrap } });
+    await uploadCsv(wrapper);
+
+    await wrapper.get("[data-test='open-send-modal']").trigger("click");
+    const modal = wrapper.get(".modal");
+    expect(modal.text()).toContain("This will queue 2 emails.");
+    const options = modal.findAll("option").map((option) => option.text());
+    expect(options).toEqual(["account-invite", "account-invite-alt: Alternate wording"]);
+
+    await modal.get("select").setValue("account-invite-alt");
+    await modal.get("[data-test='confirm-send']").trigger("click");
+    await flushPromises();
+
+    const [url, init] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
+    expect(url).toBe(bootstrap.sendApiUrl);
+    expect((init.body as FormData).get("email_template")).toBe("account-invite-alt");
+
+    expect(wrapper.find(".modal").exists()).toBe(false);
+    expect(wrapper.get(".alert-success").text()).toBe("Queued 2 invitation(s).");
+    const infos = wrapper.findAll(".alert-info").map((alert) => alert.text());
+    expect(infos).toEqual(["Skipped 1 existing account(s).", "Skipped 1 duplicate row(s)."]);
+    const errors = wrapper.findAll(".alert-danger").map((alert) => alert.text());
+    expect(errors).toEqual(["Skipped 1 invalid row(s).", "Failed to queue 1 invitation(s)."]);
+    // The server consumed the preview, so the page is ready for the next CSV.
+    expect(wrapper.find("[data-test='preview-counts']").exists()).toBe(false);
+    expect(wrapper.find("form[data-test='upload-form']").exists()).toBe(true);
+  });
+
+  it("keeps the preview and shows the error when sending is refused", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: unknown) =>
+        String(url) === bootstrap.uploadApiUrl
+          ? jsonResponse(previewPayload)
+          : jsonResponse({ ok: false, error: "Too many send attempts. Try again shortly." }, 429),
+      ),
+    );
+    const wrapper = mount(AccountInvitationsUploadPage, { props: { bootstrap } });
+    await uploadCsv(wrapper);
+
+    await wrapper.get("[data-test='open-send-modal']").trigger("click");
+    await wrapper.get("[data-test='confirm-send']").trigger("click");
+    await flushPromises();
+
+    expect(wrapper.get(".alert-danger").text()).toBe("Too many send attempts. Try again shortly.");
+    expect(wrapper.find("[data-test='preview-counts']").exists()).toBe(true);
+  });
+
+  it("goes back to the upload form without sending", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse(previewPayload)));
+    const wrapper = mount(AccountInvitationsUploadPage, { props: { bootstrap } });
+    await uploadCsv(wrapper);
+
+    await wrapper.get("[data-test='upload-another']").trigger("click");
+
+    expect(wrapper.find("form[data-test='upload-form']").exists()).toBe(true);
+    expect(wrapper.find("[data-test='preview-counts']").exists()).toBe(false);
+  });
+});

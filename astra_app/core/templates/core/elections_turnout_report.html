@@ -11,7 +11,6 @@
 {% endblock %}
 
 {% block extra_head %}
-  {% vite_hmr_client %}
   {% vite_asset 'src/entrypoints/electionsTurnoutReport.ts' %}
 {% endblock %}
 
@@ -20,7 +19,6 @@
     data-elections-turnout-report-root
     data-elections-turnout-report-api-url="{% url 'api-elections-turnout-report-detail' %}"
     data-elections-turnout-report-elections-url="{% url 'elections' %}"
-    data-elections-turnout-report-election-detail-url-template="{{ election_detail_url_template }}"
   ></div>
 {% endblock %}
 

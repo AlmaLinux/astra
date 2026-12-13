@@ -9,7 +9,6 @@ const bootstrap: ElectionStartAutomationBootstrap = {
   startPreviewApiUrl: "/api/v1/elections/1/start-preview",
   startProgressApiUrl: "/api/v1/elections/1/mail-progress?kind=start",
   autoStartApiUrl: "/api/v1/elections/1/auto-start",
-  autoStartEnabled: false,
 };
 
 function preview(overrides: Partial<ElectionStartPreview> = {}): ElectionStartPreview {
@@ -77,7 +76,7 @@ describe("ElectionStartAutomation", () => {
       start_preview: preview({ number_of_seats: 3, candidate_count: 1 }),
     });
 
-    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap } });
+    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, autoStartEnabled: false } });
     await wrapper.get("button.btn-success").trigger("click");
     await flushPromises();
 
@@ -89,7 +88,7 @@ describe("ElectionStartAutomation", () => {
   it("omits the vacant seat warning when every seat has a candidate", async () => {
     stubFetch({ ok: true, mail_progress: progress() });
 
-    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap } });
+    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, autoStartEnabled: false } });
     await wrapper.get("button.btn-success").trigger("click");
     await flushPromises();
 
@@ -99,7 +98,7 @@ describe("ElectionStartAutomation", () => {
   it("does nothing until the start is confirmed", async () => {
     const fetchMock = stubFetch({ ok: true, mail_progress: progress() });
 
-    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap } });
+    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, autoStartEnabled: false } });
     await wrapper.get("button.btn-success").trigger("click");
     await flushPromises();
 
@@ -112,7 +111,7 @@ describe("ElectionStartAutomation", () => {
   it("shows a progress modal with the share of credential emails sent", async () => {
     stubFetch({ ok: true, mail_progress: progress() });
 
-    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap } });
+    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, autoStartEnabled: false } });
     await confirmStart(wrapper);
 
     expect(wrapper.find("#start-election-modal").exists()).toBe(false);
@@ -123,7 +122,7 @@ describe("ElectionStartAutomation", () => {
   it("ignores repeated clicks while a start is under way", async () => {
     const fetchMock = stubFetch({ ok: true, mail_progress: progress() });
 
-    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap } });
+    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, autoStartEnabled: false } });
     await confirmStart(wrapper);
 
     const startButton = wrapper.get("button.btn-success");
@@ -138,19 +137,32 @@ describe("ElectionStartAutomation", () => {
   it("reports a finished delivery and offers to continue", async () => {
     stubFetch({ ok: true, mail_progress: progress({ state: "done", processed: 200, emailed: 198, skipped: 2 }) });
 
-    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap } });
+    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, autoStartEnabled: false } });
     await confirmStart(wrapper);
 
     expect(wrapper.get(".modal-title").text()).toBe("Election started");
     expect(wrapper.get(".progress-bar").classes()).toContain("bg-success");
     expect(wrapper.get("[data-mail-progress-counts]").text()).toContain("2 skipped");
     expect(wrapper.get("[data-mail-progress-continue]").attributes("disabled")).toBeUndefined();
+    expect(wrapper.emitted("started")).toBeUndefined();
+
+    await wrapper.get("[data-mail-progress-continue]").trigger("click");
+    expect(wrapper.emitted("started")).toHaveLength(1);
+  });
+
+  it("reports the start at once when there is no delivery to follow", async () => {
+    stubFetch({ ok: true, mail_progress: null });
+
+    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, autoStartEnabled: false } });
+    await confirmStart(wrapper);
+
+    expect(wrapper.emitted("started")).toHaveLength(1);
   });
 
   it("lists every reason the server rejected the start", async () => {
-    stubFetch({ ok: false, errors: ["Candidate is not eligible: alice", "No eligible voters were found for this election."] }, 400);
+    stubFetch({ ok: false, errors: { __all__: ["Candidate is not eligible: alice", "No eligible voters were found for this election."] } }, 400);
 
-    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap } });
+    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, autoStartEnabled: false } });
     await confirmStart(wrapper);
 
     const modal = wrapper.get("#start-election-modal");
@@ -162,10 +174,23 @@ describe("ElectionStartAutomation", () => {
   it("warns when delivery stopped before finishing", async () => {
     stubFetch({ ok: true, mail_progress: progress({ state: "stalled", message: "Credential delivery stopped before it finished." }) });
 
-    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap } });
+    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, autoStartEnabled: false } });
     await confirmStart(wrapper);
 
     expect(wrapper.get(".progress-bar").classes()).toContain("bg-danger");
     expect(wrapper.get(".alert-warning").text()).toBe("Credential delivery stopped before it finished.");
+  });
+
+  it("shows the automatic start flag it is given and reports the server's answer to a toggle", async () => {
+    stubFetch({ ok: true, election: { id: 1, status: "draft", auto_start_enabled: false, auto_end_enabled: false } });
+
+    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, autoStartEnabled: true } });
+    const toggle = wrapper.get('[aria-label="Cancel automatic start"]');
+    expect(toggle.attributes("aria-pressed")).toBe("true");
+
+    await toggle.trigger("click");
+    await flushPromises();
+
+    expect(wrapper.emitted("update:autoStartEnabled")).toEqual([[false]]);
   });
 });

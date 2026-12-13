@@ -1,33 +1,34 @@
 """Election lifecycle actions: credential re-send, conclude, extend end date."""
-import json
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
 
 from django.conf import settings
-from django.contrib import messages
-from django.contrib.auth.decorators import permission_required
 from django.db import transaction
-from django.http import HttpRequest, HttpResponse, HttpResponseBadRequest, JsonResponse
-from django.shortcuts import redirect
-from django.urls import reverse_lazy
-from django.views.decorators.http import require_GET, require_POST
+from django.http import HttpRequest, JsonResponse
 from post_office.models import EmailTemplate
 
 from core import elections_services, mail_progress
 from core.elections_services import ElectionError
+from core.forms_elections import ElectionEndDateForm
 from core.mail_delivery import MailDelivery
 from core.mail_progress import MailRunKind
 from core.models import Election, ElectionRoll, VotingCredential
 from core.permissions import ASTRA_ADD_ELECTION, json_permission_required
 from core.rate_limit import allow_request
-from core.templated_email import sendable_email_templates
+from core.templated_email import placeholderize_empty_values, sendable_email_templates
 from core.views_elections._helpers import (
     CREDENTIAL_EMAIL_SECRET_VARIABLES,
     _election_email_preview_context,
-    _extend_election_end_from_post,
     _get_active_election,
 )
-from core.views_utils import get_username, typed_confirmation_matches
+from core.views_utils import (
+    get_username,
+    json_error,
+    json_get_only,
+    json_post_only,
+    request_data,
+    typed_confirmation_matches,
+)
 
 
 @dataclass(frozen=True)
@@ -35,25 +36,11 @@ class ElectionCredentialResendResult:
     success: bool
     status_code: int
     message: str
-    redirect_url: str | None = None
     recipient_count: int = 0
-    success_message: str | None = None
+    # Set on partial success: some emails queued, some failed.
     error_message: str | None = None
     # True when delivery was handed to a background run the caller should poll.
     in_progress: bool = False
-
-
-@dataclass(frozen=True)
-class ElectionConcludeResult:
-    ok: bool
-    message: str
-    tally_failed: bool = False
-
-
-@dataclass(frozen=True)
-class ElectionTallyResult:
-    ok: bool
-    message: str
 
 
 def _send_mail_credentials_result(*, request: HttpRequest, election: Election, data: Mapping[str, object]) -> ElectionCredentialResendResult:
@@ -207,19 +194,16 @@ def _send_mail_credentials_result(*, request: HttpRequest, election: Election, d
             status_code=200,
             message=in_progress_message,
             recipient_count=len(recipients),
-            success_message=in_progress_message,
             in_progress=True,
         )
 
     delivery = deliver(None)
 
     if delivery.emailed == 0 and delivery.failures > 0:
-        failure_message = _failure_message(delivery.failures)
         return ElectionCredentialResendResult(
             success=False,
             status_code=400,
-            message=failure_message,
-            error_message=failure_message,
+            message=_failure_message(delivery.failures),
         )
 
     recipient_label = "recipient" if delivery.emailed == 1 else "recipients"
@@ -232,7 +216,6 @@ def _send_mail_credentials_result(*, request: HttpRequest, election: Election, d
             status_code=200,
             message=f"{success_message} {failure_message}",
             recipient_count=delivery.emailed,
-            success_message=success_message,
             error_message=failure_message,
         )
 
@@ -241,7 +224,6 @@ def _send_mail_credentials_result(*, request: HttpRequest, election: Election, d
         status_code=200,
         message=success_message,
         recipient_count=delivery.emailed,
-        success_message=success_message,
     )
 
 
@@ -250,178 +232,70 @@ def _failure_message(failure_count: int) -> str:
     return f"Failed to queue {failure_count} {failure_label}."
 
 
-@require_POST
-@permission_required(ASTRA_ADD_ELECTION, raise_exception=True, login_url=reverse_lazy("users"))
-def election_send_mail_credentials(request: HttpRequest, election_id: int) -> HttpResponse:
-    election = _get_active_election(election_id)
-    result = _send_mail_credentials_result(request=request, election=election, data=_request_data(request))
-
-    if not result.success:
-        if result.status_code == 429:
-            return HttpResponse(result.message, status=429)
-        messages.error(request, result.message)
-        return redirect("election-detail", election_id=election.id)
-
-    if result.success_message:
-        messages.success(request, result.success_message)
-    if result.error_message:
-        messages.error(request, result.error_message)
-    return redirect("election-detail", election_id=election.id)
-
-
-def _request_data(request: HttpRequest) -> Mapping[str, object]:
-    if request.content_type and request.content_type.startswith("application/json"):
-        try:
-            raw = json.loads(request.body.decode("utf-8") or "{}")
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            return {}
-        if isinstance(raw, dict):
-            return raw
-        return {}
-    return request.POST
-
-
-def _confirm_election_action(*, data: Mapping[str, object], election: Election) -> bool:
-    return typed_confirmation_matches(data.get("confirm"), election.name)
-
-
-def _conclude_election(*, request: HttpRequest, election: Election, skip_tally: bool) -> ElectionConcludeResult:
-    actor = get_username(request) or None
-
-    try:
-        elections_services.close_election(election=election, actor=actor)
-    except ElectionError as exc:
-        return ElectionConcludeResult(ok=False, message=str(exc))
-
-    if skip_tally:
-        return ElectionConcludeResult(ok=True, message="Election closed.")
-
-    try:
-        elections_services.tally_election(election=election, actor=actor)
-    except ElectionError as exc:
-        return ElectionConcludeResult(
-            ok=True,
-            message=f"Election closed, but tally failed: {exc}",
-            tally_failed=True,
-        )
-
-    return ElectionConcludeResult(ok=True, message="Election closed and tallied.")
-
-
-def _tally_election(*, request: HttpRequest, election: Election) -> ElectionTallyResult:
-    actor = get_username(request) or None
-
-    try:
-        elections_services.tally_election(election=election, actor=actor)
-    except ElectionError as exc:
-        return ElectionTallyResult(ok=False, message=str(exc))
-
-    return ElectionTallyResult(ok=True, message="Election tallied.")
-
-
-@require_POST
-@permission_required(ASTRA_ADD_ELECTION, raise_exception=True, login_url=reverse_lazy("users"))
-def election_conclude(request, election_id: int):
-    election = _get_active_election(election_id)
-    data = _request_data(request)
-
-    if not _confirm_election_action(data=data, election=election):
-        return HttpResponseBadRequest("Confirmation required.")
-
-    skip_tally = bool(data.get("skip_tally"))
-
-    result = _conclude_election(request=request, election=election, skip_tally=skip_tally)
-    if result.ok:
-        message_writer = messages.warning if result.tally_failed else messages.success
-    else:
-        message_writer = messages.error
-
-    message_writer(request, result.message)
-    return redirect("election-detail", election_id=election.id)
-
-
-@require_POST
-@permission_required(ASTRA_ADD_ELECTION, raise_exception=True, login_url=reverse_lazy("users"))
-def election_extend_end(request, election_id: int):
-    election = _get_active_election(election_id)
-    data = _request_data(request)
-
-    if not _confirm_election_action(data=data, election=election):
-        return HttpResponseBadRequest("Confirmation required.")
-
-    result = _extend_election_end_from_post(request=request, election=election, data=data)
-    if result.success:
-        messages.success(request, "Election end date extended.")
-    else:
-        for msg in result.errors:
-            messages.error(request, str(msg))
-
-    return redirect("election-detail", election_id=election.id)
-
-
-@require_POST
+@json_post_only
 @json_permission_required(ASTRA_ADD_ELECTION)
 def election_extend_end_api(request: HttpRequest, election_id: int) -> JsonResponse:
     election = _get_active_election(election_id)
-    data = _request_data(request)
+    data = request_data(request)
 
-    if not _confirm_election_action(data=data, election=election):
-        return JsonResponse({"ok": False, "errors": ["Confirmation required."]}, status=400)
+    if not typed_confirmation_matches(data.get("confirm"), election.name):
+        return json_error("Confirmation required.", status=400)
+    if election.status != Election.Status.open:
+        return json_error("Only open elections can be extended.", status=400)
 
-    result = _extend_election_end_from_post(request=request, election=election, data=data)
-    payload: dict[str, object] = {"ok": result.success}
-    status_code = 200
-    if result.success:
-        payload["election"] = {
-            "id": election.id,
-            "end_datetime": election.end_datetime.isoformat(),
-        }
-    else:
-        payload["errors"] = list(result.errors)
-        status_code = 400
+    end_form = ElectionEndDateForm(data, instance=election)
+    if not end_form.is_valid():
+        return json_error(" ".join(end_form.errors.get("end_datetime") or ["Invalid end datetime."]), status=400)
 
-    return JsonResponse(payload, status=status_code)
+    try:
+        elections_services.extend_election_end_datetime(
+            election=election,
+            new_end_datetime=end_form.cleaned_data["end_datetime"],
+            actor=get_username(request) or None,
+        )
+    except ElectionError as exc:
+        return json_error(str(exc), status=400)
+
+    return JsonResponse({"ok": True, "election": {"id": election.id, "end_datetime": election.end_datetime.isoformat()}})
 
 
-@require_POST
+@json_post_only
 @json_permission_required(ASTRA_ADD_ELECTION)
 def election_conclude_api(request: HttpRequest, election_id: int) -> JsonResponse:
     election = _get_active_election(election_id)
-    data = _request_data(request)
+    data = request_data(request)
 
-    if not _confirm_election_action(data=data, election=election):
-        return JsonResponse({"ok": False, "errors": ["Confirmation required."]}, status=400)
+    if not typed_confirmation_matches(data.get("confirm"), election.name):
+        return json_error("Confirmation required.", status=400)
 
-    result = _conclude_election(
-        request=request,
-        election=election,
-        skip_tally=bool(data.get("skip_tally")),
+    actor = get_username(request) or None
+    try:
+        elections_services.close_election(election=election, actor=actor)
+    except ElectionError as exc:
+        return json_error(str(exc), status=400)
+
+    # The close stands even when the tally fails, so this still succeeds; the manager is told
+    # why the tally failed and can tally again later.
+    tally_error: str | None = None
+    if not data.get("skip_tally"):
+        try:
+            elections_services.tally_election(election=election, actor=actor)
+        except ElectionError as exc:
+            tally_error = str(exc)
+
+    election.refresh_from_db(fields=["status"])
+    return JsonResponse(
+        {
+            "ok": True,
+            "tally_error": tally_error,
+            "election": {"id": election.id, "status": election.status},
+        }
     )
-    payload: dict[str, object] = {"ok": result.ok}
-    status_code = 200
-    if result.ok:
-        election.refresh_from_db(fields=["status"])
-        payload.update(
-            {
-                "message": result.message,
-                "tally_failed": result.tally_failed,
-                "election": {
-                    "id": election.id,
-                    "status": election.status,
-                },
-            }
-        )
-    else:
-        payload["errors"] = [result.message]
-        status_code = 400
-
-    return JsonResponse(payload, status=status_code)
 
 
-def _automation_payload(*, election: Election, ok: bool, errors: list[str] | None = None) -> dict[str, object]:
+def _automation_payload(*, election: Election) -> dict[str, object]:
     return {
-        "ok": ok,
-        "errors": errors or [],
+        "ok": True,
         "election": {
             "id": election.id,
             "status": election.status,
@@ -435,23 +309,16 @@ def _toggle_automation(*, election_id: int, field_name: str, required_status: st
     with transaction.atomic():
         election = Election.objects.select_for_update().get(pk=election_id)
         if election.status != required_status:
-            return JsonResponse(
-                _automation_payload(
-                    election=election,
-                    ok=False,
-                    errors=[f"Automation can only be changed while the election is {required_status}."],
-                ),
-                status=400,
-            )
+            return json_error(f"Automation can only be changed while the election is {required_status}.", status=400)
         if field_name == "auto_start_enabled":
             election.auto_start_enabled = not election.auto_start_enabled
         else:
             election.auto_end_enabled = not election.auto_end_enabled
         election.save(update_fields=[field_name, "updated_at"])
-    return JsonResponse(_automation_payload(election=election, ok=True))
+    return JsonResponse(_automation_payload(election=election))
 
 
-@require_POST
+@json_post_only
 @json_permission_required(ASTRA_ADD_ELECTION)
 def election_auto_start_api(request: HttpRequest, election_id: int) -> JsonResponse:
     return _toggle_automation(
@@ -461,7 +328,7 @@ def election_auto_start_api(request: HttpRequest, election_id: int) -> JsonRespo
     )
 
 
-@require_POST
+@json_post_only
 @json_permission_required(ASTRA_ADD_ELECTION)
 def election_auto_end_api(request: HttpRequest, election_id: int) -> JsonResponse:
     return _toggle_automation(
@@ -476,15 +343,15 @@ def _mail_progress_payload(*, election_id: int, kind: MailRunKind) -> dict[str, 
     return asdict(progress) if progress is not None else None
 
 
-def _start_payload(*, election: Election, ok: bool, errors: list[str] | None = None) -> dict[str, object]:
+def _start_payload(*, election: Election) -> dict[str, object]:
     """Automation payload plus the credential delivery progress, if any."""
     return {
-        **_automation_payload(election=election, ok=ok, errors=errors),
+        **_automation_payload(election=election),
         "mail_progress": _mail_progress_payload(election_id=election.id, kind=MailRunKind.election_start),
     }
 
 
-@require_GET
+@json_get_only
 @json_permission_required(ASTRA_ADD_ELECTION)
 def election_start_preview_api(request: HttpRequest, election_id: int) -> JsonResponse:
     """Facts shown in the start confirmation dialog before anything is committed."""
@@ -493,7 +360,7 @@ def election_start_preview_api(request: HttpRequest, election_id: int) -> JsonRe
     return JsonResponse({"ok": True, "start_preview": asdict(preview)})
 
 
-@require_POST
+@json_post_only
 @json_permission_required(ASTRA_ADD_ELECTION)
 def election_start_api(request: HttpRequest, election_id: int) -> JsonResponse:
     opened = elections_services.open_election_for_start(election_id=election_id, scheduled=False)
@@ -503,14 +370,11 @@ def election_start_api(request: HttpRequest, election_id: int) -> JsonResponse:
     # no-op, not an error: report the election as it stands so the caller can
     # keep showing progress instead of an alarming failure.
     if opened.status == "skipped":
-        return JsonResponse(_start_payload(election=election, ok=True))
+        return JsonResponse(_start_payload(election=election))
     if opened.status != "opened":
+        # Every unmet start requirement is listed, as form-wide validation errors.
         return JsonResponse(
-            _start_payload(
-                election=election,
-                ok=False,
-                errors=list(opened.reasons) or ["Election could not be started."],
-            ),
+            {"ok": False, "errors": {"__all__": list(opened.reasons) or ["Election could not be started."]}},
             status=400,
         )
 
@@ -528,17 +392,17 @@ def election_start_api(request: HttpRequest, election_id: int) -> JsonResponse:
             on_progress=report,
         ),
     )
-    return JsonResponse(_start_payload(election=election, ok=True))
+    return JsonResponse(_start_payload(election=election))
 
 
-@require_GET
+@json_get_only
 @json_permission_required(ASTRA_ADD_ELECTION)
 def election_mail_progress_api(request: HttpRequest, election_id: int) -> JsonResponse:
     """Poll target for a bulk election email run started by this operator."""
     election = _get_active_election(election_id)
     raw_kind = str(request.GET.get("kind") or MailRunKind.election_start)
     if raw_kind not in {MailRunKind.election_start, MailRunKind.election_reminder}:
-        return JsonResponse({"ok": False, "errors": ["Unknown email run."]}, status=400)
+        return json_error("Unknown email run.", status=400)
 
     return JsonResponse(
         {
@@ -549,23 +413,17 @@ def election_mail_progress_api(request: HttpRequest, election_id: int) -> JsonRe
     )
 
 
-@require_POST
+@json_post_only
 @json_permission_required(ASTRA_ADD_ELECTION)
 def election_complete_start_api(request: HttpRequest, election_id: int) -> JsonResponse:
     """Finish a start that was interrupted, repeating none of the work it did."""
     election = _get_active_election(election_id)
     if election.status != Election.Status.open:
-        return JsonResponse(
-            {"ok": False, "errors": ["Only an open election can have its start completed."]},
-            status=400,
-        )
+        return json_error("Only an open election can have its start completed.", status=400)
 
     state = elections_services.interrupted_start(election=election)
     if not state.is_interrupted:
-        return JsonResponse(
-            {"ok": False, "errors": ["This election's start already finished."]},
-            status=400,
-        )
+        return json_error("This election's start already finished.", status=400)
 
     if not allow_request(
         scope="elections.credential_resend",
@@ -573,7 +431,7 @@ def election_complete_start_api(request: HttpRequest, election_id: int) -> JsonR
         limit=settings.ELECTION_RATE_LIMIT_CREDENTIAL_RESEND_LIMIT,
         window_seconds=settings.ELECTION_RATE_LIMIT_CREDENTIAL_RESEND_WINDOW_SECONDS,
     ):
-        return JsonResponse({"ok": False, "errors": ["Too many attempts. Please try again later."]}, status=429)
+        return json_error("Too many attempts. Please try again later.", status=429)
 
     actor = get_username(request) or ""
     mail_progress.deliver_in_background(
@@ -591,7 +449,6 @@ def election_complete_start_api(request: HttpRequest, election_id: int) -> JsonR
     return JsonResponse(
         {
             "ok": True,
-            "message": f"Finishing the interrupted start for {state.missing_email_count} voter(s).",
             "recipient_count": state.missing_email_count,
             "mail_progress": _mail_progress_payload(
                 election_id=election.id,
@@ -601,60 +458,46 @@ def election_complete_start_api(request: HttpRequest, election_id: int) -> JsonR
     )
 
 
-@require_POST
+@json_post_only
 @json_permission_required(ASTRA_ADD_ELECTION)
 def election_tally_api(request: HttpRequest, election_id: int) -> JsonResponse:
     election = _get_active_election(election_id)
-    data = _request_data(request)
+    if not typed_confirmation_matches(request_data(request).get("confirm"), election.name):
+        return json_error("Confirmation required.", status=400)
 
-    if not _confirm_election_action(data=data, election=election):
-        return JsonResponse({"ok": False, "errors": ["Confirmation required."]}, status=400)
-
-    result = _tally_election(request=request, election=election)
-    if not result.ok:
-        return JsonResponse({"ok": False, "errors": [result.message]}, status=400)
+    try:
+        elections_services.tally_election(election=election, actor=get_username(request) or None)
+    except ElectionError as exc:
+        return json_error(str(exc), status=400)
 
     election.refresh_from_db(fields=["status"])
-
-    return JsonResponse(
-        {
-            "ok": True,
-            "message": result.message,
-            "election": {
-                "id": election.id,
-                "status": election.status,
-            },
-        }
-    )
+    return JsonResponse({"ok": True, "election": {"id": election.id, "status": election.status}})
 
 
-@require_POST
+@json_post_only
 @json_permission_required(ASTRA_ADD_ELECTION)
 def election_send_mail_credentials_api(request: HttpRequest, election_id: int) -> JsonResponse:
     election = _get_active_election(election_id)
-    result = _send_mail_credentials_result(request=request, election=election, data=_request_data(request))
+    result = _send_mail_credentials_result(request=request, election=election, data=request_data(request))
+    if not result.success:
+        return json_error(result.message, status=result.status_code)
 
-    payload: dict[str, object] = {"ok": result.success}
-    if result.success:
-        payload.update(
-            {
-                "message": result.message,
-                "recipient_count": result.recipient_count,
-            }
+    payload: dict[str, object] = {
+        "ok": True,
+        "message": result.message,
+        "recipient_count": result.recipient_count,
+    }
+    if result.in_progress:
+        # Delivery runs in the background; hand back the seeded record so the
+        # caller can render a progress bar before its first poll returns.
+        payload["mail_progress"] = _mail_progress_payload(
+            election_id=election.id,
+            kind=MailRunKind.election_reminder,
         )
-        if result.in_progress:
-            # Delivery runs in the background; hand back the seeded record so the
-            # caller can render a progress bar before its first poll returns.
-            payload["mail_progress"] = _mail_progress_payload(
-                election_id=election.id,
-                kind=MailRunKind.election_reminder,
-            )
-        if result.error_message:
-            payload["errors"] = [result.error_message]
-    else:
-        payload["errors"] = [result.message]
-
-    return JsonResponse(payload, status=result.status_code if not result.success else 200)
+    if result.error_message:
+        # Partial success: some emails queued, some failed.
+        payload["error"] = result.error_message
+    return JsonResponse(payload)
 
 
 def _credential_email_variable_examples(
@@ -666,10 +509,11 @@ def _credential_email_variable_examples(
     """Build variable examples pre-filled from the real election data.
 
     Derives the variable list from ``_election_email_preview_context``,
-    excluding the secret per-recipient keys.
+    excluding the secret per-recipient keys. Empty values show as the same
+    placeholders the rendered preview uses.
     """
-    ctx = _election_email_preview_context(
-        request=request, election=election, preview_username=preview_username,
+    ctx = placeholderize_empty_values(
+        _election_email_preview_context(request=request, election=election, preview_username=preview_username)
     )
 
     return [
@@ -679,11 +523,14 @@ def _credential_email_variable_examples(
     ]
 
 
-@require_GET
+@json_get_only
 @json_permission_required(ASTRA_ADD_ELECTION)
 def election_credential_email_template_api(request: HttpRequest, election_id: int) -> JsonResponse:
-    """Return the election's credential email template content and available variables."""
-    election = _get_active_election(election_id)
+    """Return the election's credential email template content and available variables.
+
+    Election id 0 is the edit page's not-yet-saved election, which starts from the default template.
+    """
+    election = _get_active_election(election_id) if election_id else Election(status=Election.Status.draft)
 
     preview_username = str(request.GET.get("preview_username") or "").strip() or None
 

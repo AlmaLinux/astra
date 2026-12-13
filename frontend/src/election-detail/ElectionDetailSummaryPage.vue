@@ -1,14 +1,27 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 
+import { electionStatusLabel } from "../elections/types";
+import { getChartConstructor } from "../shared/browserGlobals";
+import UserNameLink from "../shared/components/UserNameLink.vue";
+import { useLatestRequest } from "../shared/composables/useLatestRequest";
+import { shiftIsoDay } from "../shared/dateFormatting";
+import { getJson } from "../shared/http";
+import { plural } from "../shared/plural";
+import { buildRouteUrl, readPageParam, readRouteParams, routeQuery, syncHistory } from "../shared/routeQuery";
+import { userProfileUrl } from "../shared/urlTemplates";
+import { userLabel } from "../shared/userLabel";
+import ElectionActionCard from "./ElectionActionCard.vue";
+import ElectionInterruptedStartWarning from "./ElectionInterruptedStartWarning.vue";
+import ElectionTurnoutSummary from "./ElectionTurnoutSummary.vue";
+import EligibleVotersGrid from "./EligibleVotersGrid.vue";
 import {
-  buildElectionDetailRouteUrl,
-  readElectionDetailRouteState,
+  formatElectionDateTime,
+  viewerDateTime,
   type ElectionExclusionGroup,
   type ElectionCandidateItem,
   type ElectionCandidatesResponse,
   type ElectionDetailBootstrap,
-  type ElectionDetailRouteState,
   type ElectionInfoPayload,
   type ElectionInfoResponse,
 } from "./types";
@@ -20,88 +33,23 @@ const props = defineProps<{
 const election = ref<ElectionInfoPayload | null>(null);
 const candidateRows = ref<ElectionCandidateItem[]>([]);
 const currentCandidatePage = ref(1);
-const isLoading = ref(false);
-const candidatesLoading = ref(false);
-const error = ref("");
-const candidatesError = ref("");
+const { error, run: runInfo } = useLatestRequest();
+const { isLoading: candidatesLoading, error: candidatesError, run: runCandidates } = useLatestRequest();
 const turnoutChartCanvas = ref<HTMLCanvasElement | null>(null);
 let turnoutChart: { destroy?: () => void } | null = null;
 let popStateHandler: (() => void) | null = null;
 
-type ChartConstructor = new (...args: unknown[]) => { destroy?: () => void };
 type TurnoutChartPayload = {
   labels: string[];
   counts: number[];
 };
 
-function currentRouteState(): ElectionDetailRouteState {
-  return {
-    pathname: window.location.pathname,
-    candidatePage: currentCandidatePage.value,
-  };
-}
-
-function applyRouteState(routeState: ElectionDetailRouteState): void {
-  currentCandidatePage.value = routeState.candidatePage;
-}
-
-function syncUrl(pushState: boolean): void {
-  const nextUrl = buildElectionDetailRouteUrl(currentRouteState(), window.location.href);
-  if (pushState) {
-    window.history.pushState(null, "", nextUrl);
-    return;
-  }
-  window.history.replaceState(null, "", nextUrl);
-}
-
-function statusLabel(status: string): string {
-  if (status === "open") {
-    return "Open";
-  }
-  if (status === "closed") {
-    return "Closed";
-  }
-  if (status === "tallied") {
-    return "Tallied";
-  }
-  return status;
-}
-
-function safeTimeZone(timezoneName: string): string {
-  return String(timezoneName || "").trim() || "UTC";
+function applyRoute(): void {
+  currentCandidatePage.value = readPageParam(readRouteParams(window.location.href), "candidate_page");
 }
 
 function formatElectionDay(value: string, timezoneName: string): string {
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) {
-    return "";
-  }
-
-  const resolvedTimeZone = safeTimeZone(timezoneName);
-  try {
-    const parts = new Intl.DateTimeFormat("en-CA", {
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      timeZone: resolvedTimeZone,
-    }).formatToParts(parsed);
-
-    const year = parts.find((part) => part.type === "year")?.value || "";
-    const month = parts.find((part) => part.type === "month")?.value || "";
-    const day = parts.find((part) => part.type === "day")?.value || "";
-    return `${year}-${month}-${day}`;
-  } catch {
-    return value.slice(0, 10);
-  }
-}
-
-function addOneDay(day: string): string {
-  const parsed = new Date(`${day}T00:00:00Z`);
-  if (Number.isNaN(parsed.getTime())) {
-    return day;
-  }
-  parsed.setUTCDate(parsed.getUTCDate() + 1);
-  return parsed.toISOString().slice(0, 10);
+  return viewerDateTime(value, timezoneName)?.day ?? "";
 }
 
 function turnoutChartPayload(payload: ElectionInfoPayload | null): TurnoutChartPayload {
@@ -123,48 +71,12 @@ function turnoutChartPayload(payload: ElectionInfoPayload | null): TurnoutChartP
 
   const labels: string[] = [];
   const counts: number[] = [];
-  let cursor = startDay;
-  while (cursor <= endDay) {
+  for (let cursor = startDay; cursor && cursor <= endDay; cursor = shiftIsoDay(cursor, 1)) {
     labels.push(cursor);
     counts.push(countsByDay.get(cursor) ?? 0);
-    const nextCursor = addOneDay(cursor);
-    if (nextCursor === cursor) {
-      break;
-    }
-    cursor = nextCursor;
   }
 
   return { labels, counts };
-}
-
-function formatElectionDateTime(value: string, timezoneName: string): string {
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) {
-    return "";
-  }
-
-  const resolvedTimeZone = safeTimeZone(timezoneName);
-  try {
-    const parts = new Intl.DateTimeFormat("en-US", {
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      hourCycle: "h23",
-      timeZone: resolvedTimeZone,
-    }).formatToParts(parsed);
-
-    const year = parts.find((part) => part.type === "year")?.value || "";
-    const month = parts.find((part) => part.type === "month")?.value || "";
-    const day = parts.find((part) => part.type === "day")?.value || "";
-    const hour = parts.find((part) => part.type === "hour")?.value || "";
-    const minute = parts.find((part) => part.type === "minute")?.value || "";
-
-    return `${year}-${month}-${day} ${hour}:${minute} ${resolvedTimeZone}`;
-  } catch {
-    return `${value.replace("T", " ").replace(/([+-]\d\d:\d\d|Z)$/, "").slice(0, 16)} UTC`;
-  }
 }
 
 function formatVotingWindow(payload: ElectionInfoPayload): string {
@@ -185,23 +97,18 @@ function naturalJoin(items: string[]): string {
 }
 
 function exclusionGroupMessage(group: ElectionExclusionGroup): string {
-  const who = naturalJoin(
-    group.candidates.map((candidate) =>
-      candidate.full_name !== candidate.username
-        ? `${candidate.full_name} (${candidate.username})`
-        : candidate.username,
-    ),
-  );
-  const candidateWord = group.max_elected === 1 ? "candidate" : "candidates";
-  return `${who} belong to the ${group.name} exclusion group: only ${group.max_elected} ${candidateWord} of the group can be elected.`;
+  const who = naturalJoin(group.candidates.map((candidate) => userLabel(candidate.username, candidate.full_name)));
+  return `${who} belong to the ${group.name} exclusion group: only ${group.max_elected} ${plural(group.max_elected, "candidate")} of the group can be elected.`;
 }
 
 function descriptionLines(value: string): string[] {
   return value.split(/\r?\n/);
 }
 
-function profileUrl(username: string): string {
-  return props.bootstrap.userProfileUrlTemplate.replace("__username__", encodeURIComponent(username));
+function applyUpdate(patch: Partial<ElectionInfoPayload>): void {
+  if (election.value !== null) {
+    Object.assign(election.value, patch);
+  }
 }
 
 function destroyTurnoutChart(): void {
@@ -218,7 +125,7 @@ async function renderTurnoutChart(): Promise<void> {
 
   await nextTick();
 
-  const chartFactory = (window as Window & typeof globalThis & { Chart?: ChartConstructor }).Chart;
+  const chartFactory = getChartConstructor();
   const canvas = turnoutChartCanvas.value;
   if (!chartFactory || !canvas) {
     return;
@@ -262,83 +169,45 @@ async function renderTurnoutChart(): Promise<void> {
   });
 }
 
-async function load(pushState: boolean): Promise<void> {
-  isLoading.value = true;
-  error.value = "";
-
-  try {
-    const [infoOk, candidatesOk] = await Promise.all([loadInfo(), loadCandidates(false)]);
-    if (!infoOk || !candidatesOk) {
-      error.value = "Unable to load election details right now.";
-      return;
-    }
-    syncUrl(pushState);
-    await renderTurnoutChart();
-  } catch {
-    error.value = "Unable to load election details right now.";
-  } finally {
-    isLoading.value = false;
+async function load(): Promise<void> {
+  const failureMessage = "Unable to load election details right now.";
+  const candidatesQuery = routeQuery(buildRouteUrl("/", { page: currentCandidatePage.value }));
+  const [infoOk, candidatesOk] = await Promise.all([
+    runInfo(
+      () => getJson<ElectionInfoResponse>(props.bootstrap.infoApiUrl),
+      (payload) => {
+        election.value = payload.election;
+      },
+      failureMessage,
+    ),
+    runCandidates(
+      () => getJson<ElectionCandidatesResponse>(`${props.bootstrap.candidatesApiUrl}${candidatesQuery}`),
+      (payload) => {
+        candidateRows.value = payload.candidates.items;
+        currentCandidatePage.value = payload.candidates.pagination.page;
+      },
+      "Unable to load candidates right now.",
+    ),
+  ]);
+  if (!candidatesOk) {
+    error.value = failureMessage;
   }
-}
-
-async function loadInfo(): Promise<boolean> {
-  try {
-    const response = await fetch(props.bootstrap.infoApiUrl, {
-      headers: { Accept: "application/json" },
-      credentials: "same-origin",
-    });
-    if (!response.ok) {
-      return false;
-    }
-    const payload = (await response.json()) as ElectionInfoResponse;
-    election.value = payload.election;
-    return true;
-  } catch {
-    return false;
+  if (!infoOk || !candidatesOk) {
+    return;
   }
-}
-
-async function loadCandidates(pushState: boolean): Promise<boolean> {
-  candidatesLoading.value = true;
-  candidatesError.value = "";
-  try {
-    const params = new URLSearchParams();
-    if (currentCandidatePage.value > 1) {
-      params.set("page", String(currentCandidatePage.value));
-    }
-    const query = params.toString() ? `?${params.toString()}` : "";
-    const response = await fetch(`${props.bootstrap.candidatesApiUrl}${query}`, {
-      headers: { Accept: "application/json" },
-      credentials: "same-origin",
-    });
-    if (!response.ok) {
-      candidatesError.value = "Unable to load candidates right now.";
-      return false;
-    }
-
-    const payload = (await response.json()) as ElectionCandidatesResponse;
-    candidateRows.value = payload.candidates.items;
-    currentCandidatePage.value = payload.candidates.pagination.page;
-    if (pushState) {
-      syncUrl(true);
-    }
-    return true;
-  } catch {
-    candidatesError.value = "Unable to load candidates right now.";
-    return false;
-  } finally {
-    candidatesLoading.value = false;
-  }
+  // Normalises the candidate page; other query parameters on the page URL are kept.
+  syncHistory(buildRouteUrl(window.location.pathname, { candidate_page: currentCandidatePage.value }, { currentUrl: window.location.href }), false);
+  await renderTurnoutChart();
 }
 
 onMounted(async () => {
-  applyRouteState(readElectionDetailRouteState(window.location.href));
+  applyRoute();
   popStateHandler = () => {
-    applyRouteState(readElectionDetailRouteState(window.location.href));
-    void load(false);
+    applyRoute();
+    void load();
   };
   window.addEventListener("popstate", popStateHandler);
-  await load(false);
+  await load();
 });
 
 onBeforeUnmount(() => {
@@ -360,7 +229,7 @@ onBeforeUnmount(() => {
           <div class="card-body">
             <dl class="row mb-0">
               <dt class="col-sm-4">Status</dt>
-              <dd class="col-sm-8">{{ statusLabel(election.status) }}</dd>
+              <dd class="col-sm-8">{{ electionStatusLabel(election.status) }}</dd>
               <dt class="col-sm-4">Voting window</dt>
               <dd class="col-sm-8">
                 {{ formatVotingWindow(election) }}
@@ -384,6 +253,20 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
+      <Teleport v-if="bootstrap.manage" to="[data-election-detail-interrupted-start]">
+        <ElectionInterruptedStartWarning
+          v-if="election.interrupted_start"
+          :missing-count="election.interrupted_start.missing_email_count"
+          :start-recorded="election.interrupted_start.start_recorded"
+          :complete-api-url="bootstrap.manage.completeStartApiUrl"
+          :progress-api-url="bootstrap.manage.reminderProgressApiUrl"
+        />
+      </Teleport>
+
+      <Teleport to="[data-election-detail-actions]">
+        <ElectionActionCard :bootstrap="bootstrap" :election="election" @refresh="load" @update="applyUpdate" />
+      </Teleport>
+
       <Teleport to="[data-election-detail-wide-sections]">
         <div v-if="election.status === 'tallied'" class="col-12">
           <div class="card card-success">
@@ -395,63 +278,15 @@ onBeforeUnmount(() => {
                 <h5 class="mb-2"><strong>Elected</strong></h5>
                 <ul>
                   <li v-for="winner in election.tally_winners" :key="winner.username">
-                    {{ winner.full_name }}
-                    (<a :href="profileUrl(winner.username)">{{ winner.username }}</a>)
+                    <UserNameLink :username="winner.username" :full-name="winner.full_name" :href="userProfileUrl(winner.username)" />
                   </li>
                 </ul>
                 <p v-if="election.empty_seats > 0"><strong>Empty seats:</strong> {{ election.empty_seats }}</p>
               </div>
 
-              <div v-if="Object.keys(election.turnout_stats || {}).length > 0">
+              <div v-if="election.turnout_stats">
                 <h5 class="mb-2"><strong>Participation</strong></h5>
-                <div class="mb-3 text-muted">
-                  Quorum:
-                  <template v-if="election.turnout_stats.quorum_required">
-                    {{ election.turnout_stats.required_participating_voter_count }} voters and
-                    {{ election.turnout_stats.required_participating_vote_weight_total }} vote weight
-                    ({{ election.turnout_stats.quorum_percent }}%)
-                    <span v-if="election.turnout_stats.quorum_met" class="ms-1 badge text-bg-success">met</span>
-                    <span v-else class="ms-1 badge text-bg-danger">not met</span>
-                  </template>
-                  <template v-else>not required</template>
-                </div>
-
-                <div class="mb-2">
-                  <strong>Number of unique voters</strong>
-                  &mdash;
-                  {{ election.turnout_stats.participating_voter_count }} / {{ election.turnout_stats.eligible_voter_count }} ({{ election.turnout_stats.participating_voter_percent }}%)
-                </div>
-
-                <div class="progress mb-2">
-                  <div
-                    class="progress-bar bg-success"
-                    role="progressbar"
-                    :aria-valuenow="election.turnout_stats.participating_voter_count"
-                    aria-valuemin="0"
-                    :aria-valuemax="election.turnout_stats.eligible_voter_count"
-                    :style="{ width: `${election.turnout_stats.participating_voter_percent}%` }"
-                  >
-                    <span class="visually-hidden">{{ election.turnout_stats.participating_voter_percent }}% Complete</span>
-                  </div>
-                </div>
-
-                <div class="mb-2">
-                  <strong>Votes cast</strong>
-                  &mdash;
-                  {{ election.turnout_stats.participating_vote_weight_total }} / {{ election.turnout_stats.eligible_vote_weight_total }} ({{ election.turnout_stats.participating_vote_weight_percent }}%)
-                </div>
-                <div class="progress mb-0">
-                  <div
-                    class="progress-bar bg-info"
-                    role="progressbar"
-                    :aria-valuenow="election.turnout_stats.participating_vote_weight_total"
-                    aria-valuemin="0"
-                    :aria-valuemax="election.turnout_stats.eligible_vote_weight_total"
-                    :style="{ width: `${election.turnout_stats.participating_vote_weight_percent}%` }"
-                  >
-                    <span class="visually-hidden">{{ election.turnout_stats.participating_vote_weight_percent }}% Complete</span>
-                  </div>
-                </div>
+                <ElectionTurnoutSummary :stats="election.turnout_stats" />
               </div>
             </div>
           </div>
@@ -464,40 +299,8 @@ onBeforeUnmount(() => {
             </div>
             <div class="card-body">
               <div class="row">
-                <div v-if="election.status === 'open'" class="col-12 col-lg-4">
-                  <div class="mb-3 text-muted">
-                    Quorum:
-                    <template v-if="election.turnout_stats.quorum_required">
-                      {{ election.turnout_stats.required_participating_voter_count }} voters and
-                      {{ election.turnout_stats.required_participating_vote_weight_total }} vote weight
-                      ({{ election.turnout_stats.quorum_percent }}%)
-                      <span v-if="election.turnout_stats.quorum_met" class="ms-1 badge text-bg-success">met</span>
-                      <span v-else class="ms-1 badge text-bg-danger">not met</span>
-                    </template>
-                    <template v-else>not required</template>
-                  </div>
-
-                  <div class="mb-2">
-                    <strong>Number of unique voters</strong>
-                    &mdash;
-                    {{ election.turnout_stats.participating_voter_count }} / {{ election.turnout_stats.eligible_voter_count }} ({{ election.turnout_stats.participating_voter_percent }}%)
-                  </div>
-                  <div class="progress mb-2">
-                    <div class="progress-bar bg-success" role="progressbar" :aria-valuenow="election.turnout_stats.participating_voter_count" aria-valuemin="0" :aria-valuemax="election.turnout_stats.eligible_voter_count" :style="{ width: `${election.turnout_stats.participating_voter_percent}%` }">
-                      <span class="visually-hidden">{{ election.turnout_stats.participating_voter_percent }}% Complete</span>
-                    </div>
-                  </div>
-
-                  <div class="mb-2">
-                    <strong>Votes cast</strong>
-                    &mdash;
-                    {{ election.turnout_stats.participating_vote_weight_total }} / {{ election.turnout_stats.eligible_vote_weight_total }} ({{ election.turnout_stats.participating_vote_weight_percent }}%)
-                  </div>
-                  <div class="progress mb-0">
-                    <div class="progress-bar bg-info" role="progressbar" :aria-valuenow="election.turnout_stats.participating_vote_weight_total" aria-valuemin="0" :aria-valuemax="election.turnout_stats.eligible_vote_weight_total" :style="{ width: `${election.turnout_stats.participating_vote_weight_percent}%` }">
-                      <span class="visually-hidden">{{ election.turnout_stats.participating_vote_weight_percent }}% Complete</span>
-                    </div>
-                  </div>
+                <div v-if="election.status === 'open' && election.turnout_stats" class="col-12 col-lg-4">
+                  <ElectionTurnoutSummary :stats="election.turnout_stats" />
                 </div>
 
                 <div class="col-12" :class="{ 'col-lg-8 mt-3 mt-lg-0': election.status === 'open' }">
@@ -524,8 +327,7 @@ onBeforeUnmount(() => {
                   <div class="card card-primary h-100">
                     <div class="card-header">
                       <h3 class="card-title mb-0">
-                        <template v-if="candidate.has_user">{{ candidate.full_name }}</template>
-                        (<a :href="profileUrl(candidate.username)">{{ candidate.username }}</a>)
+                        <UserNameLink :username="candidate.username" :full-name="candidate.full_name" :href="userProfileUrl(candidate.username)" />
                       </h3>
                     </div>
                     <div class="card-body">
@@ -550,13 +352,13 @@ onBeforeUnmount(() => {
                       </p>
 
                       <hr class="candidate-card-divider" />
-                      <p class="mb-0">
-                        <strong>Nominated by</strong>
-                        :
-                        {{ candidate.nominator_display_name }}
-                        <template v-if="candidate.nominator_profile_username">
-                          (<a :href="profileUrl(candidate.nominator_profile_username)">{{ candidate.nominator_profile_username }}</a>)
-                        </template>
+                      <p class="mb-0" data-candidate-nominator>
+                        <strong>Nominated by:</strong> <template v-if="candidate.nominator_kind === 'organization'">{{ candidate.nominator_name || candidate.nominated_by }}</template><UserNameLink
+                          v-else-if="candidate.nominated_by"
+                          :username="candidate.nominated_by"
+                          :full-name="candidate.nominator_name"
+                          :href="userProfileUrl(candidate.nominated_by)"
+                        />
                       </p>
                     </div>
                   </div>
@@ -571,6 +373,10 @@ onBeforeUnmount(() => {
             </div>
           </div>
         </div>
+      </Teleport>
+
+      <Teleport v-if="bootstrap.manage" to="[data-election-detail-voters]">
+        <EligibleVotersGrid :urls="bootstrap.manage" :election-status="election.status" />
       </Teleport>
     </template>
   </div>

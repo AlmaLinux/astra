@@ -12,14 +12,10 @@ describe("MembershipCard", () => {
           summaryUrl: "/summary",
           detailUrl: "/detail",
           addUrl: "/add",
-          csrfToken: "csrf",
-          nextUrl: "/next",
-          canView: true,
           canWrite: false,
           targetType: "org",
           target: "1",
         },
-        requestDetailTemplate: "/membership/request/__request_id__/",
       },
       slots: {
         actions: '<a href="/membership/history/" class="btn btn-sm btn-outline-secondary">History</a>',
@@ -28,8 +24,8 @@ describe("MembershipCard", () => {
       global: {
         stubs: {
           MembershipNotesCard: {
-            props: ["targetType", "target", "requestDetailTemplate"],
-            template: '<div data-test="membership-notes">{{ targetType }}:{{ target }}:{{ requestDetailTemplate }}</div>',
+            props: ["targetType", "target"],
+            template: '<div data-test="membership-notes">{{ targetType }}:{{ target }}</div>',
           },
         },
       },
@@ -39,6 +35,6 @@ describe("MembershipCard", () => {
     expect(wrapper.text()).toContain("Membership");
     expect(wrapper.text()).toContain("History");
     expect(wrapper.text()).toContain("Membership row");
-    expect(wrapper.find('[data-test="membership-notes"]').text()).toBe("org:1:/membership/request/__request_id__/");
+    expect(wrapper.find('[data-test="membership-notes"]').text()).toBe("org:1");
   });
 });

@@ -1,17 +1,8 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 
 import { readOrganizationsResetState } from "./resetState";
-
-function escapeForRegex(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-async function loginViaForm(page: Page, username: string, password: string): Promise<void> {
-  await page.goto("/login/");
-  await page.getByLabel("Username", { exact: true }).fill(username);
-  await page.getByLabel("Password", { exact: true }).fill(password);
-  await page.getByRole("button", { name: /log in/i }).click();
-}
+import { loginViaForm } from "../support/auth";
+import { endingWith } from "../support/text";
 
 // As a user following a claim token, I can claim an unclaimed organization and become its representative.
 test("organizations-claim-happy-path uses the reset-issued claim URL and redirects to organization detail", async ({ page }) => {
@@ -28,12 +19,12 @@ test("organizations-claim-happy-path uses the reset-issued claim URL and redirec
   await expect(page.getByText(resetState.organizations.claimable_org.business_contact_email, { exact: true })).toBeVisible();
 
   await Promise.all([
-    page.waitForURL(new RegExp(`${escapeForRegex(expectedDetailPath)}$`)),
+    page.waitForURL(endingWith(expectedDetailPath)),
     page.getByRole("button", { name: "Claim organization", exact: true }).click(),
   ]);
 
+  // The claim API answers with the organization's id; the page opens its detail without a flash message.
   await expect(page.locator("[data-organization-detail-root]")).toBeVisible();
-  await expect(page.getByText("You are now the representative for this organization.", { exact: true })).toBeVisible();
 });
 
 // As a user following a claim token, I can claim an unclaimed organization and become its representative.

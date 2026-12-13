@@ -9,6 +9,7 @@ from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
 from core.models import IPAUser
+from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 
 
 class AdminIPAUserGroupMembershipFailureTests(TestCase):
@@ -17,11 +18,6 @@ class AdminIPAUserGroupMembershipFailureTests(TestCase):
         # These unmanaged models use app_label="auth"; create ContentType rows
         # so successful admin saves can write LogEntry without deferred FK errors.
         ContentType.objects.get_for_model(IPAUser)
-
-    def _login_as_freeipa_admin(self, username: str = "alex") -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
 
     def test_admin_user_add_group_failure_shows_error_and_stays(self) -> None:
         username = "alex"
@@ -37,7 +33,7 @@ class AdminIPAUserGroupMembershipFailureTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_admin(username)
+        login_as_freeipa(self.client, username)
 
         def fake_retry(_get_client, fn):
             class DummyClient:
@@ -55,15 +51,10 @@ class AdminIPAUserGroupMembershipFailureTests(TestCase):
 
             return fn(DummyClient())
 
-        def fake_user_get(u: str):
-            # The admin auth middleware loads the session user; the change view
-            # then loads the edited user. Keep it simple: both are alex here.
-            if u == username:
-                return target_user
-            return None
-
+        # The admin auth middleware loads the session user; the change view
+        # then loads the edited user. Keep it simple: both are alex here.
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=fake_user_get),
+            patch_freeipa_users(target_user),
             patch("core.freeipa.user._with_freeipa_service_client_retry", side_effect=fake_retry),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=None),
             patch("core.admin.FreeIPAGroup.all", return_value=[SimpleNamespace(cn="admins"), SimpleNamespace(cn="ambassadors")]),
@@ -106,7 +97,7 @@ class AdminIPAUserGroupMembershipFailureTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_admin(username)
+        login_as_freeipa(self.client, username)
 
         def fake_retry(_get_client, fn):
             class DummyClient:
@@ -121,13 +112,8 @@ class AdminIPAUserGroupMembershipFailureTests(TestCase):
 
             return fn(DummyClient())
 
-        def fake_user_get(u: str):
-            if u == username:
-                return target_user
-            return None
-
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=fake_user_get),
+            patch_freeipa_users(target_user),
             patch("core.freeipa.user._with_freeipa_service_client_retry", side_effect=fake_retry),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=None),
             patch(
@@ -163,7 +149,7 @@ class AdminIPAUserGroupMembershipFailureTests(TestCase):
         """If FreeIPA reports success but the user is still not a member after refresh, fail."""
 
         username = "alex"
-        self._login_as_freeipa_admin(username)
+        login_as_freeipa(self.client, username)
 
         target_user = FreeIPAUser(
             username,
@@ -187,13 +173,8 @@ class AdminIPAUserGroupMembershipFailureTests(TestCase):
 
             return fn(DummyClient())
 
-        def fake_user_get(u: str):
-            if u == username:
-                return target_user
-            return None
-
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=fake_user_get),
+            patch_freeipa_users(target_user),
             patch("core.freeipa.user._with_freeipa_service_client_retry", side_effect=fake_retry),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=None),
             patch(
@@ -227,7 +208,7 @@ class AdminIPAUserGroupMembershipFailureTests(TestCase):
         """FreeIPA may return a `failed` skeleton with empty lists on success."""
 
         username = "alex"
-        self._login_as_freeipa_admin(username)
+        login_as_freeipa(self.client, username)
 
         # Before: user is in general.
         before = FreeIPAUser(
@@ -277,7 +258,7 @@ class AdminIPAUserGroupMembershipFailureTests(TestCase):
 
             return fn(DummyClient())
 
-        def fake_user_get(u: str):
+        def fake_user_get(u: str, **_kwargs: object):
             if u != username:
                 return None
             return after if state["removed"] else before

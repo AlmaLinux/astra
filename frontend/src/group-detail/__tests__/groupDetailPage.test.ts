@@ -2,7 +2,6 @@ import { mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import GroupDetailPage from "../GroupDetailPage.vue";
-import { normalizeSelect2Results } from "../select2";
 import type { GroupDetailBootstrap } from "../types";
 
 function flushPromises(): Promise<void> {
@@ -30,7 +29,6 @@ const bootstrap = {
   userSearchApiUrl: "/groups/member-users/search/",
   groupSearchApiUrl: "/groups/member-groups/search/",
   currentUsername: "admin",
-  detailUrlTemplate: "/group/__group_name__/",
   editUrlTemplate: "/group/__group_name__/edit/",
   agreementDetailUrlTemplate: "/settings/?tab=agreements&agreement=__agreement_cn__",
   agreementsListUrl: "/settings/?tab=agreements",
@@ -45,22 +43,6 @@ const bootstrap = {
 describe("GroupDetailPage", () => {
   afterEach(() => {
     vi.restoreAllMocks();
-  });
-
-  it("truncates long group descriptions in select2 results", () => {
-    const payload = normalizeSelect2Results({
-      results: [
-        {
-          id: "infra-very-long-group",
-          text: `infra-very-long-group: ${"A very long description ".repeat(8).trim()}`,
-        },
-      ],
-    }, "groups");
-
-    expect(payload.results).toHaveLength(1);
-    expect(payload.results[0]?.text).toContain("infra-very-long-group: ");
-    expect(payload.results[0]?.text.endsWith("...")).toBe(true);
-    expect(payload.results[0]?.text.length).toBeLessThan(100);
   });
 
   it("loads and renders group details and members", async () => {
@@ -98,15 +80,7 @@ describe("GroupDetailPage", () => {
                 count: 2,
                 page: 1,
                 num_pages: 1,
-                page_numbers: [1],
-                show_first: false,
-                show_last: false,
-                has_previous: false,
-                has_next: false,
-                previous_page_number: null,
-                next_page_number: null,
-                start_index: 1,
-                end_index: 2,
+                page_size: 30,
               },
             },
           }),
@@ -124,15 +98,7 @@ describe("GroupDetailPage", () => {
               count: 2,
               page: 1,
               num_pages: 1,
-              page_numbers: [1],
-              show_first: false,
-              show_last: false,
-              has_previous: false,
-              has_next: false,
-              previous_page_number: null,
-              next_page_number: null,
-              start_index: 1,
-              end_index: 2,
+              page_size: 30,
             },
           },
         }),
@@ -199,9 +165,9 @@ describe("GroupDetailPage", () => {
         );
       }
       if (url.includes("/leaders")) {
-        return new Response(JSON.stringify({ leaders: { items: [], pagination: { count: 0, page: 1, num_pages: 1, page_numbers: [1], show_first: false, show_last: false, has_previous: false, has_next: false, previous_page_number: null, next_page_number: null, start_index: 0, end_index: 0 } } }));
+        return new Response(JSON.stringify({ leaders: { items: [], pagination: { count: 0, page: 1, num_pages: 1, page_size: 30 } } }));
       }
-      return new Response(JSON.stringify({ members: { q: "", items: [], pagination: { count: 0, page: 1, num_pages: 1, page_numbers: [1], show_first: false, show_last: false, has_previous: false, has_next: false, previous_page_number: null, next_page_number: null, start_index: 0, end_index: 0 } } }));
+      return new Response(JSON.stringify({ members: { q: "", items: [], pagination: { count: 0, page: 1, num_pages: 1, page_size: 30 } } }));
     });
     vi.stubGlobal("fetch", fetchMock);
 
@@ -241,7 +207,7 @@ describe("GroupDetailPage", () => {
         );
       }
       if (url.includes("/leaders")) {
-        return new Response(JSON.stringify({ leaders: { items: [], pagination: { count: 0, page: 1, num_pages: 1, page_numbers: [1], show_first: false, show_last: false, has_previous: false, has_next: false, previous_page_number: null, next_page_number: null, start_index: 0, end_index: 0 } } }));
+        return new Response(JSON.stringify({ leaders: { items: [], pagination: { count: 0, page: 1, num_pages: 1, page_size: 30 } } }));
       }
       return new Response(
         JSON.stringify({
@@ -252,15 +218,7 @@ describe("GroupDetailPage", () => {
               count: 1,
               page: 1,
               num_pages: 1,
-              page_numbers: [1],
-              show_first: false,
-              show_last: false,
-              has_previous: false,
-              has_next: false,
-              previous_page_number: null,
-              next_page_number: null,
-              start_index: 1,
-              end_index: 1,
+              page_size: 30,
             },
           },
           member_groups: {
@@ -336,9 +294,9 @@ describe("GroupDetailPage", () => {
         return new Response(JSON.stringify({ group: { cn: "infra", description: "Infrastructure", fas_url: "", fas_mailing_list: "", fas_discussion_url: "", fas_irc_channels: [], member_count: 2, is_member: true, is_sponsor: true, sponsor_groups: [], required_agreements: [], unsigned_usernames: ["bob"] } }));
       }
       if (url.includes("/leaders")) {
-        return new Response(JSON.stringify({ leaders: { items: [{ kind: "user", username: "alice", full_name: "Alice Example", avatar_url: "/avatars/alice.png" }], pagination: { count: 1, page: 1, num_pages: 1, page_numbers: [1], show_first: false, show_last: false, has_previous: false, has_next: false, previous_page_number: null, next_page_number: null, start_index: 1, end_index: 1 } } }));
+        return new Response(JSON.stringify({ leaders: { items: [{ kind: "user", username: "alice", full_name: "Alice Example", avatar_url: "/avatars/alice.png" }], pagination: { count: 1, page: 1, num_pages: 1, page_size: 30 } } }));
       }
-      return new Response(JSON.stringify({ members: { q: "", items: [{ username: "alice", full_name: "Alice Example", avatar_url: "/avatars/alice.png", is_leader: true }, { username: "bob", full_name: "Bob Example", avatar_url: "/avatars/bob.png", is_leader: false }], pagination: { count: 2, page: 1, num_pages: 1, page_numbers: [1], show_first: false, show_last: false, has_previous: false, has_next: false, previous_page_number: null, next_page_number: null, start_index: 1, end_index: 2 } } }));
+      return new Response(JSON.stringify({ members: { q: "", items: [{ username: "alice", full_name: "Alice Example", avatar_url: "/avatars/alice.png", is_leader: true }, { username: "bob", full_name: "Bob Example", avatar_url: "/avatars/bob.png", is_leader: false }], pagination: { count: 2, page: 1, num_pages: 1, page_size: 30 } } }));
     });
     vi.stubGlobal("fetch", fetchMock);
 
@@ -365,9 +323,9 @@ describe("GroupDetailPage", () => {
         return new Response(JSON.stringify({ group: { cn: "infra", description: "Infrastructure", fas_url: "", fas_mailing_list: "", fas_discussion_url: "", fas_irc_channels: [], member_count: 2, is_member: true, is_sponsor: true, sponsor_groups: [], required_agreements: [], unsigned_usernames: [] } }));
       }
       if (url.includes("/leaders")) {
-        return new Response(JSON.stringify({ leaders: { items: [{ kind: "user", username: "alice", full_name: "Alice Example", avatar_url: "/avatars/alice.png" }], pagination: { count: 1, page: 1, num_pages: 1, page_numbers: [1], show_first: false, show_last: false, has_previous: false, has_next: false, previous_page_number: null, next_page_number: null, start_index: 1, end_index: 1 } } }));
+        return new Response(JSON.stringify({ leaders: { items: [{ kind: "user", username: "alice", full_name: "Alice Example", avatar_url: "/avatars/alice.png" }], pagination: { count: 1, page: 1, num_pages: 1, page_size: 30 } } }));
       }
-      return new Response(JSON.stringify({ members: { q: "", items: [{ username: "alice", full_name: "Alice Example", avatar_url: "/avatars/alice.png", is_leader: true }, { username: "bob", full_name: "Bob Example", avatar_url: "/avatars/bob.png", is_leader: false }], pagination: { count: 2, page: 1, num_pages: 1, page_numbers: [1], show_first: false, show_last: false, has_previous: false, has_next: false, previous_page_number: null, next_page_number: null, start_index: 1, end_index: 2 } } }));
+      return new Response(JSON.stringify({ members: { q: "", items: [{ username: "alice", full_name: "Alice Example", avatar_url: "/avatars/alice.png", is_leader: true }, { username: "bob", full_name: "Bob Example", avatar_url: "/avatars/bob.png", is_leader: false }], pagination: { count: 2, page: 1, num_pages: 1, page_size: 30 } } }));
     });
     vi.stubGlobal("fetch", fetchMock);
 
@@ -390,12 +348,12 @@ describe("GroupDetailPage", () => {
         return new Response(JSON.stringify({ group: { cn: "infra", description: "Infrastructure", fas_url: "", fas_mailing_list: "", fas_discussion_url: "", fas_irc_channels: [], member_count: 4, is_member: true, is_sponsor: true, required_agreements: [], unsigned_usernames: [] } }));
       }
       if (url.includes("/leaders")) {
-        return new Response(JSON.stringify({ leaders: { items: [{ kind: "user", username: "alice", full_name: "Alice Example", avatar_url: "/avatars/alice.png" }], pagination: { count: 1, page: 1, num_pages: 1, page_numbers: [1], show_first: false, show_last: false, has_previous: false, has_next: false, previous_page_number: null, next_page_number: null, start_index: 1, end_index: 1 } } }));
+        return new Response(JSON.stringify({ leaders: { items: [{ kind: "user", username: "alice", full_name: "Alice Example", avatar_url: "/avatars/alice.png" }], pagination: { count: 1, page: 1, num_pages: 1, page_size: 30 } } }));
       }
       if (url.includes("page=2")) {
-        return new Response(JSON.stringify({ members: { q: "", items: [{ username: "carol", full_name: "Carol Example", avatar_url: "/avatars/carol.png", is_leader: false }, { username: "dave", full_name: "Dave Example", avatar_url: "/avatars/dave.png", is_leader: false }], pagination: { count: 4, page: 2, num_pages: 2, page_numbers: [2], show_first: true, show_last: false, has_previous: true, has_next: false, previous_page_number: 1, next_page_number: null, start_index: 3, end_index: 4 } } }));
+        return new Response(JSON.stringify({ members: { q: "", items: [{ username: "carol", full_name: "Carol Example", avatar_url: "/avatars/carol.png", is_leader: false }, { username: "dave", full_name: "Dave Example", avatar_url: "/avatars/dave.png", is_leader: false }], pagination: { count: 4, page: 2, num_pages: 2, page_size: 2 } } }));
       }
-      return new Response(JSON.stringify({ members: { q: "", items: [{ username: "alice", full_name: "Alice Example", avatar_url: "/avatars/alice.png", is_leader: true }, { username: "bob", full_name: "Bob Example", avatar_url: "/avatars/bob.png", is_leader: false }], pagination: { count: 4, page: 1, num_pages: 2, page_numbers: [1, 2], show_first: false, show_last: false, has_previous: false, has_next: true, previous_page_number: null, next_page_number: 2, start_index: 1, end_index: 2 } } }));
+      return new Response(JSON.stringify({ members: { q: "", items: [{ username: "alice", full_name: "Alice Example", avatar_url: "/avatars/alice.png", is_leader: true }, { username: "bob", full_name: "Bob Example", avatar_url: "/avatars/bob.png", is_leader: false }], pagination: { count: 4, page: 1, num_pages: 2, page_size: 2 } } }));
     });
     vi.stubGlobal("fetch", fetchMock);
 
@@ -425,12 +383,12 @@ describe("GroupDetailPage", () => {
         return new Response(JSON.stringify({ group: { cn: "infra", description: "Infrastructure", fas_url: "", fas_mailing_list: "", fas_discussion_url: "", fas_irc_channels: [], member_count: 2, is_member: true, is_sponsor: true, required_agreements: [], unsigned_usernames: [] } }));
       }
       if (url.includes("leaders?page=2")) {
-        return new Response(JSON.stringify({ leaders: { items: [{ kind: "user", username: "carol", full_name: "Carol Lead", avatar_url: "/avatars/carol.png" }], pagination: { count: 3, page: 2, num_pages: 2, page_numbers: [2], show_first: true, show_last: false, has_previous: true, has_next: false, previous_page_number: 1, next_page_number: null, start_index: 3, end_index: 3 } } }));
+        return new Response(JSON.stringify({ leaders: { items: [{ kind: "user", username: "carol", full_name: "Carol Lead", avatar_url: "/avatars/carol.png" }], pagination: { count: 3, page: 2, num_pages: 2, page_size: 2 } } }));
       }
       if (url.includes("/leaders")) {
-        return new Response(JSON.stringify({ leaders: { items: [{ kind: "group", cn: "ops" }, { kind: "user", username: "alice", full_name: "Alice Example", avatar_url: "/avatars/alice.png" }], pagination: { count: 3, page: 1, num_pages: 2, page_numbers: [1, 2], show_first: false, show_last: false, has_previous: false, has_next: true, previous_page_number: null, next_page_number: 2, start_index: 1, end_index: 2 } } }));
+        return new Response(JSON.stringify({ leaders: { items: [{ kind: "group", cn: "ops" }, { kind: "user", username: "alice", full_name: "Alice Example", avatar_url: "/avatars/alice.png" }], pagination: { count: 3, page: 1, num_pages: 2, page_size: 2 } } }));
       }
-      return new Response(JSON.stringify({ members: { q: "", items: [{ username: "alice", full_name: "Alice Example", avatar_url: "/avatars/alice.png", is_leader: true }, { username: "bob", full_name: "Bob Example", avatar_url: "/avatars/bob.png", is_leader: false }], pagination: { count: 2, page: 1, num_pages: 1, page_numbers: [1], show_first: false, show_last: false, has_previous: false, has_next: false, previous_page_number: null, next_page_number: null, start_index: 1, end_index: 2 } } }));
+      return new Response(JSON.stringify({ members: { q: "", items: [{ username: "alice", full_name: "Alice Example", avatar_url: "/avatars/alice.png", is_leader: true }, { username: "bob", full_name: "Bob Example", avatar_url: "/avatars/bob.png", is_leader: false }], pagination: { count: 2, page: 1, num_pages: 1, page_size: 30 } } }));
     });
     vi.stubGlobal("fetch", fetchMock);
 
@@ -456,8 +414,8 @@ describe("GroupDetailPage", () => {
 
   it("keeps the newest team-leads page when an older reload answers last", async () => {
     window.history.replaceState({}, "", "/group/infra/?leaders_page=2");
-    const pageOne = { leaders: { items: [{ kind: "user", username: "alice", full_name: "Alice Example", avatar_url: "" }], pagination: { count: 2, page: 1, num_pages: 2, page_numbers: [1, 2], show_first: false, show_last: false, has_previous: false, has_next: true, previous_page_number: null, next_page_number: 2, start_index: 1, end_index: 1 } } };
-    const pageTwo = { leaders: { items: [{ kind: "user", username: "carol", full_name: "Carol Lead", avatar_url: "" }], pagination: { count: 2, page: 2, num_pages: 2, page_numbers: [1, 2], show_first: false, show_last: false, has_previous: true, has_next: false, previous_page_number: 1, next_page_number: null, start_index: 2, end_index: 2 } } };
+    const pageOne = { leaders: { items: [{ kind: "user", username: "alice", full_name: "Alice Example", avatar_url: "" }], pagination: { count: 2, page: 1, num_pages: 2, page_size: 1 } } };
+    const pageTwo = { leaders: { items: [{ kind: "user", username: "carol", full_name: "Carol Lead", avatar_url: "" }], pagination: { count: 2, page: 2, num_pages: 2, page_size: 1 } } };
     let releaseStalePageTwo: () => void = () => undefined;
     let pageTwoCalls = 0;
     vi.stubGlobal("fetch", vi.fn(async (input, init) => {
@@ -479,7 +437,7 @@ describe("GroupDetailPage", () => {
       if (url.includes("/leaders")) {
         return new Response(JSON.stringify(pageOne));
       }
-      return new Response(JSON.stringify({ members: { q: "", items: [], pagination: { count: 0, page: 1, num_pages: 1, page_numbers: [1], show_first: false, show_last: false, has_previous: false, has_next: false, previous_page_number: null, next_page_number: null, start_index: 0, end_index: 0 } }, member_groups: { items: [] } }));
+      return new Response(JSON.stringify({ members: { q: "", items: [], pagination: { count: 0, page: 1, num_pages: 1, page_size: 30 } }, member_groups: { items: [] } }));
     }));
 
     const wrapper = mount(GroupDetailPage, { props: { bootstrap } });
@@ -514,9 +472,9 @@ describe("GroupDetailPage", () => {
         return new Response(JSON.stringify({ group: { cn: "infra", description: "Infrastructure", fas_url: "", fas_mailing_list: "", fas_discussion_url: "", fas_irc_channels: [], member_count: 2, is_member: true, is_sponsor: true, required_agreements: [], unsigned_usernames: [] } }));
       }
       if (url.includes("/leaders")) {
-        return new Response(JSON.stringify({ leaders: { items: [], pagination: { count: 0, page: 1, num_pages: 1, page_numbers: [1], show_first: false, show_last: false, has_previous: false, has_next: false, previous_page_number: null, next_page_number: null, start_index: 0, end_index: 0 } } }));
+        return new Response(JSON.stringify({ leaders: { items: [], pagination: { count: 0, page: 1, num_pages: 1, page_size: 30 } } }));
       }
-      return new Response(JSON.stringify({ members: { q: "", items: [{ username: "alice", full_name: "Alice Example", avatar_url: "/avatars/alice.png", is_leader: true }], pagination: { count: 1, page: 1, num_pages: 1, page_numbers: [1], show_first: false, show_last: false, has_previous: false, has_next: false, previous_page_number: null, next_page_number: null, start_index: 1, end_index: 1 } }, member_groups: { items: [{ cn: "child-a" }, { cn: "child-b" }] } }));
+      return new Response(JSON.stringify({ members: { q: "", items: [{ username: "alice", full_name: "Alice Example", avatar_url: "/avatars/alice.png", is_leader: true }], pagination: { count: 1, page: 1, num_pages: 1, page_size: 30 } }, member_groups: { items: [{ cn: "child-a" }, { cn: "child-b" }] } }));
     });
     vi.stubGlobal("fetch", fetchMock);
 
@@ -567,18 +525,18 @@ describe("GroupDetailPage", () => {
         return new Response(JSON.stringify({ group: { cn: "infra", description: "", fas_url: "", fas_mailing_list: "", fas_discussion_url: "", fas_irc_channels: [], member_count: 0, is_member: true, is_sponsor: true, required_agreements: [], unsigned_usernames: [] } }));
       }
       if (url.includes("/leaders")) {
-        return new Response(JSON.stringify({ leaders: { items: [], pagination: { count: 0, page: 1, num_pages: 1, page_numbers: [1], show_first: false, show_last: false, has_previous: false, has_next: false, previous_page_number: null, next_page_number: null, start_index: 0, end_index: 0 } } }));
+        return new Response(JSON.stringify({ leaders: { items: [], pagination: { count: 0, page: 1, num_pages: 1, page_size: 30 } } }));
       }
-      return new Response(JSON.stringify({ members: { q: "", items: [], pagination: { count: 0, page: 1, num_pages: 1, page_numbers: [1], show_first: false, show_last: false, has_previous: false, has_next: false, previous_page_number: null, next_page_number: null, start_index: 0, end_index: 0 } }, member_groups: { items: [] } }));
+      return new Response(JSON.stringify({ members: { q: "", items: [], pagination: { count: 0, page: 1, num_pages: 1, page_size: 30 } }, member_groups: { items: [] } }));
     });
     vi.stubGlobal("fetch", fetchMock);
     // select2 announces selections through jQuery only, never as native change events.
-    const select2Handlers = new Map<Element, () => void>();
+    type Select2Handler = (event: { params?: { data?: { id: string; text: string } } }) => void;
+    const select2Handlers = new Map<string, Select2Handler>();
     const jquery = Object.assign(
       (element: Element) => ({
         select2: vi.fn(),
-        on: (_events: string, handler: () => void) => select2Handlers.set(element, handler),
-        val: vi.fn(),
+        on: (events: string, handler: Select2Handler) => select2Handlers.set(`${element.getAttribute("name")} ${events}`, handler),
         trigger: vi.fn(),
       }),
       { fn: { select2: vi.fn() } },
@@ -591,7 +549,7 @@ describe("GroupDetailPage", () => {
 
     const select = wrapper.get<HTMLSelectElement>('select[name="username"]').element;
     select.append(new Option("bob", "bob", true, true));
-    select2Handlers.get(select)?.();
+    select2Handlers.get("username select2:select")?.({ params: { data: { id: "bob", text: "bob" } } });
     await flushPromises();
 
     const addButton = () => wrapper.get('form[data-member-user-form="true"] button[type="submit"]');
@@ -620,9 +578,9 @@ describe("GroupDetailPage", () => {
         return new Response(JSON.stringify({ group: { cn: "infra", description: "Infrastructure", fas_url: "", fas_mailing_list: "", fas_discussion_url: "", fas_irc_channels: [], member_count: 2, is_member: true, is_sponsor: true, required_agreements: [], unsigned_usernames: [] } }));
       }
       if (url.includes("/leaders")) {
-        return new Response(JSON.stringify({ leaders: { items: [], pagination: { count: 0, page: 1, num_pages: 1, page_numbers: [1], show_first: false, show_last: false, has_previous: false, has_next: false, previous_page_number: null, next_page_number: null, start_index: 0, end_index: 0 } } }));
+        return new Response(JSON.stringify({ leaders: { items: [], pagination: { count: 0, page: 1, num_pages: 1, page_size: 30 } } }));
       }
-      return new Response(JSON.stringify({ members: { q: "", items: [{ username: "alice", full_name: "Alice Example", avatar_url: "/avatars/alice.png", is_leader: true }], pagination: { count: 1, page: 1, num_pages: 1, page_numbers: [1], show_first: false, show_last: false, has_previous: false, has_next: false, previous_page_number: null, next_page_number: null, start_index: 1, end_index: 1 } }, member_groups: { items: [{ cn: "child-a" }] } }));
+      return new Response(JSON.stringify({ members: { q: "", items: [{ username: "alice", full_name: "Alice Example", avatar_url: "/avatars/alice.png", is_leader: true }], pagination: { count: 1, page: 1, num_pages: 1, page_size: 30 } }, member_groups: { items: [{ cn: "child-a" }] } }));
     });
     vi.stubGlobal("fetch", fetchMock);
 
@@ -662,9 +620,9 @@ describe("GroupDetailPage", () => {
         return new Response(JSON.stringify({ group: { cn: "infra", description: "Infrastructure", fas_url: "", fas_mailing_list: "", fas_discussion_url: "", fas_irc_channels: [], member_count: 2, is_member: true, is_sponsor: true, required_agreements: [], unsigned_usernames: [] } }));
       }
       if (url.includes("/leaders")) {
-        return new Response(JSON.stringify({ leaders: { items: [{ kind: "group", cn: "child-leads" }], pagination: { count: 1, page: 1, num_pages: 1, page_numbers: [1], show_first: false, show_last: false, has_previous: false, has_next: false, previous_page_number: null, next_page_number: null, start_index: 1, end_index: 1 } } }));
+        return new Response(JSON.stringify({ leaders: { items: [{ kind: "group", cn: "child-leads" }], pagination: { count: 1, page: 1, num_pages: 1, page_size: 30 } } }));
       }
-      return new Response(JSON.stringify({ members: { q: "", items: [], pagination: { count: 2, page: 1, num_pages: 1, page_numbers: [1], show_first: false, show_last: false, has_previous: false, has_next: false, previous_page_number: null, next_page_number: null, start_index: 1, end_index: 2 } }, member_groups: { items: [{ cn: "child-member" }, { cn: "child-leads" }] } }));
+      return new Response(JSON.stringify({ members: { q: "", items: [], pagination: { count: 2, page: 1, num_pages: 1, page_size: 30 } }, member_groups: { items: [{ cn: "child-member" }, { cn: "child-leads" }] } }));
     });
     vi.stubGlobal("fetch", fetchMock);
 
@@ -720,9 +678,9 @@ describe("GroupDetailPage", () => {
         return new Response(JSON.stringify({ group: { cn: "infra", description: "Infrastructure", fas_url: "", fas_mailing_list: "", fas_discussion_url: "", fas_irc_channels: [], member_count: 2, is_member: true, is_sponsor: true, required_agreements: [], unsigned_usernames: [] } }));
       }
       if (url.includes("/leaders")) {
-        return new Response(JSON.stringify({ leaders: { items: [{ kind: "group", cn: "child-leads" }], pagination: { count: 1, page: 1, num_pages: 1, page_numbers: [1], show_first: false, show_last: false, has_previous: false, has_next: false, previous_page_number: null, next_page_number: null, start_index: 1, end_index: 1 } } }));
+        return new Response(JSON.stringify({ leaders: { items: [{ kind: "group", cn: "child-leads" }], pagination: { count: 1, page: 1, num_pages: 1, page_size: 30 } } }));
       }
-      return new Response(JSON.stringify({ members: { q: "", items: [], pagination: { count: 2, page: 1, num_pages: 1, page_numbers: [1], show_first: false, show_last: false, has_previous: false, has_next: false, previous_page_number: null, next_page_number: null, start_index: 1, end_index: 2 } }, member_groups: { items: [{ cn: "child-member" }, { cn: "child-leads" }] } }));
+      return new Response(JSON.stringify({ members: { q: "", items: [], pagination: { count: 2, page: 1, num_pages: 1, page_size: 30 } }, member_groups: { items: [{ cn: "child-member" }, { cn: "child-leads" }] } }));
     });
     vi.stubGlobal("fetch", fetchMock);
 

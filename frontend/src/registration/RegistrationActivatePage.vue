@@ -1,15 +1,12 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
-
 import ServerFormFields from "../shared/components/ServerFormFields.vue";
-import { fetchRegisterActivatePayload, type RegisterActivateBootstrap, type RegisterActivatePayload } from "./types";
+import type { RegisterActivateBootstrap } from "./types";
 
 const props = defineProps<{
   bootstrap: RegisterActivateBootstrap;
 }>();
 
-const payload = ref<RegisterActivatePayload | null>(props.bootstrap.initialPayload);
-const loadError = ref("");
+const payload = props.bootstrap.payload;
 
 const fieldLabels: Record<string, string> = {
   password: "Password",
@@ -18,28 +15,11 @@ const fieldLabels: Record<string, string> = {
 const fieldHelpTexts: Record<string, string> = {
   password: "Choose a strong password.",
 };
-
-async function loadPayload(): Promise<void> {
-  if (payload.value !== null || !props.bootstrap.apiUrl) {
-    return;
-  }
-  try {
-    payload.value = await fetchRegisterActivatePayload(props.bootstrap.apiUrl);
-  } catch {
-    loadError.value = "Unable to load activation form right now.";
-  }
-}
-
-onMounted(async () => {
-  await loadPayload();
-});
 </script>
 
 <template>
   <div data-register-activate-shell>
-    <div v-if="loadError" class="alert alert-danger" role="alert">{{ loadError }}</div>
-    <div v-else-if="!payload" class="text-muted">Loading activation form...</div>
-    <div v-else class="row justify-content-center">
+    <div class="row justify-content-center">
       <div class="col-md-8 col-lg-7">
         <div class="card card-primary">
           <small class="text-muted d-block px-3 pt-2 pb-1">Step 3 of 3: Choose a password</small>

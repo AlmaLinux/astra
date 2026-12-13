@@ -9,6 +9,7 @@ from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
 from core.models import IPAUser
+from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 
 
 class AdminIPAUserEditFASAttributesTests(TestCase):
@@ -17,11 +18,6 @@ class AdminIPAUserEditFASAttributesTests(TestCase):
         # These unmanaged models use app_label="auth"; create ContentType rows
         # so successful admin saves can write LogEntry without deferred FK errors.
         ContentType.objects.get_for_model(IPAUser)
-
-    def _login_as_freeipa_admin(self, username: str = "alex") -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
 
     def test_admin_user_change_updates_fas_attributes(self) -> None:
         admin_username = "alex"
@@ -52,7 +48,7 @@ class AdminIPAUserEditFASAttributesTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_admin(admin_username)
+        login_as_freeipa(self.client, admin_username)
 
         class DummyClient:
             def __init__(self) -> None:
@@ -72,15 +68,8 @@ class AdminIPAUserEditFASAttributesTests(TestCase):
         def fake_retry(_get_client, fn):
             return fn(dummy_client)
 
-        def fake_user_get(username: str):
-            if username == admin_username:
-                return freeipa_admin
-            if username == target_username:
-                return target_user
-            return None
-
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=fake_user_get),
+            patch_freeipa_users(freeipa_admin, target_user),
             patch("core.freeipa.user.FreeIPAUser.get_client", return_value=dummy_client),
             patch("core.freeipa.user._with_freeipa_service_client_retry", side_effect=fake_retry),
             patch("core.admin.FreeIPAGroup.all", return_value=[SimpleNamespace(cn="admins")]),
@@ -149,7 +138,7 @@ class AdminIPAUserEditFASAttributesTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_admin(admin_username)
+        login_as_freeipa(self.client, admin_username)
 
         class DummyClient:
             def __init__(self) -> None:
@@ -164,15 +153,8 @@ class AdminIPAUserEditFASAttributesTests(TestCase):
 
         dummy_client = DummyClient()
 
-        def fake_user_get(username: str):
-            if username == admin_username:
-                return freeipa_admin
-            if username == target_username:
-                return target_user
-            return None
-
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=fake_user_get),
+            patch_freeipa_users(freeipa_admin, target_user),
             patch("core.freeipa.user.FreeIPAUser.get_client", return_value=dummy_client),
             patch("core.admin.FreeIPAGroup.all", return_value=[SimpleNamespace(cn="admins")]),
         ):
@@ -224,7 +206,7 @@ class AdminIPAUserEditFASAttributesTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_admin(admin_username)
+        login_as_freeipa(self.client, admin_username)
 
         class DummyClient:
             def __init__(self) -> None:
@@ -239,15 +221,8 @@ class AdminIPAUserEditFASAttributesTests(TestCase):
 
         dummy_client = DummyClient()
 
-        def fake_user_get(username: str):
-            if username == admin_username:
-                return freeipa_admin
-            if username == target_username:
-                return target_user
-            return None
-
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=fake_user_get),
+            patch_freeipa_users(freeipa_admin, target_user),
             patch("core.freeipa.user.FreeIPAUser.get_client", return_value=dummy_client),
             patch("core.admin.FreeIPAGroup.all", return_value=[SimpleNamespace(cn="admins")]),
         ):

@@ -1,5 +1,3 @@
-from unittest.mock import patch
-
 from django.conf import settings
 from django.test import TestCase
 from django.urls import reverse
@@ -7,6 +5,7 @@ from django.urls import reverse
 from core.freeipa.user import FreeIPAUser
 from core.models import FreeIPAPermissionGrant, MembershipRequest, MembershipType, MembershipTypeCategory
 from core.permissions import ASTRA_ADD_MEMBERSHIP, ASTRA_ADD_SEND_MAIL, ASTRA_VIEW_MEMBERSHIP
+from core.tests.utils_test_data import grant_permission, login_as_freeipa, patch_freeipa_users
 
 
 class MembershipRequestCanonicalDetailUrlTests(TestCase):
@@ -30,16 +29,7 @@ class MembershipRequestCanonicalDetailUrlTests(TestCase):
 
         committee_cn = settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP
         for perm in (ASTRA_ADD_MEMBERSHIP, ASTRA_VIEW_MEMBERSHIP, ASTRA_ADD_SEND_MAIL):
-            FreeIPAPermissionGrant.objects.get_or_create(
-                permission=perm,
-                principal_type=FreeIPAPermissionGrant.PrincipalType.group,
-                principal_name=committee_cn,
-            )
-
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
+            grant_permission(committee_cn, perm, principal_type=FreeIPAPermissionGrant.PrincipalType.group)
 
     def test_reverse_membership_request_detail_is_canonical_path(self) -> None:
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
@@ -69,14 +59,8 @@ class MembershipRequestCanonicalDetailUrlTests(TestCase):
             },
         )
 
-        def _freeipa_get_side_effect(username: str, **_kwargs) -> FreeIPAUser | None:
-            return {
-                "reviewer": reviewer,
-                "alice": alice,
-            }.get(username)
-
-        self._login_as_freeipa_user("reviewer")
-        with patch("core.freeipa.user.FreeIPAUser.get", side_effect=_freeipa_get_side_effect):
+        login_as_freeipa(self.client, "reviewer")
+        with patch_freeipa_users(reviewer, alice):
             resp = self.client.get(f"/membership/request/{req.pk}/")
 
         self.assertEqual(resp.status_code, 200)
@@ -95,13 +79,8 @@ class MembershipRequestCanonicalDetailUrlTests(TestCase):
             },
         )
 
-        def _freeipa_get_side_effect(username: str, **_kwargs) -> FreeIPAUser | None:
-            return {
-                "reviewer": reviewer,
-            }.get(username)
-
-        self._login_as_freeipa_user("reviewer")
-        with patch("core.freeipa.user.FreeIPAUser.get", side_effect=_freeipa_get_side_effect):
+        login_as_freeipa(self.client, "reviewer")
+        with patch_freeipa_users(reviewer):
             resp = self.client.get(f"/membership/requests/{req.pk}/", follow=False)
 
         self.assertEqual(resp.status_code, 302)
@@ -119,13 +98,8 @@ class MembershipRequestCanonicalDetailUrlTests(TestCase):
             },
         )
 
-        def _freeipa_get_side_effect(username: str, **_kwargs) -> FreeIPAUser | None:
-            return {
-                "bob": bob,
-            }.get(username)
-
-        self._login_as_freeipa_user("bob")
-        with patch("core.freeipa.user.FreeIPAUser.get", side_effect=_freeipa_get_side_effect):
+        login_as_freeipa(self.client, "bob")
+        with patch_freeipa_users(bob):
             resp = self.client.get(f"/membership/requests/{req.pk}/", follow=False)
 
         self.assertEqual(resp.status_code, 404)

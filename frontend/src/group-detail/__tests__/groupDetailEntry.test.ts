@@ -74,14 +74,14 @@ describe("mountGroupDetailPage", () => {
             JSON.stringify({
               leaders: {
                 items: [],
-                pagination: { count: 0, page: 1, num_pages: 1, page_numbers: [1], show_first: false, show_last: false, has_previous: false, has_next: false, previous_page_number: null, next_page_number: null, start_index: 0, end_index: 0 },
+                pagination: { count: 0, page: 1, num_pages: 1, page_size: 30 },
               },
             }),
           );
         }
         return new Response(
           JSON.stringify({
-            members: { q: "", items: [{ username: "alice", full_name: "Alice Example", avatar_url: "" }], pagination: { count: 1, page: 1, num_pages: 1, page_numbers: [1], show_first: false, show_last: false, has_previous: false, has_next: false, previous_page_number: null, next_page_number: null, start_index: 1, end_index: 1 } },
+            members: { q: "", items: [{ username: "alice", full_name: "Alice Example", avatar_url: "" }], pagination: { count: 1, page: 1, num_pages: 1, page_size: 30 } },
           }),
         );
       }),
@@ -99,7 +99,6 @@ describe("mountGroupDetailPage", () => {
       "data-group-detail-chat-mattermost-default-server": "chat.almalinux.org",
       "data-group-detail-chat-mattermost-default-team": "almalinux",
       "data-group-detail-current-username": "alice",
-      "data-group-detail-url-template": "/group/__group_name__/",
       "data-group-detail-edit-url-template": "/group/__group_name__/edit/",
       "data-group-detail-agreement-detail-url-template": "/settings/?tab=agreements&agreement=__agreement_cn__",
       "data-group-detail-agreements-list-url": "/settings/?tab=agreements",

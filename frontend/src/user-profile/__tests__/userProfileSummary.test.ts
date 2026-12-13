@@ -5,30 +5,30 @@ import UserProfileSummary from "../UserProfileSummary.vue";
 import type { UserProfileSummaryBootstrap } from "../types";
 
 const bootstrap = {
-  fullName: "Alice User",
+  full_name: "Alice User",
   username: "alice",
   email: "alice@example.com",
-  avatarUrl: "",
-  viewerIsMembershipCommittee: true,
-  countryCode: "US",
+  avatar_url: "",
+  viewer_is_membership_committee: true,
+  country_code: "US",
   pronouns: "she/her",
   locale: "en_US",
-  timezoneName: "UTC",
-  ircNicks: ["alice"],
-  socialProfiles: [
+  timezone_name: "UTC",
+  irc_nicks: ["alice"],
+  social_profiles: [
     {
       platform: "x",
       urls: ["https://x.com/alice"],
     },
   ],
-  websiteUrls: ["https://example.com", "plain.example.test/path"],
-  rssUrls: ["example.com/feed.xml"],
-  rhbzEmail: "alice@redhat.com",
-  githubUsername: "alice",
-  gitlabUsername: "alice-gl",
-  gpgKeys: ["ABC123"],
-  sshKeys: ["ssh-ed25519 AAAA"],
-  isSelf: true,
+  website_urls: ["https://example.com", "plain.example.test/path"],
+  rss_urls: ["example.com/feed.xml"],
+  rhbz_email: "alice@redhat.com",
+  github_username: "alice",
+  gitlab_username: "alice-gl",
+  gpg_keys: ["ABC123"],
+  ssh_keys: ["ssh-ed25519 AAAA"],
+  is_self: true,
 } as unknown as UserProfileSummaryBootstrap;
 
 const chatConfig = {
@@ -68,7 +68,7 @@ describe("UserProfileSummary", () => {
       props: {
         bootstrap: {
           ...bootstrap,
-          ircNicks: ["alice", "mattermost://alice", "bad value with spaces"],
+          irc_nicks: ["alice", "mattermost://alice", "bad value with spaces"],
         },
         chatConfig,
         currentTimeLabel: "Thursday 12:00:00",
@@ -87,14 +87,14 @@ describe("UserProfileSummary", () => {
       props: {
         bootstrap: {
           ...bootstrap,
-          socialProfiles: [
+          social_profiles: [
             {
               platform: "x",
               urls: ["//x.com/bob", "javascript://twitter.com/evil"],
             },
           ],
-          websiteUrls: ["plain.example.test/path", "javascript:alert(1)"],
-          rssUrls: ["feeds.example.com/rss", "ftp://example.com/feed.xml"],
+          website_urls: ["plain.example.test/path", "javascript:alert(1)"],
+          rss_urls: ["feeds.example.com/rss", "ftp://example.com/feed.xml"],
         },
         chatConfig,
         currentTimeLabel: "Thursday 12:00:00",
@@ -113,12 +113,12 @@ describe("UserProfileSummary", () => {
     expect(wrapper.find('a[href="ftp://example.com/feed.xml"]').exists()).toBe(false);
   });
 
-  it("renders Not provided for committee viewer when countryCode is empty", () => {
+  it("renders Not provided for committee viewer when country_code is empty", () => {
     const wrapper = mount(UserProfileSummary, {
       props: {
         bootstrap: {
           ...bootstrap,
-          countryCode: "",
+          country_code: "",
         },
         chatConfig,
         currentTimeLabel: "Thursday 12:00:00",

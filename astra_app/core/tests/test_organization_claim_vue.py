@@ -6,14 +6,10 @@ from django.urls import reverse
 from core.freeipa.user import FreeIPAUser
 from core.models import Organization
 from core.organization_claim import make_organization_claim_token
+from core.tests.utils_test_data import login_as_freeipa
 
 
 class OrganizationClaimVueTests(TestCase):
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     @override_settings(
         DJANGO_VITE={
             "default": {
@@ -31,7 +27,7 @@ class OrganizationClaimVueTests(TestCase):
             business_contact_email="contact@example.com",
         )
         token = make_organization_claim_token(organization)
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
         alice = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
 
         with (
@@ -58,7 +54,7 @@ class OrganizationClaimVueTests(TestCase):
         },
     )
     def test_organization_claim_invalid_page_renders_vue_shell_contract(self) -> None:
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
         alice = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=alice):

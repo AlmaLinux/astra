@@ -269,10 +269,7 @@ class MembershipSelfServiceResetCommandTests(TestCase):
         self.assertEqual(settings_membership["active_membership"]["membership_type_code"], "mirror")
         self.assertEqual(settings_membership["active_membership"]["membership_type_name"], "Mirror")
         self.assertEqual(settings_membership["active_membership"]["terminate_membership_type_code"], "mirror")
-        self.assertEqual(
-            settings_membership["active_membership"]["terminate_route"],
-            reverse("settings-membership-terminate", kwargs={"membership_type_code": "mirror"}),
-        )
+        self.assertNotIn("terminate_route", settings_membership["active_membership"])
         self.assertEqual(
             settings_membership["history_rows"]["regular03_history_expiry_changed"]["action_label"],
             "Expiry changed",

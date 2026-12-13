@@ -44,6 +44,16 @@ def _env_int(name: str, *, default: int) -> int:
         raise ImproperlyConfigured(f"{name} must be an integer env var, got {raw!r}.") from e
 
 
+def _env_float(name: str, *, default: float) -> float:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    try:
+        return float(raw.strip())
+    except ValueError as e:
+        raise ImproperlyConfigured(f"{name} must be a float env var, got {raw!r}.") from e
+
+
 def _env_list(name: str, *, default: list[str]) -> list[str]:
     raw = os.environ.get(name)
     if raw is None:
@@ -118,10 +128,10 @@ SENTRY_ENVIRONMENT = _env_str(
 )
 SENTRY_RELEASE = _env_str("ASTRA_BUILD_SHA", default=None)
 SENTRY_SEND_DEFAULT_PII = _env_bool("SENTRY_SEND_DEFAULT_PII", default=True)
-SENTRY_TRACES_SAMPLE_RATE = None
-SENTRY_PROFILES_SAMPLE_RATE = None
-SENTRY_REPLAY_SESSION_SAMPLE_RATE = 1.0
-SENTRY_REPLAY_ON_ERROR_SAMPLE_RATE = 1.0
+SENTRY_TRACES_SAMPLE_RATE = _env_float("SENTRY_TRACES_SAMPLE_RATE", default=1.0)
+SENTRY_PROFILES_SAMPLE_RATE = _env_float("SENTRY_PROFILES_SAMPLE_RATE", default=1.0)
+SENTRY_REPLAY_SESSION_SAMPLE_RATE = _env_float("SENTRY_REPLAY_SESSION_SAMPLE_RATE", default=1.0)
+SENTRY_REPLAY_ON_ERROR_SAMPLE_RATE = _env_float("SENTRY_REPLAY_ON_ERROR_SAMPLE_RATE", default=1.0)
 MAX_SENTRY_ENVELOPE_BYTES = _env_int("MAX_SENTRY_ENVELOPE_BYTES", default=5 * 1024 * 1024)
 if _sentry_dsn:
     try:
@@ -190,46 +200,6 @@ if _sentry_dsn:
                             frame_vars[key] = "[Filtered]"
 
         return event
-
-    _sentry_traces_sample_rate_raw = _env_str("SENTRY_TRACES_SAMPLE_RATE", default="1.0")
-    _sentry_profiles_sample_rate_raw = _env_str("SENTRY_PROFILES_SAMPLE_RATE", default="1.0")
-    try:
-        SENTRY_TRACES_SAMPLE_RATE = float(_sentry_traces_sample_rate_raw)
-    except (TypeError, ValueError) as e:
-        raise ImproperlyConfigured(
-            f"SENTRY_TRACES_SAMPLE_RATE must be a float env var, got {_sentry_traces_sample_rate_raw!r}."
-        ) from e
-
-    try:
-        SENTRY_PROFILES_SAMPLE_RATE = float(_sentry_profiles_sample_rate_raw)
-    except (TypeError, ValueError) as e:
-        raise ImproperlyConfigured(
-            f"SENTRY_PROFILES_SAMPLE_RATE must be a float env var, got {_sentry_profiles_sample_rate_raw!r}."
-        ) from e
-
-    _sentry_replay_session_sample_rate_raw = _env_str(
-        "SENTRY_REPLAY_SESSION_SAMPLE_RATE",
-        default="1.0",
-    )
-    _sentry_replay_on_error_sample_rate_raw = _env_str(
-        "SENTRY_REPLAY_ON_ERROR_SAMPLE_RATE",
-        default="1.0",
-    )
-    try:
-        SENTRY_REPLAY_SESSION_SAMPLE_RATE = float(_sentry_replay_session_sample_rate_raw)
-    except (TypeError, ValueError) as e:
-        raise ImproperlyConfigured(
-            "SENTRY_REPLAY_SESSION_SAMPLE_RATE must be a float env var, "
-            f"got {_sentry_replay_session_sample_rate_raw!r}."
-        ) from e
-
-    try:
-        SENTRY_REPLAY_ON_ERROR_SAMPLE_RATE = float(_sentry_replay_on_error_sample_rate_raw)
-    except (TypeError, ValueError) as e:
-        raise ImproperlyConfigured(
-            "SENTRY_REPLAY_ON_ERROR_SAMPLE_RATE must be a float env var, "
-            f"got {_sentry_replay_on_error_sample_rate_raw!r}."
-        ) from e
 
     sentry_sdk.init(
         dsn=_sentry_dsn,
@@ -343,6 +313,7 @@ if os.environ.get('DISABLE_AUTH_MIGRATIONS') == '1':
 
 MIDDLEWARE = [
     'core.middleware.FreeIPAUnavailableMiddleware',
+    'core.middleware.ApiJsonErrorMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
@@ -373,10 +344,9 @@ TEMPLATES = [
                 'django.contrib.auth.context_processors.auth',
                 'django.contrib.messages.context_processors.messages',
                 'core.context_processors.membership_review',
-                'core.context_processors.organization_nav',
-                'core.context_processors.chat_networks',
                 'core.context_processors.build_info',
                 'core.context_processors.sidebar_active_flags',
+                'core.context_processors.site_url_templates',
             ],
         },
     },
@@ -511,12 +481,10 @@ ELECTION_ELIGIBILITY_MIN_MEMBERSHIP_AGE_DAYS = _env_int(
 )
 
 ELECTION_REKOR_ENDPOINT: str = os.environ.get("ELECTION_REKOR_ENDPOINT", "")
-ELECTION_LIFECYCLE_AUTOMATION_ENABLED: bool = os.environ.get(
-    "ELECTION_LIFECYCLE_AUTOMATION_ENABLED", "true"
-).lower() in {"1", "true", "yes", "on"}
+ELECTION_LIFECYCLE_AUTOMATION_ENABLED = _env_bool("ELECTION_LIFECYCLE_AUTOMATION_ENABLED", default=True)
 ELECTION_REKOR_SIGNING_KEY: str = os.environ.get("ELECTION_REKOR_SIGNING_KEY", "")
-ELECTION_REKOR_RETRY_COUNT: int = int(os.environ.get("ELECTION_REKOR_RETRY_COUNT", "2"))
-ELECTION_REKOR_TIMEOUT_SECONDS: int = int(os.environ.get("ELECTION_REKOR_TIMEOUT_SECONDS", "5"))
+ELECTION_REKOR_RETRY_COUNT = _env_int("ELECTION_REKOR_RETRY_COUNT", default=2)
+ELECTION_REKOR_TIMEOUT_SECONDS = _env_int("ELECTION_REKOR_TIMEOUT_SECONDS", default=5)
 
 ELECTION_FREEIPA_CIRCUIT_BREAKER_SECONDS = _env_int(
     "ELECTION_FREEIPA_CIRCUIT_BREAKER_SECONDS",
@@ -538,6 +506,12 @@ FREEIPA_REQUEST_TIMEOUT_SECONDS = _env_int("FREEIPA_REQUEST_TIMEOUT_SECONDS", de
 # Geocoding configuration
 GEOCODING_ENDPOINT = _env_str("GEOCODING_ENDPOINT", default="https://photon.komoot.io/api/")
 GEOCODING_TIMEOUT = _env_int("GEOCODING_TIMEOUT", default=10)  # seconds
+
+# Number of our own reverse proxies that append to X-Forwarded-For. The client IP used for
+# throttling and logs is taken that many entries from the right; entries further left are
+# client-supplied. Production runs one Caddy in front of the app (infra/systemd/Caddyfile),
+# which overwrites X-Forwarded-For. Set to 0 when the app is reached without a proxy.
+TRUSTED_PROXY_HOPS = _env_int("TRUSTED_PROXY_HOPS", default=1)
 
 AUTH_RATE_LIMIT_LOGIN_LIMIT = _env_int(
     "AUTH_RATE_LIMIT_LOGIN_LIMIT",
@@ -675,11 +649,6 @@ ACCOUNT_INVITATION_BULK_SEND_WINDOW_SECONDS = _env_int(
 ACCOUNT_INVITATION_RESEND_LIMIT = _env_int("ACCOUNT_INVITATION_RESEND_LIMIT", default=10)
 ACCOUNT_INVITATION_RESEND_WINDOW_SECONDS = _env_int(
     "ACCOUNT_INVITATION_RESEND_WINDOW_SECONDS",
-    default=60 * 10,
-)
-ACCOUNT_INVITATION_REFRESH_LIMIT = _env_int("ACCOUNT_INVITATION_REFRESH_LIMIT", default=10)
-ACCOUNT_INVITATION_REFRESH_WINDOW_SECONDS = _env_int(
-    "ACCOUNT_INVITATION_REFRESH_WINDOW_SECONDS",
     default=60 * 10,
 )
 
@@ -1010,15 +979,11 @@ MATERIALIZED_TEAM_LEADS_DESTINATION_GROUP_CN = _env_str(
 
 # Users to exclude from directory listings/searches (these accounts can still log in).
 # This prevents service/admin accounts from appearing in user pickers, search results, etc.
-_freeipa_filtered_usernames_raw = _env_str("FREEIPA_FILTERED_USERNAMES", default="")
-_freeipa_filtered_usernames_extra = {
-    u.strip().lower() for u in _freeipa_filtered_usernames_raw.split(",") if u.strip()
-}
 FREEIPA_FILTERED_USERNAMES = frozenset(
     {
         "admin",
         str(FREEIPA_SERVICE_USER or "").strip().lower(),
-        *_freeipa_filtered_usernames_extra,
+        *(username.lower() for username in _env_list("FREEIPA_FILTERED_USERNAMES", default=[])),
     }
 )
 

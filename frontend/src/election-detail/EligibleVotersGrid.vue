@@ -1,34 +1,39 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 
+import SearchInput from "../shared/components/SearchInput.vue";
+import VueModal from "../shared/components/VueModal.vue";
+import { useLatestRequest } from "../shared/composables/useLatestRequest";
+import { getJson } from "../shared/http";
+import { buildRouteUrl, readPageParam, readRouteParams, syncHistory } from "../shared/routeQuery";
 import WidgetGrid from "../shared/components/WidgetGrid.vue";
 import WidgetUser from "../shared/components/WidgetUser.vue";
 import ElectionCredentialResendControls from "./ElectionCredentialResendControls.vue";
-import type { ElectionsPagination } from "../elections/types";
+import type { PaginationPayload } from "../shared/pagination";
 import type {
   ElectionCredentialResendBootstrap,
+  ElectionManageUrls,
   EligibleVoterItem,
-  EligibleVotersBootstrap,
   EligibleVotersResponse,
   IneligibleVotersResponse,
   IneligibleVoterDetails,
 } from "./types";
 
 const props = defineProps<{
-  bootstrap: EligibleVotersBootstrap;
+  urls: ElectionManageUrls;
+  // Follows the election API, so lifecycle actions update the lists and email controls in place.
+  electionStatus: string;
 }>();
 
 const eligibleItems = ref<EligibleVoterItem[]>([]);
-const eligiblePagination = ref<ElectionsPagination | null>(null);
+const eligiblePagination = ref<PaginationPayload | null>(null);
 const eligibleUsernames = ref<string[]>([]);
 const pendingVoterCount = ref<number | null>(null);
 const ineligibleItems = ref<EligibleVoterItem[]>([]);
-const ineligiblePagination = ref<ElectionsPagination | null>(null);
+const ineligiblePagination = ref<PaginationPayload | null>(null);
 const ineligibleDetailsByUsername = ref<Record<string, IneligibleVoterDetails>>({});
-const eligibleError = ref("");
-const ineligibleError = ref("");
-const isEligibleLoading = ref(false);
-const isIneligibleLoading = ref(false);
+const { isLoading: isEligibleLoading, error: eligibleError, run: runEligible } = useLatestRequest();
+const { isLoading: isIneligibleLoading, error: ineligibleError, run: runIneligible } = useLatestRequest();
 const eligibleQuery = ref("");
 const ineligibleQuery = ref("");
 const eligiblePage = ref(1);
@@ -38,21 +43,19 @@ const hasLoadedIneligible = ref(false);
 const selectedIneligibleUsername = ref("");
 const isIneligibleModalVisible = ref(false);
 
+// Voters are only emailed once the election has started.
 const credentialResendBootstrap = computed<ElectionCredentialResendBootstrap | null>(() => {
-  if (
-    !props.bootstrap.sendMailCredentialsApiUrl
-    || !props.bootstrap.credentialEmailTemplateApiUrl
-    || !props.bootstrap.credentialEmailPreviewUrl
-    || !props.bootstrap.reminderProgressApiUrl
-  ) {
+  if (!["open", "closed", "tallied"].includes(props.electionStatus)) {
     return null;
   }
   return {
-    sendMailCredentialsApiUrl: props.bootstrap.sendMailCredentialsApiUrl,
-    credentialEmailTemplateApiUrl: props.bootstrap.credentialEmailTemplateApiUrl,
-    credentialEmailPreviewUrl: props.bootstrap.credentialEmailPreviewUrl,
-    reminderProgressApiUrl: props.bootstrap.reminderProgressApiUrl,
-    electionStatus: props.bootstrap.electionStatus || "open",
+    sendMailCredentialsApiUrl: props.urls.sendMailCredentialsApiUrl,
+    credentialEmailTemplateApiUrl: props.urls.credentialEmailTemplateApiUrl,
+    credentialEmailPreviewUrl: props.urls.credentialEmailPreviewUrl,
+    templateSaveUrlTemplate: props.urls.templateSaveUrlTemplate,
+    templateSaveAsUrl: props.urls.templateSaveAsUrl,
+    reminderProgressApiUrl: props.urls.reminderProgressApiUrl,
+    electionStatus: props.electionStatus,
     eligibleUsernames: eligibleUsernames.value,
     pendingVoterCount: pendingVoterCount.value,
   };
@@ -65,102 +68,34 @@ const selectedIneligibleDetails = computed<IneligibleVoterDetails | null>(() => 
   return ineligibleDetailsByUsername.value[selectedIneligibleUsername.value] || null;
 });
 
-function currentSearchParams(): URLSearchParams {
-  return new URLSearchParams(window.location.search);
-}
-
-function queryParam(name: string): string {
-  return String(currentSearchParams().get(name) || "").trim();
-}
-
-function pageParam(name: string): number {
-  const parsed = Number.parseInt(currentSearchParams().get(name) || "1", 10);
-  return Number.isNaN(parsed) || parsed < 1 ? 1 : parsed;
-}
-
 function initializeStateFromLocation(): void {
-  eligibleQuery.value = queryParam("eligible_q");
-  ineligibleQuery.value = queryParam("ineligible_q");
-  eligiblePage.value = pageParam("eligible_page");
-  ineligiblePage.value = pageParam("ineligible_page");
+  const params = readRouteParams(window.location.href);
+  eligibleQuery.value = (params.get("eligible_q") || "").trim();
+  ineligibleQuery.value = (params.get("ineligible_q") || "").trim();
+  eligiblePage.value = readPageParam(params, "eligible_page");
+  ineligiblePage.value = readPageParam(params, "ineligible_page");
 }
 
-function buildEligibleApiUrl(nextPage: number): string {
-  const url = new URL(props.bootstrap.eligibleVotersApiUrl, window.location.origin);
-  const nextQuery = eligibleQuery.value.trim();
-  if (nextQuery) {
-    url.searchParams.set("q", nextQuery);
-  }
-  url.searchParams.set("page", String(nextPage));
-  return `${url.pathname}${url.search}`;
-}
-
-function buildIneligibleApiUrl(nextPage: number): string {
-  const url = new URL(props.bootstrap.ineligibleVotersApiUrl, window.location.origin);
-  const nextQuery = ineligibleQuery.value.trim();
-  if (nextQuery) {
-    url.searchParams.set("q", nextQuery);
-  }
-  url.searchParams.set("page", String(nextPage));
-  return `${url.pathname}${url.search}`;
+// Both grids keep their state in the election page's URL, next to its other parameters.
+function pageUrl(values: { eligible_q?: string; eligible_page?: number; ineligible_q?: string; ineligible_page?: number }): string {
+  return buildRouteUrl(window.location.pathname, values, { currentUrl: window.location.href });
 }
 
 function syncLocation(): void {
-  const url = new URL(window.location.href);
-
-  if (eligibleQuery.value.trim()) {
-    url.searchParams.set("eligible_q", eligibleQuery.value.trim());
-  } else {
-    url.searchParams.delete("eligible_q");
-  }
-  if (eligiblePage.value > 1) {
-    url.searchParams.set("eligible_page", String(eligiblePage.value));
-  } else {
-    url.searchParams.delete("eligible_page");
-  }
-
-  if (ineligibleQuery.value.trim()) {
-    url.searchParams.set("ineligible_q", ineligibleQuery.value.trim());
-  } else {
-    url.searchParams.delete("ineligible_q");
-  }
-  if (ineligiblePage.value > 1) {
-    url.searchParams.set("ineligible_page", String(ineligiblePage.value));
-  } else {
-    url.searchParams.delete("ineligible_page");
-  }
-
-  window.history.replaceState({}, "", `${url.pathname}${url.search}`);
+  syncHistory(pageUrl({
+    eligible_q: eligibleQuery.value.trim(),
+    eligible_page: eligiblePage.value,
+    ineligible_q: ineligibleQuery.value.trim(),
+    ineligible_page: ineligiblePage.value,
+  }), false);
 }
 
 function buildEligiblePageHref(pageNumber: number): string {
-  const url = new URL(window.location.href);
-  if (eligibleQuery.value.trim()) {
-    url.searchParams.set("eligible_q", eligibleQuery.value.trim());
-  } else {
-    url.searchParams.delete("eligible_q");
-  }
-  if (pageNumber > 1) {
-    url.searchParams.set("eligible_page", String(pageNumber));
-  } else {
-    url.searchParams.delete("eligible_page");
-  }
-  return `${url.pathname}${url.search}`;
+  return pageUrl({ eligible_q: eligibleQuery.value.trim(), eligible_page: pageNumber });
 }
 
 function buildIneligiblePageHref(pageNumber: number): string {
-  const url = new URL(window.location.href);
-  if (ineligibleQuery.value.trim()) {
-    url.searchParams.set("ineligible_q", ineligibleQuery.value.trim());
-  } else {
-    url.searchParams.delete("ineligible_q");
-  }
-  if (pageNumber > 1) {
-    url.searchParams.set("ineligible_page", String(pageNumber));
-  } else {
-    url.searchParams.delete("ineligible_page");
-  }
-  return `${url.pathname}${url.search}`;
+  return pageUrl({ ineligible_q: ineligibleQuery.value.trim(), ineligible_page: pageNumber });
 }
 
 function eligibleVoterItem(item: unknown): EligibleVoterItem {
@@ -169,57 +104,35 @@ function eligibleVoterItem(item: unknown): EligibleVoterItem {
 
 async function loadEligible(nextPage = eligiblePage.value): Promise<void> {
   eligiblePage.value = nextPage;
-  isEligibleLoading.value = true;
-  eligibleError.value = "";
-
-  try {
-    const response = await fetch(buildEligibleApiUrl(nextPage), {
-      headers: { Accept: "application/json" },
-      credentials: "same-origin",
-    });
-    if (!response.ok) {
-      eligibleError.value = "Unable to load eligible voters right now.";
-      return;
-    }
-    const payload = (await response.json()) as EligibleVotersResponse;
-    eligibleItems.value = payload.eligible_voters.items;
-    eligiblePagination.value = payload.eligible_voters.pagination;
-    eligibleUsernames.value = payload.eligible_voters.usernames;
-    pendingVoterCount.value = payload.eligible_voters.pending_voter_count;
-    hasLoadedEligible.value = true;
-    syncLocation();
-  } catch {
-    eligibleError.value = "Unable to load eligible voters right now.";
-  } finally {
-    isEligibleLoading.value = false;
-  }
+  const apiUrl = buildRouteUrl(props.urls.eligibleVotersApiUrl, { q: eligibleQuery.value.trim(), page: nextPage });
+  await runEligible(
+    () => getJson<EligibleVotersResponse>(apiUrl),
+    (payload) => {
+      eligibleItems.value = payload.eligible_voters.items;
+      eligiblePagination.value = payload.eligible_voters.pagination;
+      eligibleUsernames.value = payload.eligible_voters.usernames;
+      pendingVoterCount.value = payload.eligible_voters.pending_voter_count;
+      hasLoadedEligible.value = true;
+      syncLocation();
+    },
+    "Unable to load eligible voters right now.",
+  );
 }
 
 async function loadIneligible(nextPage = ineligiblePage.value): Promise<void> {
   ineligiblePage.value = nextPage;
-  isIneligibleLoading.value = true;
-  ineligibleError.value = "";
-
-  try {
-    const response = await fetch(buildIneligibleApiUrl(nextPage), {
-      headers: { Accept: "application/json" },
-      credentials: "same-origin",
-    });
-    if (!response.ok) {
-      ineligibleError.value = "Unable to load ineligible voters right now.";
-      return;
-    }
-    const payload = (await response.json()) as IneligibleVotersResponse;
-    ineligibleItems.value = payload.ineligible_voters.items;
-    ineligiblePagination.value = payload.ineligible_voters.pagination;
-    ineligibleDetailsByUsername.value = payload.ineligible_voters.details_by_username;
-    hasLoadedIneligible.value = true;
-    syncLocation();
-  } catch {
-    ineligibleError.value = "Unable to load ineligible voters right now.";
-  } finally {
-    isIneligibleLoading.value = false;
-  }
+  const apiUrl = buildRouteUrl(props.urls.ineligibleVotersApiUrl, { q: ineligibleQuery.value.trim(), page: nextPage });
+  await runIneligible(
+    () => getJson<IneligibleVotersResponse>(apiUrl),
+    (payload) => {
+      ineligibleItems.value = payload.ineligible_voters.items;
+      ineligiblePagination.value = payload.ineligible_voters.pagination;
+      ineligibleDetailsByUsername.value = payload.ineligible_voters.details_by_username;
+      hasLoadedIneligible.value = true;
+      syncLocation();
+    },
+    "Unable to load ineligible voters right now.",
+  );
 }
 
 async function loadEligiblePage(pageNumber: number): Promise<void> {
@@ -237,16 +150,6 @@ async function submitEligibleSearch(): Promise<void> {
 
 async function submitIneligibleSearch(): Promise<void> {
   ineligibleQuery.value = ineligibleQuery.value.trim();
-  await loadIneligible(1);
-}
-
-async function clearEligibleSearch(): Promise<void> {
-  eligibleQuery.value = "";
-  await loadEligible(1);
-}
-
-async function clearIneligibleSearch(): Promise<void> {
-  ineligibleQuery.value = "";
   await loadIneligible(1);
 }
 
@@ -295,6 +198,15 @@ function handleIneligibleUserClick(event: Event, item: EligibleVoterItem): void 
   openIneligibleDetails(item.username);
 }
 
+// A start snapshots the electorate and issues credentials, and closing ends participation: refresh
+// whatever list is already showing. Unopened lists load fresh when their card is expanded.
+watch(() => props.electionStatus, async () => {
+  await Promise.all([
+    hasLoadedEligible.value ? loadEligible() : null,
+    hasLoadedIneligible.value ? loadIneligible() : null,
+  ]);
+});
+
 onMounted(async () => {
   initializeStateFromLocation();
 });
@@ -309,29 +221,15 @@ onMounted(async () => {
             <h3 class="card-title">Eligible voters</h3>
 
             <div class="card-tools">
-              <form class="js-card-search input-group input-group-sm" style="width: 220px;" method="get" @submit.prevent="submitEligibleSearch">
-                <input
-                  v-model="eligibleQuery"
-                  type="text"
-                  name="eligible_q"
-                  class="form-control float-end"
-                  placeholder="Search users..."
-                  aria-label="Search users"
-                >
-                <button
-                  v-if="eligibleQuery"
-                  type="button"
-                  class="btn btn-outline-secondary"
-                  aria-label="Clear search"
-                  title="Clear search filter"
-                  @click="clearEligibleSearch"
-                >
-                  <i class="fas fa-times"></i>
-                </button>
-                <button type="submit" class="btn btn-outline-secondary" aria-label="Search" title="Search eligible voters">
-                  <i class="fas fa-search"></i>
-                </button>
-              </form>
+              <SearchInput
+                v-model="eligibleQuery"
+                class="js-card-search"
+                name="eligible_q"
+                placeholder="Search users..."
+                label="Search users"
+                submit-title="Search eligible voters"
+                @submit="submitEligibleSearch"
+              />
 
               <button type="button" class="btn btn-tool" data-lte-toggle="card-collapse" title="Expand or collapse this section" @click="handleEligibleCardToggle">
                 <i data-lte-icon="expand" class="fas fa-plus"></i>
@@ -376,29 +274,15 @@ onMounted(async () => {
             <h3 class="card-title">Ineligible voters</h3>
 
             <div class="card-tools">
-              <form class="js-card-search input-group input-group-sm" style="width: 220px;" method="get" @submit.prevent="submitIneligibleSearch">
-                <input
-                  v-model="ineligibleQuery"
-                  type="text"
-                  name="ineligible_q"
-                  class="form-control float-end"
-                  placeholder="Search users..."
-                  aria-label="Search users"
-                >
-                <button
-                  v-if="ineligibleQuery"
-                  type="button"
-                  class="btn btn-outline-secondary"
-                  aria-label="Clear search"
-                  title="Clear search filter"
-                  @click="clearIneligibleSearch"
-                >
-                  <i class="fas fa-times"></i>
-                </button>
-                <button type="submit" class="btn btn-outline-secondary" aria-label="Search" title="Search ineligible voters">
-                  <i class="fas fa-search"></i>
-                </button>
-              </form>
+              <SearchInput
+                v-model="ineligibleQuery"
+                class="js-card-search"
+                name="ineligible_q"
+                placeholder="Search users..."
+                label="Search users"
+                submit-title="Search ineligible voters"
+                @submit="submitIneligibleSearch"
+              />
 
               <button type="button" class="btn btn-tool" data-lte-toggle="card-collapse" title="Expand or collapse this section" @click="handleIneligibleCardToggle">
                 <i data-lte-icon="expand" class="fas fa-plus"></i>
@@ -432,48 +316,34 @@ onMounted(async () => {
       </div>
     </div>
 
-    <div
-      class="modal fade"
+    <VueModal
+      v-if="isIneligibleModalVisible"
       id="ineligible-voter-modal"
-      :class="{ show: isIneligibleModalVisible, 'd-block': isIneligibleModalVisible }"
-      tabindex="-1"
-      role="dialog"
-      aria-labelledby="ineligible-voter-modal-label"
-      :aria-hidden="isIneligibleModalVisible ? 'false' : 'true'"
+      title="Ineligible voter details"
+      @close="hideIneligibleDetails"
     >
-      <div class="modal-dialog" role="document">
-        <div class="modal-content">
-          <div class="modal-header">
-            <h5 class="modal-title" id="ineligible-voter-modal-label">Ineligible voter details</h5>
-            <button type="button" class="btn-close" aria-label="Close" title="Close voter details" @click="hideIneligibleDetails"></button>
-          </div>
-          <div class="modal-body">
-            <div class="mb-2"><strong class="js-ineligible-username">{{ selectedIneligibleUsername }}</strong></div>
+      <div class="mb-2"><strong class="js-ineligible-username">{{ selectedIneligibleUsername }}</strong></div>
 
-            <div class="text-muted small mb-3 js-ineligible-reason">
-              {{ selectedIneligibleDetails ? reasonText(selectedIneligibleDetails.reason) : "" }}
-            </div>
-
-            <dl class="row mb-0">
-              <dt class="col-sm-5">Membership start</dt>
-              <dd class="col-sm-7 js-ineligible-term-start">{{ selectedIneligibleDetails ? selectedIneligibleDetails.term_start_date : "" }}</dd>
-
-              <dt class="col-sm-5">Election start</dt>
-              <dd class="col-sm-7 js-ineligible-election-start">{{ selectedIneligibleDetails ? selectedIneligibleDetails.election_start_date : "" }}</dd>
-
-              <dt class="col-sm-5">Days of membership at election start</dt>
-              <dd class="col-sm-7 js-ineligible-days-at-start">{{ selectedIneligibleDetails ? detailValue(selectedIneligibleDetails.days_at_start) : "" }}</dd>
-
-              <dt class="col-sm-5">Days short</dt>
-              <dd class="col-sm-7 js-ineligible-days-short">{{ selectedIneligibleDetails ? detailValue(selectedIneligibleDetails.days_short) : "" }}</dd>
-            </dl>
-          </div>
-          <div class="modal-footer">
-            <button type="button" class="btn btn-outline-secondary" title="Close voter details" @click="hideIneligibleDetails">Close</button>
-          </div>
-        </div>
+      <div class="text-muted small mb-3 js-ineligible-reason">
+        {{ selectedIneligibleDetails ? reasonText(selectedIneligibleDetails.reason) : "" }}
       </div>
-    </div>
-    <div v-if="isIneligibleModalVisible" class="modal-backdrop fade show" data-ineligible-voter-backdrop="true"></div>
+
+      <dl class="row mb-0">
+        <dt class="col-sm-5">Membership start</dt>
+        <dd class="col-sm-7 js-ineligible-term-start">{{ selectedIneligibleDetails ? selectedIneligibleDetails.term_start_date : "" }}</dd>
+
+        <dt class="col-sm-5">Election start</dt>
+        <dd class="col-sm-7 js-ineligible-election-start">{{ selectedIneligibleDetails ? selectedIneligibleDetails.election_start_date : "" }}</dd>
+
+        <dt class="col-sm-5">Days of membership at election start</dt>
+        <dd class="col-sm-7 js-ineligible-days-at-start">{{ selectedIneligibleDetails ? detailValue(selectedIneligibleDetails.days_at_start) : "" }}</dd>
+
+        <dt class="col-sm-5">Days short</dt>
+        <dd class="col-sm-7 js-ineligible-days-short">{{ selectedIneligibleDetails ? detailValue(selectedIneligibleDetails.days_short) : "" }}</dd>
+      </dl>
+      <template #footer>
+        <button type="button" class="btn btn-outline-secondary" title="Close voter details" @click="hideIneligibleDetails">Close</button>
+      </template>
+    </VueModal>
   </div>
 </template>

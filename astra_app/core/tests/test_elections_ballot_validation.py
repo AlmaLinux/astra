@@ -18,15 +18,10 @@ from core.models import (
     MembershipTypeCategory,
     VotingCredential,
 )
-from core.tests.utils_test_data import FAR_FUTURE
+from core.tests.utils_test_data import FAR_FUTURE, login_as_freeipa
 
 
 class ElectionBallotValidationTests(TestCase):
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def test_vote_submit_rejects_duplicate_candidates(self) -> None:
         now = timezone.now()
         election = Election.objects.create(
@@ -65,10 +60,10 @@ class ElectionBallotValidationTests(TestCase):
         )
         Membership.objects.create(target_username="voter1", membership_type=voter_type, expires_at=FAR_FUTURE)
 
-        self._login_as_freeipa_user("voter1")
+        login_as_freeipa(self.client, "voter1")
         with (
             patch("core.freeipa.user.FreeIPAUser.get") as mocked_get,
-            patch("core.views_elections.vote.has_signed_coc", return_value=True),
+            patch("core.views_utils.has_signed_coc", return_value=True),
         ):
             mocked_get.return_value = FreeIPAUser(
                 "voter1",
@@ -80,7 +75,7 @@ class ElectionBallotValidationTests(TestCase):
                 },
             )
             resp = self.client.post(
-                reverse("election-vote-submit", args=[election.id]),
+                reverse("api-election-vote-submit", args=[election.id]),
                 data=json.dumps({"credential_public_id": "cred-1", "ranking": [c1.id, c1.id]}),
                 content_type="application/json",
             )
@@ -141,10 +136,10 @@ class ElectionBallotValidationTests(TestCase):
         )
         Membership.objects.create(target_username="voter1", membership_type=voter_type, expires_at=FAR_FUTURE)
 
-        self._login_as_freeipa_user("voter1")
+        login_as_freeipa(self.client, "voter1")
         with (
             patch("core.freeipa.user.FreeIPAUser.get") as mocked_get,
-            patch("core.views_elections.vote.has_signed_coc", return_value=True),
+            patch("core.views_utils.has_signed_coc", return_value=True),
         ):
             mocked_get.return_value = FreeIPAUser(
                 "voter1",
@@ -156,7 +151,7 @@ class ElectionBallotValidationTests(TestCase):
                 },
             )
             resp = self.client.post(
-                reverse("election-vote-submit", args=[election.id]),
+                reverse("api-election-vote-submit", args=[election.id]),
                 data=json.dumps({"credential_public_id": "cred-1", "ranking": [c1.id, other_candidate.id]}),
                 content_type="application/json",
             )
@@ -184,10 +179,10 @@ class ElectionBallotValidationTests(TestCase):
             weight=1,
         )
 
-        self._login_as_freeipa_user("voter1")
+        login_as_freeipa(self.client, "voter1")
         with (
             patch("core.freeipa.user.FreeIPAUser.get") as mocked_get,
-            patch("core.views_elections.vote.has_signed_coc", return_value=True),
+            patch("core.views_utils.has_signed_coc", return_value=True),
         ):
             mocked_get.return_value = FreeIPAUser(
                 "voter1",
@@ -199,11 +194,50 @@ class ElectionBallotValidationTests(TestCase):
                 },
             )
             resp = self.client.post(
-                reverse("election-vote-submit", args=[election.id]),
+                reverse("api-election-vote-submit", args=[election.id]),
                 {"credential_public_id": "cred-1", "ranking_usernames": "alice,notacandidate"},
             )
 
         self.assertEqual(resp.status_code, 400)
+        self.assertEqual(Ballot.objects.filter(election=election).count(), 0)
+
+    def test_vote_submit_rejects_malformed_json_bodies_with_400(self) -> None:
+        now = timezone.now()
+        election = Election.objects.create(
+            name="Malformed body test",
+            description="",
+            start_datetime=now - datetime.timedelta(days=1),
+            end_datetime=now + datetime.timedelta(days=1),
+            number_of_seats=1,
+            quorum=0,
+            status=Election.Status.open,
+        )
+        VotingCredential.objects.create(election=election, public_id="cred-1", freeipa_username="voter1", weight=1)
+
+        login_as_freeipa(self.client, "voter1")
+        voter = FreeIPAUser("voter1", {"uid": ["voter1"], "mail": [], "memberof_group": []})
+        bodies = [
+            "[1, 2]",
+            '"cred-1"',
+            "{not json",
+            json.dumps({"credential_public_id": "cred-1", "ranking": [None]}),
+            json.dumps({"credential_public_id": "cred-1", "ranking": [{"id": 1}]}),
+        ]
+        for body in bodies:
+            with (
+                self.subTest(body=body),
+                patch("core.freeipa.user.FreeIPAUser.get", return_value=voter),
+                patch("core.views_utils.has_signed_coc", return_value=True),
+            ):
+                resp = self.client.post(
+                    reverse("api-election-vote-submit", args=[election.id]),
+                    data=body,
+                    content_type="application/json",
+                )
+
+                self.assertEqual(resp.status_code, 400)
+                self.assertFalse(resp.json()["ok"])
+                self.assertTrue(resp.json()["error"])
         self.assertEqual(Ballot.objects.filter(election=election).count(), 0)
 
     def test_vote_submit_requires_signed_coc(self) -> None:
@@ -229,7 +263,7 @@ class ElectionBallotValidationTests(TestCase):
 
         coc = SimpleNamespace(signed=False)
 
-        self._login_as_freeipa_user("voter1")
+        login_as_freeipa(self.client, "voter1")
         voter = FreeIPAUser(
             "voter1",
             {
@@ -242,7 +276,7 @@ class ElectionBallotValidationTests(TestCase):
         with patch("core.freeipa.user.FreeIPAUser.get", autospec=True, return_value=voter):
             with patch("core.views_utils.get_agreement_for_user", autospec=True, return_value=coc):
                 resp = self.client.post(
-                    reverse("election-vote-submit", args=[election.id]),
+                    reverse("api-election-vote-submit", args=[election.id]),
                     data=json.dumps({"credential_public_id": "cred-1", "ranking": [c1.id]}),
                     content_type="application/json",
                 )

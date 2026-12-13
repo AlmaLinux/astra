@@ -15,6 +15,12 @@ from core.models import (
     Organization,
 )
 from core.permissions import ASTRA_ADD_MEMBERSHIP, ASTRA_ADD_SEND_MAIL, ASTRA_VIEW_MEMBERSHIP
+from core.tests.utils_test_data import (
+    camel_case_key_paths,
+    grant_permission,
+    login_as_freeipa,
+    patch_freeipa_users,
+)
 
 
 class MembershipRequestDetailApiTests(TestCase):
@@ -38,16 +44,7 @@ class MembershipRequestDetailApiTests(TestCase):
 
         committee_cn = settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP
         for perm in (ASTRA_ADD_MEMBERSHIP, ASTRA_VIEW_MEMBERSHIP, ASTRA_ADD_SEND_MAIL):
-            FreeIPAPermissionGrant.objects.get_or_create(
-                permission=perm,
-                principal_type=FreeIPAPermissionGrant.PrincipalType.group,
-                principal_name=committee_cn,
-            )
-
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
+            grant_permission(committee_cn, perm, principal_type=FreeIPAPermissionGrant.PrincipalType.group)
 
     def test_committee_detail_page_is_vue_shell_and_api_returns_structured_payload(self) -> None:
         membership_type = MembershipType.objects.get(code="mirror")
@@ -97,11 +94,8 @@ class MembershipRequestDetailApiTests(TestCase):
             },
         )
 
-        def _get_user(username: str, **_kwargs) -> FreeIPAUser | None:
-            return {"reviewer": reviewer, "alice": alice, "bob": bob}.get(username)
-
-        self._login_as_freeipa_user("reviewer")
-        with patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user):
+        login_as_freeipa(self.client, "reviewer")
+        with patch_freeipa_users(reviewer, alice, bob):
             page_response = self.client.get(reverse("membership-request-detail", args=[membership_request.pk]))
             api_response = self.client.get(reverse("api-membership-request-detail", args=[membership_request.pk]))
 
@@ -113,23 +107,14 @@ class MembershipRequestDetailApiTests(TestCase):
         )
         self.assertContains(
             page_response,
-            'data-membership-request-detail-user-profile-url-template="/user/__username__/"',
-        )
-        self.assertContains(
-            page_response,
-            'data-membership-request-detail-organization-detail-url-template="/organization/__organization_id__/"',
-        )
-        self.assertContains(
-            page_response,
             f'data-membership-request-detail-note-summary-url="{reverse("api-membership-request-notes-summary", args=[membership_request.pk])}"',
         )
-        self.assertNotContains(page_response, "data-membership-request-notes-root")
-        self.assertNotContains(page_response, "data-membership-request-actions-root")
         self.assertNotContains(page_response, "Request responses")
 
         self.assertEqual(api_response.status_code, 200)
         self.assertEqual(api_response.headers["Cache-Control"], "private, no-cache")
         payload = api_response.json()
+        self.assertEqual(camel_case_key_paths(payload), [])
         self.assertEqual(payload["viewer"]["mode"], "committee")
         self.assertNotIn("title", payload["viewer"])
         self.assertNotIn("back_link", payload["viewer"])
@@ -144,9 +129,9 @@ class MembershipRequestDetailApiTests(TestCase):
         self.assertEqual(
             payload["committee"]["actions"],
             {
-                "canRequestInfo": True,
-                "showOnHoldApprove": False,
-                "canSetDues": True,
+                "can_request_info": True,
+                "show_on_hold_approve": False,
+                "can_set_dues": True,
             },
         )
         self.assertEqual(
@@ -180,7 +165,7 @@ class MembershipRequestDetailApiTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_user("mallory")
+        login_as_freeipa(self.client, "mallory")
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=outsider):
             page_response = self.client.get(reverse("membership-request-detail", args=[membership_request.pk]))
             api_response = self.client.get(reverse("api-membership-request-detail", args=[membership_request.pk]))
@@ -188,7 +173,30 @@ class MembershipRequestDetailApiTests(TestCase):
         self.assertEqual(page_response.status_code, 404)
         self.assertEqual(api_response.status_code, 404)
         self.assertEqual(api_response.headers["Content-Type"], "application/json")
-        self.assertEqual(api_response.json(), {"error": "Not found."})
+        self.assertEqual(api_response.json(), {"ok": False, "error": "Not found."})
+
+    def test_manage_only_committee_member_gets_committee_mode(self) -> None:
+        # The committee queue is open to add-only members, so the detail pages it links to must be too.
+        grant_permission(
+            "membership-adders",
+            ASTRA_ADD_MEMBERSHIP,
+            principal_type=FreeIPAPermissionGrant.PrincipalType.group,
+        )
+        membership_request = MembershipRequest.objects.create(
+            requested_username="alice",
+            membership_type_id="mirror",
+            responses=[{"Domain": "mirror.example.org"}],
+        )
+        adder = FreeIPAUser("adder", {"uid": ["adder"], "memberof_group": ["membership-adders"]})
+
+        login_as_freeipa(self.client, "adder")
+        with patch("core.freeipa.user.FreeIPAUser.get", return_value=adder):
+            page_response = self.client.get(reverse("membership-request-detail", args=[membership_request.pk]))
+            api_response = self.client.get(reverse("api-membership-request-detail", args=[membership_request.pk]))
+
+        self.assertEqual(page_response.status_code, 200)
+        self.assertEqual(api_response.status_code, 200)
+        self.assertEqual(api_response.json()["viewer"]["mode"], "committee")
 
     def test_self_service_detail_api_hides_committee_only_fields_and_skips_committee_payload_assembly(self) -> None:
         membership_request = MembershipRequest.objects.create(
@@ -210,10 +218,13 @@ class MembershipRequestDetailApiTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=alice),
-            patch("core.views_membership.user._committee_detail_payload", side_effect=AssertionError("committee payload should not be assembled for self-service viewers")),
+            patch(
+                "core.views_membership.user.membership_request_detail_committee_payload",
+                side_effect=AssertionError("committee payload should not be assembled for self-service viewers"),
+            ),
         ):
             response = self.client.get(reverse("api-membership-request-detail", args=[membership_request.pk]))
 
@@ -246,7 +257,7 @@ class MembershipRequestDetailApiTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=alice):
             response = self.client.get(reverse("api-membership-request-detail", args=[membership_request.pk]))
 
@@ -255,7 +266,8 @@ class MembershipRequestDetailApiTests(TestCase):
         self.assertEqual(payload["viewer"]["mode"], "self_service")
         self.assertFalse(payload["request"]["requested_by"]["show"])
         self.assertTrue(payload["request"]["requested_for"]["show"])
-        self.assertEqual(payload["request"]["requested_for"]["label"], "Example Org")
+        self.assertEqual(payload["request"]["requested_for"]["name"], "Example Org")
+        self.assertNotIn("label", payload["request"]["requested_for"])
         self.assertEqual(payload["request"]["requested_for"]["kind"], "organization")
         self.assertEqual(payload["request"]["requested_for"]["organization_id"], organization.pk)
         self.assertNotIn("url", payload["request"]["requested_for"])
@@ -279,7 +291,7 @@ class MembershipRequestDetailApiTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=alice):
             response = self.client.get(reverse("api-membership-request-detail", args=[membership_request.pk]))
 
@@ -317,7 +329,7 @@ class MembershipRequestDetailApiTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_user("alice")
+        login_as_freeipa(self.client, "alice")
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=alice):
             response = self.client.get(reverse("api-membership-request-detail", args=[membership_request.pk]))
 
@@ -368,20 +380,13 @@ class MembershipRequestDetailApiTests(TestCase):
             },
         )
 
-        def _get_user(username: str, **_kwargs) -> FreeIPAUser | None:
-            return {"reviewer": reviewer, "alice": alice}.get(username)
-
-        self._login_as_freeipa_user("reviewer")
-        with patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user):
+        login_as_freeipa(self.client, "reviewer")
+        with patch_freeipa_users(reviewer, alice):
             response = self.client.get(reverse("api-membership-request-detail", args=[membership_request.pk]))
 
         self.assertEqual(response.status_code, 200)
         payload = response.json()
         self.assertEqual(
             payload["committee"]["compliance_warning"],
-            {
-                "country_code": "IR",
-                "country_label": "Iran (IR)",
-                "message": "This user's declared country, Iran (IR), is on the list of embargoed countries.",
-            },
+            {"country_code": "IR", "country_label": "Iran (IR)"},
         )

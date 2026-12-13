@@ -1,36 +1,16 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
-
-import { fetchRegisterConfirmPayload, type RegisterConfirmBootstrap, type RegisterConfirmPayload } from "./types";
+import type { RegisterConfirmBootstrap } from "./types";
 
 const props = defineProps<{
   bootstrap: RegisterConfirmBootstrap;
 }>();
 
-const payload = ref<RegisterConfirmPayload | null>(props.bootstrap.initialPayload);
-const loadError = ref("");
-
-async function loadPayload(): Promise<void> {
-  if (payload.value !== null || !props.bootstrap.apiUrl) {
-    return;
-  }
-  try {
-    payload.value = await fetchRegisterConfirmPayload(props.bootstrap.apiUrl);
-  } catch {
-    loadError.value = "Unable to load email validation details right now.";
-  }
-}
-
-onMounted(async () => {
-  await loadPayload();
-});
+const payload = props.bootstrap.payload;
 </script>
 
 <template>
   <div data-register-confirm-shell>
-    <div v-if="loadError" class="alert alert-danger" role="alert">{{ loadError }}</div>
-    <div v-else-if="!payload" class="text-muted">Loading email validation details...</div>
-    <div v-else class="row justify-content-center">
+    <div class="row justify-content-center">
       <div class="col-md-8 col-lg-7">
         <div class="card card-primary">
           <div class="card-body">

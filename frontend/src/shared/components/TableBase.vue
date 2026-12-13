@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, useSlots, watch } from "vue";
 
+import type { PaginationPayload } from "../pagination";
 import GuardedButton from "./GuardedButton.vue";
+import PaginationNav from "./PaginationNav.vue";
 
-interface ColumnDef {
+export interface ColumnDef {
   key: string;
   label: string;
   width?: string;
@@ -11,12 +13,12 @@ interface ColumnDef {
   align?: "left" | "center" | "right";
 }
 
-interface BulkActionOption {
+export interface BulkActionOption {
   value: string;
   label: string;
 }
 
-interface BulkSubmitPayload {
+export interface BulkSubmitPayload {
   action: string;
   selectedIds: string[];
   scope?: string;
@@ -26,7 +28,7 @@ const props = withDefaults(defineProps<{
   rows: readonly unknown[];
   count: number;
   currentPage: number;
-  totalPages: number;
+  pageSize: number;
   isLoading: boolean;
   error: string | null;
   loadingMessage?: string;
@@ -34,10 +36,9 @@ const props = withDefaults(defineProps<{
   selectAllAriaLabel?: string;
   columns: ColumnDef[];
   emptyMessage?: string;
-  pageSize?: number;
   getRowId: (row: unknown) => string | number;
   paginationAriaLabel: string;
-  buildPageHref?: (pageNumber: number) => string;
+  buildPageHref: (pageNumber: number) => string;
   bulkActions?: BulkActionOption[];
   bulkActionPlaceholder?: string;
   bulkSubmitTitle?: string;
@@ -77,7 +78,13 @@ const bulkBlockedReason = computed(() => {
 });
 const selectAllAriaLabel = computed(() => props.selectAllAriaLabel || "Select all rows");
 const effectiveBulkError = computed(() => props.bulkError || localBulkError.value);
-const showFooter = computed(() => props.totalPages > 1 || Boolean(slots["footer-meta"]) || Boolean(props.pageSize && props.count > 0));
+const pagination = computed<PaginationPayload>(() => ({
+  count: props.count,
+  page: props.currentPage,
+  num_pages: Math.max(1, Math.ceil(props.count / props.pageSize)),
+  page_size: props.pageSize,
+}));
+const showFooter = computed(() => props.count > 0 || Boolean(slots["footer-meta"]));
 
 function rowIdString(row: unknown): string {
   return String(props.getRowId(row));
@@ -119,47 +126,7 @@ const allSelected = computed({
   },
 });
 
-interface PaginationWindow {
-  pageNumbers: number[];
-  showFirst: boolean;
-  showLast: boolean;
-}
-
-const paginationWindow = computed<PaginationWindow>(() => {
-  if (props.totalPages <= 10) {
-    return {
-      pageNumbers: Array.from({ length: props.totalPages }, (_unused, index) => index + 1),
-      showFirst: false,
-      showLast: false,
-    };
-  }
-
-  const start = Math.max(1, props.currentPage - 2);
-  const end = Math.min(props.totalPages, props.currentPage + 2);
-  const pageNumbers: number[] = [];
-  for (let pageNumber = start; pageNumber <= end; pageNumber += 1) {
-    pageNumbers.push(pageNumber);
-  }
-
-  return {
-    pageNumbers,
-    showFirst: !pageNumbers.includes(1),
-    showLast: !pageNumbers.includes(props.totalPages),
-  };
-});
-
-function pageHref(pageNumber: number): string {
-  if (!props.buildPageHref) {
-    return "#";
-  }
-  return props.buildPageHref(pageNumber);
-}
-
-function onPageLinkClick(event: Event, pageNumber: number, disabled: boolean): void {
-  event.preventDefault();
-  if (disabled || pageNumber === props.currentPage) {
-    return;
-  }
+function onPageChange(pageNumber: number): void {
   selectedIds.value = [];
   emit("page-change", pageNumber);
 }
@@ -289,49 +256,16 @@ defineSlots<{
           </table>
         </div>
 
-        <div v-if="showFooter" class="border-top p-2 clearfix">
-          <div class="float-start text-muted small">
-            <template v-if="pageSize && count > 0">
-              Showing {{ (currentPage - 1) * pageSize + 1 }} to {{ Math.min(currentPage * pageSize, count) }} of {{ count }}
-            </template>
-            <slot name="footer-meta" :selected-count="selectedIds.length" />
-          </div>
-
-          <ul v-if="totalPages > 1" class="pagination pagination-sm m-0 float-end" :aria-label="paginationAriaLabel">
-            <li class="page-item" :class="{ disabled: currentPage <= 1 }">
-              <a
-                class="page-link"
-                :href="currentPage <= 1 ? '#' : pageHref(currentPage - 1)"
-                aria-label="Previous"
-                @click="onPageLinkClick($event, currentPage - 1, currentPage <= 1)"
-              >«</a>
-            </li>
-            <li v-if="paginationWindow.showFirst" class="page-item">
-              <a class="page-link" :href="pageHref(1)" @click="onPageLinkClick($event, 1, false)">1</a>
-            </li>
-            <li v-if="paginationWindow.showFirst" class="page-item disabled"><span class="page-link">…</span></li>
-            <li
-              v-for="pageNumber in paginationWindow.pageNumbers"
-              :key="pageNumber"
-              class="page-item"
-              :class="{ active: pageNumber === currentPage }"
-            >
-              <a class="page-link" :href="pageHref(pageNumber)" @click="onPageLinkClick($event, pageNumber, false)">{{ pageNumber }}</a>
-            </li>
-            <li v-if="paginationWindow.showLast" class="page-item disabled"><span class="page-link">…</span></li>
-            <li v-if="paginationWindow.showLast" class="page-item">
-              <a class="page-link" :href="pageHref(totalPages)" @click="onPageLinkClick($event, totalPages, false)">{{ totalPages }}</a>
-            </li>
-            <li class="page-item" :class="{ disabled: currentPage >= totalPages }">
-              <a
-                class="page-link"
-                :href="currentPage >= totalPages ? '#' : pageHref(currentPage + 1)"
-                aria-label="Next"
-                @click="onPageLinkClick($event, currentPage + 1, currentPage >= totalPages)"
-              >»</a>
-            </li>
-          </ul>
-        </div>
+        <PaginationNav
+          v-if="showFooter"
+          class="border-top p-2"
+          :pagination="pagination"
+          :build-page-href="buildPageHref"
+          :aria-label="paginationAriaLabel"
+          @page-change="onPageChange"
+        >
+          <slot name="footer-meta" :selected-count="selectedIds.length" />
+        </PaginationNav>
       </div>
     </div>
 </template>

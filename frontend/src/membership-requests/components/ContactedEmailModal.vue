@@ -1,20 +1,43 @@
 <script setup lang="ts">
 import { computed } from "vue";
 
-import { formatMembershipTimestamp } from "../../shared/membershipPresentation";
+import { formatMembershipTimestamp } from "../../shared/dateFormatting";
 import type { ContactedEmail } from "../types";
 
 const props = defineProps<{
-  requestId: number;
+  modalId: string;
   contactedEmail: ContactedEmail;
 }>();
 
-const modalId = computed(() => `membership-email-modal-${props.requestId}-${props.contactedEmail.email_id ?? "email"}`);
-const headerRows = computed(() => props.contactedEmail.headers ?? []);
-const deliveryLogs = computed(() => props.contactedEmail.logs ?? []);
+// post_office's RecipientDeliveryStatus codes.
+const RECIPIENT_DELIVERY_STATUS_LABELS: Record<number, string> = {
+  10: "Accepted",
+  20: "Delivered",
+  30: "Opened",
+  40: "Clicked",
+  50: "Deferred",
+  60: "Soft Bounced",
+  65: "Undetermined Bounced",
+  70: "Hard Bounced",
+  80: "Spam Complaint",
+  90: "Unsubscribed",
+};
+// post_office's Log statuses: sent/failed plus the recipient delivery codes.
+const LOG_STATUS_LABELS: Record<number, string> = { 0: "sent", 1: "failed", ...RECIPIENT_DELIVERY_STATUS_LABELS };
 
-function deliveryLogTimestampLabel(date: string | null | undefined, dateDisplay: string): string {
-  return formatMembershipTimestamp(date ?? null) || dateDisplay;
+const deliverySummary = computed(() => {
+  const status = props.contactedEmail.recipient_delivery_status;
+  if (status === null) {
+    return "No aggregate recipient status recorded.";
+  }
+  return RECIPIENT_DELIVERY_STATUS_LABELS[status] ?? String(status);
+});
+const recipientCount = computed(
+  () => props.contactedEmail.to.length + props.contactedEmail.cc.length + props.contactedEmail.bcc.length,
+);
+
+function logStatusLabel(status: number): string {
+  return LOG_STATUS_LABELS[status] ?? String(status);
 }
 </script>
 
@@ -50,16 +73,16 @@ function deliveryLogTimestampLabel(date: string | null | undefined, dateDisplay:
             </template>
             <dt class="col-sm-3">Recipient delivery summary</dt>
             <dd class="col-sm-9">
-              {{ contactedEmail.recipient_delivery_summary || '' }}
-              <div v-if="contactedEmail.recipient_delivery_summary_note" class="text-muted small">
-                {{ contactedEmail.recipient_delivery_summary_note }}
+              {{ deliverySummary }}
+              <div v-if="recipientCount > 1" class="text-muted small">
+                Single rolled-up status across all recipients. Individual recipient outcomes may differ.
               </div>
             </dd>
           </dl>
-          <div v-if="headerRows.length" class="mt-3">
+          <div v-if="contactedEmail.headers.length" class="mt-3">
             <div class="text-muted small mb-1">Other headers</div>
             <ul class="small mb-0">
-              <li v-for="header in headerRows" :key="header.join(':')">
+              <li v-for="header in contactedEmail.headers":key="header.join(':')">
                 <strong>{{ header[0] }}:</strong> {{ header[1] }}
               </li>
             </ul>
@@ -78,7 +101,7 @@ function deliveryLogTimestampLabel(date: string | null | undefined, dateDisplay:
           <pre class="border rounded p-2 bg-light mb-0" style="max-height: 260px; overflow: auto; white-space: pre-wrap;">{{ contactedEmail.text || '' }}</pre>
           <hr>
           <h6 class="text-muted">Delivery logs</h6>
-          <table v-if="deliveryLogs.length" class="table table-sm">
+          <table v-if="contactedEmail.logs.length"class="table table-sm">
             <thead>
               <tr>
                 <th style="width: 30%;">Time</th>
@@ -87,9 +110,9 @@ function deliveryLogTimestampLabel(date: string | null | undefined, dateDisplay:
               </tr>
             </thead>
             <tbody>
-              <tr v-for="log in deliveryLogs" :key="`${log.date ?? log.date_display}-${log.status}-${log.message}`">
-                <td>{{ deliveryLogTimestampLabel(log.date, log.date_display) }}</td>
-                <td>{{ log.status }}</td>
+              <tr v-for="log in contactedEmail.logs" :key="`${log.date}-${log.status}-${log.message}`">
+                <td>{{ formatMembershipTimestamp(log.date) }}</td>
+                <td>{{ logStatusLabel(log.status) }}</td>
                 <td>
                   {{ log.message }}
                   <div v-if="log.exception_type" class="text-muted small">{{ log.exception_type }}</div>

@@ -11,9 +11,9 @@ from core.elections_eligibility import ElectionEligibilityError, election_commit
 from core.freeipa.exceptions import FreeIPAMisconfiguredError, FreeIPAUnavailableError
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
-from core.models import Election, FreeIPAPermissionGrant, Membership, MembershipType, Organization
+from core.models import Election, Membership, MembershipType, Organization
 from core.permissions import ASTRA_ADD_ELECTION
-from core.tests.utils_test_data import ensure_core_categories
+from core.tests.utils_test_data import ensure_core_categories, grant_permission, login_as_freeipa
 
 
 class _CoreCategoriesTestCase(TestCase):
@@ -98,18 +98,6 @@ class ElectionCommitteeDisqualificationUnitTests(_CoreCategoriesTestCase):
 
 @override_settings(ELECTION_ELIGIBILITY_MIN_MEMBERSHIP_AGE_DAYS=1)
 class ElectionCommitteeDisqualificationSearchTests(_CoreCategoriesTestCase):
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
-    def _grant_manage_permission(self, username: str) -> None:
-        FreeIPAPermissionGrant.objects.create(
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name=username,
-            permission=ASTRA_ADD_ELECTION,
-        )
-
     def _create_membership(self, *, username: str, now: datetime.datetime) -> None:
         mt, _created = MembershipType.objects.update_or_create(
             code="voter",
@@ -169,8 +157,8 @@ class ElectionCommitteeDisqualificationSearchTests(_CoreCategoriesTestCase):
             status=Election.Status.draft,
         )
 
-        self._login_as_freeipa_user("admin")
-        self._grant_manage_permission("admin")
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
 
         committee_group = FreeIPAGroup(
             settings.FREEIPA_ELECTION_COMMITTEE_GROUP,
@@ -189,11 +177,10 @@ class ElectionCommitteeDisqualificationSearchTests(_CoreCategoriesTestCase):
             patch("core.elections_eligibility.get_freeipa_group_for_elections", side_effect=_get_group),
             patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
         ):
-            resp = self.client.get(reverse("election-eligible-users-search", args=[election.id]))
+            resp = self.client.get(reverse("api-election-eligible-users-search", args=[election.id]))
 
         self.assertEqual(resp.status_code, 200)
-        data = resp.json()
-        results = [r.get("id") for r in data.get("results", [])]
+        results = [user["username"] for user in resp.json()["users"]]
         self.assertIn("bob", results)
         self.assertNotIn("alice", results)
 
@@ -212,8 +199,8 @@ class ElectionCommitteeDisqualificationSearchTests(_CoreCategoriesTestCase):
             status=Election.Status.draft,
         )
 
-        self._login_as_freeipa_user("admin")
-        self._grant_manage_permission("admin")
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
 
         committee_group = FreeIPAGroup(
             settings.FREEIPA_ELECTION_COMMITTEE_GROUP,
@@ -227,7 +214,7 @@ class ElectionCommitteeDisqualificationSearchTests(_CoreCategoriesTestCase):
 
         with patch("core.elections_eligibility.get_freeipa_group_for_elections", side_effect=_get_group):
             resp = self.client.get(
-                reverse("election-eligible-users-search", args=[election.id]),
+                reverse("api-election-eligible-users-search", args=[election.id]),
                 {"count_only": "1"},
             )
 
@@ -249,8 +236,8 @@ class ElectionCommitteeDisqualificationSearchTests(_CoreCategoriesTestCase):
             status=Election.Status.draft,
         )
 
-        self._login_as_freeipa_user("admin")
-        self._grant_manage_permission("admin")
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
 
         committee_group = FreeIPAGroup(
             settings.FREEIPA_ELECTION_COMMITTEE_GROUP,
@@ -269,11 +256,10 @@ class ElectionCommitteeDisqualificationSearchTests(_CoreCategoriesTestCase):
             patch("core.elections_eligibility.get_freeipa_group_for_elections", side_effect=_get_group),
             patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
         ):
-            resp = self.client.get(reverse("election-nomination-users-search", args=[election.id]))
+            resp = self.client.get(reverse("api-election-nomination-users-search", args=[election.id]))
 
         self.assertEqual(resp.status_code, 200)
-        data = resp.json()
-        results = [r.get("id") for r in data.get("results", [])]
+        results = [user["username"] for user in resp.json()["users"]]
         self.assertIn("bob", results)
         self.assertNotIn("alice", results)
 
@@ -300,8 +286,8 @@ class ElectionCommitteeDisqualificationSearchTests(_CoreCategoriesTestCase):
             representative="",
         )
 
-        self._login_as_freeipa_user("admin")
-        self._grant_manage_permission("admin")
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
 
         committee_group = FreeIPAGroup(
             settings.FREEIPA_ELECTION_COMMITTEE_GROUP,
@@ -320,16 +306,15 @@ class ElectionCommitteeDisqualificationSearchTests(_CoreCategoriesTestCase):
             patch("core.elections_eligibility.get_freeipa_group_for_elections", side_effect=_get_group),
             patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
         ):
-            resp = self.client.get(reverse("election-nomination-users-search", args=[election.id]))
+            resp = self.client.get(reverse("api-election-nomination-users-search", args=[election.id]))
 
         self.assertEqual(resp.status_code, 200)
         data = resp.json()
-        results = {str(r.get("id") or ""): str(r.get("text") or "") for r in data.get("results", [])}
+        usernames = [user["username"] for user in data["users"]]
 
-        self.assertIn("bob", results)
-        self.assertNotIn("alice", results)
-        self.assertIn(f"org:{valid_org.id}", results)
-        self.assertIn("Infra Foundation", results[f"org:{valid_org.id}"])
+        self.assertIn("bob", usernames)
+        self.assertNotIn("alice", usernames)
+        self.assertEqual(data["organizations"], [{"id": f"org:{valid_org.id}", "name": "Infra Foundation"}])
 
     def test_nomination_search_excludes_expired_or_too_new_organization_nominators(self) -> None:
         now = timezone.now()
@@ -364,8 +349,8 @@ class ElectionCommitteeDisqualificationSearchTests(_CoreCategoriesTestCase):
             expires_at=now + datetime.timedelta(days=365),
         )
 
-        self._login_as_freeipa_user("admin")
-        self._grant_manage_permission("admin")
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
 
         committee_group = FreeIPAGroup(
             settings.FREEIPA_ELECTION_COMMITTEE_GROUP,
@@ -384,11 +369,10 @@ class ElectionCommitteeDisqualificationSearchTests(_CoreCategoriesTestCase):
             patch("core.elections_eligibility.get_freeipa_group_for_elections", side_effect=_get_group),
             patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
         ):
-            resp = self.client.get(reverse("election-nomination-users-search", args=[election.id]))
+            resp = self.client.get(reverse("api-election-nomination-users-search", args=[election.id]))
 
         self.assertEqual(resp.status_code, 200)
-        data = resp.json()
-        result_ids = {str(r.get("id") or "") for r in data.get("results", [])}
+        result_ids = {organization["id"] for organization in resp.json()["organizations"]}
 
         self.assertIn(f"org:{valid_org.id}", result_ids)
         self.assertNotIn(f"org:{expired_org.id}", result_ids)
@@ -408,8 +392,8 @@ class ElectionCommitteeDisqualificationSearchTests(_CoreCategoriesTestCase):
             status=Election.Status.draft,
         )
 
-        self._login_as_freeipa_user("admin")
-        self._grant_manage_permission("admin")
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
 
         def _get_user(username: str) -> FreeIPAUser:
             return FreeIPAUser(username, {"uid": [username], "memberof_group": []})
@@ -421,7 +405,8 @@ class ElectionCommitteeDisqualificationSearchTests(_CoreCategoriesTestCase):
             ),
             patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
         ):
-            resp = self.client.get(reverse("election-eligible-users-search", args=[election.id]))
+            resp = self.client.get(reverse("api-election-eligible-users-search", args=[election.id]))
 
         self.assertEqual(resp.status_code, 503)
-        self.assertIn("freeipa", str(resp.json().get("error", "")).lower())
+        self.assertFalse(resp.json()["ok"])
+        self.assertIn("freeipa", resp.json()["error"].lower())

@@ -42,17 +42,7 @@ def is_self_nomination(*, candidate_username: str, nominator_username: str) -> b
 
 
 class ElectionDetailsForm(StyledModelForm):
-    eligible_group_cn = forms.ChoiceField(
-        required=False,
-        choices=[("", "")],
-        widget=forms.Select(
-            attrs={
-                "class": "form-select alx-select2",
-                "data-ajax-url": "/groups/search/",
-                "data-placeholder": "(no group restriction)",
-            }
-        ),
-    )
+    eligible_group_cn = forms.ChoiceField(required=False, choices=[("", "")])
 
     number_of_seats = forms.IntegerField(
         min_value=1,
@@ -122,8 +112,8 @@ class ElectionDetailsForm(StyledModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
 
-        # Select2 uses AJAX for options; only include the current selection so the
-        # widget renders a value even without preloading all groups.
+        # The editor's group picker searches the server, so the only valid choice is the
+        # current selection; clean_eligible_group_cn checks the group exists.
         raw: str = ""
         if self.is_bound:
             raw = str(self.data.get("eligible_group_cn") or "").strip()

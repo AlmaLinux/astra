@@ -1,10 +1,12 @@
+import { readDatasetString } from "../shared/dataset";
+
 export interface BallotVerifyBootstrap {
   apiUrl: string;
   verifyBallotHashUrl: string;
   verifyBallotChainUrl: string;
   verifyAuditLogUrl: string;
-  electionDetailUrlTemplate: string;
   auditLogUrlTemplate: string;
+  publicBallotsUrlTemplate: string;
 }
 
 export interface BallotVerifyElection {
@@ -12,36 +14,37 @@ export interface BallotVerifyElection {
   name: string;
 }
 
+export interface BallotVerifyCandidate {
+  id: number;
+  username: string;
+}
+
 export interface BallotVerifyResponse {
-  receipt: string;
-  has_query: boolean;
   is_valid_receipt: boolean;
   found: boolean;
   election: BallotVerifyElection | null;
   election_status: string;
   submitted_date: string;
   is_superseded: boolean;
-  is_final_ballot: boolean;
-  public_ballots_url: string;
-  rate_limited: boolean;
-  verification_snippet: string;
+  // Sorted by username; empty unless the ballot was found.
+  candidates: BallotVerifyCandidate[];
 }
 
 export function readBallotVerifyBootstrap(root: HTMLElement): BallotVerifyBootstrap | null {
-  const apiUrl = String(root.dataset.ballotVerifyApiUrl || "").trim();
-  const verifyBallotHashUrl = String(root.dataset.ballotVerifyHashScriptUrl || "").trim();
-  const verifyBallotChainUrl = String(root.dataset.ballotVerifyChainScriptUrl || "").trim();
-  const verifyAuditLogUrl = String(root.dataset.ballotVerifyAuditScriptUrl || "").trim();
-  const electionDetailUrlTemplate = String(root.dataset.ballotVerifyElectionDetailUrlTemplate || "").trim();
-  const auditLogUrlTemplate = String(root.dataset.ballotVerifyAuditLogUrlTemplate || "").trim();
+  const apiUrl = readDatasetString(root.dataset.ballotVerifyApiUrl);
+  const verifyBallotHashUrl = readDatasetString(root.dataset.ballotVerifyHashScriptUrl);
+  const verifyBallotChainUrl = readDatasetString(root.dataset.ballotVerifyChainScriptUrl);
+  const verifyAuditLogUrl = readDatasetString(root.dataset.ballotVerifyAuditScriptUrl);
+  const auditLogUrlTemplate = readDatasetString(root.dataset.ballotVerifyAuditLogUrlTemplate);
+  const publicBallotsUrlTemplate = readDatasetString(root.dataset.ballotVerifyPublicBallotsUrlTemplate);
 
   if (
     !apiUrl
     || !verifyBallotHashUrl
     || !verifyBallotChainUrl
     || !verifyAuditLogUrl
-    || !electionDetailUrlTemplate
     || !auditLogUrlTemplate
+    || !publicBallotsUrlTemplate
   ) {
     return null;
   }
@@ -51,20 +54,19 @@ export function readBallotVerifyBootstrap(root: HTMLElement): BallotVerifyBootst
     verifyBallotHashUrl,
     verifyBallotChainUrl,
     verifyAuditLogUrl,
-    electionDetailUrlTemplate,
     auditLogUrlTemplate,
+    publicBallotsUrlTemplate,
   };
 }
 
-export function readBallotVerifyReceipt(currentUrl: string): string {
-  const url = new URL(currentUrl, "https://example.test");
-  return (url.searchParams.get("receipt") || "").trim();
-}
-
-export function buildBallotVerifyUrl(pathname: string, receipt: string): string {
-  const url = new URL(pathname, "https://example.test");
-  if (receipt.trim() !== "") {
-    url.searchParams.set("receipt", receipt.trim());
-  }
-  return `${url.pathname}${url.search}`;
+/** The constants a voter pastes into verify-ballot-hash.py to recompute their ballot hash. */
+export function buildVerificationSnippet(election: BallotVerifyElection, candidates: BallotVerifyCandidate[]): string {
+  return [
+    "# Copy/paste these values into verify-ballot-hash.py",
+    `election_id = ${election.id}`,
+    `# Locate your voting credential in the first email you received, titled 'Your voting credential for ${election.name}'.`,
+    "candidate_ids_by_username = {",
+    ...candidates.map((candidate) => `    "${candidate.username}": ${candidate.id},`),
+    "}",
+  ].join("\n");
 }

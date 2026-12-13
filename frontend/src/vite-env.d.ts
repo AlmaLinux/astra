@@ -48,22 +48,34 @@ interface ChartInstance {
   destroy(): void;
 }
 
+// Pages pass a canvas or its 2D context, and plugin chart types (sankey) bring their own configs.
 interface ChartConstructor {
   register?: (plugin: unknown) => void;
-  new (canvas: HTMLCanvasElement, config: ChartConfiguration): ChartInstance;
+  new (...args: unknown[]): ChartInstance;
 }
 
 interface Window {
   Chart?: ChartConstructor | { Chart: ChartConstructor };
   "chartjs-plugin-autocolors"?: unknown;
   luxon?: {
-    DateTime?: {
+    DateTime: {
       fromMillis: (value: number) => {
         toFormat: (format: string) => string;
       };
     };
   };
-  ChatChannelsEditor?: {
-    initAll?: (scope?: ParentNode) => void;
+  // core/js/templated_email.js, a static script, drives the ComposeCard editors and previews.
+  TemplatedEmailComposeRegistry?: {
+    initAll: (root?: ParentNode) => void;
+    getAll: () => import("./email-tools/compose-actions").ComposeInstance[];
+  };
+  TemplatedEmailComposePreview?: {
+    schedulePreviewRefresh: (compose: import("./email-tools/compose-actions").ComposeInstance, delayMs: number) => void;
+  };
+  // Set by entrypoints/sentryBrowser.ts for base.html's inline Sentry.init script.
+  Sentry?: typeof import("@sentry/browser");
+  __astraSentryBrowserState?: {
+    footerFeedbackBound: boolean;
+    readyListenerInstalled: boolean;
   };
 }

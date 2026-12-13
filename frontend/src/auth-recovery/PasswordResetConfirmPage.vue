@@ -1,49 +1,29 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
-
 import ServerFormFields from "../shared/components/ServerFormFields.vue";
-import { fetchPasswordResetConfirmPayload, type PasswordResetConfirmBootstrap, type PasswordResetConfirmPayload } from "./types";
+import type { PasswordResetConfirmBootstrap } from "./types";
 
 const props = defineProps<{
   bootstrap: PasswordResetConfirmBootstrap;
 }>();
 
-const payload = ref<PasswordResetConfirmPayload | null>(props.bootstrap.initialPayload);
-const loadError = ref("");
+const payload = props.bootstrap.payload;
 
 const fieldLabels: Record<string, string> = {
   password: "New password",
   password_confirm: "Confirm new password",
   otp: "OTP code",
 };
-const fieldHelpTexts = computed<Record<string, string>>(() => ({
+const fieldHelpTexts: Record<string, string> = {
   password: "Choose a strong password.",
-  otp: payload.value?.hasOtp
+  otp: payload.hasOtp
     ? "Required because two-factor authentication is enabled for this account."
     : "Only required if your account has two-factor authentication enabled.",
-}));
-
-async function loadPayload(): Promise<void> {
-  if (payload.value !== null || !props.bootstrap.apiUrl) {
-    return;
-  }
-  try {
-    payload.value = await fetchPasswordResetConfirmPayload(props.bootstrap.apiUrl);
-  } catch {
-    loadError.value = "Unable to load password reset confirmation form right now.";
-  }
-}
-
-onMounted(async () => {
-  await loadPayload();
-});
+};
 </script>
 
 <template>
   <div data-auth-recovery-password-reset-confirm-shell>
-    <div v-if="loadError" class="alert alert-danger" role="alert">{{ loadError }}</div>
-    <div v-else-if="!payload" class="text-muted">Loading password reset confirmation form...</div>
-    <div v-else class="row justify-content-center">
+    <div class="row justify-content-center">
       <div class="col-md-8 col-lg-7">
         <div class="card card-primary">
           <form :action="bootstrap.submitUrl" method="post" novalidate>

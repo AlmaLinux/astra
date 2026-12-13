@@ -7,7 +7,7 @@ from django.utils import timezone
 
 from core.freeipa.user import FreeIPAUser
 from core.models import AccountDeletionRequest, MembershipLog, MembershipTerminationFeedback, MembershipType
-from core.tests.utils_test_data import ensure_core_categories
+from core.tests.utils_test_data import ensure_core_categories, login_as_freeipa
 
 
 class AdminMenuBadgeTests(TestCase):
@@ -16,9 +16,7 @@ class AdminMenuBadgeTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
         ensure_core_categories()
-        session = self.client.session
-        session["_freeipa_username"] = "alice"
-        session.save()
+        login_as_freeipa(self.client, "alice")
         patcher = patch(
             "core.freeipa.user.FreeIPAUser.get",
             return_value=FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]}),

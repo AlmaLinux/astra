@@ -1,13 +1,11 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from "vue";
 
-import {
-  buildBallotVerifyUrl,
-  readBallotVerifyReceipt,
-  type BallotVerifyBootstrap,
-  type BallotVerifyResponse,
-} from "./types";
-import { fillUrlTemplate } from "../shared/urlTemplates";
+import { buildVerificationSnippet, type BallotVerifyBootstrap, type BallotVerifyResponse } from "./types";
+import { useLatestRequest } from "../shared/composables/useLatestRequest";
+import { errorMessage, getJson } from "../shared/http";
+import { buildRouteUrl, readRouteParams, routeQuery, syncHistory } from "../shared/routeQuery";
+import { electionDetailUrl, fillUrlTemplate } from "../shared/urlTemplates";
 
 const props = defineProps<{
   bootstrap: BallotVerifyBootstrap;
@@ -15,39 +13,28 @@ const props = defineProps<{
 
 const receipt = ref("");
 const result = ref<BallotVerifyResponse | null>(null);
-const isLoading = ref(false);
-const error = ref("");
+const { isLoading, error, run } = useLatestRequest();
 
-function syncUrl(pushState: boolean): void {
-  const nextUrl = buildBallotVerifyUrl(window.location.pathname, receipt.value);
-  if (pushState) {
-    window.history.pushState(null, "", nextUrl);
-    return;
-  }
-  window.history.replaceState(null, "", nextUrl);
+function readReceipt(): string {
+  return (readRouteParams(window.location.href).get("receipt") || "").trim();
 }
 
 async function load(pushState: boolean): Promise<void> {
-  isLoading.value = true;
-  error.value = "";
-
-  try {
-    const query = receipt.value.trim() !== "" ? `?receipt=${encodeURIComponent(receipt.value.trim())}` : "";
-    const response = await fetch(`${props.bootstrap.apiUrl}${query}`, {
-      headers: { Accept: "application/json" },
-      credentials: "same-origin",
-    });
-    const payload = (await response.json()) as BallotVerifyResponse;
-    result.value = payload;
-    syncUrl(pushState);
-    if (!response.ok && !payload.rate_limited) {
-      error.value = "Unable to verify this ballot right now.";
-    }
-  } catch {
-    error.value = "Unable to verify this ballot right now.";
-  } finally {
-    isLoading.value = false;
+  const routeUrl = buildRouteUrl(window.location.pathname, { receipt: receipt.value.trim() });
+  if (receipt.value.trim() === "") {
+    result.value = null;
+    syncHistory(routeUrl, pushState);
+    return;
   }
+  await run(
+    () => getJson<BallotVerifyResponse>(`${props.bootstrap.apiUrl}${routeQuery(routeUrl)}`),
+    (payload) => {
+      result.value = payload;
+      syncHistory(routeUrl, pushState);
+    },
+    // A rate-limited lookup is a 429 that says when to retry.
+    (caught) => errorMessage(caught, "Unable to verify this ballot right now."),
+  );
 }
 
 async function onSubmit(): Promise<void> {
@@ -55,20 +42,25 @@ async function onSubmit(): Promise<void> {
 }
 
 function onPopState(): void {
-  receipt.value = readBallotVerifyReceipt(window.location.href);
+  receipt.value = readReceipt();
   void load(false);
-}
-
-function electionDetailHref(electionId: number): string {
-  return fillUrlTemplate(props.bootstrap.electionDetailUrlTemplate, "__election_id__", electionId);
 }
 
 function auditLogHref(electionId: number): string {
   return fillUrlTemplate(props.bootstrap.auditLogUrlTemplate, "__election_id__", electionId);
 }
 
+function publicBallotsHref(electionId: number): string {
+  return fillUrlTemplate(props.bootstrap.publicBallotsUrlTemplate, "__election_id__", electionId);
+}
+
+// The ballots ledger is only published once voting has ended.
+function hasPublicBallots(electionStatus: string): boolean {
+  return electionStatus === "closed" || electionStatus === "tallied";
+}
+
 onMounted(async () => {
-  receipt.value = readBallotVerifyReceipt(window.location.href);
+  receipt.value = readReceipt();
   window.addEventListener("popstate", onPopState);
 
   if (receipt.value !== "") {
@@ -91,10 +83,6 @@ onBeforeUnmount(() => {
           </div>
 
           <div class="card-body">
-            <div v-if="result?.rate_limited" class="alert alert-danger" role="alert">
-              <strong>Too many verification requests.</strong> Please wait a moment and try again.
-            </div>
-
             <p class="text-muted">
               Enter the 64-character ballot receipt code you received after submitting your ballot. This page confirms whether a ballot with that code is recorded. It does not show your selections, your identity, or exact timestamps.
             </p>
@@ -112,7 +100,7 @@ onBeforeUnmount(() => {
               </ul>
             </div>
 
-            <form method="get" action="/elections/ballot/verify/" class="mb-4" novalidate @submit.prevent="onSubmit">
+            <form class="mb-4" novalidate @submit.prevent="onSubmit">
               <div class="mb-3">
                 <label for="id_receipt" class="form-label">Ballot receipt code</label>
                 <input
@@ -132,7 +120,7 @@ onBeforeUnmount(() => {
 
             <div v-if="isLoading" class="text-muted">Verifying ballot receipt code...</div>
             <div v-else-if="error !== ''" class="alert alert-danger">{{ error }}</div>
-            <template v-else-if="result?.has_query">
+            <template v-else-if="result">
               <div v-if="!result.is_valid_receipt" class="alert alert-danger" role="alert">
                 <strong>Invalid ballot receipt code.</strong> Please enter a 64-character lowercase hex value.
               </div>
@@ -163,17 +151,17 @@ onBeforeUnmount(() => {
                     <p v-else>This ballot was included in the final tally.</p>
                   </template>
 
-                  <template v-if="result.public_ballots_url || result.election">
+                  <template v-if="result.election">
                     <h5>Public verification</h5>
                     <ul>
-                      <li v-if="result.public_ballots_url"><a :href="result.public_ballots_url">Public ballots ledger (JSON)</a></li>
-                      <li v-if="result.election"><a :href="auditLogHref(result.election.id)">Audit log</a></li>
+                      <li v-if="hasPublicBallots(result.election_status)"><a :href="publicBallotsHref(result.election.id)">Public ballots ledger (JSON)</a></li>
+                      <li><a :href="auditLogHref(result.election.id)">Audit log</a></li>
                     </ul>
                   </template>
 
                   <h5>Ballot Information</h5>
                   <ul>
-                    <li><strong>Election:</strong> <a v-if="result.election" :href="electionDetailHref(result.election.id)">{{ result.election.name }}</a></li>
+                    <li><strong>Election:</strong> <a v-if="result.election" :href="electionDetailUrl(result.election.id)">{{ result.election.name }}</a></li>
                     <li><strong>Election status:</strong> {{ result.election_status }}</li>
                     <li><strong>Submission date:</strong> {{ result.submitted_date }}</li>
                     <li>
@@ -182,12 +170,12 @@ onBeforeUnmount(() => {
                     </li>
                   </ul>
 
-                  <template v-if="result.verification_snippet">
+                  <template v-if="result.election">
                     <h5>Copy/paste constants for local verification</h5>
                     <p class="text-muted">
                       Copy/paste the block below into <strong><a :href="bootstrap.verifyBallotHashUrl" download>verify-ballot-hash.py</a></strong>. It includes the election ID, candidate username-to-ID mapping, and where to find your voting credential. You still need to enter your own vote choices in the script (vote choices are secret and are not shown on this page).
                     </p>
-                    <pre class="bg-light p-3"><code>{{ result.verification_snippet }}</code></pre>
+                    <pre class="bg-light p-3"><code>{{ buildVerificationSnippet(result.election, result.candidates) }}</code></pre>
                   </template>
                 </div>
               </div>

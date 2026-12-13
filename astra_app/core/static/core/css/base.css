@@ -896,3 +896,13 @@ a.alx-status-badge:focus-visible {
 .app-header .alx-brand-mark {
   opacity: 1;
 }
+
+/* A "▸" inside a collapse toggle that turns down while its section is open. */
+.alx-collapse-chevron {
+  display: inline-block;
+  transition: transform 150ms ease-in-out;
+}
+
+[aria-expanded="true"] > .alx-collapse-chevron {
+  transform: rotate(90deg);
+}

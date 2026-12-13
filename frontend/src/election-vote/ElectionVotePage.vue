@@ -1,15 +1,19 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 
+import { copyToClipboard } from "../shared/clipboard";
 import GuardedButton from "../shared/components/GuardedButton.vue";
+import { formatUtcDateTime } from "../shared/dateFormatting";
+import { getJson, postJson } from "../shared/http";
+import { plural } from "../shared/plural";
+import { userLabel } from "../shared/userLabel";
 
-import type {
-  ElectionVoteBootstrap,
-  ElectionVoteCandidate,
-  ElectionVotePayload,
-  VoteBreakdownRow,
-  VoteSubmitError,
-  VoteSubmitSuccess,
+import {
+  type ElectionVoteBootstrap,
+  type ElectionVoteCandidate,
+  type ElectionVotePayload,
+  type VoteBreakdownRow,
+  type VoteSubmitSuccess,
 } from "./types";
 
 const props = defineProps<{
@@ -62,21 +66,6 @@ const verifyReceiptHref = computed(() => {
   }
   return `${props.bootstrap.verifyUrl}?receipt=${encodeURIComponent(ballotHash.value)}`;
 });
-
-function formatWindow(rawDateTime: string): string {
-  return `${rawDateTime.replace("T", " ").replace(/([+-]\d\d:\d\d|Z)$/, "").slice(0, 16)} UTC`;
-}
-
-function readCsrfToken(): string {
-  const parts = document.cookie.split(";");
-  for (const part of parts) {
-    const trimmed = part.trim();
-    if (trimmed.startsWith("csrftoken=")) {
-      return decodeURIComponent(trimmed.slice("csrftoken=".length));
-    }
-  }
-  return "";
-}
 
 function prefillCredentialFromHash(): void {
   const hash = window.location.hash.trim();
@@ -141,40 +130,19 @@ function removeCandidate(candidateId: number): void {
   ranking.value = ranking.value.filter((candidate) => candidate.id !== candidateId);
 }
 
-function copyReceiptWithSelectionFallback(): boolean {
-  const input = receiptInput.value;
-  if (!input) {
-    return false;
-  }
-  input.focus();
-  input.select();
-  try {
-    return document.execCommand("copy");
-  } catch {
-    return false;
-  }
-}
-
 async function copyReceipt(): Promise<void> {
   if (ballotHash.value === "") {
     return;
   }
 
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(ballotHash.value);
-      setResult("Ballot receipt code copied to clipboard.", false);
-      return;
-    }
-  } catch {
-    // Fall through to the selection-based fallback below.
-  }
-
-  if (copyReceiptWithSelectionFallback()) {
+  if (await copyToClipboard(ballotHash.value)) {
     setResult("Ballot receipt code copied to clipboard.", false);
-  } else {
-    setResult("Copy failed. Please copy the ballot receipt code manually.", true);
+    return;
   }
+  // Leave the receipt selected so the voter can copy it by hand.
+  receiptInput.value?.focus();
+  receiptInput.value?.select();
+  setResult("Copy failed. Please copy the ballot receipt code manually.", true);
 }
 
 async function load(): Promise<void> {
@@ -182,17 +150,7 @@ async function load(): Promise<void> {
   loadError.value = "";
 
   try {
-    const response = await fetch(props.bootstrap.apiUrl, {
-      headers: { Accept: "application/json" },
-      credentials: "same-origin",
-    });
-
-    if (!response.ok) {
-      loadError.value = "Unable to load the ballot right now.";
-      return;
-    }
-
-    const payload = (await response.json()) as ElectionVotePayload;
+    const payload = await getJson<ElectionVotePayload>(props.bootstrap.apiUrl);
     election.value = payload.election;
     candidates.value = payload.candidates;
     voteWeightBreakdown.value = payload.vote_weight_breakdown;
@@ -211,40 +169,27 @@ async function submitVote(): Promise<void> {
   isSubmitting.value = true;
   setResult("", false);
 
-  try {
-    const response = await fetch(election.value.submit_url, {
-      method: "POST",
-      credentials: "same-origin",
-      headers: {
-        Accept: "application/json",
-        "Content-Type": "application/json",
-        "X-CSRFToken": readCsrfToken(),
-      },
-      body: JSON.stringify({
-        credential_public_id: credentialPublicId.value.trim(),
-        ranking: ranking.value.map((candidate) => candidate.id),
-        ranking_usernames: rankingUsernameFallback.value.trim(),
-      }),
-    });
-
-    const payload = (await response.json()) as VoteSubmitSuccess | VoteSubmitError;
-    if (!response.ok || payload.ok !== true) {
-      setResult(payload.ok === false ? payload.error : "Vote submission failed.", true);
-      clearReceipt();
-      return;
-    }
-
-    setReceipt(payload);
-    if (payload.email_queued) {
-      setResult("Your vote was recorded. A ballot receipt email was sent to your email address.", false);
-    } else {
-      setResult("Your vote was recorded. (A ballot receipt email could not be sent.)", false);
-    }
-  } catch {
-    setResult("Vote submission failed.", true);
+  const result = await postJson<VoteSubmitSuccess>(
+    props.bootstrap.submitApiUrl,
+    {
+      credential_public_id: credentialPublicId.value.trim(),
+      ranking: ranking.value.map((candidate) => candidate.id),
+      ranking_usernames: rankingUsernameFallback.value.trim(),
+    },
+    "Vote submission failed.",
+  );
+  isSubmitting.value = false;
+  if (!result.ok || result.data === null) {
+    setResult(result.error, true);
     clearReceipt();
-  } finally {
-    isSubmitting.value = false;
+    return;
+  }
+
+  setReceipt(result.data);
+  if (result.data.email_queued) {
+    setResult("Your vote was recorded. A ballot receipt email was sent to your email address.", false);
+  } else {
+    setResult("Your vote was recorded. (A ballot receipt email could not be sent.)", false);
   }
 }
 
@@ -267,12 +212,12 @@ onMounted(async () => {
             <div v-else-if="loadError" class="alert alert-danger mb-3">{{ loadError }}</div>
             <template v-else>
               <div class="text-muted small mb-3">
-                Voting window: {{ formatWindow(election.start_datetime) }} → {{ formatWindow(election.end_datetime) }}
+                Voting window: {{ formatUtcDateTime(election.start_datetime) }} → {{ formatUtcDateTime(election.end_datetime) }}
                 <br />
                 Note: Election administrators may extend the end date if quorum is not reached.
               </div>
 
-              <form id="election-vote-form" method="post" :action="election.submit_url" :data-verify-url="props.bootstrap.verifyUrl" @submit.prevent="submitVote">
+              <form id="election-vote-form" method="post" :action="props.bootstrap.submitApiUrl" :data-verify-url="props.bootstrap.verifyUrl" @submit.prevent="submitVote">
               <div class="mb-3">
                 <label for="election-credential" class="form-label">Voting credential</label>
                 <input
@@ -291,7 +236,7 @@ onMounted(async () => {
 
                 <template v-if="election.voter_votes !== null">
                   <p v-if="election.voter_votes > 0" class="form-text mb-0">
-                    You have <strong>{{ election.voter_votes }}</strong> vote{{ election.voter_votes === 1 ? "" : "s" }} for this election.
+                    You have <strong>{{ election.voter_votes }}</strong> {{ plural(election.voter_votes ?? 0, "vote") }} for this election.
                     <span v-if="election.voter_votes > 1 && voteWeightBreakdown.length > 0" class="position-relative d-inline-block">
                       <button
                         id="vote-breakdown-tooltip"
@@ -320,10 +265,10 @@ onMounted(async () => {
                         <div class="tooltip-arrow"></div>
                         <div class="tooltip-inner text-start">
                           <div class="vote-breakdown-lines">
-                            <div v-for="(row, index) in voteWeightBreakdown" :key="`${row.label}-${row.org_name ?? 'none'}-${row.votes}`" class="vote-breakdown-line">
+                            <div v-for="(row, index) in voteWeightBreakdown" :key="`${row.membership_type_name}-${row.org_name ?? 'none'}-${row.votes}`" class="vote-breakdown-line">
                               <span class="vote-breakdown-votes">{{ index === 0 ? "" : "+ " }}{{ row.votes }}</span>
                               <span class="vote-breakdown-sep">:</span>
-                              <span class="vote-breakdown-text">{{ row.org_name ? "Representative of " : "" }}{{ row.label }} member{{ row.org_name ? ` (${row.org_name})` : "" }}</span>
+                              <span class="vote-breakdown-text">{{ row.org_name ? "Representative of " : "" }}{{ row.membership_type_name }} member{{ row.org_name ? ` (${row.org_name})` : "" }}</span>
                             </div>
 
                             <div class="border-top my-1"></div>
@@ -331,7 +276,7 @@ onMounted(async () => {
                             <div class="vote-breakdown-total">
                               <span class="vote-breakdown-votes">{{ election.voter_votes }}</span>
                               <span class="vote-breakdown-sep">:</span>
-                              <span class="vote-breakdown-text">Total Vote{{ election.voter_votes === 1 ? "" : "s" }}</span>
+                              <span class="vote-breakdown-text">Total {{ plural(election.voter_votes ?? 0, "Vote") }}</span>
                             </div>
                           </div>
                         </div>
@@ -355,7 +300,7 @@ onMounted(async () => {
                   >
                     <div class="d-flex align-items-center text-truncate pe-2">
                       <span class="badge text-bg-secondary me-2">{{ index + 1 }}</span>
-                      <span class="text-truncate">{{ candidate.label }}</span>
+                      <span class="text-truncate">{{ userLabel(candidate.username, candidate.full_name) }}</span>
                     </div>
                     <div>
                       <button type="button" class="btn btn-sm btn-outline-secondary me-1" @click="moveCandidate(index, -1)">↑</button>
@@ -438,14 +383,14 @@ onMounted(async () => {
             <template v-else>
               <div v-for="candidate in candidates" :key="candidate.id" class="d-flex align-items-center justify-content-between mb-2">
                 <div class="text-truncate pe-2">
-                  <div class="fw-bold">{{ candidate.label }}</div>
+                  <div class="fw-bold">{{ userLabel(candidate.username, candidate.full_name) }}</div>
                 </div>
                 <button
                   type="button"
                   class="btn btn-sm btn-outline-primary"
                   data-action="election-add"
                   :data-candidate-id="candidate.id"
-                  :data-candidate-label="candidate.label"
+                  :data-candidate-label="userLabel(candidate.username, candidate.full_name)"
                   title="Add this candidate to your ranking"
                   :disabled="!availableCandidates.some((availableCandidate) => availableCandidate.id === candidate.id)"
                   @click="addCandidate(candidate)"

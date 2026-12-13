@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readResetState } from "../support/resetState";
 
 type AuthActor = {
   username: string;
@@ -60,12 +60,7 @@ function assertAuthResetState(state: AuthResetState): void {
 }
 
 export function readAuthResetState(): AuthResetState {
-  const resetStatePath = process.env.ASTRA_E2E_AUTH_RESET_STATE_FILE;
-  if (!resetStatePath) {
-    throw new Error("ASTRA_E2E_AUTH_RESET_STATE_FILE is required for auth Playwright specs.");
-  }
-
-  const state = JSON.parse(readFileSync(resetStatePath, "utf-8")) as AuthResetState;
+  const state = readResetState<AuthResetState>("ASTRA_E2E_AUTH_RESET_STATE_FILE");
   assertAuthResetState(state);
   return state;
 }

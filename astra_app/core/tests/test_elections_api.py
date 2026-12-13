@@ -3,9 +3,10 @@ import json
 from unittest.mock import ANY, patch
 
 from django.conf import settings
+from django.contrib.messages import get_messages
 from django.core.cache import cache
 from django.test import RequestFactory, TestCase, override_settings
-from django.urls import NoReverseMatch, reverse
+from django.urls import reverse
 from django.utils import timezone
 from post_office.models import EmailTemplate
 
@@ -28,20 +29,22 @@ from core.models import (
 )
 from core.permissions import ASTRA_ADD_ELECTION
 from core.tests.ballot_chain import compute_chain_hash
-from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories
+from core.tests.utils_test_data import (
+    FAR_FUTURE,
+    ensure_core_categories,
+    grant_permission,
+    login_as_freeipa,
+    patch_freeipa_users,
+)
 from core.tokens import election_genesis_chain_hash
 from core.views_elections.vote import _parse_vote_payload
+from core.views_send_mail import _CSV_SESSION_KEY
 
 
 class ElectionsApiTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
         ensure_core_categories()
-
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
 
     def test_vote_payload_accepts_json_username_ranking_fallback(self) -> None:
         now = timezone.now()
@@ -70,7 +73,7 @@ class ElectionsApiTests(TestCase):
         self.assertEqual(ranking, [candidate.id])
 
     def test_elections_api_returns_visible_elections_for_non_manager(self) -> None:
-        self._login_as_freeipa_user("viewer")
+        login_as_freeipa(self.client, "viewer")
 
         now = timezone.now()
         open_election = Election.objects.create(
@@ -97,7 +100,8 @@ class ElectionsApiTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         payload = json.loads(response.content)
-        self.assertFalse(payload["can_manage_elections"])
+        # Drafts are listed to managers only, which is all the list page needs to know.
+        self.assertNotIn("can_manage_elections", payload)
         self.assertEqual([item["name"] for item in payload["items"]], ["Published election"])
         self.assertEqual(payload["items"][0]["id"], open_election.id)
         self.assertEqual(payload["items"][0]["status"], Election.Status.open)
@@ -105,17 +109,9 @@ class ElectionsApiTests(TestCase):
         self.assertNotIn("edit_url", payload["items"][0])
         self.assertEqual(payload["pagination"]["page"], 1)
 
-    def test_election_detail_info_api_route_is_retired(self) -> None:
-        with self.assertRaises(NoReverseMatch):
-            reverse("api-election-detail-info", args=[123])
-
     def test_election_detail_page_api_returns_data_only_for_draft_manager(self) -> None:
-        self._login_as_freeipa_user("admin")
-        FreeIPAPermissionGrant.objects.create(
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="admin",
-            permission=ASTRA_ADD_ELECTION,
-        )
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
 
         now = timezone.now()
         election = Election.objects.create(
@@ -163,12 +159,8 @@ class ElectionsApiTests(TestCase):
         self.assertNotIn("exclusion_group_messages", payload["election"])
 
     def test_election_detail_page_api_omits_lifecycle_and_public_artifact_urls(self) -> None:
-        self._login_as_freeipa_user("admin")
-        FreeIPAPermissionGrant.objects.create(
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="admin",
-            permission=ASTRA_ADD_ELECTION,
-        )
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
 
         now = timezone.now()
         election = Election.objects.create(
@@ -195,7 +187,7 @@ class ElectionsApiTests(TestCase):
         self.assertNotIn("public_audit_url", payload["election"])
 
     def test_election_detail_page_api_includes_action_card_state_for_open_voter(self) -> None:
-        self._login_as_freeipa_user("viewer")
+        login_as_freeipa(self.client, "viewer")
 
         now = timezone.now()
         election = Election.objects.create(
@@ -260,14 +252,12 @@ class ElectionsApiTests(TestCase):
             settings.ELECTION_ELIGIBILITY_MIN_MEMBERSHIP_AGE_DAYS,
         )
         self.assertTrue(payload["election"]["credential_issued_at"])
+        # Turnout stays private to managers until the election is tallied.
+        self.assertIsNone(payload["election"]["turnout_stats"])
 
     def test_election_detail_page_api_includes_finished_summary_fields(self) -> None:
-        self._login_as_freeipa_user("admin")
-        FreeIPAPermissionGrant.objects.create(
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="admin",
-            permission=ASTRA_ADD_ELECTION,
-        )
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
 
         now = timezone.now()
         election = Election.objects.create(
@@ -313,18 +303,7 @@ class ElectionsApiTests(TestCase):
         )
         nominator = FreeIPAUser("nominator", {"uid": ["nominator"], "memberof_group": []})
 
-        def _get_user(username: str):
-            if username == "admin":
-                return admin
-            if username == "alice":
-                return alice
-            if username == "bob":
-                return bob
-            if username == "nominator":
-                return nominator
-            return None
-
-        with patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user):
+        with patch_freeipa_users(admin, alice, bob, nominator):
             response = self.client.get(
                 reverse("api-election-detail-page", args=[election.id]),
                 HTTP_ACCEPT="application/json",
@@ -354,7 +333,7 @@ class ElectionsApiTests(TestCase):
         self.assertEqual(payload["election"]["turnout_rows"], [])
 
     def test_election_detail_candidates_api_returns_paginated_candidate_cards(self) -> None:
-        self._login_as_freeipa_user("viewer")
+        login_as_freeipa(self.client, "viewer")
 
         now = timezone.now()
         election = Election.objects.create(
@@ -413,19 +392,9 @@ class ElectionsApiTests(TestCase):
         )
         viewer = FreeIPAUser("viewer", {"uid": ["viewer"], "memberof_group": []})
 
-        def _get_user(username: str):
-            if username == "viewer":
-                return viewer
-            if username == "alice":
-                return alice
-            if username == "bob":
-                return bob
-            if username == "nominator":
-                return nominator
-            return None
-
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch_freeipa_users(viewer, alice, bob, nominator),
+            patch("core.election_nominators.full_names_by_username", return_value={"nominator": "Nominator Person"}),
             patch("core.views_elections.detail.resolve_avatar_urls_for_users", return_value=({"alice": "/avatars/alice.png"}, 1, 0)),
         ):
             response = self.client.get(
@@ -438,15 +407,23 @@ class ElectionsApiTests(TestCase):
         payload = json.loads(response.content)
         self.assertEqual(payload["candidates"]["pagination"]["page"], 1)
         self.assertEqual(payload["candidates"]["pagination"]["count"], 2)
-        self.assertEqual(payload["candidates"]["items"][0]["avatar_url"], "/avatars/alice.png")
+        alice_item, bob_item = payload["candidates"]["items"]
+        self.assertEqual(alice_item["avatar_url"], "/avatars/alice.png")
+        # Nominators are data, named the same way as in the election editor; the Vue formats them.
+        self.assertEqual(
+            {key: alice_item[key] for key in ("nominated_by", "nominator_kind", "nominator_name")},
+            {"nominated_by": "nominator", "nominator_kind": "user", "nominator_name": "Nominator Person"},
+        )
+        self.assertEqual(
+            {key: bob_item[key] for key in ("nominated_by", "nominator_kind", "nominator_name")},
+            {"nominated_by": f"org:{organization.id}", "nominator_kind": "organization", "nominator_name": "Infra Foundation"},
+        )
+        self.assertNotIn("nominator_display_name", alice_item)
+        self.assertNotIn("nominator_profile_username", alice_item)
 
     def test_election_detail_page_api_returns_data_only_payload(self) -> None:
-        self._login_as_freeipa_user("admin")
-        FreeIPAPermissionGrant.objects.create(
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="admin",
-            permission=ASTRA_ADD_ELECTION,
-        )
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
 
         now = timezone.now()
         election = Election.objects.create(
@@ -501,16 +478,7 @@ class ElectionsApiTests(TestCase):
             {"uid": ["bob"], "displayname": ["Bob User"], "memberof_group": []},
         )
 
-        def _get_user(username: str):
-            if username == "admin":
-                return admin
-            if username == "alice":
-                return alice
-            if username == "bob":
-                return bob
-            return None
-
-        with patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user):
+        with patch_freeipa_users(admin, alice, bob):
             response = self.client.get(
                 reverse("api-election-detail-page", args=[election.id]),
                 HTTP_ACCEPT="application/json",
@@ -546,12 +514,8 @@ class ElectionsApiTests(TestCase):
         )
 
     def test_election_eligible_voters_api_returns_filtered_paginated_user_items_for_manager(self) -> None:
-        self._login_as_freeipa_user("admin")
-        FreeIPAPermissionGrant.objects.create(
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="admin",
-            permission=ASTRA_ADD_ELECTION,
-        )
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
 
         now = timezone.now()
         election = Election.objects.create(
@@ -592,7 +556,7 @@ class ElectionsApiTests(TestCase):
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
-            patch("core.views_groups.resolve_avatar_urls_for_users", return_value=({"alice": "/avatars/alice.png"}, 1, 0)),
+            patch("core.user_helpers.resolve_avatar_urls_for_users", return_value=({"alice": "/avatars/alice.png"}, 1, 0)),
         ):
             response = self.client.get(
                 reverse("api-election-detail-eligible-voters", args=[election.id]),
@@ -614,12 +578,8 @@ class ElectionsApiTests(TestCase):
         self.assertNotIn("ineligible_voters", payload)
 
     def test_election_eligible_voters_api_does_not_compute_ineligible_voters(self) -> None:
-        self._login_as_freeipa_user("admin")
-        FreeIPAPermissionGrant.objects.create(
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="admin",
-            permission=ASTRA_ADD_ELECTION,
-        )
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
 
         now = timezone.now()
         election = Election.objects.create(
@@ -647,20 +607,13 @@ class ElectionsApiTests(TestCase):
         admin = FreeIPAUser("admin", {"uid": ["admin"], "memberof_group": []})
         alice = FreeIPAUser("alice", {"uid": ["alice"], "displayname": ["Alice Example"], "memberof_group": []})
 
-        def _get_user(username: str, respect_privacy: bool = True):
-            if username == "admin":
-                return admin
-            if username == "alice":
-                return alice
-            return None
-
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch_freeipa_users(admin, alice),
             patch(
                 "core.views_elections.detail.elections_eligibility.ineligible_voters_with_reasons",
                 side_effect=AssertionError("eligible voters endpoint must not compute ineligible voters"),
             ),
-            patch("core.views_groups.resolve_avatar_urls_for_users", return_value=({}, 0, 0)),
+            patch("core.user_helpers.resolve_avatar_urls_for_users", return_value=({}, 0, 0)),
         ):
             response = self.client.get(
                 reverse("api-election-detail-eligible-voters", args=[election.id]),
@@ -676,12 +629,8 @@ class ElectionsApiTests(TestCase):
     def test_election_ineligible_voters_api_returns_filtered_paginated_user_items_for_manager(self) -> None:
         now = timezone.make_aware(datetime.datetime(2026, 2, 1, 12, 0, 0))
         start_dt = timezone.make_aware(datetime.datetime(2026, 2, 10, 12, 0, 0))
-        self._login_as_freeipa_user("admin")
-        FreeIPAPermissionGrant.objects.create(
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="admin",
-            permission=ASTRA_ADD_ELECTION,
-        )
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
 
         election = Election.objects.create(
             name="Ineligible voters split API election",
@@ -712,19 +661,10 @@ class ElectionsApiTests(TestCase):
             FreeIPAUser("bob", {"uid": ["bob"], "displayname": ["Bob Example"], "memberof_group": []}),
         ]
 
-        def _get_user(username: str, respect_privacy: bool = True):
-            if username == "admin":
-                return admin
-            if username == "bob":
-                return freeipa_users[1]
-            if username == "alice":
-                return freeipa_users[0]
-            return None
-
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch_freeipa_users(admin, *freeipa_users),
             patch("core.elections_eligibility.snapshot_freeipa_users", return_value=freeipa_users),
-            patch("core.views_groups.resolve_avatar_urls_for_users", return_value=({"bob": "/avatars/bob.png"}, 1, 0)),
+            patch("core.user_helpers.resolve_avatar_urls_for_users", return_value=({"bob": "/avatars/bob.png"}, 1, 0)),
         ):
             response = self.client.get(
                 reverse("api-election-detail-ineligible-voters", args=[election.id]),
@@ -747,7 +687,7 @@ class ElectionsApiTests(TestCase):
         self.assertNotIn("eligible_voters", payload)
 
     def test_election_vote_api_returns_bootstrap_for_open_election(self) -> None:
-        self._login_as_freeipa_user("viewer")
+        login_as_freeipa(self.client, "viewer")
 
         now = timezone.now()
         election = Election.objects.create(
@@ -806,18 +746,11 @@ class ElectionsApiTests(TestCase):
             },
         )
 
-        def _get_user(username: str):
-            if username == "viewer":
-                return viewer
-            if username == "alice":
-                return alice
-            return None
-
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch_freeipa_users(viewer, alice),
             patch(
                 "core.views_elections.vote.vote_weight_breakdown_for_username",
-                return_value=[VoteWeightLine(votes=2, label="Individual", org_name="")],
+                return_value=[VoteWeightLine(votes=2, membership_type_name="Individual", org_name="")],
             ),
             patch("core.views_elections.vote.block_action_without_coc", return_value=None),
         ):
@@ -832,15 +765,39 @@ class ElectionsApiTests(TestCase):
         self.assertEqual(payload["election"]["name"], "Vote page election")
         self.assertTrue(payload["election"]["can_submit_vote"])
         self.assertEqual(payload["election"]["voter_votes"], 2)
-        self.assertNotIn("detail_url", payload["election"])
-        self.assertNotIn("verify_url", payload["election"])
-        self.assertTrue(payload["election"]["submit_url"].endswith(reverse("api-election-vote-submit", args=[election.id])))
-        self.assertEqual(payload["candidates"][0]["id"], candidate.id)
-        self.assertIn("Alice User", payload["candidates"][0]["label"])
+        self.assertNotIn("submit_url", payload["election"])
+        self.assertEqual(
+            payload["candidates"],
+            [{"id": candidate.id, "username": "alice", "full_name": "Alice User"}],
+        )
         self.assertEqual(
             payload["vote_weight_breakdown"],
-            [{"votes": 2, "label": "Individual", "org_name": None}],
+            [{"votes": 2, "membership_type_name": "Individual", "org_name": None}],
         )
+
+    def test_election_vote_api_refuses_without_signed_coc_as_json(self) -> None:
+        login_as_freeipa(self.client, "viewer")
+        now = timezone.now()
+        election = Election.objects.create(
+            name="Vote page election",
+            description="",
+            start_datetime=now - datetime.timedelta(days=1),
+            end_datetime=now + datetime.timedelta(days=1),
+            number_of_seats=1,
+            status=Election.Status.open,
+        )
+
+        viewer = FreeIPAUser("viewer", {"uid": ["viewer"], "memberof_group": []})
+        with (
+            patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer),
+            patch("core.views_utils.has_signed_coc", return_value=False),
+        ):
+            response = self.client.get(reverse("api-election-vote", args=[election.id]))
+
+        self.assertEqual(response.status_code, 403)
+        self.assertIn("before you can vote in elections", response.json()["error"])
+        # The API reports the block itself; a queued flash would resurface on the next page load.
+        self.assertEqual(list(get_messages(response.wsgi_request)), [])
 
     def test_ballot_verify_api_returns_tallied_verification_details(self) -> None:
         now = timezone.now()
@@ -887,18 +844,18 @@ class ElectionsApiTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         payload = json.loads(response.content)
-        self.assertTrue(payload["has_query"])
+        self.assertEqual(
+            set(payload),
+            {"is_valid_receipt", "found", "election", "election_status", "submitted_date", "is_superseded", "candidates"},
+        )
         self.assertTrue(payload["is_valid_receipt"])
         self.assertTrue(payload["found"])
-        self.assertFalse(payload["rate_limited"])
         self.assertEqual(payload["election"]["id"], election.id)
         self.assertEqual(payload["election"]["name"], election.name)
         self.assertEqual(payload["election_status"], Election.Status.tallied)
         self.assertFalse(payload["is_superseded"])
-        self.assertTrue(payload["is_final_ballot"])
-        self.assertTrue(payload["public_ballots_url"].endswith(reverse("election-public-ballots", args=[election.id])))
         self.assertNotIn("audit_log_url", payload)
-        self.assertIn(f"election_id = {election.id}", payload["verification_snippet"])
+        self.assertEqual(payload["candidates"], [{"id": candidate.id, "username": "alice"}])
 
     def test_election_vote_submit_api_alias_uses_existing_submission_contract(self) -> None:
         now = timezone.now()
@@ -920,53 +877,37 @@ class ElectionsApiTests(TestCase):
         self.assertEqual(response.status_code, 403)
         self.assertEqual(json.loads(response.content), {"ok": False, "error": "Authentication required."})
 
-    def test_elections_turnout_report_api_returns_manager_report_payload(self) -> None:
-        self._login_as_freeipa_user("admin")
-        FreeIPAPermissionGrant.objects.create(
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="admin",
-            permission=ASTRA_ADD_ELECTION,
-        )
-
+    @override_settings(COMMUNITY_CODE_OF_CONDUCT_AGREEMENT_CN="")
+    def test_election_vote_submit_refuses_without_signed_coc_like_the_ballot(self) -> None:
+        login_as_freeipa(self.client, "viewer")
         now = timezone.now()
         election = Election.objects.create(
-            name="Turnout election",
+            name="Vote submit CoC election",
             description="",
-            start_datetime=now - datetime.timedelta(days=2),
+            start_datetime=now - datetime.timedelta(days=1),
             end_datetime=now + datetime.timedelta(days=1),
-            number_of_seats=2,
+            number_of_seats=1,
             status=Election.Status.open,
         )
-        VotingCredential.objects.create(
-            election=election,
-            public_id="cred-turnout-1",
-            freeipa_username="voter1",
-            weight=3,
-        )
 
-        admin = FreeIPAUser("admin", {"uid": ["admin"], "memberof_group": []})
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin):
-            response = self.client.get(
-                reverse("api-elections-turnout-report"),
-                HTTP_ACCEPT="application/json",
+        viewer = FreeIPAUser("viewer", {"uid": ["viewer"], "memberof_group": []})
+        with patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer):
+            response = self.client.post(
+                reverse("api-election-vote-submit", args=[election.id]),
+                data=json.dumps({"credential_public_id": "cred-1", "ranking": [1]}),
+                content_type="application/json",
             )
 
-        self.assertEqual(response.status_code, 200)
-        payload = json.loads(response.content)
-        self.assertEqual(len(payload["rows"]), 1)
-        self.assertEqual(payload["rows"][0]["election"]["id"], election.id)
-        self.assertEqual(payload["rows"][0]["eligible_weight"], 3)
-        self.assertFalse(payload["rows"][0]["credentials_issued"] is False)
-        self.assertEqual(payload["chart_data"]["labels"][0].split(": ", 1)[1], election.name)
-        self.assertEqual(payload["chart_data"]["weight_turnout"][0], 0.0)
+        self.assertEqual(response.status_code, 403)
+        # Same wording as the ballot page's block, which names the agreement even when its CN is unset.
+        self.assertEqual(
+            response.json(),
+            {"ok": False, "error": "You must sign the Community Code of Conduct before you can vote in elections."},
+        )
 
     def test_elections_turnout_report_detail_api_returns_data_only_rows(self) -> None:
-        self._login_as_freeipa_user("admin")
-        FreeIPAPermissionGrant.objects.create(
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="admin",
-            permission=ASTRA_ADD_ELECTION,
-        )
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
 
         now = timezone.now()
         election = Election.objects.create(
@@ -1001,12 +942,8 @@ class ElectionsApiTests(TestCase):
         self.assertNotIn("start_date", payload["rows"][0]["election"])
 
     def test_election_extend_end_api_updates_open_election_for_manager(self) -> None:
-        self._login_as_freeipa_user("admin")
-        FreeIPAPermissionGrant.objects.create(
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="admin",
-            permission=ASTRA_ADD_ELECTION,
-        )
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
 
         now = timezone.now()
         election = Election.objects.create(
@@ -1034,12 +971,8 @@ class ElectionsApiTests(TestCase):
         self.assertEqual(timezone.localtime(election.end_datetime).strftime("%Y-%m-%dT%H:%M"), new_end)
 
     def test_election_extend_end_api_requires_confirmation_returns_json_error_shape(self) -> None:
-        self._login_as_freeipa_user("admin")
-        FreeIPAPermissionGrant.objects.create(
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="admin",
-            permission=ASTRA_ADD_ELECTION,
-        )
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
 
         now = timezone.now()
         election = Election.objects.create(
@@ -1061,15 +994,11 @@ class ElectionsApiTests(TestCase):
             )
 
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(response.json(), {"ok": False, "errors": ["Confirmation required."]})
+        self.assertEqual(response.json(), {"ok": False, "error": "Confirmation required."})
 
     def test_election_auto_start_api_toggles_draft_automation_for_manager(self) -> None:
-        self._login_as_freeipa_user("admin")
-        FreeIPAPermissionGrant.objects.create(
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="admin",
-            permission=ASTRA_ADD_ELECTION,
-        )
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
         election = Election.objects.create(
             name="API automatic start election",
             description="",
@@ -1093,12 +1022,8 @@ class ElectionsApiTests(TestCase):
         self.assertFalse(election.auto_start_enabled)
 
     def test_election_conclude_api_closes_open_election_for_manager(self) -> None:
-        self._login_as_freeipa_user("admin")
-        FreeIPAPermissionGrant.objects.create(
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="admin",
-            permission=ASTRA_ADD_ELECTION,
-        )
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
 
         now = timezone.now()
         election = Election.objects.create(
@@ -1120,18 +1045,16 @@ class ElectionsApiTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         payload = json.loads(response.content)
-        self.assertTrue(payload["ok"])
-        self.assertEqual(payload["election"]["status"], Election.Status.closed)
+        self.assertEqual(
+            payload,
+            {"ok": True, "tally_error": None, "election": {"id": election.id, "status": Election.Status.closed}},
+        )
         election.refresh_from_db()
         self.assertEqual(election.status, Election.Status.closed)
 
     def test_election_conclude_api_requires_confirmation_returns_json_error_shape(self) -> None:
-        self._login_as_freeipa_user("admin")
-        FreeIPAPermissionGrant.objects.create(
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="admin",
-            permission=ASTRA_ADD_ELECTION,
-        )
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
 
         now = timezone.now()
         election = Election.objects.create(
@@ -1152,15 +1075,11 @@ class ElectionsApiTests(TestCase):
             )
 
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(response.json(), {"ok": False, "errors": ["Confirmation required."]})
+        self.assertEqual(response.json(), {"ok": False, "error": "Confirmation required."})
 
     def test_election_conclude_api_returns_closed_status_when_tally_fails_after_close(self) -> None:
-        self._login_as_freeipa_user("admin")
-        FreeIPAPermissionGrant.objects.create(
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="admin",
-            permission=ASTRA_ADD_ELECTION,
-        )
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
 
         now = timezone.now()
         election = Election.objects.create(
@@ -1195,20 +1114,16 @@ class ElectionsApiTests(TestCase):
         self.assertEqual(response.status_code, 200)
         payload = json.loads(response.content)
         self.assertTrue(payload["ok"])
-        self.assertTrue(payload["tally_failed"])
+        # The close stands; the Vue needs the reason the tally failed to tell the manager.
+        self.assertEqual(payload["tally_error"], "tally exploded")
         self.assertEqual(payload["election"]["status"], Election.Status.closed)
-        self.assertContains(response, "Election closed, but tally failed", status_code=200)
 
         election.refresh_from_db()
         self.assertEqual(election.status, Election.Status.closed)
 
     def test_election_tally_api_tallies_closed_election_for_manager(self) -> None:
-        self._login_as_freeipa_user("admin")
-        FreeIPAPermissionGrant.objects.create(
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="admin",
-            permission=ASTRA_ADD_ELECTION,
-        )
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
 
         now = timezone.now()
         election = Election.objects.create(
@@ -1239,20 +1154,14 @@ class ElectionsApiTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         payload = json.loads(response.content)
-        self.assertTrue(payload["ok"])
-        self.assertEqual(payload["message"], "Election tallied.")
-        self.assertEqual(payload["election"]["status"], Election.Status.tallied)
+        self.assertEqual(payload, {"ok": True, "election": {"id": election.id, "status": Election.Status.tallied}})
 
         election.refresh_from_db()
         self.assertEqual(election.status, Election.Status.tallied)
 
     def test_election_tally_api_rejects_non_closed_election(self) -> None:
-        self._login_as_freeipa_user("admin")
-        FreeIPAPermissionGrant.objects.create(
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="admin",
-            permission=ASTRA_ADD_ELECTION,
-        )
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
 
         now = timezone.now()
         election = Election.objects.create(
@@ -1275,10 +1184,10 @@ class ElectionsApiTests(TestCase):
         self.assertEqual(response.status_code, 400)
         payload = json.loads(response.content)
         self.assertFalse(payload["ok"])
-        self.assertEqual(payload["errors"], ["Only closed elections can be tallied."])
+        self.assertEqual(payload["error"], "Only closed elections can be tallied.")
 
     def test_election_tally_api_denied_without_permission(self) -> None:
-        self._login_as_freeipa_user("viewer")
+        login_as_freeipa(self.client, "viewer")
 
         now = timezone.now()
         election = Election.objects.create(
@@ -1301,11 +1210,11 @@ class ElectionsApiTests(TestCase):
         self.assertEqual(response.status_code, 403)
 
     def test_election_tally_api_retries_after_skip_tally_close_for_committee_group_member(self) -> None:
-        self._login_as_freeipa_user("committee")
-        FreeIPAPermissionGrant.objects.get_or_create(
+        login_as_freeipa(self.client, "committee")
+        grant_permission(
+            settings.FREEIPA_ELECTION_COMMITTEE_GROUP,
+            ASTRA_ADD_ELECTION,
             principal_type=FreeIPAPermissionGrant.PrincipalType.group,
-            principal_name=settings.FREEIPA_ELECTION_COMMITTEE_GROUP,
-            permission=ASTRA_ADD_ELECTION,
         )
 
         now = timezone.now()
@@ -1371,7 +1280,6 @@ class ElectionsApiTests(TestCase):
         self.assertEqual(conclude_payload["election"]["status"], Election.Status.closed)
 
         self.assertEqual(detail_response.status_code, 200)
-        self.assertContains(detail_response, "data-election-tally-action-root")
         self.assertContains(detail_response, reverse("api-election-tally", args=[election.id]))
 
         self.assertEqual(tally_response.status_code, 200)
@@ -1384,12 +1292,8 @@ class ElectionsApiTests(TestCase):
         self.assertEqual(election.tally_result["elected"], [candidate.id])
 
     def test_election_send_mail_credentials_api_sends_directly_and_returns_success_payload(self) -> None:
-        self._login_as_freeipa_user("admin")
-        FreeIPAPermissionGrant.objects.create(
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="admin",
-            permission=ASTRA_ADD_ELECTION,
-        )
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
 
         now = timezone.now()
         election = Election.objects.create(
@@ -1445,21 +1349,18 @@ class ElectionsApiTests(TestCase):
             email="alice@example.com",
             credential_public_id="cred-alice",
             tz_name=None,
+            user=ANY,
             subject_template=None,
             html_template=None,
             text_template=None,
             include_credentials=True,
             commit=False,
         )
-        self.assertIsNone(self.client.session.get("send_mail_csv_payload_v1"))
+        self.assertIsNone(self.client.session.get(_CSV_SESSION_KEY))
 
     def test_election_send_mail_credentials_api_reports_partial_success(self) -> None:
-        self._login_as_freeipa_user("admin")
-        FreeIPAPermissionGrant.objects.create(
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="admin",
-            permission=ASTRA_ADD_ELECTION,
-        )
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
 
         now = timezone.now()
         election = Election.objects.create(
@@ -1533,12 +1434,8 @@ class ElectionsApiTests(TestCase):
     )
     def test_election_send_mail_credentials_api_applies_rate_limit(self) -> None:
         cache.clear()
-        self._login_as_freeipa_user("admin")
-        FreeIPAPermissionGrant.objects.create(
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="admin",
-            permission=ASTRA_ADD_ELECTION,
-        )
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
 
         now = timezone.now()
         election = Election.objects.create(
@@ -1584,15 +1481,11 @@ class ElectionsApiTests(TestCase):
         self.assertEqual(second.status_code, 429)
         second_payload = json.loads(second.content)
         self.assertFalse(second_payload["ok"])
-        self.assertEqual(second_payload["errors"], ["Too many resend attempts. Please try again later."])
+        self.assertEqual(second_payload["error"], "Too many resend attempts. Please try again later.")
 
     def _election_with_voters(self, *, voters: list[str], status: str = Election.Status.open) -> Election:
-        self._login_as_freeipa_user("admin")
-        FreeIPAPermissionGrant.objects.create(
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="admin",
-            permission=ASTRA_ADD_ELECTION,
-        )
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
         now = timezone.now()
         election = Election.objects.create(
             name="Pending voter reminder election",
@@ -1626,10 +1519,7 @@ class ElectionsApiTests(TestCase):
 
     def _get_eligible_voters_api(self, *, election: Election):
         admin = FreeIPAUser("admin", {"uid": ["admin"], "memberof_group": []})
-        with patch(
-            "core.freeipa.user.FreeIPAUser.get",
-            side_effect=lambda username, respect_privacy=True: admin if username == "admin" else None,
-        ):
+        with patch_freeipa_users(admin):
             return self.client.get(
                 reverse("api-election-detail-eligible-voters", args=[election.id]),
                 HTTP_ACCEPT="application/json",
@@ -1708,7 +1598,7 @@ class ElectionsApiTests(TestCase):
 
         self.assertEqual(response.status_code, 400)
         payload = json.loads(response.content)
-        self.assertEqual(payload["errors"], ["Every eligible voter has already voted."])
+        self.assertEqual(payload["error"], "Every eligible voter has already voted.")
         send_mock.assert_not_called()
 
     def test_election_eligible_voters_api_counts_pending_voters_while_open(self) -> None:
@@ -1729,12 +1619,8 @@ class ElectionsApiTests(TestCase):
         self.assertIsNone(json.loads(response.content)["eligible_voters"]["pending_voter_count"])
 
     def test_election_credential_email_template_api_returns_template_content(self) -> None:
-        self._login_as_freeipa_user("admin")
-        FreeIPAPermissionGrant.objects.create(
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="admin",
-            permission=ASTRA_ADD_ELECTION,
-        )
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
         EmailTemplate.objects.update_or_create(
             name="email-layout", defaults={"html_content": "{% block content %}{% endblock %}"}
         )
@@ -1775,12 +1661,8 @@ class ElectionsApiTests(TestCase):
         self.assertIn("selected_template_id", payload)
 
     def test_election_send_mail_credentials_api_passes_custom_template_content(self) -> None:
-        self._login_as_freeipa_user("admin")
-        FreeIPAPermissionGrant.objects.create(
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="admin",
-            permission=ASTRA_ADD_ELECTION,
-        )
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
 
         now = timezone.now()
         election = Election.objects.create(
@@ -1834,6 +1716,7 @@ class ElectionsApiTests(TestCase):
             email="alice@example.com",
             credential_public_id="cred-alice",
             tz_name=None,
+            user=ANY,
             subject_template="Edited subject",
             html_template="<p>Edited html</p>",
             text_template="Edited text",
@@ -1842,7 +1725,7 @@ class ElectionsApiTests(TestCase):
         )
 
     def test_election_audit_log_api_hides_quorum_reached_for_non_managers(self) -> None:
-        self._login_as_freeipa_user("viewer")
+        login_as_freeipa(self.client, "viewer")
 
         now = timezone.now()
         election = Election.objects.create(
@@ -1880,10 +1763,11 @@ class ElectionsApiTests(TestCase):
         self.assertNotIn("can_manage_elections", payload)
         self.assertEqual(payload["audit_log"]["pagination"]["page"], 1)
         self.assertEqual([item["event_type"] for item in payload["audit_log"]["items"]], ["election_closed"])
-        self.assertEqual(payload["audit_log"]["items"][0]["title"], "Election closed")
+        self.assertNotIn("jump_links", payload["audit_log"])
+        self.assertFalse({"title", "icon", "icon_bg", "anchor"} & payload["audit_log"]["items"][0].keys())
 
     def test_election_audit_log_api_does_not_expose_raw_closed_payload_to_non_managers(self) -> None:
-        self._login_as_freeipa_user("viewer")
+        login_as_freeipa(self.client, "viewer")
 
         now = timezone.now()
         election = Election.objects.create(
@@ -1930,12 +1814,8 @@ class ElectionsApiTests(TestCase):
         self.assertNotEqual(event_payload["emails_scrubbed"], 8)
 
     def test_election_audit_log_api_omits_closed_scrub_fields_for_managers(self) -> None:
-        self._login_as_freeipa_user("admin")
-        FreeIPAPermissionGrant.objects.create(
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="admin",
-            permission=ASTRA_ADD_ELECTION,
-        )
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
 
         now = timezone.now()
         election = Election.objects.create(
@@ -1975,7 +1855,7 @@ class ElectionsApiTests(TestCase):
         self.assertNotIn("emails_scrubbed", json.dumps(payload))
 
     def test_election_audit_log_api_exposes_start_tiebreak_data_without_operational_counts(self) -> None:
-        self._login_as_freeipa_user("viewer")
+        login_as_freeipa(self.client, "viewer")
 
         now = timezone.now()
         election = Election.objects.create(
@@ -2036,12 +1916,8 @@ class ElectionsApiTests(TestCase):
         self.assertNotIn("failures", json.dumps(payload))
 
     def test_election_audit_log_api_groups_ballot_submissions_for_managers(self) -> None:
-        self._login_as_freeipa_user("admin")
-        FreeIPAPermissionGrant.objects.create(
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name="admin",
-            permission=ASTRA_ADD_ELECTION,
-        )
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
 
         now = timezone.now()
         election = Election.objects.create(
@@ -2103,7 +1979,7 @@ class ElectionsApiTests(TestCase):
         self.assertEqual(summary_events[1]["ballot_entries"][1]["ballot_hash"], "hash-2")
 
     def test_election_audit_log_api_returns_timeline_data_only(self) -> None:
-        self._login_as_freeipa_user("viewer")
+        login_as_freeipa(self.client, "viewer")
 
         now = timezone.now()
         election = Election.objects.create(
@@ -2139,46 +2015,8 @@ class ElectionsApiTests(TestCase):
         self.assertNotIn("profile_url", json.dumps(payload))
         self.assertNotIn("/elections/", json.dumps(payload))
 
-    def test_election_audit_log_api_uses_shared_pagination_serializer(self) -> None:
-        self._login_as_freeipa_user("viewer")
-
-        now = timezone.now()
-        election = Election.objects.create(
-            name="Pagination helper election",
-            description="",
-            start_datetime=now - datetime.timedelta(days=2),
-            end_datetime=now - datetime.timedelta(days=1),
-            number_of_seats=1,
-            status=Election.Status.closed,
-        )
-        AuditLogEntry.objects.create(
-            election=election,
-            event_type="election_closed",
-            payload={"chain_head": "f" * 64},
-            is_public=True,
-        )
-
-        viewer = FreeIPAUser("viewer", {"uid": ["viewer"], "memberof_group": []})
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer),
-            patch(
-                "core.views_elections.audit.serialize_pagination",
-                wraps=lambda page_ctx: {"count": 456},
-                create=True,
-            ) as serialize_mock,
-        ):
-            response = self.client.get(
-                reverse("api-election-audit-log", args=[election.id]),
-                HTTP_ACCEPT="application/json",
-            )
-
-        self.assertEqual(response.status_code, 200)
-        payload = json.loads(response.content)
-        self.assertEqual(payload["audit_log"]["pagination"], {"count": 456})
-        serialize_mock.assert_called_once()
-
     def test_election_audit_summary_api_returns_summary_data_only(self) -> None:
-        self._login_as_freeipa_user("viewer")
+        login_as_freeipa(self.client, "viewer")
 
         now = timezone.now()
         election = Election.objects.create(
@@ -2208,48 +2046,3 @@ class ElectionsApiTests(TestCase):
         self.assertNotIn("profile_url", json.dumps(payload))
         self.assertNotIn("/user/", json.dumps(payload))
 
-    def test_versioned_public_audit_endpoints_alias_existing_exports(self) -> None:
-        now = timezone.now()
-        election = Election.objects.create(
-            name="Artifact endpoints election",
-            description="",
-            start_datetime=now - datetime.timedelta(days=2),
-            end_datetime=now - datetime.timedelta(days=1),
-            number_of_seats=1,
-            status=Election.Status.closed,
-        )
-        candidate = Candidate.objects.create(
-            election=election,
-            freeipa_username="alice",
-            nominated_by="nominator",
-        )
-
-        genesis_hash = election_genesis_chain_hash(election.id)
-        ballot_hash = Ballot.compute_hash(
-            election_id=election.id,
-            credential_public_id="cred-1",
-            ranking=[candidate.id],
-            weight=1,
-            nonce="0" * 32,
-        )
-        chain_hash = compute_chain_hash(previous_chain_hash=genesis_hash, ballot_hash=ballot_hash)
-        Ballot.objects.create(
-            election=election,
-            credential_public_id="cred-1",
-            ranking=[candidate.id],
-            weight=1,
-            ballot_hash=ballot_hash,
-            previous_chain_hash=genesis_hash,
-            chain_hash=chain_hash,
-        )
-
-        elections_services.tally_election(election=election)
-        election.refresh_from_db()
-
-        ballots_resp = self.client.get(reverse("api-election-public-ballots", args=[election.id]))
-        audit_resp = self.client.get(reverse("api-election-public-audit", args=[election.id]))
-
-        self.assertIn(ballots_resp.status_code, {200, 302})
-        self.assertNotIn("/login", str(ballots_resp.get("Location", "")))
-        self.assertIn(audit_resp.status_code, {200, 302})
-        self.assertNotIn("/login", str(audit_resp.get("Location", "")))

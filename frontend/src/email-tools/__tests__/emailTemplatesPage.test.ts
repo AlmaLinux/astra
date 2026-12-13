@@ -1,4 +1,4 @@
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import EmailTemplatesPage from "../EmailTemplatesPage.vue";
@@ -8,25 +8,46 @@ const bootstrap: EmailTemplatesBootstrap = {
   apiUrl: "/api/v1/email-tools/templates/detail",
   createUrl: "/email-tools/templates/new/",
   editUrlTemplate: "/email-tools/templates/__template_id__/",
-  deleteUrlTemplate: "/email-tools/templates/__template_id__/delete/",
-  csrfToken: "csrf-token",
-  initialPayload: {
-    templates: [
-      { id: 1, name: "editable-template", description: "Editable", isLocked: false },
-      { id: 2, name: "locked-template", description: "Locked", isLocked: true },
-    ],
-  },
+  deleteUrlTemplate: "/api/v1/email-tools/templates/__template_id__/delete",
 };
+
+const listed = {
+  templates: [
+    { id: 1, name: "editable-template", description: "Editable", is_locked: false },
+    { id: 2, name: "locked-template", description: "Locked", is_locked: true },
+  ],
+};
+
+// Serves the list from the detail API and routes everything else through `onPost`.
+function stubApi(onPost: (url: string) => Response, refreshed = listed): ReturnType<typeof vi.fn> {
+  let loads = 0;
+  const fetchMock = vi.fn(async (url: string) => {
+    if (url === bootstrap.apiUrl) {
+      loads += 1;
+      return new Response(JSON.stringify(loads === 1 ? listed : refreshed));
+    }
+    return onPost(url);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+function postCalls(fetchMock: ReturnType<typeof vi.fn>): Array<[string, RequestInit]> {
+  return (fetchMock.mock.calls as Array<[string, RequestInit]>).filter(([url]) => url !== bootstrap.apiUrl);
+}
 
 describe("EmailTemplatesPage", () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
-  it("renders the templates table from the data-only payload", () => {
-    const wrapper = mount(EmailTemplatesPage, {
-      props: { bootstrap },
-    });
+  it("loads the templates table from the API", async () => {
+    stubApi(() => new Response("{}", { status: 500 }));
+
+    const wrapper = mount(EmailTemplatesPage, { props: { bootstrap } });
+    expect(wrapper.text()).toContain("Loading email templates...");
+    await flushPromises();
 
     expect(wrapper.text()).toContain("Email Templates");
     expect(wrapper.find('a[href="/email-tools/templates/new/"]').text()).toContain("New template");
@@ -38,28 +59,55 @@ describe("EmailTemplatesPage", () => {
     expect(lockedDelete.element.parentElement?.getAttribute("title")).toBe("This template is referenced by the app configuration and cannot be deleted.");
   });
 
-  it("loads from the canonical endpoint when no initial payload is embedded", async () => {
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
-      templates: [{ id: 3, name: "fetched-template", description: "Fetched", is_locked: false }],
-    })));
-    vi.stubGlobal("fetch", fetchMock);
+  it("says so when the templates cannot be loaded", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 500 })));
 
-    const wrapper = mount(EmailTemplatesPage, {
-      props: {
-        bootstrap: {
-          ...bootstrap,
-          initialPayload: null,
-        },
-      },
-    });
+    const wrapper = mount(EmailTemplatesPage, { props: { bootstrap } });
+    await flushPromises();
 
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(wrapper.get(".alert-danger").text()).toBe("Unable to load email templates right now.");
+    expect(wrapper.text()).not.toContain("Loading email templates...");
+  });
 
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/v1/email-tools/templates/detail",
-      expect.objectContaining({ credentials: "same-origin" }),
+  it("deletes a template through the API after confirming in the modal", async () => {
+    const fetchMock = stubApi(
+      () => new Response(JSON.stringify({ ok: true })),
+      { templates: [{ id: 2, name: "locked-template", description: "Locked", is_locked: true }] },
     );
-    expect(wrapper.text()).toContain("fetched-template");
+
+    const wrapper = mount(EmailTemplatesPage, { props: { bootstrap } });
+    await flushPromises();
+    expect(wrapper.find("#email-template-delete-modal").exists()).toBe(false);
+
+    await wrapper.get('button[title="Delete this template"]:not([disabled])').trigger("click");
+    const modal = wrapper.get("#email-template-delete-modal");
+    expect(modal.text()).toContain("editable-template");
+
+    await modal.get("button.btn-danger").trigger("click");
+    await flushPromises();
+
+    const [[url, init]] = postCalls(fetchMock) as [[string, RequestInit]];
+    expect(url).toBe("/api/v1/email-tools/templates/1/delete");
+    expect(init.method).toBe("POST");
+    expect((init.headers as Record<string, string>)["X-CSRFToken"]).toBe("csrf-token");
+    expect(wrapper.find("#email-template-delete-modal").exists()).toBe(false);
+    expect(wrapper.text()).toContain("Deleted template: editable-template.");
+    expect(wrapper.findAll("tbody tr")).toHaveLength(1);
+  });
+
+  it("keeps the template and shows why the API refused to delete it", async () => {
+    stubApi(() => new Response(
+      JSON.stringify({ ok: false, error: "This template is in use and cannot be deleted." }),
+      { status: 400 },
+    ));
+
+    const wrapper = mount(EmailTemplatesPage, { props: { bootstrap } });
+    await flushPromises();
+    await wrapper.get('button[title="Delete this template"]:not([disabled])').trigger("click");
+    await wrapper.get("#email-template-delete-modal button.btn-danger").trigger("click");
+    await flushPromises();
+
+    expect(wrapper.get("#email-template-delete-modal .alert-danger").text()).toBe("This template is in use and cannot be deleted.");
+    expect(wrapper.text()).toContain("editable-template");
   });
 });

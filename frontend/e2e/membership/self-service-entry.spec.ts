@@ -1,19 +1,9 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 
 import { readSelfServiceResetState } from "./self-service-reset-state";
-
-async function loginViaForm(page: Page, username: string, password: string): Promise<void> {
-  await page.goto("/login/");
-  await page.getByLabel("Username", { exact: true }).fill(username);
-  await page.getByLabel("Password", { exact: true }).fill(password);
-  await page.getByRole("button", { name: /log in/i }).click();
-}
-
-async function firstProfileRequestLink(page: Page, expectedName: RegExp): Promise<Locator> {
-  const requestLinks = page.locator('a[href*="/membership/request/"]');
-  await expect(requestLinks.filter({ hasText: expectedName }).first()).toBeVisible();
-  return requestLinks.filter({ hasText: expectedName }).first();
-}
+import { loginViaForm } from "../support/auth";
+import { endingWith } from "../support/text";
+import { profileRequestLink } from "../support/ui";
 
 // As a user, I can open the membership request form, choose a membership type, and see conditional question sets.
 test("membership-create-individual submits a new individual request and opens the pending detail view", async ({ page }) => {
@@ -33,13 +23,12 @@ test("membership-create-individual submits a new individual request and opens th
     .fill("I contributed docs and CI improvements for the Wave 7 browser slice.");
   await page.getByRole("button", { name: /submit request/i }).click();
 
-  await expect(page).toHaveURL(new RegExp(`${actor.profile_route.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`));
-  await expect(page.getByText("Membership request submitted for review.")).toBeVisible();
-
-  const detailLink = await firstProfileRequestLink(page, /under review/i);
-  await detailLink.click();
+  // The submit API answers with the new request's id, and the form opens its detail.
   await expect(page).toHaveURL(/\/membership\/request\/\d+\/?$/);
   await expect(page.getByText("Pending", { exact: true })).toBeVisible();
+
+  await page.goto(actor.profile_route);
+  await expect(profileRequestLink(page, /under review/i)).toBeVisible();
 });
 
 // As a user, I can open the membership request form, choose a membership type, and see conditional question sets.
@@ -55,9 +44,8 @@ test("membership-duplicate-individual hides the unavailable individual category 
   await expect(page.getByLabel("Membership type").locator("option[value='individual']")).toHaveCount(0);
   await page.goto(actor.profile_route);
 
-  const pendingLink = await firstProfileRequestLink(page, /under review/i);
-  await pendingLink.click();
-  await expect(page).toHaveURL(new RegExp(`${detailRoute.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`));
+  await profileRequestLink(page, /under review/i).click();
+  await expect(page).toHaveURL(endingWith(detailRoute));
   await expect(page.getByText("Pending", { exact: true })).toBeVisible();
 });
 
@@ -95,8 +83,11 @@ test("membership-organization-target-form submits an organization-target request
   );
   await page.getByRole("button", { name: /submit request/i }).click();
 
-  await expect(page).toHaveURL(new RegExp(`${organization.detail_route.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`));
-  await expect(page.getByText("Membership request submitted for review.")).toBeVisible();
+  // The submit API answers with the new request's id, and the form opens its detail.
+  await expect(page).toHaveURL(/\/membership\/request\/\d+\/?$/);
+  await expect(page.getByText("Pending", { exact: true })).toBeVisible();
+
+  await page.goto(organization.detail_route);
   await expect(page.getByRole("listitem").filter({ hasText: /Gold Sponsor/ })).toContainText("Under review");
 });
 

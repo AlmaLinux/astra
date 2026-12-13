@@ -1,19 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { readAuthResetState } from "./resetState";
+import { loginViaForm } from "../support/auth";
+import { endingWith } from "../support/text";
 
 const authResetState = readAuthResetState();
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-async function loginViaForm(page: Page, username: string, password: string): Promise<void> {
-  await page.goto(authResetState.routes.login);
-  await page.getByLabel("Username", { exact: true }).fill(username);
-  await page.getByLabel("Password", { exact: true }).fill(password);
-  await page.getByRole("button", { name: /log in/i }).click();
-}
 
 // As a profile owner, I can load my own profile shell and see summary, memberships, and groups.
 // As a membership owner, I can request membership, request renewal, request tier change, and inspect pending requests from the membership card.
@@ -22,7 +13,7 @@ test("auth-profile-owner sees the seeded profile, memberships, and pending reque
 
   await loginViaForm(page, actor.username, actor.password);
 
-  await expect(page).toHaveURL(new RegExp(`${escapeRegExp(actor.profile_route)}$`));
+  await expect(page).toHaveURL(endingWith(actor.profile_route));
   await expect(page.locator("[data-user-profile-root]")).toBeVisible();
   await expect(page.getByText("Loading profile...")).toHaveCount(0);
   await expect(page.getByText("Unable to load profile right now.")).toHaveCount(0);
@@ -72,7 +63,7 @@ test("auth-profile-account-setup alerts expose deep links and recommended dismis
   const actor = authResetState.actors.account_setup;
 
   await loginViaForm(page, actor.username, actor.password);
-  await expect(page).toHaveURL(new RegExp(`${escapeRegExp(actor.profile_route)}$`));
+  await expect(page).toHaveURL(endingWith(actor.profile_route));
 
   const requiredAlert = page.locator("#account-setup-required-alert");
   await expect(requiredAlert).toBeVisible();
@@ -150,6 +141,8 @@ async function openSidebarLayout(page: Page) {
   await page.setViewportSize({ width: 1280, height: 900 });
   const actor = authResetState.actors.regular01;
   await loginViaForm(page, actor.username, actor.password);
+  // AdminLTE only enables the sidebar transitions this test measures 400ms after DOMContentLoaded.
+  await expect(page.locator("body")).toHaveClass(/\bapp-loaded\b/);
 
   // Open a submenu so its links (some with badges) are measured too.
   await openSidebarGroup(page, "Membership Management");
@@ -205,7 +198,7 @@ test("auth-profile-sidebar hover-expanded layout matches the pinned-open sidebar
 test("auth-profile-sidebar highlights only the current page's link after expanding another group", async ({ page }) => {
   const actor = authResetState.actors.regular01;
   await loginViaForm(page, actor.username, actor.password);
-  await expect(page).toHaveURL(new RegExp(`${escapeRegExp(actor.profile_route)}$`));
+  await expect(page).toHaveURL(endingWith(actor.profile_route));
 
   await openSidebarGroup(page, "Membership Management");
   await page.mouse.move(800, 500);

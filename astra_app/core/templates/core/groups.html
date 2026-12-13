@@ -5,7 +5,6 @@
 
 {% block extra_head %}
   {{ block.super }}
-  {% vite_hmr_client %}
   {% vite_asset 'src/entrypoints/groups.ts' %}
 {% endblock %}
 
@@ -15,7 +14,6 @@
   <div
     data-groups-root
     data-groups-api-url="{% url 'api-groups' %}"
-    data-groups-detail-url-template="{{ group_detail_url_template }}"
   >
     <div class="text-muted">Loading groups...</div>
   </div>

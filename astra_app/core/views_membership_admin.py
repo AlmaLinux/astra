@@ -6,35 +6,42 @@ from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from collections.abc import Mapping
 from enum import StrEnum
-from urllib.parse import urlencode
 
 from django.conf import settings
-from django.contrib.auth.decorators import permission_required, user_passes_test
+from django.contrib.auth.decorators import user_passes_test
 from django.core.cache import cache
 from django.core.files.storage import default_storage
 from django.db.models import Count, Q
 from django.db.models.functions import TruncDay, TruncMonth, TruncWeek
 from django.http import HttpRequest, HttpResponse, JsonResponse
-from django.shortcuts import redirect, render
-from django.template.defaultfilters import date as format_date
+from django.shortcuts import render
 from django.urls import reverse, reverse_lazy
 from django.utils import timezone
+from django.views.decorators.http import require_safe
 
 from core.country_codes import country_code_status_from_user_data
 from core.freeipa.user import FreeIPAUser
 from core.membership import visible_committee_membership_requests
 from core.membership_dues import payable_dues_usd
 from core.membership_minutes import build_minutes_data
-from core.membership_response_display import membership_response_value, serialize_membership_response
+from core.membership_response_display import membership_request_response_items
 from core.models import Membership, MembershipLog, MembershipRequest, MembershipTerminationFeedback
 from core.permissions import (
-    ASTRA_VIEW_MEMBERSHIP,
     MEMBERSHIP_PERMISSIONS,
     has_any_membership_permission,
     json_permission_required_any,
 )
+from core.public_urls import build_public_absolute_url
 from core.sponsorship_invoices import invoice_storage_key
-from core.views_utils import _normalize_str, parse_datatables_request_base
+from core.views_utils import (
+    DataTablesOrder,
+    _normalize_str,
+    datatables_payload,
+    json_error,
+    json_get_only,
+    parse_datatables_request_base,
+    url_template,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -246,26 +253,8 @@ def _parse_membership_audit_log_datatables_request(
         request,
         additional_allowed_params={"q", "username", "organization"},
         allow_cache_buster=False,
+        expected_order=DataTablesOrder(data="log_id", direction="desc", name="created_at"),
     )
-
-    order_column = _normalize_str(request.GET.get("order[0][column]"))
-    order_dir = _normalize_str(request.GET.get("order[0][dir]")).lower()
-    order_name = _normalize_str(request.GET.get("order[0][name]"))
-    column_data = _normalize_str(request.GET.get("columns[0][data]"))
-    column_name = _normalize_str(request.GET.get("columns[0][name]"))
-    column_searchable = _normalize_str(request.GET.get("columns[0][searchable]")).lower()
-    column_orderable = _normalize_str(request.GET.get("columns[0][orderable]")).lower()
-
-    if (
-        order_column != "0"
-        or order_dir != "desc"
-        or order_name != "created_at"
-        or column_data != "log_id"
-        or column_name != "created_at"
-        or column_searchable != "true"
-        or column_orderable != "true"
-    ):
-        raise ValueError("Invalid query parameters.")
 
     q = _normalize_str(request.GET.get("q"))
     username = _normalize_str(request.GET.get("username"))
@@ -318,54 +307,28 @@ _AUDIT_LOG_ACTIONS_WITH_REASON = frozenset({MembershipLog.Action.rejected, Membe
 
 
 def _serialize_membership_audit_log_row(log: MembershipLog) -> dict[str, object]:
-    return _serialize_membership_audit_log_row_contract(log, data_only=False)
-
-
-def _serialize_membership_audit_log_row_contract(log: MembershipLog, *, data_only: bool) -> dict[str, object]:
     if log.target_username:
-        target = {
-            "kind": "user",
-            "id": None,
-            "label": log.target_username,
-            "secondary_label": "",
-            "deleted": False,
-        }
+        target = {"kind": "user", "id": None, "name": log.target_username, "deleted": False}
     elif log.target_organization is not None:
         target = {
             "kind": "organization",
             "id": log.target_organization.pk,
-            "label": log.target_organization.name,
-            "secondary_label": "",
+            "name": log.target_organization.name,
             "deleted": False,
         }
     else:
-        target = {
-            "kind": "organization",
-            "id": None,
-            "label": log.deleted_organization_name,
-            "secondary_label": "",
-            "deleted": True,
-        }
+        target = {"kind": "organization", "id": None, "name": log.deleted_organization_name, "deleted": True}
 
     request_payload: dict[str, object] | None = None
     if log.membership_request_id is not None and log.membership_request is not None:
-        responses: list[dict[str, object]] = []
-        # Later actions only link to the request; its answers belong to the request's own actions.
-        if log.action in _AUDIT_LOG_ACTIONS_WITH_RESPONSES:
-            for response_row in list(log.membership_request.responses or []):
-                for question, value in response_row.items():
-                    if data_only:
-                        responses.append(serialize_membership_response(value, question))
-                    else:
-                        responses.append(
-                            {
-                                "question": str(question),
-                                "answer_html": str(membership_response_value(value, str(question))),
-                            }
-                        )
         request_payload = {
             "request_id": log.membership_request_id,
-            "responses": responses,
+            # Later actions only link to the request; its answers belong to the request's own actions.
+            "responses": (
+                membership_request_response_items(log.membership_request)
+                if log.action in _AUDIT_LOG_ACTIONS_WITH_RESPONSES
+                else []
+            ),
         }
 
     dues: dict[str, int] | None = None
@@ -423,19 +386,13 @@ def _serialize_membership_audit_log_row_contract(log: MembershipLog, *, data_onl
         "dues": dues,
         "termination_reason_category": termination_reason_category,
     }
-    if data_only:
-        row["created_at"] = log.created_at.isoformat()
-        row["expires_at"] = term_expires_at.isoformat() if term_expires_at is not None else None
-        return row
-
-    row["created_at_display"] = format_date(log.created_at, "r")
-    row["created_at_iso"] = log.created_at.isoformat()
-    row["action_display"] = log.get_action_display()
-    row["expires_display"] = format_date(term_expires_at, "M j, Y") if term_expires_at is not None else ""
+    row["created_at"] = log.created_at.isoformat()
+    row["expires_at"] = term_expires_at.isoformat() if term_expires_at is not None else None
     return row
 
 
-@permission_required(ASTRA_VIEW_MEMBERSHIP, login_url=reverse_lazy("users"))
+@require_safe
+@user_passes_test(has_any_membership_permission, login_url=reverse_lazy("users"))
 def membership_audit_log(request: HttpRequest) -> HttpResponse:
     q = _normalize_str(request.GET.get("q"))
     username = _normalize_str(request.GET.get("username"))
@@ -456,51 +413,19 @@ def membership_audit_log(request: HttpRequest) -> HttpResponse:
             "initial_username": username,
             "initial_organization": str(organization_id) if organization_id is not None else "",
             "filter_label": filter_label,
-            "user_profile_url_template": reverse("user-profile", args=["__username__"]),
-            "organization_detail_url_template": reverse("organization-detail", args=[123456789]).replace(
-                "123456789", "__organization_id__"
-            ),
-            "membership_request_detail_url_template": reverse("membership-request-detail", args=[123456789]).replace(
-                "123456789", "__request_id__"
-            ),
         },
     )
 
 
-@json_permission_required_any({ASTRA_VIEW_MEMBERSHIP})
-def membership_audit_log_api(request: HttpRequest) -> JsonResponse:
-    try:
-        draw, start, length, q, username, organization_id = _parse_membership_audit_log_datatables_request(
-            request
-        )
-    except ValueError as exc:
-        return JsonResponse({"error": str(exc)}, status=400)
-
-    logs = _membership_audit_log_queryset(
-        q=q,
-        username=username,
-        organization_id=organization_id,
-    )
-    records_total = logs.count()
-    sliced_logs = list(logs[start : start + length])
-
-    payload = {
-        "draw": draw,
-        "recordsTotal": records_total,
-        "recordsFiltered": records_total,
-        "data": [_serialize_membership_audit_log_row(log) for log in sliced_logs],
-    }
-    return JsonResponse(payload)
-
-
-@json_permission_required_any({ASTRA_VIEW_MEMBERSHIP})
+@json_get_only
+@json_permission_required_any(MEMBERSHIP_PERMISSIONS)
 def membership_audit_log_detail_api(request: HttpRequest) -> JsonResponse:
     try:
         draw, start, length, q, username, organization_id = _parse_membership_audit_log_datatables_request(
             request
         )
     except ValueError as exc:
-        return JsonResponse({"error": str(exc)}, status=400)
+        return json_error(str(exc), status=400)
 
     logs = _membership_audit_log_queryset(
         q=q,
@@ -508,27 +433,14 @@ def membership_audit_log_detail_api(request: HttpRequest) -> JsonResponse:
         organization_id=organization_id,
     )
     records_total = logs.count()
-    sliced_logs = list(logs[start : start + length])
-
-    payload = {
-        "draw": draw,
-        "recordsTotal": records_total,
-        "recordsFiltered": records_total,
-        "data": [_serialize_membership_audit_log_row_contract(log, data_only=True) for log in sliced_logs],
-    }
-    return JsonResponse(payload)
-
-
-@permission_required(ASTRA_VIEW_MEMBERSHIP, login_url=reverse_lazy("users"))
-def membership_audit_log_organization(request: HttpRequest, organization_id: int) -> HttpResponse:
-    query = urlencode({"organization": str(organization_id)})
-    return redirect(f"{reverse('membership-audit-log')}?{query}")
-
-
-@permission_required(ASTRA_VIEW_MEMBERSHIP, login_url=reverse_lazy("users"))
-def membership_audit_log_user(request: HttpRequest, username: str) -> HttpResponse:
-    query = urlencode({"username": _normalize_str(username)})
-    return redirect(f"{reverse('membership-audit-log')}?{query}")
+    return JsonResponse(
+        datatables_payload(
+            draw=draw,
+            records_total=records_total,
+            records_filtered=records_total,
+            data=[_serialize_membership_audit_log_row(log) for log in logs[start : start + length]],
+        )
+    )
 
 
 # Cap the minutes range to keep aggregation bounded (about 18 months).
@@ -555,23 +467,30 @@ def _parse_membership_minutes_range(request: HttpRequest) -> tuple[datetime.date
     return start_date, end_date
 
 
+@require_safe
 @user_passes_test(has_any_membership_permission, login_url=reverse_lazy("users"))
 def membership_minutes(request: HttpRequest) -> HttpResponse:
     return render(
         request,
         "core/membership_minutes_vue.html",
         {
-            "api_url": reverse("membership-minutes-data"),
+            "api_url": reverse("api-membership-minutes"),
+            # The minutes are pasted into documents, so they link requests absolutely.
+            "request_url_template": build_public_absolute_url(
+                url_template("membership-request-detail", pk="request_id"),
+                on_missing="relative",
+            ),
         },
     )
 
 
+@json_get_only
 @json_permission_required_any(MEMBERSHIP_PERMISSIONS)
 def membership_minutes_api(request: HttpRequest) -> JsonResponse:
     try:
         start_date, end_date = _parse_membership_minutes_range(request)
     except ValueError as exc:
-        return JsonResponse({"error": str(exc)}, status=400)
+        return json_error(str(exc), status=400)
 
     return JsonResponse(build_minutes_data(start_date, end_date))
 
@@ -584,23 +503,18 @@ def _parse_membership_stats_days_param(request: HttpRequest) -> tuple[str, int |
     return days_param, MEMBERSHIP_STATS_ALLOWED_DAYS_PRESETS[days_param]
 
 
+@require_safe
 @user_passes_test(has_any_membership_permission, login_url=reverse_lazy("users"))
 def membership_stats(request: HttpRequest) -> HttpResponse:
     days = _normalize_str(request.GET.get("days")) or MEMBERSHIP_STATS_DEFAULT_DAYS_PRESET
     if days not in MEMBERSHIP_STATS_ALLOWED_DAYS_PRESETS:
         days = MEMBERSHIP_STATS_DEFAULT_DAYS_PRESET
 
-    days_presets = [
-        (key, "All time" if key == "all" else f"{key} days")
-        for key in MEMBERSHIP_STATS_ALLOWED_DAYS_PRESETS
-    ]
-
     return render(
         request,
         "core/membership_stats.html",
         {
             "current_days": days,
-            "days_presets": days_presets,
             "api_summary_url": reverse("api-stats-membership-summary-detail"),
             "api_composition_charts_url": reverse("api-stats-membership-composition-charts-detail"),
             "api_trends_charts_url": reverse("api-stats-membership-trends-charts-detail"),
@@ -610,13 +524,14 @@ def membership_stats(request: HttpRequest) -> HttpResponse:
     )
 
 
+@json_get_only
 @json_permission_required_any(MEMBERSHIP_PERMISSIONS)
 def stats_membership_summary_api(request: HttpRequest) -> HttpResponse:
     """Summary cards: counts + approval_time (days-window sensitive) + retention summary."""
     try:
         days_param, days_window = _parse_membership_stats_days_param(request)
     except ValueError as exc:
-        return JsonResponse({"error": str(exc)}, status=400)
+        return json_error(str(exc), status=400)
 
     now = timezone.now()
     trend_start = now - datetime.timedelta(days=days_window) if days_window is not None else None
@@ -789,6 +704,7 @@ def _build_membership_stats_composition_payloads(*, now: datetime.datetime) -> d
     }
 
 
+@json_get_only
 @json_permission_required_any(MEMBERSHIP_PERMISSIONS)
 def stats_membership_composition_charts_detail_api(request: HttpRequest) -> HttpResponse:
     now = timezone.now()
@@ -1059,12 +975,13 @@ def _build_membership_stats_active_memberships_chart_payloads(
     }
 
 
+@json_get_only
 @json_permission_required_any(MEMBERSHIP_PERMISSIONS)
 def stats_membership_trends_charts_detail_api(request: HttpRequest) -> HttpResponse:
     try:
         days_param, days_window = _parse_membership_stats_days_param(request)
     except ValueError as exc:
-        return JsonResponse({"error": str(exc)}, status=400)
+        return json_error(str(exc), status=400)
 
     now = timezone.now()
 
@@ -1080,12 +997,13 @@ def stats_membership_trends_charts_detail_api(request: HttpRequest) -> HttpRespo
     return JsonResponse(payload)
 
 
+@json_get_only
 @json_permission_required_any(MEMBERSHIP_PERMISSIONS)
 def stats_membership_active_memberships_chart_detail_api(request: HttpRequest) -> HttpResponse:
     try:
         days_param, days_window = _parse_membership_stats_days_param(request)
     except ValueError as exc:
-        return JsonResponse({"error": str(exc)}, status=400)
+        return json_error(str(exc), status=400)
 
     now = timezone.now()
 
@@ -1133,6 +1051,7 @@ def _build_membership_stats_retention_payloads(*, now: datetime.datetime) -> dic
     }
 
 
+@json_get_only
 @json_permission_required_any(MEMBERSHIP_PERMISSIONS)
 def stats_membership_retention_chart_detail_api(request: HttpRequest) -> HttpResponse:
     now = timezone.now()

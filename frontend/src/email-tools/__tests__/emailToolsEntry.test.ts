@@ -1,79 +1,70 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { mountEmailTemplatesPage, mountEmailTemplateEditorPage, mountMailImagesPage } from "../../entrypoints/emailTools";
+import { mountEmailTemplateEditorPage } from "../../entrypoints/emailTemplateEditor";
+import { mountEmailTemplatesPage } from "../../entrypoints/emailTemplates";
+import { mountMailImagesPage } from "../../entrypoints/mailImages";
 
-function buildRoot(attributeName: string, attributes: Record<string, string>, initialPayload?: object): HTMLDivElement {
+function buildRoot(attributeName: string, attributes: Record<string, string>): HTMLDivElement {
   const root = document.createElement("div");
   root.setAttribute(attributeName, "");
   for (const [key, value] of Object.entries(attributes)) {
     root.setAttribute(key, value);
   }
-  if (initialPayload) {
-    const script = document.createElement("script");
-    script.type = "application/json";
-    script.id = attributes["data-initial-payload-id"] || "payload";
-    script.textContent = JSON.stringify(initialPayload);
-    root.appendChild(script);
-  }
   document.body.appendChild(root);
   return root;
 }
+
+const templatesAttributes = {
+  "data-email-templates-api-url": "/api/v1/email-tools/templates/detail",
+  "data-email-template-create-url": "/email-tools/templates/new/",
+  "data-email-template-edit-url-template": "/email-tools/templates/__template_id__/",
+  "data-email-template-delete-url-template": "/api/v1/email-tools/templates/__template_id__/delete",
+};
+
+const editorAttributes = {
+  "data-email-template-editor-api-url": "/api/v1/email-tools/templates/new/editor",
+  "data-email-template-list-url": "/email-tools/templates/",
+  "data-email-template-edit-url-template": "/email-tools/templates/__template_id__/",
+  "data-email-template-submit-url": "/api/v1/email-tools/templates/create",
+  "data-email-template-preview-url": "/api/v1/email-tools/templates/render-preview",
+};
+
+const imagesAttributes = {
+  "data-mail-images-api-url": "/api/v1/email-tools/images/detail",
+  "data-mail-images-upload-url": "/api/v1/email-tools/images/upload",
+  "data-mail-images-delete-url": "/api/v1/email-tools/images/delete",
+};
 
 describe("emailTools entrypoints", () => {
   afterEach(() => {
     document.body.innerHTML = "";
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
-  it("mounts the templates list shell from embedded initial payload without fetching", () => {
-    const fetchMock = vi.fn();
+  it("mounts each shell, which loads its data from its API", () => {
+    // Never resolves: these checks are about mounting, the pages' own tests cover what loads.
+    const fetchMock = vi.fn(() => new Promise<Response>(() => {}));
     vi.stubGlobal("fetch", fetchMock);
-    const root = buildRoot(
-      "data-email-templates-root",
-      {
-        "data-email-templates-api-url": "/api/v1/email-tools/templates/detail",
-        "data-email-template-create-url": "/email-tools/templates/new/",
-        "data-email-template-edit-url-template": "/email-tools/templates/__template_id__/",
-        "data-email-template-delete-url-template": "/email-tools/templates/__template_id__/delete/",
-        "data-email-template-csrf-token": "csrf",
-        "data-initial-payload-id": "email-templates-initial-payload",
-      },
-      { templates: [] },
-    );
 
-    const app = mountEmailTemplatesPage(root);
+    expect(mountEmailTemplatesPage(buildRoot("data-email-templates-root", templatesAttributes))).not.toBeNull();
+    expect(mountEmailTemplateEditorPage(buildRoot("data-email-template-editor-root", editorAttributes))).not.toBeNull();
+    expect(mountMailImagesPage(buildRoot("data-mail-images-root", imagesAttributes))).not.toBeNull();
 
-    expect(app).not.toBeNull();
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(root.querySelector("[data-email-templates-vue-root]")).not.toBeNull();
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      "/api/v1/email-tools/templates/detail",
+      "/api/v1/email-tools/templates/new/editor",
+      "/api/v1/email-tools/images/detail",
+    ]);
   });
 
-  it("mounts the editor and images shells when required bootstrap attrs exist", () => {
-    const editorRoot = buildRoot("data-email-template-editor-root", {
-      "data-email-template-editor-api-url": "/api/v1/email-tools/templates/new/detail",
-      "data-email-template-list-url": "/email-tools/templates/",
-      "data-email-template-submit-url": "/email-tools/templates/new/",
-      "data-email-template-preview-url": "/email-tools/templates/render-preview/",
-      "data-email-template-csrf-token": "csrf",
-      "data-initial-payload-id": "email-template-editor-initial-payload",
-    }, {
-      mode: "create",
-      template: null,
-      form: { is_bound: false, non_field_errors: [], fields: [] },
-      compose: { selected_template_id: null, template_options: [], available_variables: [], preview: { subject: "", html: "", text: "" } },
-    });
-    const imagesRoot = buildRoot("data-mail-images-root", {
-      "data-mail-images-api-url": "/api/v1/email-tools/images/detail",
-      "data-mail-images-submit-url": "/email-tools/images/",
-      "data-mail-images-csrf-token": "csrf",
-      "data-initial-payload-id": "mail-images-initial-payload",
-    }, {
-      mail_images_prefix: "mail-images/",
-      example_image_url: "https://cdn.example/mail-images/path/to/image.png",
-      images: [],
-    });
+  it("does not mount a shell without its API URL", () => {
+    const { "data-email-templates-api-url": _templatesApi, ...templatesWithoutApi } = templatesAttributes;
+    const { "data-email-template-editor-api-url": _editorApi, ...editorWithoutApi } = editorAttributes;
+    const { "data-mail-images-api-url": _imagesApi, ...imagesWithoutApi } = imagesAttributes;
 
-    expect(mountEmailTemplateEditorPage(editorRoot)).not.toBeNull();
-    expect(mountMailImagesPage(imagesRoot)).not.toBeNull();
+    expect(mountEmailTemplatesPage(buildRoot("data-email-templates-root", templatesWithoutApi))).toBeNull();
+    expect(mountEmailTemplateEditorPage(buildRoot("data-email-template-editor-root", editorWithoutApi))).toBeNull();
+    expect(mountMailImagesPage(buildRoot("data-mail-images-root", imagesWithoutApi))).toBeNull();
   });
 });

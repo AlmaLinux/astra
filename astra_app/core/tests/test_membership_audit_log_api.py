@@ -9,18 +9,18 @@ from django.utils import timezone
 
 from core.freeipa.user import FreeIPAUser
 from core.models import FreeIPAPermissionGrant, MembershipLog, MembershipRequest, MembershipType, Organization
-from core.permissions import ASTRA_VIEW_MEMBERSHIP
-from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories
+from core.permissions import ASTRA_ADD_MEMBERSHIP, ASTRA_VIEW_MEMBERSHIP
+from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories, grant_permission, login_as_freeipa
 
 
 class MembershipAuditLogApiTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
         ensure_core_categories()
-        FreeIPAPermissionGrant.objects.get_or_create(
-            permission=ASTRA_VIEW_MEMBERSHIP,
+        grant_permission(
+            settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
+            ASTRA_VIEW_MEMBERSHIP,
             principal_type=FreeIPAPermissionGrant.PrincipalType.group,
-            principal_name=settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
         )
         MembershipType.objects.update_or_create(
             code="individual",
@@ -32,11 +32,6 @@ class MembershipAuditLogApiTests(TestCase):
                 "enabled": True,
             },
         )
-
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
 
     def _make_freeipa_user(
         self,
@@ -72,12 +67,12 @@ class MembershipAuditLogApiTests(TestCase):
         }
 
     def test_membership_audit_log_api_requires_permission(self) -> None:
-        self._login_as_freeipa_user("unprivileged")
+        login_as_freeipa(self.client, "unprivileged")
         unprivileged = self._make_freeipa_user("unprivileged", groups=[])
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=unprivileged):
             response = self.client.get(
-                "/api/v1/membership/audit-log",
+                reverse("api-membership-audit-log-detail"),
                 data=self._datatables_query(),
                 HTTP_ACCEPT="application/json",
             )
@@ -100,7 +95,7 @@ class MembershipAuditLogApiTests(TestCase):
             created_at=timezone.now(),
         )
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = self._make_freeipa_user(
             "reviewer",
             email="reviewer@example.com",
@@ -109,7 +104,7 @@ class MembershipAuditLogApiTests(TestCase):
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
             response = self.client.get(
-                "/api/v1/membership/audit-log",
+                reverse("api-membership-audit-log-detail"),
                 data=self._datatables_query(),
                 HTTP_ACCEPT="application/json",
             )
@@ -117,22 +112,60 @@ class MembershipAuditLogApiTests(TestCase):
         self.assertEqual(response.status_code, 200)
         payload = response.json()
         self.assertEqual(payload["draw"], 7)
-        self.assertEqual(payload["recordsFiltered"], 1)
-        self.assertEqual(payload["recordsTotal"], 1)
+        self.assertEqual(payload["records_filtered"], 1)
+        self.assertEqual(payload["records_total"], 1)
         row = payload["data"][0]
         self.assertIn("log_id", row)
-        self.assertIn("created_at_display", row)
         self.assertEqual(row["actor_username"], "reviewer")
         self.assertEqual(row["membership_name"], "Individual")
         self.assertEqual(row["action"], MembershipLog.Action.requested)
-        self.assertEqual(row["action_display"], "Requested")
-        self.assertEqual(row["target"]["kind"], "user")
-        self.assertEqual(row["target"]["label"], "alice")
-        self.assertNotIn("url", row["target"])
+        self.assertEqual(row["target"], {"kind": "user", "id": None, "name": "alice", "deleted": False})
         self.assertEqual(row["request"]["request_id"], req.pk)
         self.assertNotIn("url", row["request"])
         self.assertEqual(row["request"]["responses"][0]["question"], "Contributions")
-        self.assertIn("Patch submissions", row["request"]["responses"][0]["answer_html"])
+        self.assertEqual(row["request"]["responses"][0]["answer_text"], "Patch submissions")
+
+    def test_membership_audit_log_api_normalizes_request_responses(self) -> None:
+        req = MembershipRequest.objects.create(
+            requested_username="alice",
+            membership_type_id="individual",
+            responses=[{"Contributions": "Docs"}, {"Additional info": "Legacy label"}, {"Blank": ""}],
+        )
+        MembershipLog.objects.create(
+            actor_username="alice",
+            target_username="alice",
+            membership_type_id="individual",
+            membership_request=req,
+            action=MembershipLog.Action.requested,
+        )
+
+        login_as_freeipa(self.client, "reviewer")
+        reviewer = self._make_freeipa_user("reviewer", groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP])
+        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+            response = self.client.get(reverse("api-membership-audit-log-detail"), data=self._datatables_query())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [(item["question"], item["answer_text"]) for item in response.json()["data"][0]["request"]["responses"]],
+            [("Contributions", "Docs"), ("Additional information", "Legacy label")],
+        )
+
+    def test_membership_audit_log_is_available_to_manage_only_committee_members(self) -> None:
+        # Any manage permission counts as membership view (membership_review_permissions), as on the sidebar.
+        grant_permission(
+            "membership-adders",
+            ASTRA_ADD_MEMBERSHIP,
+            principal_type=FreeIPAPermissionGrant.PrincipalType.group,
+        )
+        login_as_freeipa(self.client, "adder")
+        adder = self._make_freeipa_user("adder", groups=["membership-adders"])
+
+        with patch("core.freeipa.user.FreeIPAUser.get", return_value=adder):
+            page_response = self.client.get(reverse("membership-audit-log"))
+            api_response = self.client.get(reverse("api-membership-audit-log-detail"), data=self._datatables_query())
+
+        self.assertEqual(page_response.status_code, 200)
+        self.assertEqual(api_response.status_code, 200)
 
     def test_membership_audit_log_api_filters_by_username_org_and_query(self) -> None:
         org = Organization.objects.create(name="Example Org", business_contact_email="contact@example.com")
@@ -152,7 +185,7 @@ class MembershipAuditLogApiTests(TestCase):
             created_at=timezone.now() + datetime.timedelta(seconds=1),
         )
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = self._make_freeipa_user(
             "reviewer",
             email="reviewer@example.com",
@@ -161,31 +194,31 @@ class MembershipAuditLogApiTests(TestCase):
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
             resp_username = self.client.get(
-                "/api/v1/membership/audit-log",
+                reverse("api-membership-audit-log-detail"),
                 data={**self._datatables_query(), "username": "alice"},
                 HTTP_ACCEPT="application/json",
             )
             resp_org = self.client.get(
-                "/api/v1/membership/audit-log",
+                reverse("api-membership-audit-log-detail"),
                 data={**self._datatables_query(), "organization": str(org.pk)},
                 HTTP_ACCEPT="application/json",
             )
             resp_query = self.client.get(
-                "/api/v1/membership/audit-log",
+                reverse("api-membership-audit-log-detail"),
                 data={**self._datatables_query(), "q": "terminated"},
                 HTTP_ACCEPT="application/json",
             )
 
         self.assertEqual(resp_username.status_code, 200)
-        self.assertEqual(resp_username.json()["recordsFiltered"], 1)
+        self.assertEqual(resp_username.json()["records_filtered"], 1)
         self.assertEqual(resp_username.json()["data"][0]["target"]["kind"], "user")
 
         self.assertEqual(resp_org.status_code, 200)
-        self.assertEqual(resp_org.json()["recordsFiltered"], 1)
+        self.assertEqual(resp_org.json()["records_filtered"], 1)
         self.assertEqual(resp_org.json()["data"][0]["target"]["kind"], "organization")
 
         self.assertEqual(resp_query.status_code, 200)
-        self.assertEqual(resp_query.json()["recordsFiltered"], 1)
+        self.assertEqual(resp_query.json()["records_filtered"], 1)
         self.assertEqual(resp_query.json()["data"][0]["action"], MembershipLog.Action.terminated)
 
     def test_membership_audit_log_detail_api_gives_each_action_its_own_details(self) -> None:
@@ -228,7 +261,7 @@ class MembershipAuditLogApiTests(TestCase):
             reason_category=MembershipTerminationFeedback.ReasonCategory.privacy,
         )
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = self._make_freeipa_user("reviewer", groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP])
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
             response = self.client.get(
@@ -292,7 +325,7 @@ class MembershipAuditLogApiTests(TestCase):
             new_representative="bob",
         )
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = self._make_freeipa_user("reviewer", groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP])
         # A sponsor quoting an invoice number, or a former representative, must lead back to the log.
         for q, expected in (("2026-123456", invoice_log), ("carol", representative_log)):
@@ -305,7 +338,7 @@ class MembershipAuditLogApiTests(TestCase):
                 self.assertEqual([row["log_id"] for row in response.json()["data"]], [expected.pk])
 
     def test_membership_audit_log_api_rejects_invalid_query_parameters(self) -> None:
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = self._make_freeipa_user(
             "reviewer",
             email="reviewer@example.com",
@@ -314,7 +347,7 @@ class MembershipAuditLogApiTests(TestCase):
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
             response = self.client.get(
-                "/api/v1/membership/audit-log",
+                reverse("api-membership-audit-log-detail"),
                 data={**self._datatables_query(), "unexpected": "1"},
                 HTTP_ACCEPT="application/json",
             )
@@ -341,7 +374,7 @@ class MembershipAuditLogApiTests(TestCase):
         )
         log = MembershipLog.objects.get()
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = self._make_freeipa_user(
             "reviewer",
             email="reviewer@example.com",
@@ -402,7 +435,7 @@ class MembershipAuditLogApiTests(TestCase):
             action=MembershipLog.Action.requested,
         )
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = self._make_freeipa_user("reviewer", groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP])
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
             response = self.client.get(
@@ -446,7 +479,7 @@ class MembershipAuditLogApiTests(TestCase):
             action=MembershipLog.Action.requested,
         )
 
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = self._make_freeipa_user("reviewer", groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP])
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
             response = self.client.get(
@@ -476,7 +509,7 @@ class MembershipAuditLogApiTests(TestCase):
         },
     )
     def test_membership_audit_log_page_renders_vue_shell_contract(self) -> None:
-        self._login_as_freeipa_user("reviewer")
+        login_as_freeipa(self.client, "reviewer")
         reviewer = self._make_freeipa_user(
             "reviewer",
             email="reviewer@example.com",
@@ -491,26 +524,4 @@ class MembershipAuditLogApiTests(TestCase):
         self.assertContains(response, f'data-membership-audit-log-api-url="{reverse("api-membership-audit-log-detail")}"')
         self.assertContains(response, 'data-membership-audit-log-page-size="50"')
         self.assertContains(response, 'data-membership-audit-log-initial-q="alice"')
-        self.assertContains(response, 'data-membership-audit-log-user-profile-url-template="/user/__username__/"')
-        self.assertContains(response, 'data-membership-audit-log-organization-detail-url-template="/organization/__organization_id__/"')
-        self.assertContains(response, 'data-membership-audit-log-membership-request-detail-url-template="/membership/request/__request_id__/"')
         self.assertContains(response, 'src="http://localhost:5173/src/entrypoints/membershipAuditLog.ts"')
-
-    def test_legacy_membership_audit_log_routes_redirect_to_query_params(self) -> None:
-        self._login_as_freeipa_user("reviewer")
-        reviewer = self._make_freeipa_user(
-            "reviewer",
-            email="reviewer@example.com",
-            groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
-        )
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
-            response_user = self.client.get(reverse("membership-audit-log-user", kwargs={"username": "alice"}))
-            response_org = self.client.get(
-                reverse("membership-audit-log-organization", kwargs={"organization_id": 42})
-            )
-
-        self.assertEqual(response_user.status_code, 302)
-        self.assertEqual(response_user.headers["Location"], "/membership/log/?username=alice")
-        self.assertEqual(response_org.status_code, 302)
-        self.assertEqual(response_org.headers["Location"], "/membership/log/?organization=42")

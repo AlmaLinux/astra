@@ -6,14 +6,10 @@ from django.test import TestCase
 from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
+from core.tests.utils_test_data import login_as_freeipa
 
 
 class AdminLogEntryIntegrationTests(TestCase):
-    def _login_as_freeipa_admin(self, username: str = "alice") -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def test_admin_change_creates_logentry_with_shadow_user(self):
         # Use a model that is registered in admin and allows change.
         from django_ses.models import BlacklistedEmail
@@ -23,7 +19,7 @@ class AdminLogEntryIntegrationTests(TestCase):
         username = "alice"
         freeipa_user = FreeIPAUser(username, {"uid": [username], "memberof_group": ["admins"]})
 
-        self._login_as_freeipa_admin(username)
+        login_as_freeipa(self.client, username)
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=freeipa_user):
             url = reverse("admin:django_ses_blacklistedemail_change", args=[obj.pk])

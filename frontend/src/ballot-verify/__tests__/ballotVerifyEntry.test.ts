@@ -24,19 +24,13 @@ describe("mountBallotVerifyPage", () => {
       vi.fn(async () =>
         new Response(
           JSON.stringify({
-            receipt: "",
-            has_query: false,
             is_valid_receipt: false,
             found: false,
             election: null,
             election_status: "",
             submitted_date: "",
             is_superseded: false,
-            is_final_ballot: false,
-            public_ballots_url: "",
-            audit_log_url: "",
-            rate_limited: false,
-            verification_snippet: "",
+            candidates: [],
           }),
         ),
       ),
@@ -47,8 +41,8 @@ describe("mountBallotVerifyPage", () => {
       "data-ballot-verify-hash-script-url": "/static/verify-ballot-hash.py",
       "data-ballot-verify-chain-script-url": "/static/verify-ballot-chain.py",
       "data-ballot-verify-audit-script-url": "/static/verify-audit-log.py",
-      "data-ballot-verify-election-detail-url-template": "/elections/__election_id__/",
       "data-ballot-verify-audit-log-url-template": "/elections/__election_id__/audit/",
+      "data-ballot-verify-public-ballots-url-template": "/elections/__election_id__/public/ballots.json",
     });
 
     const app = mountBallotVerifyPage(root);

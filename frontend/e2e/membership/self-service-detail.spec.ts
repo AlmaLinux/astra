@@ -1,24 +1,8 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 
 import { readSelfServiceResetState } from "./self-service-reset-state";
-
-async function loginViaForm(page: Page, username: string, password: string): Promise<void> {
-  await page.goto("/login/");
-  await page.getByLabel("Username", { exact: true }).fill(username);
-  await page.getByLabel("Password", { exact: true }).fill(password);
-  await page.getByRole("button", { name: /log in/i }).click();
-}
-
-async function logout(page: Page): Promise<void> {
-  await page.getByRole("button", { name: /^Logout$/ }).click();
-  await expect(page).toHaveURL(/\/login\/?$/);
-}
-
-async function firstProfileRequestLink(page: Page, expectedName: RegExp): Promise<Locator> {
-  const requestLinks = page.locator('a[href*="/membership/request/"]');
-  await expect(requestLinks.filter({ hasText: expectedName }).first()).toBeVisible();
-  return requestLinks.filter({ hasText: expectedName }).first();
-}
+import { loginViaForm, logoutViaForm } from "../support/auth";
+import { profileRequestLink } from "../support/ui";
 
 // As an authenticated user viewing my profile membership card, I can follow a link to request membership.
 test("membership-profile-membership-card-links expose request-membership navigation", async ({ page }) => {
@@ -46,16 +30,20 @@ test("membership-profile-pending-links surfaces the seeded pending and on-hold r
   await page.goto(onHoldActor.profile_route);
   await expect(page.locator("[data-user-profile-root]")).toBeVisible();
   await expect(page.locator("[data-user-profile-membership-root]")).toBeVisible();
-  const onHoldLink = await firstProfileRequestLink(page, /action required/i);
-  await expect(onHoldLink).toHaveAttribute("href", resetState.requests.resubmit_on_hold.detail_route);
-  await logout(page);
+  await expect(profileRequestLink(page, /action required/i)).toHaveAttribute(
+    "href",
+    resetState.requests.resubmit_on_hold.detail_route,
+  );
+  await logoutViaForm(page);
 
   await loginViaForm(page, pendingActor.username, pendingActor.password);
   await page.goto(pendingActor.profile_route);
   await expect(page.locator("[data-user-profile-root]")).toBeVisible();
   await expect(page.locator("[data-user-profile-membership-root]")).toBeVisible();
-  const pendingLink = await firstProfileRequestLink(page, /under review/i);
-  await expect(pendingLink).toHaveAttribute("href", resetState.requests.rescind_pending.detail_route);
+  await expect(profileRequestLink(page, /under review/i)).toHaveAttribute(
+    "href",
+    resetState.requests.rescind_pending.detail_route,
+  );
 });
 
 // As a user with an organization-target pending request, I can inspect the requested organization and submitted response links from the detail route.
@@ -107,6 +95,7 @@ test("membership-resubmit-on-hold-mirror validates and resubmits an on-hold mirr
   await pullRequestField.fill("https://github.com/AlmaLinux/mirrors/pull/445");
   await page.getByLabel(/additional information/i).fill("Updated mirror details for committee review.");
   await page.getByRole("button", { name: /submit request/i }).click();
+  await expect(page.locator("#main").getByText("Your request has been resubmitted for review.")).toBeVisible();
   await expect(page.getByText("Pending", { exact: true })).toBeVisible();
 });
 
@@ -124,6 +113,7 @@ test("membership-rescind-pending-individual rescinds a pending request from the 
   await page.getByRole("button", { name: /^Rescind request$/i }).first().click();
   await page.locator("#rescind-confirm-modal").getByRole("button", { name: /^Rescind request$/i }).click();
 
-  await expect(page).toHaveURL(new RegExp(`${actor.profile_route.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`));
-  await expect(page.getByText("Your request has been rescinded.")).toBeVisible();
+  await expect(page.locator("#main").getByText("Your request has been rescinded.")).toBeVisible();
+  await expect(page.getByText("Rescinded", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Rescind request$/i })).toHaveCount(0);
 });

@@ -5,7 +5,6 @@
 
 {% block extra_head %}
   {{ block.super }}
-  {% vite_hmr_client %}
   {% vite_asset 'src/entrypoints/membershipRequests.ts' %}
 {% endblock %}
 
@@ -24,28 +23,16 @@
     data-membership-requests-pending-page-size="25"
     data-membership-requests-on-hold-page-size="10"
     data-membership-requests-bulk-url="{{ membership_requests_bulk_url }}"
-    data-membership-request-id-sentinel="{{ membership_request_id_sentinel }}"
-    data-membership-request-detail-template="{{ membership_request_detail_template }}"
     data-membership-request-approve-template="{{ membership_request_approve_template }}"
     data-membership-request-approve-on-hold-template="{{ membership_request_approve_on_hold_template }}"
     data-membership-request-reject-template="{{ membership_request_reject_template }}"
     data-membership-request-rfi-template="{{ membership_request_rfi_template }}"
     data-membership-request-ignore-template="{{ membership_request_ignore_template }}"
-    data-membership-request-approve-custom-email-template="{{ membership_request_approve_custom_email_template }}"
-    data-membership-request-reject-custom-email-template="{{ membership_request_reject_custom_email_template }}"
-    data-membership-request-rfi-custom-email-template="{{ membership_request_rfi_custom_email_template }}"
-    data-membership-request-reopen-template="{{ membership_request_reopen_template }}"
+    data-membership-requests-send-mail-url="{{ membership_requests_send_mail_url }}"
     data-membership-request-note-add-template="{{ membership_request_note_add_template }}"
     data-membership-request-note-summary-template="{{ membership_request_note_summary_template }}"
     data-membership-request-note-detail-template="{{ membership_request_note_detail_template }}"
-    data-membership-user-profile-template="{{ membership_user_profile_template }}"
-    data-membership-organization-detail-template="{{ membership_organization_detail_template }}"
     data-membership-requests-can-request-info="{% if membership_requests_can_request_info %}true{% else %}false{% endif %}"
     data-membership-requests-can-set-dues="{% if membership_requests_can_set_dues %}true{% else %}false{% endif %}"
-    data-membership-requests-notes-can-view="{% if membership_requests_notes_can_view %}true{% else %}false{% endif %}"
-    data-membership-requests-notes-can-write="{% if membership_requests_notes_can_write %}true{% else %}false{% endif %}"
-    data-membership-requests-notes-can-vote="{% if membership_requests_notes_can_vote %}true{% else %}false{% endif %}"
-    data-membership-requests-next-url="{{ next_url }}"
-    data-membership-requests-csrf-token="{{ csrf_token }}"
   ></div>
 {% endblock %}

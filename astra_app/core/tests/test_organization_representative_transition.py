@@ -1,22 +1,12 @@
-from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.db import IntegrityError
 from django.test import TestCase
 from django.utils import timezone
 
-from core.membership import (
-    FreeIPACallerMode,
-    FreeIPAMissingUserPolicy,
-    FreeIPARepresentativeSyncError,
-    FreeIPARepresentativeSyncJournal,
-    FreeIPARepresentativeSyncResult,
-)
+from core.membership import FreeIPARepresentativeSyncError, FreeIPARepresentativeSyncJournal
 from core.models import Membership, MembershipLog, MembershipRequest, MembershipType, Note, Organization
-from core.organization_representative_transition import (
-    OrganizationRepresentativeTransitionResult,
-    apply_organization_representative_transition,
-)
+from core.organization_representative_transition import apply_organization_representative_transition
 from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories
 
 
@@ -24,7 +14,7 @@ class OrganizationRepresentativeTransitionTests(TestCase):
     def setUp(self) -> None:
         ensure_core_categories()
 
-    def test_active_group_transition_syncs_and_returns_structured_result(self) -> None:
+    def test_active_group_transition_syncs_and_returns_the_organization(self) -> None:
         MembershipType.objects.update_or_create(
             code="gold",
             defaults={
@@ -38,8 +28,6 @@ class OrganizationRepresentativeTransitionTests(TestCase):
         organization = Organization.objects.create(name="Sync Org", representative="bob")
         Membership.objects.create(expires_at=FAR_FUTURE, target_organization=organization, membership_type_id="gold")
         journal = FreeIPARepresentativeSyncJournal(
-            targeted_group_cns=("almalinux-gold",),
-            skipped_group_cns=(),
             old_removed_group_cns=("almalinux-gold",),
             new_added_group_cns=("almalinux-gold",),
         )
@@ -51,7 +39,7 @@ class OrganizationRepresentativeTransitionTests(TestCase):
 
         with patch(
             "core.organization_representative_transition.sync_organization_representative_groups",
-            return_value=SimpleNamespace(journal=journal),
+            return_value=journal,
         ) as sync_mock:
             result = apply_organization_representative_transition(
                 organization_id=organization.pk,
@@ -61,20 +49,13 @@ class OrganizationRepresentativeTransitionTests(TestCase):
                 persist_changes=persist_changes,
             )
 
-        self.assertIsInstance(result, OrganizationRepresentativeTransitionResult)
-        self.assertEqual(result.organization.pk, organization.pk)
-        self.assertEqual(result.old_representative, "bob")
-        self.assertEqual(result.new_representative, "alice")
-        self.assertTrue(result.changed)
-        self.assertTrue(result.had_active_groups)
-        self.assertEqual(result.targeted_group_cns, ("almalinux-gold",))
+        self.assertEqual(result.pk, organization.pk)
+        self.assertEqual(result.representative, "alice")
         self.assertEqual(callback_calls, [organization.pk])
         sync_mock.assert_called_once_with(
             old_representative="bob",
             new_representative="alice",
             group_cns=("almalinux-gold",),
-            caller_mode=FreeIPACallerMode.raise_on_error,
-            missing_user_policy=FreeIPAMissingUserPolicy.treat_as_error,
         )
         organization.refresh_from_db()
         self.assertEqual(organization.representative, "alice")
@@ -94,16 +75,8 @@ class OrganizationRepresentativeTransitionTests(TestCase):
         Membership.objects.create(expires_at=FAR_FUTURE, target_organization=organization, membership_type_id="gold")
         callback_calls: list[int] = []
         failure = FreeIPARepresentativeSyncError(
-            FreeIPARepresentativeSyncResult(
-                journal=FreeIPARepresentativeSyncJournal(
-                    targeted_group_cns=("almalinux-gold",),
-                    skipped_group_cns=(),
-                    old_removed_group_cns=(),
-                    new_added_group_cns=(),
-                ),
-                failed_group_cns=("almalinux-gold",),
-                failure_details={"almalinux-gold": "boom"},
-            )
+            journal=FreeIPARepresentativeSyncJournal(old_removed_group_cns=(), new_added_group_cns=()),
+            failure_details={"almalinux-gold": "boom"},
         )
 
         def persist_changes(locked_organization: Organization) -> None:
@@ -141,8 +114,6 @@ class OrganizationRepresentativeTransitionTests(TestCase):
         organization = Organization.objects.create(name="Rollback Org", representative="bob")
         Membership.objects.create(expires_at=FAR_FUTURE, target_organization=organization, membership_type_id="gold")
         journal = FreeIPARepresentativeSyncJournal(
-            targeted_group_cns=("almalinux-gold",),
-            skipped_group_cns=(),
             old_removed_group_cns=("almalinux-gold",),
             new_added_group_cns=("almalinux-gold",),
         )
@@ -154,7 +125,7 @@ class OrganizationRepresentativeTransitionTests(TestCase):
         with (
             patch(
                 "core.organization_representative_transition.sync_organization_representative_groups",
-                return_value=SimpleNamespace(journal=journal),
+                return_value=journal,
             ),
             patch(
                 "core.organization_representative_transition.rollback_organization_representative_groups"
@@ -192,8 +163,6 @@ class OrganizationRepresentativeTransitionTests(TestCase):
         organization = Organization.objects.create(name="Rollback Probe Org", representative="bob")
         Membership.objects.create(expires_at=FAR_FUTURE, target_organization=organization, membership_type_id="gold")
         journal = FreeIPARepresentativeSyncJournal(
-            targeted_group_cns=("almalinux-gold",),
-            skipped_group_cns=(),
             old_removed_group_cns=("almalinux-gold",),
             new_added_group_cns=("almalinux-gold",),
         )
@@ -202,16 +171,18 @@ class OrganizationRepresentativeTransitionTests(TestCase):
         def persist_changes(locked_organization: Organization) -> None:
             locked_organization.save(update_fields=["representative"])
 
-        def rollback_probe(*, old_representative: str, new_representative: str, journal: FreeIPARepresentativeSyncJournal) -> None:
+        def rollback_probe(
+            *, old_representative: str, new_representative: str, journal: FreeIPARepresentativeSyncJournal
+        ) -> None:
             self.assertEqual(old_representative, "bob")
             self.assertEqual(new_representative, "alice")
-            self.assertEqual(journal.targeted_group_cns, ("almalinux-gold",))
+            self.assertEqual(journal.new_added_group_cns, ("almalinux-gold",))
             rollback_probe_counts.append(Organization.objects.count())
 
         with (
             patch(
                 "core.organization_representative_transition.sync_organization_representative_groups",
-                return_value=SimpleNamespace(journal=journal),
+                return_value=journal,
             ),
             patch(
                 "core.organization_representative_transition.rollback_organization_representative_groups",
@@ -253,9 +224,7 @@ class OrganizationRepresentativeTransitionTests(TestCase):
 
         self.assertFalse(sync_mock.called)
         self.assertEqual(callback_calls, [organization.pk])
-        self.assertTrue(result.changed)
-        self.assertFalse(result.had_active_groups)
-        self.assertEqual(result.targeted_group_cns, ())
+        self.assertEqual(result.representative, "alice")
         organization.refresh_from_db()
         self.assertEqual(organization.representative, "alice")
 
@@ -286,7 +255,7 @@ class OrganizationRepresentativeTransitionTests(TestCase):
         with patch(
             "core.organization_representative_transition.sync_organization_representative_groups"
         ) as sync_mock:
-            result = apply_organization_representative_transition(
+            apply_organization_representative_transition(
                 organization_id=organization.pk,
                 new_representative="bob",
                 caller_label="test",
@@ -296,9 +265,6 @@ class OrganizationRepresentativeTransitionTests(TestCase):
 
         self.assertFalse(sync_mock.called)
         self.assertEqual(callback_calls, [organization.pk])
-        self.assertFalse(result.changed)
-        self.assertTrue(result.had_active_groups)
-        self.assertEqual(result.targeted_group_cns, ("almalinux-gold",))
         organization.refresh_from_db()
         self.assertEqual(organization.business_contact_name, "After")
         self.assertFalse(MembershipLog.objects.exists())
@@ -334,15 +300,13 @@ class OrganizationRepresentativeTransitionTests(TestCase):
             status=MembershipRequest.Status.rejected,
         )
         journal = FreeIPARepresentativeSyncJournal(
-            targeted_group_cns=("almalinux-gold",),
-            skipped_group_cns=(),
             old_removed_group_cns=("almalinux-gold",),
             new_added_group_cns=("almalinux-gold",),
         )
 
         with patch(
             "core.organization_representative_transition.sync_organization_representative_groups",
-            return_value=SimpleNamespace(journal=journal),
+            return_value=journal,
         ):
             apply_organization_representative_transition(
                 organization_id=organization.pk,

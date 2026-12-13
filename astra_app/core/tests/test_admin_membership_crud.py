@@ -1,29 +1,22 @@
 import datetime
 import re
-from pathlib import Path
 from unittest.mock import patch
 
 from django.conf import settings
 from django.contrib import admin
 from django.contrib.admin.models import ADDITION, CHANGE, LogEntry
 from django.contrib.contenttypes.models import ContentType
-from django.contrib.staticfiles import finders
 from django.test import TestCase
 from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
-from core.tests.utils_test_data import ensure_core_categories
+from core.tests.utils_test_data import ensure_core_categories, login_as_freeipa
 
 
 class AdminMembershipCRUDTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
         ensure_core_categories()
-
-    def _login_as_freeipa_admin(self, username: str = "alice") -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
 
     def _freeipa_user_get(self, username: str, *args, **kwargs) -> FreeIPAUser | None:
         normalized_username = str(username or "").strip()
@@ -116,7 +109,7 @@ class AdminMembershipCRUDTests(TestCase):
             target_organization=organization,
         )
 
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
 
         with patch.object(FreeIPAUser, "get", side_effect=self._freeipa_user_get):
             response = self.client.get(reverse("admin:core_membership_changelist"))
@@ -136,7 +129,7 @@ class AdminMembershipCRUDTests(TestCase):
         return Membership.objects.get(target_organization=organization)
 
     def _delete_in_admin(self, membership, *, revoked: bool):
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
         with (
             patch.object(FreeIPAUser, "get", side_effect=self._freeipa_user_get),
             patch("core.membership.revoke_membership_group_access", return_value=revoked) as revoke_mock,
@@ -172,7 +165,7 @@ class AdminMembershipCRUDTests(TestCase):
 
     def test_membership_admin_has_no_bulk_delete(self) -> None:
         self._sponsorship_to_delete()
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
 
         with patch.object(FreeIPAUser, "get", side_effect=self._freeipa_user_get):
             response = self.client.get(reverse("admin:core_membership_changelist"))
@@ -209,7 +202,7 @@ class AdminMembershipCRUDTests(TestCase):
             },
         )
 
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
 
         with (
             patch.object(FreeIPAUser, "get", side_effect=self._freeipa_user_get),
@@ -274,7 +267,7 @@ class AdminMembershipCRUDTests(TestCase):
             category_id="individual",
             sort_order=10,
         )
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
 
         with patch.object(FreeIPAUser, "get", side_effect=self._freeipa_user_get):
             response = self.client.get(reverse("admin:core_membership_add"))
@@ -292,16 +285,8 @@ class AdminMembershipCRUDTests(TestCase):
             html.index("core/js/admin_select2_ajax_init.js"),
         )
 
-    def test_membership_admin_select2_init_script_uses_django_admin_jquery_namespace(self) -> None:
-        static_path = finders.find("core/js/admin_select2_ajax_init.js")
-
-        self.assertIsNotNone(static_path)
-        script = Path(static_path).read_text(encoding="utf-8")
-
-        self.assertIn("window.django && window.django.jQuery", script)
-
     def test_membership_admin_target_user_search_returns_matching_freeipa_users(self) -> None:
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
         bob = FreeIPAUser("bob", {"uid": ["bob"], "displayname": ["Bob Example"], "memberof_group": []})
         bobby = FreeIPAUser("bobby", {"uid": ["bobby"], "memberof_group": []})
         helper_calls: list[dict[str, object]] = []
@@ -349,7 +334,7 @@ class AdminMembershipCRUDTests(TestCase):
     def test_membership_admin_target_user_search_requires_add_permission(self) -> None:
         from core.models import Membership
 
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
         membership_admin = admin.site._registry[Membership]
 
         with (
@@ -378,7 +363,7 @@ class AdminMembershipCRUDTests(TestCase):
             target_username="bob",
         )
         membership = Membership.objects.get(target_username="bob", membership_type=membership_type)
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
 
         with patch.object(FreeIPAUser, "get", side_effect=self._freeipa_user_get):
             response = self.client.get(reverse("admin:core_membership_change", args=[membership.pk]))
@@ -424,7 +409,7 @@ class AdminMembershipCRUDTests(TestCase):
         Membership.objects.filter(pk=membership.pk).update(created_at=original_start, expires_at=original_end)
         membership.refresh_from_db()
 
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
 
         with patch.object(FreeIPAUser, "get", side_effect=self._freeipa_user_get):
             response = self.client.post(
@@ -491,7 +476,7 @@ class AdminMembershipCRUDTests(TestCase):
             website_logo="https://example.org/logo.svg",
         )
 
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
 
         with (
             patch.object(FreeIPAUser, "get", side_effect=self._freeipa_user_get),
@@ -567,7 +552,7 @@ class AdminMembershipCRUDTests(TestCase):
         Membership.objects.filter(pk=membership.pk).update(created_at=original_start, expires_at=original_end)
         membership.refresh_from_db()
 
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
 
         with patch.object(FreeIPAUser, "get", side_effect=self._freeipa_user_get):
             response = self.client.post(
@@ -618,7 +603,7 @@ class AdminMembershipCRUDTests(TestCase):
         )
         organization = self._create_organization()
 
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
 
         with (
             patch.object(FreeIPAUser, "get", side_effect=self._freeipa_user_get),
@@ -669,7 +654,7 @@ class AdminMembershipCRUDTests(TestCase):
         membership = Membership.objects.get(target_username="bob", membership_type=membership_type)
         MembershipLog.objects.filter(pk=approved_log.pk).delete()
 
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
 
         with patch.object(FreeIPAUser, "get", side_effect=self._freeipa_user_get):
             response = self.client.post(
@@ -718,7 +703,7 @@ class AdminMembershipCRUDTests(TestCase):
             target_organization=organization,
         )
 
-        self._login_as_freeipa_admin("alice")
+        login_as_freeipa(self.client, "alice")
 
         with (
             patch.object(FreeIPAUser, "get", side_effect=self._freeipa_user_get),

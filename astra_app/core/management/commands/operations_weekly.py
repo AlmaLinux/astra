@@ -12,7 +12,7 @@ class Command(OperationsCommand):
     @override
     def jobs(self, *, force: bool, dry_run: bool) -> OperationJobs:
         return (
-            ("membership_pending_requests", {"force": force, "dry_run": dry_run}),
+            ("membership_pending_requests", {"dry_run": dry_run}),
             ("membership_embargoed_members", {"force": force, "dry_run": dry_run}),
             ("sponsorship_renewals_pending", {"dry_run": dry_run}),
         )

@@ -1,13 +1,10 @@
 <script setup lang="ts">
 import MembershipNotesCard from "../../membership-requests/components/MembershipNotesCard.vue";
 
-interface MembershipCardNotes {
+export interface MembershipCardNotes {
   summaryUrl: string;
   detailUrl: string;
   addUrl: string;
-  csrfToken: string;
-  nextUrl: string;
-  canView: boolean;
   canWrite: boolean;
   targetType: string;
   target: string;
@@ -17,12 +14,10 @@ withDefaults(
   defineProps<{
     title?: string;
     notes?: MembershipCardNotes | null;
-    requestDetailTemplate?: string;
   }>(),
   {
     title: "Membership",
     notes: null,
-    requestDetailTemplate: undefined,
   },
 );
 </script>
@@ -44,12 +39,7 @@ withDefaults(
         :summary-url="notes.summaryUrl"
         :detail-url="notes.detailUrl"
         :add-url="notes.addUrl"
-        :request-detail-template="requestDetailTemplate"
-        :csrf-token="notes.csrfToken"
-        :next-url="notes.nextUrl"
-        :can-view="notes.canView"
         :can-write="notes.canWrite"
-        :can-vote="false"
         :target-type="notes.targetType"
         :target="notes.target"
         :initial-open="false"

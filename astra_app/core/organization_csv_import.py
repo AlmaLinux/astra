@@ -1,62 +1,31 @@
 import hashlib
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Any, override
 
 from django import forms
 from django.core.exceptions import ValidationError
 from django.urls import reverse
 from import_export import fields, resources
-from import_export.forms import ConfirmImportForm
 from tablib import Dataset
 
 from core.address_geocoding import decompose_full_address_with_photon
 from core.country_codes import is_valid_country_alpha2, normalize_country_alpha2
 from core.csv_import_utils import (
+    CSVColumnConfirmImportForm,
     CSVColumnImportForm,
+    CSVImportResourceMixin,
     attach_unmatched_csv_to_result,
-    norm_csv_header,
-    normalize_csv_email,
     sanitize_csv_cell,
 )
-from core.freeipa.user import FreeIPAUser
+from core.freeipa.user import FreeIPAEmailIndex, FreeIPAUser
 from core.models import Organization
 from core.public_urls import build_public_absolute_url
 from core.views_utils import _normalize_str
 
-_ORG_COLUMN_FIELDS = (
-    "name_column",
-    "business_contact_name_column",
-    "business_contact_email_column",
-    "business_contact_phone_column",
-    "pr_marketing_contact_name_column",
-    "pr_marketing_contact_email_column",
-    "pr_marketing_contact_phone_column",
-    "technical_contact_name_column",
-    "technical_contact_email_column",
-    "technical_contact_phone_column",
-    "website_column",
-    "website_logo_column",
-    "country_code_column",
-    "full_address_column",
-    "street_column",
-    "city_column",
-    "state_column",
-    "postal_code_column",
-    "representative_username_column",
-    "representative_email_column",
-)
+ENRICHED_CACHE_KEY_PREFIX = "organization-import-enriched"
 
-_REQUIRED_ROW_FIELDS = (
-    "name",
-    "business_contact_name",
-    "business_contact_email",
-    "website",
-    "country_code",
-)
-
-_ALL_ROW_FIELDS = tuple(field_name.removesuffix("_column") for field_name in _ORG_COLUMN_FIELDS)
-
-_COLUMN_FALLBACK_NORMS: dict[str, tuple[str, ...]] = {
+# Each row field's CSV column is auto-detected from these normalized headers.
+COLUMN_FALLBACK_NORMS: dict[str, tuple[str, ...]] = {
     "name": ("name", "organizationname"),
     "business_contact_name": ("businesscontactname",),
     "business_contact_email": ("businesscontactemail",),
@@ -79,13 +48,14 @@ _COLUMN_FALLBACK_NORMS: dict[str, tuple[str, ...]] = {
     "representative_email": ("representativeemail",),
 }
 
-
-def required_organization_csv_columns() -> tuple[str, ...]:
-    return _REQUIRED_ROW_FIELDS
-
-
-def optional_organization_csv_columns() -> tuple[str, ...]:
-    return tuple(field_name for field_name in _ALL_ROW_FIELDS if field_name not in _REQUIRED_ROW_FIELDS)
+REQUIRED_CSV_COLUMNS = (
+    "name",
+    "business_contact_name",
+    "business_contact_email",
+    "website",
+    "country_code",
+)
+OPTIONAL_CSV_COLUMNS = tuple(name for name in COLUMN_FALLBACK_NORMS if name not in REQUIRED_CSV_COLUMNS)
 
 _EMAIL_FIELD = forms.EmailField(required=True)
 _URL_FIELD = forms.URLField(required=True)
@@ -102,66 +72,19 @@ def _is_phone_value_valid(value: str) -> bool:
 
 
 class OrganizationCSVImportForm(CSVColumnImportForm):
-    column_field_names = _ORG_COLUMN_FIELDS
-
-    name_column = forms.ChoiceField(required=False, choices=[("", "Auto-detect")])
-    business_contact_name_column = forms.ChoiceField(required=False, choices=[("", "Auto-detect")])
-    business_contact_email_column = forms.ChoiceField(required=False, choices=[("", "Auto-detect")])
-    business_contact_phone_column = forms.ChoiceField(required=False, choices=[("", "Auto-detect")])
-    pr_marketing_contact_name_column = forms.ChoiceField(required=False, choices=[("", "Auto-detect")])
-    pr_marketing_contact_email_column = forms.ChoiceField(required=False, choices=[("", "Auto-detect")])
-    pr_marketing_contact_phone_column = forms.ChoiceField(required=False, choices=[("", "Auto-detect")])
-    technical_contact_name_column = forms.ChoiceField(required=False, choices=[("", "Auto-detect")])
-    technical_contact_email_column = forms.ChoiceField(required=False, choices=[("", "Auto-detect")])
-    technical_contact_phone_column = forms.ChoiceField(required=False, choices=[("", "Auto-detect")])
-    website_column = forms.ChoiceField(required=False, choices=[("", "Auto-detect")])
-    website_logo_column = forms.ChoiceField(required=False, choices=[("", "Auto-detect")])
-    country_code_column = forms.ChoiceField(required=False, choices=[("", "Auto-detect")])
-    full_address_column = forms.ChoiceField(required=False, choices=[("", "Auto-detect")])
-
-    street_column = forms.ChoiceField(required=False, choices=[("", "Auto-detect")])
-    city_column = forms.ChoiceField(required=False, choices=[("", "Auto-detect")])
-    state_column = forms.ChoiceField(required=False, choices=[("", "Auto-detect")])
-    postal_code_column = forms.ChoiceField(required=False, choices=[("", "Auto-detect")])
-
-    representative_username_column = forms.ChoiceField(
-        required=False,
-        choices=[("", "Auto-detect")],
-        help_text=(
+    column_fields = {f"{name}_column": "" for name in COLUMN_FALLBACK_NORMS} | {
+        "representative_username_column": (
             "Organizations are unclaimed by default. Provide representative_username or representative_email "
             "to suggest matches; you can select a representative during preview."
         ),
-    )
-    representative_email_column = forms.ChoiceField(required=False, choices=[("", "Auto-detect")])
+    }
 
 
-
-class OrganizationCSVConfirmImportForm(ConfirmImportForm):
-    name_column = forms.CharField(required=False, widget=forms.HiddenInput)
-    business_contact_name_column = forms.CharField(required=False, widget=forms.HiddenInput)
-    business_contact_email_column = forms.CharField(required=False, widget=forms.HiddenInput)
-    business_contact_phone_column = forms.CharField(required=False, widget=forms.HiddenInput)
-    pr_marketing_contact_name_column = forms.CharField(required=False, widget=forms.HiddenInput)
-    pr_marketing_contact_email_column = forms.CharField(required=False, widget=forms.HiddenInput)
-    pr_marketing_contact_phone_column = forms.CharField(required=False, widget=forms.HiddenInput)
-    technical_contact_name_column = forms.CharField(required=False, widget=forms.HiddenInput)
-    technical_contact_email_column = forms.CharField(required=False, widget=forms.HiddenInput)
-    technical_contact_phone_column = forms.CharField(required=False, widget=forms.HiddenInput)
-    website_column = forms.CharField(required=False, widget=forms.HiddenInput)
-    website_logo_column = forms.CharField(required=False, widget=forms.HiddenInput)
-    country_code_column = forms.CharField(required=False, widget=forms.HiddenInput)
-    full_address_column = forms.CharField(required=False, widget=forms.HiddenInput)
-
-    street_column = forms.CharField(required=False, widget=forms.HiddenInput)
-    city_column = forms.CharField(required=False, widget=forms.HiddenInput)
-    state_column = forms.CharField(required=False, widget=forms.HiddenInput)
-    postal_code_column = forms.CharField(required=False, widget=forms.HiddenInput)
-
-    representative_username_column = forms.CharField(required=False, widget=forms.HiddenInput)
-    representative_email_column = forms.CharField(required=False, widget=forms.HiddenInput)
+class OrganizationCSVConfirmImportForm(CSVColumnConfirmImportForm):
+    import_form_class = OrganizationCSVImportForm
 
 
-class OrganizationCSVImportResource(resources.ModelResource):
+class OrganizationCSVImportResource(CSVImportResourceMixin, resources.ModelResource):
     name = fields.Field(attribute="csv_name", column_name="Name", readonly=True)
     country_code = fields.Field(attribute="csv_country_code", column_name="Country", readonly=True)
     business_contact_email = fields.Field(
@@ -208,20 +131,18 @@ class OrganizationCSVImportResource(resources.ModelResource):
         *,
         actor_username: str = "",
         representative_selections: dict[str, str] | None = None,
-        **column_overrides: str,
+        column_overrides: Mapping[str, str] | None = None,
     ) -> None:
         super().__init__()
         self._actor_username = actor_username
-        self._column_overrides = column_overrides
+        self._column_overrides = column_overrides or {}
         self._representative_selections = representative_selections or {}
 
-        self._headers: list[str] = []
-        self._resolved_headers: dict[str, str | None] = {}
+        self._headers = []
+        self._resolved_headers = {}
 
         self._username_cache: dict[str, FreeIPAUser] = {}
         self._username_lookup_cache: dict[str, FreeIPAUser | None] = {}
-        self._email_to_usernames: dict[str, set[str]] = {}
-        self._email_lookup_cache: dict[str, list[str]] = {}
         self._full_address_parts_cache: dict[str, dict[str, str]] = {}
         self._address_parts_cache: dict[str, dict[str, str]] = {}
         self._row_country_cache: dict[str, str] = {}
@@ -238,45 +159,15 @@ class OrganizationCSVImportResource(resources.ModelResource):
 
     @override
     def before_import(self, dataset: Dataset, **kwargs: Any) -> None:
-        headers = list(dataset.headers or [])
-        if not headers:
-            raise ValueError("CSV has no headers")
-        self._headers = headers
-        header_by_norm = {norm_csv_header(header): header for header in headers if header}
+        self._resolve_headers(dataset, COLUMN_FALLBACK_NORMS)
 
-        def resolve_header(field_name: str, *fallback_norms: str) -> str | None:
-            raw = _normalize_str(self._column_overrides.get(field_name, ""))
-            if raw:
-                if raw in headers:
-                    return raw
-                normalized = norm_csv_header(raw)
-                if normalized in header_by_norm:
-                    return header_by_norm[normalized]
-                raise ValueError(f"Column '{raw}' not found in CSV headers")
-
-            for candidate in fallback_norms:
-                resolved = header_by_norm.get(candidate)
-                if resolved:
-                    return resolved
-            return None
-
-        self._resolved_headers = {
-            logical_name: resolve_header(f"{logical_name}_column", *fallbacks)
-            for logical_name, fallbacks in _COLUMN_FALLBACK_NORMS.items()
-        }
-
-        users = FreeIPAUser.all()
-        for user in users:
+        self._email_index = FreeIPAEmailIndex()
+        for user in self._email_index.users:
             username = _normalize_str(user.username).lower()
             if not username:
                 continue
             self._username_cache[username] = user
             self._username_lookup_cache[username] = user
-            email = normalize_csv_email(user.email)
-            if email:
-                self._email_to_usernames.setdefault(email, set()).add(username)
-
-        self._email_lookup_cache = {}
 
         counts: dict[tuple[str, str], int] = {}
         for row in dataset.dict:
@@ -295,18 +186,9 @@ class OrganizationCSVImportResource(resources.ModelResource):
         }
 
     def _row_cache_key(self, row: Any) -> str:
-        parts = [self._row_value(row, field_name) for field_name in _ALL_ROW_FIELDS]
+        parts = [self._row_value(row, field_name) for field_name in COLUMN_FALLBACK_NORMS]
         payload = "\x1f".join(parts)
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
-
-    def _row_value(self, row: Any, logical_name: str) -> str:
-        header = self._resolved_headers.get(logical_name)
-        if not header:
-            return ""
-        try:
-            return _normalize_str(row.get(header, ""))
-        except AttributeError:
-            return ""
 
     def _row_country(self, row: Any) -> str:
         cache_key = self._row_cache_key(row)
@@ -391,29 +273,6 @@ class OrganizationCSVImportResource(resources.ModelResource):
     def _is_duplicate_in_database(self, row: Any) -> bool:
         return self._row_unique_key(row) in self._existing_org_keys
 
-    def _usernames_for_email_hint(self, email: str) -> list[str]:
-        normalized = normalize_csv_email(email)
-        if not normalized:
-            return []
-
-        cached = self._email_lookup_cache.get(normalized)
-        if cached is not None:
-            return cached
-
-        usernames = sorted(self._email_to_usernames.get(normalized, set()))
-        if not usernames:
-            # Tier 2 fallback: query all usernames for this exact email.
-            usernames = sorted({u.lower() for u in FreeIPAUser.find_usernames_by_email(normalized) if _normalize_str(u)})
-
-        if not usernames:
-            # Tier 3 fallback: find the first matching user object.
-            user = FreeIPAUser.find_by_email(normalized)
-            if user is not None and _normalize_str(user.username):
-                usernames = [_normalize_str(user.username).lower()]
-
-        self._email_lookup_cache[normalized] = usernames
-        return usernames
-
     def _suggested_usernames_for_row(self, row: Any) -> list[str]:
         cache_key = self._row_cache_key(row)
         cached = self._suggested_usernames_cache.get(cache_key)
@@ -441,7 +300,7 @@ class OrganizationCSVImportResource(resources.ModelResource):
 
         email_hint = self._row_value(row, "representative_email")
         if email_hint:
-            suggestions = self._usernames_for_email_hint(email_hint)
+            suggestions = self._email_index.usernames_for(email_hint)
             self._suggested_usernames_cache[cache_key] = suggestions
             return suggestions
 
@@ -454,7 +313,7 @@ class OrganizationCSVImportResource(resources.ModelResource):
             "pr_marketing_contact_email",
         ):
             value = self._row_value(row, field_name)
-            candidates.update(self._usernames_for_email_hint(value))
+            candidates.update(self._email_index.usernames_for(value))
 
         suggestions = sorted(candidates)
         self._suggested_usernames_cache[cache_key] = suggestions
@@ -501,7 +360,7 @@ class OrganizationCSVImportResource(resources.ModelResource):
         return (True, "")
 
     def _validate_required_fields(self, row: Any) -> tuple[bool, str]:
-        for field_name in _REQUIRED_ROW_FIELDS:
+        for field_name in REQUIRED_CSV_COLUMNS:
             value = self._row_country(row) if field_name == "country_code" else self._row_value(row, field_name)
             if not value:
                 return (False, f"Missing required field: {field_name}")
@@ -725,7 +584,7 @@ class OrganizationCSVImportResource(resources.ModelResource):
         attach_unmatched_csv_to_result(
             result,
             enriched_dataset,
-            "organization-import-enriched",
+            ENRICHED_CACHE_KEY_PREFIX,
             "admin:core_organizationcsvimportlink_download_enriched",
             content_attr_name="enriched_csv_content",
             url_attr_name="enriched_download_url",

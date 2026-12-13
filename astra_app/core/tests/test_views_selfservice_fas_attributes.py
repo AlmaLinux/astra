@@ -5,14 +5,14 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from django.conf import settings
-from django.contrib.messages import get_messages
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.contrib.sessions.middleware import SessionMiddleware
 from django.core.cache import cache
 from django.test import RequestFactory, TestCase, override_settings
 
+from core.freeipa.utils import _first_attr_ci
 from core.tests.utils_test_data import capture_sent_emails
-from core.views_settings import settings_root
+from core.views_settings import settings_emails_api, settings_keys_api, settings_profile_api
 from core.views_users import user_profile_detail_api
 
 
@@ -29,6 +29,11 @@ class _DummyFreeIPAUser:
     def full_name(self) -> str:
         full_name = f"{self.first_name} {self.last_name}".strip()
         return full_name or self.username
+
+    @property
+    def timezone(self) -> str:
+        # Derived from _user_data so the simulated user_mod updates it too.
+        return str(_first_attr_ci(self._user_data or {}, "fasTimezone") or "").strip()
 
     def get_full_name(self) -> str:
         return self.full_name
@@ -93,7 +98,7 @@ class FASAttributesTests(TestCase):
         return {
             "pronouns": summary.get("pronouns", ""),
             "fu": SimpleNamespace(
-                full_name=summary.get("fullName", ""),
+                full_name=summary.get("full_name", ""),
                 email=summary.get("email", ""),
             ),
         }
@@ -187,9 +192,21 @@ class FASAttributesTests(TestCase):
         self.assertEqual(got_set, set_)
         self.assertEqual(got_del, del_)
 
+    def _assert_json(self, response, status: int) -> dict:
+        self.assertEqual(response.status_code, status, response.content)
+        return json.loads(response.content)
+
+    def test_settings_tab_apis_reject_non_post(self):
+        for view in (settings_profile_api, settings_emails_api, settings_keys_api):
+            with self.subTest(view=view.__name__):
+                req = self.factory.get("/api/v1/settings/")
+                req.user = self._auth_user()
+                payload = self._assert_json(view(req), 405)
+                self.assertEqual(payload, {"ok": False, "error": "Method not allowed."})
+
     @patch("core.forms_selfservice.get_timezone_options", autospec=True, return_value=["UTC"])
     @patch("core.forms_selfservice.get_locale_options", autospec=True, return_value=["en-US"])
-    def test_profile_post_apply_error_renders_settings_shell(self, _mock_locales, _mock_tzs):
+    def test_profile_api_apply_error_returns_internal_error_json(self, _mock_locales, _mock_tzs):
         fu = _DummyFreeIPAUser(
             first_name="Alice",
             last_name="User",
@@ -203,9 +220,8 @@ class FASAttributesTests(TestCase):
         self._seed_valid_country_code(fu)
 
         req = self.factory.post(
-            "/settings/",
+            "/api/v1/settings/profile",
             data={
-                "tab": "profile",
                 "givenname": "Alice",
                 "sn": "User",
                 "country_code": "US",
@@ -219,23 +235,21 @@ class FASAttributesTests(TestCase):
                 "fasGitLabUsername": "",
             },
         )
-        self._add_session_and_messages(req)
         req.user = self._auth_user()
 
         with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
-            with patch("core.ipa_user_attrs.FreeIPAUser.get", autospec=True, return_value=fu):
-                with patch("core.ipa_user_attrs.FreeIPAUser.get_client", autospec=True):
-                    with patch(
-                        "core.views_settings._apply_and_report_profile_update",
-                        autospec=True,
-                        side_effect=Exception("boom"),
-                    ):
-                        response = settings_root(req)
+            with patch(
+                "core.views_settings._update_user_attrs",
+                autospec=True,
+                side_effect=Exception("boom"),
+            ):
+                response = settings_profile_api(req)
 
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'data-settings-root=""')
-        messages = [message.message for message in get_messages(req)]
-        self.assertIn("Failed to update profile due to an internal error.", messages)
+        payload = self._assert_json(response, 500)
+        self.assertEqual(
+            payload,
+            {"ok": False, "error": "Failed to update profile due to an internal error."},
+        )
 
     @patch("core.forms_selfservice.get_timezone_options", autospec=True, return_value=["UTC"])
     @patch("core.forms_selfservice.get_locale_options", autospec=True, return_value=["en-US"])
@@ -255,9 +269,8 @@ class FASAttributesTests(TestCase):
         self.assertEqual(before.get("pronouns", ""), "")
 
         req = self.factory.post(
-            "/settings/",
+            "/api/v1/settings/profile",
             data={
-                "tab": "profile",
                 "givenname": "Alice",
                 "sn": "User",
                 "country_code": "US",
@@ -277,9 +290,9 @@ class FASAttributesTests(TestCase):
         with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
             with patch("core.ipa_user_attrs.FreeIPAUser.get", autospec=True, return_value=fu):
                 with patch("core.ipa_user_attrs.FreeIPAUser.get_client", autospec=True, return_value=client):
-                    resp = settings_root(req)
+                    resp = settings_profile_api(req)
 
-        self.assertEqual(resp.status_code, 302)
+        self.assertTrue(self._assert_json(resp, 200)["changed"])
         self._assert_user_mod_called_with_sets(
             client.user_mod,
             "alice",
@@ -325,9 +338,8 @@ class FASAttributesTests(TestCase):
         client.user_mod.side_effect = lambda _username, **kwargs: self._apply_user_mod_to_dummy(fu, kwargs)
 
         req = self.factory.post(
-            "/settings/",
+            "/api/v1/settings/profile",
             data={
-                "tab": "profile",
                 "givenname": "Alice",
                 "sn": "User",
                 "country_code": "US",
@@ -348,9 +360,9 @@ class FASAttributesTests(TestCase):
         with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
             with patch("core.ipa_user_attrs.FreeIPAUser.get", autospec=True, return_value=fu):
                 with patch("core.ipa_user_attrs.FreeIPAUser.get_client", autospec=True, return_value=client):
-                    resp = settings_root(req)
+                    resp = settings_profile_api(req)
 
-        self.assertEqual(resp.status_code, 302)
+        self.assertTrue(self._assert_json(resp, 200)["changed"])
         self._assert_user_mod_called_with_sets(
             client.user_mod,
             "alice",
@@ -362,6 +374,47 @@ class FASAttributesTests(TestCase):
             direct={},
         )
         self.assertEqual((fu._user_data or {}).get("fasstatusnote"), ["US"])
+
+    @override_settings(SELF_SERVICE_ADDRESS_COUNTRY_ATTR="fasstatusnote")
+    def test_profile_api_reports_attrs_freeipa_refused_as_form_field_names(self):
+        fu = _DummyFreeIPAUser(
+            first_name="Alice",
+            last_name="User",
+            email="alice@example.com",
+            _user_data={"givenname": ["Alice"], "sn": ["User"], "cn": ["Alice User"]},
+        )
+
+        req = self.factory.post(
+            "/api/v1/settings/profile",
+            data={
+                "givenname": "Alice",
+                "sn": "User",
+                "country_code": "US",
+                "fasPronoun": "",
+                "fasLocale": "",
+                "fasTimezone": "",
+                "fasWebsiteUrl": "",
+                "fasRssUrl": "",
+                "fasIRCNick": "",
+                "fasGitHubUsername": "alice-1",
+                "fasGitLabUsername": "",
+            },
+        )
+        req.user = self._auth_user("alice")
+
+        with (
+            patch("core.views_settings._get_full_user", autospec=True, return_value=fu),
+            patch(
+                "core.views_settings._update_user_attrs",
+                autospec=True,
+                return_value=(["fasstatusnote", "fasgithubusername"], False),
+            ),
+        ):
+            resp = settings_profile_api(req)
+
+        payload = self._assert_json(resp, 200)
+        self.assertFalse(payload["changed"])
+        self.assertCountEqual(payload["skipped_fields"], ["country_code", "fasGitHubUsername"])
 
     @patch("core.forms_selfservice.get_timezone_options", autospec=True, return_value=["UTC"])
     @patch("core.forms_selfservice.get_locale_options", autospec=True, return_value=["en-US"])
@@ -389,9 +442,8 @@ class FASAttributesTests(TestCase):
         client.user_mod.side_effect = lambda _username, **kwargs: self._apply_user_mod_to_dummy(fu, kwargs)
 
         req = self.factory.post(
-            "/settings/",
+            "/api/v1/settings/profile",
             data={
-                "tab": "profile",
                 "givenname": "Alice",
                 "sn": "User",
                 "country_code": "FR",
@@ -416,9 +468,9 @@ class FASAttributesTests(TestCase):
             patch.object(signal_module.user_country_changed, "send", autospec=True) as send_mock,
             self.captureOnCommitCallbacks(execute=True),
         ):
-            resp = settings_root(req)
+            resp = settings_profile_api(req)
 
-        self.assertEqual(resp.status_code, 302)
+        self.assertTrue(self._assert_json(resp, 200)["changed"])
         send_mock.assert_called_once()
         kwargs = send_mock.call_args.kwargs
         self.assertEqual(kwargs.get("sender"), IPAUser)
@@ -450,9 +502,8 @@ class FASAttributesTests(TestCase):
         client.user_mod.side_effect = lambda _username, **kwargs: self._apply_user_mod_to_dummy(fu, kwargs)
 
         req = self.factory.post(
-            "/settings/",
+            "/api/v1/settings/profile",
             data={
-                "tab": "profile",
                 "givenname": "Alice",
                 "sn": "User",
                 "country_code": "SY",
@@ -477,9 +528,9 @@ class FASAttributesTests(TestCase):
             patch.object(signal_module.user_country_changed, "send", autospec=True) as send_mock,
             self.captureOnCommitCallbacks(execute=True),
         ):
-            resp = settings_root(req)
+            resp = settings_profile_api(req)
 
-        self.assertEqual(resp.status_code, 302)
+        self.assertTrue(self._assert_json(resp, 200)["changed"])
         send_mock.assert_called_once_with(
             sender=IPAUser,
             username="alice",
@@ -533,9 +584,8 @@ class FASAttributesTests(TestCase):
         client.user_mod.side_effect = lambda _username, **kwargs: self._apply_user_mod_to_dummy(fu, kwargs)
 
         req = self.factory.post(
-            "/settings/",
+            "/api/v1/settings/profile",
             data={
-                "tab": "profile",
                 "givenname": "Alice",
                 "sn": "User",
                 "country_code": "FR",
@@ -560,9 +610,9 @@ class FASAttributesTests(TestCase):
             patch.object(signal_module.user_country_changed, "send", autospec=True) as send_mock,
             self.captureOnCommitCallbacks(execute=True),
         ):
-            resp = settings_root(req)
+            resp = settings_profile_api(req)
 
-        self.assertEqual(resp.status_code, 302)
+        self.assertTrue(self._assert_json(resp, 200)["changed"])
         send_mock.assert_called_once()
         self.assertEqual(Note.objects.filter(membership_request=membership_request).count(), 0)
 
@@ -604,8 +654,8 @@ class FASAttributesTests(TestCase):
 
         self.assertEqual(resp.status_code, 200)
         payload = json.loads(resp.content)
-        self.assertTrue(payload["summary"]["isSelf"])
-        required_action_ids = {action["id"] for action in payload["accountSetup"]["requiredActions"]}
+        self.assertTrue(payload["summary"]["is_self"])
+        required_action_ids = {action["id"] for action in payload["account_setup"]["required_actions"]}
         self.assertIn("country-code-missing-alert", required_action_ids)
 
 
@@ -640,9 +690,8 @@ class FASAttributesTests(TestCase):
         self.assertIn("she/her", before.get("pronouns", ""))
 
         req = self.factory.post(
-            "/settings/",
+            "/api/v1/settings/profile",
             data={
-                "tab": "profile",
                 "givenname": "Alicia",
                 "sn": "User",
                 "country_code": "US",
@@ -662,9 +711,9 @@ class FASAttributesTests(TestCase):
         with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
             with patch("core.ipa_user_attrs.FreeIPAUser.get", autospec=True, return_value=fu):
                 with patch("core.ipa_user_attrs.FreeIPAUser.get_client", autospec=True, return_value=client):
-                    resp = settings_root(req)
+                    resp = settings_profile_api(req)
 
-        self.assertEqual(resp.status_code, 302)
+        self.assertTrue(self._assert_json(resp, 200)["changed"])
         self._assert_user_mod_called_with_sets(
             client.user_mod,
             "alice",
@@ -717,9 +766,8 @@ class FASAttributesTests(TestCase):
         client.user_mod.side_effect = lambda _username, **kwargs: self._apply_user_mod_to_dummy(fu, kwargs)
 
         req = self.factory.post(
-            "/settings/",
+            "/api/v1/settings/profile",
             data={
-                "tab": "profile",
                 "givenname": "Alice",
                 "sn": "User-Updated",
                 "country_code": "US",
@@ -739,9 +787,9 @@ class FASAttributesTests(TestCase):
         with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
             with patch("core.ipa_user_attrs.FreeIPAUser.get", autospec=True, return_value=fu):
                 with patch("core.ipa_user_attrs.FreeIPAUser.get_client", autospec=True, return_value=client):
-                    resp = settings_root(req)
+                    resp = settings_profile_api(req)
 
-        self.assertEqual(resp.status_code, 302)
+        self.assertTrue(self._assert_json(resp, 200)["changed"])
         self._assert_user_mod_called_with_sets(
             client.user_mod,
             "alice",
@@ -786,9 +834,8 @@ class FASAttributesTests(TestCase):
         self.assertTrue(before.get("pronouns"))
 
         req = self.factory.post(
-            "/settings/",
+            "/api/v1/settings/profile",
             data={
-                "tab": "profile",
                 "givenname": "Alice",
                 "sn": "User",
                 "country_code": "US",
@@ -808,9 +855,9 @@ class FASAttributesTests(TestCase):
         with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
             with patch("core.ipa_user_attrs.FreeIPAUser.get", autospec=True, return_value=fu):
                 with patch("core.ipa_user_attrs.FreeIPAUser.get_client", autospec=True, return_value=client):
-                    resp = settings_root(req)
+                    resp = settings_profile_api(req)
 
-        self.assertEqual(resp.status_code, 302)
+        self.assertTrue(self._assert_json(resp, 200)["changed"])
         self._assert_user_mod_called_with_sets(
             client.user_mod,
             "alice",
@@ -848,9 +895,8 @@ class FASAttributesTests(TestCase):
 
         # set
         req = self.factory.post(
-            "/settings/",
+            "/api/v1/settings/emails",
             data={
-                "tab": "emails",
                 "mail": "alice@example.com",
                 "fasRHBZEmail": "alice@bugzilla.example",
             },
@@ -869,9 +915,12 @@ class FASAttributesTests(TestCase):
                         "email": "alice@example.com",
                     }):
                         with capture_sent_emails() as send_mock:
-                            resp = settings_root(req)
+                            resp = settings_emails_api(req)
 
-        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(
+            self._assert_json(resp, 200),
+            {"ok": True, "changed": False, "skipped_fields": [], "validation_sent": True},
+        )
         # Email changes are deferred until validated; no direct FreeIPA updates here.
         client.user_mod.assert_not_called()
         self.assertEqual(send_mock.call_count, 2)
@@ -889,9 +938,8 @@ class FASAttributesTests(TestCase):
         client.user_mod.reset_mock()
 
         req2 = self.factory.post(
-            "/settings/",
+            "/api/v1/settings/emails",
             data={
-                "tab": "emails",
                 "mail": "alice2@example.com",
                 "fasRHBZEmail": "alice2@bugzilla.example",
             },
@@ -910,9 +958,9 @@ class FASAttributesTests(TestCase):
                         "email": "alice@example.com",
                     }):
                         with capture_sent_emails() as send_mock2:
-                            resp2 = settings_root(req2)
+                            resp2 = settings_emails_api(req2)
 
-        self.assertEqual(resp2.status_code, 302)
+        self.assertTrue(self._assert_json(resp2, 200)["validation_sent"])
         client.user_mod.assert_not_called()
         self.assertEqual(send_mock2.call_count, 2)
 
@@ -930,9 +978,8 @@ class FASAttributesTests(TestCase):
         client.user_mod.reset_mock()
 
         req3 = self.factory.post(
-            "/settings/",
+            "/api/v1/settings/emails",
             data={
-                "tab": "emails",
                 "mail": "alice2@example.com",
                 "fasRHBZEmail": "",
             },
@@ -943,9 +990,12 @@ class FASAttributesTests(TestCase):
         with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
             with patch("core.ipa_user_attrs.FreeIPAUser.get", autospec=True, return_value=fu):
                 with patch("core.ipa_user_attrs.FreeIPAUser.get_client", autospec=True, return_value=client):
-                    resp3 = settings_root(req3)
+                    resp3 = settings_emails_api(req3)
 
-        self.assertEqual(resp3.status_code, 302)
+        self.assertEqual(
+            self._assert_json(resp3, 200),
+            {"ok": True, "changed": True, "skipped_fields": [], "validation_sent": False},
+        )
         call_args, call_kwargs = client.user_mod.call_args
         self.assertEqual(call_args[0], "alice")
         self.assertEqual(set(call_kwargs.get("o_delattr", []) or []), {"fasRHBZEmail="})
@@ -971,9 +1021,8 @@ class FASAttributesTests(TestCase):
 
         # set
         req = self.factory.post(
-            "/settings/",
+            "/api/v1/settings/keys",
             data={
-                "tab": "keys",
                 "fasGPGKeyId": "0123456789ABCDEF\nFEDCBA9876543210",
                 "ipasshpubkey": "ssh-ed25519 AAAA alice@laptop\nssh-rsa AAAA alice@desktop",
             },
@@ -984,9 +1033,9 @@ class FASAttributesTests(TestCase):
         with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
             with patch("core.ipa_user_attrs.FreeIPAUser.get", autospec=True, return_value=fu):
                 with patch("core.ipa_user_attrs.FreeIPAUser.get_client", autospec=True, return_value=client):
-                    resp = settings_root(req)
+                    resp = settings_keys_api(req)
 
-        self.assertEqual(resp.status_code, 302)
+        self.assertTrue(self._assert_json(resp, 200)["changed"])
         self._assert_user_mod_called_with_sets(
             client.user_mod,
             "alice",
@@ -1008,9 +1057,8 @@ class FASAttributesTests(TestCase):
         client.user_mod.reset_mock()
 
         req2 = self.factory.post(
-            "/settings/",
+            "/api/v1/settings/keys",
             data={
-                "tab": "keys",
                 "fasGPGKeyId": "0123456789ABCDEF\nAAAAAAAAAAAAAAAA",
                 "ipasshpubkey": "ssh-ed25519 AAAA alice@laptop\nssh-ed25519 AAAA alice@phone",
             },
@@ -1021,9 +1069,9 @@ class FASAttributesTests(TestCase):
         with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
             with patch("core.ipa_user_attrs.FreeIPAUser.get", autospec=True, return_value=fu):
                 with patch("core.ipa_user_attrs.FreeIPAUser.get_client", autospec=True, return_value=client):
-                    resp2 = settings_root(req2)
+                    resp2 = settings_keys_api(req2)
 
-        self.assertEqual(resp2.status_code, 302)
+        self.assertTrue(self._assert_json(resp2, 200)["changed"])
         self._assert_user_mod_called_with_sets(
             client.user_mod,
             "alice",
@@ -1043,9 +1091,8 @@ class FASAttributesTests(TestCase):
         # clear
         client.user_mod.reset_mock()
         req3 = self.factory.post(
-            "/settings/",
+            "/api/v1/settings/keys",
             data={
-                "tab": "keys",
                 "fasGPGKeyId": "",
                 "ipasshpubkey": "",
             },
@@ -1056,9 +1103,9 @@ class FASAttributesTests(TestCase):
         with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
             with patch("core.ipa_user_attrs.FreeIPAUser.get", autospec=True, return_value=fu):
                 with patch("core.ipa_user_attrs.FreeIPAUser.get_client", autospec=True, return_value=client):
-                    resp3 = settings_root(req3)
+                    resp3 = settings_keys_api(req3)
 
-        self.assertEqual(resp3.status_code, 302)
+        self.assertEqual(self._assert_json(resp3, 200), {"ok": True, "changed": True, "skipped_fields": []})
         call_args, call_kwargs = client.user_mod.call_args
         self.assertEqual(call_args[0], "alice")
         self.assertEqual(

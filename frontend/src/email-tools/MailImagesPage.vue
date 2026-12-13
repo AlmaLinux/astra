@@ -1,35 +1,25 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { onMounted, ref } from "vue";
 
+import ConfirmModal from "../shared/components/ConfirmModal.vue";
+import { formatUtcDateTime } from "../shared/dateFormatting";
+import { postForm } from "../shared/http";
+import { plural } from "../shared/plural";
 import { fetchMailImagesPayload, type MailImageItem, type MailImagesBootstrap, type MailImagesPayload } from "./types";
 
 const props = defineProps<{
   bootstrap: MailImagesBootstrap;
 }>();
 
-const payload = ref<MailImagesPayload | null>(props.bootstrap.initialPayload);
+const payload = ref<MailImagesPayload | null>(null);
 const loadError = ref("");
 const deleteTarget = ref<MailImageItem | null>(null);
-
-const inlineExampleMarkup = computed(() => {
-  if (payload.value === null) {
-    return "";
-  }
-  return `<img src=\"{% inline_image '${payload.value.exampleImageUrl}' %}\" />`;
-});
-
-const externalExampleMarkup = computed(() => {
-  if (payload.value === null) {
-    return "";
-  }
-  return `<img src=\"${payload.value.exampleImageUrl}\" />`;
-});
+const busy = ref(false);
+const successMessage = ref("");
+const errorMessages = ref<string[]>([]);
+const uploadErrors = ref<Record<string, string[]>>({});
 
 async function loadPayload(): Promise<void> {
-  if (payload.value !== null || !props.bootstrap.apiUrl) {
-    return;
-  }
-
   try {
     payload.value = await fetchMailImagesPayload(props.bootstrap.apiUrl);
   } catch {
@@ -37,30 +27,51 @@ async function loadPayload(): Promise<void> {
   }
 }
 
-function formatModifiedAt(value: string): string {
-  const match = value.match(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(?:\.\d+)?([+-]\d{2}:\d{2}|Z)$/);
-  if (!match) {
-    return value;
+async function upload(event: Event): Promise<void> {
+  const form = event.target as HTMLFormElement;
+  busy.value = true;
+  const result = await postForm<{ uploaded?: number }>(props.bootstrap.uploadUrl, new FormData(form));
+  busy.value = false;
+  uploadErrors.value = result.errors;
+  errorMessages.value = result.error ? [result.error] : [];
+  // A partly refused upload still stored the other files.
+  const uploaded = result.data?.uploaded ?? 0;
+  successMessage.value = uploaded > 0 ? `Uploaded ${uploaded} ${plural(uploaded, "image")}.` : "";
+  if (result.ok) {
+    form.reset();
   }
-
-  const zone = match[3] === "Z" || match[3] === "+00:00" ? "UTC" : `UTC${match[3]}`;
-  return `${match[1]} ${match[2]} ${zone}`;
+  if (uploaded > 0) {
+    await loadPayload();
+  }
 }
 
-function openDeleteModal(image: MailImageItem): void {
-  deleteTarget.value = image;
+function deleteBody(image: MailImageItem): FormData {
+  const body = new FormData();
+  body.append("key", image.key);
+  return body;
 }
 
-onMounted(async () => {
+async function onDeleted(): Promise<void> {
+  deleteTarget.value = null;
+  uploadErrors.value = {};
+  errorMessages.value = [];
+  successMessage.value = "Deleted image.";
   await loadPayload();
-});
+}
+
+onMounted(loadPayload);
 </script>
 
 <template>
   <div data-mail-images-vue-root>
     <div v-if="loadError" class="alert alert-danger" role="alert">{{ loadError }}</div>
-    <div v-else-if="!payload" class="text-muted">Loading images...</div>
+    <div v-else-if="payload === null" class="text-muted">Loading images...</div>
     <template v-else>
+      <div v-if="successMessage" class="alert alert-success" role="status">{{ successMessage }}</div>
+      <div v-if="errorMessages.length" class="alert alert-danger" role="alert">
+        <div v-for="message in errorMessages" :key="message">{{ message }}</div>
+      </div>
+
       <div class="card">
         <div class="card-header">
           <h3 class="card-title mb-0">How To Use Images in Email Templates</h3>
@@ -72,7 +83,7 @@ onMounted(async () => {
             <ul class="mb-0">
               <li>
                 Inline (embedded) image:
-                <code>{{ inlineExampleMarkup }}</code>
+                <code>{{ `<img src="{% inline_image '${payload.exampleImageUrl}' %}" />` }}</code>
                 <span class="text-muted">
                   (requires <code>{% load post_office %}</code> in the template;
                   when sending, the app embeds the image by reading it from storage, so the URL does not need to be reachable from the Django server via HTTP)
@@ -80,7 +91,7 @@ onMounted(async () => {
               </li>
               <li>
                 External URL:
-                <code>{{ externalExampleMarkup }}</code>
+                <code>{{ `<img src="${payload.exampleImageUrl}" />` }}</code>
               </li>
             </ul>
             <div class="text-muted mt-2">
@@ -96,20 +107,35 @@ onMounted(async () => {
           <h3 class="card-title mb-0">Upload</h3>
         </div>
         <div class="card-body">
-          <form :action="bootstrap.submitUrl" method="post" enctype="multipart/form-data" class="mb-0">
-            <input type="hidden" name="csrfmiddlewaretoken" :value="bootstrap.csrfToken">
-            <input type="hidden" name="action" value="upload">
-
+          <form class="mb-0" @submit.prevent="upload">
             <div class="row gx-2">
               <div class="mb-3 col-md-5">
                 <label for="mail-images-upload-path" class="form-label mb-1">Folder (optional)</label>
-                <input id="mail-images-upload-path" type="text" class="form-control" name="upload_path" placeholder="e.g. logos" autocomplete="off">
+                <input
+                  id="mail-images-upload-path"
+                  type="text"
+                  class="form-control"
+                  :class="{ 'is-invalid': uploadErrors.upload_path }"
+                  name="upload_path"
+                  placeholder="e.g. logos"
+                  autocomplete="off"
+                >
+                <div v-for="message in uploadErrors.upload_path || []" :key="message" class="invalid-feedback d-block">{{ message }}</div>
                 <small class="form-text text-muted">Stored under <code>{{ payload.mailImagesPrefix }}</code>. Do not include <code>..</code>.</small>
               </div>
 
               <div class="mb-3 col-md-5">
                 <label for="mail-images-upload-files" class="form-label mb-1">Files</label>
-                <input id="mail-images-upload-files" type="file" class="form-control" name="files" multiple accept="image/*">
+                <input
+                  id="mail-images-upload-files"
+                  type="file"
+                  class="form-control"
+                  :class="{ 'is-invalid': uploadErrors.files }"
+                  name="files"
+                  multiple
+                  accept="image/*"
+                >
+                <div v-for="message in uploadErrors.files || []" :key="message" class="invalid-feedback d-block">{{ message }}</div>
               </div>
 
               <div class="mb-3 col-md-2 d-flex align-items-end">
@@ -118,7 +144,7 @@ onMounted(async () => {
                     <input id="mail-images-overwrite" type="checkbox" class="form-check-input" name="overwrite" value="1">
                     <label class="form-check-label" for="mail-images-overwrite">Overwrite</label>
                   </div>
-                  <button type="submit" class="btn btn-primary w-100" title="Upload selected images">Upload</button>
+                  <button type="submit" class="btn btn-primary w-100" title="Upload selected images" :disabled="busy">Upload</button>
                 </div>
               </div>
             </div>
@@ -152,7 +178,7 @@ onMounted(async () => {
                   <div class="fw-bold">{{ image.relativeKey }}</div>
                 </td>
                 <td class="text-muted">{{ image.sizeBytes }} bytes</td>
-                <td class="text-muted">{{ formatModifiedAt(image.modifiedAt) }}</td>
+                <td class="text-muted">{{ formatUtcDateTime(image.modifiedAt, { seconds: true }) }}</td>
                 <td>
                   <input type="text" class="form-control form-control-sm" :value="image.url" readonly>
                 </td>
@@ -161,10 +187,8 @@ onMounted(async () => {
                   <button
                     type="button"
                     class="btn btn-sm btn-outline-danger"
-                    data-bs-toggle="modal"
-                    data-bs-target="#delete-mail-image-modal"
                     title="Delete this image"
-                    @click="openDeleteModal(image)"
+                    @click="deleteTarget = image"
                   >Delete</button>
                 </td>
               </tr>
@@ -176,28 +200,19 @@ onMounted(async () => {
         </div>
       </div>
 
-      <div class="modal fade" id="delete-mail-image-modal" tabindex="-1" role="dialog" aria-hidden="true">
-        <div class="modal-dialog" role="document">
-          <div class="modal-content">
-            <div class="modal-header">
-              <h5 class="modal-title">Delete image</h5>
-              <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close" title="Close dialog"></button>
-            </div>
-            <div class="modal-body">
-              <div class="mb-3 text-start">Delete <strong>{{ deleteTarget?.relativeKey || "" }}</strong>?</div>
-              <form :action="bootstrap.submitUrl" method="post" class="m-0">
-                <input type="hidden" name="csrfmiddlewaretoken" :value="bootstrap.csrfToken">
-                <input type="hidden" name="action" value="delete">
-                <input type="hidden" name="key" :value="deleteTarget?.key || ''">
-                <div class="d-flex justify-content-between">
-                  <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" aria-label="Cancel" title="Close dialog without deleting">Cancel</button>
-                  <button type="submit" class="btn btn-danger" title="Delete this image">Delete</button>
-                </div>
-              </form>
-            </div>
-          </div>
-        </div>
-      </div>
+      <ConfirmModal
+        v-if="deleteTarget"
+        id="delete-mail-image-modal"
+        title="Delete image"
+        confirm-label="Delete"
+        confirm-title="Delete this image"
+        :action-url="bootstrap.deleteUrl"
+        :action-body="deleteBody(deleteTarget)"
+        @done="onDeleted"
+        @close="deleteTarget = null"
+      >
+        Delete <strong>{{ deleteTarget.relativeKey }}</strong>?
+      </ConfirmModal>
     </template>
   </div>
 </template>

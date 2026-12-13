@@ -149,7 +149,7 @@ function countryDisplayName(countryCode: string): string {
 }
 
 const socialProfiles = computed(() => {
-  return props.bootstrap.socialProfiles
+  return props.bootstrap.social_profiles
     .map((profile) => {
       const copy = SOCIAL_PLATFORM_COPY[profile.platform];
       if (!copy) {
@@ -168,17 +168,17 @@ const socialProfiles = computed(() => {
     .filter((profile): profile is { label: string; title: string; icon: string; platform: string; urls: Array<{ href: string | null; text: string }> } => profile !== null);
 });
 
-const websiteLinks = computed(() => props.bootstrap.websiteUrls.map((url) => ({
+const websiteLinks = computed(() => props.bootstrap.website_urls.map((url) => ({
   href: safeExternalHref(url),
   text: String(url || "").trim(),
 })).filter((item) => item.text));
 
-const rssLinks = computed(() => props.bootstrap.rssUrls.map((url) => ({
+const rssLinks = computed(() => props.bootstrap.rss_urls.map((url) => ({
   href: safeExternalHref(url),
   text: String(url || "").trim(),
 })).filter((item) => item.text));
 
-const chatLinks = computed(() => props.bootstrap.ircNicks.map((value) => ({
+const chatLinks = computed(() => props.bootstrap.irc_nicks.map((value) => ({
   raw: value,
   link: buildChatLink(value, { kind: "nickname", config: props.chatConfig }),
 })).filter((item) => item.raw.trim()));
@@ -194,8 +194,8 @@ function externalLinkTarget(href: string | null): string | undefined {
       <div class="card-body text-center">
         <div class="d-none d-md-block">
           <img
-            v-if="bootstrap.avatarUrl"
-            :src="bootstrap.avatarUrl"
+            v-if="bootstrap.avatar_url"
+            :src="bootstrap.avatar_url"
             class="img-fluid rounded-circle mb-3"
             style="width:220px;aspect-ratio:1;object-fit:cover;"
             alt="Avatar"
@@ -204,8 +204,8 @@ function externalLinkTarget(href: string | null): string | undefined {
         </div>
         <div class="d-md-none">
           <img
-            v-if="bootstrap.avatarUrl"
-            :src="bootstrap.avatarUrl"
+            v-if="bootstrap.avatar_url"
+            :src="bootstrap.avatar_url"
             class="img-fluid rounded-circle mb-3"
             style="width:140px;aspect-ratio:1;object-fit:cover;"
             alt="Avatar"
@@ -213,21 +213,21 @@ function externalLinkTarget(href: string | null): string | undefined {
           <i v-else class="far fa-user" style="font-size:90px;" />
         </div>
 
-        <h3 class="profile-username mb-1">{{ bootstrap.fullName }}</h3>
+        <h3 class="profile-username mb-1">{{ bootstrap.full_name }}</h3>
         <div id="user_username" class="text-muted">{{ bootstrap.username }}</div>
         <div v-if="bootstrap.email" id="user_mail" class="mt-1">
           <a :href="`mailto:${bootstrap.email}`">{{ bootstrap.email }}</a>
         </div>
 
-        <div v-if="bootstrap.isSelf && settingsProfileUrl" class="mt-3">
+        <div v-if="bootstrap.is_self && settingsProfileUrl" class="mt-3">
           <a class="btn btn-primary w-100" :href="settingsProfileUrl" title="Edit your profile">Edit Profile</a>
         </div>
       </div>
 
       <ul id="user_attributes" class="list-group list-group-flush">
-        <li v-if="bootstrap.viewerIsMembershipCommittee" class="list-group-item d-flex justify-content-between align-items-center">
+        <li v-if="bootstrap.viewer_is_membership_committee" class="list-group-item d-flex justify-content-between align-items-center">
           <strong class="profile-attr-label" title="Country"><i class="fas fa-flag" /> Country</strong>
-          <div class="profile-attr-value text-end">{{ countryDisplayName(bootstrap.countryCode) }}</div>
+          <div class="profile-attr-value text-end">{{ countryDisplayName(bootstrap.country_code) }}</div>
         </li>
 
         <li v-if="bootstrap.pronouns" class="list-group-item d-flex justify-content-between align-items-center">
@@ -240,12 +240,12 @@ function externalLinkTarget(href: string | null): string | undefined {
           <div class="profile-attr-value text-end">{{ bootstrap.locale }}</div>
         </li>
 
-        <template v-if="bootstrap.timezoneName">
+        <template v-if="bootstrap.timezone_name">
           <li class="list-group-item d-flex justify-content-between align-items-center">
             <strong class="profile-attr-label" title="Timezone"><i class="fas fa-globe" /> Timezone</strong>
-            <div class="profile-attr-value text-end">{{ bootstrap.timezoneName }}</div>
+            <div class="profile-attr-value text-end">{{ bootstrap.timezone_name }}</div>
           </li>
-          <li id="user-timezone" class="list-group-item" :data-timezone="bootstrap.timezoneName">
+          <li id="user-timezone" class="list-group-item" :data-timezone="bootstrap.timezone_name">
             <div class="d-flex justify-content-between align-items-center">
               <strong class="profile-attr-label" title="Current Time"><i class="far fa-clock" /> Current Time</strong>
               <div id="user-time" class="profile-attr-value text-end">{{ currentTimeLabel }}</div>
@@ -253,7 +253,7 @@ function externalLinkTarget(href: string | null): string | undefined {
           </li>
         </template>
 
-        <li v-if="bootstrap.ircNicks.length" class="list-group-item d-flex justify-content-between">
+        <li v-if="bootstrap.irc_nicks.length" class="list-group-item d-flex justify-content-between">
           <strong class="profile-attr-label" title="Chat"><i class="fas fa-comments" /> Chat</strong>
           <div class="profile-attr-value text-end">
             <div v-for="item in chatLinks" :key="item.raw" class="mb-0 font-monospace profile-chat-item">
@@ -293,36 +293,36 @@ function externalLinkTarget(href: string | null): string | undefined {
           </div>
         </li>
 
-        <li v-if="bootstrap.rhbzEmail" class="list-group-item d-flex justify-content-between align-items-center">
+        <li v-if="bootstrap.rhbz_email" class="list-group-item d-flex justify-content-between align-items-center">
           <strong class="profile-attr-label" title="RHBZ"><i class="fas fa-bug" /> RHBZ</strong>
-          <div class="profile-attr-value text-end">{{ bootstrap.rhbzEmail }}</div>
+          <div class="profile-attr-value text-end">{{ bootstrap.rhbz_email }}</div>
         </li>
 
-        <li v-if="bootstrap.githubUsername" class="list-group-item d-flex justify-content-between align-items-center">
+        <li v-if="bootstrap.github_username" class="list-group-item d-flex justify-content-between align-items-center">
           <strong class="profile-attr-label" title="GitHub"><i class="fab fa-github" /> GitHub</strong>
           <div class="profile-attr-value text-end">
-            <a :href="`https://github.com/${bootstrap.githubUsername}`" target="_blank" rel="noopener noreferrer">@{{ bootstrap.githubUsername }}</a>
+            <a :href="`https://github.com/${bootstrap.github_username}`" target="_blank" rel="noopener noreferrer">@{{ bootstrap.github_username }}</a>
           </div>
         </li>
 
-        <li v-if="bootstrap.gitlabUsername" class="list-group-item d-flex justify-content-between align-items-center">
+        <li v-if="bootstrap.gitlab_username" class="list-group-item d-flex justify-content-between align-items-center">
           <strong class="profile-attr-label" title="GitLab"><i class="fab fa-gitlab" /> GitLab</strong>
           <div class="profile-attr-value text-end">
-            <a :href="`https://gitlab.com/${bootstrap.gitlabUsername}`" target="_blank" rel="noopener noreferrer">@{{ bootstrap.gitlabUsername }}</a>
+            <a :href="`https://gitlab.com/${bootstrap.gitlab_username}`" target="_blank" rel="noopener noreferrer">@{{ bootstrap.gitlab_username }}</a>
           </div>
         </li>
 
-        <li v-if="bootstrap.gpgKeys.length" class="list-group-item">
+        <li v-if="bootstrap.gpg_keys.length" class="list-group-item">
           <strong class="profile-attr-label" title="GPG Keys"><i class="fas fa-key" /> GPG Keys</strong>
           <div class="mt-2 profile-pre-list">
-            <pre v-for="key in bootstrap.gpgKeys" :key="key" class="mb-1">{{ key }}</pre>
+            <pre v-for="key in bootstrap.gpg_keys" :key="key" class="mb-1">{{ key }}</pre>
           </div>
         </li>
 
-        <li v-if="bootstrap.sshKeys.length" class="list-group-item">
+        <li v-if="bootstrap.ssh_keys.length" class="list-group-item">
           <strong class="profile-attr-label" title="SSH Keys"><i class="fas fa-key" /> SSH Keys</strong>
           <div class="mt-2 profile-pre-list">
-            <pre v-for="key in bootstrap.sshKeys" :key="key" class="mb-1">{{ key }}</pre>
+            <pre v-for="key in bootstrap.ssh_keys" :key="key" class="mb-1">{{ key }}</pre>
           </div>
         </li>
       </ul>

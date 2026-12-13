@@ -1,14 +1,13 @@
 import datetime
-import json
 from typing import Final, TypedDict, cast, override
 from unittest.mock import patch
 
 from django.conf import settings
-from django.core.management.base import BaseCommand, CommandError
-from django.db import transaction
+from django.core.management.base import CommandError
 from django.urls import reverse
 from django.utils import timezone
 
+from core.e2e_reset import E2EResetCommand, ensure_user_grants
 from core.elections_services import (
     BallotReceipt,
     close_election,
@@ -20,8 +19,7 @@ from core.elections_services import (
     tally_election,
 )
 from core.freeipa import e2e_registry
-from core.freeipa.agreement import FreeIPAFASAgreement
-from core.freeipa.e2e_registry import get_e2e_service_client, is_e2e_fake_freeipa_enabled
+from core.freeipa.e2e_registry import ensure_e2e_actors, get_e2e_service_client
 from core.models import (
     AuditLogEntry,
     Ballot,
@@ -29,7 +27,6 @@ from core.models import (
     Election,
     ElectionRoll,
     ExclusionGroup,
-    FreeIPAPermissionGrant,
     Membership,
     VotingCredential,
 )
@@ -136,27 +133,17 @@ def _ballot_chain_hash_for_seed(
     return election_chain_next_hash(previous_chain_hash=previous_chain_hash, ballot_hash=ballot_hash)
 
 
-class Command(BaseCommand):
+class Command(E2EResetCommand):
     help = "Reset the Wave 6 elections E2E scenario state."
 
     @override
-    def handle(self, *args, **options) -> None:
-        del args, options
-
-        if not is_e2e_fake_freeipa_enabled():
-            raise CommandError(
-                "elections_reset requires ASTRA_E2E_MODE=True and ASTRA_E2E_FAKE_FREEIPA_ENABLED=True."
-            )
-
-        with transaction.atomic():
-            self._clear_slice_memberships()
-            self._ensure_large_electorate()
-            elections_by_alias = self._upsert_slice_elections()
-            self._ensure_manager_permission()
-            self._ensure_signed_coc()
-            payload = self._seed_slice(elections_by_alias=elections_by_alias)
-
-        self.stdout.write(json.dumps(payload))
+    def reset(self) -> dict[str, object]:
+        self._clear_slice_memberships()
+        self._ensure_large_electorate()
+        elections_by_alias = self._upsert_slice_elections()
+        ensure_user_grants(MANAGER_USERNAME, ASTRA_ADD_ELECTION)
+        self._ensure_signed_coc()
+        return self._seed_slice(elections_by_alias=elections_by_alias)
 
     def _clear_slice_memberships(self) -> None:
         Membership.objects.filter(
@@ -165,19 +152,9 @@ class Command(BaseCommand):
         ).delete()
 
     def _ensure_signed_coc(self) -> None:
-        agreement_cn = settings.COMMUNITY_CODE_OF_CONDUCT_AGREEMENT_CN
-        agreement = FreeIPAFASAgreement.get(agreement_cn)
-        if agreement is None:
-            agreement = FreeIPAFASAgreement.create(agreement_cn, description="CoC")
-
-        for username in (VIEWER_USERNAME, MANAGER_USERNAME):
-            if username not in agreement.users:
-                agreement.add_user(username)
+        ensure_e2e_actors((VIEWER_USERNAME, MANAGER_USERNAME))
 
         client = get_e2e_service_client()
-        for username in (VIEWER_USERNAME, MANAGER_USERNAME):
-            client.user_mod(username, c="US")
-
         committee_group_cn = str(settings.FREEIPA_ELECTION_COMMITTEE_GROUP).strip()
         if client.group_find(o_cn=committee_group_cn)["count"] == 0:
             client.group_add(
@@ -186,7 +163,7 @@ class Command(BaseCommand):
             )
 
         required_members = {MANAGER_ELIGIBLE_USERNAME, CANDIDATE_ONE_USERNAME, CANDIDATE_TWO_USERNAME}
-        group_registry = e2e_registry._e2e_group_registry()
+        group_registry = e2e_registry.load_e2e_registry("groups")
         group_registry[ELECTIONS_ELIGIBLE_GROUP_CN] = {
             "cn": [ELECTIONS_ELIGIBLE_GROUP_CN],
             "description": ["Wave 6 E2E deterministic election electorate"],
@@ -196,7 +173,7 @@ class Command(BaseCommand):
             "membermanager_group": [],
             "fasgroup": ["FALSE"],
         }
-        e2e_registry._write_e2e_group_registry(group_registry)
+        e2e_registry.store_e2e_registry("groups", group_registry)
 
     def _ensure_large_electorate(self) -> None:
         """Register a few hundred fake voters so a start is slow enough to watch.
@@ -204,7 +181,7 @@ class Command(BaseCommand):
         The synthetic voters live outside the shared ``packagers`` group so the
         other E2E themes keep their deterministic user inventory.
         """
-        user_registry = e2e_registry._e2e_registry()
+        user_registry = e2e_registry.load_e2e_registry("users")
         for username in LARGE_VOTER_USERNAMES:
             user_registry[username] = {
                 "password": ACTOR_PASSWORD,
@@ -220,9 +197,9 @@ class Command(BaseCommand):
                     "fasIsPrivate": ["FALSE"],
                 },
             }
-        e2e_registry._write_e2e_user_registry(user_registry)
+        e2e_registry.store_e2e_registry("users", user_registry)
 
-        group_registry = e2e_registry._e2e_group_registry()
+        group_registry = e2e_registry.load_e2e_registry("groups")
         group_registry[LARGE_ELECTORATE_GROUP_CN] = {
             "cn": [LARGE_ELECTORATE_GROUP_CN],
             "description": ["Wave 6 E2E large election electorate"],
@@ -232,7 +209,7 @@ class Command(BaseCommand):
             "membermanager_group": [],
             "fasgroup": ["FALSE"],
         }
-        e2e_registry._write_e2e_group_registry(group_registry)
+        e2e_registry.store_e2e_registry("groups", group_registry)
 
         self._upsert_memberships(
             definitions=tuple(
@@ -501,14 +478,6 @@ class Command(BaseCommand):
                     nonce="3" * 32,
                 ),
             },
-        )
-
-    def _ensure_manager_permission(self) -> None:
-        FreeIPAPermissionGrant.objects.update_or_create(
-            permission=ASTRA_ADD_ELECTION,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name=MANAGER_USERNAME,
-            defaults={},
         )
 
     def _seed_slice(self, *, elections_by_alias: dict[str, Election]) -> dict[str, object]:

@@ -18,7 +18,7 @@ Draft editing is handled by `election_edit`. Saving draft data stores/updates th
 
 ### Open
 
-Starting an election is a `start_election` action from the edit flow. On start, Astra:
+Starting an election calls `election_start_api` (`/api/v1/elections/<id>/start`), from the Start action on the election detail page's Actions card or on the edit page. On start, Astra:
 
 - Locks the election row.
 - Sets `start_datetime` to `timezone.now()`.
@@ -26,11 +26,11 @@ Starting an election is a `start_election` action from the edit flow. On start, 
 - Issues and emails voting credentials.
 - Writes a public `election_started` audit event that includes `genesis_chain_hash`.[^fn7]
 
-Voting routes are available at `/elections/<id>/vote/` and `/elections/<id>/vote/submit.json`. The vote page returns a 410 closed template for `closed`/`tallied` elections.[^fn8][^fn9]
+Voting routes are available at `/elections/<id>/vote/` (page) and `/api/v1/elections/<id>/vote/submit` (ballot submission API). The vote page returns a 410 closed template for `closed`/`tallied` elections.[^fn8][^fn9]
 
 ### Close
 
-`election_conclude` calls `close_election` (and optionally `tally_election` unless `skip_tally` is set).[^fn10]
+`election_conclude_api` calls `close_election` (and optionally `tally_election` unless `skip_tally` is set).[^fn10]
 
 `close_election` requires `status == open`, sets `status = closed`, sets `end_datetime = now`, scrubs election-linked credential/receipt emails, anonymizes election credentials (sets `VotingCredential.freeipa_username = NULL`), and records a public `election_closed` event including `chain_head` and cleanup counters.[^fn11]
 
@@ -261,7 +261,7 @@ Published verification surfaces:
 - `GET /elections/ballot/verify/?receipt=<hash>`
 - `GET /elections/<id>/audit/`[^fn70]
 
-Ballot verify accepts 64-char hex receipts (case-insensitive; normalized to lowercase before matching) and is rate-limited. It reports whether the receipt hash exists, whether it is superseded/final, and links to the public ballots JSON (`public_ballots_url`) plus the web audit-log page (`audit_log_url`) for tallied elections.[^fn71]
+Ballot verify accepts 64-char hex receipts (case-insensitive; normalized to lowercase before matching) and is rate-limited. It reports whether the receipt hash exists, whether it is superseded/final, and the page links to the public ballots JSON (closed/tallied elections) plus the web audit-log page.[^fn71]
 
 Voters can independently verify:
 

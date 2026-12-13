@@ -5,19 +5,15 @@ from django.test import TestCase
 from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
+from core.tests.utils_test_data import login_as_freeipa
 
 
 class ProfileRenderingWithoutEmailTests(TestCase):
-    def _login_as_freeipa(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def test_user_profile_detail_renders_when_freeipa_user_has_no_email(self):
         """Regression: django-avatar gravatar provider crashes on email=None."""
 
         username = "admin"
-        self._login_as_freeipa(username)
+        login_as_freeipa(self.client, username)
 
         # Simulate a FreeIPA user record missing the 'mail' attribute.
         fu = FreeIPAUser(username, {"uid": [username], "givenname": ["A"], "sn": ["Dmin"]})

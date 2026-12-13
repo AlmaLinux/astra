@@ -1,3 +1,7 @@
+import { readDatasetString } from "../shared/dataset";
+import { getJson } from "../shared/http";
+import { normalizeServerForm, type ServerForm, type ServerFormApiPayload, type ServerFormField } from "../shared/serverForm";
+
 export interface EmailTemplateListItem {
   id: number;
   name: string;
@@ -23,26 +27,9 @@ export interface EmailTemplatesBootstrap {
   createUrl: string;
   editUrlTemplate: string;
   deleteUrlTemplate: string;
-  csrfToken: string;
-  initialPayload: EmailTemplatesPayload | null;
 }
 
-export interface EmailTemplateEditorField {
-  name: string;
-  id: string;
-  widget: "text" | "textarea" | "select";
-  value: string;
-  required: boolean;
-  disabled: boolean;
-  errors: string[];
-  attrs: Record<string, string>;
-}
-
-export interface EmailTemplateEditorForm {
-  isBound: boolean;
-  nonFieldErrors: string[];
-  fields: EmailTemplateEditorField[];
-}
+export type EmailTemplateEditorField = ServerFormField<"text" | "textarea" | "select">;
 
 export interface ComposeTemplateOption {
   id: number;
@@ -115,7 +102,7 @@ export interface EmailTemplateEditorPayload {
     description: string;
     isLocked: boolean;
   } | null;
-  form: EmailTemplateEditorForm;
+  form: ServerForm<EmailTemplateEditorField>;
   compose: {
     selectedTemplateId: number | null;
     templateOptions: EmailTemplateEditorTemplateOption[];
@@ -136,20 +123,7 @@ interface EmailTemplateEditorApiPayload {
     description: string;
     is_locked: boolean;
   } | null;
-  form: {
-    is_bound: boolean;
-    non_field_errors: string[];
-    fields: Array<{
-      name: string;
-      id: string;
-      widget: "text" | "textarea" | "select";
-      value: string;
-      required: boolean;
-      disabled: boolean;
-      errors: string[];
-      attrs: Record<string, string>;
-    }>;
-  };
+  form: ServerFormApiPayload<EmailTemplateEditorField>;
   compose: {
     selected_template_id: number | null;
     template_options: EmailTemplateEditorTemplateOption[];
@@ -165,11 +139,10 @@ interface EmailTemplateEditorApiPayload {
 export interface EmailTemplateEditorBootstrap {
   apiUrl: string;
   listUrl: string;
+  editUrlTemplate: string;
   submitUrl: string;
   previewUrl: string;
   deleteUrl: string | null;
-  csrfToken: string;
-  initialPayload: EmailTemplateEditorPayload | null;
 }
 
 export interface MailImageItem {
@@ -200,33 +173,14 @@ interface MailImagesApiPayload {
 
 export interface MailImagesBootstrap {
   apiUrl: string;
-  submitUrl: string;
-  csrfToken: string;
-  initialPayload: MailImagesPayload | null;
+  uploadUrl: string;
+  deleteUrl: string;
 }
 
-export interface SendMailFieldOption {
-  value: string;
-  label: string;
-}
-
-export interface SendMailField {
-  name: string;
-  id: string;
-  widget: "hidden" | "text" | "textarea" | "select" | "select-multiple" | "file";
-  value: string | string[];
-  required: boolean;
-  disabled: boolean;
-  errors: string[];
-  attrs: Record<string, string>;
-  options?: SendMailFieldOption[];
-}
-
-export interface SendMailForm {
-  isBound: boolean;
-  nonFieldErrors: string[];
-  fields: SendMailField[];
-}
+export type SendMailField = ServerFormField<
+  "hidden" | "text" | "textarea" | "select" | "select-multiple" | "file",
+  string | string[]
+>;
 
 export type SendMailTemplateOption = ComposeTemplateOption;
 
@@ -239,19 +193,48 @@ export interface SendMailAttachment {
   size: number;
 }
 
+export interface SendMailRecipientPreview {
+  variables: SendMailRecipientVariable[];
+  recipientCount: number;
+  firstContext: Record<string, string>;
+  skippedCount: number;
+}
+
+export interface SendMailRecipientPreviewApiPayload {
+  variables: SendMailRecipientVariable[];
+  recipient_count: number;
+  first_context: Record<string, string>;
+  skipped_count: number;
+}
+
+/**
+ * Why part of the query-string prefill could not be applied. `recipients` and `attachments`
+ * carry the server's message as their value.
+ */
+export interface SendMailLoadError {
+  code: "template_not_found" | "invalid_manual_recipients" | "recipients" | "attachments";
+  value: string;
+}
+
+export function sendMailLoadErrorMessage(error: SendMailLoadError): string {
+  switch (error.code) {
+    case "template_not_found":
+      return `Email template not found: "${error.value}".`;
+    case "invalid_manual_recipients":
+      return `Invalid manual recipient list: ${error.value}`;
+    default:
+      return error.value;
+  }
+}
+
 export interface SendMailPayload {
+  loadErrors: SendMailLoadError[];
   selectedRecipientMode: string;
   actionStatus: string;
   hasSavedCsvRecipients: boolean;
-  createdTemplateId: number | null;
   templates: SendMailTemplateOption[];
-  form: SendMailForm;
-  recipientPreview: {
-    variables: SendMailRecipientVariable[];
-    recipientCount: number;
-    firstContext: Record<string, string>;
-    skippedCount: number;
-  };
+  form: ServerForm<SendMailField>;
+  recipientPreview: SendMailRecipientPreview;
   compose: {
     selectedTemplateId: number | null;
     preview: {
@@ -264,32 +247,13 @@ export interface SendMailPayload {
 }
 
 interface SendMailApiPayload {
+  load_errors: SendMailLoadError[];
   selected_recipient_mode: string;
   action_status: string;
   has_saved_csv_recipients: boolean;
-  created_template_id: number | null;
   templates: SendMailTemplateOption[];
-  form: {
-    is_bound: boolean;
-    non_field_errors: string[];
-    fields: Array<{
-      name: string;
-      id: string;
-      widget: "hidden" | "text" | "textarea" | "select" | "select-multiple" | "file";
-      value: string | string[];
-      required: boolean;
-      disabled: boolean;
-      errors: string[];
-      attrs: Record<string, string>;
-      options?: SendMailFieldOption[];
-    }>;
-  };
-  recipient_preview: {
-    variables: SendMailRecipientVariable[];
-    recipient_count: number;
-    first_context: Record<string, string>;
-    skipped_count: number;
-  };
+  form: ServerFormApiPayload<SendMailField>;
+  recipient_preview: SendMailRecipientPreviewApiPayload;
   compose: {
     selected_template_id: number | null;
     preview: {
@@ -302,23 +266,15 @@ interface SendMailApiPayload {
 }
 
 export interface SendMailBootstrap {
-  apiUrl: string;
-  submitUrl: string;
+  detailUrl: string;
+  recipientsUrl: string;
+  sendUrl: string;
   previewUrl: string;
+  templateSaveUrlTemplate: string;
+  templateSaveAsUrl: string;
   attachmentsUploadUrl: string;
   mailProgressApiUrl: string;
   mailProgressAckApiUrl: string;
-  csrfToken: string;
-  initialPayload: SendMailPayload | null;
-}
-
-function parseJsonScript<T>(root: HTMLElement, selector: string): T | null {
-  const script = root.querySelector<HTMLScriptElement>(selector);
-  if (!script?.textContent) {
-    return null;
-  }
-
-  return JSON.parse(script.textContent) as T;
 }
 
 function normalizeEmailTemplatesPayload(payload: EmailTemplatesApiPayload): EmailTemplatesPayload {
@@ -341,20 +297,7 @@ function normalizeEmailTemplateEditorPayload(payload: EmailTemplateEditorApiPayl
       description: payload.template.description,
       isLocked: payload.template.is_locked,
     },
-    form: {
-      isBound: payload.form.is_bound,
-      nonFieldErrors: payload.form.non_field_errors,
-      fields: payload.form.fields.map((field) => ({
-        name: field.name,
-        id: field.id,
-        widget: field.widget,
-        value: field.value,
-        required: field.required,
-        disabled: field.disabled,
-        errors: field.errors,
-        attrs: field.attrs,
-      })),
-    },
+    form: normalizeServerForm(payload.form),
     compose: {
       selectedTemplateId: payload.compose.selected_template_id,
       templateOptions: payload.compose.template_options,
@@ -378,38 +321,24 @@ function normalizeMailImagesPayload(payload: MailImagesApiPayload): MailImagesPa
   };
 }
 
-function normalizeSendMailField(field: SendMailApiPayload["form"]["fields"][number]): SendMailField {
+export function normalizeRecipientPreview(preview: SendMailRecipientPreviewApiPayload): SendMailRecipientPreview {
   return {
-    name: field.name,
-    id: field.id,
-    widget: field.widget,
-    value: field.value,
-    required: field.required,
-    disabled: field.disabled,
-    errors: field.errors,
-    attrs: field.attrs,
-    options: field.options,
+    variables: preview.variables,
+    recipientCount: preview.recipient_count,
+    firstContext: preview.first_context,
+    skippedCount: preview.skipped_count,
   };
 }
 
 function normalizeSendMailPayload(payload: SendMailApiPayload): SendMailPayload {
   return {
+    loadErrors: payload.load_errors,
     selectedRecipientMode: payload.selected_recipient_mode,
     actionStatus: payload.action_status,
     hasSavedCsvRecipients: payload.has_saved_csv_recipients,
-    createdTemplateId: payload.created_template_id,
     templates: payload.templates,
-    form: {
-      isBound: payload.form.is_bound,
-      nonFieldErrors: payload.form.non_field_errors,
-      fields: payload.form.fields.map(normalizeSendMailField),
-    },
-    recipientPreview: {
-      variables: payload.recipient_preview.variables,
-      recipientCount: payload.recipient_preview.recipient_count,
-      firstContext: payload.recipient_preview.first_context,
-      skippedCount: payload.recipient_preview.skipped_count,
-    },
+    form: normalizeServerForm(payload.form),
+    recipientPreview: normalizeRecipientPreview(payload.recipient_preview),
     compose: {
       selectedTemplateId: payload.compose.selected_template_id,
       preview: payload.compose.preview,
@@ -418,45 +347,30 @@ function normalizeSendMailPayload(payload: SendMailApiPayload): SendMailPayload 
   };
 }
 
-async function fetchJson<T>(apiUrl: string): Promise<T> {
-  const response = await fetch(apiUrl, {
-    headers: { Accept: "application/json" },
-    credentials: "same-origin",
-  });
-
-  if (!response.ok) {
-    throw new Error(`Unable to load ${apiUrl}`);
-  }
-
-  return await response.json() as T;
-}
-
 export async function fetchEmailTemplatesPayload(apiUrl: string): Promise<EmailTemplatesPayload> {
-  return normalizeEmailTemplatesPayload(await fetchJson<EmailTemplatesApiPayload>(apiUrl));
-}
-
-export async function fetchEmailTemplateEditorPayload(apiUrl: string): Promise<EmailTemplateEditorPayload> {
-  return normalizeEmailTemplateEditorPayload(await fetchJson<EmailTemplateEditorApiPayload>(apiUrl));
+  return normalizeEmailTemplatesPayload(await getJson<EmailTemplatesApiPayload>(apiUrl));
 }
 
 export async function fetchMailImagesPayload(apiUrl: string): Promise<MailImagesPayload> {
-  return normalizeMailImagesPayload(await fetchJson<MailImagesApiPayload>(apiUrl));
+  return normalizeMailImagesPayload(await getJson<MailImagesApiPayload>(apiUrl));
 }
 
-export async function fetchSendMailPayload(apiUrl: string): Promise<SendMailPayload> {
-  return normalizeSendMailPayload(await fetchJson<SendMailApiPayload>(apiUrl));
+export async function fetchEmailTemplateEditorPayload(apiUrl: string): Promise<EmailTemplateEditorPayload> {
+  return normalizeEmailTemplateEditorPayload(await getJson<EmailTemplateEditorApiPayload>(apiUrl));
+}
+
+// The query string carries the prefill (template, recipients, attachments) the API applies.
+export async function fetchSendMailPayload(detailUrl: string, search: string): Promise<SendMailPayload> {
+  return normalizeSendMailPayload(await getJson<SendMailApiPayload>(`${detailUrl}${search}`));
 }
 
 export function readEmailTemplatesBootstrap(root: HTMLElement): EmailTemplatesBootstrap | null {
-  const apiUrl = String(root.dataset.emailTemplatesApiUrl || "").trim();
-  const createUrl = String(root.dataset.emailTemplateCreateUrl || "").trim();
-  const editUrlTemplate = String(root.dataset.emailTemplateEditUrlTemplate || "").trim();
-  const deleteUrlTemplate = String(root.dataset.emailTemplateDeleteUrlTemplate || "").trim();
-  const csrfToken = String(root.dataset.emailTemplateCsrfToken || "").trim();
-  const initialPayloadRaw = parseJsonScript<EmailTemplatesApiPayload>(root, "#email-templates-initial-payload");
-  const initialPayload = initialPayloadRaw === null ? null : normalizeEmailTemplatesPayload(initialPayloadRaw);
+  const apiUrl = readDatasetString(root.dataset.emailTemplatesApiUrl);
+  const createUrl = readDatasetString(root.dataset.emailTemplateCreateUrl);
+  const editUrlTemplate = readDatasetString(root.dataset.emailTemplateEditUrlTemplate);
+  const deleteUrlTemplate = readDatasetString(root.dataset.emailTemplateDeleteUrlTemplate);
 
-  if (!createUrl || !editUrlTemplate || !deleteUrlTemplate || (!apiUrl && initialPayload === null)) {
+  if (!apiUrl || !createUrl || !editUrlTemplate || !deleteUrlTemplate) {
     return null;
   }
 
@@ -465,82 +379,71 @@ export function readEmailTemplatesBootstrap(root: HTMLElement): EmailTemplatesBo
     createUrl,
     editUrlTemplate,
     deleteUrlTemplate,
-    csrfToken,
-    initialPayload,
   };
 }
 
 export function readEmailTemplateEditorBootstrap(root: HTMLElement): EmailTemplateEditorBootstrap | null {
-  const apiUrl = String(root.dataset.emailTemplateEditorApiUrl || "").trim();
-  const listUrl = String(root.dataset.emailTemplateListUrl || "").trim();
-  const submitUrl = String(root.dataset.emailTemplateSubmitUrl || "").trim();
-  const previewUrl = String(root.dataset.emailTemplatePreviewUrl || "").trim();
-  const deleteUrlRaw = String(root.dataset.emailTemplateDeleteUrl || "").trim();
-  const csrfToken = String(root.dataset.emailTemplateCsrfToken || "").trim();
-  const initialPayloadRaw = parseJsonScript<EmailTemplateEditorApiPayload>(root, "#email-template-editor-initial-payload");
-  const initialPayload = initialPayloadRaw === null ? null : normalizeEmailTemplateEditorPayload(initialPayloadRaw);
+  const apiUrl = readDatasetString(root.dataset.emailTemplateEditorApiUrl);
+  const listUrl = readDatasetString(root.dataset.emailTemplateListUrl);
+  const editUrlTemplate = readDatasetString(root.dataset.emailTemplateEditUrlTemplate);
+  const submitUrl = readDatasetString(root.dataset.emailTemplateSubmitUrl);
+  const previewUrl = readDatasetString(root.dataset.emailTemplatePreviewUrl);
+  const deleteUrlRaw = readDatasetString(root.dataset.emailTemplateDeleteUrl);
 
-  if (!listUrl || !submitUrl || !previewUrl || (!apiUrl && initialPayload === null)) {
+  if (!apiUrl || !listUrl || !editUrlTemplate || !submitUrl || !previewUrl) {
     return null;
   }
 
   return {
     apiUrl,
     listUrl,
+    editUrlTemplate,
     submitUrl,
     previewUrl,
     deleteUrl: deleteUrlRaw || null,
-    csrfToken,
-    initialPayload,
   };
 }
 
 export function readMailImagesBootstrap(root: HTMLElement): MailImagesBootstrap | null {
-  const apiUrl = String(root.dataset.mailImagesApiUrl || "").trim();
-  const submitUrl = String(root.dataset.mailImagesSubmitUrl || "").trim();
-  const csrfToken = String(root.dataset.mailImagesCsrfToken || "").trim();
-  const initialPayloadRaw = parseJsonScript<MailImagesApiPayload>(root, "#mail-images-initial-payload");
-  const initialPayload = initialPayloadRaw === null ? null : normalizeMailImagesPayload(initialPayloadRaw);
+  const apiUrl = readDatasetString(root.dataset.mailImagesApiUrl);
+  const uploadUrl = readDatasetString(root.dataset.mailImagesUploadUrl);
+  const deleteUrl = readDatasetString(root.dataset.mailImagesDeleteUrl);
 
-  if (!submitUrl || (!apiUrl && initialPayload === null)) {
+  if (!apiUrl || !uploadUrl || !deleteUrl) {
     return null;
   }
 
   return {
     apiUrl,
-    submitUrl,
-    csrfToken,
-    initialPayload,
+    uploadUrl,
+    deleteUrl,
   };
 }
 
 export function readSendMailBootstrap(root: HTMLElement): SendMailBootstrap | null {
-  const apiUrl = String(root.dataset.sendMailApiUrl || "").trim();
-  const submitUrl = String(root.dataset.sendMailSubmitUrl || "").trim();
-  const previewUrl = String(root.dataset.sendMailPreviewUrl || "").trim();
-  const attachmentsUploadUrl = String(root.dataset.sendMailAttachmentsUploadUrl || "").trim();
-  const mailProgressApiUrl = String(root.dataset.sendMailProgressApiUrl || "").trim();
-  const mailProgressAckApiUrl = String(root.dataset.sendMailProgressAckApiUrl || "").trim();
-  const csrfToken = String(root.dataset.sendMailCsrfToken || "").trim();
-  const initialPayloadRaw = parseJsonScript<SendMailApiPayload>(root, "#send-mail-initial-payload");
-  const initialPayload = initialPayloadRaw === null ? null : normalizeSendMailPayload(initialPayloadRaw);
+  const detailUrl = readDatasetString(root.dataset.sendMailDetailUrl);
+  const recipientsUrl = readDatasetString(root.dataset.sendMailRecipientsUrl);
+  const sendUrl = readDatasetString(root.dataset.sendMailSendUrl);
+  const previewUrl = readDatasetString(root.dataset.sendMailPreviewUrl);
+  const templateSaveUrlTemplate = readDatasetString(root.dataset.sendMailTemplateSaveUrlTemplate);
+  const templateSaveAsUrl = readDatasetString(root.dataset.sendMailTemplateSaveAsUrl);
+  const attachmentsUploadUrl = readDatasetString(root.dataset.sendMailAttachmentsUploadUrl);
+  const mailProgressApiUrl = readDatasetString(root.dataset.sendMailProgressApiUrl);
+  const mailProgressAckApiUrl = readDatasetString(root.dataset.sendMailProgressAckApiUrl);
 
-  if (!submitUrl || !previewUrl || !attachmentsUploadUrl || (!apiUrl && initialPayload === null)) {
+  if (!detailUrl || !recipientsUrl || !sendUrl || !previewUrl || !templateSaveUrlTemplate || !templateSaveAsUrl || !attachmentsUploadUrl) {
     return null;
   }
 
   return {
-    apiUrl,
-    submitUrl,
+    detailUrl,
+    recipientsUrl,
+    sendUrl,
     previewUrl,
+    templateSaveUrlTemplate,
+    templateSaveAsUrl,
     attachmentsUploadUrl,
     mailProgressApiUrl,
     mailProgressAckApiUrl,
-    csrfToken,
-    initialPayload,
   };
-}
-
-export function replaceTemplateToken(urlTemplate: string, value: number | string): string {
-  return urlTemplate.replace("__template_id__", String(value));
 }

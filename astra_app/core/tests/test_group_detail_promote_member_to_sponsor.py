@@ -7,16 +7,12 @@ from django.urls import reverse
 
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
+from core.tests.utils_test_data import login_as_freeipa
 
 
 class GroupDetailPromoteMemberToSponsorTests(TestCase):
-    def _login_as_freeipa(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def test_group_detail_shows_promote_button_for_sponsor(self) -> None:
-        self._login_as_freeipa("sponsor1")
+        login_as_freeipa(self.client, "sponsor1")
 
         sponsor = FreeIPAUser("sponsor1", {"uid": ["sponsor1"], "memberof_group": []})
         group = FreeIPAGroup(
@@ -47,7 +43,7 @@ class GroupDetailPromoteMemberToSponsorTests(TestCase):
         self.assertTrue(any(item.get("username") == "member1" and not item.get("is_leader") for item in member_items))
 
     def test_group_detail_shows_demote_button_for_other_sponsor(self) -> None:
-        self._login_as_freeipa("sponsor1")
+        login_as_freeipa(self.client, "sponsor1")
 
         sponsor = FreeIPAUser("sponsor1", {"uid": ["sponsor1"], "memberof_group": []})
         group = FreeIPAGroup(
@@ -78,7 +74,7 @@ class GroupDetailPromoteMemberToSponsorTests(TestCase):
         self.assertTrue(any(item.get("kind") == "user" and item.get("username") == "sponsor2" for item in leader_items))
 
     def test_sponsor_can_promote_member_to_sponsor(self) -> None:
-        self._login_as_freeipa("sponsor1")
+        login_as_freeipa(self.client, "sponsor1")
 
         sponsor = FreeIPAUser("sponsor1", {"uid": ["sponsor1"], "memberof_group": []})
         group = FreeIPAGroup(
@@ -110,8 +106,41 @@ class GroupDetailPromoteMemberToSponsorTests(TestCase):
         self.assertTrue(resp.json()["ok"])
         group.add_sponsor.assert_called_once_with("member1")
 
+    def test_promote_member_matches_a_mixed_case_username(self) -> None:
+        # FreeIPA stores usernames lowercased, so a typed "Member1" is the member "member1".
+        login_as_freeipa(self.client, "sponsor1")
+
+        sponsor = FreeIPAUser("sponsor1", {"uid": ["sponsor1"], "memberof_group": []})
+        group = FreeIPAGroup(
+            "testgroup",
+            {
+                "cn": ["testgroup"],
+                "description": [""],
+                "member_user": ["member1"],
+                "member_group": [],
+                "membermanager_user": ["sponsor1"],
+                "membermanager_group": [],
+                "objectclass": ["fasgroup"],
+            },
+        )
+        group.add_sponsor = MagicMock()
+
+        with (
+            patch("core.freeipa.user.FreeIPAUser.get", return_value=sponsor),
+            patch("core.freeipa.group.FreeIPAGroup.get", return_value=group),
+        ):
+            resp = self.client.post(
+                reverse("api-group-action", args=["testgroup"]),
+                data=json.dumps({"action": "promote_member", "username": " Member1 "}),
+                content_type="application/json",
+                HTTP_ACCEPT="application/json",
+            )
+
+        self.assertEqual(resp.status_code, 200, resp.json())
+        group.add_sponsor.assert_called_once_with("member1")
+
     def test_sponsor_can_demote_other_sponsor(self) -> None:
-        self._login_as_freeipa("sponsor1")
+        login_as_freeipa(self.client, "sponsor1")
 
         sponsor = FreeIPAUser("sponsor1", {"uid": ["sponsor1"], "memberof_group": []})
         group = FreeIPAGroup(

@@ -7,13 +7,13 @@ from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
 from core.models import MembershipType
-from core.tests.utils_test_data import ensure_core_categories
+from core.tests.utils_test_data import ensure_core_categories, login_as_freeipa
 
 
 class Plan091Bootstrap44ValidationSmokeQaTests(TestCase):
-    def _payload_from_html(self, html: str, script_attr: str) -> dict[str, object]:
+    def _payload_from_html(self, html: str, script_id: str) -> dict[str, object]:
         match = re.search(
-            rf'<script type="application/json" {script_attr}>(.*?)</script>',
+            rf'<script id="{script_id}" type="application/json">(.*?)</script>',
             html,
             re.DOTALL,
         )
@@ -41,11 +41,8 @@ class Plan091Bootstrap44ValidationSmokeQaTests(TestCase):
 
         html = resp.content.decode("utf-8")
         self.assertIn('data-register-root=""', html)
-        self.assertIn(f'data-register-api-url="{reverse("api-register-detail")}"', html)
         self.assertIn(f'data-register-submit-url="{reverse("register")}"', html)
-        self.assertIn("data-registration-initial-payload", html)
-
-        payload = self._payload_from_html(html, "data-registration-initial-payload")
+        payload = self._payload_from_html(html, "registration-initial-payload")
         self.assertTrue(payload["registration_open"])
         self.assertFalse(payload["form"]["is_bound"])
         fields = {field["name"]: field for field in payload["form"]["fields"]}
@@ -70,7 +67,7 @@ class Plan091Bootstrap44ValidationSmokeQaTests(TestCase):
         html2 = resp2.content.decode("utf-8")
         self.assertIn('data-register-root=""', html2)
 
-        payload2 = self._payload_from_html(html2, "data-registration-initial-payload")
+        payload2 = self._payload_from_html(html2, "registration-initial-payload")
         self.assertTrue(payload2["form"]["is_bound"])
         fields2 = {field["name"]: field for field in payload2["form"]["fields"]}
         self.assertIn("This field is required.", fields2["username"]["errors"])
@@ -79,13 +76,8 @@ class Plan091Bootstrap44ValidationSmokeQaTests(TestCase):
         self.assertIn("This field is required.", fields2["email"]["errors"])
         self.assertIn("You must be over 16 years old to create an account", fields2["over_16"]["errors"])
 
-    def _login_as_freeipa(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
     def test_membership_request_mirror_invalid_urls_show_bootstrap_feedback(self) -> None:
-        self._login_as_freeipa("alice")
+        login_as_freeipa(self.client, "alice")
 
         mirror_type = MembershipType.objects.enabled().filter(category_id="mirror").first()
         self.assertIsNotNone(mirror_type)
@@ -94,7 +86,7 @@ class Plan091Bootstrap44ValidationSmokeQaTests(TestCase):
         alice = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
 
         with (
-            patch("core.views_membership.FreeIPAUser.get", return_value=alice),
+            patch("core.freeipa.user.FreeIPAUser.get", return_value=alice),
             patch("core.views_membership.user.block_action_without_coc", return_value=None),
             patch("core.views_membership.user.block_action_without_country_code", return_value=None),
         ):
@@ -102,27 +94,19 @@ class Plan091Bootstrap44ValidationSmokeQaTests(TestCase):
             self.assertEqual(resp.status_code, 200)
             self.assertContains(resp, 'data-membership-request-form-root=""')
             self.assertContains(resp, f'data-membership-request-form-api-url="{reverse("api-membership-request-form-detail")}"')
-            self.assertContains(resp, f'data-membership-request-form-submit-url="{reverse("membership-request")}"')
+            self.assertContains(resp, f'data-membership-request-form-submit-url="{reverse("api-membership-request-submit")}"')
             self.assertNotContains(resp, 'id="membership-request-form"')
-            self.assertContains(resp, "core/js/form_validation_bootstrap44.js")
 
             resp2 = self.client.post(
-                reverse("membership-request"),
+                reverse("api-membership-request-submit"),
                 data={
                     "membership_type": mirror_code,
                     "q_domain": "not a url",
                     "q_pull_request": "also not a url",
                 },
-                follow=False,
             )
 
-        self.assertEqual(resp2.status_code, 200)
-        html2 = resp2.content.decode("utf-8")
-        self.assertIn('data-membership-request-form-root=""', html2)
-
-        payload2 = self._payload_from_html(html2, "data-membership-request-form-initial-payload")
-        self.assertTrue(payload2["form"]["is_bound"])
-        fields2 = {field["name"]: field for field in payload2["form"]["fields"]}
-        self.assertEqual(mirror_code, fields2["membership_type"]["value"])
-        self.assertIn("Enter a valid URL.", fields2["q_domain"]["errors"])
-        self.assertIn("Enter a valid URL.", fields2["q_pull_request"]["errors"])
+        self.assertEqual(resp2.status_code, 400)
+        errors = resp2.json()["errors"]
+        self.assertIn("Enter a valid URL.", errors["q_domain"])
+        self.assertIn("Enter a valid URL.", errors["q_pull_request"])

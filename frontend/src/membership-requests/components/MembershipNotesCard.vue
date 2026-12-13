@@ -5,26 +5,31 @@ import "./membershipNotes.css";
 
 import GuardedButton from "../../shared/components/GuardedButton.vue";
 import RepresentativeChange from "../../shared/components/RepresentativeChange.vue";
-import { formatMembershipTimestamp } from "../../shared/membershipPresentation";
+import { formatMembershipTimestamp } from "../../shared/dateFormatting";
+import { membershipRequestDetailUrl, siteLogoUrl } from "../../shared/urlTemplates";
 import { useMembershipNotes } from "../composables/useMembershipNotes";
-import { replaceTemplateToken, type ContactedEmail, type NoteEntry, type NoteGroup } from "../types";
+import { ACTION_BUBBLE_BACKGROUND, noteActionIcon, noteActionLabel, noteBubbleBackground } from "../noteActions";
+import type { ContactedEmail, NoteGroup } from "../types";
 import ContactedEmailModal from "./ContactedEmailModal.vue";
 
+// Pages only mount the card for viewers who may read the notes.
 const props = defineProps<{
   requestId: number;
   summaryUrl: string;
   detailUrl: string;
   addUrl: string;
-  csrfToken: string;
-  nextUrl: string;
-  canView: boolean;
   canWrite: boolean;
-  canVote: boolean;
-  requestDetailTemplate?: string;
   initialOpen?: boolean;
   targetType?: string;
   target?: string;
 }>();
+
+const CUSTOS_NAME = "Astra Custodia";
+const LOGO_URL = siteLogoUrl();
+const CUSTOS_BUBBLE_BORDER = "border: 1px dashed rgba(0,0,0,0.15)";
+
+// Votes belong to one request, so a user's or organization's timeline takes messages only.
+const canVote = computed(() => props.canWrite && !props.targetType);
 
 const message = ref("");
 const messagesEl = ref<HTMLElement | null>(null);
@@ -48,9 +53,6 @@ const {
   summaryUrl: props.summaryUrl,
   detailUrl: props.detailUrl,
   addUrl: props.addUrl,
-  csrfToken: props.csrfToken,
-  nextUrl: props.nextUrl,
-  canView: props.canView,
   initialOpen: props.initialOpen ?? false,
   targetType: props.targetType,
   target: props.target,
@@ -105,13 +107,13 @@ function onComposerKeydown(event: KeyboardEvent): void {
 const voteText = computed(() => summary.value?.current_user_vote ?? "");
 const canSubmitMessage = computed(() => message.value.trim().length > 0);
 const approvalBadgeClass = computed(() => {
-  if (!props.canVote) {
+  if (!canVote.value) {
     return "text-bg-success";
   }
   return voteText.value === "approve" ? "text-bg-warning" : "text-bg-success";
 });
 const disapprovalBadgeClass = computed(() => {
-  if (!props.canVote) {
+  if (!canVote.value) {
     return "text-bg-danger";
   }
   return voteText.value === "disapprove" ? "text-bg-warning" : "text-bg-danger";
@@ -138,103 +140,50 @@ const noteCountTitle = computed(() => {
 });
 const approvalsLabel = computed(() => (summary.value === null ? "..." : String(summary.value.approvals ?? 0)));
 const disapprovalsLabel = computed(() => (summary.value === null ? "..." : String(summary.value.disapprovals ?? 0)));
-const contactedEmailEntries = computed(() => {
-  const entries: Array<{ key: string; contactedEmail: ContactedEmail }> = [];
-  const seen = new Set<string>();
-
+// One modal per email, however many notes record it.
+const contactedEmails = computed(() => {
+  const emails = new Map<number, ContactedEmail>();
   for (const group of details.value?.groups ?? []) {
-    for (const entry of group.entries ?? []) {
-      if (!entry.contacted_email) {
-        continue;
+    for (const entry of group.entries) {
+      if (entry.contacted_email) {
+        emails.set(entry.contacted_email.email_id, entry.contacted_email);
       }
-      const modalId = entryModalId(entry);
-      if (seen.has(modalId)) {
-        continue;
-      }
-      seen.add(modalId);
-      entries.push({
-        key: `${modalId}-${entry.note_id ?? entry.label ?? entries.length}`,
-        contactedEmail: entry.contacted_email,
-      });
     }
   }
-
-  return entries;
+  return [...emails.values()];
 });
 
-function entryModalId(entry: NoteEntry): string {
-  return `membership-email-modal-${props.requestId}-${entry.contacted_email?.email_id ?? 'email'}`;
+function emailModalId(contactedEmail: ContactedEmail): string {
+  return `membership-email-modal-${props.requestId}-${contactedEmail.email_id}`;
 }
 
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/\"/g, "&quot;")
-    .replace(/'/g, "&#39;");
+function groupName(group: NoteGroup): string {
+  return group.is_custos ? CUSTOS_NAME : group.username;
 }
 
-function formatLineBreaks(value: string): string {
-  return escapeHtml(value).replace(/\r\n|\r|\n/g, "<br>");
-}
-
-function bubbleStyle(entry: NoteEntry): string | undefined {
-  if (!entry.bubble_style && !entry.is_custos) {
-    return undefined;
+function groupAvatar(group: NoteGroup): { src: string; class: string; style?: string; alt: string } {
+  if (group.is_custos) {
+    return { src: LOGO_URL, class: "direct-chat-img", style: "object-fit: cover; background: #fff;", alt: CUSTOS_NAME };
   }
-  const parts: string[] = [];
-  if (entry.bubble_style) {
-    parts.push(entry.bubble_style.trim().replace(/;$/, ""));
+  const avatarUrl = details.value?.avatar_urls[group.username.toLowerCase()];
+  if (avatarUrl) {
+    return { src: avatarUrl, class: "direct-chat-img rounded-circle", style: "object-fit:cover;", alt: "User Avatar" };
   }
-  if (entry.is_custos) {
-    parts.push("border: 1px dashed rgba(0,0,0,0.15)");
-  }
-  return parts.join("; ");
+  return { src: LOGO_URL, class: "direct-chat-img", alt: "user image" };
 }
 
-function groupAvatar(group: NoteGroup): string {
-  return group.avatar_url || "/static/core/images/almalinux-logo.svg";
+// System notes get a dashed border; other people's messages get their author's colour.
+function bubbleStyle(group: NoteGroup, background: string): string {
+  const style = `--bubble-bg: ${background}`;
+  return group.is_custos ? `${style}; ${CUSTOS_BUBBLE_BORDER}` : style;
 }
 
-function groupAvatarClass(group: NoteGroup): string {
-  if (group.avatar_url) {
-    return group.avatar_kind === "user" ? "direct-chat-img rounded-circle" : "direct-chat-img";
-  }
-  return "direct-chat-img";
-}
-
-function groupAvatarStyle(group: NoteGroup): string | undefined {
-  if (!group.avatar_url) {
-    return undefined;
-  }
-  if (group.avatar_kind === "user") {
-    return "object-fit:cover;";
-  }
-  return "object-fit: cover; background: #fff;";
-}
-
-function groupAvatarAlt(group: NoteGroup): string {
-  if (!group.avatar_url) {
-    return "user image";
-  }
-  return group.avatar_kind === "user" ? "User Avatar" : "Astra Custodia";
-}
-
+// Only a user's or organization's timeline (targetType set) spans requests, so only it links to them.
 function membershipRequestHref(group: NoteGroup): string {
-  if (!props.requestDetailTemplate || group.membership_request_id === undefined) {
+  if (!props.targetType || group.membership_request_id === undefined) {
     return "";
   }
-  return replaceTemplateToken(props.requestDetailTemplate, "__request_id__", group.membership_request_id);
-}
-
-// Same profile route as WidgetUser; the notes card is embedded in pages that don't bootstrap a profile URL template.
-function userProfileHref(username: string): string {
-  return `/user/${encodeURIComponent(username)}/`;
-}
-
-function groupTimestampLabel(group: NoteGroup): string {
-  return formatMembershipTimestamp(group.timestamp ?? null) || group.timestamp_display;
+  return membershipRequestDetailUrl(group.membership_request_id);
 }
 </script>
 
@@ -292,62 +241,65 @@ function groupTimestampLabel(group: NoteGroup): string {
           <div v-else-if="details?.groups.length">
             <div
               v-for="(group, groupIndex) in details.groups"
-              :key="`${group.username}-${group.timestamp ?? group.timestamp_display}`"
+              :key="`${group.username}-${group.timestamp}`"
               class="direct-chat-msg"
               :class="{ end: group.is_self, 'mb-3': groupIndex + 1 < details.groups.length }"
             >
               <div class="direct-chat-infos clearfix">
                 <template v-if="group.is_self">
-                  <span class="direct-chat-name float-end">{{ group.display_username }}</span>
+                  <span class="direct-chat-name float-end">{{ groupName(group) }}</span>
                   <span class="direct-chat-timestamp float-start">
-                    {{ groupTimestampLabel(group) }}
+                    {{ formatMembershipTimestamp(group.timestamp) }}
                     <a v-if="group.membership_request_id && membershipRequestHref(group)" :href="membershipRequestHref(group)" class="text-muted ms-1">(req. #{{ group.membership_request_id }})</a>
                   </span>
                 </template>
                 <template v-else>
-                  <span class="direct-chat-name float-start">{{ group.display_username }}</span>
+                  <span class="direct-chat-name float-start">{{ groupName(group) }}</span>
                   <span class="direct-chat-timestamp float-end">
                     <a v-if="group.membership_request_id && membershipRequestHref(group)" :href="membershipRequestHref(group)" class="text-muted me-1">(req. #{{ group.membership_request_id }})</a>
-                    {{ groupTimestampLabel(group) }}
+                    {{ formatMembershipTimestamp(group.timestamp) }}
                   </span>
                 </template>
               </div>
-              <img :class="groupAvatarClass(group)" :src="groupAvatar(group)" :alt="groupAvatarAlt(group)" :style="groupAvatarStyle(group)">
+              <img v-bind="groupAvatar(group)">
               <div class="membership-notes-bubbles">
-                <div v-for="entry in group.entries" :key="`${group.username}-${entry.note_id ?? entry.label ?? entry.rendered_html}`">
+                <div v-for="entry in group.entries" :key="`${entry.kind}-${entry.note_id}`">
                   <div
-                    v-if="entry.kind === 'message' && !entry.is_self && entry.bubble_style"
-                    class="direct-chat-text membership-notes-bubble"
-                    :style="bubbleStyle(entry)"
+                    v-if="entry.kind === 'message' && group.is_self"
+                    class="direct-chat-text membership-notes-self-bubble"
                     v-html="entry.rendered_html"
                   ></div>
                   <div
                     v-else-if="entry.kind === 'message'"
-                    class="direct-chat-text"
-                    :class="{ 'membership-notes-self-bubble': entry.is_self }"
+                    class="direct-chat-text membership-notes-bubble"
+                    :style="bubbleStyle(group, noteBubbleBackground(group.username, group.is_custos))"
                     v-html="entry.rendered_html"
                   ></div>
-                  <div v-else class="direct-chat-text membership-notes-bubble bg-light text-dark" :style="bubbleStyle(entry)">
-                    <i class="fas me-1" :class="entry.icon || 'fa-bolt'"></i>
-                    {{ entry.label || '' }}
+                  <div
+                    v-else-if="entry.action"
+                    class="direct-chat-text membership-notes-bubble bg-light text-dark"
+                    :style="bubbleStyle(group, ACTION_BUBBLE_BACKGROUND)"
+                  >
+                    <i class="fas me-1" :class="noteActionIcon(entry.action)"></i>
+                    {{ noteActionLabel(entry.action) }}
                     <button
                       v-if="entry.contacted_email"
                       type="button"
                       class="btn btn-link btn-sm p-0 ms-2"
                       data-bs-toggle="modal"
                       aria-label="View email"
-                      :data-bs-target="`#${entryModalId(entry)}`"
+                      :data-bs-target="`#${emailModalId(entry.contacted_email)}`"
                     >View email</button>
-                    <div v-if="entry.representative" class="small">
-                      <RepresentativeChange v-bind="entry.representative" :profile-href="userProfileHref" />
+                    <div v-if="entry.action.type === 'representative_changed'" class="small">
+                      <RepresentativeChange :old="entry.action.old ?? ''" :new="entry.action.new ?? ''" />
                     </div>
                     <div v-if="entry.request_resubmitted_diff_rows?.length" class="mt-2">
                       <details v-for="diffRow in entry.request_resubmitted_diff_rows" :key="diffRow.question" class="mt-1">
                         <summary>{{ diffRow.question }}</summary>
                         <div class="small text-muted mt-2">Previous response</div>
-                        <div data-request-resubmitted-old v-html="formatLineBreaks(diffRow.old_value)"></div>
+                        <div data-request-resubmitted-old style="white-space: pre-line;">{{ diffRow.old_value }}</div>
                         <div class="small text-muted mt-2">Updated response</div>
-                        <div data-request-resubmitted-new v-html="formatLineBreaks(diffRow.new_value)"></div>
+                        <div data-request-resubmitted-new style="white-space: pre-line;">{{ diffRow.new_value }}</div>
                       </details>
                     </div>
                   </div>
@@ -415,10 +367,10 @@ function groupTimestampLabel(group: NoteGroup): string {
     </div>
     <div :id="`membership-notes-modals-${requestId}`" :data-membership-notes-modals="String(requestId)">
       <ContactedEmailModal
-        v-for="modalEntry in contactedEmailEntries"
-        :key="modalEntry.key"
-        :request-id="requestId"
-        :contacted-email="modalEntry.contactedEmail"
+        v-for="contactedEmail in contactedEmails"
+        :key="contactedEmail.email_id"
+        :modal-id="emailModalId(contactedEmail)"
+        :contacted-email="contactedEmail"
       />
     </div>
   </div>

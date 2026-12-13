@@ -18,7 +18,7 @@ class DegradedFreeIPAUserTests(TestCase):
         self.assertEqual(user.displayname, "")
         self.assertEqual(user.fasstatusnote, "")
         self.assertEqual(user.groups_list, [])
-        self.assertEqual(user.timezone, "")
+        self.assertIsNone(user.timezone)
 
         self.assertFalse(user.is_staff)
         self.assertFalse(user.is_superuser)

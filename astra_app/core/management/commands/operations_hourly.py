@@ -10,5 +10,5 @@ class Command(OperationsCommand):
     def jobs(self, *, force: bool, dry_run: bool) -> OperationJobs:
         return (
             ("membership_mirror_validation", {"force": force, "dry_run": dry_run}),
-            ("election_lifecycle_automation", {"force": force, "dry_run": dry_run}),
+            ("election_lifecycle_automation", {"dry_run": dry_run}),
         )

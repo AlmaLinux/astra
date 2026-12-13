@@ -1,5 +1,8 @@
 import { ref, type Ref } from "vue";
 
+import { useLatestRequest } from "../../shared/composables/useLatestRequest";
+import { getJson, HttpError } from "../../shared/http";
+
 import type {
   MembershipStatsBootstrap,
   SummaryData,
@@ -31,7 +34,7 @@ export interface MembershipStatsState {
   activeMembershipsCharts: Ref<ActiveMembershipsChartsData | null>;
   currentDays: Ref<DaysPreset>;
   isLoading: Ref<boolean>;
-  error: Ref<string | null>;
+  error: Ref<string>;
   load: (days: DaysPreset) => Promise<void>;
 }
 
@@ -42,59 +45,31 @@ export function useMembershipStats(bootstrap: MembershipStatsBootstrap): Members
   const retentionCharts = ref<RetentionChartsData | null>(null);
   const activeMembershipsCharts = ref<ActiveMembershipsChartsData | null>(null);
   const currentDays = ref<DaysPreset>(isDaysPreset(bootstrap.currentDays) ? bootstrap.currentDays : "365");
-  const isLoading = ref(false);
-  const error = ref<string | null>(null);
+  const { isLoading, error, run } = useLatestRequest();
 
   async function load(days: DaysPreset): Promise<void> {
-    isLoading.value = true;
-    error.value = null;
     currentDays.value = days;
-
     const daysQuery = `?days=${days}`;
 
-    try {
-      const [summaryResp, compositionResp, trendsResp, retentionResp, activeMembershipsResp] = await Promise.all([
-        fetch(`${bootstrap.apiSummaryUrl}${daysQuery}`),
-        fetch(bootstrap.apiCompositionUrl),
-        fetch(`${bootstrap.apiTrendsUrl}${daysQuery}`),
-        fetch(bootstrap.apiRetentionUrl),
-        fetch(`${bootstrap.apiActiveMembershipsUrl}${daysQuery}`),
-      ]);
-
-      if (!summaryResp.ok || !compositionResp.ok || !trendsResp.ok || !retentionResp.ok || !activeMembershipsResp.ok) {
-        error.value = "Failed to load statistics. Please try again.";
-        return;
-      }
-
-      const [summaryData, compositionData, trendsData, retentionData, activeMembershipsData] = await Promise.all([
-        summaryResp.json() as Promise<{ summary: SummaryData }>,
-        compositionResp.json() as Promise<{ charts: CompositionChartsApiData }>,
-        trendsResp.json() as Promise<{
-          charts: TrendsChartsApiData;
-          period_bucket: PeriodBucket;
-          chart_period_buckets: TrendsChartPeriodBuckets;
-        }>,
-        retentionResp.json() as Promise<{ charts: RetentionChartsApiData; period_bucket: PeriodBucket }>,
-        activeMembershipsResp.json() as Promise<{ charts: ActiveMembershipsChartsApiData; period_bucket: PeriodBucket }>,
-      ]);
-
-      summary.value = summaryData.summary;
-      compositionCharts.value = compositionChartsFromApi(compositionData.charts);
-      trendsCharts.value = trendsChartsFromApi(
-        trendsData.charts,
-        trendsData.period_bucket,
-        trendsData.chart_period_buckets,
-      );
-      retentionCharts.value = retentionChartsFromApi(retentionData.charts, retentionData.period_bucket);
-      activeMembershipsCharts.value = activeMembershipsChartsFromApi(
-        activeMembershipsData.charts,
-        activeMembershipsData.period_bucket,
-      );
-    } catch {
-      error.value = "Network error loading statistics.";
-    } finally {
-      isLoading.value = false;
-    }
+    await run(
+      () => Promise.all([
+        getJson<{ summary: SummaryData }>(`${bootstrap.apiSummaryUrl}${daysQuery}`),
+        getJson<{ charts: CompositionChartsApiData }>(bootstrap.apiCompositionUrl),
+        getJson<{ charts: TrendsChartsApiData; period_bucket: PeriodBucket; chart_period_buckets: TrendsChartPeriodBuckets }>(
+          `${bootstrap.apiTrendsUrl}${daysQuery}`,
+        ),
+        getJson<{ charts: RetentionChartsApiData; period_bucket: PeriodBucket }>(bootstrap.apiRetentionUrl),
+        getJson<{ charts: ActiveMembershipsChartsApiData; period_bucket: PeriodBucket }>(`${bootstrap.apiActiveMembershipsUrl}${daysQuery}`),
+      ]),
+      ([summaryData, compositionData, trendsData, retentionData, activeMembershipsData]) => {
+        summary.value = summaryData.summary;
+        compositionCharts.value = compositionChartsFromApi(compositionData.charts);
+        trendsCharts.value = trendsChartsFromApi(trendsData.charts, trendsData.period_bucket, trendsData.chart_period_buckets);
+        retentionCharts.value = retentionChartsFromApi(retentionData.charts, retentionData.period_bucket);
+        activeMembershipsCharts.value = activeMembershipsChartsFromApi(activeMembershipsData.charts, activeMembershipsData.period_bucket);
+      },
+      (caught) => (caught instanceof HttpError ? "Failed to load statistics. Please try again." : "Network error loading statistics."),
+    );
   }
 
   return {

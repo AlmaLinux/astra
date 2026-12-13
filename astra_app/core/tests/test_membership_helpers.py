@@ -1,5 +1,4 @@
 import datetime
-from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.test import TestCase, override_settings
@@ -7,19 +6,18 @@ from django.utils import timezone
 
 from core.freeipa.user import FreeIPAUser
 from core.membership import (
-    FreeIPACallerMode,
     FreeIPAGroupRemovalOutcome,
     FreeIPAMissingUserPolicy,
     FreeIPARepresentativeSyncError,
     FreeIPARepresentativeSyncJournal,
-    build_pending_request_context,
+    MembershipRequestEligibility,
     compute_membership_requestability_context,
     expiring_soon_cutoff,
     get_expiring_memberships,
     get_membership_request_eligibility,
     get_valid_memberships,
-    membership_target_filter,
-    remove_user_from_group,
+    membership_panel,
+    membership_target_identity,
     remove_user_from_group_if_present,
     resolve_request_ids_by_membership_type,
     rollback_organization_representative_groups,
@@ -33,7 +31,7 @@ from core.models import (
     MembershipTypeCategory,
     Organization,
 )
-from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories
+from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories, patch_freeipa_users
 
 
 class MembershipHelperTests(TestCase):
@@ -41,23 +39,23 @@ class MembershipHelperTests(TestCase):
         super().setUp()
         ensure_core_categories()
 
-    def test_membership_target_filter_enforces_exactly_one_target(self) -> None:
+    def test_membership_target_identity_enforces_exactly_one_target(self) -> None:
         org = Organization.objects.create(name="Acme", representative="bob")
 
         with self.assertRaises(ValueError):
-            membership_target_filter()
+            membership_target_identity()
 
         with self.assertRaises(ValueError):
-            membership_target_filter(username="alice", organization=org)
+            membership_target_identity(username="alice", organization=org)
 
-        self.assertIsNone(membership_target_filter(username=""))
+        self.assertIsNone(membership_target_identity(username=""))
         self.assertEqual(
-            membership_target_filter(username="alice"),
+            membership_target_identity(username="alice").for_membership_filter(),
             {"target_username": "alice"},
         )
         self.assertEqual(
-            membership_target_filter(organization=org),
-            {"target_organization": org},
+            membership_target_identity(organization=org).for_membership_filter(),
+            {"target_organization_id": org.pk},
         )
 
     def test_compute_membership_requestability_context_blocks_held_types_and_hides_request_any_for_held_categories(
@@ -116,17 +114,15 @@ class MembershipHelperTests(TestCase):
             },
         )
 
-        eligibility = {
-            "valid_membership_type_codes": set(),
-            "extendable_membership_type_codes": set(),
-            "blocked_membership_type_codes": {"gold"},
-            "pending_membership_category_ids": set(),
-        }
+        eligibility = MembershipRequestEligibility(
+            blocked_membership_type_codes={"gold"},
+            pending_membership_category_ids=set(),
+        )
         org = Organization.objects.create(name="Req Org", representative="bob")
 
         context = compute_membership_requestability_context(
             organization=org,
-            eligibility=SimpleNamespace(**eligibility),
+            eligibility=eligibility,
             held_category_ids={"sponsorship", "mirror"},
         )
         # Other tiers stay requestable (the tier-change CTA uses them), but every one sits in a
@@ -142,7 +138,7 @@ class MembershipHelperTests(TestCase):
 
         context_with_open_category = compute_membership_requestability_context(
             organization=org,
-            eligibility=SimpleNamespace(**eligibility),
+            eligibility=eligibility,
             held_category_ids={"sponsorship"},
         )
         self.assertTrue(context_with_open_category.membership_can_request_any)
@@ -156,9 +152,7 @@ class MembershipHelperTests(TestCase):
 
         user_context = compute_membership_requestability_context(
             username="alice",
-            eligibility=SimpleNamespace(
-                valid_membership_type_codes=set(),
-                extendable_membership_type_codes=set(),
+            eligibility=MembershipRequestEligibility(
                 blocked_membership_type_codes={"individual"},
                 pending_membership_category_ids=set(),
             ),
@@ -197,17 +191,7 @@ class MembershipHelperTests(TestCase):
             expires_at=FAR_FUTURE,
         )
 
-        context = compute_membership_requestability_context(
-            organization=org,
-            eligibility=SimpleNamespace(
-                valid_membership_type_codes=set(),
-                extendable_membership_type_codes=set(),
-                blocked_membership_type_codes={"silver"},
-                pending_membership_category_ids=set(),
-            ),
-        )
-
-        self.assertFalse(context.membership_can_request_any)
+        self.assertFalse(membership_panel(organization=org).can_request_any)
 
     def test_sync_representative_groups_raise_mode_exposes_partial_journal(self) -> None:
         old_user = FreeIPAUser("old", {"uid": ["old"], "memberof_group": ["g1", "g2"]})
@@ -227,21 +211,17 @@ class MembershipHelperTests(TestCase):
                     old_representative="old",
                     new_representative="new",
                     group_cns=("g1", "g2"),
-                    caller_mode=FreeIPACallerMode.raise_on_error,
-                    missing_user_policy=FreeIPAMissingUserPolicy.treat_as_error,
                 )
 
         self.assertEqual(remove_mock.call_count, 2)
-        self.assertIn("g2", ctx.exception.result.failed_group_cns)
-        self.assertIn("g1", ctx.exception.result.journal.new_added_group_cns)
-        self.assertIn("g2", ctx.exception.result.journal.old_removed_group_cns)
+        self.assertIn("g2", ctx.exception.failure_details)
+        self.assertIn("g1", ctx.exception.journal.new_added_group_cns)
+        self.assertIn("g2", ctx.exception.journal.old_removed_group_cns)
 
     def test_rollback_representative_groups_scoped_to_journal_only(self) -> None:
         old_user = FreeIPAUser("old", {"uid": ["old"], "memberof_group": []})
         new_user = FreeIPAUser("new", {"uid": ["new"], "memberof_group": []})
         journal = FreeIPARepresentativeSyncJournal(
-            targeted_group_cns=("g1", "g2", "g3"),
-            skipped_group_cns=(),
             old_removed_group_cns=("g2",),
             new_added_group_cns=("g1",),
         )
@@ -263,12 +243,7 @@ class MembershipHelperTests(TestCase):
         self.assertEqual(add_mock.call_args.kwargs["group_name"], "g2")
 
     def test_remove_user_from_group_if_present_blank_is_noop(self) -> None:
-        outcome = remove_user_from_group_if_present(
-            username="",
-            group_cn="",
-            caller_mode=FreeIPACallerMode.best_effort,
-            missing_user_policy=FreeIPAMissingUserPolicy.treat_as_noop,
-        )
+        outcome = remove_user_from_group_if_present(username="", group_cn="")
         self.assertEqual(outcome, FreeIPAGroupRemovalOutcome.noop_blank_input)
 
     def test_sync_organization_representative_membership_groups_continues_after_cleanup_failure(self) -> None:
@@ -290,25 +265,39 @@ class MembershipHelperTests(TestCase):
                 old_group_cn_to_remove="almalinux-gold",
                 membership_request_id=42,
                 log_prefix="test_sync",
-                caller_mode=FreeIPACallerMode.raise_on_error,
-                missing_user_policy=FreeIPAMissingUserPolicy.treat_as_error,
             )
 
-        remove_mock.assert_called_once_with(
-            username="bob",
-            group_cn="almalinux-gold",
-            caller_mode=FreeIPACallerMode.raise_on_error,
-            missing_user_policy=FreeIPAMissingUserPolicy.treat_as_error,
-        )
+        remove_mock.assert_called_once_with(username="bob", group_cn="almalinux-gold")
         sync_mock.assert_called_once_with(
             old_representative="",
             new_representative="bob",
             group_cns=("almalinux-platinum",),
-            caller_mode=FreeIPACallerMode.raise_on_error,
-            missing_user_policy=FreeIPAMissingUserPolicy.treat_as_error,
         )
 
-    def test_build_pending_request_context_returns_entries_and_category_index(self) -> None:
+    def test_sync_organization_representative_membership_groups_logs_real_add_failure_as_error(self) -> None:
+        from core.membership import sync_organization_representative_membership_groups
+
+        bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": []})
+        # FreeIPA's own wording for an add that did not take effect: it contains "not" and
+        # "member", which once made it look like a harmless no-op.
+        failure = RuntimeError("reported success but membership not present after refresh")
+
+        with (
+            patch("core.membership.FreeIPAUser.get", return_value=bob),
+            patch.object(FreeIPAUser, "add_to_group", autospec=True, side_effect=failure),
+            self.assertLogs("core.membership", level="ERROR") as logs,
+        ):
+            sync_organization_representative_membership_groups(
+                representative_username="bob",
+                group_cns=("almalinux-platinum",),
+                old_group_cn_to_remove=None,
+                membership_request_id=42,
+                log_prefix="test_sync",
+            )
+
+        self.assertIn("representative sync failed", "\n".join(logs.output))
+
+    def test_membership_panel_lists_open_requests_and_blocks_tier_change_in_their_category(self) -> None:
         MembershipTypeCategory.objects.update_or_create(
             pk="sponsorship",
             defaults={"is_organization": True, "sort_order": 1},
@@ -346,18 +335,21 @@ class MembershipHelperTests(TestCase):
             },
         )
 
+        MembershipType.objects.filter(code__in=["gold", "silver", "mirror"]).update(group_cn="almalinux-tier")
+
         org = Organization.objects.create(name="Context Org", representative="bob")
-        first = MembershipRequest.objects.create(
+        Membership.objects.create(target_organization=org, membership_type_id="silver", expires_at=FAR_FUTURE)
+        upgrade = MembershipRequest.objects.create(
             requested_username="",
             requested_organization=org,
             membership_type_id="gold",
-            status=MembershipRequest.Status.pending,
+            status=MembershipRequest.Status.on_hold,
         )
         MembershipRequest.objects.create(
             requested_username="",
             requested_organization=org,
-            membership_type_id="silver",
-            status=MembershipRequest.Status.on_hold,
+            membership_type_id="mirror",
+            status=MembershipRequest.Status.rejected,
         )
         mirror = MembershipRequest.objects.create(
             requested_username="",
@@ -366,18 +358,13 @@ class MembershipHelperTests(TestCase):
             status=MembershipRequest.Status.pending,
         )
 
-        ordered = list(
-            MembershipRequest.objects.select_related("membership_type", "requested_organization")
-            .filter(requested_organization=org)
-            .order_by("requested_at", "pk")
-        )
+        panel = membership_panel(organization=org)
 
-        context = build_pending_request_context(ordered, is_organization=True)
-
-        self.assertEqual(len(context.entries), 3)
-        self.assertEqual(context.category_ids, {"sponsorship", "mirror"})
-        self.assertEqual(context.by_category["sponsorship"]["request_id"], first.pk)
-        self.assertEqual(context.by_category["mirror"]["request_id"], mirror.pk)
+        self.assertEqual(panel.pending_requests, [upgrade, mirror])
+        [entry] = panel.entries
+        self.assertEqual(entry.membership.membership_type_id, "silver")
+        self.assertTrue(entry.has_pending_request_in_category)
+        self.assertFalse(entry.can_request_tier_change)
 
     def test_membership_queryset_active_excludes_exact_expiry_boundary(self) -> None:
         MembershipType.objects.update_or_create(
@@ -473,7 +460,6 @@ class MembershipHelperTests(TestCase):
         with patch("django.utils.timezone.now", autospec=True, return_value=email_sent_at):
             eligibility = get_membership_request_eligibility(username="alice")
 
-        self.assertEqual(eligibility.extendable_membership_type_codes, {"basic"})
         self.assertEqual(eligibility.blocked_membership_type_codes, set())
 
     def test_get_expiring_memberships_filters_by_window(self) -> None:
@@ -674,11 +660,12 @@ class MembershipHelperTests(TestCase):
         }
 
     def _freeipa_users(self, groups_by_username: dict[str, list[str]]):
-        users = {
-            username: FreeIPAUser(username, {"uid": [username], "memberof_group": groups})
-            for username, groups in groups_by_username.items()
-        }
-        return patch("core.membership.FreeIPAUser.get", side_effect=lambda username, **_kwargs: users.get(username))
+        return patch_freeipa_users(
+            *(
+                FreeIPAUser(username, {"uid": [username], "memberof_group": groups})
+                for username, groups in groups_by_username.items()
+            )
+        )
 
     def test_revoke_membership_group_access_removes_the_member_or_the_representative(self) -> None:
         from core.membership import revoke_membership_group_access
@@ -690,7 +677,11 @@ class MembershipHelperTests(TestCase):
                 self._freeipa_users({holder: [group_cn]}),
                 patch.object(FreeIPAUser, "remove_from_group", autospec=True) as remove_mock,
             ):
-                self.assertTrue(revoke_membership_group_access(memberships[key]))
+                self.assertTrue(
+                    revoke_membership_group_access(
+                        memberships[key], missing_user_policy=FreeIPAMissingUserPolicy.treat_as_noop
+                    )
+                )
                 remove_mock.assert_called_once()
                 self.assertEqual(remove_mock.call_args.args[0].username, holder)
                 self.assertEqual(remove_mock.call_args.kwargs["group_name"], group_cn)
@@ -706,7 +697,11 @@ class MembershipHelperTests(TestCase):
         ):
             for key in ("member", "sponsor", "groupless", "no_representative"):
                 with self.subTest(key):
-                    self.assertTrue(revoke_membership_group_access(memberships[key]))
+                    self.assertTrue(
+                        revoke_membership_group_access(
+                            memberships[key], missing_user_policy=FreeIPAMissingUserPolicy.treat_as_noop
+                        )
+                    )
         remove_mock.assert_not_called()
 
     def test_revoke_membership_group_access_reports_freeipa_failures(self) -> None:
@@ -717,31 +712,24 @@ class MembershipHelperTests(TestCase):
             self._freeipa_users({"alice": ["almalinux-individual"]}),
             patch.object(FreeIPAUser, "remove_from_group", autospec=True, side_effect=RuntimeError("FreeIPA down")),
         ):
-            self.assertFalse(revoke_membership_group_access(memberships["member"]))
+            self.assertFalse(
+                revoke_membership_group_access(
+                    memberships["member"], missing_user_policy=FreeIPAMissingUserPolicy.treat_as_noop
+                )
+            )
 
-    def test_remove_user_from_group_handles_missing_user(self) -> None:
-        with patch("core.membership.FreeIPAUser.get", return_value=None):
-            self.assertFalse(remove_user_from_group(username="alice", group_cn="example"))
+    def test_revoke_membership_group_access_fails_for_a_missing_holder_when_that_is_an_error(self) -> None:
+        from core.membership import revoke_membership_group_access
 
-    def test_remove_user_from_group_returns_false_on_error(self) -> None:
-        mock_user = SimpleNamespace(remove_from_group=lambda *args, **kwargs: None)
-
-        def _raise(*_args, **_kwargs) -> None:
-            raise RuntimeError("Boom")
-
-        mock_user.remove_from_group = _raise
-
-        with patch("core.membership.FreeIPAUser.get", return_value=mock_user):
-            self.assertFalse(remove_user_from_group(username="alice", group_cn="example"))
-
-    def test_remove_user_from_group_returns_true_on_success(self) -> None:
-        def _ok(*_args, **_kwargs) -> None:
-            return None
-
-        mock_user = SimpleNamespace(remove_from_group=_ok)
-
-        with patch("core.membership.FreeIPAUser.get", return_value=mock_user):
-            self.assertTrue(remove_user_from_group(username="alice", group_cn="example"))
+        memberships = self._revocable_memberships()
+        with self._freeipa_users({}):
+            for key in ("member", "sponsor"):
+                with self.subTest(key):
+                    self.assertFalse(
+                        revoke_membership_group_access(
+                            memberships[key], missing_user_policy=FreeIPAMissingUserPolicy.treat_as_error
+                        )
+                    )
 
     def test_resolve_request_ids_by_membership_type_for_user(self) -> None:
         MembershipType.objects.update_or_create(

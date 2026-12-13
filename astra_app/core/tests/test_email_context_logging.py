@@ -2,6 +2,7 @@ from unittest.mock import patch
 
 from django.test import SimpleTestCase
 
+from core.freeipa.user import FreeIPAUser
 from core.models import Organization
 
 
@@ -42,10 +43,23 @@ class UserEmailContextLoggingTests(SimpleTestCase):
         from core.email_context import organization_sponsor_email_context
 
         organization = Organization(name="Example Org", representative="alice")
-        representative = object()
+        representative = FreeIPAUser("alice", {"uid": ["alice"]})
 
         with patch("core.email_context.FreeIPAUser.get", return_value=representative) as get_mock:
-            with patch("core.email_context.user_email_context_from_user", return_value={}):
-                organization_sponsor_email_context(organization=organization)
+            organization_sponsor_email_context(organization=organization)
 
         get_mock.assert_called_once_with("alice", respect_privacy=False)
+
+
+class FormatEmailDatetimeTests(SimpleTestCase):
+    def test_shows_the_moment_in_the_recipient_timezone_falling_back_to_utc(self) -> None:
+        import datetime
+
+        from core.email_context import format_email_datetime
+
+        moment = datetime.datetime(2026, 3, 6, 13, 0, tzinfo=datetime.UTC)
+        self.assertEqual(format_email_datetime(moment, "Europe/Madrid"), "Mar 06, 2026 14:00 (Europe/Madrid)")
+        for unknown in (None, "", "Not/AZone"):
+            with self.subTest(tz_name=unknown):
+                self.assertEqual(format_email_datetime(moment, unknown), "Mar 06, 2026 13:00 (UTC)")
+        self.assertEqual(format_email_datetime(None, "Europe/Madrid"), "")

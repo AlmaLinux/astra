@@ -16,14 +16,19 @@ from core.models import (
     AuditLogEntry,
     Candidate,
     Election,
-    FreeIPAPermissionGrant,
     Membership,
     MembershipType,
     Organization,
     VotingCredential,
 )
 from core.permissions import ASTRA_ADD_ELECTION
-from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories
+from core.tests.utils_test_data import (
+    FAR_FUTURE,
+    ensure_core_categories,
+    grant_permission,
+    login_as_freeipa,
+    patch_freeipa_users,
+)
 
 ADMIN_USER = FreeIPAUser("admin", {"uid": ["admin"], "memberof_group": []})
 
@@ -41,8 +46,8 @@ class ElectionStartLifecycleTests(TestCase):
         super().setUp()
         ensure_core_categories()
         self.now = timezone.now()
-        self._login_as_freeipa_user("admin")
-        self._grant_manage_elections("admin")
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
         self.individual_type = MembershipType.objects.create(
             code="voter",
             name="Voter",
@@ -51,18 +56,6 @@ class ElectionStartLifecycleTests(TestCase):
             sort_order=1,
             enabled=True,
             votes=1,
-        )
-
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
-    def _grant_manage_elections(self, username: str) -> None:
-        FreeIPAPermissionGrant.objects.create(
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name=username,
-            permission=ASTRA_ADD_ELECTION,
         )
 
     def _draft_election(self, **overrides: Any) -> Election:
@@ -104,7 +97,7 @@ class ElectionStartLifecycleTests(TestCase):
 
     def _assert_start_blocked(self, response: HttpResponse, *, expected: str) -> None:
         self.assertEqual(response.status_code, 400)
-        errors = response.json()["errors"]
+        errors = response.json()["errors"]["__all__"]
         self.assertTrue(any(expected in error for error in errors), errors)
 
     def test_start_opens_election_issues_credentials_and_uses_snapshot_templates(self) -> None:
@@ -116,11 +109,8 @@ class ElectionStartLifecycleTests(TestCase):
 
         voter_user = FreeIPAUser("voter1", {"uid": ["voter1"], "memberof_group": [], "mail": ["voter1@example.com"]})
 
-        def get_user(username: str, **_: object) -> FreeIPAUser | None:
-            return {"admin": ADMIN_USER, "voter1": voter_user}.get(username)
-
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=get_user),
+            patch_freeipa_users(ADMIN_USER, voter_user),
             patch("core.freeipa.user.FreeIPAUser.warm_user_cache"),
             patch("core.mail_progress._spawn", side_effect=_run_inline),
             patch("core.elections_services.timezone.now", return_value=started_at),
@@ -334,7 +324,7 @@ class ElectionStartLifecycleTests(TestCase):
 
         nominator_errors = [
             error
-            for error in response.json()["errors"]
+            for error in response.json()["errors"]["__all__"]
             if error.startswith("One or more nominators are not eligible for this election:")
         ]
         self.assertEqual(len(nominator_errors), 1)
@@ -349,18 +339,6 @@ class StartedElectionEditRedirectTests(TestCase):
         super().setUp()
         ensure_core_categories()
 
-    def _login_as_freeipa_user(self, username: str) -> None:
-        session = self.client.session
-        session["_freeipa_username"] = username
-        session.save()
-
-    def _grant_manage_elections(self, username: str) -> None:
-        FreeIPAPermissionGrant.objects.create(
-            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-            principal_name=username,
-            permission=ASTRA_ADD_ELECTION,
-        )
-
     def _open_election(self, *, name: str) -> Election:
         now = timezone.now()
         return Election.objects.create(
@@ -373,48 +351,21 @@ class StartedElectionEditRedirectTests(TestCase):
             status=Election.Status.open,
         )
 
-    def test_started_election_edit_redirects_end_election_action(self) -> None:
+    def test_started_election_edit_redirects_to_detail_and_refuses_saves(self) -> None:
         election = self._open_election(name="Started election")
-        VotingCredential.objects.create(
-            election=election,
-            public_id=VotingCredential.generate_public_id(),
-            freeipa_username="voter1",
-            weight=1,
-        )
-        self._login_as_freeipa_user("admin")
-        self._grant_manage_elections("admin")
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=ADMIN_USER):
-            response = self.client.post(
-                reverse("election-edit", args=[election.id]),
-                data={"action": "end_election"},
-                follow=False,
-            )
-
-        self.assertRedirects(
-            response,
-            reverse("election-detail", args=[election.id]),
-            fetch_redirect_response=False,
-        )
-        election.refresh_from_db()
-        self.assertEqual(election.status, Election.Status.open)
-        self.assertEqual(VotingCredential.objects.get(election=election).freeipa_username, "voter1")
-
-    def test_started_election_edit_redirects_to_detail_without_saving(self) -> None:
-        election = self._open_election(name="Started election")
-        self._login_as_freeipa_user("admin")
-        self._grant_manage_elections("admin")
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
         detail_url = reverse("election-detail", args=[election.id])
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=ADMIN_USER):
             get_response = self.client.get(reverse("election-edit", args=[election.id]))
-            post_response = self.client.post(
-                reverse("election-edit", args=[election.id]),
-                data={"action": "save_draft", "name": "Renamed election"},
-                follow=False,
+            save_response = self.client.post(
+                reverse("api-election-save-draft", args=[election.id]),
+                data={"name": "Renamed election"},
             )
 
         self.assertRedirects(get_response, detail_url, fetch_redirect_response=False)
-        self.assertRedirects(post_response, detail_url, fetch_redirect_response=False)
+        self.assertEqual(save_response.status_code, 400)
+        self.assertFalse(save_response.json()["ok"])
         election.refresh_from_db()
         self.assertEqual(election.name, "Started election")
