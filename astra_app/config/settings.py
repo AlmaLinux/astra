@@ -134,16 +134,10 @@ SENTRY_REPLAY_SESSION_SAMPLE_RATE = _env_float("SENTRY_REPLAY_SESSION_SAMPLE_RAT
 SENTRY_REPLAY_ON_ERROR_SAMPLE_RATE = _env_float("SENTRY_REPLAY_ON_ERROR_SAMPLE_RATE", default=1.0)
 MAX_SENTRY_ENVELOPE_BYTES = _env_int("MAX_SENTRY_ENVELOPE_BYTES", default=5 * 1024 * 1024)
 if _sentry_dsn:
-    try:
-        import sentry_sdk
-        from sentry_sdk.integrations.django import DjangoIntegration
-        from sentry_sdk.integrations.logging import LoggingIntegration
-        from sentry_sdk.scrubber import DEFAULT_DENYLIST, EventScrubber
-    except ImportError as e:
-        raise ImproperlyConfigured(
-            "SENTRY_DSN is set but sentry-sdk is not installed. "
-            "Add sentry-sdk[django] to requirements."
-        ) from e
+    import sentry_sdk
+    from sentry_sdk.integrations.django import DjangoIntegration
+    from sentry_sdk.integrations.logging import LoggingIntegration
+    from sentry_sdk.scrubber import DEFAULT_DENYLIST, EventScrubber
 
     # Extend Sentry's default scrubbing lists with election/voting field names
     # so they are never sent to Sentry. Grouped by risk category per security audit.

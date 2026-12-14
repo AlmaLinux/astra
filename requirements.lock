@@ -50,7 +50,7 @@ ruff==0.17.7
 s3transfer==0.19.3
 scikit-learn==1.10.0
 scipy==1.18.1
-sentry-sdk==3.1.0
+sentry-sdk==2.78.0
 six==1.17.0
 sqlparse==0.6.1
 tablib==3.10.0
