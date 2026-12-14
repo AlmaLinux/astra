@@ -22,6 +22,7 @@
     "e2e:shell-routes": "playwright test e2e/shell-routes.spec.ts --project=chromium",
     "e2e:reports-admin": "playwright test e2e/reports-admin.spec.ts --project=chromium",
     "e2e:membership-self-service": "playwright test e2e/membership/self-service-entry.spec.ts e2e/membership/self-service-detail.spec.ts --project=chromium",
+    "e2e:theme": "playwright test e2e/theme/colour-mode.spec.ts --project=chromium",
     "e2e:wave1": "playwright test e2e/auth --project=chromium",
     "e2e:install": "playwright install chromium",
     "test": "vitest run",

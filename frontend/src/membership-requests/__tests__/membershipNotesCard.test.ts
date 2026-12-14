@@ -145,7 +145,7 @@ describe("MembershipNotesCard", () => {
     expect(wrapper.find('[data-note-action="message"]').attributes("aria-label")).toBe("Send note");
     expect(wrapper.find('[data-note-action="message"] [aria-hidden="true"]').classes()).toContain("fa-paper-plane");
     expect(wrapper.find('[role="group"][aria-label="Vote actions"]').exists()).toBe(true);
-    expect(wrapper.find('[data-note-action="vote_approve"]').classes()).toEqual(expect.arrayContaining(["btn-light", "btn-sm", "flex-fill"]));
+    expect(wrapper.find('[data-note-action="vote_approve"]').classes()).toEqual(expect.arrayContaining(["btn-outline-secondary", "btn-sm", "flex-fill"]));
 
     await wrapper.get('[data-membership-notes-toggle="10"]').trigger("click");
     await wrapper.get('[data-membership-notes-toggle="10"]').trigger("click");
@@ -417,14 +417,18 @@ describe("MembershipNotesCard", () => {
     expect(custosGroup?.find('.direct-chat-infos a[href="/membership/request/123/"]').text()).toContain("(req. #123)");
     expect(custosGroup?.find(".direct-chat-img").attributes("src")).toBe("/static/core/images/almalinux-logo.svg");
     const custosBubbles = custosGroup?.findAll(".membership-notes-bubbles .direct-chat-text") ?? [];
-    expect(custosBubbles[0]?.attributes("style")).toContain("border: 1px dashed rgba(0, 0, 0, 0.15)");
-    expect(custosBubbles[1]?.attributes("style")).toContain("--bubble-bg: #f8f9fa");
+    expect(custosBubbles[0]?.attributes("style")).toContain("border: 1px dashed var(--bs-border-color)");
+    expect(custosBubbles[0]?.attributes("style")).toContain("--bubble-fg: var(--bs-body-color)");
+    expect(custosBubbles[1]?.attributes("style")).toContain("--bubble-bg: var(--bs-tertiary-bg)");
+    expect(custosBubbles[1]?.attributes("style")).toContain("--bubble-fg: var(--bs-body-color)");
     expect(custosBubbles[1]?.text()).toContain("Request resubmitted");
     expect(custosBubbles[1]?.find("i").classes()).toContain("fa-rotate-right");
 
     // Avatars are keyed by lowercased username; another author's bubble takes their colour.
     expect(bobGroup?.find(".direct-chat-img").attributes("src")).toBe("https://avatars.example/bob.png");
     expect(bobGroup?.find(".direct-chat-text").attributes("style")).toContain(`--bubble-bg: ${noteBubbleBackground("Bob", false)}`);
+    // A pastel author colour keeps the CSS's fixed dark text; --bs-body-color would turn white on dark.
+    expect(bobGroup?.find(".direct-chat-text").attributes("style")).not.toContain("--bubble-fg");
     const oldResponse = wrapper.get('[data-request-resubmitted-old]');
     const newResponse = wrapper.get('[data-request-resubmitted-new]');
     expect(oldResponse.element.textContent).toBe("Line one\nLine two");

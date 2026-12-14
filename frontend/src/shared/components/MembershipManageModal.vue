@@ -208,7 +208,7 @@ function terminate(): void {
           </form>
 
           <div class="mt-4 pt-3 border-top">
-            <div class="border border-danger rounded p-3 bg-light">
+            <div class="border border-danger rounded p-3 bg-body-tertiary">
               <div class="fw-bold text-danger mb-1">Danger zone</div>
               <div class="small text-muted mb-3">Ends this membership early.</div>
 

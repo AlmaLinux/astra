@@ -176,7 +176,7 @@ onBeforeUnmount(() => {
                     <p class="text-muted">
                       Copy/paste the block below into <strong><a :href="bootstrap.verifyBallotHashUrl" download>verify-ballot-hash.py</a></strong>. It includes the election ID, candidate username-to-ID mapping, and where to find your voting credential. You still need to enter your own vote choices in the script (vote choices are secret and are not shown on this page).
                     </p>
-                    <pre class="bg-light p-3"><code>{{ buildVerificationSnippet(result.election, result.candidates) }}</code></pre>
+                    <pre class="bg-body-tertiary text-body p-3"><code>{{ buildVerificationSnippet(result.election, result.candidates) }}</code></pre>
                   </template>
                 </div>
               </div>

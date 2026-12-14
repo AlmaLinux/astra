@@ -2,6 +2,7 @@ import { mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 
+import { seriesColor } from "../../shared/chartPalette";
 import MembershipStatsPage from "../MembershipStatsPage.vue";
 import { activeMembershipsChartsFromApi } from "../types";
 import { compositionChartsFromApi } from "../types";
@@ -380,15 +381,9 @@ describe("MembershipStatsPage", () => {
     ).toBe("Individual: 30 (37.5%)");
   });
 
-  it("registers autocolors and applies plugin plus shared-period tooltip settings to membership stats charts", async () => {
+  it("colours every series and doughnut slice from the shared brand palette and applies shared-period tooltip settings", async () => {
     const chartCtor = vi.fn(() => ({ update: vi.fn(), destroy: vi.fn(), data: {} }));
-    const register = vi.fn();
-    const autocolorsPlugin = { id: "autocolors" };
-    vi.stubGlobal("Chart", Object.assign(chartCtor, { register }));
-    Object.defineProperty(window, "chartjs-plugin-autocolors", {
-      value: autocolorsPlugin,
-      configurable: true,
-    });
+    vi.stubGlobal("Chart", chartCtor);
     vi.stubGlobal("fetch", makeSuccessfulFetch());
 
     mount(MembershipStatsPage, { props: { bootstrap: BOOTSTRAP } });
@@ -396,16 +391,18 @@ describe("MembershipStatsPage", () => {
     await flushPromises();
     await flushPromises();
 
-    expect(register).toHaveBeenCalledWith(autocolorsPlugin);
-
-    for (const config of chartCtor.mock.calls.map((call) => call[1])) {
-      expect(config?.options?.plugins?.autocolors).toBeTruthy();
-    }
-
-    const doughnutConfigs = chartCtor.mock.calls.map((call) => call[1]).filter((config) => config?.type === "doughnut");
+    const configs = chartCtor.mock.calls.map((call) => call[1]);
+    const doughnutConfigs = configs.filter((config) => config?.type === "doughnut");
     expect(doughnutConfigs.length).toBeGreaterThan(0);
     for (const config of doughnutConfigs) {
-      expect(config?.options?.plugins?.autocolors).toMatchObject({ mode: "data" });
+      const [dataset] = config.data.datasets;
+      expect(dataset.backgroundColor).toEqual(config.data.labels.map((_: string, index: number) => seriesColor(index)));
+    }
+    for (const config of configs.filter((config) => config?.type !== "doughnut")) {
+      config.data.datasets.forEach((dataset: { backgroundColor: string; borderColor: string }, index: number) => {
+        expect(dataset.borderColor).toBe(seriesColor(index));
+        expect(dataset.backgroundColor).toMatch(new RegExp(`^${seriesColor(index)}`));
+      });
     }
 
     const requestsTrendConfig = chartCtor.mock.calls.find(

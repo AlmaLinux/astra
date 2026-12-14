@@ -14,7 +14,7 @@
 .select2-container--default .select2-selection--single {
   height: calc(2.25rem + 2px);
   padding: 0.375rem 0.75rem;
-  border: var(--bs-border-width) solid var(--bs-border-color);
+  border: var(--bs-border-width) solid var(--alx-input-border);
   border-radius: var(--bs-border-radius);
 }
 
@@ -35,20 +35,89 @@
 /* --- Multiple-selection variant --- */
 .select2-container--default .select2-selection--multiple {
   min-height: calc(1.5em + 0.75rem + 2px);
-  border: var(--bs-border-width) solid var(--bs-border-color);
+  border: var(--bs-border-width) solid var(--alx-input-border);
   border-radius: var(--bs-border-radius);
 }
 
-.select2-container--default.select2-container--focus .select2-selection--multiple {
-  border-color: #86b7fe;
-  box-shadow: 0 0 0 0.25rem rgba(var(--bs-primary-rgb), 0.25);
+.select2-container--default.select2-container--focus .select2-selection--multiple,
+.select2-container--default.select2-container--focus .select2-selection--single,
+.select2-container--default.select2-container--open .select2-selection--single {
+  border-color: var(--alx-primary-text);
+  box-shadow: 0 0 0 0.25rem var(--bs-focus-ring-color);
+  outline: 0;
 }
 
-/* Pill text readable on light theme. */
-.select2-container--default .select2-selection--multiple .select2-selection__choice,
-.select2-container--default .select2-selection--multiple .select2-selection__choice__display,
+/*
+ * The vendored select2 default theme hard-codes white/black/grey. Recolour it
+ * with Bootstrap variables so it follows the Light/Dark/Auto choice.
+ */
+.select2-container--default .select2-selection--single,
+.select2-container--default .select2-selection--multiple,
+.select2-dropdown {
+  background-color: var(--bs-body-bg);
+  color: var(--bs-body-color);
+}
+
+.select2-dropdown,
+.select2-container--default .select2-search--dropdown .select2-search__field {
+  border: var(--bs-border-width) solid var(--alx-input-border);
+}
+
+.select2-container--default .select2-selection--single .select2-selection__rendered,
+.select2-container--default .select2-search--inline .select2-search__field {
+  color: var(--bs-body-color);
+}
+
+.select2-container--default .select2-search--dropdown .select2-search__field {
+  background-color: var(--bs-body-bg);
+  color: var(--bs-body-color);
+}
+
+.select2-container--default .select2-selection--single .select2-selection__placeholder,
+.select2-container--default .select2-selection--multiple .select2-selection__placeholder {
+  color: var(--bs-secondary-color);
+}
+
+.select2-container--default .select2-selection--single .select2-selection__arrow b {
+  border-color: var(--bs-secondary-color) transparent transparent transparent;
+}
+
+.select2-container--default.select2-container--open .select2-selection--single .select2-selection__arrow b {
+  border-color: transparent transparent var(--bs-secondary-color) transparent;
+}
+
+.select2-container--default.select2-container--disabled .select2-selection--single,
+.select2-container--default.select2-container--disabled .select2-selection--multiple {
+  background-color: var(--bs-secondary-bg);
+}
+
+.select2-container--default .select2-selection--multiple .select2-selection__choice {
+  background-color: var(--bs-secondary-bg);
+  border: var(--bs-border-width) solid var(--bs-border-color);
+  color: var(--bs-body-color);
+}
+
 .select2-container--default .select2-selection--multiple .select2-selection__choice__remove {
-  color: #000;
+  color: var(--bs-secondary-color);
+}
+
+.select2-container--default .select2-selection--multiple .select2-selection__choice__remove:hover {
+  color: var(--bs-emphasis-color);
+}
+
+.select2-container--default .select2-results__option[aria-disabled=true] {
+  color: var(--bs-secondary-color);
+}
+
+.select2-container--default .select2-results__option[aria-selected=true] {
+  background-color: var(--bs-secondary-bg);
+  color: var(--bs-body-color);
+}
+
+/* Must follow the aria-selected rule so the hovered row stays distinct from the selected one. */
+.select2-container--default .select2-results__option--highlighted[aria-selected] {
+  background-color: var(--bs-primary-bg-subtle);
+  color: var(--bs-primary-text-emphasis);
 }
 
 .select2-results__options {

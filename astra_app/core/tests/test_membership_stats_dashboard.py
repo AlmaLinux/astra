@@ -454,7 +454,8 @@ class MembershipStatsDashboardTests(TestCase):
         self.assertContains(resp, '<script src="/static/core/vendor/chartjs/chart.umd.min.js"></script>', html=True)
         self.assertContains(resp, '<script src="/static/core/vendor/chartjs/luxon.min.js"></script>', html=True)
         self.assertContains(resp, '<script src="/static/core/vendor/chartjs/chartjs-scale-timestack.min.js"></script>', html=True)
-        self.assertContains(resp, '<script src="/static/core/vendor/chartjs/chartjs-plugin-autocolors.min.js"></script>', html=True)
+        # Series colours come from the shared theme-aware palette, not the autocolors plugin.
+        self.assertNotContains(resp, "chartjs-plugin-autocolors")
         content = resp.content.decode()
         self.assertLess(
             content.index('/static/core/vendor/chartjs/chart.umd.min.js'),
@@ -466,10 +467,6 @@ class MembershipStatsDashboardTests(TestCase):
         )
         self.assertLess(
             content.index('/static/core/vendor/chartjs/chartjs-scale-timestack.min.js'),
-            content.index('/static/core/vendor/chartjs/chartjs-plugin-autocolors.min.js'),
-        )
-        self.assertLess(
-            content.index('/static/core/vendor/chartjs/chartjs-plugin-autocolors.min.js'),
             content.index('src/entrypoints/membershipStats.ts'),
         )
 

@@ -41,19 +41,19 @@
     }
 
     table.import-preview tr.new {
-      background-color: rgba(25, 135, 84, 0.08);
+      background-color: rgba(var(--bs-success-rgb), 0.08);
     }
 
     table.import-preview tr.update {
-      background-color: rgba(255, 193, 7, 0.08);
+      background-color: rgba(var(--bs-warning-rgb), 0.08);
     }
 
     table.import-preview tr.delete {
-      background-color: rgba(220, 53, 69, 0.08);
+      background-color: rgba(var(--bs-danger-rgb), 0.08);
     }
 
     table.import-preview tr.skip {
-      background-color: rgba(0, 0, 0, 0.03);
+      background-color: var(--bs-tertiary-bg);
     }
   </style>
 {% endblock %}

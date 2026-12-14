@@ -3,6 +3,7 @@ import { nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 
 import { electionStatusLabel } from "../elections/types";
 import { getChartConstructor } from "../shared/browserGlobals";
+import { seriesColor } from "../shared/chartPalette";
 import UserNameLink from "../shared/components/UserNameLink.vue";
 import { useLatestRequest } from "../shared/composables/useLatestRequest";
 import { shiftIsoDay } from "../shared/dateFormatting";
@@ -143,8 +144,8 @@ async function renderTurnoutChart(): Promise<void> {
       datasets: [
         {
           label: "Ballots submitted",
-          backgroundColor: "rgba(60,141,188,0.9)",
-          borderColor: "rgba(60,141,188,0.8)",
+          backgroundColor: seriesColor(0),
+          borderColor: seriesColor(0),
           data: payload.counts,
         },
       ],

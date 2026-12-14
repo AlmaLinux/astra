@@ -449,8 +449,13 @@ _ADMIN_MENU_GROUPS: dict[str, list[str]] = {
     ],
 }
 
+# Light/Dark/Auto, shared with the public site through the `lte-theme` localStorage key.
+JAZZMIN_UI_TWEAKS = {"default_theme_mode": "auto"}
+
 JAZZMIN_SETTINGS = {
     "site_title": "AlmaLinux Astra",
+    # Jazzmin reads this one from settings, not tweaks; it also shows its change-form layout picker.
+    "show_theme_chooser": True,
     "custom_css": "core/css/admin.css",
     # Jazzmin gives a custom_links key that isn't an app label a section of its own, and
     # hide_models keeps the same models out of their app's section.

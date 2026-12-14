@@ -45,6 +45,7 @@ describe("noteBubbleBackground", () => {
   it("keeps one colour per author, whatever the case, and greys system messages", () => {
     expect(noteBubbleBackground("Alice", false)).toBe(noteBubbleBackground("alice", false));
     expect(noteBubbleBackground("alice", false)).toMatch(/^#[0-9A-F]{6}$/);
-    expect(noteBubbleBackground("-", true)).toBe("#e9ecef");
+    // System messages follow the theme (a CSS variable); only author colours are fixed pastels.
+    expect(noteBubbleBackground("-", true)).toBe("var(--bs-secondary-bg)");
   });
 });

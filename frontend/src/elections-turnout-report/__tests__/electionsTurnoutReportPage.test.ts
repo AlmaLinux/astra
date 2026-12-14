@@ -1,6 +1,7 @@
 import { mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { seriesColor } from "../../shared/chartPalette";
 import ElectionsTurnoutReportPage from "../ElectionsTurnoutReportPage.vue";
 import type { ElectionsTurnoutReportBootstrap } from "../types";
 
@@ -99,10 +100,14 @@ describe("ElectionsTurnoutReportPage", () => {
           expect.objectContaining({
             label: "Turnout % (count)",
             data: [50, 0],
+            backgroundColor: seriesColor(0),
+            borderColor: seriesColor(0),
           }),
           expect.objectContaining({
             label: "Turnout % (weight)",
             data: [58.33, 0],
+            backgroundColor: seriesColor(1),
+            borderColor: seriesColor(1),
           }),
         ],
       },

@@ -38,15 +38,15 @@
               <ul class="list-group mb-3">
                 <li class="list-group-item d-flex justify-content-between align-items-center">
                   Membership types
-                  <span class="badge rounded-pill {% if reference_counts.membership_types %}text-bg-primary{% else %}text-bg-light{% endif %}">{{ reference_counts.membership_types }}</span>
+                  <span class="badge rounded-pill {% if reference_counts.membership_types %}text-bg-primary{% else %}border bg-body-secondary text-body{% endif %}">{{ reference_counts.membership_types }}</span>
                 </li>
                 <li class="list-group-item d-flex justify-content-between align-items-center">
                   Elections, including past ones
-                  <span class="badge rounded-pill {% if reference_counts.elections %}text-bg-primary{% else %}text-bg-light{% endif %}">{{ reference_counts.elections }}</span>
+                  <span class="badge rounded-pill {% if reference_counts.elections %}text-bg-primary{% else %}border bg-body-secondary text-body{% endif %}">{{ reference_counts.elections }}</span>
                 </li>
                 <li class="list-group-item d-flex justify-content-between align-items-center">
                   Permission grants
-                  <span class="badge rounded-pill {% if reference_counts.permission_grants %}text-bg-primary{% else %}text-bg-light{% endif %}">{{ reference_counts.permission_grants }}</span>
+                  <span class="badge rounded-pill {% if reference_counts.permission_grants %}text-bg-primary{% else %}border bg-body-secondary text-body{% endif %}">{{ reference_counts.permission_grants }}</span>
                 </li>
               </ul>
 

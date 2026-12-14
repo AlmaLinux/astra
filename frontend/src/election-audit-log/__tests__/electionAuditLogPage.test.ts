@@ -1,6 +1,7 @@
 import { mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { seriesColor } from "../../shared/chartPalette";
 import ElectionAuditLogPage from "../ElectionAuditLogPage.vue";
 import type { ElectionAuditBootstrap } from "../types";
 
@@ -361,8 +362,7 @@ describe("ElectionAuditLogPage", () => {
       "Round 1 · alice": "✓ alice",
     });
     expect(dataset.priority).toMatchObject({ Voters: 0, "Round 1 · alice": 1 });
-    expect(dataset.colorFrom({ raw: { from: "Voters" } })).toBe("#082336");
-    expect(dataset.colorTo({ raw: { to: "Round 1 · alice" } })).toBe("#1f77b4");
+    expect(dataset.colorTo({ raw: { to: "Round 1 · alice" } })).toBe(seriesColor(0));
   });
 
   it("renders the Sankey chart after the audit log finishes when summary data resolves first", async () => {

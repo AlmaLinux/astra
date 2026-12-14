@@ -1,6 +1,7 @@
 import { mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { seriesColor } from "../../shared/chartPalette";
 import ElectionDetailSummaryPage from "../ElectionDetailSummaryPage.vue";
 import type { ElectionDetailBootstrap, ElectionInfoPayload, ElectionManageUrls } from "../types";
 
@@ -447,6 +448,8 @@ describe("ElectionDetailSummaryPage", () => {
           datasets: [
             expect.objectContaining({
               data: [2, 0, 5, 0, 0, 0, 0, 0, 0, 0],
+              backgroundColor: seriesColor(0),
+              borderColor: seriesColor(0),
             }),
           ],
         }),

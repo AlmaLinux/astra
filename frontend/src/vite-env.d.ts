@@ -51,12 +51,13 @@ interface ChartInstance {
 // Pages pass a canvas or its 2D context, and plugin chart types (sankey) bring their own configs.
 interface ChartConstructor {
   register?: (plugin: unknown) => void;
+  defaults?: { color?: string; borderColor?: string; elements?: { arc?: { borderColor?: string } } };
+  instances?: Record<string, { update(): void }>;
   new (...args: unknown[]): ChartInstance;
 }
 
 interface Window {
   Chart?: ChartConstructor | { Chart: ChartConstructor };
-  "chartjs-plugin-autocolors"?: unknown;
   luxon?: {
     DateTime: {
       fromMillis: (value: number) => {

@@ -26,7 +26,7 @@ const props = defineProps<{
 
 const CUSTOS_NAME = "Astra Custodia";
 const LOGO_URL = siteLogoUrl();
-const CUSTOS_BUBBLE_BORDER = "border: 1px dashed rgba(0,0,0,0.15)";
+const CUSTOS_BUBBLE_BORDER = "border: 1px dashed var(--bs-border-color)";
 
 // Votes belong to one request, so a user's or organization's timeline takes messages only.
 const canVote = computed(() => props.canWrite && !props.targetType);
@@ -163,6 +163,7 @@ function groupName(group: NoteGroup): string {
 
 function groupAvatar(group: NoteGroup): { src: string; class: string; style?: string; alt: string } {
   if (group.is_custos) {
+    // The logo is transparent, so it keeps a white tile in both themes.
     return { src: LOGO_URL, class: "direct-chat-img", style: "object-fit: cover; background: #fff;", alt: CUSTOS_NAME };
   }
   const avatarUrl = details.value?.avatar_urls[group.username.toLowerCase()];
@@ -172,9 +173,10 @@ function groupAvatar(group: NoteGroup): { src: string; class: string; style?: st
   return { src: LOGO_URL, class: "direct-chat-img", alt: "user image" };
 }
 
-// System notes get a dashed border; other people's messages get their author's colour.
-function bubbleStyle(group: NoteGroup, background: string): string {
-  const style = `--bubble-bg: ${background}`;
+// System notes get a dashed border; other people's messages get their author's colour. A neutral
+// bubble follows the theme, so its text does too; author pastels keep the CSS's fixed dark text.
+function bubbleStyle(group: NoteGroup, background: string, neutral: boolean): string {
+  const style = `--bubble-bg: ${background}${neutral ? "; --bubble-fg: var(--bs-body-color)" : ""}`;
   return group.is_custos ? `${style}; ${CUSTOS_BUBBLE_BORDER}` : style;
 }
 
@@ -272,13 +274,13 @@ function membershipRequestHref(group: NoteGroup): string {
                   <div
                     v-else-if="entry.kind === 'message'"
                     class="direct-chat-text membership-notes-bubble"
-                    :style="bubbleStyle(group, noteBubbleBackground(group.username, group.is_custos))"
+                    :style="bubbleStyle(group, noteBubbleBackground(group.username, group.is_custos), group.is_custos)"
                     v-html="entry.rendered_html"
                   ></div>
                   <div
                     v-else-if="entry.action"
-                    class="direct-chat-text membership-notes-bubble bg-light text-dark"
-                    :style="bubbleStyle(group, ACTION_BUBBLE_BACKGROUND)"
+                    class="direct-chat-text membership-notes-bubble"
+                    :style="bubbleStyle(group, ACTION_BUBBLE_BACKGROUND, true)"
                   >
                     <i class="fas me-1" :class="noteActionIcon(entry.action)"></i>
                     {{ noteActionLabel(entry.action) }}
@@ -329,7 +331,7 @@ function membershipRequestHref(group: NoteGroup): string {
             ></textarea>
             <GuardedButton
               type="submit"
-              class="btn btn-light border rounded-start-0"
+              class="btn btn-outline-secondary rounded-start-0"
               data-note-action="message"
               aria-label="Send note"
               wrapper-class="d-flex"
@@ -343,7 +345,7 @@ function membershipRequestHref(group: NoteGroup): string {
           <div v-if="canVote" class="d-flex w-100 mt-1" role="group" aria-label="Vote actions">
             <button
               type="button"
-              class="btn btn-light border btn-sm flex-fill py-1"
+              class="btn btn-outline-secondary btn-sm flex-fill py-1"
               data-note-action="vote_approve"
               title="Vote to approve"
               aria-label="Vote approve"
@@ -353,7 +355,7 @@ function membershipRequestHref(group: NoteGroup): string {
             </button>
             <button
               type="button"
-              class="btn btn-light border btn-sm flex-fill py-1"
+              class="btn btn-outline-secondary btn-sm flex-fill py-1"
               data-note-action="vote_disapprove"
               title="Vote to disapprove"
               aria-label="Vote disapprove"

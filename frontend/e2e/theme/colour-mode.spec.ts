@@ -1,0 +1,123 @@
+import { expect, test } from "../support/test";
+
+import { loginViaForm } from "../support/auth";
+
+import type { Page } from "@playwright/test";
+
+const DARK_CANVAS = "rgb(0, 5, 24)";
+const LIGHT_CANVAS = "rgb(250, 245, 245)";
+
+const html = (page: Page) => page.locator("html");
+const bodyBackground = (page: Page) => page.locator("body").evaluate((el) => getComputedStyle(el).backgroundColor);
+
+async function chooseTheme(page: Page, value: "light" | "dark" | "auto"): Promise<void> {
+  await page.getByRole("button", { name: "Choose colour theme" }).click();
+  await page.locator(`[data-bs-theme-value="${value}"]`).click();
+}
+
+// As a visitor with no stored choice, the site follows my operating system's colour scheme.
+test("theme-follows-os-preference", async ({ browser }) => {
+  for (const [scheme, canvas] of [["dark", DARK_CANVAS], ["light", LIGHT_CANVAS]] as const) {
+    const context = await browser.newContext({ colorScheme: scheme });
+    const page = await context.newPage();
+    await page.goto("/login/");
+    await expect(html(page)).toHaveAttribute("data-bs-theme", scheme);
+    await expect.poll(() => bodyBackground(page)).toBe(canvas);
+    await context.close();
+  }
+});
+
+// As a user, I can pick Light/Dark/Auto: the choice applies at once, survives reloads, is shared with the Django admin,
+// and Auto hands control back to my operating system.
+test("theme-chooser-persists-choice", async ({ browser }) => {
+  const context = await browser.newContext({ colorScheme: "dark" });
+  const page = await context.newPage();
+  await page.goto("/login/");
+  await expect(html(page)).toHaveAttribute("data-bs-theme", "dark");
+
+  await chooseTheme(page, "light");
+  await expect(html(page)).toHaveAttribute("data-bs-theme", "light");
+  await expect.poll(() => bodyBackground(page)).toBe(LIGHT_CANVAS);
+
+  await page.reload();
+  await expect(html(page)).toHaveAttribute("data-bs-theme", "light");
+
+  await loginViaForm(page, "admin", "admin-password");
+  await expect(html(page)).toHaveAttribute("data-bs-theme", "light");
+  await page.goto("/admin/");
+  await expect(html(page)).toHaveAttribute("data-bs-theme", "light");
+
+  await page.goto("/");
+  await chooseTheme(page, "auto");
+  await expect(html(page)).toHaveAttribute("data-bs-theme", "dark");
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(html(page)).toHaveAttribute("data-bs-theme", "light");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(html(page)).toHaveAttribute("data-bs-theme", "dark");
+  await context.close();
+});
+
+// As a user in light mode, dropdown menus opened from the always-dark header still match the page, not the header.
+test("theme-header-menus-follow-page", async ({ browser }) => {
+  const context = await browser.newContext({ colorScheme: "light" });
+  const page = await context.newPage();
+  await loginViaForm(page, "admin", "admin-password");
+  await page.goto("/users/");
+
+  const header = page.locator("nav.app-header");
+  const menu = page.locator("#global-search-menu");
+  await expect(header).toHaveAttribute("data-bs-theme", "dark");
+  await expect(menu).toHaveAttribute("data-bs-theme", "light");
+
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(html(page)).toHaveAttribute("data-bs-theme", "dark");
+  await expect(menu).toHaveAttribute("data-bs-theme", "dark");
+
+  await chooseTheme(page, "light");
+  await expect(menu).toHaveAttribute("data-bs-theme", "light");
+  await expect(header).toHaveAttribute("data-bs-theme", "dark");
+  await context.close();
+});
+
+// As a visitor with no stored choice, the chooser says "Auto" (not the light/dark my OS happens to resolve to).
+test("theme-chooser-indicates-auto-by-default", async ({ browser }) => {
+  for (const scheme of ["dark", "light"] as const) {
+    const context = await browser.newContext({ colorScheme: scheme });
+    const page = await context.newPage();
+    await page.goto("/login/");
+    await expect(html(page)).toHaveAttribute("data-bs-theme", scheme);
+
+    const toggle = page.getByRole("button", { name: "Choose colour theme" });
+    await expect(toggle.locator("[data-lte-theme-icon]:visible")).toHaveAttribute("data-lte-theme-icon", "auto");
+    await toggle.click();
+    for (const value of ["light", "dark", "auto"] as const) {
+      await expect(page.locator(`[data-bs-theme-value="${value}"]`)).toHaveAttribute(
+        "aria-pressed",
+        value === "auto" ? "true" : "false",
+      );
+    }
+    await context.close();
+  }
+});
+
+// As a user, the chooser's toggle icon reflects the choice I made.
+test("theme-chooser-icon-shows-choice", async ({ browser }) => {
+  const context = await browser.newContext({ colorScheme: "dark" });
+  const page = await context.newPage();
+  await page.goto("/login/");
+
+  const icons = ["light", "dark", "auto"] as const;
+  const toggle = page.getByRole("button", { name: "Choose colour theme" });
+  for (const choice of ["light", "dark", "auto"] as const) {
+    await chooseTheme(page, choice);
+    for (const icon of icons) {
+      const locator = toggle.locator(`[data-lte-theme-icon="${icon}"]`);
+      if (icon === choice) {
+        await expect(locator).toBeVisible();
+      } else {
+        await expect(locator).toBeHidden();
+      }
+    }
+  }
+  await context.close();
+});

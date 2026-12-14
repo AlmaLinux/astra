@@ -2,6 +2,7 @@
 import { nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef } from "vue";
 
 import { getChartConstructor } from "../shared/browserGlobals";
+import { seriesColor } from "../shared/chartPalette";
 import { getJson } from "../shared/http";
 import type { ElectionsTurnoutReportBootstrap, ElectionsTurnoutReportResponse, ElectionsTurnoutReportRow } from "./types";
 import { electionDetailUrl } from "../shared/urlTemplates";
@@ -69,15 +70,15 @@ function renderChart(): void {
         {
           label: "Turnout % (count)",
           data: payload.count_turnout,
-          backgroundColor: "rgba(54, 162, 235, 0.7)",
-          borderColor: "rgba(54, 162, 235, 1)",
+          backgroundColor: seriesColor(0),
+          borderColor: seriesColor(0),
           borderWidth: 1,
         },
         {
           label: "Turnout % (weight)",
           data: payload.weight_turnout,
-          backgroundColor: "rgba(255, 159, 64, 0.7)",
-          borderColor: "rgba(255, 159, 64, 1)",
+          backgroundColor: seriesColor(1),
+          borderColor: seriesColor(1),
           borderWidth: 1,
         },
       ],

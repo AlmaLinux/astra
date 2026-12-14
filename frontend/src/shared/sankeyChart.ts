@@ -1,3 +1,5 @@
+import { seriesColor } from "./chartPalette";
+import { onChartThemeChange, readChartThemeColors } from "./chartTheme";
 import { plural } from "./plural";
 
 export interface SankeyFlow {
@@ -42,19 +44,6 @@ interface SankeyDatasetContext {
   dataIndex?: number;
   raw?: Partial<SankeyFlow>;
 }
-
-const palette = [
-  "#1f77b4",
-  "#ff7f0e",
-  "#2ca02c",
-  "#d62728",
-  "#9467bd",
-  "#8c564b",
-  "#e377c2",
-  "#7f7f7f",
-  "#bcbd22",
-  "#17becf",
-];
 
 function roundIndex(label: string): number {
   const match = /^Round\s+(\d+)/.exec(label);
@@ -153,7 +142,7 @@ function buildSankeyPresentation(flows: SankeyFlow[], electedNodes: string[], el
 
   const colors: Record<string, string> = {};
   [...candidateNames].sort().forEach((label, index) => {
-    colors[label] = palette[index % palette.length] || "#6c757d";
+    colors[label] = seriesColor(index);
   });
 
   const electedSet = new Set(electedNodes.map((nodeId) => String(nodeId || "").trim()).filter(Boolean));
@@ -224,7 +213,8 @@ function buildSankeyPresentation(flows: SankeyFlow[], electedNodes: string[], el
     priority,
     colorForNode(nodeId: string): string {
       if (nodeId === "Voters") {
-        return "#082336";
+        // Read per call: a fixed dark navy vanishes on the dark card, and the chart re-resolves this on update.
+        return readChartThemeColors().text;
       }
       const info = splitNode(nodeId);
       return colors[info.candidate] || "#6c757d";
@@ -254,6 +244,8 @@ function attachNodeTooltip(chart: SankeyChartInstance, labels: Record<string, st
   tooltipElement.style.borderRadius = "6px";
   tooltipElement.style.fontSize = "12px";
   tooltipElement.style.lineHeight = "1.2";
+  // The tooltip carries its own light-on-dark pair, so it reads on both cards; the hairline keeps its edge on the dark one.
+  tooltipElement.style.border = "1px solid rgba(255, 255, 255, 0.25)";
   tooltipElement.style.boxShadow = "0 4px 12px rgba(0, 0, 0, 0.25)";
   tooltipElement.style.opacity = "0";
   tooltipElement.style.transition = "opacity 120ms ease";
@@ -336,22 +328,28 @@ export function buildSankeyChart(
   }
 
   const presentation = buildSankeyPresentation(flows, electedNodes, eliminatedNodes);
+  // The sankey plugin defaults its label and node border colours to black, ignoring Chart.defaults,
+  // and reads them as plain values, so they are set here and refreshed on a theme change.
+  const dataset = {
+    data: flows,
+    priority: presentation.priority,
+    labels: presentation.labels,
+    colorFrom: (context: SankeyDatasetContext) => presentation.colorForNode(readFlowNode(context, "from")),
+    colorTo: (context: SankeyDatasetContext) => presentation.colorForNode(readFlowNode(context, "to")),
+    colorMode: "gradient",
+    borderWidth: 1,
+    color: "",
+    borderColor: "",
+  };
+  const applyThemeColors = (): void => {
+    const { text, grid } = readChartThemeColors();
+    dataset.color = text;
+    dataset.borderColor = grid;
+  };
+  applyThemeColors();
   const chart = new chartFactory(context, {
     type: "sankey",
-    data: {
-      datasets: [
-        {
-          data: flows,
-          priority: presentation.priority,
-          labels: presentation.labels,
-          colorFrom: (context: SankeyDatasetContext) => presentation.colorForNode(readFlowNode(context, "from")),
-          colorTo: (context: SankeyDatasetContext) => presentation.colorForNode(readFlowNode(context, "to")),
-          colorMode: "gradient",
-          borderWidth: 1,
-          borderColor: "#111827",
-        },
-      ],
-    },
+    data: { datasets: [dataset] },
     options: {
       plugins: {
         legend: {
@@ -361,8 +359,10 @@ export function buildSankeyChart(
     },
   });
   const cleanupTooltip = attachNodeTooltip(chart, presentation.labels);
+  const stopThemeUpdates = onChartThemeChange(applyThemeColors);
   const destroyChart = chart.destroy?.bind(chart);
   chart.destroy = () => {
+    stopThemeUpdates();
     cleanupTooltip?.();
     destroyChart?.();
   };

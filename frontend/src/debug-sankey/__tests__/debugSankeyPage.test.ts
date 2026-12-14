@@ -1,6 +1,7 @@
 import { mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { seriesColor } from "../../shared/chartPalette";
 import DebugSankeyPage from "../DebugSankeyPage.vue";
 import type { DebugSankeyBootstrap } from "../types";
 
@@ -57,7 +58,6 @@ describe("DebugSankeyPage", () => {
       "Round 1 · Pear": "✓ Pear",
     });
     expect(dataset.priority).toMatchObject({ Voters: 0, "Round 1 · Pear": 1 });
-    expect(dataset.colorFrom({ raw: { from: "Voters" } })).toBe("#082336");
-    expect(dataset.colorTo({ raw: { to: "Round 1 · Pear" } })).toBe("#1f77b4");
+    expect(dataset.colorTo({ raw: { to: "Round 1 · Pear" } })).toBe(seriesColor(0));
   });
 });

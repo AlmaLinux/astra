@@ -89,16 +89,17 @@ function logStatusLabel(status: number): string {
           </div>
           <hr>
           <h6 class="text-muted">HTML</h6>
+          <!-- Emails are shown as recipients see them, on white, in either theme. -->
           <iframe
             v-if="contactedEmail.html"
             :srcdoc="contactedEmail.html"
             sandbox=""
             title="Email HTML preview"
-            style="width: 100%; height: 320px; border: 1px solid #dee2e6; border-radius: .25rem;"
+            style="width: 100%; height: 320px; border: 1px solid var(--bs-border-color); border-radius: .25rem; background: #fff;"
           ></iframe>
-          <div v-else class="border rounded p-2 bg-light text-muted small">No HTML content.</div>
+          <div v-else class="border rounded p-2 bg-body-tertiary text-body-secondary small">No HTML content.</div>
           <h6 class="text-muted mt-3">Plain text</h6>
-          <pre class="border rounded p-2 bg-light mb-0" style="max-height: 260px; overflow: auto; white-space: pre-wrap;">{{ contactedEmail.text || '' }}</pre>
+          <pre class="border rounded p-2 bg-body-tertiary text-body mb-0" style="max-height: 260px; overflow: auto; white-space: pre-wrap;">{{ contactedEmail.text || '' }}</pre>
           <hr>
           <h6 class="text-muted">Delivery logs</h6>
           <table v-if="contactedEmail.logs.length"class="table table-sm">

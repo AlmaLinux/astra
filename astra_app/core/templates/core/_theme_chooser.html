@@ -1,0 +1,19 @@
+{# Light/Dark/Auto chooser. AdminLTE's ColorMode (adminlte.min.js) wires up the data-bs-theme-value buttons and data-lte-theme-icon icons. #}
+<li class="nav-item dropdown">
+  <a class="nav-link" href="#" role="button" data-bs-toggle="dropdown" aria-haspopup="true" aria-expanded="false" aria-label="Choose colour theme" title="Choose colour theme">
+    <i class="fas fa-sun d-none" data-lte-theme-icon="light" aria-hidden="true"></i>
+    <i class="fas fa-moon d-none" data-lte-theme-icon="dark" aria-hidden="true"></i>
+    <i class="fas fa-circle-half-stroke" data-lte-theme-icon="auto" aria-hidden="true"></i>
+  </a>
+  <div class="dropdown-menu dropdown-menu-end" data-alx-follow-theme>
+    <button type="button" class="dropdown-item" data-bs-theme-value="light" aria-pressed="false" title="Always use the light theme">
+      <i class="fas fa-sun me-2" aria-hidden="true"></i>Light
+    </button>
+    <button type="button" class="dropdown-item" data-bs-theme-value="dark" aria-pressed="false" title="Always use the dark theme">
+      <i class="fas fa-moon me-2" aria-hidden="true"></i>Dark
+    </button>
+    <button type="button" class="dropdown-item" data-bs-theme-value="auto" aria-pressed="false" title="Follow your device's theme">
+      <i class="fas fa-circle-half-stroke me-2" aria-hidden="true"></i>Auto
+    </button>
+  </div>
+</li>

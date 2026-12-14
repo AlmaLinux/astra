@@ -183,7 +183,8 @@ const textPreviewSrcdoc = computed(() => {
             <div class="row">
               <div class="col-md-6">
                 <h5>Rendered preview (HTML, first recipient)</h5>
-                <div class="border rounded p-2 bg-white" style="min-height: 140px;" data-compose-preview="html">
+                <!-- Previews show the email as the recipient sees it, on white: they stay light in dark mode. -->
+                <div class="border rounded p-2 bg-white" data-bs-theme="light" style="min-height: 140px;" data-compose-preview="html">
                   <iframe
                     data-compose-preview-iframe="1"
                     title="Rendered HTML preview"
@@ -196,7 +197,7 @@ const textPreviewSrcdoc = computed(() => {
               </div>
               <div class="col-md-6">
                 <h5>Rendered preview (text, first recipient)</h5>
-                <div class="border rounded p-2 bg-white" style="min-height: 140px;" data-compose-preview="text">
+                <div class="border rounded p-2 bg-white" data-bs-theme="light" style="min-height: 140px;" data-compose-preview="text">
                   <iframe
                     data-compose-preview-iframe="1"
                     title="Rendered text preview"

@@ -2,6 +2,7 @@
 import { nextTick, onMounted, ref, watch } from "vue";
 
 import { getChartConstructor } from "../shared/browserGlobals";
+import { seriesColor } from "../shared/chartPalette";
 import { useMembershipStats } from "./composables/useMembershipStats";
 import type { DaysPreset } from "./types";
 import { DAYS_PRESETS } from "./types";
@@ -63,10 +64,16 @@ type TimePoint = { x: number; y: number };
 type TimeChartDataset = {
   label: string;
   data: TimePoint[];
-  backgroundColor?: string | string[];
 };
 
-let autocolorsRegistered = false;
+/** Brand colours per series; `fillAlpha` lightens the area under a line so stacked areas stay legible. */
+function colorSeries(datasets: TimeChartDataset[], fillAlpha = 1) {
+  return datasets.map((dataset, index) => ({
+    ...dataset,
+    borderColor: seriesColor(index),
+    backgroundColor: seriesColor(index, fillAlpha),
+  }));
+}
 
 function destroyChart(key: ChartKey): void {
   charts[key].instance?.destroy();
@@ -132,12 +139,6 @@ function buildChart(key: ChartKey, config: ChartConfiguration): void {
   if (!canvas) return;
   const ChartCtor = getChartConstructor();
   if (!ChartCtor) return;
-  const autocolorsPlugin = window["chartjs-plugin-autocolors"];
-  if (!autocolorsRegistered && autocolorsPlugin && typeof ChartCtor.register === "function") {
-    ChartCtor.register(autocolorsPlugin);
-    autocolorsRegistered = true;
-  }
-  // Chart.js is loaded as a global static asset
   charts[key].instance = new ChartCtor(canvas, config);
 }
 
@@ -210,6 +211,7 @@ function renderDoughnut(key: ChartKey, labels: string[], data: number[], title: 
           {
             label: title,
             data,
+            backgroundColor: labels.map((_, index) => seriesColor(index)),
           },
         ],
       },
@@ -217,10 +219,6 @@ function renderDoughnut(key: ChartKey, labels: string[], data: number[], title: 
         responsive: true,
         maintainAspectRatio: false,
         plugins: {
-          autocolors: {
-            enabled: true,
-            mode: "data",
-          },
           tooltip: {
             callbacks: {
               label: formatDoughnutTooltipLabel,
@@ -246,7 +244,7 @@ function renderTimestampLineDatasets(
     buildChart(key, {
       type: "line",
       data: {
-        datasets: datasets.map((dataset) => ({
+        datasets: colorSeries(datasets, fill ? 0.35 : 1).map((dataset) => ({
           ...dataset,
           fill,
           tension: 0.2,
@@ -258,9 +256,6 @@ function renderTimestampLineDatasets(
         maintainAspectRatio: false,
         interaction: SHARED_PERIOD_TOOLTIP_OPTIONS,
         plugins: {
-          autocolors: {
-            enabled: true,
-          },
           tooltip: {
             ...SHARED_PERIOD_TOOLTIP_OPTIONS,
             callbacks: {
@@ -297,16 +292,13 @@ function renderTimestampStackedBar(
     buildChart(key, {
       type: "bar",
       data: {
-        datasets,
+        datasets: colorSeries(datasets),
       },
       options: {
         responsive: true,
         maintainAspectRatio: false,
         interaction: SHARED_PERIOD_TOOLTIP_OPTIONS,
         plugins: {
-          autocolors: {
-            enabled: true,
-          },
           tooltip: {
             ...SHARED_PERIOD_TOOLTIP_OPTIONS,
             callbacks: {
@@ -334,16 +326,13 @@ function renderTimestampBar(key: ChartKey, periodBucket: PeriodBucket, datasets:
     buildChart(key, {
       type: "bar",
       data: {
-        datasets,
+        datasets: colorSeries(datasets),
       },
       options: {
         responsive: true,
         maintainAspectRatio: false,
         interaction: SHARED_PERIOD_TOOLTIP_OPTIONS,
         plugins: {
-          autocolors: {
-            enabled: true,
-          },
           tooltip: {
             ...SHARED_PERIOD_TOOLTIP_OPTIONS,
             callbacks: {

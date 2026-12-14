@@ -106,9 +106,10 @@ const BUBBLE_BACKGROUNDS = [
   "#BBDEFB", "#C8E6C9", "#FFE0B2", "#E1BEE7", "#B2EBF2", "#FFF9C4", "#F8BBD0", "#D1C4E9", "#C5CAE9", "#DCEDC8",
   "#F0F4C3", "#B2DFDB", "#FFECB3", "#FFCCBC", "#D7CCC8", "#CFD8DC", "#B3E5FC", "#C5E1A5", "#FFCDD2", "#E6EE9C",
 ];
-// Slightly darker than the action grey, so system messages stand apart from people's.
-const CUSTOS_BUBBLE_BACKGROUND = "#e9ecef";
-export const ACTION_BUBBLE_BACKGROUND = "#f8f9fa";
+// Neutral bubbles follow the theme through Bootstrap's variables. System messages are one step
+// darker than the action grey, so they stand apart from people's.
+const CUSTOS_BUBBLE_BACKGROUND = "var(--bs-secondary-bg)";
+export const ACTION_BUBBLE_BACKGROUND = "var(--bs-tertiary-bg)";
 
 /** The message bubble background of another author: a stable colour per username. */
 export function noteBubbleBackground(username: string, isCustos: boolean): string {

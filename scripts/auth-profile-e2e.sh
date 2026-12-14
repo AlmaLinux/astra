@@ -27,6 +27,7 @@ SHELL_ROUTES_THEME="shell-routes"
 REPORTS_ADMIN_THEME="reports-admin"
 SELF_SERVICE_THEME="membership-self-service"
 MINUTES_THEME="membership-minutes"
+COLOUR_MODE_THEME="theme"
 RAW_PLAYWRIGHT_SCRIPT="e2e:raw"
 AUTH_RESET_STATE_ROOT="$REPO_ROOT/.e2e-reset-state"
 AUTH_RESET_STATE_FILE=""
@@ -67,6 +68,7 @@ ALL_THEME_NAMES=(
   "$REPORTS_ADMIN_THEME"
   "$SELF_SERVICE_THEME"
   "$MINUTES_THEME"
+  "$COLOUR_MODE_THEME"
 )
 
 declare -A THEME_SCRIPT_NAMES=(
@@ -82,6 +84,7 @@ declare -A THEME_SCRIPT_NAMES=(
   ["$REPORTS_ADMIN_THEME"]="e2e:reports-admin"
   ["$SELF_SERVICE_THEME"]="e2e:membership-self-service"
   ["$MINUTES_THEME"]="e2e:membership-minutes"
+  ["$COLOUR_MODE_THEME"]="e2e:theme"
 )
 declare -A THEME_SPEC_PATHS=(
   ["$AUTH_THEME"]="e2e/auth"
@@ -96,6 +99,7 @@ declare -A THEME_SPEC_PATHS=(
   ["$REPORTS_ADMIN_THEME"]="$REPORTS_ADMIN_SPEC"
   ["$SELF_SERVICE_THEME"]="$SELF_SERVICE_ENTRY_SPEC $SELF_SERVICE_DETAIL_SPEC"
   ["$MINUTES_THEME"]="e2e/membership/minutes-generator.spec.ts"
+  ["$COLOUR_MODE_THEME"]="e2e/theme/colour-mode.spec.ts"
 )
 declare -A SCENARIO_THEME_NAMES=(
   ["auth-login-shell"]="$AUTH_THEME"
@@ -155,6 +159,10 @@ declare -A SCENARIO_THEME_NAMES=(
   ["membership-profile-pending-links"]="$SELF_SERVICE_THEME"
   ["membership-resubmit-on-hold-mirror"]="$SELF_SERVICE_THEME"
   ["membership-rescind-pending-individual"]="$SELF_SERVICE_THEME"
+  ["theme-follows-os-preference"]="$COLOUR_MODE_THEME"
+  ["theme-chooser-persists-choice"]="$COLOUR_MODE_THEME"
+  ["theme-header-menus-follow-page"]="$COLOUR_MODE_THEME"
+  ["theme-chooser-icon-shows-choice"]="$COLOUR_MODE_THEME"
 )
 
 COMPOSE_CMD=(podman-compose)
@@ -197,7 +205,7 @@ Commands:
   help     Show this help output.
 
 Options:
-  --theme <theme>       Theme: auth, membership-committee, membership-invitations, organizations, groups, elections, membership-settings, mail-tools, shell-routes, reports-admin, membership-self-service, or membership-minutes. May be repeated.
+  --theme <theme>       Theme: auth, membership-committee, membership-invitations, organizations, groups, elections, membership-settings, mail-tools, shell-routes, reports-admin, membership-self-service, membership-minutes, or theme. May be repeated.
   --scenario <scenario> Named scenario. Maps to exactly one theme.
   --no-reset  Skip resets for default all-tests or explicit auth-only run commands.
   --no-rebuild Skip the web rebuild/recreate step when reusing or starting the E2E stack.
@@ -673,6 +681,9 @@ infer_theme_from_spec_path() {
     e2e/membership/account-invitations.spec.ts)
       printf '%s\n' "$INVITATIONS_THEME"
       ;;
+    e2e/theme/colour-mode.spec.ts)
+      printf '%s\n' "$COLOUR_MODE_THEME"
+      ;;
     "$ORGANIZATIONS_LIST_DETAIL_SPEC"|"$ORGANIZATIONS_CLAIM_SPEC")
       printf '%s\n' "$ORGANIZATIONS_THEME"
       ;;
@@ -846,7 +857,7 @@ run_theme_resets() {
         include_auth_reset="yes"
         include_membership_reset="yes"
         ;;
-      "$MAIL_TOOLS_THEME")
+      "$MAIL_TOOLS_THEME"|"$COLOUR_MODE_THEME")
         include_auth_reset="yes"
         ;;
       "$SHELL_ROUTES_THEME")

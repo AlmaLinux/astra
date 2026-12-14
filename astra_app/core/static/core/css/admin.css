@@ -36,7 +36,7 @@
 
 .select2-container--default .select2-selection--multiple .select2-selection__choice__display {
   padding-left: 5px !important;
-  color: var(--bs-dark) !important;
+  color: var(--bs-emphasis-color) !important;
 }
 
 /* Count badges (core.apps._patch_jazzmin_side_menu_badges) are pinned to the link's right

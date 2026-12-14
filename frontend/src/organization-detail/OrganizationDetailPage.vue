@@ -271,7 +271,7 @@ onMounted(async () => {
             <div class="card-body">
               <div class="row">
                 <div class="col-12 col-lg-6 mb-3 mb-lg-0">
-                  <div class="p-3 bg-light rounded border h-100">
+                  <div class="p-3 bg-body-tertiary rounded border h-100">
                     <div class="d-flex align-items-center mb-3">
                       <i class="fas fa-link text-muted me-2" />
                       <div class="h6 mb-0 fw-bold">Website</div>
@@ -285,7 +285,7 @@ onMounted(async () => {
                 </div>
 
                 <div class="col-12 col-lg-6">
-                  <div class="p-3 bg-light rounded border h-100">
+                  <div class="p-3 bg-body-tertiary rounded border h-100">
                     <div class="d-flex align-items-center mb-3">
                       <i class="fas fa-map-marker-alt text-muted me-2" />
                       <div class="h6 mb-0 fw-bold">Address</div>

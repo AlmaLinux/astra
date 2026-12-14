@@ -849,6 +849,7 @@
     iframe.style.width = '100%';
     iframe.style.height = '400px';
     iframe.style.border = '0';
+    // Always white, even in dark mode: recipients see emails on a white canvas.
     iframe.style.background = '#fff';
 
     // Clear any legacy preview HTML. This is important because malformed HTML

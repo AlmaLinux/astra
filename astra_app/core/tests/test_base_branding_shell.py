@@ -19,12 +19,34 @@ class BaseBrandingShellTests(TestCase):
         self.assertContains(response, 'mask-icon" href="/static/core/images/fav/safari-pinned-tab.svg" color="#082336"')
         self.assertContains(response, "<h1", html=False)
 
-    def test_shell_opts_out_of_adminlte_automatic_dark_mode(self) -> None:
-        # Without these, AdminLTE's colour-mode module follows the OS dark preference, darkening
-        # Bootstrap components while Astra's own light background stays: an unreadable mix.
-        response = self.client.get(reverse("privacy-policy"))
+    def _assert_supports_colour_modes(self, response) -> None:
+        self.assertContains(response, '<html lang="en">')
+        self.assertNotContains(response, 'data-lte-color-mode="off"')
+        content = response.content.decode()
+        # The pre-paint script must run before any stylesheet to avoid a flash of the wrong mode.
+        self.assertLess(content.index("jazzmin/js/colour-mode.js"), content.index("adminlte.min.css"))
+        for value in ("light", "dark", "auto"):
+            self.assertContains(response, f'data-bs-theme-value="{value}"')
+            self.assertContains(response, f'data-lte-theme-icon="{value}"')
 
-        self.assertContains(response, '<html lang="en" data-bs-theme="light" data-lte-color-mode="off">')
+    def test_public_shell_supports_colour_modes(self) -> None:
+        self._assert_supports_colour_modes(self.client.get(reverse("privacy-policy")))
+
+    def test_authenticated_shell_supports_colour_modes(self) -> None:
+        username = "admin"
+        login_as_freeipa(self.client, username)
+        freeipa_user = FreeIPAUser(
+            username,
+            {"uid": [username], "givenname": ["A"], "sn": ["Dmin"], "mail": ["admin@example.com"]},
+        )
+
+        with patch("core.freeipa.user.FreeIPAUser.get", return_value=freeipa_user):
+            response = self.client.get(f"/user/{username}/")
+
+        self._assert_supports_colour_modes(response)
+        # Dropdowns hanging off the always-dark header follow the page mode instead of pinning light.
+        self.assertContains(response, 'id="global-search-menu"\n            class="dropdown-menu dropdown-menu-lg"\n            data-alx-follow-theme')
+        self.assertNotContains(response, 'data-bs-theme="light"')
 
     def test_authenticated_shell_uses_icon_logo_and_account_services_label(self) -> None:
         username = "admin"

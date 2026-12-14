@@ -677,7 +677,7 @@ onMounted(initEnhancements);
 
               <div class="d-flex"><button class="btn btn-primary btn-sm ms-auto" type="button" title="Add a new OTP token" @click="addTokenModalOpen = true">Add OTP Token</button></div>
               <div class="list-group list-group-flush mt-3">
-                <div v-for="token in payload.security.otpTokens" :key="token.uniqueId" class="list-group-item" :class="token.disabled ? 'text-muted bg-light' : ''">
+                <div v-for="token in payload.security.otpTokens" :key="token.uniqueId" class="list-group-item" :class="token.disabled ? 'text-muted bg-body-tertiary' : ''">
                   <div class="row align-items-center">
                     <div class="col">
                       <div v-if="renamingTokenId !== token.uniqueId" class="fw-bold otp-description">
@@ -708,7 +708,7 @@ onMounted(initEnhancements);
                     </div>
                   </div>
                 </div>
-                <div v-if="payload.security.otpTokens.length === 0" class="list-group-item text-center bg-light fw-bold"><div>You have no OTP tokens</div><div><small>Add an OTP token to enable two-factor authentication on your account.</small></div></div>
+                <div v-if="payload.security.otpTokens.length === 0" class="list-group-item text-center bg-body-tertiary fw-bold"><div>You have no OTP tokens</div><div><small>Add an OTP token to enable two-factor authentication on your account.</small></div></div>
               </div>
             </div>
 
@@ -824,7 +824,7 @@ onMounted(initEnhancements);
                       <button type="button" class="btn btn-outline-danger btn-sm align-self-start" :aria-expanded="openMembershipExit === membership.membershipTypeCode" @click="toggleMembershipExit(membership.membershipTypeCode)">Leave membership</button>
                     </div>
                     <div v-if="openMembershipExit === membership.membershipTypeCode" class="mt-3">
-                      <div class="border border-danger rounded p-3 bg-light">
+                      <div class="border border-danger rounded p-3 bg-body-tertiary">
                         <p class="small text-muted mb-3">Leave <strong>{{ membership.membershipTypeName }}</strong> when you no longer want this membership. This keeps the action compact until you need it.</p>
                         <form :key="formVersion" novalidate :data-membership-exit-form="membership.membershipTypeCode" @submit.prevent="leaveMembership($event, membership)">
                           <div v-if="membership.terminationForm.nonFieldErrors.length" class="alert alert-danger"><div v-for="errorItem in membership.terminationForm.nonFieldErrors" :key="errorItem">{{ errorItem }}</div></div>
@@ -850,7 +850,7 @@ onMounted(initEnhancements);
                 <ul class="list-group">
                   <li v-for="entry in payload.membership.history" :key="`${entry.membershipTypeName}-${entry.createdAt}-${entry.action}`" class="list-group-item d-flex justify-content-between align-items-start flex-column flex-md-row">
                     <div><strong>{{ entry.membershipTypeName }}</strong><div class="small text-muted mt-1">{{ formatUtcDateTime(entry.createdAt) }}</div></div>
-                    <span class="badge text-bg-light mt-2 mt-md-0">{{ membershipLogActionLabel(entry.action) }}</span>
+                    <span class="badge text-bg-secondary mt-2 mt-md-0">{{ membershipLogActionLabel(entry.action) }}</span>
                   </li>
                   <li v-if="payload.membership.history.length === 0" class="list-group-item text-muted">No membership history is available yet.</li>
                 </ul>

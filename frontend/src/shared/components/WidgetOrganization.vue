@@ -23,6 +23,7 @@ const props = defineProps<{
     </div>
     <div class="d-flex align-items-center">
       <div class="flex-shrink-0 ms-1 me-3">
+        <!-- Logos keep a white tile in both themes: transparent ones are drawn for a light background. -->
         <template v-if="props.linkToDetail">
           <a :href="props.detailUrl">
             <img

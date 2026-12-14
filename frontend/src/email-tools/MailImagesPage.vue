@@ -171,6 +171,7 @@ onMounted(loadPayload);
             <tbody>
               <tr v-for="image in payload.images" :key="image.key">
                 <td>
+                  <!-- White tile in both themes: email images are made for a light background. -->
                   <img :src="image.url" :alt="image.relativeKey" style="max-width: 120px; max-height: 64px; object-fit: contain; background: #fff;">
                 </td>
                 <td>
