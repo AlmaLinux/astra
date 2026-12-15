@@ -539,6 +539,17 @@ AUTH_RATE_LIMIT_REGISTRATION_WINDOW_SECONDS = _env_int(
     default=15 * 60,
 )
 
+# Other users' profiles a logged-in account may open per window; slows bulk harvesting of
+# emails and keys. A person browsing profiles stays far below it.
+USER_PROFILE_RATE_LIMIT_LIMIT = _env_int(
+    "USER_PROFILE_RATE_LIMIT_LIMIT",
+    default=120,
+)
+USER_PROFILE_RATE_LIMIT_WINDOW_SECONDS = _env_int(
+    "USER_PROFILE_RATE_LIMIT_WINDOW_SECONDS",
+    default=10 * 60,
+)
+
 ELECTION_RATE_LIMIT_BALLOT_VERIFY_LIMIT = _env_int(
     "ELECTION_RATE_LIMIT_BALLOT_VERIFY_LIMIT",
     default=30,

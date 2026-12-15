@@ -1,0 +1,57 @@
+from unittest.mock import patch
+
+from django.test import TestCase, override_settings
+from django.urls import reverse
+
+from core.freeipa.user import FreeIPAUser
+from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
+
+
+def _user(username: str) -> FreeIPAUser:
+    return FreeIPAUser(username, {"uid": [username], "givenname": ["A"], "sn": ["User"]})
+
+
+@override_settings(USER_PROFILE_RATE_LIMIT_LIMIT=2, USER_PROFILE_RATE_LIMIT_WINDOW_SECONDS=600)
+class UserProfileDetailRateLimitTests(TestCase):
+    """Any logged-in account can open profiles, so bulk lookups must be throttled to slow down harvesting."""
+
+    def _get_profiles(self, viewer: str, usernames: list[str], *, committee_viewer: bool = False) -> list[int]:
+        login_as_freeipa(self.client, viewer)
+        with (
+            patch_freeipa_users(_user(viewer)),
+            patch(
+                "core.views_users._get_full_user",
+                side_effect=lambda username, **_kwargs: None if username == "ghost" else _user(username),
+            ),
+            patch("core.views_users._is_membership_committee_viewer", return_value=committee_viewer),
+            patch("core.views_users.FreeIPAGroup.all", return_value=[]),
+            patch("core.views_users.has_enabled_agreements", return_value=False),
+            patch(
+                "core.views_users.membership_review_permissions",
+                return_value={
+                    "membership_can_view": committee_viewer,
+                    "membership_can_add": False,
+                    "membership_can_change": False,
+                    "membership_can_delete": False,
+                },
+            ),
+        ):
+            return [
+                self.client.get(reverse("api-user-profile-detail", args=[username])).status_code
+                for username in usernames
+            ]
+
+    def test_other_profiles_are_limited_including_unknown_usernames(self) -> None:
+        self.assertEqual(self._get_profiles("alice", ["bob", "ghost", "carol"]), [200, 404, 429])
+
+    def test_own_profile_does_not_count(self) -> None:
+        self.assertEqual(
+            self._get_profiles("alice", ["alice", "alice", "alice", "bob", "carol"]),
+            [200, 200, 200, 200, 200],
+        )
+
+    def test_membership_reviewers_are_not_limited(self) -> None:
+        self.assertEqual(
+            self._get_profiles("reviewer", ["bob", "carol", "dave"], committee_viewer=True),
+            [200, 200, 200],
+        )

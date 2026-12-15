@@ -36,6 +36,7 @@ from core.permissions import (
     json_permission_required,
     membership_review_permissions,
 )
+from core.rate_limit import allow_request
 from core.user_helpers import user_list_items
 from core.views_membership.committee import membership_notes_bootstrap
 from core.views_utils import (
@@ -43,6 +44,7 @@ from core.views_utils import (
     agreement_settings_url,
     chat_link_bootstrap_context,
     get_username,
+    json_error,
     json_get_only,
     normalize_freeipa_name,
     settings_url,
@@ -518,6 +520,21 @@ def user_profile(request: HttpRequest, username: str) -> HttpResponse:
 
 @json_get_only
 def user_profile_detail_api(request: HttpRequest, username: str) -> JsonResponse:
+    viewer_username = get_username(request)
+    # Checked before the lookup so probing unknown usernames counts too. Reviewers legitimately
+    # open many profiles, and one's own profile is not harvesting.
+    if (
+        normalize_freeipa_name(username) != viewer_username
+        and not _is_membership_committee_viewer(request)
+        and not allow_request(
+            scope="users.profile_detail",
+            key_parts=[viewer_username],
+            limit=settings.USER_PROFILE_RATE_LIMIT_LIMIT,
+            window_seconds=settings.USER_PROFILE_RATE_LIMIT_WINDOW_SECONDS,
+        )
+    ):
+        return json_error("Too many profile requests. Please wait a moment and try again.", status=429)
+
     context = _profile_context_for_request(request, username)
     return JsonResponse(_build_user_profile_detail_payload(context, request))
 
