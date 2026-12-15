@@ -7,7 +7,11 @@ from django.core.cache import cache
 from django.test import TestCase
 from python_freeipa import exceptions
 
-from core.freeipa.client import clear_freeipa_service_client_cache
+from core.freeipa.client import (
+    clear_current_viewer_username,
+    clear_freeipa_service_client_cache,
+    set_current_viewer_username,
+)
 from core.freeipa.user import FreeIPAUser
 from core.freeipa.utils import _user_cache_key
 from core.freeipa_directory import search_freeipa_users
@@ -284,6 +288,32 @@ class FreeIPAUserRequestTimeLookupTests(TestCase):
         self.assertGreater(tracker.client_count, 1)
         self.assertLessEqual(tracker.client_count, max_workers)
         self.assertGreater(tracker.max_active_calls, 1)
+
+    def test_find_lightweight_by_usernames_redacts_private_users_in_worker_threads(self) -> None:
+        # The viewer lives in a thread-local; lookups fanned out to worker threads must still redact.
+        usernames = [f"user{index}" for index in range(5)]
+        client = _ShapeLookupClient(
+            username_results={
+                username: {
+                    "count": 1,
+                    "result": [{**_lightweight_row(username, full_name=f"Secret Name {username}"), "fasIsPrivate": ["TRUE"]}],
+                }
+                for username in usernames
+            }
+        )
+
+        set_current_viewer_username("viewer")
+        try:
+            with patch("core.freeipa.user.FreeIPAUser.get_client", return_value=client):
+                users_by_username = FreeIPAUser.find_lightweight_by_usernames(usernames)
+        finally:
+            clear_current_viewer_username()
+
+        self.assertEqual(set(users_by_username), set(usernames))
+        for username, user in users_by_username.items():
+            with self.subTest(username=username):
+                self.assertNotIn("Secret Name", user.full_name)
+                self.assertEqual(user.email, "")
 
     def test_find_lightweight_by_usernames_retries_unauthorized_within_worker_chunk(self) -> None:
         tracker = _LookupExecutionTracker(transient_unauthorized_by_username={"charlie": 1})

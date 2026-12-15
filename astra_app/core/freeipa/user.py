@@ -10,6 +10,8 @@ from core.freeipa.client import (
     _get_current_viewer_username,
     _get_freeipa_service_client_cached,
     _with_freeipa_service_client_retry,
+    clear_current_viewer_username,
+    set_current_viewer_username,
 )
 from core.freeipa.exceptions import FreeIPAOperationFailed
 from core.freeipa.utils import (
@@ -490,9 +492,19 @@ class FreeIPAUser(_FreeIPAClientMixin):
             if max_workers == 1:
                 return _lookup_chunk(normalized_usernames)
 
+            viewer_username = _get_current_viewer_username()
+
+            def _lookup_chunk_as_viewer(chunk_usernames: list[str]) -> dict[str, FreeIPAUser]:
+                # Privacy redaction reads the viewer from a thread-local, which worker threads don't inherit.
+                set_current_viewer_username(viewer_username)
+                try:
+                    return _lookup_chunk(chunk_usernames)
+                finally:
+                    clear_current_viewer_username()
+
             with ThreadPoolExecutor(max_workers=max_workers) as executor:
                 chunk_futures = [
-                    executor.submit(_lookup_chunk, chunk_usernames)
+                    executor.submit(_lookup_chunk_as_viewer, chunk_usernames)
                     for chunk_usernames in username_chunks
                 ]
 
