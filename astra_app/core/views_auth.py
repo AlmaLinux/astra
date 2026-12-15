@@ -253,7 +253,6 @@ def _load_password_reset_confirm_state(
 def _login_style_rate_limit_error(
     request: HttpRequest,
     *,
-    scope: str,
     subject: str,
     endpoint: str,
     message: str,
@@ -263,8 +262,10 @@ def _login_style_rate_limit_error(
 
     limit = settings.AUTH_RATE_LIMIT_LOGIN_LIMIT
     window_seconds = settings.AUTH_RATE_LIMIT_LOGIN_WINDOW_SECONDS
+    # Shares the login page's bucket: FreeIPA's lockout counts failed password checks from every
+    # endpoint, so separate budgets would let one client make more guesses or lock the account.
     if allow_request(
-        scope=scope,
+        scope="auth.login",
         key_parts=[client_ip, normalized_subject],
         limit=limit,
         window_seconds=window_seconds,
@@ -798,7 +799,6 @@ def password_expired(request: HttpRequest) -> HttpResponse:
 
         rate_limit_error = _login_style_rate_limit_error(
             request,
-            scope="auth.password_expired",
             subject=username,
             endpoint=request.resolver_match.view_name if request.resolver_match is not None else "password-expired",
             message="Too many password change attempts. Please try again later.",
@@ -889,7 +889,6 @@ def otp_sync(request: HttpRequest) -> HttpResponse:
 
         rate_limit_error = _login_style_rate_limit_error(
             request,
-            scope="auth.otp_sync",
             subject=username,
             endpoint=request.resolver_match.view_name if request.resolver_match is not None else "otp-sync",
             message="Too many OTP sync attempts. Please try again later.",

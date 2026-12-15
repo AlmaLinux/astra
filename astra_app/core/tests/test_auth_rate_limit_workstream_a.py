@@ -220,6 +220,43 @@ class SpoofedForwardedForThrottleTests(TestCase):
         self.assertEqual(verify("203.0.113.2"), 200)
 
 
+@override_settings(TRUSTED_PROXY_HOPS=0, AUTH_RATE_LIMIT_LOGIN_LIMIT=3)
+class SharedPasswordGuessBudgetTests(TestCase):
+    def test_login_password_expired_and_otp_sync_share_one_budget(self) -> None:
+        # Each of these checks the password against FreeIPA, whose lockout counts them all; separate
+        # budgets would let one client make more guesses, and lock the account, by rotating endpoints.
+        new_password = "N3w-Correct-Horse-Battery"
+        attempts = {
+            "login": (reverse("login"), {"username": "alice", "password": "guess"}),
+            "password-expired": (
+                reverse("password-expired"),
+                {
+                    "username": "alice",
+                    "current_password": "guess",
+                    "new_password": new_password,
+                    "confirm_new_password": new_password,
+                },
+            ),
+            "otp-sync": (
+                reverse("otp-sync"),
+                {"username": "alice", "password": "guess", "first_code": "123456", "second_code": "654321"},
+            ),
+        }
+
+        with (
+            patch("django.contrib.auth.forms.authenticate", autospec=True, return_value=None),
+            patch("core.views_auth._build_freeipa_client", autospec=True) as build_client,
+            patch("core.views_auth.requests.Session", autospec=True) as session_class,
+        ):
+            build_client.return_value.change_password.side_effect = exceptions.PWChangeInvalidPassword("bad", 400)
+            session_class.return_value.post.return_value = SimpleNamespace(ok=False, text="Token sync rejected")
+            first_round = {name: Client().post(url, data=data).status_code for name, (url, data) in attempts.items()}
+            second_round = {name: Client().post(url, data=data).status_code for name, (url, data) in attempts.items()}
+
+        self.assertEqual(first_round, {"login": 200, "password-expired": 200, "otp-sync": 200})
+        self.assertEqual(second_round, {"login": 429, "password-expired": 429, "otp-sync": 429})
+
+
 class AdminLoginTests(TestCase):
     def test_admin_login_hands_off_to_the_throttled_login_page(self) -> None:
         # Django's own admin login form authenticates against FreeIPA outside the login throttle.

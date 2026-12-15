@@ -214,7 +214,7 @@ class PasswordExpiredViewTests(TestCase):
         warning_mock.assert_called_once()
 
         allow_kwargs = allow_mock.call_args.kwargs
-        self.assertEqual(allow_kwargs["scope"], "auth.password_expired")
+        self.assertEqual(allow_kwargs["scope"], "auth.login")
         self.assertEqual(allow_kwargs["key_parts"], ["198.51.100.41", "alice"])
 
         log_extra = warning_mock.call_args.kwargs["extra"]
