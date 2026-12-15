@@ -46,9 +46,9 @@ REGISTRATION_ACTIVATION_TEMPORARY_VERIFICATION_FAILURE_MESSAGE = (
 REGISTRATION_CONFIRM_TEMPORARY_VERIFICATION_FAILURE_MESSAGE = (
     "We could not verify your registration right now. Please try again in a few minutes or use the link from your email again."
 )
-REGISTRATION_CONFIRM_NO_PENDING_REGISTRATION_MESSAGE = (
-    "There is no pending registration for this username. "
-    "If you have already activated your account, please log in. Otherwise, please register again."
+REGISTRATION_CONFIRM_RESENT_MESSAGE = (
+    "If a registration is pending for this username, its address validation email has been sent again. "
+    "Make sure it did not land in your spam folder. Already activated? Please log in."
 )
 REGISTRATION_ACTIVATION_FOLLOW_UP_WARNING_MESSAGE = (
     "Your account may already be ready. Please try signing in. If you cannot sign in yet, wait a few minutes and try again."
@@ -546,10 +546,11 @@ def confirm(request: HttpRequest) -> HttpResponse:
             messages.error(request, REGISTRATION_CONFIRM_TEMPORARY_VERIFICATION_FAILURE_MESSAGE)
             return redirect("register")
 
-        # No stage user usually means a stale confirm page after activation; there is no address to resend to.
+        # No stage user (e.g. a stale page after activation): nothing to send to, but answering
+        # differently would tell anyone posting here whether a registration is pending.
         if not isinstance(stage_data, dict):
-            messages.warning(request, REGISTRATION_CONFIRM_NO_PENDING_REGISTRATION_MESSAGE)
-            return redirect("login")
+            messages.success(request, REGISTRATION_CONFIRM_RESENT_MESSAGE)
+            return redirect(request.get_full_path())
 
         email = (stage_data.get("mail") or [None])[0] if isinstance(stage_data.get("mail"), list) else stage_data.get("mail")
         first_name = (stage_data.get("givenname") or [None])[0] if isinstance(stage_data.get("givenname"), list) else stage_data.get("givenname")
@@ -576,10 +577,7 @@ def confirm(request: HttpRequest) -> HttpResponse:
             )
             messages.error(request, "We could not send you the address validation email, please retry later")
         else:
-            messages.success(
-                request,
-                "The address validation email has be sent again. Make sure it did not land in your spam folder",
-            )
+            messages.success(request, REGISTRATION_CONFIRM_RESENT_MESSAGE)
         return redirect(request.get_full_path())
 
     return _render_register_confirm_page(request, username=username, form=form)

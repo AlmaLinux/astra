@@ -165,34 +165,37 @@ class RegistrationFlowTests(TestCase):
         activation_payload = read_registration_activation_token(unquote(token_match.group(1)))
         self.assertEqual(activation_payload.get("i"), invitation_token)
 
-    @override_settings(REGISTRATION_OPEN=True)
-    def test_confirm_resend_without_stage_user_redirects_to_login_without_sending(self) -> None:
-        """A stale confirm page (e.g. user already activated) must not try to email an empty address."""
-        client = Client()
+    @override_settings(REGISTRATION_OPEN=True, DEFAULT_FROM_EMAIL="noreply@example.com")
+    def test_confirm_resend_answers_the_same_whether_or_not_registration_is_pending(self) -> None:
+        """Anyone can post a resend for any username, so the answer must not reveal a pending registration."""
 
-        def _raise_not_found(*args, **kwargs):
+        def _stageuser_show(username: str, *args, **kwargs):
             _ = args, kwargs
-            raise exceptions.NotFound
+            if username != "alice":
+                raise exceptions.NotFound
+            return {"result": {"uid": ["alice"], "mail": ["alice@example.com"]}}
 
-        ipa_client = SimpleNamespace(stageuser_show=_raise_not_found)
+        ipa_client = SimpleNamespace(stageuser_show=_stageuser_show)
+        responses = {}
         with (
             patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=ipa_client),
             patch("core.views_registration.queue_templated_email", autospec=True) as queue_email_mock,
-            patch("core.views_registration.logger.exception") as log_exception_mock,
         ):
-            response = client.post(
-                "/register/confirm/?username=alice",
-                data={"username": "alice"},
-                follow=False,
-            )
+            for username in ("alice", "ghost"):
+                responses[username] = Client().post(
+                    f'{reverse("register-confirm")}?username={username}',
+                    data={"username": username},
+                )
 
-        self.assertEqual(response.status_code, 302)
-        self.assertEqual(response["Location"], reverse("login"))
-        queue_email_mock.assert_not_called()
-        log_exception_mock.assert_not_called()
+        # Only a pending registration has an address to send to.
+        self.assertEqual(queue_email_mock.call_count, 1)
+        for username, response in responses.items():
+            with self.subTest(username=username):
+                self.assertEqual(response.status_code, 302)
+                self.assertEqual(response["Location"], f'{reverse("register-confirm")}?username={username}')
         self.assertEqual(
-            [str(m) for m in get_messages(response.wsgi_request)],
-            [views_registration.REGISTRATION_CONFIRM_NO_PENDING_REGISTRATION_MESSAGE],
+            [str(m) for m in get_messages(responses["alice"].wsgi_request)],
+            [str(m) for m in get_messages(responses["ghost"].wsgi_request)],
         )
 
     @override_settings(REGISTRATION_OPEN=True)

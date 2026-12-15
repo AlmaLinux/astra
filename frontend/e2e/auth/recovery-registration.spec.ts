@@ -62,7 +62,9 @@ test("public-auth-register-confirm can resend the staged verification email", as
   await page.getByRole("button", { name: /resend email/i }).click();
   await expect(page).toHaveURL(/\/register\/confirm\/\?username=signup-confirm-01$/);
   await expect(
-    page.getByText("The address validation email has be sent again. Make sure it did not land in your spam folder"),
+    page.getByText(
+      "If a registration is pending for this username, its address validation email has been sent again. Make sure it did not land in your spam folder. Already activated? Please log in.",
+    ),
   ).toBeVisible();
 });
 
