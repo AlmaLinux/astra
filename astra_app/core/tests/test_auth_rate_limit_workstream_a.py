@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from django.conf import settings
 from django.core.cache import cache
 from django.test import Client, RequestFactory, TestCase
 from django.test.utils import override_settings
@@ -75,7 +76,7 @@ class _RaceyCache:
 class RateLimitTtlBehaviorTests(TestCase):
     def test_allow_request_reapplies_ttl_after_increment_when_backend_drops_expiry(self) -> None:
         cache_backend = _RaceyCache()
-        with patch("core.rate_limit.cache", cache_backend):
+        with patch("core.rate_limit.security_cache", cache_backend):
             first_allowed = allow_request(
                 scope="auth.login",
                 key_parts=["198.51.100.10", "alice"],
@@ -97,7 +98,7 @@ class RateLimitTtlBehaviorTests(TestCase):
 
     def test_allow_request_allows_again_after_window_expires(self) -> None:
         cache_backend = _RaceyCache()
-        with patch("core.rate_limit.cache", cache_backend):
+        with patch("core.rate_limit.security_cache", cache_backend):
             self.assertTrue(
                 allow_request(
                     scope="auth.password_reset",
@@ -123,6 +124,27 @@ class RateLimitTtlBehaviorTests(TestCase):
                     window_seconds=5,
                 )
             )
+
+
+class CacheFloodTests(TestCase):
+    @override_settings(
+        CACHES={
+            **settings.CACHES,
+            "default": {**settings.CACHES["default"], "OPTIONS": {"MAX_ENTRIES": 10, "CULL_FREQUENCY": 0}},
+        }
+    )
+    def test_flooding_the_general_cache_does_not_reset_rate_limits(self) -> None:
+        # Anyone can add general cache entries (e.g. by viewing pages); once the table is full Django
+        # culls it, which must not wipe throttle counters.
+        def allowed() -> bool:
+            return allow_request(scope="auth.login", key_parts=["198.51.100.40", "alice"], limit=1, window_seconds=60)
+
+        self.assertTrue(allowed())
+        self.assertFalse(allowed())
+        for index in range(30):
+            cache.set(f"flood-{index}", index)
+
+        self.assertFalse(allowed())
 
 
 class IPv6ThrottleBucketTests(TestCase):

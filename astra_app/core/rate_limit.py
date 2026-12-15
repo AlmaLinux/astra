@@ -2,8 +2,12 @@ import hashlib
 import ipaddress
 
 from django.conf import settings
-from django.core.cache import cache
+from django.core.cache import caches
 from django.http import HttpRequest
+from django.utils.connection import ConnectionProxy
+
+# Throttle counters and single-use markers, safe from culls of the general cache (see settings.CACHES).
+security_cache = ConnectionProxy(caches, "security")
 
 
 def request_client_ip(request: HttpRequest) -> str:
@@ -46,7 +50,7 @@ def _rate_limit_cache_key(scope: str, key_parts: list[str]) -> str:
 
 def clear_rate_limit(*, scope: str, key_parts: list[str]) -> None:
     """Reset the `allow_request` counter for exactly these `scope` and `key_parts`."""
-    cache.delete(_rate_limit_cache_key(scope, key_parts))
+    security_cache.delete(_rate_limit_cache_key(scope, key_parts))
 
 
 def allow_request(
@@ -69,22 +73,22 @@ def allow_request(
         return True
 
     cache_key = _rate_limit_cache_key(scope, key_parts)
-    if cache.add(cache_key, 1, timeout=window_seconds):
+    if security_cache.add(cache_key, 1, timeout=window_seconds):
         return True
 
     try:
-        count = int(cache.incr(cache_key))
+        count = int(security_cache.incr(cache_key))
     except ValueError:
-        cache.set(cache_key, 1, timeout=window_seconds)
+        security_cache.set(cache_key, 1, timeout=window_seconds)
         return True
 
     ttl_updated = False
     try:
-        ttl_updated = bool(cache.touch(cache_key, timeout=window_seconds))
+        ttl_updated = bool(security_cache.touch(cache_key, timeout=window_seconds))
     except Exception:
         ttl_updated = False
 
     if not ttl_updated:
-        cache.set(cache_key, count, timeout=window_seconds)
+        security_cache.set(cache_key, count, timeout=window_seconds)
 
     return count <= limit
