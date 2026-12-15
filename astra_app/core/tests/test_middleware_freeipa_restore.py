@@ -461,6 +461,25 @@ class FreeIPAMiddlewareRestoreTests(TestCase):
         self.assertIn("/organizations/claim/[redacted]/", mocked_info.call_args.args[1]["r"])
         self.assertEqual(mocked_info.call_args.kwargs["extra"]["request_query"], "invite=[redacted]&foo=bar")
 
+    def test_structured_access_log_middleware_leaves_out_credential_headers(self):
+        # Sentry's logging integration ships every log argument, so a session cookie here would
+        # hand live sessions to anyone who can read the Sentry project.
+        request = RequestFactory().get(
+            "/user/alice/",
+            HTTP_COOKIE="sessionid=session-secret; csrftoken=csrf-secret",
+            HTTP_AUTHORIZATION="Bearer bearer-secret",
+            REMOTE_ADDR="198.51.100.20",
+        )
+        request.user = AnonymousUser()
+
+        with patch("core.middleware.access_logger.info", autospec=True) as mocked_info:
+            StructuredAccessLogMiddleware(lambda _req: HttpResponse("ok", status=200))(request)
+
+        logged = str(mocked_info.call_args)
+        for secret in ("session-secret", "csrf-secret", "bearer-secret"):
+            with self.subTest(secret=secret):
+                self.assertNotIn(secret, logged)
+
     def test_structured_access_log_middleware_skips_sentry_tunnel_requests(self):
         factory = RequestFactory()
         request = factory.post("/_ci/envelope/", data=b"{}", content_type="application/x-sentry-envelope")

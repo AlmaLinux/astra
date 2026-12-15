@@ -30,6 +30,9 @@ from core.views_utils import get_username, json_error, try_get_username_from_use
 logger = logging.getLogger(__name__)
 access_logger = logging.getLogger("astra.access")
 _ACCESS_LOG_TEMPLATE = '%({x-forwarded-for}i)s %(l)s %(u)s %(t)s "%(r)s" %(s)s %(b)s "%(f)s" "%(a)s"'
+# Every access-log argument is shipped to Sentry Logs, so headers that carry sessions or
+# credentials stay out of the atoms.
+_CREDENTIAL_META_KEYS = frozenset({"HTTP_COOKIE", "HTTP_AUTHORIZATION", "HTTP_PROXY_AUTHORIZATION", "HTTP_X_CSRFTOKEN"})
 
 
 def _should_skip_access_log(request_path: str) -> bool:
@@ -102,6 +105,8 @@ def _build_access_log_atoms(
 
     for key, value in request.META.items():
         key_str = str(key)
+        if key_str in _CREDENTIAL_META_KEYS:
+            continue
         key_lower = key_str.lower()
         # PATH_INFO, QUERY_STRING, RAW_URI and Referer all carry the URL.
         meta_value = redact_url_secrets(value) if isinstance(value, str) else value
@@ -129,9 +134,8 @@ def _build_access_log_atoms(
         for header_name, header_value in response.headers.items():
             atoms[f"{{{header_name.lower()}}}o"] = header_value
 
-    for request_attr in ("csrf_cookie_needs_update", "csrf_cookie"):
-        if hasattr(request, request_attr):
-            atoms[f"{{{request_attr}}}e"] = getattr(request, request_attr)
+    if hasattr(request, "csrf_cookie_needs_update"):
+        atoms["{csrf_cookie_needs_update}e"] = request.csrf_cookie_needs_update
 
     return atoms
 
