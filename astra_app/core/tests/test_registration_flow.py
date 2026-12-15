@@ -1,3 +1,4 @@
+import json
 import re
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -165,23 +166,6 @@ class RegistrationFlowTests(TestCase):
         self.assertEqual(activation_payload.get("i"), invitation_token)
 
     @override_settings(REGISTRATION_OPEN=True)
-    def test_confirm_unknown_username_renders_same_template_without_redirect(self) -> None:
-        client = Client()
-
-        def _raise_not_found(*args, **kwargs):
-            _ = args, kwargs
-            raise exceptions.NotFound
-
-        ipa_client = SimpleNamespace(stageuser_show=_raise_not_found)
-        with patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=ipa_client):
-            resp = client.get("/register/confirm/?username=ghost-user")
-
-        self.assertEqual(resp.status_code, 200)
-        self.assertTemplateUsed(resp, "core/register_confirm.html")
-        self.assertEqual(resp.context["username"], "ghost-user")
-        self.assertIsNone(resp.context["email"])
-
-    @override_settings(REGISTRATION_OPEN=True)
     def test_confirm_resend_without_stage_user_redirects_to_login_without_sending(self) -> None:
         """A stale confirm page (e.g. user already activated) must not try to email an empty address."""
         client = Client()
@@ -209,6 +193,29 @@ class RegistrationFlowTests(TestCase):
         self.assertEqual(
             [str(m) for m in get_messages(response.wsgi_request)],
             [views_registration.REGISTRATION_CONFIRM_NO_PENDING_REGISTRATION_MESSAGE],
+        )
+
+    @override_settings(REGISTRATION_OPEN=True)
+    def test_confirm_get_does_not_reveal_pending_registration(self) -> None:
+        """Anyone can open the confirm page for any username, so it must not disclose the pending email."""
+
+        def _stageuser_show(username: str, *args, **kwargs):
+            _ = args, kwargs
+            if username != "alice":
+                raise exceptions.NotFound
+            return {"result": {"uid": ["alice"], "mail": ["alice@example.com"]}}
+
+        ipa_client = SimpleNamespace(stageuser_show=_stageuser_show)
+        with patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=ipa_client):
+            pending_response = self.client.get(f'{reverse("register-confirm")}?username=alice')
+            unknown_response = self.client.get(f'{reverse("register-confirm")}?username=ghost')
+
+        self.assertEqual(pending_response.status_code, 200)
+        self.assertEqual(unknown_response.status_code, 200)
+        self.assertNotContains(pending_response, "alice@example.com")
+        self.assertEqual(
+            json.dumps(pending_response.context["register_confirm_initial_payload"]).replace("alice", "USER"),
+            json.dumps(unknown_response.context["register_confirm_initial_payload"]).replace("ghost", "USER"),
         )
 
     def test_load_registration_stage_data_retries_service_login_unauthorized(self) -> None:
@@ -256,7 +263,7 @@ class RegistrationFlowTests(TestCase):
         self.assertEqual(get_client_mock.call_count, 2)
 
     @override_settings(REGISTRATION_OPEN=True)
-    def test_confirm_get_service_login_unauthorized_redirects_with_temporary_verification_message(self) -> None:
+    def test_confirm_resend_service_login_unauthorized_redirects_with_temporary_verification_message(self) -> None:
         client = Client()
         lookup_error = exceptions.Unauthorized("confirm lookup boom")
 
@@ -268,7 +275,7 @@ class RegistrationFlowTests(TestCase):
             ),
             patch("core.views_registration.logger.exception") as exception_mock,
         ):
-            response = client.get("/register/confirm/?username=alice", follow=False)
+            response = client.post("/register/confirm/?username=alice", data={"username": "alice"}, follow=False)
 
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response["Location"], "/register/")
@@ -302,7 +309,7 @@ class RegistrationFlowTests(TestCase):
         self.assertIn(REGISTRATION_CONFIRM_TEMPORARY_VERIFICATION_FAILURE_MESSAGE, messages_list)
 
     @override_settings(REGISTRATION_OPEN=True)
-    def test_confirm_get_freeipa_unavailable_reaches_503_middleware(self) -> None:
+    def test_confirm_resend_freeipa_unavailable_reaches_503_middleware(self) -> None:
         client = Client(raise_request_exception=False)
 
         with patch(
@@ -310,7 +317,7 @@ class RegistrationFlowTests(TestCase):
             autospec=True,
             side_effect=FreeIPAUnavailableError("confirm service unavailable"),
         ):
-            response = client.get("/register/confirm/?username=alice", follow=False)
+            response = client.post("/register/confirm/?username=alice", data={"username": "alice"}, follow=False)
 
         self.assertEqual(response.status_code, 503)
         self.assertContains(response, "temporarily unavailable", status_code=503)
@@ -361,18 +368,7 @@ class RegistrationFlowTests(TestCase):
 
     @override_settings(REGISTRATION_OPEN=True)
     def test_confirm_get_renders_vue_shell_contract(self) -> None:
-        ipa_client = SimpleNamespace()
-        ipa_client.stageuser_show = lambda *args, **kwargs: {
-            "result": {
-                "uid": ["alice"],
-                "givenname": ["Alice"],
-                "sn": ["User"],
-                "mail": ["alice@example.com"],
-            }
-        }
-
-        with patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=ipa_client):
-            response = self.client.get(f'{reverse("register-confirm")}?username=alice')
+        response = self.client.get(f'{reverse("register-confirm")}?username=alice')
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'data-register-confirm-root=""')
@@ -382,7 +378,6 @@ class RegistrationFlowTests(TestCase):
 
         payload = response.context["register_confirm_initial_payload"]
         self.assertEqual(payload["username"], "alice")
-        self.assertEqual(payload["email"], "alice@example.com")
         self.assertFalse(payload["form"]["is_bound"])
         self.assertEqual(payload["form"]["fields"][0]["name"], "username")
         self.assertNotIn("login_url", payload)

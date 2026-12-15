@@ -69,7 +69,6 @@ describe("registration pages", () => {
       loginUrl: "/login/",
       payload: {
         username: "alice",
-        email: "alice@example.com",
         form: {
           isBound: false,
           nonFieldErrors: [],

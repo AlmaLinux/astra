@@ -228,10 +228,9 @@ def _build_register_payload(*, form: RegistrationForm, registration_open: bool) 
     }
 
 
-def _build_register_confirm_payload(*, username: str, email: str | None, form: ResendRegistrationEmailForm) -> dict[str, object]:
+def _build_register_confirm_payload(*, username: str, form: ResendRegistrationEmailForm) -> dict[str, object]:
     return {
         "username": username,
-        "email": email,
         "form": _serialize_registration_form(form=form),
     }
 
@@ -270,26 +269,20 @@ def _render_register_confirm_page(
     request: HttpRequest,
     *,
     username: str,
-    email: str | None,
-    first_name: str | None,
-    last_name: str | None,
     form: ResendRegistrationEmailForm,
+    status: int = 200,
 ) -> HttpResponse:
     return render(
         request,
         "core/register_confirm.html",
         {
             "username": username,
-            "email": email,
-            "first_name": first_name,
-            "last_name": last_name,
             "form": form,
             "register_confirm_submit_url": request.get_full_path(),
             "register_confirm_login_url": reverse("login"),
-            "register_confirm_initial_payload": _build_register_confirm_payload(
-                username=username, email=email, form=form
-            ),
+            "register_confirm_initial_payload": _build_register_confirm_payload(username=username, form=form),
         },
+        status=status,
     )
 
 
@@ -506,41 +499,39 @@ def confirm(request: HttpRequest) -> HttpResponse:
     if not username:
         return HttpResponse("No username provided", status=400)
 
-    try:
-        stage_data = _load_registration_stage_data(username)
-    except Exception as exc:
-        if _is_freeipa_availability_error(exc):
-            raise
+    form = ResendRegistrationEmailForm(request.POST or None, initial={"username": username})
+    if request.method == "POST" and form.is_valid():
+        # The stage user is only looked up to resend: anyone can open this page for any username,
+        # so the GET must not reveal whether (or with which email) a registration is pending.
+        try:
+            stage_data = _load_registration_stage_data(username)
+        except Exception as exc:
+            if _is_freeipa_availability_error(exc):
+                raise
 
-        logger.exception(
-            "Registration confirm verification failed username=%s error_class=%s error=%s",
-            username,
-            exc.__class__.__name__,
-            exc,
-            extra=_registration_error_log_extra(
-                event="astra.registration.confirm.verification_failed",
-                endpoint="register-confirm",
-                username=username,
-                error=exc,
-            ),
-        )
-        messages.error(request, REGISTRATION_CONFIRM_TEMPORARY_VERIFICATION_FAILURE_MESSAGE)
-        return redirect("register")
+            logger.exception(
+                "Registration confirm verification failed username=%s error_class=%s error=%s",
+                username,
+                exc.__class__.__name__,
+                exc,
+                extra=_registration_error_log_extra(
+                    event="astra.registration.confirm.verification_failed",
+                    endpoint="register-confirm",
+                    username=username,
+                    error=exc,
+                ),
+            )
+            messages.error(request, REGISTRATION_CONFIRM_TEMPORARY_VERIFICATION_FAILURE_MESSAGE)
+            return redirect("register")
 
-    email = None
-    first_name = None
-    last_name = None
-    if isinstance(stage_data, dict):
+        # No stage user usually means a stale confirm page after activation; there is no address to resend to.
+        if not isinstance(stage_data, dict):
+            messages.warning(request, REGISTRATION_CONFIRM_NO_PENDING_REGISTRATION_MESSAGE)
+            return redirect("login")
+
         email = (stage_data.get("mail") or [None])[0] if isinstance(stage_data.get("mail"), list) else stage_data.get("mail")
         first_name = (stage_data.get("givenname") or [None])[0] if isinstance(stage_data.get("givenname"), list) else stage_data.get("givenname")
         last_name = (stage_data.get("sn") or [None])[0] if isinstance(stage_data.get("sn"), list) else stage_data.get("sn")
-
-    form = ResendRegistrationEmailForm(request.POST or None, initial={"username": username})
-    if request.method == "POST" and form.is_valid():
-        # No stage user usually means a stale confirm page after activation; there is no address to resend to.
-        if stage_data is None:
-            messages.warning(request, REGISTRATION_CONFIRM_NO_PENDING_REGISTRATION_MESSAGE)
-            return redirect("login")
 
         invitation_token = None
         pending_invitation_token = _normalize_str(request.session.get(PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY))
@@ -569,14 +560,7 @@ def confirm(request: HttpRequest) -> HttpResponse:
             )
         return redirect(request.get_full_path())
 
-    return _render_register_confirm_page(
-        request,
-        username=username,
-        email=email,
-        first_name=first_name,
-        last_name=last_name,
-        form=form,
-    )
+    return _render_register_confirm_page(request, username=username, form=form)
 
 
 def activate(request: HttpRequest) -> HttpResponse:

@@ -13,7 +13,6 @@ export interface RegisterPagePayload {
 
 export interface RegisterConfirmPayload {
   username: string;
-  email: string | null;
   form: RegistrationFormPayload;
 }
 
@@ -31,7 +30,6 @@ interface RegisterPageApiPayload {
 
 interface RegisterConfirmApiPayload {
   username: string;
-  email: string | null;
   form: RegistrationFormApiPayload;
 }
 
@@ -94,7 +92,7 @@ export function readRegisterConfirmBootstrap(root: HTMLElement): RegisterConfirm
     submitUrl,
     loginUrl,
     csrfToken,
-    payload: { username: payload.username, email: payload.email, form: normalizeServerForm(payload.form) },
+    payload: { username: payload.username, form: normalizeServerForm(payload.form) },
   };
 }
 

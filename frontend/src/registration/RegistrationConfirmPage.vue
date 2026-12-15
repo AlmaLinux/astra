@@ -17,9 +17,8 @@ const payload = props.bootstrap.payload;
             <small class="text-muted d-block px-3 pt-2 pb-1">Step 2 of 3: Verify your email</small>
             <p>We created the account for <strong>{{ payload.username }}</strong>.</p>
             <p>
-              Before you can log in, your email address
-              <template v-if="payload.email !== null">: <strong>{{ payload.email }}</strong></template>
-              needs to be validated. Please check your inbox and click on the link to proceed.
+              Before you can log in, your email address needs to be validated.
+              Please check your inbox and click on the link to proceed.
             </p>
             <p class="text-muted">If you can't find the email in a couple minutes, check your spam folder. If it's not there, you can ask for another email below.</p>
 

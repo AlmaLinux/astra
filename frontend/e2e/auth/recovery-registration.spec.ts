@@ -56,7 +56,8 @@ test("public-auth-register-confirm can resend the staged verification email", as
   await expect(page.locator("[data-register-confirm-shell]")).toBeVisible();
   await expect(page.getByText("Step 2 of 3: Verify your email")).toBeVisible();
   await expect(page.getByText("signup-confirm-01", { exact: true })).toBeVisible();
-  await expect(page.getByText("signup-confirm-01@example.test")).toBeVisible();
+  // Anyone can open this page for any username, so the pending address must stay hidden.
+  await expect(page.getByText("signup-confirm-01@example.test")).toHaveCount(0);
 
   await page.getByRole("button", { name: /resend email/i }).click();
   await expect(page).toHaveURL(/\/register\/confirm\/\?username=signup-confirm-01$/);

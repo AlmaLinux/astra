@@ -65,7 +65,6 @@ describe("registration entrypoints", () => {
       },
       {
         username: "alice",
-        email: "alice@example.com",
         form: { is_bound: false, non_field_errors: [], fields: [{ name: "username", id: "id_username", widget: "hidden", value: "alice", required: true, disabled: false, errors: [], attrs: {} }] },
       },
     );
