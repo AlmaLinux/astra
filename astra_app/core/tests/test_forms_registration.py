@@ -8,6 +8,22 @@ from core.forms_security import PasswordConfirmationMixin, make_password_confirm
 
 
 class RegistrationFormValidationTests(SimpleTestCase):
+    def test_username_rejects_reserved_names(self):
+        for username in ("administrator", "security", "almalinux", "postmaster"):
+            with self.subTest(username=username):
+                form = RegistrationForm(
+                    data={
+                        "username": username,
+                        "first_name": "Alice",
+                        "last_name": "User",
+                        "email": "alice@example.com",
+                        "over_16": "on",
+                    }
+                )
+
+                self.assertFalse(form.is_valid())
+                self.assertEqual(form.errors["username"], ["This username is reserved."])
+
     def test_username_rejects_too_short_invalid_value_when_profanity_validation_disabled(self):
         form = RegistrationForm(
             data={

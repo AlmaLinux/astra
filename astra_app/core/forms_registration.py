@@ -9,6 +9,25 @@ from core.views_utils import _normalize_str
 
 _USERNAME_RE = r"^[a-z0-9](?:[a-z0-9-]{3,30})[a-z0-9]$"  # length 5..32, no leading/trailing '-'
 
+# Names that read as official project or service accounts; self-registering them invites impersonation.
+_RESERVED_USERNAMES = frozenset({
+    "abuse",
+    "admin",
+    "administrator",
+    "almalinux",
+    "hostmaster",
+    "infra",
+    "infrastructure",
+    "no-reply",
+    "noreply",
+    "postmaster",
+    "security",
+    "staff",
+    "support",
+    "sysadmin",
+    "webmaster",
+})
+
 
 class RegistrationForm(StyledForm):
     username = forms.RegexField(
@@ -37,6 +56,8 @@ class RegistrationForm(StyledForm):
         username = _normalize_str(self.cleaned_data.get("username"))
         if username != username.lower():
             raise forms.ValidationError("Mixed case is not allowed; use lowercase.")
+        if username in _RESERVED_USERNAMES:
+            raise forms.ValidationError("This username is reserved.")
         return validate_no_profanity_or_hate_speech(username, field_label="Username")
 
     def clean_email(self) -> str:
