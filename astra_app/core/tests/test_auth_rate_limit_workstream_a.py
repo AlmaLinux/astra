@@ -125,6 +125,23 @@ class RateLimitTtlBehaviorTests(TestCase):
             )
 
 
+class IPv6ThrottleBucketTests(TestCase):
+    def test_addresses_in_one_ipv6_64_share_a_bucket(self) -> None:
+        # A single IPv6 subscriber gets a whole /64, so rotating its interface bits must not reset a limit.
+        cache.clear()
+
+        def allowed(client_ip: str) -> bool:
+            return allow_request(scope="auth.login", key_parts=[client_ip, "alice"], limit=1, window_seconds=60)
+
+        self.assertTrue(allowed("2a03:f80:49:f3f7::1"))
+        self.assertFalse(allowed("2a03:f80:49:f3f7::2"))
+        self.assertFalse(allowed("2A03:0F80:0049:F3F7:dead:beef:0:1"))
+        self.assertTrue(allowed("2a03:f80:49:f3f8::1"))
+        # IPv4 clients keep one bucket per address.
+        self.assertTrue(allowed("198.51.100.30"))
+        self.assertTrue(allowed("198.51.100.31"))
+
+
 class RequestClientIpTests(TestCase):
     def test_reads_the_trusted_hop_from_the_right_of_forwarded_for(self) -> None:
         cases = [

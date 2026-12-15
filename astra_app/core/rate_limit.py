@@ -1,4 +1,5 @@
 import hashlib
+import ipaddress
 
 from django.conf import settings
 from django.core.cache import cache
@@ -21,8 +22,20 @@ def request_client_ip(request: HttpRequest) -> str:
     return str(request.META.get("REMOTE_ADDR") or "").strip()
 
 
+def _throttle_key_part(part: str) -> str:
+    # One IPv6 subscriber is handed a whole /64, so the interface bits are the client's to rotate;
+    # bucket the network, or every fresh address would bring a fresh limit.
+    try:
+        address = ipaddress.ip_address(part)
+    except ValueError:
+        return part
+    if address.version == 6:
+        return str(ipaddress.ip_network(f"{address}/64", strict=False))
+    return part
+
+
 def _normalized_key_parts(scope: str, key_parts: list[str]) -> list[str]:
-    return [scope, *[str(part).strip().lower() for part in key_parts if str(part).strip()]]
+    return [scope, *[_throttle_key_part(str(part).strip().lower()) for part in key_parts if str(part).strip()]]
 
 
 def _rate_limit_cache_key(scope: str, key_parts: list[str]) -> str:
