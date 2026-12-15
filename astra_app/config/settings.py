@@ -139,6 +139,8 @@ if _sentry_dsn:
     from sentry_sdk.integrations.logging import LoggingIntegration
     from sentry_sdk.scrubber import DEFAULT_DENYLIST, EventScrubber
 
+    from core.logging_extras import redact_url_secrets
+
     # Extend Sentry's default scrubbing lists with election/voting field names
     # so they are never sent to Sentry. Grouped by risk category per security audit.
     _sentry_denylist = DEFAULT_DENYLIST + [
@@ -173,8 +175,36 @@ if _sentry_dsn:
     # Keyword fragments that indicate election-sensitive data in breadcrumbs.
     _ELECTION_KEYWORDS = {"credential", "ballot", "vote", "nonce", "tally", "ranking"}
 
+    # EventScrubber only matches whole key names, and request bodies are sent in full, so any
+    # password field it doesn't list (password_confirm, new_password, ...) would reach Sentry.
+    _SENTRY_REQUEST_DATA_SECRET_FRAGMENTS = ("password", "token", "secret", "otp")
+    _SENTRY_REQUEST_DATA_SECRET_KEYS = frozenset({"code", "first_code", "second_code"})
+
+    def _scrub_sentry_request(event: dict) -> None:
+        request = event.get("request")
+        if not isinstance(request, dict):
+            return
+        for url_key in ("url", "query_string"):
+            if isinstance(request.get(url_key), str):
+                request[url_key] = redact_url_secrets(request[url_key])
+        data = request.get("data")
+        if isinstance(data, dict):
+            for key in data:
+                normalized_key = str(key).lower()
+                if normalized_key in _SENTRY_REQUEST_DATA_SECRET_KEYS or any(
+                    fragment in normalized_key for fragment in _SENTRY_REQUEST_DATA_SECRET_FRAGMENTS
+                ):
+                    data[key] = "[Filtered]"
+
+    def _sentry_before_send_transaction(event: dict, hint: dict) -> dict | None:
+        # Traced requests carry the same request data as errors but skip `before_send`.
+        _scrub_sentry_request(event)
+        return event
+
     def _sentry_before_send(event: dict, hint: dict) -> dict | None:
-        """Scrub election-sensitive data from breadcrumbs and stack-frame locals."""
+        """Scrub request secrets, plus election-sensitive data from breadcrumbs and stack-frame locals."""
+        _scrub_sentry_request(event)
+
         # Scrub breadcrumbs whose message or category mentions election keywords.
         for crumb in event.get("breadcrumbs", {}).get("values", []):
             msg = (crumb.get("message") or "").lower()
@@ -213,6 +243,7 @@ if _sentry_dsn:
         release=SENTRY_RELEASE,
         send_default_pii=SENTRY_SEND_DEFAULT_PII,
         before_send=_sentry_before_send,
+        before_send_transaction=_sentry_before_send_transaction,
         event_scrubber=EventScrubber(
             denylist=_sentry_denylist,
             recursive=True,
