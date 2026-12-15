@@ -237,6 +237,7 @@ class SettingsOTPTokenActionApiTests(_SettingsRequestMixin, TestCase):
             patch("core.views_settings.FreeIPAUser.get_client", autospec=True) as get_client,
         ):
             self.client_mock = get_client.return_value
+            self.client_mock.otptoken_find.return_value = {"result": [{"ipatokenuniqueid": ["t1"]}]}
             self.client_mock.otptoken_mod.side_effect = mod_error
             self.client_mock.otptoken_del.side_effect = del_error
             return view(request)
@@ -342,6 +343,23 @@ class SettingsOTPTokenActionApiTests(_SettingsRequestMixin, TestCase):
                 payload = self._json(response)
                 self.assertFalse(payload["ok"])
                 self.assertIn("token", payload["errors"])
+                self.client_mock.otptoken_mod.assert_not_called()
+                self.client_mock.otptoken_del.assert_not_called()
+
+    def test_token_actions_refuse_tokens_the_user_does_not_own(self):
+        # The service account can change anyone's tokens, so the view itself must check ownership.
+        for view in (
+            views_settings.settings_otp_rename_api,
+            views_settings.settings_otp_enable_api,
+            views_settings.settings_otp_disable_api,
+            views_settings.settings_otp_delete_api,
+        ):
+            with self.subTest(view=view.__name__):
+                response = self._call(view, {"token": "bobs-token", "description": "mine now"})
+
+                self.assertEqual(response.status_code, 404)
+                self.assertEqual(self._json(response), {"ok": False, "error": "Token not found."})
+                self.client_mock.otptoken_find.assert_called_once_with(o_ipatokenowner="alice", o_all=True)
                 self.client_mock.otptoken_mod.assert_not_called()
                 self.client_mock.otptoken_del.assert_not_called()
 

@@ -1288,7 +1288,18 @@ def _otp_token_action_form[F: forms.Form](request: HttpRequest, form_class: type
     form = form_class(request.POST)
     if not form.is_valid():
         return form_errors_response(form)
-    return _otp_country_code_missing(request) or form
+    blocked = _otp_country_code_missing(request)
+    if blocked is not None:
+        return blocked
+
+    # The actions run as the service account, which may change anyone's tokens.
+    owned_token_ids = {
+        str(_first_attr_ci(token, "ipatokenuniqueid", "") or "").strip()
+        for token in FreeIPAUser.otp_tokens(get_username(request))
+    }
+    if form.cleaned_data["token"] not in owned_token_ids:
+        return json_error("Token not found.", status=404)
+    return form
 
 
 def _otp_toggle(request: HttpRequest, *, disable: bool) -> JsonResponse:
