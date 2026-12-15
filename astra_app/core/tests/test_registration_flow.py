@@ -218,6 +218,36 @@ class RegistrationFlowTests(TestCase):
             json.dumps(unknown_response.context["register_confirm_initial_payload"]).replace("ghost", "USER"),
         )
 
+    @override_settings(
+        REGISTRATION_OPEN=True,
+        DEFAULT_FROM_EMAIL="noreply@example.com",
+        AUTH_RATE_LIMIT_REGISTRATION_LIMIT=2,
+        AUTH_RATE_LIMIT_REGISTRATION_WINDOW_SECONDS=900,
+    )
+    def test_confirm_resend_is_rate_limited_per_username(self) -> None:
+        """Resends must be capped per pending registration, so rotating client IPs cannot mail-bomb it."""
+        cache.clear()
+        ipa_client = SimpleNamespace(
+            stageuser_show=lambda *args, **kwargs: {"result": {"uid": ["alice"], "mail": ["alice@example.com"]}}
+        )
+
+        with (
+            patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=ipa_client),
+            patch("core.views_registration.queue_templated_email", autospec=True) as queue_email_mock,
+        ):
+            responses = [
+                self.client.post(
+                    f'{reverse("register-confirm")}?username=alice',
+                    data={"username": "alice"},
+                    REMOTE_ADDR=f"198.51.100.{index}",
+                )
+                for index in range(1, 4)
+            ]
+
+        self.assertEqual([response.status_code for response in responses], [302, 302, 429])
+        self.assertEqual(queue_email_mock.call_count, 2)
+        self.assertContains(responses[2], "Too many resend attempts. Please try again later.", status_code=429)
+
     def test_load_registration_stage_data_retries_service_login_unauthorized(self) -> None:
         recovered_client = SimpleNamespace()
         recovered_client.stageuser_show = Mock(

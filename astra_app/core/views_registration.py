@@ -501,6 +501,26 @@ def confirm(request: HttpRequest) -> HttpResponse:
 
     form = ResendRegistrationEmailForm(request.POST or None, initial={"username": username})
     if request.method == "POST" and form.is_valid():
+        # Keyed on the username alone: each resend mails the registrant, so rotating client IPs
+        # must not buy more emails to the same inbox.
+        limit = settings.AUTH_RATE_LIMIT_REGISTRATION_LIMIT
+        window_seconds = settings.AUTH_RATE_LIMIT_REGISTRATION_WINDOW_SECONDS
+        if not allow_request(
+            scope="auth.registration_resend",
+            key_parts=[username],
+            limit=limit,
+            window_seconds=window_seconds,
+        ):
+            _emit_rate_limit_denial_log(
+                request,
+                endpoint="register-confirm",
+                limit=limit,
+                window_seconds=window_seconds,
+                subject=username,
+            )
+            messages.error(request, "Too many resend attempts. Please try again later.")
+            return _render_register_confirm_page(request, username=username, form=form, status=429)
+
         # The stage user is only looked up to resend: anyone can open this page for any username,
         # so the GET must not reveal whether (or with which email) a registration is pending.
         try:
