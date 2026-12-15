@@ -10,7 +10,9 @@ from django.urls import reverse
 from core import views_users
 from core.freeipa.client import clear_current_viewer_username, set_current_viewer_username
 from core.freeipa.user import FreeIPAUser
+from core.models import Membership
 from core.permissions import ASTRA_VIEW_MEMBERSHIP
+from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories, patch_freeipa_users
 
 
 class FASIsPrivateAnonymizeTests(TestCase):
@@ -119,6 +121,42 @@ class FASIsPrivateAnonymizeTests(TestCase):
         self.assertEqual(payload["summary"]["website_urls"], [])
         self.assertEqual(payload["summary"]["social_profiles"], [])
         self.assertFalse(payload["membership"]["show_card"])
+
+    def test_user_profile_detail_omits_private_users_memberships_for_other_viewers(self) -> None:
+        # The card is hidden for private profiles; the JSON must not carry what the card would show.
+        ensure_core_categories()
+        Membership.objects.create(target_username="bob", membership_type_id="individual", expires_at=FAR_FUTURE)
+        request = RequestFactory().get(reverse("api-user-profile-detail", args=["bob"]))
+        request.user = SimpleNamespace(is_authenticated=True, get_username=lambda: "alice", groups_list=[])
+        set_current_viewer_username("alice")
+        try:
+            bob = FreeIPAUser("bob", {"uid": ["bob"], "mail": ["bob@example.org"], "fasIsPrivate": ["TRUE"]})
+        finally:
+            clear_current_viewer_username()
+
+        with (
+            patch_freeipa_users(bob),
+            patch("core.views_users._get_full_user", autospec=True, return_value=bob),
+            patch("core.views_users.FreeIPAGroup.all", autospec=True, return_value=[]),
+            patch("core.views_users.has_enabled_agreements", autospec=True, return_value=False),
+            patch(
+                "core.views_users.membership_review_permissions",
+                autospec=True,
+                return_value={
+                    "membership_can_view": False,
+                    "membership_can_add": False,
+                    "membership_can_change": False,
+                    "membership_can_delete": False,
+                    "membership_can_manage": False,
+                },
+            ),
+        ):
+            resp = views_users.user_profile_detail_api(request, "bob")
+
+        self.assertEqual(resp.status_code, 200)
+        membership = json.loads(resp.content)["membership"]
+        self.assertFalse(membership["show_card"])
+        self.assertEqual(membership["entries"], [])
 
     def test_user_profile_detail_redacts_private_fields_from_full_loader_for_non_reviewer(self) -> None:
         factory = RequestFactory()

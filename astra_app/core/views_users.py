@@ -444,9 +444,12 @@ def _serialize_user_profile_membership_data(context: dict[str, object], request:
     membership_can_view = review_permissions["membership_can_view"]
     is_owner = bool(context["is_self"])
     pending_requests = cast(list[MembershipRequest], context["membership_pending_requests"])
+    show_card = bool(context["show_membership_card"])
+    # A hidden card (private profile) must not ship its memberships in the JSON either.
+    entries = cast(list[MembershipPanelEntry], context["membership_entries"]) if show_card else []
 
     return {
-        "show_card": bool(context["show_membership_card"]),
+        "show_card": show_card,
         "username": fu.username,
         "can_view_history": membership_can_view,
         "can_request_any": bool(context["membership_can_request_any"]),
@@ -460,7 +463,7 @@ def _serialize_user_profile_membership_data(context: dict[str, object], request:
                 invoice=None,
                 dues_usd=None,
             )
-            for entry in cast(list[MembershipPanelEntry], context["membership_entries"])
+            for entry in entries
         ],
         "pending_entries": [
             serialize_pending_membership_entry(
