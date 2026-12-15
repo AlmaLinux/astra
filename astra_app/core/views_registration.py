@@ -324,9 +324,11 @@ def register(request: HttpRequest) -> HttpResponse:
 
         limit = settings.AUTH_RATE_LIMIT_REGISTRATION_LIMIT
         window_seconds = settings.AUTH_RATE_LIMIT_REGISTRATION_WINDOW_SECONDS
+        # Keyed on the client alone: the username and email are the attacker's choice, so keying
+        # on them would give every made-up account its own budget.
         if not allow_request(
             scope="auth.registration_initiation",
-            key_parts=[client_ip, submitted_username, submitted_email],
+            key_parts=[client_ip],
             limit=limit,
             window_seconds=window_seconds,
         ):

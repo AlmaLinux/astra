@@ -295,7 +295,7 @@ class AuthRateLimitEndpointTests(TestCase):
 
         allow_kwargs = allow_mock.call_args.kwargs
         self.assertEqual(allow_kwargs["scope"], "auth.registration_initiation")
-        self.assertEqual(allow_kwargs["key_parts"], ["198.51.100.22", "alice", "alice@example.com"])
+        self.assertEqual(allow_kwargs["key_parts"], ["198.51.100.22"])
 
         log_extra = warning_mock.call_args.kwargs["extra"]
         self.assertEqual(log_extra["event"], "astra.security.rate_limit.denied")
@@ -306,6 +306,39 @@ class AuthRateLimitEndpointTests(TestCase):
         self.assertIn("subject_hash", log_extra)
         self.assertNotIn("198.51.100.22", str(log_extra))
         self.assertNotIn("alice@example.com", str(log_extra).lower())
+
+    @override_settings(
+        REGISTRATION_OPEN=True,
+        DEBUG=False,
+        AUTH_RATE_LIMIT_REGISTRATION_LIMIT=2,
+        AUTH_RATE_LIMIT_REGISTRATION_WINDOW_SECONDS=900,
+    )
+    def test_registration_is_limited_per_client_whatever_the_username(self) -> None:
+        # A fresh username/email per attempt must not buy a fresh throttle bucket.
+        cache.clear()
+        staging_client = SimpleNamespace(stageuser_add=Mock(return_value={"result": {}}))
+
+        with (
+            patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=staging_client),
+            patch("core.views_registration._send_registration_email", autospec=True),
+        ):
+            statuses = [
+                Client().post(
+                    reverse("register"),
+                    data={
+                        "username": f"probe{index}",
+                        "first_name": "Probe",
+                        "last_name": "User",
+                        "email": f"probe{index}@example.com",
+                        "over_16": "on",
+                    },
+                    REMOTE_ADDR="198.51.100.24",
+                ).status_code
+                for index in range(3)
+            ]
+
+        self.assertEqual(statuses[-1], 429)
+        self.assertEqual(staging_client.stageuser_add.call_count, 2)
 
     @override_settings(
         REGISTRATION_OPEN=True,
