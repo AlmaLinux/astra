@@ -2,6 +2,7 @@ from django.conf import settings
 from django.contrib import admin
 from django.contrib.auth import views as auth_views
 from django.urls import include, path
+from django.views.generic import RedirectView
 from django_ses.views import SESEventWebhookView
 
 from core.views_auth import (
@@ -22,6 +23,9 @@ urlpatterns = [
     path('logout/', auth_views.LogoutView.as_view(), name='logout'),
     path('password-expired/', password_expired, name='password-expired'),
     path('admin/django-ses/', include('django_ses.urls')),
+    # The admin's own login form checks passwords outside the login throttle (and without the
+    # OTP/expired-password handling), so the admin signs in through the normal login page.
+    path('admin/login/', RedirectView.as_view(pattern_name='login', query_string=True)),
     path('admin/', admin.site.urls),
     path('', include('core.urls')),
 ]

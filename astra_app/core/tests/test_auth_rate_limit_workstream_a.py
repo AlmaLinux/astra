@@ -181,6 +181,18 @@ class SpoofedForwardedForThrottleTests(TestCase):
         self.assertEqual(verify("203.0.113.2"), 200)
 
 
+class AdminLoginTests(TestCase):
+    def test_admin_login_hands_off_to_the_throttled_login_page(self) -> None:
+        # Django's own admin login form authenticates against FreeIPA outside the login throttle.
+        with patch("django.contrib.auth.forms.authenticate", autospec=True, return_value=None) as authenticate_mock:
+            get_response = Client().get("/admin/login/?next=/admin/")
+            post_response = Client().post("/admin/login/?next=/admin/", data={"username": "alice", "password": "guess"})
+
+        self.assertRedirects(get_response, "/login/?next=/admin/", fetch_redirect_response=False)
+        self.assertRedirects(post_response, "/login/?next=/admin/", fetch_redirect_response=False)
+        authenticate_mock.assert_not_called()
+
+
 class AuthRateLimitEndpointTests(TestCase):
 
     def test_login_denial_returns_error_and_emits_structured_log(self) -> None:
