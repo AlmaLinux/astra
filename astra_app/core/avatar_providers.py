@@ -1,5 +1,6 @@
 from types import SimpleNamespace
 
+from avatar.providers import GravatarAvatarProvider, LibRAvatarProvider
 from avatar.templatetags.avatar_tags import avatar_url
 from django.core.files.storage import default_storage
 
@@ -21,6 +22,30 @@ class LocalS3AvatarProvider:
         if not default_storage.exists(key):
             return ""
         return str(default_storage.url(key) or "").strip()
+
+
+class _SkipPrivateUsersMixin:
+    """Give private users no email-derived avatar.
+
+    Gravatar/Libravatar URLs carry an unsalted hash of the address, which anyone can check against a
+    guess. django-avatar also caches each user's URL for every viewer, so the hash from a private
+    user's own (unredacted) view would be served to everyone else.
+    """
+
+    @classmethod
+    def get_avatar_url(cls, obj: object, width: int, height: int | None = None) -> str | None:
+        # Avatar providers get any user-like object (FreeIPAUser, AnonymousUser, test namespaces).
+        if getattr(obj, "fas_is_private", False):
+            return None
+        return super().get_avatar_url(obj, width, height)
+
+
+class PublicUsersGravatarAvatarProvider(_SkipPrivateUsersMixin, GravatarAvatarProvider):
+    pass
+
+
+class PublicUsersLibRAvatarProvider(_SkipPrivateUsersMixin, LibRAvatarProvider):
+    pass
 
 
 def resolve_avatar_urls_for_users(

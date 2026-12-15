@@ -947,8 +947,8 @@ SESSION_COOKIE_AGE = _env_int("SESSION_COOKIE_AGE", default=24 * 60 * 60)
 AVATAR_STORAGE_DIR = "avatars"
 AVATAR_PROVIDERS = (
     "core.avatar_providers.LocalS3AvatarProvider",
-    "avatar.providers.GravatarAvatarProvider",
-    "avatar.providers.LibRAvatarProvider",
+    "core.avatar_providers.PublicUsersGravatarAvatarProvider",
+    "core.avatar_providers.PublicUsersLibRAvatarProvider",
     "avatar.providers.DefaultAvatarProvider",
 )
 AVATAR_GRAVATAR_DEFAULT = _env_str("AVATAR_GRAVATAR_DEFAULT", default="identicon")

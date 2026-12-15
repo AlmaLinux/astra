@@ -1,4 +1,5 @@
 
+import hashlib
 import json
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -9,6 +10,7 @@ from django.test import RequestFactory, TestCase, override_settings
 from django.utils.functional import SimpleLazyObject
 
 from core import views_users
+from core.avatar_providers import resolve_avatar_urls_for_users
 from core.freeipa.user import FreeIPAUser
 
 
@@ -129,3 +131,21 @@ class ProfileAvatarRenderingTests(TestCase):
         self.assertEqual(response.status_code, 200)
         payload = json.loads(response.content)
         self.assertIn("gravatar.com/avatar", payload["summary"]["avatar_url"])
+
+
+class PrivateUserAvatarTests(TestCase):
+    def test_private_users_never_get_an_email_hash_avatar(self) -> None:
+        # django-avatar caches a user's URL for every viewer, so even the private user's own
+        # (unredacted) view must not put a hash of their email into it.
+        private_user = FreeIPAUser(
+            "alice",
+            user_data={"uid": ["alice"], "mail": ["alice@private.example"], "fasIsPrivate": ["TRUE"]},
+        )
+        public_user = FreeIPAUser("bob", user_data={"uid": ["bob"], "mail": ["bob@example.org"]})
+
+        with patch("core.avatar_providers.default_storage.exists", autospec=True, return_value=False):
+            urls, _resolved, _fallbacks = resolve_avatar_urls_for_users([private_user, public_user], width=50, height=50)
+
+        self.assertNotIn(hashlib.md5(b"alice@private.example").hexdigest(), urls["alice"])
+        self.assertNotIn(hashlib.sha256(b"alice@private.example").hexdigest(), urls["alice"])
+        self.assertIn(hashlib.md5(b"bob@example.org").hexdigest(), urls["bob"])
