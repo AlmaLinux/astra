@@ -440,6 +440,27 @@ class FreeIPAMiddlewareRestoreTests(TestCase):
         self.assertNotIn("secret-settings-token", atoms["r"])
         self.assertNotIn("secret-settings-token", str(extra))
 
+    def test_structured_access_log_middleware_redacts_link_secrets_on_every_path(self):
+        # Activation tokens, invitations and org claim links are bearer secrets wherever they appear,
+        # including in the Referer of the page a user lands on next.
+        request = RequestFactory().get(
+            "/organizations/claim/claim-secret/?invite=invite-secret&foo=bar",
+            HTTP_REFERER="https://accounts.example/register/activate/?token=activate-secret",
+            HTTP_USER_AGENT="pytest-agent",
+            REMOTE_ADDR="198.51.100.19",
+        )
+        request.user = AnonymousUser()
+
+        with patch("core.middleware.access_logger.info", autospec=True) as mocked_info:
+            StructuredAccessLogMiddleware(lambda _req: HttpResponse("ok", status=200))(request)
+
+        logged = str(mocked_info.call_args)
+        for secret in ("claim-secret", "invite-secret", "activate-secret"):
+            with self.subTest(secret=secret):
+                self.assertNotIn(secret, logged)
+        self.assertIn("/organizations/claim/[redacted]/", mocked_info.call_args.args[1]["r"])
+        self.assertEqual(mocked_info.call_args.kwargs["extra"]["request_query"], "invite=[redacted]&foo=bar")
+
     def test_structured_access_log_middleware_skips_sentry_tunnel_requests(self):
         factory = RequestFactory()
         request = factory.post("/_ci/envelope/", data=b"{}", content_type="application/x-sentry-envelope")

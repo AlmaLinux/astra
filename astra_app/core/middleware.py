@@ -1,6 +1,5 @@
 import logging
 import os
-import re
 import time
 from zoneinfo import ZoneInfo
 
@@ -24,18 +23,13 @@ from core.freeipa.client import (
     set_current_viewer_username,
 )
 from core.freeipa.user import DegradedFreeIPAUser, FreeIPAUser
-from core.logging_extras import exception_log_fields
+from core.logging_extras import exception_log_fields, redact_url_secrets
 from core.rate_limit import request_client_ip
 from core.views_utils import get_username, json_error, try_get_username_from_user
 
 logger = logging.getLogger(__name__)
 access_logger = logging.getLogger("astra.access")
 _ACCESS_LOG_TEMPLATE = '%({x-forwarded-for}i)s %(l)s %(u)s %(t)s "%(r)s" %(s)s %(b)s "%(f)s" "%(a)s"'
-_TOKEN_REDACTION_LOG_PATHS = frozenset({
-    "/password-reset/confirm",
-    "/settings/emails/validate",
-})
-_PASSWORD_RESET_TOKEN_QUERY_RE = re.compile(r"(^|&)token=[^&]*")
 
 
 def _should_skip_access_log(request_path: str) -> bool:
@@ -60,13 +54,6 @@ def _response_body_size(response: HttpResponse | None) -> str:
         return "-"
 
 
-def _sanitize_access_log_query(request_path: str, query_string: str) -> str:
-    normalized_path = request_path.rstrip("/") or "/"
-    if normalized_path not in _TOKEN_REDACTION_LOG_PATHS or not query_string:
-        return query_string
-    return _PASSWORD_RESET_TOKEN_QUERY_RE.sub(r"\1token=[redacted]", query_string)
-
-
 def _build_access_log_atoms(
     request,
     *,
@@ -75,11 +62,12 @@ def _build_access_log_atoms(
     client_ip: str | None,
     user_id: str | None,
 ) -> dict[str, object]:
-    query_string = _sanitize_access_log_query(request.path, str(request.META.get("QUERY_STRING") or ""))
-    request_path = request.path
+    query_string = redact_url_secrets(str(request.META.get("QUERY_STRING") or ""))
+    request_path = redact_url_secrets(request.path)
     full_path = request_path if not query_string else f"{request_path}?{query_string}"
     request_line = f"{request.method} {full_path} HTTP/1.1"
-    referer = str(request.META.get("HTTP_REFERER") or "-")
+    # The page a secret link leads to is the next request's (same-origin) Referer.
+    referer = redact_url_secrets(str(request.META.get("HTTP_REFERER") or "-"))
     user_agent = str(request.META.get("HTTP_USER_AGENT") or "-")
     remote_host = client_ip or "-"
     auth_user = user_id or "-"
@@ -115,7 +103,8 @@ def _build_access_log_atoms(
     for key, value in request.META.items():
         key_str = str(key)
         key_lower = key_str.lower()
-        meta_value = query_string if key_str == "QUERY_STRING" else value
+        # PATH_INFO, QUERY_STRING, RAW_URI and Referer all carry the URL.
+        meta_value = redact_url_secrets(value) if isinstance(value, str) else value
         atoms[f"{{{key_lower}}}e"] = meta_value
 
         if key_str.startswith("HTTP_"):
@@ -320,7 +309,7 @@ class SentryRequestContextMiddleware:
                 client_ip=client_ip,
                 user_id=user_id,
                 request_id=request_id,
-                request_path=request.path,
+                request_path=redact_url_secrets(request.path),
                 request_method=request.method,
             )
         )
@@ -366,14 +355,11 @@ class StructuredAccessLogMiddleware:
                     "outcome": outcome,
                     "http_status": status_code,
                     "request_method": request.method,
-                    "request_path": request.path,
+                    "request_path": redact_url_secrets(request.path),
                     "duration_ms": duration_ms,
                 }
 
-                request_query = _sanitize_access_log_query(
-                    request.path,
-                    str(request.META.get("QUERY_STRING") or "").strip(),
-                )
+                request_query = redact_url_secrets(str(request.META.get("QUERY_STRING") or "").strip())
                 if request_query:
                     extra["request_query"] = request_query
 
@@ -495,13 +481,13 @@ class FreeIPAUnavailableMiddleware(MiddlewareMixin):
 
         logger.warning(
             "FreeIPA unavailable during request path=%s",
-            request.path,
+            redact_url_secrets(request.path),
             exc_info=False,
             extra={
                 "event": "astra.freeipa.unavailable",
                 "component": "middleware",
                 "outcome": "error",
-                "request_path": request.path,
+                "request_path": redact_url_secrets(request.path),
             }
             | exception_log_fields(exception),
         )
