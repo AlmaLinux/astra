@@ -29,7 +29,7 @@ valx
 # 3.x removed EventScrubber (our election-data denylist), enable_logs and
 # LoggingIntegration(sentry_logs_level=...); moving to it means porting the
 # scrubbing to `data_collection`/before_send first.
-sentry-sdk[django]<3
+sentry-sdk[django]<4
 cryptography
 weasyprint
 ruff
