@@ -24,7 +24,7 @@ pyotp
 qrcode
 pycountry
 python-dateutil
-scikit-learn>=1.9.1
+scikit-learn>=1.10.0
 valx
 # 3.x removed EventScrubber (our election-data denylist), enable_logs and
 # LoggingIntegration(sentry_logs_level=...); moving to it means porting the
