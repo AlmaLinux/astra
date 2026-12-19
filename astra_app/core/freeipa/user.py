@@ -679,11 +679,6 @@ class FreeIPAUser(_FreeIPAClientMixin):
             return set()
 
         perms = set()
-        group_permissions_map = settings.FREEIPA_GROUP_PERMISSIONS
-
-        for group in self.groups_list:
-            if group in group_permissions_map:
-                perms.update(group_permissions_map[group])
 
         from core.models import FreeIPAPermissionGrant
 

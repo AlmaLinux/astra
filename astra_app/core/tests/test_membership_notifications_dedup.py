@@ -198,13 +198,6 @@ class CommitteeRecipientTests(TestCase):
             self._recipients_with_groups(groups, users),
         )
 
-    def test_groups_granted_through_settings_are_recipients(self) -> None:
-        groups = {"settings-group": FreeIPAGroup("settings-group", {"member_user": ["viaconf"]})}
-        users = {"viaconf": FreeIPAUser("viaconf", {"uid": ["viaconf"], "mail": ["viaconf@example.com"]})}
-
-        with override_settings(FREEIPA_GROUP_PERMISSIONS={"settings-group": {ASTRA_ADD_MEMBERSHIP}}):
-            self.assertEqual(["viaconf@example.com"], self._recipients_with_groups(groups, users))
-
 
 class AdminGroupEmailsTests(TestCase):
     def test_private_admins_are_reached_while_a_viewer_is_set(self) -> None:

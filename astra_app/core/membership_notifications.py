@@ -195,10 +195,8 @@ def _active_user_emails(usernames: Sequence[str]) -> list[str]:
 def committee_recipient_emails_for_permission_graceful(*, permission: str) -> tuple[list[str], list[str]]:
     warnings: list[str] = []
     grants = list(FreeIPAPermissionGrant.objects.filter(permission=permission))
-    # Same sources as FreeIPAUser.get_group_permissions: DB grants plus settings-configured groups.
     group_names = [
-        *(g.principal_name for g in grants if g.principal_type == FreeIPAPermissionGrant.PrincipalType.group),
-        *(name for name, perms in settings.FREEIPA_GROUP_PERMISSIONS.items() if permission in perms),
+        g.principal_name for g in grants if g.principal_type == FreeIPAPermissionGrant.PrincipalType.group
     ]
     if not grants and not group_names:
         return [], [f"No FreeIPA grants exist for permission: {permission}"]

@@ -1313,10 +1313,6 @@ ACCOUNT_INVITATION_EMAIL_TEMPLATE_NAMES = _env_list(
     ],
 )
 
-# Map FreeIPA groups to Django permissions.
-# Populated by FreeIPAPermissionGrant model; kept for legacy compatibility.
-FREEIPA_GROUP_PERMISSIONS: dict[str, set[str]] = {}
-
 # Caching
 CACHES = {
     'default': {

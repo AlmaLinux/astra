@@ -28,7 +28,6 @@ def settings_freeipa_group_cns() -> frozenset[str]:
         settings.FREEIPA_ELECTION_COMMITTEE_GROUP,
         settings.MATERIALIZED_TEAM_LEADS_SOURCE_GROUP_CN,
         settings.MATERIALIZED_TEAM_LEADS_DESTINATION_GROUP_CN,
-        *settings.FREEIPA_GROUP_PERMISSIONS,
     }
     return frozenset(cn.strip().lower() for cn in group_cns if cn and cn.strip())
 
