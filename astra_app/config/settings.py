@@ -1286,11 +1286,11 @@ LOGGING = {
             'filters': ['request_context'],
             'propagate': False,
         },
-        # Access logs from `runserver`.
+        # Access logs from `runserver`, which `astra.access` already covers; only problems come through.
         'django.server': {
             'handlers': ['console'],
             'level': 'WARNING',
-            'filters': ['health_endpoint', 'hetrix_access', 'request_context'],
+            'filters': ['request_context'],
             'propagate': False,
         },
         # Django security events

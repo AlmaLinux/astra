@@ -1,26 +1,32 @@
 import logging
-import re
 
 from config.logging_context import get_request_log_context
 from core.logging_extras import exception_log_fields
 
-_REQUEST_LINE_PATTERN = re.compile(r'"[A-Z]+ (?P<path>/[^ ]*) HTTP/[0-9.]+"')
 _HETRIX_USER_AGENT = "HetrixTools Uptime Monitoring Bot. https://hetrix.tools/uptime-monitoring-bot.html"
 
 
-def _extract_request_path(message: str) -> str | None:
-    match = _REQUEST_LINE_PATTERN.search(message)
-    if not match:
-        return None
-    return match.group("path")
+def _is_probe(
+    record: logging.LogRecord,
+    *,
+    methods: set[str],
+    paths: set[str],
+    status: int | None = None,
+    user_agent: str | None = None,
+) -> bool:
+    """Whether an `astra.access` record is a routine monitor request.
 
-
-def _is_root_or_login_path(path: str) -> bool:
+    Decided from the structured fields the middleware sets, never from the message: the message
+    carries the query string, Referer and User-Agent, so a client could plant a monitor's markers in it
+    to keep its own requests out of the log. Records without the fields (anything but the access
+    middleware's) are never probes.
+    """
+    # Only access records carry these extras, so direct attribute access would raise on other loggers.
     return (
-        path == "/"
-        or path == "/login"
-        or path.startswith("/login?")
-        or path.startswith("/login/")
+        getattr(record, "request_method", None) in methods
+        and getattr(record, "request_path", None) in paths
+        and (status is None or getattr(record, "http_status", None) == status)
+        and (user_agent is None or getattr(record, "user_agent", None) == user_agent)
     )
 
 
@@ -57,24 +63,22 @@ def _set_missing_exception_log_fields(record: logging.LogRecord, error: BaseExce
 
 
 class HealthEndpointFilter(logging.Filter):
+    """Drops successful health probes; failures stay visible."""
+
     def filter(self, record: logging.LogRecord) -> bool:
-        message = record.getMessage()
-        if "/healthz" in message or "/readyz" in message:
-            return " 200 " not in message
-        return True
+        return not _is_probe(record, methods={"GET"}, paths={"/healthz", "/readyz"}, status=200)
 
 
 class HetrixAccessFilter(logging.Filter):
+    """Drops the uptime monitor's page checks, whatever their status."""
+
     def filter(self, record: logging.LogRecord) -> bool:
-        message = record.getMessage()
-        if _HETRIX_USER_AGENT not in message:
-            return True
-
-        request_path = _extract_request_path(message)
-        if request_path is None:
-            return True
-
-        return not _is_root_or_login_path(request_path)
+        return not _is_probe(
+            record,
+            methods={"GET", "HEAD"},
+            paths={"/", "/login", "/login/"},
+            user_agent=_HETRIX_USER_AGENT,
+        )
 
 
 class RequestContextFilter(logging.Filter):

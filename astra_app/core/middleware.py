@@ -321,6 +321,8 @@ class StructuredAccessLogMiddleware:
                 "http_status": status_code,
                 "request_method": request.method,
                 "request_path": redact_url_secrets(request.path),
+                # Lets the log filters match the monitor's own User-Agent instead of searching the message.
+                "user_agent": str(request.META.get("HTTP_USER_AGENT") or ""),
                 "duration_ms": duration_ms,
             }
 

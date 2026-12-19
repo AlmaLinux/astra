@@ -2,10 +2,67 @@
 import logging
 
 from django.conf import settings
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, TestCase
 
 from config.logging_context import RequestLogContext, reset_request_log_context, set_request_log_context
 from core.logging_extras import exception_log_fields
+
+_HETRIX_UA = "HetrixTools Uptime Monitoring Bot. https://hetrix.tools/uptime-monitoring-bot.html"
+
+
+def _access_record(
+    method: str,
+    path: str,
+    status: int,
+    *,
+    user_agent: str = "Mozilla/5.0",
+    query: str = "",
+    referer: str = "-",
+) -> logging.LogRecord:
+    """Build a record the way StructuredAccessLogMiddleware does: the line is client-controlled text,
+    the `extra` fields are what the server saw."""
+    target = f"{path}?{query}" if query else path
+    record = logging.LogRecord(
+        name="astra.access",
+        level=logging.INFO,
+        pathname=__file__,
+        lineno=1,
+        msg=f'203.0.113.8 - - [27/Jan/2026:10:49:08 +0000] "{method} {target} HTTP/1.1" {status} 37 "{referer}" "{user_agent}"',
+        args=(),
+        exc_info=None,
+    )
+    record.request_method = method
+    record.request_path = path
+    record.http_status = status
+    record.user_agent = user_agent
+    return record
+
+
+class AccessLogSuppressionTests(TestCase):
+    """The middleware's real records go through the configured logger filters."""
+
+    def _access_lines(self, method: str, path: str, **headers: str) -> list[str]:
+        logger = logging.getLogger("astra.access")
+        captured: list[logging.LogRecord] = []
+
+        class _Capture(logging.Handler):
+            def emit(self, record: logging.LogRecord) -> None:
+                captured.append(record)
+
+        handler = _Capture()
+        logger.addHandler(handler)
+        self.addCleanup(logger.removeHandler, handler)
+        self.client.generic(method, path, **headers)
+        return [record.getMessage() for record in captured]
+
+    def test_client_cannot_hide_a_request_with_the_health_path_in_its_query(self) -> None:
+        self.assertTrue(self._access_lines("GET", "/login/?x=/healthz"))
+
+    def test_client_cannot_hide_a_login_post_with_the_monitor_user_agent(self) -> None:
+        self.assertTrue(self._access_lines("POST", "/login/", HTTP_USER_AGENT=_HETRIX_UA))
+
+    def test_monitor_probe_of_the_login_page_is_still_dropped(self) -> None:
+        self.assertEqual(self._access_lines("GET", "/login/", HTTP_USER_AGENT=_HETRIX_UA), [])
 
 
 class LoggingFilterTests(SimpleTestCase):
@@ -19,124 +76,65 @@ class LoggingFilterTests(SimpleTestCase):
     def test_django_server_logger_suppresses_info_access_lines(self) -> None:
         self.assertEqual(settings.LOGGING["loggers"]["django.server"]["level"], "WARNING")
 
-    def test_health_endpoint_filter(self) -> None:
+    def test_health_endpoint_filter_drops_only_successful_probes(self) -> None:
         from config.logging_filters import HealthEndpointFilter
 
         filt = HealthEndpointFilter()
 
-        record_ok = logging.LogRecord(
-            name="django.server",
-            level=logging.INFO,
-            pathname=__file__,
-            lineno=1,
-            msg='"GET /healthz HTTP/1.1" 200 12',
-            args=(),
-            exc_info=None,
-        )
-        self.assertFalse(filt.filter(record_ok))
+        self.assertFalse(filt.filter(_access_record("GET", "/healthz", 200)))
+        self.assertFalse(filt.filter(_access_record("GET", "/readyz", 200, user_agent="Go-http-client/1.1")))
+        self.assertTrue(filt.filter(_access_record("GET", "/healthz", 503)))
+        self.assertTrue(filt.filter(_access_record("GET", "/users", 200)))
 
-        record_error = logging.LogRecord(
-            name="django.server",
-            level=logging.INFO,
-            pathname=__file__,
-            lineno=1,
-            msg='"GET /healthz HTTP/1.1" 503 12',
-            args=(),
-            exc_info=None,
-        )
-        self.assertTrue(filt.filter(record_error))
-
-        record_other = logging.LogRecord(
-            name="django.server",
-            level=logging.INFO,
-            pathname=__file__,
-            lineno=1,
-            msg='"GET /users HTTP/1.1" 200 12',
-            args=(),
-            exc_info=None,
-        )
-        self.assertTrue(filt.filter(record_other))
-
-    def test_health_endpoint_filter_handles_gunicorn_format(self) -> None:
+    def test_health_endpoint_filter_ignores_client_controlled_text(self) -> None:
         from config.logging_filters import HealthEndpointFilter
 
         filt = HealthEndpointFilter()
 
-        record_ok = logging.LogRecord(
-            name="gunicorn.access",
-            level=logging.INFO,
-            pathname=__file__,
-            lineno=1,
-            msg='- - - [27/Jan/2026:10:49:08 +0000] "GET /readyz HTTP/1.1" 200 37 "-" "Go-http-client/1.1"',
-            args=(),
-            exc_info=None,
-        )
-        self.assertFalse(filt.filter(record_ok))
+        self.assertTrue(filt.filter(_access_record("GET", "/users/x", 200, query="y=/healthz")))
+        self.assertTrue(filt.filter(_access_record("GET", "/users/x", 200, user_agent="curl/healthz")))
+        self.assertTrue(filt.filter(_access_record("GET", "/users/x", 200, referer="https://x.test/readyz")))
+        # A 200-byte body must not look like a 200 status.
+        self.assertTrue(filt.filter(_access_record("GET", "/healthz", 500)))
+        self.assertTrue(filt.filter(_access_record("POST", "/healthz", 200)))
 
     def test_hetrix_access_filter_drops_root_and_login_checks(self) -> None:
         from config.logging_filters import HetrixAccessFilter
 
         filt = HetrixAccessFilter()
 
-        root_check = logging.LogRecord(
-            name="gunicorn.access",
-            level=logging.INFO,
-            pathname=__file__,
-            lineno=1,
-            msg='- - - [27/Jan/2026:10:49:08 +0000] "GET / HTTP/1.1" 200 37 "-" "HetrixTools Uptime Monitoring Bot. https://hetrix.tools/uptime-monitoring-bot.html"',
-            args=(),
-            exc_info=None,
-        )
-        self.assertFalse(filt.filter(root_check))
+        for method, path in (("GET", "/"), ("HEAD", "/"), ("GET", "/login"), ("GET", "/login/")):
+            with self.subTest(method=method, path=path):
+                self.assertFalse(filt.filter(_access_record(method, path, 200, user_agent=_HETRIX_UA)))
+        self.assertFalse(filt.filter(_access_record("GET", "/login/", 200, user_agent=_HETRIX_UA, query="next=/")))
 
-        login_check = logging.LogRecord(
-            name="gunicorn.access",
-            level=logging.INFO,
-            pathname=__file__,
-            lineno=1,
-            msg='- - - [27/Jan/2026:10:49:08 +0000] "GET /login HTTP/1.1" 200 37 "-" "HetrixTools Uptime Monitoring Bot. https://hetrix.tools/uptime-monitoring-bot.html"',
-            args=(),
-            exc_info=None,
-        )
-        self.assertFalse(filt.filter(login_check))
-
-        login_next_check = logging.LogRecord(
-            name="gunicorn.access",
-            level=logging.INFO,
-            pathname=__file__,
-            lineno=1,
-            msg='- - - [27/Jan/2026:10:49:08 +0000] "GET /login/?next=/ HTTP/1.1" 200 37 "https://accounts.almalinux.org/" "HetrixTools Uptime Monitoring Bot. https://hetrix.tools/uptime-monitoring-bot.html"',
-            args=(),
-            exc_info=None,
-        )
-        self.assertFalse(filt.filter(login_next_check))
-
-    def test_hetrix_access_filter_keeps_other_paths_and_agents(self) -> None:
+    def test_hetrix_access_filter_keeps_everything_else(self) -> None:
         from config.logging_filters import HetrixAccessFilter
 
         filt = HetrixAccessFilter()
 
-        hetrix_other_path = logging.LogRecord(
-            name="gunicorn.access",
-            level=logging.INFO,
-            pathname=__file__,
-            lineno=1,
-            msg='- - - [27/Jan/2026:10:49:08 +0000] "GET /register HTTP/1.1" 200 37 "-" "HetrixTools Uptime Monitoring Bot. https://hetrix.tools/uptime-monitoring-bot.html"',
-            args=(),
-            exc_info=None,
-        )
-        self.assertTrue(filt.filter(hetrix_other_path))
+        # A password guesser can send the monitor's user agent too.
+        self.assertTrue(filt.filter(_access_record("POST", "/login/", 302, user_agent=_HETRIX_UA)))
+        self.assertTrue(filt.filter(_access_record("GET", "/register", 200, user_agent=_HETRIX_UA)))
+        self.assertTrue(filt.filter(_access_record("GET", "/", 200, user_agent="Mozilla/5.0")))
+        # The monitor's string anywhere else in the line must not hide a request.
+        self.assertTrue(filt.filter(_access_record("GET", "/login/", 200, referer=_HETRIX_UA)))
+        self.assertTrue(filt.filter(_access_record("GET", "/login/", 200, query=f"x={_HETRIX_UA}")))
 
-        non_hetrix_root = logging.LogRecord(
-            name="gunicorn.access",
+    def test_access_filters_keep_records_without_structured_fields(self) -> None:
+        from config.logging_filters import HealthEndpointFilter, HetrixAccessFilter
+
+        record = logging.LogRecord(
+            name="astra.access",
             level=logging.INFO,
             pathname=__file__,
             lineno=1,
-            msg='- - - [27/Jan/2026:10:49:08 +0000] "GET / HTTP/1.1" 200 37 "-" "Mozilla/5.0"',
+            msg=f'- - - [x] "GET /healthz HTTP/1.1" 200 37 "-" "{_HETRIX_UA}"',
             args=(),
             exc_info=None,
         )
-        self.assertTrue(filt.filter(non_hetrix_root))
+        self.assertTrue(HealthEndpointFilter().filter(record))
+        self.assertTrue(HetrixAccessFilter().filter(record))
 
     def test_request_context_filter_populates_searchable_log_fields(self) -> None:
         from config.logging_filters import RequestContextFilter
