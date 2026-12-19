@@ -9,7 +9,7 @@ from django.utils import timezone
 
 from core.elections_eligibility import eligible_voters_from_memberships
 from core.membership_log_side_effects import apply_membership_log_side_effects
-from core.models import Election, Membership, MembershipLog, MembershipType, Organization
+from core.models import Election, Membership, MembershipLog, MembershipRequest, MembershipType, Organization
 from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories
 
 
@@ -121,6 +121,87 @@ class MembershipSideEffectsTests(TestCase):
                 )
 
                 self.assertEqual(Membership.objects.get(**target).created_at, self._day(400))
+
+    def test_rejoining_after_a_shortened_term_lapsed_starts_a_new_term(self) -> None:
+        for name, target, membership_type_id, _other_type_id in self.targets:
+            with self.subTest(target=name):
+                for year in range(4):
+                    self._log(
+                        target, at=self._day(365 * year), action=MembershipLog.Action.approved,
+                        membership_type_id=membership_type_id, expires_at=self._day(365 * (year + 1)),
+                    )
+                # Lapsed with no log, then approved again; the committee shortens that term.
+                self._log(
+                    target, at=self._day(2000), action=MembershipLog.Action.approved,
+                    membership_type_id=membership_type_id, expires_at=self._day(2365),
+                )
+                self._log(
+                    target, at=self._day(2010), action=MembershipLog.Action.expiry_changed,
+                    membership_type_id=membership_type_id, expires_at=self._day(2060),
+                )
+                # The expiry cleanup deletes the lapsed row without logging anything.
+                Membership.objects.filter(**target).delete()
+
+                self._log(
+                    target, at=self._day(2100), action=MembershipLog.Action.approved,
+                    membership_type_id=membership_type_id, expires_at=self._day(2465),
+                )
+
+                self.assertEqual(Membership.objects.get(**target).created_at, self._day(2100))
+
+    def test_start_date_reaches_back_only_over_terms_that_ran_into_each_other(self) -> None:
+        for name, target, membership_type_id, _other_type_id in self.targets:
+            with self.subTest(target=name):
+                for at, expires in ((0, 365), (365, 730), (1000, 1365)):
+                    self._log(
+                        target, at=self._day(at), action=MembershipLog.Action.approved,
+                        membership_type_id=membership_type_id, expires_at=self._day(expires),
+                    )
+                # The row vanished (e.g. an import replaced it) while the third term still ran.
+                Membership.objects.filter(**target).delete()
+
+                self._log(
+                    target, at=self._day(1100), action=MembershipLog.Action.approved,
+                    membership_type_id=membership_type_id, expires_at=self._day(1465),
+                )
+
+                self.assertEqual(Membership.objects.get(**target).created_at, self._day(1000))
+
+    def test_start_date_reaches_back_over_a_lapse_an_open_request_held(self) -> None:
+        for name, target, membership_type_id, _other_type_id in self.targets:
+            with self.subTest(target=name):
+                request_target = (
+                    {"requested_username": "alice"}
+                    if "target_username" in target
+                    else {"requested_organization": self.organization}
+                )
+                self._log(
+                    target, at=self._day(0), action=MembershipLog.Action.approved,
+                    membership_type_id=membership_type_id, expires_at=self._day(365),
+                )
+                # The renewal was requested before the term ended and decided after it.
+                with patch("django.utils.timezone.now", return_value=self._day(350)):
+                    renewal = MembershipRequest.objects.create(
+                        membership_type_id=membership_type_id, status=MembershipRequest.Status.pending,
+                        **request_target,
+                    )
+                with patch("django.utils.timezone.now", return_value=self._day(380)):
+                    renewal.status = MembershipRequest.Status.approved
+                    renewal.save(update_fields=["status"])
+                    log = MembershipLog.objects.create(
+                        actor_username="committee", membership_type_id=membership_type_id,
+                        action=MembershipLog.Action.approved, expires_at=self._day(745),
+                        membership_request=renewal, **target,
+                    )
+                    apply_membership_log_side_effects(log=log)
+                Membership.objects.filter(**target).delete()
+
+                self._log(
+                    target, at=self._day(400), action=MembershipLog.Action.approved,
+                    membership_type_id=membership_type_id, expires_at=self._day(765),
+                )
+
+                self.assertEqual(Membership.objects.get(**target).created_at, self._day(0))
 
     def test_only_an_approval_grants_or_changes_a_membership_type(self) -> None:
         for name, target, held_type_id, other_type_id in self.targets:

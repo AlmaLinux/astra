@@ -27,38 +27,34 @@ def resolve_term_start_at(
     ):
         return existing.created_at
 
+    # Walk back from the newest entry. Each entry's expiry is the real term end at that time (an
+    # expiry_changed log may have shortened it) and a lapse by expiry logs nothing, so a gap only
+    # shows as an expiry that passed before the next entry. A termination ends the chain.
     start_at = log.created_at
-
-    last_approved = (
+    later = log
+    for previous in (
         MembershipLog.objects.filter(
             **log_filter,
-            action=MembershipLog.Action.approved,
             created_at__lt=log.created_at,
+            action__in=[
+                MembershipLog.Action.approved,
+                MembershipLog.Action.expiry_changed,
+                MembershipLog.Action.dues_changed,
+                MembershipLog.Action.terminated,
+            ],
         )
-        .only("created_at", "expires_at")
-        .order_by("-created_at")
-        .first()
-    )
-
-    if last_approved is not None and last_approved.expires_at > log.created_at:
-        last_terminated = (
-            MembershipLog.objects.filter(
-                **log_filter,
-                action=MembershipLog.Action.terminated,
-                created_at__lt=log.created_at,
-            )
-            .only("created_at")
-            .order_by("-created_at")
-            .first()
-        )
-
-        approved_qs = MembershipLog.objects.filter(**log_filter, action=MembershipLog.Action.approved)
-        if last_terminated is not None:
-            approved_qs = approved_qs.filter(created_at__gt=last_terminated.created_at)
-
-        first_term_approved = approved_qs.only("created_at").order_by("created_at").first()
-        if first_term_approved is not None:
-            start_at = first_term_approved.created_at
+        .select_related("membership_request")
+        .order_by("-created_at", "-pk")
+    ):
+        if previous.action == MembershipLog.Action.terminated:
+            break
+        # An approval of a request filed before the term ended continues it, as Membership.active does.
+        held = later.membership_request is not None and later.membership_request.requested_at < previous.expires_at
+        if previous.expires_at <= later.created_at and not held:
+            break
+        if previous.action == MembershipLog.Action.approved:
+            start_at = previous.created_at
+        later = previous
 
     return start_at
 
