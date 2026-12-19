@@ -21,6 +21,7 @@ from tablib import Dataset
 
 import core.organization_membership_csv_import as organization_membership_csv_import
 from core.admin import OrganizationMembershipCSVImportLinkAdmin
+from core.csv_import_utils import SniffedCSV
 from core.freeipa.user import FreeIPAUser
 from core.models import (
     Membership,
@@ -993,7 +994,7 @@ class OrganizationMembershipCSVImportAdminFlowTests(TestCase):
         site = AdminSite()
         admin_instance = OrganizationMembershipCSVImportLinkAdmin(OrganizationMembershipCSVImportLink, site)
 
-        self.assertEqual(admin_instance.get_import_formats(), [base_formats.CSV])
+        self.assertEqual(admin_instance.get_import_formats(), [SniffedCSV])
 
     def test_preview_confirm_and_unmatched_download(self) -> None:
         membership_type = self._membership_type(code="gold")

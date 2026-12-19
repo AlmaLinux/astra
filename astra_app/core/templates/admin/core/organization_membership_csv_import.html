@@ -337,6 +337,7 @@
         </div>
       </form>
     {% else %}
+      {% include "admin/core/_csv_import_result_errors.html" %}
       <form action="" method="post" enctype="multipart/form-data">
         {% csrf_token %}
         <div class="row">

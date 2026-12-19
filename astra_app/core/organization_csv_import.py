@@ -518,6 +518,21 @@ class OrganizationCSVImportResource(OrganizationPreviewRowMixin, CSVImportResour
         return self._decision_for_row(row).decision != "IMPORT"
 
     @override
+    def validate_instance(
+        self, instance: Organization, import_validation_errors: dict[str, Any] | None = None, validate_unique: bool = True
+    ) -> None:
+        # The dry run never reaches the database, so an over-long value would only fail at the confirm,
+        # which rolls back every row. Field checks only: full_clean() would also reject the unclaimed
+        # organization's missing claim secret, which Organization.save() generates.
+        errors = dict(import_validation_errors or {})
+        try:
+            instance.clean_fields(exclude=errors.keys())
+        except ValidationError as exc:
+            errors = exc.update_error_dict(errors)
+        if errors:
+            raise ValidationError(errors)
+
+    @override
     def import_instance(self, instance: Organization, row: Any, **kwargs: Any) -> None:
         super().import_instance(instance, row, **kwargs)
         self._populate_preview_fields(instance, row)
@@ -587,7 +602,6 @@ class OrganizationCSVImportResource(OrganizationPreviewRowMixin, CSVImportResour
         attach_unmatched_csv_to_result(
             result,
             enriched_dataset,
-            ENRICHED_CACHE_KEY_PREFIX,
             "admin:core_organizationcsvimportlink_download_enriched",
             content_attr_name="enriched_csv_content",
             url_attr_name="enriched_download_url",

@@ -1,0 +1,26 @@
+{% comment %}Why a preview has no confirm step: the rows the importer could not read or validate.{% endcomment %}
+{% if result.has_errors or result.has_validation_errors %}
+  <div class="card card-danger mb-3">
+    <div class="card-header">
+      <div class="card-title">{% if result.has_errors %}Errors{% else %}Some rows failed to validate{% endif %}</div>
+    </div>
+    <div class="card-body">
+      <ul class="mb-0">
+        {% for error in result.base_errors %}
+          <li>{{ error.error }}</li>
+        {% endfor %}
+        {% for line, errors in result.row_errors %}
+          {% for error in errors %}
+            <li>Row {{ line }}: {{ error.error }}</li>
+          {% endfor %}
+        {% endfor %}
+        {% for invalid in result.invalid_rows %}
+          <li>Row {{ invalid.number }}: {{ invalid.error }}</li>
+        {% endfor %}
+      </ul>
+      {% if result.has_validation_errors %}
+        <p class="mt-2 mb-0">Correct these rows in your file and upload it again.</p>
+      {% endif %}
+    </div>
+  </div>
+{% endif %}

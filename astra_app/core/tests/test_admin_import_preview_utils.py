@@ -129,7 +129,11 @@ class CsvImportAdminArchitectureTests(TestCase):
         admin_instance.unmatched_message_label = "<img src=x onerror=alert(1)>"
         request = RequestFactory().get("/admin/core/membershipcsvimportlink/process_import/")
         request.user = SimpleNamespace(is_active=True, is_staff=True)
-        result = SimpleNamespace(unmatched_download_url="/admin/core/download-unmatched/token/")
+        result = SimpleNamespace(
+            unmatched_download_url="/admin/core/download-unmatched/token/",
+            has_errors=lambda: False,
+            has_validation_errors=lambda: False,
+        )
 
         with (
             patch("core.admin.messages.warning") as warning,

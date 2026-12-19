@@ -48,7 +48,13 @@ from core.account_security import send_email_change_notice
 from core.admin_import_preview_utils import apply_selected_row_numbers_initial, build_result_preview_transport
 from core.agreements import missing_required_agreements_for_user_in_group
 from core.cache_tools import state_cache
-from core.csv_import_utils import CSVColumnImportForm, get_result_attr, sanitize_csv_cell
+from core.csv_import_utils import (
+    CSVColumnImportForm,
+    SniffedCSV,
+    decode_csv_bytes,
+    get_result_attr,
+    sanitize_csv_cell,
+)
 from core.elections_services import (
     START_TRANSITION_CREDENTIAL_ISSUANCE_ERROR,
     ElectionError,
@@ -3398,7 +3404,7 @@ class BaseCsvImportAdmin(ImportMixin, admin.ModelAdmin):
 
     @override
     def get_import_formats(self) -> list[type[base_formats.Format]]:
-        return [base_formats.CSV]
+        return [SniffedCSV]
 
     @override
     def has_delete_permission(self, request: HttpRequest, obj: object | None = None) -> bool:
@@ -3439,14 +3445,7 @@ class BaseCsvImportAdmin(ImportMixin, admin.ModelAdmin):
         # write_to_tmp_storage later reads back with from_encoding='utf-8-sig'.
         if not input_format.is_binary():
             import_file.seek(0)
-            raw: bytes = import_file.read()
-            for encoding in ("utf-8-sig", "utf-8", "latin-1"):
-                try:
-                    text = raw.decode(encoding)
-                    break
-                except UnicodeDecodeError:
-                    continue
-            normalized: bytes = text.encode("utf-8")
+            normalized: bytes = decode_csv_bytes(import_file.read()).encode("utf-8")
             import_file = InMemoryUploadedFile(
                 file=io.BytesIO(normalized),
                 field_name=None,
@@ -3459,8 +3458,31 @@ class BaseCsvImportAdmin(ImportMixin, admin.ModelAdmin):
 
     @override
     def process_result(self, result: Any, request: HttpRequest) -> HttpResponse:
+        if result.has_errors() or result.has_validation_errors():
+            failures = [f"Error: {error.error}" for error in result.base_errors]
+            # Rows are numbered within the selected rows, which the confirm step imported.
+            failures += [f"selected row {line}: {error.error}" for line, errors in result.row_errors() for error in errors]
+            failures += [f"selected row {invalid.number}: {invalid.error}" for invalid in result.invalid_rows]
+            shown = "; ".join(failures[:5]) + ("; ..." if len(failures) > 5 else "")
+            # A transactional resource rolls everything back when any row fails.
+            rolled_back = self.resource_classes[0]._meta.use_transactions
+            messages.error(
+                request,
+                f"Import errors: {shown}. "
+                + (
+                    "Nothing was imported."
+                    if rolled_back
+                    else f"{len(failures)} row{'' if len(failures) == 1 else 's'} failed; the other rows were imported."
+                ),
+            )
+            if rolled_back:
+                return redirect(f"admin:{self.opts.app_label}_{self.opts.model_name}_import")
+
         unmatched_url = get_result_attr(result, "unmatched_download_url", "")
         if unmatched_url:
+            self._cache_download(
+                unmatched_url, self.unmatched_cache_key_prefix, get_result_attr(result, "unmatched_csv_content", None)
+            )
             messages.warning(
                 request,
                 format_html(
@@ -3497,11 +3519,6 @@ class BaseCsvImportAdmin(ImportMixin, admin.ModelAdmin):
         cache_key = f"{cache_key_prefix}:{token}"
         content = state_cache.get(cache_key)
         if content is None:
-            content = request.session.get(cache_key)
-            if content is not None:
-                request.session.pop(cache_key, None)
-
-        if content is None:
             raise Http404("Export expired")
 
         resp = HttpResponse(content, content_type="text/csv; charset=utf-8")
@@ -3517,13 +3534,12 @@ class BaseCsvImportAdmin(ImportMixin, admin.ModelAdmin):
         )
 
     @staticmethod
-    def _keep_download_in_session(
-        request: HttpRequest, download_url: str, cache_key_prefix: str, content: str | None
-    ) -> None:
-        # The cached CSV can be evicted before the admin follows the link; the session copy backs it up.
+    def _cache_download(download_url: str, cache_key_prefix: str, content: str | None) -> None:
+        # Cached here, not in the resource: the preview's dry run is rolled back, and a DB cache write
+        # inside it would go with it.
         token = download_url.rstrip("/").rsplit("/", 1)[-1]
         if token and content is not None:
-            request.session[f"{cache_key_prefix}:{token}"] = content
+            state_cache.set(f"{cache_key_prefix}:{token}", content, timeout=60 * 60)
 
     @staticmethod
     def _column_overrides(cleaned_data: dict[str, Any]) -> dict[str, str]:
@@ -3578,11 +3594,8 @@ class BaseCsvImportAdmin(ImportMixin, admin.ModelAdmin):
         unmatched_url = get_result_attr(result, "unmatched_download_url", "")
         if unmatched_url:
             context["unmatched_download_url"] = unmatched_url
-            self._keep_download_in_session(
-                request,
-                unmatched_url,
-                self.unmatched_cache_key_prefix,
-                get_result_attr(result, "unmatched_csv_content", None),
+            self._cache_download(
+                unmatched_url, self.unmatched_cache_key_prefix, get_result_attr(result, "unmatched_csv_content", None)
             )
 
         confirm_form = context.get("confirm_form")
@@ -3666,20 +3679,6 @@ class OrganizationCSVImportLinkAdmin(BaseCsvImportAdmin):
         }
 
     @override
-    def process_result(self, result: Any, request: HttpRequest) -> HttpResponse:
-        # import-export's Result object is duck-typed and may or may not carry
-        # our dynamic enriched-download attributes depending on the resource path.
-        enriched_url = get_result_attr(result, "enriched_download_url", "")
-        if enriched_url:
-            self._keep_download_in_session(
-                request,
-                enriched_url,
-                self.enriched_cache_key_prefix,
-                get_result_attr(result, "enriched_csv_content", None),
-            )
-        return super().process_result(result, request)
-
-    @override
     def add_success_message(self, result: Any, request: HttpRequest) -> None:
         # import-export's Result object is duck-typed and only exposes this
         # dynamic attribute when the org importer attached an enriched download.
@@ -3688,6 +3687,9 @@ class OrganizationCSVImportLinkAdmin(BaseCsvImportAdmin):
             super().add_success_message(result, request)
             return
 
+        self._cache_download(
+            enriched_url, self.enriched_cache_key_prefix, get_result_attr(result, "enriched_csv_content", None)
+        )
         messages.success(
             request,
             format_html(

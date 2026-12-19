@@ -875,6 +875,8 @@ SEND_MAIL_RUN_WINDOW_SECONDS = _env_int("SEND_MAIL_RUN_WINDOW_SECONDS", default=
 # Uploaded recipient CSVs are parsed in memory and kept in the session, so bound them.
 SEND_MAIL_CSV_MAX_BYTES = _env_int("SEND_MAIL_CSV_MAX_BYTES", default=2 * 1024 * 1024)
 SEND_MAIL_CSV_MAX_ROWS = _env_int("SEND_MAIL_CSV_MAX_ROWS", default=5000)
+# Data rows an admin CSV importer (memberships, organizations) accepts in one upload.
+CSV_IMPORT_MAX_ROWS = _env_int("CSV_IMPORT_MAX_ROWS", default=100_000)
 ORGANIZATION_CLAIM_TOKEN_TTL_SECONDS = _env_int(
     "ORGANIZATION_CLAIM_TOKEN_TTL_SECONDS",
     default=int(datetime.timedelta(days=7).total_seconds()),

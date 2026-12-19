@@ -13,11 +13,10 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.template.response import TemplateResponse
 from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
-from import_export.formats import base_formats
 from tablib import Dataset
 
 from core.admin import OrganizationCSVImportLinkAdmin
-from core.csv_import_utils import extract_csv_headers_from_uploaded_file, sanitize_csv_cell
+from core.csv_import_utils import SniffedCSV, extract_csv_headers_from_uploaded_file, sanitize_csv_cell
 from core.freeipa.client import clear_current_viewer_username, set_current_viewer_username
 from core.freeipa.user import FreeIPAUser
 from core.models import Organization, OrganizationCSVImportLink
@@ -735,7 +734,7 @@ class OrganizationCSVImportAdminFlowTests(TestCase):
 
         formats = admin_instance.get_import_formats()
 
-        self.assertEqual(formats, [base_formats.CSV])
+        self.assertEqual(formats, [SniffedCSV])
 
     def test_get_import_resource_kwargs_uses_session_username_and_preserves_existing_kwargs(self) -> None:
         admin_instance = OrganizationCSVImportLinkAdmin(OrganizationCSVImportLink, AdminSite())
@@ -1161,7 +1160,7 @@ class OrganizationCSVImportAdminFlowTests(TestCase):
         uploaded_rows = [
             [
                 "Initech",
-                "Biz",
+                "=SUM(1,2)",
                 "biz@example.com",
                 "+1 555 111",
                 "PR",
@@ -1175,23 +1174,6 @@ class OrganizationCSVImportAdminFlowTests(TestCase):
                 "US",
                 "",
                 "rep@example.com",
-            ],
-            [
-                "=SUM(1,2)",
-                "Biz",
-                "unsafe@example.com",
-                "+1 555 211",
-                "PR",
-                "unsafe-pr@example.com",
-                "+1 555 212",
-                "Tech",
-                "unsafe-tech@example.com",
-                "+1 555 213",
-                "https://unsafe.example.com",
-                "https://unsafe.example.com/logo.png",
-                "US",
-                "",
-                "",
             ],
         ]
         uploaded = self._csv_upload(uploaded_rows)
@@ -1245,7 +1227,7 @@ class OrganizationCSVImportAdminFlowTests(TestCase):
 
         self.assertEqual(download_response.status_code, 200)
         exported_rows = list(csv.reader(io.StringIO(download_response.content.decode("utf-8"))))
-        self.assertEqual(exported_rows[2][0], "'=SUM(1,2)")
+        self.assertEqual(exported_rows[1][1], "'=SUM(1,2)")
 
     def test_download_enriched_route_returns_404_for_unknown_token(self) -> None:
         login_as_freeipa(self.client, "alex")
@@ -1263,7 +1245,7 @@ class OrganizationCSVImportAdminFlowTests(TestCase):
         self.assertEqual(response.status_code, 404)
 
     @override_settings(PUBLIC_BASE_URL="https://astra.example.org")
-    def test_download_enriched_uses_session_fallback_when_cache_misses(self) -> None:
+    def test_download_enriched_is_served_from_the_cache_without_a_session_copy(self) -> None:
         login_as_freeipa(self.client, "alex")
 
         admin_user = FreeIPAUser("alex", {"uid": ["alex"], "mail": ["alex@example.com"], "memberof_group": ["admins"]})
@@ -1334,25 +1316,12 @@ class OrganizationCSVImportAdminFlowTests(TestCase):
                 follow=True,
             )
 
-        session = self.client.session
-        self.assertIn(session_key, session)
+        self.assertNotIn(session_key, self.client.session)
 
-        with (
-            patch("core.admin.state_cache.get", return_value=None),
-            patch_freeipa_users(admin_user),
-        ):
+        with patch_freeipa_users(admin_user):
             response = self.client.get(download_url)
 
         self.assertEqual(response.status_code, 200)
-        self.assertNotIn(session_key, self.client.session)
-
-        with (
-            patch("core.admin.state_cache.get", return_value=None),
-            patch_freeipa_users(admin_user),
-        ):
-            expired_response = self.client.get(download_url)
-
-        self.assertEqual(expired_response.status_code, 404)
 
     def test_upload_preview_shows_email_hint_representative_suggestions(self) -> None:
         login_as_freeipa(self.client, "alex")

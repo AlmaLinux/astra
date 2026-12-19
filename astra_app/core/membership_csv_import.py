@@ -599,7 +599,7 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
         for header in self._headers:
             if not header or norm_csv_header(header) in mapped_norms:
                 continue
-            value = _normalize_str(row.get(header))
+            value = self._cell(row, header)
             if value:
                 responses.append({header: value})
         return responses
@@ -609,7 +609,7 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
         return username
 
     def _record_unmatched(self, *, row: Any, reason: str) -> None:
-        item = {header: _normalize_str(row.get(header)) for header in self._headers if header}
+        item = {header: self._cell(row, header) for header in self._headers if header}
         item["reason"] = reason
         self._unmatched.append(item)
 
@@ -696,22 +696,24 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
         existing_open = (
             MembershipRequest.objects.open()
             .filter(requested_username=username, membership_type=membership_type)
-            # When re-using an existing request, we must carry over requested_at.
-            # Otherwise, the import-export save() call will issue an UPDATE with
-            # requested_at=NULL (because this Resource starts from a fresh instance
-            # and then assigns pk).
-            .only("pk", "responses", "requested_at", "status")
             .first()
         )
-        instance._csv_created_request = existing_open is None
+        # An open request left by an earlier import (say, its approval failed) still counts as import-made:
+        # re-importing it must not email the member, as a roster import never does.
+        instance._csv_created_request = existing_open is None or MembershipLog.objects.filter(
+            membership_request=existing_open,
+            action=MembershipLog.Action.requested,
+            import_batch_id__isnull=False,
+        ).exists()
         instance._csv_on_hold_request = (
             existing_open is not None
             and existing_open.status == MembershipRequest.Status.on_hold
         )
         if existing_open is not None:
-            instance.pk = existing_open.pk
-            instance.requested_at = existing_open.requested_at
-            instance.status = existing_open.status
+            # The save UPDATEs every column, so the instance must start as a full copy of the request:
+            # a blank one would null requested_at, on_hold_at and the decision fields.
+            for model_field in MembershipRequest._meta.concrete_fields:
+                setattr(instance, model_field.attname, getattr(existing_open, model_field.attname))
 
         merged_responses: list[dict[str, str]] = []
         if existing_open is not None and isinstance(existing_open.responses, list):
@@ -766,6 +768,14 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
                 username=self._actor_username,
                 content=import_note_content,
             )
+
+        def _tag_import_batch_logs() -> None:
+            if self._import_batch_id is None:
+                return
+            imported_logs = MembershipLog.objects.filter(membership_request=instance)
+            if existing_log_ids:
+                imported_logs = imported_logs.exclude(pk__in=existing_log_ids)
+            imported_logs.update(import_batch_id=self._import_batch_id)
 
         # `import_instance()` should have precomputed merged responses before
         # save hooks run. Keep this defensive fallback in case a future
@@ -832,11 +842,7 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
                 membership_request=instance,
             )
 
-            if self._import_batch_id is not None:
-                imported_logs = MembershipLog.objects.filter(membership_request=instance)
-                if existing_log_ids:
-                    imported_logs = imported_logs.exclude(pk__in=existing_log_ids)
-                imported_logs.update(import_batch_id=self._import_batch_id)
+            _tag_import_batch_logs()
 
             # Only record the import note after a fully successful apply. This
             # avoids leaving misleading "[Import]" notes behind when approval
@@ -844,6 +850,8 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
             if import_note_content and not instance.is_user_target:
                 _record_import_note()
         except Exception:
+            # A request left pending by a failed approval must stay recognisable as import-made.
+            _tag_import_batch_logs()
             logger.exception(
                 "Membership CSV import: apply failed row=%s email=%r username=%r membership_type=%s",
                 row_number,
@@ -986,6 +994,5 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
         attach_unmatched_csv_to_result(
             result,
             unmatched_dataset,
-            UNMATCHED_CACHE_KEY_PREFIX,
             "admin:core_membershipcsvimportlink_download_unmatched",
         )

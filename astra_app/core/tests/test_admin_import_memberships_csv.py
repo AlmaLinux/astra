@@ -19,6 +19,7 @@ from import_export.formats import base_formats
 from tablib import Dataset
 
 from core.admin import MembershipCSVImportLinkAdmin
+from core.csv_import_utils import SniffedCSV
 from core.freeipa.user import FreeIPAUser
 from core.membership import get_valid_memberships
 from core.membership_csv_import import MembershipCSVImportForm, MembershipCSVImportResource
@@ -366,7 +367,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         site = AdminSite()
         admin_instance = MembershipCSVImportLinkAdmin(MembershipCSVImportLink, site)
         formats = admin_instance.get_import_formats()
-        self.assertEqual(formats, [base_formats.CSV])
+        self.assertEqual(formats, [SniffedCSV])
 
     def test_get_import_resource_kwargs_uses_session_username_and_preserves_existing_kwargs(self) -> None:
         membership_type, _ = MembershipType.objects.update_or_create(
@@ -670,7 +671,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         self.assertEqual(len(resp.context["matches"]), 1)
         self.assertEqual(len(resp.context["skipped"]), 1)
 
-    def test_unmatched_download_falls_back_to_session_cache(self) -> None:
+    def test_unmatched_download_is_served_from_the_cache_without_a_session_copy(self) -> None:
         ensure_membership_type("individual")
 
         login_as_freeipa(self.client, "alex")
@@ -719,16 +720,10 @@ class AdminImportMembershipsCSVTests(TestCase):
         download_url = resp.context.get("unmatched_download_url")
         self.assertTrue(download_url)
 
-        parsed = urlparse(download_url)
-        token = parsed.path.rstrip("/").split("/")[-1]
-        cache_key = f"membership-import-unmatched:{token}"
-        session = self.client.session
-        self.assertIn(cache_key, session)
+        token = urlparse(download_url).path.rstrip("/").split("/")[-1]
+        self.assertNotIn(f"membership-import-unmatched:{token}", self.client.session)
 
-        with (
-            patch("core.admin.state_cache.get", return_value=None),
-            patch_freeipa_users(admin_user, alice_user),
-        ):
+        with patch_freeipa_users(admin_user, alice_user):
             download_resp = self.client.get(download_url)
 
         self.assertEqual(download_resp.status_code, 200)
