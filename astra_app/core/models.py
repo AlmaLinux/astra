@@ -1,5 +1,6 @@
 import datetime
 import hashlib
+import hmac
 import json
 import logging
 import secrets
@@ -38,9 +39,12 @@ def generate_invoice_token() -> str:
 
 
 def organization_logo_upload_to(instance: Organization, filename: str) -> str:
-    # Always store organizations' logos with a deterministic name.
-    # Access control (bucket policy / auth) must be the security boundary.
-    return f"organizations/logos/{instance.pk}.png"
+    # Logos sit in a public bucket, so the key is an HMAC of the pk (like avatars): stable, so a
+    # replaced logo overwrites the old object, but not enumerable to find which organizations exist.
+    digest = hmac.new(
+        settings.SECRET_KEY.encode(), f"organization-logo:{instance.pk}".encode(), hashlib.sha256
+    ).hexdigest()
+    return f"organizations/logos/{digest}.png"
 
 
 class IPAUser(models.Model):

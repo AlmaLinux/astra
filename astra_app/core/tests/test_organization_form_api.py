@@ -362,7 +362,22 @@ class OrganizationEditApiTests(OrganizationFormApiTestCase):
             {"business_contact_name", "business_contact_email", "pr_marketing_contact_email", "technical_contact_email"},
         )
 
-    def test_logo_upload_is_stored_as_png_named_by_id(self) -> None:
+    def test_logo_keys_cannot_be_enumerated_from_organization_ids(self) -> None:
+        from core.models import organization_logo_upload_to
+
+        other = Organization.objects.create(name="Next Org")
+        keys = {organization_logo_upload_to(org, "logo.png") for org in (self.organization, other)}
+
+        self.assertEqual(len(keys), 2)
+        for org in (self.organization, other):
+            self.assertNotIn(f"organizations/logos/{org.pk}.png", keys)
+        # Same organization, same key: replacing a logo overwrites it instead of leaving a stale object.
+        self.assertEqual(
+            organization_logo_upload_to(self.organization, "a.png"),
+            organization_logo_upload_to(self.organization, "b.png"),
+        )
+
+    def test_logo_upload_is_stored_as_png_under_a_key_not_derived_from_the_id(self) -> None:
         from PIL import Image
 
         login_as_freeipa(self.client, "bob")
@@ -375,8 +390,9 @@ class OrganizationEditApiTests(OrganizationFormApiTestCase):
 
         self.assertEqual(response.status_code, 200)
         self.organization.refresh_from_db()
-        expected_logo_path = f"organizations/logos/{self.organization.pk}.png"
-        self.assertTrue(self.organization.logo.name.endswith(expected_logo_path))
+        self.assertNotEqual(self.organization.logo.name, f"organizations/logos/{self.organization.pk}.png")
+        expected_logo_path = self.organization.logo.name
+        self.assertTrue(expected_logo_path.startswith("organizations/logos/"))
         self.organization.logo.open("rb")
         try:
             self.assertEqual(self.organization.logo.read(8), b"\x89PNG\r\n\x1a\n")
