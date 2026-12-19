@@ -8,6 +8,7 @@ import { findComposeInstance, useComposeSaveHandlers } from "../email-tools/comp
 import type { ComposeFieldSpec, ComposeTemplateOption, ComposeVariable } from "../email-tools/types";
 import ConfirmModal from "../shared/components/ConfirmModal.vue";
 import FormField from "../shared/components/FormField.vue";
+import { useFormValidation } from "../shared/composables/useFormValidation";
 import RemoteSelect, { type SelectChoice } from "../shared/components/RemoteSelect.vue";
 import VueModal from "../shared/components/VueModal.vue";
 import { useLatestRequest } from "../shared/composables/useLatestRequest";
@@ -56,6 +57,7 @@ const props = defineProps<{ bootstrap: ElectionEditBootstrap }>();
 const loaded = ref(false);
 const loadError = ref("");
 const formEl = ref<HTMLFormElement | null>(null);
+const { validateForm, onFieldBlur, onFieldInput } = useFormValidation();
 const composeRoot = ref<HTMLElement | null>(null);
 
 const electionId = ref<number | null>(null);
@@ -409,7 +411,7 @@ function onFormChange(event: Event): void {
 
 function onFormSubmit(event: Event): void {
   // The compose card's save/save-as modals have their own forms, whose submits bubble here.
-  if (event.target === formEl.value) {
+  if (event.target === formEl.value && validateForm(formEl.value)) {
     void requestSave();
   }
 }
@@ -500,7 +502,16 @@ onMounted(async () => {
   <div data-election-edit-vue-root>
     <div v-if="loadError" class="alert alert-danger" role="alert">{{ loadError }}</div>
     <div v-else-if="!loaded" class="text-muted">Loading election editor...</div>
-    <form v-else id="election-edit-form" ref="formEl" novalidate @submit.prevent="onFormSubmit" @change="onFormChange">
+    <form
+      v-else
+      id="election-edit-form"
+      ref="formEl"
+      novalidate
+      @submit.prevent="onFormSubmit"
+      @focusout="onFieldBlur"
+      @input="onFieldInput"
+      @change="onFormChange($event); onFieldInput($event)"
+    >
       <div v-if="successMessage" class="alert alert-success" role="status">{{ successMessage }}</div>
       <div v-if="errorMessage" class="alert alert-danger" role="alert">{{ errorMessage }}</div>
 
@@ -513,7 +524,7 @@ onMounted(async () => {
             </div>
             <div class="card-body">
               <FormField input-id="id_name" label="Name" required :errors="errorsFor(fieldErrors, 'name')">
-                <input id="id_name" v-model="details.name" type="text" name="name" class="form-control" :class="{ 'is-invalid': errorsFor(fieldErrors, 'name').length }">
+                <input id="id_name" v-model="details.name" type="text" name="name" class="form-control" required :class="{ 'is-invalid': errorsFor(fieldErrors, 'name').length }">
               </FormField>
 
               <FormField input-id="id_description" label="Description" :errors="errorsFor(fieldErrors, 'description')">
@@ -526,17 +537,17 @@ onMounted(async () => {
 
               <div class="row gx-2">
                 <FormField class="col-md-6" input-id="id_start_datetime" label="Start datetime" required :errors="errorsFor(fieldErrors, 'start_datetime')">
-                  <input id="id_start_datetime" v-model="details.start_datetime" type="datetime-local" name="start_datetime" class="form-control" :class="{ 'is-invalid': errorsFor(fieldErrors, 'start_datetime').length }" @change="onStartChanged">
+                  <input id="id_start_datetime" v-model="details.start_datetime" type="datetime-local" name="start_datetime" class="form-control" required :class="{ 'is-invalid': errorsFor(fieldErrors, 'start_datetime').length }" @change="onStartChanged">
                   <template #help><span data-election-edit-start-cutoff-help>{{ cutoffHelp }}</span></template>
                 </FormField>
                 <FormField class="col-md-6" input-id="id_end_datetime" label="End datetime" required :errors="errorsFor(fieldErrors, 'end_datetime')">
-                  <input id="id_end_datetime" v-model="details.end_datetime" type="datetime-local" name="end_datetime" class="form-control" :class="{ 'is-invalid': errorsFor(fieldErrors, 'end_datetime').length }">
+                  <input id="id_end_datetime" v-model="details.end_datetime" type="datetime-local" name="end_datetime" class="form-control" required :class="{ 'is-invalid': errorsFor(fieldErrors, 'end_datetime').length }">
                 </FormField>
               </div>
 
               <div class="row gx-2">
                 <FormField class="col-md-6" input-id="id_number_of_seats" label="Number of seats" required :errors="errorsFor(fieldErrors, 'number_of_seats')">
-                  <input id="id_number_of_seats" v-model="details.number_of_seats" type="number" name="number_of_seats" class="form-control smallNumber" min="1" step="1" :class="{ 'is-invalid': errorsFor(fieldErrors, 'number_of_seats').length }">
+                  <input id="id_number_of_seats" v-model="details.number_of_seats" type="number" name="number_of_seats" class="form-control smallNumber" min="1" step="1" required :class="{ 'is-invalid': errorsFor(fieldErrors, 'number_of_seats').length }">
                 </FormField>
                 <FormField
                   class="col-md-6"
@@ -546,7 +557,7 @@ onMounted(async () => {
                   :errors="errorsFor(fieldErrors, 'quorum')"
                   help-text="Minimum turnout percentage required by both voter count and vote weight; if not reached, the end date may be extended."
                 >
-                  <input id="id_quorum" v-model="details.quorum" type="number" name="quorum" class="form-control smallNumber" min="0" max="100" step="1" :class="{ 'is-invalid': errorsFor(fieldErrors, 'quorum').length }">
+                  <input id="id_quorum" v-model="details.quorum" type="number" name="quorum" class="form-control smallNumber" min="0" max="100" step="1" required :class="{ 'is-invalid': errorsFor(fieldErrors, 'quorum').length }">
                 </FormField>
               </div>
 

@@ -320,6 +320,16 @@ describe("ElectionEditPage", () => {
     expect(wrapper.find("[data-election-start-automation-vue-root]").exists()).toBe(false);
     expect(wrapper.text()).not.toContain("Delete Draft");
 
+    // The browser checks the required fields first: an empty draft posts nothing.
+    await wrapper.get("form#election-edit-form").trigger("submit");
+    await flushPromises();
+    expect(assign).not.toHaveBeenCalled();
+    expect(wrapper.get("form#election-edit-form").classes()).toContain("was-validated");
+    expect(wrapper.get("label[for='id_name']").text()).toContain("Required");
+
+    await wrapper.get("#id_name").setValue("Board election");
+    await wrapper.get("#id_start_datetime").setValue("2026-05-01T10:00");
+    await wrapper.get("#id_end_datetime").setValue("2026-05-08T10:00");
     await wrapper.get("form#election-edit-form").trigger("submit");
     await flushPromises();
 
