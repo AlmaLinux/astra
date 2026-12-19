@@ -1,6 +1,7 @@
 import json
 from typing import override
 
+from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
 
 from core.membership_request_repairs import reset_rejected_membership_request_to_pending
@@ -61,11 +62,7 @@ class Command(BaseCommand):
                 note_content=note_content,
                 apply_changes=effective_apply,
             )
-        except Exception as exc:
-            from django.core.exceptions import ValidationError
-
-            if isinstance(exc, ValidationError):
-                raise CommandError(exc.message) from exc
-            raise
+        except ValidationError as exc:
+            raise CommandError("; ".join(exc.messages)) from exc
 
         self.stdout.write(json.dumps(result.to_dict()))

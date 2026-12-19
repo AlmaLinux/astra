@@ -1,5 +1,6 @@
 import io
 import json
+from unittest.mock import patch
 
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
@@ -113,6 +114,27 @@ class MembershipRequestRepairCommandTests(TestCase):
                 "1",
                 "--reset-to-pending",
                 "--apply",
+            )
+
+    def test_multi_message_validation_error_becomes_command_error(self) -> None:
+        membership_request = MembershipRequest.objects.create(
+            requested_username="alice",
+            membership_type=self._membership_type(),
+            status=MembershipRequest.Status.rejected,
+        )
+
+        with (
+            patch(
+                "core.management.commands.membership_request_repair.reset_rejected_membership_request_to_pending",
+                side_effect=ValidationError(["first problem", "second problem"]),
+            ),
+            self.assertRaisesMessage(CommandError, "first problem; second problem"),
+        ):
+            call_command(
+                "membership_request_repair",
+                "--request-id",
+                str(membership_request.pk),
+                "--reset-to-pending",
             )
 
     def test_dry_run_reports_without_mutating(self) -> None:
