@@ -10,6 +10,23 @@ from django import forms
 from django.forms.boundfield import BoundField
 from django.utils.safestring import SafeString
 
+from core.profanity import validate_no_profanity_or_hate_speech
+from core.views_utils import _normalize_str
+
+_NAME_FORBIDDEN_CHARS = frozenset("/:@<>")
+
+
+def validate_person_name(value: object, *, field_label: str) -> str:
+    """Validate a first or last name that validation emails echo to addresses the user chose.
+
+    Without these characters a name cannot carry a link, an address or markup, which is
+    what turns the greeting of an official mail into a lure.
+    """
+    cleaned = _normalize_str(value)
+    if _NAME_FORBIDDEN_CHARS.intersection(cleaned):
+        raise forms.ValidationError(f"{field_label} cannot contain any of / : @ < >")
+    return validate_no_profanity_or_hate_speech(cleaned, field_label=field_label)
+
 
 class _StyledBoundField(BoundField):
     @override

@@ -13,7 +13,7 @@ from django import forms
 from core.chatnicknames import normalize_chat_nicknames_text
 from core.country_codes import is_valid_country_alpha2, normalize_country_alpha2
 from core.form_validators import validate_http_urls
-from core.forms_base import StyledForm
+from core.forms_base import StyledForm, validate_person_name
 from core.forms_security import (
     PasswordConfirmationMixin,
     make_otp_field,
@@ -404,12 +404,10 @@ class ProfileForm(FasProfileCleanMixin, StyledForm):
         self.fields["fasTimezone"].choices = _choices(get_timezone_options(), current=timezone_current)
 
     def clean_givenname(self):
-        value = _normalize_str(self.cleaned_data.get("givenname"))
-        return validate_no_profanity_or_hate_speech(value, field_label="First name")
+        return validate_person_name(self.cleaned_data.get("givenname"), field_label="First name")
 
     def clean_sn(self):
-        value = _normalize_str(self.cleaned_data.get("sn"))
-        return validate_no_profanity_or_hate_speech(value, field_label="Last name")
+        return validate_person_name(self.cleaned_data.get("sn"), field_label="Last name")
 
     def clean_country_code(self) -> str:
         value = normalize_country_alpha2(self.cleaned_data.get("country_code"))

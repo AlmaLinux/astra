@@ -2,7 +2,7 @@
 from django import forms
 from django.utils.safestring import mark_safe
 
-from core.forms_base import StyledForm
+from core.forms_base import StyledForm, validate_person_name
 from core.forms_security import PasswordConfirmationMixin, make_password_confirmation_field, make_password_field
 from core.profanity import validate_no_profanity_or_hate_speech
 from core.views_utils import _normalize_str
@@ -65,12 +65,10 @@ class RegistrationForm(StyledForm):
         return validate_no_profanity_or_hate_speech(email, field_label="Email address")
 
     def clean_first_name(self) -> str:
-        value = _normalize_str(self.cleaned_data.get("first_name"))
-        return validate_no_profanity_or_hate_speech(value, field_label="First name")
+        return validate_person_name(self.cleaned_data.get("first_name"), field_label="First name")
 
     def clean_last_name(self) -> str:
-        value = _normalize_str(self.cleaned_data.get("last_name"))
-        return validate_no_profanity_or_hate_speech(value, field_label="Last name")
+        return validate_person_name(self.cleaned_data.get("last_name"), field_label="Last name")
 
     def clean(self) -> dict[str, object]:
         cleaned_data = super().clean()

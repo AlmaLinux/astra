@@ -240,3 +240,12 @@ class ProfileFormValidationTests(SimpleTestCase):
         )
         self.assertTrue(form.is_valid(), form.errors)
         self.assertEqual(form.cleaned_data["fasIRCNick"].strip(), "irc://irc.example.org/nick")
+
+    def test_names_reject_characters_that_make_lures(self):
+        # Names are echoed in validation mail sent to addresses the user picks.
+        for field in ("givenname", "sn"):
+            for name in ("Visit https://evil.example", "bob@evil.example", "<b>Bob</b>"):
+                with self.subTest(field=field, name=name):
+                    form = ProfileForm(data={"givenname": "Alice", "sn": "User", "country_code": "US", field: name})
+                    self.assertFalse(form.is_valid())
+                    self.assertIn(field, form.errors)

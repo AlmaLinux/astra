@@ -8,6 +8,24 @@ from core.forms_security import PasswordConfirmationMixin, make_password_confirm
 
 
 class RegistrationFormValidationTests(SimpleTestCase):
+    def test_names_reject_characters_that_make_lures(self):
+        # Names are echoed in the validation mail sent to the address the registrant picks.
+        for field in ("first_name", "last_name"):
+            for name in ("Visit https://evil.example", "bob@evil.example", "<b>Bob</b>"):
+                with self.subTest(field=field, name=name):
+                    form = RegistrationForm(
+                        data={
+                            "username": "alice-smith",
+                            "first_name": "Alice",
+                            "last_name": "User",
+                            "email": "alice@example.com",
+                            "over_16": "on",
+                            field: name,
+                        }
+                    )
+                    self.assertFalse(form.is_valid())
+                    self.assertIn(field, form.errors)
+
     def test_username_rejects_reserved_names(self):
         for username in ("administrator", "security", "almalinux", "postmaster"):
             with self.subTest(username=username):
