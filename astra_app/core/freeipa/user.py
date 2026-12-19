@@ -206,8 +206,10 @@ class FreeIPAUser(_FreeIPAClientMixin):
         self.is_staff = admin_group in self.groups_list
         self.is_superuser = admin_group in self.groups_list
 
-        viewer_username = _get_current_viewer_username()
-        if respect_privacy and self.fas_is_private and viewer_username and viewer_username.lower() != self.username.lower():
+        # Fail closed: with no viewer (anonymous request, background job) a private user is
+        # redacted too. Callers that need the real record pass respect_privacy=False.
+        viewer_username = _get_current_viewer_username() or ""
+        if respect_privacy and self.fas_is_private and viewer_username.lower() != self.username.lower():
             self.anonymize()
 
     @property
@@ -350,6 +352,9 @@ class FreeIPAUser(_FreeIPAClientMixin):
         Prefer user_show (returns full attribute set including custom schema
         like Fedora's FAS fields). Fallback to user_find if needed.
         """
+        # FreeIPA treats an empty option as absent, so user_find(o_uid="") could return an arbitrary user.
+        if not username:
+            return None
 
         def _try(label: str, fn):
             try:
@@ -385,6 +390,9 @@ class FreeIPAUser(_FreeIPAClientMixin):
         Fetch a single user by username.
         """
         from django.core.cache import cache
+
+        if not username or not str(username).strip():
+            return None
 
         cache_key = _user_cache_key(username)
         cached_data = cache.get(cache_key)
@@ -567,6 +575,9 @@ class FreeIPAUser(_FreeIPAClientMixin):
         Raises on any lookup failure or malformed answer instead of returning [], because the login form
         must fail closed: "no tokens" there lets a password-only login through.
         """
+        # An empty owner filter would list tokens of every user.
+        if not username.strip():
+            return []
         res = _with_freeipa_service_client_retry(
             cls.get_client, lambda client: client.otptoken_find(o_ipatokenowner=username, o_all=True)
         )
