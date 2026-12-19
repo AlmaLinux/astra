@@ -22,7 +22,7 @@ Starting an election calls `election_start_api` (`/api/v1/elections/<id>/start`)
 
 - Locks the election row.
 - Refuses to start (listing every reason, with no credentials issued) if the definition could not be tallied: the end date is not in the future, there are more than 10,000 seats, or an exclusion group's maximum is higher than the number of seats. The editor also rejects the group maximum when saving.
-- Sets `start_datetime` to `timezone.now()`.
+- Sets `start_datetime` to `timezone.now()` before validating and issuing credentials, for a scheduled start too (which may run hours or days after the configured date), so credentials, later eligibility readers and the start entry's `transitioned_at` all use the actual open time. The configured date is kept as `scheduled_for` in the `election_started` entry.
 - Sets `status = open`.
 - Builds the config manifest (see "Config manifest and chain version" in section 5), stores it on the election with `chain_version = 2`, and derives the chain's genesis hash from it.
 - Issues voting credentials.

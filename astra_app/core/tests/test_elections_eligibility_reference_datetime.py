@@ -3,10 +3,28 @@ import datetime
 from unittest.mock import patch
 
 from django.test import TestCase, override_settings
+from django.utils import timezone
 
-from core.elections_eligibility import eligible_voters_from_memberships
-from core.models import Election, Membership, MembershipLog, MembershipRequest, MembershipType
-from core.tests.utils_test_data import ensure_core_categories
+from core import elections_services
+from core.elections_eligibility import eligible_voters_from_memberships, vote_weight_breakdown_for_username
+from core.freeipa.user import FreeIPAUser
+from core.models import (
+    AuditLogEntry,
+    Candidate,
+    Election,
+    Membership,
+    MembershipLog,
+    MembershipRequest,
+    MembershipType,
+    VotingCredential,
+)
+from core.tests.utils_test_data import (
+    FAR_FUTURE,
+    deliver_mail_runs_inline,
+    ensure_core_categories,
+    patch_freeipa_users,
+    seed_row,
+)
 
 
 def setUpModule() -> None:
@@ -260,3 +278,96 @@ class ElectionEligibilityRenewalPreservesCreatedAtTests(TestCase):
         eligible = eligible_voters_from_memberships(election=election)
 
         self.assertEqual([(v.username, v.weight) for v in eligible], [("alice", 1)])
+
+
+@override_settings(ELECTION_ELIGIBILITY_MIN_MEMBERSHIP_AGE_DAYS=30)
+class ElectionStartReferenceDatetimeTests(TestCase):
+    """Validation, issuance and later readers all use the moment the election actually opens."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.now = timezone.now()
+        voter_type = MembershipType.objects.create(
+            code="voter", name="Voter", votes=1, category_id="individual", enabled=True
+        )
+        days = datetime.timedelta
+        # username -> (membership created, membership expires)
+        memberships = {
+            "nominator": (self.now - days(days=300), FAR_FUTURE),
+            "alice": (self.now - days(days=300), FAR_FUTURE),
+            "bob": (self.now - days(days=300), FAR_FUTURE),
+            # Too new today, old enough 14 days from now.
+            "too_new": (self.now - days(days=25), FAR_FUTURE),
+            # A member today, expired 14 days from now.
+            "expiring": (self.now - days(days=300), self.now + days(days=7)),
+            # Expired since a week ago; was a member then.
+            "lapsed": (self.now - days(days=300), self.now - days(days=3)),
+            # Reached the minimum age only after a week ago.
+            "matured": (self.now - days(days=32), FAR_FUTURE),
+        }
+        for username, (created_at, expires_at) in memberships.items():
+            Membership.objects.create(
+                target_username=username, membership_type=voter_type, created_at=created_at, expires_at=expires_at
+            )
+        self.users = [
+            FreeIPAUser(name, {"uid": [name], "memberof_group": [], "mail": [f"{name}@example.com"]})
+            for name in memberships
+        ]
+
+    def _start(self, *, start_offset: datetime.timedelta, scheduled: bool) -> tuple[Election, set[str]]:
+        election = Election.objects.create(
+            name="Reference election",
+            description="",
+            start_datetime=self.now + start_offset,
+            end_datetime=self.now + datetime.timedelta(days=30),
+            number_of_seats=1,
+            status=Election.Status.draft,
+            auto_start_enabled=scheduled,
+        )
+        for username in ("alice", "bob"):
+            seed_row(Candidate, election=election, freeipa_username=username, nominated_by="nominator")
+        with (
+            patch_freeipa_users(*self.users),
+            patch("core.freeipa.user.FreeIPAUser.warm_user_cache"),
+            deliver_mail_runs_inline(),
+            patch("core.mail_runner.send_voting_credential_email", autospec=True, return_value=None),
+        ):
+            result = elections_services.open_election_for_start(
+                election_id=election.id, scheduled=scheduled, actor="manager"
+            )
+        self.assertEqual(result.status, "opened", result.reasons)
+        election.refresh_from_db()
+        holders = set(VotingCredential.objects.filter(election=election).values_list("freeipa_username", flat=True))
+        return election, holders
+
+    def test_manual_start_before_the_configured_date_uses_today(self) -> None:
+        election, holders = self._start(start_offset=datetime.timedelta(days=14), scheduled=False)
+
+        self.assertNotIn("too_new", holders)
+        self.assertIn("expiring", holders)
+        self.assertGreaterEqual(election.start_datetime, self.now)
+        self.assertLess(election.start_datetime, self.now + datetime.timedelta(days=1))
+
+    def test_manual_start_after_the_configured_date_uses_today(self) -> None:
+        _, holders = self._start(start_offset=-datetime.timedelta(days=7), scheduled=False)
+
+        self.assertNotIn("lapsed", holders)
+        self.assertIn("matured", holders)
+
+    def test_late_scheduled_start_uses_the_actual_open_time_and_reports_the_configured_one(self) -> None:
+        configured = self.now - datetime.timedelta(days=7)
+        election, holders = self._start(start_offset=-datetime.timedelta(days=7), scheduled=True)
+
+        self.assertNotIn("lapsed", holders)
+        self.assertIn("matured", holders)
+        self.assertGreater(election.start_datetime, configured)
+        started = AuditLogEntry.objects.get(election=election, event_type="election_started")
+        self.assertEqual(started.payload["scheduled_for"], configured.isoformat())
+        self.assertEqual(started.payload["transitioned_at"], election.start_datetime.isoformat())
+
+    def test_later_readers_agree_with_the_issued_credentials(self) -> None:
+        election, holders = self._start(start_offset=datetime.timedelta(days=14), scheduled=False)
+
+        for username in ("too_new", "expiring"):
+            weight = vote_weight_breakdown_for_username(election=election, username=username)
+            self.assertEqual(bool(weight), username in holders, username)

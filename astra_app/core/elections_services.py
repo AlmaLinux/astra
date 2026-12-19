@@ -1386,25 +1386,27 @@ def open_election_for_start(*, election_id: int, scheduled: bool = True, actor: 
     if reasons:
         return ElectionStartOpenResult(status="invalid", reasons=tuple(reasons))
 
-    if not scheduled:
-        # Written while the row is still a draft: once it is open, start_datetime is frozen.
-        # The queryset update keeps the in-memory (old) start for the credential issuance below.
-        Election.objects.filter(pk=election.pk).update(start_datetime=now)
+    # The election starts when it opens, however late or early that is against the configured date, so
+    # issuance and every later reader of the eligibility reference date see the electorate it was
+    # issued for. The configured date survives as `scheduled_for` in the start entry.
+    scheduled_for = election.start_datetime
+    election.start_datetime = now
     credentials = issue_credentials_at_start_transition_for_scheduled_election(election=election)
     # The chain root is fixed here, under the row lock, after the electorate is known (the manifest
     # counts it) and before any ballot. One write opens the election and sets the manifest, so the
     # database can freeze both from the moment the election leaves draft, with no exception.
     election.chain_version = CHAIN_VERSION_CONFIG_ANCHOR
     election.config_manifest = build_config_manifest(election=election, credentials=credentials)
-    if not scheduled:
-        election.start_datetime = now
     election.status = Election.Status.open
     election.auto_start_enabled = False
-    election.save(update_fields=["status", "chain_version", "config_manifest", "auto_start_enabled", "updated_at"])
+    election.save(
+        update_fields=["status", "start_datetime", "chain_version", "config_manifest", "auto_start_enabled", "updated_at"]
+    )
 
     # Before the run exists, so no credential email can precede the recorded (and attested) start.
     record_election_started(
         election=election,
+        scheduled_for=scheduled_for if scheduled else None,
         eligible_voters=len(credentials),
         scheduled=scheduled,
         opened_at=now,
@@ -1565,6 +1567,7 @@ def record_election_started(
     election: Election,
     eligible_voters: int,
     scheduled: bool,
+    scheduled_for: datetime.datetime | None,
     opened_at: datetime.datetime,
     actor: str = "",
 ) -> None:
@@ -1589,7 +1592,7 @@ def record_election_started(
         ],
         "automation": scheduled,
         "actor": actor,
-        "scheduled_for": election.start_datetime.isoformat() if scheduled else None,
+        "scheduled_for": scheduled_for.isoformat() if scheduled_for else None,
         "transitioned_at": opened_at.isoformat(),
     }
     if attestation_configured():
