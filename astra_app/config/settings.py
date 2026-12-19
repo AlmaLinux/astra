@@ -468,6 +468,13 @@ DATABASES = {
         (_database_url or "postgres://postgres:postgres@db:5432/almalinux_members").strip()
     )
 }
+# Reuse connections across requests instead of reconnecting (TCP, auth, TLS) on every one.
+# gunicorn's gthread workers keep one per thread, so the total is bounded by
+# containers x workers x threads (see gunicorn.conf.py). Threads we start ourselves close
+# theirs explicitly. Off under DEBUG: runserver starts a thread per request and would leak them.
+DATABASES["default"]["CONN_MAX_AGE"] = _env_int("DATABASE_CONN_MAX_AGE", default=0 if DEBUG else 60)
+# Revalidate a reused connection (the server may have restarted or timed it out).
+DATABASES["default"]["CONN_HEALTH_CHECKS"] = True
 # libpq's own default (prefer) silently accepts an unencrypted connection. `require` encrypts
 # without checking the server certificate; use `verify-full` plus DATABASE_SSLROOTCERT (the RDS
 # CA bundle) once that bundle is available to the app. Options in DATABASE_URL win.

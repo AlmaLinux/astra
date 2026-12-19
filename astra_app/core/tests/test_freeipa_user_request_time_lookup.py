@@ -289,6 +289,27 @@ class FreeIPAUserRequestTimeLookupTests(TestCase):
         self.assertLessEqual(tracker.client_count, max_workers)
         self.assertGreater(tracker.max_active_calls, 1)
 
+    def test_find_lightweight_by_usernames_releases_each_worker_threads_database_connection(self) -> None:
+        # Worker threads reach the database through the circuit breaker; with persistent
+        # connections nothing else would close theirs when the pool ends.
+        usernames = [f"user{index}" for index in range(8)]
+        client = _ShapeLookupClient(
+            username_results={
+                username: {"count": 1, "result": [_lightweight_row(username, full_name=username)]}
+                for username in usernames
+            }
+        )
+
+        with (
+            patch("core.freeipa.user._LIGHTWEIGHT_LOOKUP_SERIAL_THRESHOLD", 2, create=True),
+            patch("core.freeipa.user._LIGHTWEIGHT_LOOKUP_CHUNK_SIZE", 2, create=True),
+            patch("core.freeipa.user.FreeIPAUser.get_client", return_value=client),
+            patch("core.freeipa.user.connection") as connection_mock,
+        ):
+            FreeIPAUser.find_lightweight_by_usernames(usernames)
+
+        self.assertEqual(connection_mock.close.call_count, 4)
+
     def test_find_lightweight_by_usernames_redacts_private_users_in_worker_threads(self) -> None:
         # The viewer lives in a thread-local; lookups fanned out to worker threads must still redact.
         usernames = [f"user{index}" for index in range(5)]

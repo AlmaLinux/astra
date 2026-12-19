@@ -3,6 +3,7 @@ from collections.abc import Callable, Collection
 from concurrent.futures import ThreadPoolExecutor
 
 from django.conf import settings
+from django.db import connection
 from django.utils.crypto import salted_hmac
 from python_freeipa import ClientMeta, exceptions
 
@@ -496,6 +497,9 @@ class FreeIPAUser(_FreeIPAClientMixin):
                     return _lookup_chunk(chunk_usernames)
                 finally:
                     clear_current_viewer_username()
+                    # The breaker's cache reads open a connection in this thread, and with
+                    # persistent connections nothing closes it once the pool is gone.
+                    connection.close()
 
             with ThreadPoolExecutor(max_workers=max_workers) as executor:
                 chunk_futures = [
