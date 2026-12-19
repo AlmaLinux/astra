@@ -1,16 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { mountElectionsTurnoutReportPage } from "../../entrypoints/electionsTurnoutReport";
-
-function buildRoot(attributes: Record<string, string>): HTMLDivElement {
-  const root = document.createElement("div");
-  root.setAttribute("data-elections-turnout-report-root", "");
-  for (const [key, value] of Object.entries(attributes)) {
-    root.setAttribute(key, value);
-  }
-  document.body.appendChild(root);
-  return root;
-}
+import { buildRoot } from "../../__tests__/helpers";
 
 describe("mountElectionsTurnoutReportPage", () => {
   afterEach(() => {
@@ -32,7 +23,7 @@ describe("mountElectionsTurnoutReportPage", () => {
     );
     (window as Window & { Chart?: new (...args: unknown[]) => object }).Chart = vi.fn(() => ({ destroy: vi.fn() })) as never;
 
-    const root = buildRoot({
+    const root = buildRoot("data-elections-turnout-report-root", {
       "data-elections-turnout-report-api-url": "/api/v1/elections/reports/turnout/detail",
       "data-elections-turnout-report-elections-url": "/elections/",
     });
@@ -44,7 +35,7 @@ describe("mountElectionsTurnoutReportPage", () => {
   });
 
   it("does not mount when required turnout report bootstrap data is missing", () => {
-    const root = buildRoot({});
+    const root = buildRoot("data-elections-turnout-report-root", {});
 
     const app = mountElectionsTurnoutReportPage(root);
 

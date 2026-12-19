@@ -1,24 +1,9 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { expectedLocalTimestamp } from "../../__tests__/helpers";
 import MembershipAuditLogPage from "../MembershipAuditLogPage.vue";
 import type { MembershipAuditLogBootstrap } from "../types";
-
-function expectedLocalTimestamp(value: string): string {
-  const parsed = new Date(value);
-  const year = String(parsed.getFullYear());
-  const month = String(parsed.getMonth() + 1).padStart(2, "0");
-  const day = String(parsed.getDate()).padStart(2, "0");
-  const hour = String(parsed.getHours()).padStart(2, "0");
-  const minute = String(parsed.getMinutes()).padStart(2, "0");
-  const timezoneOffsetMinutes = -parsed.getTimezoneOffset();
-  const offsetSign = timezoneOffsetMinutes >= 0 ? "+" : "-";
-  const absoluteOffsetMinutes = Math.abs(timezoneOffsetMinutes);
-  const offsetHours = String(Math.floor(absoluteOffsetMinutes / 60)).padStart(2, "0");
-  const offsetMinutes = String(absoluteOffsetMinutes % 60).padStart(2, "0");
-
-  return `${year}-${month}-${day} ${hour}:${minute} UTC${offsetSign}${offsetHours}:${offsetMinutes}`;
-}
 
 const bootstrap: MembershipAuditLogBootstrap = {
   apiUrl: "/api/v1/membership/audit-log/detail",

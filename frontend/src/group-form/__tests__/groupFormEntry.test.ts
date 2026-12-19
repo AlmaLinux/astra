@@ -1,16 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { mountGroupFormPage } from "../../entrypoints/groupForm";
-
-function buildRoot(attributes: Record<string, string>): HTMLDivElement {
-  const root = document.createElement("div");
-  root.setAttribute("data-group-form-root", "");
-  for (const [key, value] of Object.entries(attributes)) {
-    root.setAttribute(key, value);
-  }
-  document.body.appendChild(root);
-  return root;
-}
+import { buildRoot } from "../../__tests__/helpers";
 
 describe("mountGroupFormPage", () => {
   afterEach(() => {
@@ -37,7 +28,7 @@ describe("mountGroupFormPage", () => {
       ),
     );
 
-    const root = buildRoot({
+    const root = buildRoot("data-group-form-root", {
       "data-group-form-api-url": "/api/v1/groups/infra/edit",
       "data-group-form-detail-url": "/group/infra/",
     });

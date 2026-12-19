@@ -1,16 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { mountElectionAuditLogPage } from "../../entrypoints/electionAuditLog";
-
-function buildRoot(attributes: Record<string, string>): HTMLDivElement {
-  const root = document.createElement("div");
-  root.setAttribute("data-election-audit-log-root", "");
-  for (const [key, value] of Object.entries(attributes)) {
-    root.setAttribute(key, value);
-  }
-  document.body.appendChild(root);
-  return root;
-}
+import { buildRoot } from "../../__tests__/helpers";
 
 describe("mountElectionAuditLogPage", () => {
   afterEach(() => {
@@ -37,7 +28,7 @@ describe("mountElectionAuditLogPage", () => {
       }),
     );
 
-    const root = buildRoot({
+    const root = buildRoot("data-election-audit-log-root", {
       "data-election-audit-log-api-url": "/api/v1/elections/1/audit-log",
       "data-election-audit-summary-api-url": "/api/v1/elections/1/audit-summary",
       "data-election-audit-detail-url": "/elections/1/",

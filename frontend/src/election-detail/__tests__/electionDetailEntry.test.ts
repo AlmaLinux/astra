@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { buildRoot } from "../../__tests__/helpers";
 import { mountElectionDetailPage } from "../../entrypoints/electionDetail";
 import { readElectionDetailBootstrap } from "../types";
 
@@ -49,16 +50,6 @@ const manageUrls = {
   credentialEmailPreviewUrl: "/api/v1/elections/1/email-render-preview",
 };
 
-function buildRoot(attributes: Record<string, string>): HTMLDivElement {
-  const root = document.createElement("div");
-  root.setAttribute("data-election-detail-root", "");
-  for (const [key, value] of Object.entries(attributes)) {
-    root.setAttribute(key, value);
-  }
-  document.body.appendChild(root);
-  return root;
-}
-
 describe("mountElectionDetailPage", () => {
   afterEach(() => {
     document.body.innerHTML = "";
@@ -68,7 +59,7 @@ describe("mountElectionDetailPage", () => {
   it("mounts when required election detail bootstrap data exists", () => {
     vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
 
-    const root = buildRoot(pageAttributes);
+    const root = buildRoot("data-election-detail-root", pageAttributes);
     const app = mountElectionDetailPage(root);
 
     expect(app).not.toBeNull();
@@ -76,8 +67,8 @@ describe("mountElectionDetailPage", () => {
   });
 
   it("reads the management URLs only when the page gives all of them", () => {
-    expect(readElectionDetailBootstrap(buildRoot(pageAttributes))?.manage).toBeNull();
-    expect(readElectionDetailBootstrap(buildRoot({ ...pageAttributes, ...manageAttributes }))?.manage).toEqual({
+    expect(readElectionDetailBootstrap(buildRoot("data-election-detail-root", pageAttributes))?.manage).toBeNull();
+    expect(readElectionDetailBootstrap(buildRoot("data-election-detail-root", { ...pageAttributes, ...manageAttributes }))?.manage).toEqual({
       ...manageUrls,
       templateSaveUrlTemplate: null,
       templateSaveAsUrl: null,
@@ -85,7 +76,7 @@ describe("mountElectionDetailPage", () => {
   });
 
   it("reads the template save URLs for operators who may save email templates", () => {
-    const root = buildRoot({
+    const root = buildRoot("data-election-detail-root", {
       ...pageAttributes,
       ...manageAttributes,
       "data-election-template-save-url-template": "/api/v1/email-tools/templates/__template_id__/edit",

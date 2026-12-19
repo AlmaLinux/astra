@@ -2,16 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { mountMembershipRequestDetailPage } from "../../entrypoints/membershipRequestDetail";
 import { readMembershipRequestDetailBootstrap } from "../types";
-
-function buildRoot(attributes: Record<string, string>): HTMLDivElement {
-  const root = document.createElement("div");
-  root.setAttribute("data-membership-request-detail-root", "");
-  for (const [key, value] of Object.entries(attributes)) {
-    root.setAttribute(key, value);
-  }
-  document.body.appendChild(root);
-  return root;
-}
+import { buildRoot } from "../../__tests__/helpers";
 
 const shellAttributes = {
   "data-membership-request-detail-api-url": "/api/v1/membership/requests/42/detail",
@@ -53,7 +44,7 @@ describe("mountMembershipRequestDetailPage", () => {
       }))),
     );
 
-    const root = buildRoot(shellAttributes);
+    const root = buildRoot("data-membership-request-detail-root", shellAttributes);
 
     const app = mountMembershipRequestDetailPage(root);
 
@@ -62,7 +53,7 @@ describe("mountMembershipRequestDetailPage", () => {
   });
 
   it("stays inert when the detail API bootstrap is absent", () => {
-    const root = buildRoot({});
+    const root = buildRoot("data-membership-request-detail-root", {});
 
     const app = mountMembershipRequestDetailPage(root);
 
@@ -71,7 +62,7 @@ describe("mountMembershipRequestDetailPage", () => {
   });
 
   it("reads the Send Mail and resubmit URLs the page posts and navigates with", () => {
-    const root = buildRoot({
+    const root = buildRoot("data-membership-request-detail-root", {
       ...shellAttributes,
       "data-membership-request-detail-send-mail-url": "/email-tools/send-mail/",
       "data-membership-request-detail-resubmit-url": "/api/v1/membership/request/42/resubmit",

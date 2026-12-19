@@ -1,16 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { mountOrganizationsPage } from "../../entrypoints/organizations";
-
-function buildRoot(attributes: Record<string, string>): HTMLDivElement {
-  const root = document.createElement("div");
-  root.setAttribute("data-organizations-root", "");
-  for (const [key, value] of Object.entries(attributes)) {
-    root.setAttribute(key, value);
-  }
-  document.body.appendChild(root);
-  return root;
-}
+import { buildRoot } from "../../__tests__/helpers";
 
 describe("mountOrganizationsPage", () => {
   afterEach(() => {
@@ -24,7 +15,7 @@ describe("mountOrganizationsPage", () => {
       vi.fn(async () => new Response(JSON.stringify({ my_organization: null, my_organization_create_url: "/organizations/create/", can_manage_memberships: false, sponsor_card: { q: "", items: [], pagination: { count: 0, page: 1, num_pages: 1, page_size: 24 } }, mirror_card: { q: "", items: [], pagination: { count: 0, page: 1, num_pages: 1, page_size: 24 } } }))),
     );
 
-    const root = buildRoot({
+    const root = buildRoot("data-organizations-root", {
       "data-organizations-api-url": "/api/v1/organizations",
       "data-organizations-create-url": "/organizations/create/",
     });
@@ -36,7 +27,7 @@ describe("mountOrganizationsPage", () => {
   });
 
   it("does not mount when required organizations bootstrap data is missing", () => {
-    const root = buildRoot({});
+    const root = buildRoot("data-organizations-root", {});
 
     const app = mountOrganizationsPage(root);
 

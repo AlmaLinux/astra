@@ -1,16 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { mountMembershipSponsorsPage } from "../../entrypoints/membershipSponsors";
-
-function buildRoot(attributes: Record<string, string>): HTMLDivElement {
-  const root = document.createElement("div");
-  root.setAttribute("data-membership-sponsors-root", "");
-  for (const [key, value] of Object.entries(attributes)) {
-    root.setAttribute(key, value);
-  }
-  document.body.appendChild(root);
-  return root;
-}
+import { buildRoot } from "../../__tests__/helpers";
 
 describe("mountMembershipSponsorsPage", () => {
   afterEach(() => {
@@ -24,7 +15,7 @@ describe("mountMembershipSponsorsPage", () => {
       vi.fn(async () => new Response(JSON.stringify({ draw: 1, records_total: 0, records_filtered: 0, data: [] }))),
     );
 
-    const root = buildRoot({
+    const root = buildRoot("data-membership-sponsors-root", {
       "data-membership-sponsors-api-url": "/api/v1/membership/sponsors",
       "data-membership-sponsors-page-size": "25",
       "data-membership-sponsors-initial-q": "",
@@ -37,7 +28,7 @@ describe("mountMembershipSponsorsPage", () => {
   });
 
   it("does not mount when required bootstrap data is missing", () => {
-    const root = buildRoot({
+    const root = buildRoot("data-membership-sponsors-root", {
       "data-membership-sponsors-page-size": "25",
     });
 

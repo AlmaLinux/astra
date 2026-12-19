@@ -1,16 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { mountBallotVerifyPage } from "../../entrypoints/ballotVerify";
-
-function buildRoot(attributes: Record<string, string>): HTMLDivElement {
-  const root = document.createElement("div");
-  root.setAttribute("data-ballot-verify-root", "");
-  for (const [key, value] of Object.entries(attributes)) {
-    root.setAttribute(key, value);
-  }
-  document.body.appendChild(root);
-  return root;
-}
+import { buildRoot } from "../../__tests__/helpers";
 
 describe("mountBallotVerifyPage", () => {
   afterEach(() => {
@@ -36,7 +27,7 @@ describe("mountBallotVerifyPage", () => {
       ),
     );
 
-    const root = buildRoot({
+    const root = buildRoot("data-ballot-verify-root", {
       "data-ballot-verify-api-url": "/api/v1/elections/ballot/verify",
       "data-ballot-verify-hash-script-url": "/static/verify-ballot-hash.py",
       "data-ballot-verify-chain-script-url": "/static/verify-ballot-chain.py",
@@ -52,7 +43,7 @@ describe("mountBallotVerifyPage", () => {
   });
 
   it("does not mount when required ballot verify bootstrap data is missing", () => {
-    const root = buildRoot({});
+    const root = buildRoot("data-ballot-verify-root", {});
 
     const app = mountBallotVerifyPage(root);
 

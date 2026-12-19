@@ -1,16 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { mountMembershipAuditLogPage } from "../../entrypoints/membershipAuditLog";
-
-function buildRoot(attributes: Record<string, string>): HTMLDivElement {
-  const root = document.createElement("div");
-  root.setAttribute("data-membership-audit-log-root", "");
-  for (const [key, value] of Object.entries(attributes)) {
-    root.setAttribute(key, value);
-  }
-  document.body.appendChild(root);
-  return root;
-}
+import { buildRoot } from "../../__tests__/helpers";
 
 describe("mountMembershipAuditLogPage", () => {
   afterEach(() => {
@@ -24,7 +15,7 @@ describe("mountMembershipAuditLogPage", () => {
       vi.fn(async () => new Response(JSON.stringify({ draw: 1, records_total: 0, records_filtered: 0, data: [] }))),
     );
 
-    const root = buildRoot({
+    const root = buildRoot("data-membership-audit-log-root", {
       "data-membership-audit-log-api-url": "/api/v1/membership/audit-log",
       "data-membership-audit-log-page-size": "50",
       "data-membership-audit-log-initial-q": "",
@@ -39,7 +30,7 @@ describe("mountMembershipAuditLogPage", () => {
   });
 
   it("does not mount when required bootstrap data is missing", () => {
-    const root = buildRoot({
+    const root = buildRoot("data-membership-audit-log-root", {
       "data-membership-audit-log-page-size": "50",
     });
 
@@ -50,7 +41,7 @@ describe("mountMembershipAuditLogPage", () => {
   });
 
   it("does not mount when page-size bootstrap data is missing", () => {
-    const root = buildRoot({
+    const root = buildRoot("data-membership-audit-log-root", {
       "data-membership-audit-log-api-url": "/api/v1/membership/audit-log",
     });
 

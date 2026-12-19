@@ -2,16 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { mountMembershipRequestsPage } from "../../entrypoints/membershipRequests";
 import { readMembershipRequestsBootstrap } from "../types";
-
-function buildRoot(attributes: Record<string, string>): HTMLDivElement {
-  const root = document.createElement("div");
-  root.setAttribute("data-membership-requests-root", "");
-  for (const [key, value] of Object.entries(attributes)) {
-    root.setAttribute(key, value);
-  }
-  document.body.appendChild(root);
-  return root;
-}
+import { buildRoot } from "../../__tests__/helpers";
 
 describe("mountMembershipRequestsPage", () => {
   afterEach(() => {
@@ -31,7 +22,7 @@ describe("mountMembershipRequestsPage", () => {
       }),
     );
 
-    const root = buildRoot({
+    const root = buildRoot("data-membership-requests-root", {
       "data-membership-requests-pending-api-url": "/api/v1/membership/requests/pending",
       "data-membership-requests-on-hold-api-url": "/api/v1/membership/requests/on-hold",
       "data-membership-requests-bulk-url": "/api/v1/membership/requests/bulk",
@@ -54,7 +45,7 @@ describe("mountMembershipRequestsPage", () => {
   });
 
   it("reads the Send Mail URL that custom-email actions open", () => {
-    const root = buildRoot({
+    const root = buildRoot("data-membership-requests-root", {
       "data-membership-requests-pending-api-url": "/api/v1/membership/requests/pending",
       "data-membership-requests-on-hold-api-url": "/api/v1/membership/requests/on-hold",
       "data-membership-requests-bulk-url": "/api/v1/membership/requests/bulk",
@@ -75,7 +66,7 @@ describe("mountMembershipRequestsPage", () => {
   });
 
   it("drops the Send Mail URL without permission to send mail", () => {
-    const root = buildRoot({
+    const root = buildRoot("data-membership-requests-root", {
       "data-membership-requests-pending-api-url": "/api/v1/membership/requests/pending",
       "data-membership-requests-on-hold-api-url": "/api/v1/membership/requests/on-hold",
       "data-membership-requests-bulk-url": "/api/v1/membership/requests/bulk",
@@ -96,7 +87,7 @@ describe("mountMembershipRequestsPage", () => {
   });
 
   it("leaves the page inert when required bootstrap data is missing", () => {
-    const root = buildRoot({
+    const root = buildRoot("data-membership-requests-root", {
       "data-membership-requests-on-hold-api-url": "/api/v1/membership/requests/on-hold",
     });
 

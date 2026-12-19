@@ -1,16 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { mountGroupsPage } from "../../entrypoints/groups";
-
-function buildRoot(attributes: Record<string, string>): HTMLDivElement {
-  const root = document.createElement("div");
-  root.setAttribute("data-groups-root", "");
-  for (const [key, value] of Object.entries(attributes)) {
-    root.setAttribute(key, value);
-  }
-  document.body.appendChild(root);
-  return root;
-}
+import { buildRoot } from "../../__tests__/helpers";
 
 describe("mountGroupsPage", () => {
   afterEach(() => {
@@ -24,7 +15,7 @@ describe("mountGroupsPage", () => {
       vi.fn(async () => new Response(JSON.stringify({ q: "", items: [], pagination: { count: 0, page: 1, num_pages: 1, page_size: 30 } }))),
     );
 
-    const root = buildRoot({
+    const root = buildRoot("data-groups-root", {
       "data-groups-api-url": "/api/v1/groups",
     });
 
@@ -35,7 +26,7 @@ describe("mountGroupsPage", () => {
   });
 
   it("does not mount when required groups bootstrap data is missing", () => {
-    const root = buildRoot({});
+    const root = buildRoot("data-groups-root", {});
 
     const app = mountGroupsPage(root);
 

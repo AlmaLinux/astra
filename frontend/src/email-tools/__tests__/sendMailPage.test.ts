@@ -1,4 +1,4 @@
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import SendMailForm from "../SendMailForm.vue";
@@ -146,12 +146,6 @@ const bootstrap: SendMailBootstrap = {
   mailProgressApiUrl: "/api/v1/mail-progress?kind=send_mail",
   mailProgressAckApiUrl: "/api/v1/mail-progress/ack",
 };
-
-function flushPromises(): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, 20);
-  });
-}
 
 type FetchHandler = (url: string, init?: RequestInit) => Response | Promise<Response>;
 

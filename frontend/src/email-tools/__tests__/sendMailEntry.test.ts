@@ -1,16 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { mountSendMailPage } from "../../entrypoints/sendMail";
-
-function buildRoot(attributes: Record<string, string>): HTMLDivElement {
-  const root = document.createElement("div");
-  root.setAttribute("data-send-mail-root", "");
-  for (const [key, value] of Object.entries(attributes)) {
-    root.setAttribute(key, value);
-  }
-  document.body.appendChild(root);
-  return root;
-}
+import { buildRoot } from "../../__tests__/helpers";
 
 describe("sendMail entrypoint", () => {
   afterEach(() => {
@@ -32,7 +23,7 @@ describe("sendMail entrypoint", () => {
   it("mounts the send-mail shell, which loads its form from the API", () => {
     vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
 
-    const root = buildRoot(attributes);
+    const root = buildRoot("data-send-mail-root", attributes);
     const app = mountSendMailPage(root);
 
     expect(app).not.toBeNull();
@@ -42,6 +33,6 @@ describe("sendMail entrypoint", () => {
 
   it("does not mount the send-mail shell without its detail API URL", () => {
     const { "data-send-mail-detail-url": _detailUrl, ...withoutDetailUrl } = attributes;
-    expect(mountSendMailPage(buildRoot(withoutDetailUrl))).toBeNull();
+    expect(mountSendMailPage(buildRoot("data-send-mail-root", withoutDetailUrl))).toBeNull();
   });
 });

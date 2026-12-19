@@ -1,4 +1,4 @@
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import ElectionInterruptedStartWarning from "../ElectionInterruptedStartWarning.vue";
@@ -22,12 +22,6 @@ function progress(overrides: Record<string, unknown> = {}) {
     updated_at: 0,
     ...overrides,
   };
-}
-
-function flushPromises(): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, 20);
-  });
 }
 
 describe("ElectionInterruptedStartWarning", () => {

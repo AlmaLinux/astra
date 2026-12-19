@@ -1,16 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { mountUsersPage } from "../../entrypoints/users";
-
-function buildRoot(attributes: Record<string, string>): HTMLDivElement {
-  const root = document.createElement("div");
-  root.setAttribute("data-users-root", "");
-  for (const [key, value] of Object.entries(attributes)) {
-    root.setAttribute(key, value);
-  }
-  document.body.appendChild(root);
-  return root;
-}
+import { buildRoot } from "../../__tests__/helpers";
 
 describe("mountUsersPage", () => {
   afterEach(() => {
@@ -24,7 +15,7 @@ describe("mountUsersPage", () => {
       vi.fn(async () => new Response(JSON.stringify({ users: [], pagination: { count: 0, page: 1, num_pages: 1, page_size: 28 } }))),
     );
 
-    const root = buildRoot({
+    const root = buildRoot("data-users-root", {
       "data-users-api-url": "/api/v1/users",
     });
 
@@ -35,7 +26,7 @@ describe("mountUsersPage", () => {
   });
 
   it("does not mount when users bootstrap data is missing", () => {
-    const root = buildRoot({});
+    const root = buildRoot("data-users-root", {});
 
     const app = mountUsersPage(root);
 

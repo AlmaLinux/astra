@@ -1,16 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { mountOrganizationDetailPage } from "../../entrypoints/organizationDetail";
-
-function buildRoot(attributes: Record<string, string>): HTMLDivElement {
-  const root = document.createElement("div");
-  root.setAttribute("data-organization-detail-root", "");
-  for (const [key, value] of Object.entries(attributes)) {
-    root.setAttribute(key, value);
-  }
-  document.body.appendChild(root);
-  return root;
-}
+import { buildRoot } from "../../__tests__/helpers";
 
 describe("mountOrganizationDetailPage", () => {
   afterEach(() => {
@@ -43,7 +34,7 @@ describe("mountOrganizationDetailPage", () => {
       ),
     );
 
-    const root = buildRoot({
+    const root = buildRoot("data-organization-detail-root", {
       "data-organization-detail-api-url": "/api/v1/organizations/1/detail",
       "data-organization-detail-membership-request-url": "/organization/1/membership/request/",
       "data-organization-detail-membership-history-url": "/membership/log/org/1/",

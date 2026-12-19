@@ -1,16 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { mountElectionVotePage } from "../../entrypoints/electionVote";
-
-function buildRoot(attributes: Record<string, string>): HTMLDivElement {
-  const root = document.createElement("div");
-  root.setAttribute("data-election-vote-root", "");
-  for (const [key, value] of Object.entries(attributes)) {
-    root.setAttribute(key, value);
-  }
-  document.body.appendChild(root);
-  return root;
-}
+import { buildRoot } from "../../__tests__/helpers";
 
 describe("mountElectionVotePage", () => {
   afterEach(() => {
@@ -39,7 +30,7 @@ describe("mountElectionVotePage", () => {
       ),
     );
 
-    const root = buildRoot({
+    const root = buildRoot("data-election-vote-root", {
       "data-election-vote-api-url": "/api/v1/elections/1/vote",
       "data-election-vote-submit-api-url": "/api/v1/elections/1/vote/submit",
       "data-election-vote-verify-url": "/elections/ballot/verify/",
@@ -52,7 +43,7 @@ describe("mountElectionVotePage", () => {
   });
 
   it("does not mount when required vote bootstrap data is missing", () => {
-    const root = buildRoot({
+    const root = buildRoot("data-election-vote-root", {
       "data-election-vote-api-url": "/api/v1/elections/1/vote",
     });
 

@@ -2,16 +2,7 @@ import { flushPromises } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { mountGroupDetailPage } from "../../entrypoints/groupDetail";
-
-function buildRoot(attributes: Record<string, string>): HTMLDivElement {
-  const root = document.createElement("div");
-  root.setAttribute("data-group-detail-root", "");
-  for (const [key, value] of Object.entries(attributes)) {
-    root.setAttribute(key, value);
-  }
-  document.body.appendChild(root);
-  return root;
-}
+import { buildRoot } from "../../__tests__/helpers";
 
 function buildFeedbackFooter(): HTMLAnchorElement {
   const footer = document.createElement("div");
@@ -82,7 +73,7 @@ describe("mountGroupDetailPage", () => {
       }),
     );
 
-    const root = buildRoot({
+    const root = buildRoot("data-group-detail-root", {
       "data-group-detail-info-api-url": "/api/v1/groups/infra/info",
       "data-group-detail-leaders-api-url": "/api/v1/groups/infra/leaders",
       "data-group-detail-members-api-url": "/api/v1/groups/infra/members",

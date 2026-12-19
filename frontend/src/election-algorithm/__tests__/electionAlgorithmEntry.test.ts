@@ -1,16 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import { mountElectionAlgorithmPage } from "../../entrypoints/electionAlgorithm";
-
-function buildRoot(attributes: Record<string, string>): HTMLDivElement {
-  const root = document.createElement("div");
-  root.setAttribute("data-election-algorithm-root", "");
-  for (const [key, value] of Object.entries(attributes)) {
-    root.setAttribute(key, value);
-  }
-  document.body.appendChild(root);
-  return root;
-}
+import { buildRoot } from "../../__tests__/helpers";
 
 describe("mountElectionAlgorithmPage", () => {
   afterEach(() => {
@@ -18,7 +9,7 @@ describe("mountElectionAlgorithmPage", () => {
   });
 
   it("mounts when required bootstrap data exists", () => {
-    const root = buildRoot({
+    const root = buildRoot("data-election-algorithm-root", {
       "data-election-algorithm-runbook-url": "https://example.com/runbook",
       "data-election-algorithm-verify-ballot-hash-url": "/static/verify-ballot-hash.py",
       "data-election-algorithm-verify-ballot-chain-url": "/static/verify-ballot-chain.py",
@@ -32,7 +23,7 @@ describe("mountElectionAlgorithmPage", () => {
   });
 
   it("does not mount when required bootstrap data is missing", () => {
-    const root = buildRoot({});
+    const root = buildRoot("data-election-algorithm-root", {});
 
     const app = mountElectionAlgorithmPage(root);
 
