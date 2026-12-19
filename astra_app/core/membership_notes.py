@@ -60,6 +60,6 @@ def last_votes(notes: Iterable[Note]) -> dict[str, str]:
         if not note.username:
             continue
 
-        last_vote_by_user[note.username.lower()] = value_norm
+        last_vote_by_user[note.username] = value_norm
 
     return last_vote_by_user

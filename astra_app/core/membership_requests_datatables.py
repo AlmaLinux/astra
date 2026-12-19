@@ -92,15 +92,14 @@ def _build_lookup_usernames(
 ) -> set[str]:
     lookup_usernames: set[str] = set()
     for membership_request in requests:
-        normalized_requested_username = _normalize_str(membership_request.requested_username).lower()
-        if membership_request.is_user_target and normalized_requested_username:
-            lookup_usernames.add(normalized_requested_username)
+        if membership_request.is_user_target and membership_request.requested_username:
+            lookup_usernames.add(membership_request.requested_username)
 
         if not include_requested_by:
             continue
 
         requested_log = membership_request.requested_logs[0] if membership_request.requested_logs else None
-        requested_by_username = _normalize_str(requested_log.actor_username).lower() if requested_log is not None else ""
+        requested_by_username = requested_log.actor_username if requested_log is not None else ""
         if requested_by_username:
             lookup_usernames.add(requested_by_username)
 
@@ -143,8 +142,7 @@ def _build_membership_request_rows(
             )
             continue
 
-        normalized_requested_username = _normalize_str(membership_request.requested_username).lower()
-        freeipa_user = users_by_username.get(normalized_requested_username)
+        freeipa_user = users_by_username.get(membership_request.requested_username)
         if freeipa_user is None:
             continue
 

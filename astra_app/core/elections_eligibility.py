@@ -140,11 +140,11 @@ def _vote_bearing_memberships(*, username: str | None = None) -> Iterator[tuple[
         membership_type__category__is_organization=True,
     )
     if username is not None:
-        individual = individual.filter(target_username__iexact=username)
-        organization = organization.filter(target_organization__representative__iexact=username)
+        individual = individual.filter(target_username=username)
+        organization = organization.filter(target_organization__representative=username)
 
     for membership in individual:
-        yield membership.target_username.lower(), membership
+        yield membership.target_username, membership
     for membership in organization:
         yield membership.target_organization.representative, membership
 

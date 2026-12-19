@@ -236,7 +236,7 @@ def _timeline_entries_for_notes(
 ) -> list[TimelineEntry]:
     entries: list[TimelineEntry] = []
     for n in notes:
-        is_self = bool(current_username) and n.username.lower() == current_username.lower()
+        is_self = bool(current_username) and n.username == current_username.lower()
         is_custos = n.username == CUSTOS
 
         if isinstance(n.action, dict) and n.action:
@@ -302,7 +302,7 @@ def _group_timeline_entries(entries: list[TimelineEntry]) -> list[TimelineGroup]
 
     for entry in entries:
         note: Note = entry["note"]
-        username = note.username.lower()
+        username = note.username
         is_self = entry["is_self"]
         mr_id = entry["membership_request_id"]
 

@@ -142,12 +142,12 @@ def election_vote_submit(request, election_id: int):
         return json_error("Invalid credential.", status=400)
 
     has_individual = Membership.objects.filter(
-        target_username__iexact=username,
+        target_username=username,
         membership_type__votes__gt=0,
         membership_type__enabled=True,
     ).active().exists()
     has_org = Membership.objects.filter(
-        target_organization__representative__iexact=username,
+        target_organization__representative=username,
         membership_type__votes__gt=0,
         membership_type__enabled=True,
     ).active().exists()

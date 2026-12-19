@@ -452,7 +452,7 @@ def _user_can_access_membership_request(*, username: str, membership_request: Me
         return False
 
     if membership_request.requested_username:
-        return membership_request.requested_username.lower() == username
+        return membership_request.requested_username == username
 
     org = membership_request.requested_organization
     return org is not None and org.representative == username

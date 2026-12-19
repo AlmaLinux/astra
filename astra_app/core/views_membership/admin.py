@@ -88,7 +88,7 @@ def _build_membership_sponsor_rows(*, q: str) -> tuple[int, list[dict[str, objec
         total += 1
 
         rep_username = organization.representative
-        rep_fullname = representative_full_names.get(rep_username.lower(), "")
+        rep_fullname = representative_full_names.get(rep_username, "")
 
         row = {
             "membership_id": membership.pk,

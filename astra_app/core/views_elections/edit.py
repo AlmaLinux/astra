@@ -102,7 +102,7 @@ def _editor_payload(election: Election | None) -> dict[str, object]:
             {
                 "id": candidate.id,
                 "freeipa_username": candidate.freeipa_username,
-                "full_name": full_names.get(candidate.freeipa_username.lower(), ""),
+                "full_name": full_names.get(candidate.freeipa_username, ""),
                 **nominators[candidate.nominated_by],
                 "description": candidate.description,
                 "url": candidate.url,

@@ -581,7 +581,7 @@ def visible_committee_membership_requests(
         if pending_request.is_organization_target:
             if pending_request.requested_organization is None:
                 continue
-        elif pending_request.requested_username.lower() not in live_username_set:
+        elif pending_request.requested_username not in live_username_set:
             continue
 
         visible_requests.append(pending_request)
