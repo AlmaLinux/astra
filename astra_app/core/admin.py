@@ -47,7 +47,7 @@ from core.account_security import send_email_change_notice
 from core.admin_import_preview_utils import apply_selected_row_numbers_initial, build_result_preview_transport
 from core.agreements import missing_required_agreements_for_user_in_group
 from core.cache_tools import state_cache
-from core.csv_import_utils import CSVColumnImportForm, get_result_attr
+from core.csv_import_utils import CSVColumnImportForm, get_result_attr, sanitize_csv_cell
 from core.elections_services import (
     START_TRANSITION_CREDENTIAL_ISSUANCE_ERROR,
     ElectionError,
@@ -1755,7 +1755,8 @@ class IPAGroupAdmin(FreeIPAModelAdmin):
         writer = csv.writer(buf)
         writer.writerow(["email"])
         for email in sorted(emails):
-            writer.writerow([email])
+            # Addresses may legally start with a character spreadsheets read as a formula.
+            writer.writerow([sanitize_csv_cell(email)])
 
         resp = HttpResponse(buf.getvalue(), content_type="text/csv; charset=utf-8")
         resp["Content-Disposition"] = f'attachment; filename="{group_cn}_emails.csv"'

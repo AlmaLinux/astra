@@ -492,6 +492,28 @@ class AdminIPAGroupEmailsCSVTests(TestCase):
             ],
         )
 
+    def test_download_emails_csv_neutralises_formula_lookalike_addresses(self) -> None:
+        login_as_freeipa(self.client, "alice")
+        admin_user = FreeIPAUser(
+            "alice",
+            {"uid": ["alice"], "memberof_group": ["admins"], "mail": ["alice@example.com"]},
+        )
+        group = FreeIPAGroup("testgroup", {"cn": ["testgroup"], "member_user": ["odd"]})
+
+        def _fake_user_get(username: str, *, respect_privacy: bool = True):
+            if username == "alice":
+                return admin_user
+            return FreeIPAUser(username, {"uid": [username], "mail": ["=cmd@example.com"]})
+
+        with (
+            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_fake_user_get),
+            patch("core.freeipa.group.FreeIPAGroup.all", return_value=[group]),
+            patch("core.freeipa.group.FreeIPAGroup.get", return_value=group),
+        ):
+            resp = self.client.get(reverse("admin:auth_ipagroup_download_emails", args=["testgroup"]))
+
+        self.assertEqual(resp.content.decode("utf-8").splitlines()[1:], ["'=cmd@example.com"])
+
     def test_download_emails_csv_includes_private_profile_emails_for_admins(self) -> None:
         login_as_freeipa(self.client, "alice")
 
