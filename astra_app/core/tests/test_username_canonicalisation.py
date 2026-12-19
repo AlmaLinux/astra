@@ -124,8 +124,8 @@ class UsernameCanonicalisationTests(TestCase):
 class UsernameCanonicalisationMigrationTests(TransactionTestCase):
     """The migration lowercases rows that predate the constraint instead of failing on them."""
 
-    migrate_from = [("core", "0136_membershiplog_expired_action")]
-    migrate_to = [("core", "0137_lowercase_stored_usernames")]
+    migrate_from = [("core", "0137_membershiplog_expired_action")]
+    migrate_to = [("core", "0138_lowercase_stored_usernames")]
 
     def test_mixed_case_rows_are_lowercased(self) -> None:
         self.addCleanup(migrate_to_latest)

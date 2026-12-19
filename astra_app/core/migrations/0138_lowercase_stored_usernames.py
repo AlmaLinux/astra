@@ -40,7 +40,7 @@ def lowercase_usernames(apps, schema_editor) -> None:
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('core', '0136_membershiplog_expired_action'),
+        ('core', '0137_membershiplog_expired_action'),
     ]
 
     operations = [

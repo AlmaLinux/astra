@@ -8,7 +8,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('core', '0137_lowercase_stored_usernames'),
+        ('core', '0138_lowercase_stored_usernames'),
     ]
 
     operations = [
