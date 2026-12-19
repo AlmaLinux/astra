@@ -141,15 +141,19 @@ def _live_forms(formset: BaseModelFormSet) -> list[BaseForm]:
     return [form for form in formset.forms if form.cleaned_data and not form.cleaned_data.get("DELETE")]
 
 
-def _partial_draft(election: Election | None, data) -> Election:
+def _partial_draft(election: Election | None, details_form: ElectionDetailsForm) -> Election:
     """A draft built from whatever valid details were posted.
 
-    Drafts may be saved incomplete; starting the election validates them fully.
+    Drafts may be saved incomplete; starting the election validates the fields that
+    matter for voting. The URL is never validated at start, so it is only taken from
+    the details form when that form accepted it; otherwise the saved value stays.
     """
+    data = details_form.data
     draft = election if election is not None else Election(status=Election.Status.draft)
     draft.name = str(data.get("name") or "").strip()
     draft.description = str(data.get("description") or "")
-    draft.url = str(data.get("url") or "")
+    if "url" not in details_form.errors:
+        draft.url = details_form.cleaned_data["url"]
     if "eligible_group_cn" in data:
         draft.eligible_group_cn = str(data.get("eligible_group_cn") or "").strip()
 
@@ -272,7 +276,7 @@ def election_save_draft_api(request: HttpRequest, election_id: int) -> JsonRespo
 
     eligibility_error = ""
     if formsets_valid and email_valid:
-        draft = details_form.save(commit=False) if details_valid else _partial_draft(election, request.POST)
+        draft = details_form.save(commit=False) if details_valid else _partial_draft(election, details_form)
         try:
             eligible = _add_eligibility_errors(draft, _live_forms(candidate_formset))
         except ElectionEligibilityError as exc:

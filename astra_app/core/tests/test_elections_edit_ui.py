@@ -495,6 +495,33 @@ class ElectionDraftSaveAndDeleteTests(_ElectionEditTestCase):
         self.assertEqual(election.number_of_seats, 1)
         self.assertEqual(election.status, Election.Status.draft)
 
+    def test_partial_draft_save_drops_an_invalid_url(self) -> None:
+        self._login_as_manager()
+
+        resp = self._save(0, _save_data(name="Bad link draft", url="javascript:alert(1)"))
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(Election.objects.get(name="Bad link draft").url, "")
+
+    def test_partial_draft_save_keeps_the_previously_saved_url_when_the_new_one_is_invalid(self) -> None:
+        self._login_as_manager()
+        election = self._draft(url="https://example.com/vote-info")
+
+        resp = self._save(election.id, _save_data(name="Renamed", url="javascript:alert(1)"))
+
+        self.assertEqual(resp.status_code, 200)
+        election.refresh_from_db()
+        self.assertEqual(election.name, "Renamed")
+        self.assertEqual(election.url, "https://example.com/vote-info")
+
+    def test_partial_draft_save_stores_a_valid_url(self) -> None:
+        self._login_as_manager()
+
+        resp = self._save(0, _save_data(name="Good link draft", url="https://example.com/info"))
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(Election.objects.get(name="Good link draft").url, "https://example.com/info")
+
     def test_new_election_save_with_only_name_and_candidate_creates_partial_election(self) -> None:
         self._login_as_manager()
 
