@@ -7,7 +7,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('core', '0131_ballot_allow_created_at_coarsening'),
+        ('core', '0132_remove_election_public_audit_file'),
         ('post_office', '0014_alter_email_recipient_delivery_status_and_more'),
     ]
 
