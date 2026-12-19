@@ -267,17 +267,10 @@ function membershipRequestHref(group: NoteGroup): string {
               <img v-bind="groupAvatar(group)">
               <div class="membership-notes-bubbles">
                 <div v-for="entry in group.entries" :key="`${entry.kind}-${entry.note_id}`">
-                  <div
-                    v-if="entry.kind === 'message' && group.is_self"
-                    class="direct-chat-text membership-notes-self-bubble"
-                    v-html="entry.rendered_html"
-                  ></div>
-                  <div
-                    v-else-if="entry.kind === 'message'"
-                    class="direct-chat-text membership-notes-bubble"
-                    :style="bubbleStyle(group, noteBubbleBackground(group.username, group.is_custos), group.is_custos)"
-                    v-html="entry.rendered_html"
-                  ></div>
+                  <!-- eslint-disable-next-line vue/no-v-html -- rendered_html is sanitised server-side (membership_notes_timeline._render_membership_note_markdown: escaped, then the membership_note bleach profile) -->
+                  <div v-if="entry.kind === 'message' && group.is_self" class="direct-chat-text membership-notes-self-bubble" v-html="entry.rendered_html"></div>
+                  <!-- eslint-disable-next-line vue/no-v-html -- sanitised server-side, as above -->
+                  <div v-else-if="entry.kind === 'message'" class="direct-chat-text membership-notes-bubble" :style="bubbleStyle(group, noteBubbleBackground(group.username, group.is_custos), group.is_custos)" v-html="entry.rendered_html"></div>
                   <div
                     v-else-if="entry.action"
                     class="direct-chat-text membership-notes-bubble"

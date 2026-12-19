@@ -201,7 +201,7 @@ test("committee-request-detail covers compliance warning notes contact and reope
       && response.request().method() === "POST";
   });
   await page.getByRole("button", { name: "Ignore", exact: true }).click();
-  let modal = page.locator('.modal[aria-modal="true"]');
+  const modal = page.locator('.modal[aria-modal="true"]');
   await expect(modal).toBeVisible();
   await modal.getByRole("button", { name: "Ignore", exact: true }).click();
   await ignoreResponse;

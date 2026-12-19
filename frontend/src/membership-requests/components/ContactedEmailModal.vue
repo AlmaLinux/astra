@@ -82,7 +82,7 @@ function logStatusLabel(status: number): string {
           <div v-if="contactedEmail.headers.length" class="mt-3">
             <div class="text-muted small mb-1">Other headers</div>
             <ul class="small mb-0">
-              <li v-for="header in contactedEmail.headers":key="header.join(':')">
+              <li v-for="header in contactedEmail.headers" :key="header.join(':')">
                 <strong>{{ header[0] }}:</strong> {{ header[1] }}
               </li>
             </ul>
@@ -102,7 +102,7 @@ function logStatusLabel(status: number): string {
           <pre class="border rounded p-2 bg-body-tertiary text-body mb-0" style="max-height: 260px; overflow: auto; white-space: pre-wrap;">{{ contactedEmail.text || '' }}</pre>
           <hr>
           <h6 class="text-muted">Delivery logs</h6>
-          <table v-if="contactedEmail.logs.length"class="table table-sm">
+          <table v-if="contactedEmail.logs.length" class="table table-sm">
             <thead>
               <tr>
                 <th style="width: 30%;">Time</th>
