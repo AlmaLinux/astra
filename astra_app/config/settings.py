@@ -794,6 +794,12 @@ OTP_ENROLMENT_MAX_AGE_SECONDS = _env_int(
     "OTP_ENROLMENT_MAX_AGE_SECONDS",
     default=int(datetime.timedelta(minutes=10).total_seconds()),
 )
+# An invitation link stops working this long after the invitation's last queued send
+# (resending extends it).
+ACCOUNT_INVITATION_TOKEN_TTL_SECONDS = _env_int(
+    "ACCOUNT_INVITATION_TOKEN_TTL_SECONDS",
+    default=int(datetime.timedelta(days=90).total_seconds()),
+)
 PASSWORD_RESET_EMAIL_TEMPLATE_NAME = _env_str(
     "PASSWORD_RESET_EMAIL_TEMPLATE_NAME",
     default="password-reset",

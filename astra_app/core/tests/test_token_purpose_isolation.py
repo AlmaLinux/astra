@@ -2,12 +2,10 @@ from django.core import signing
 from django.test import SimpleTestCase
 
 from core.tokens import (
-    make_account_invitation_token,
     make_organization_claim_token,
     make_password_reset_token,
     make_registration_activation_token,
     make_settings_email_validation_token,
-    read_account_invitation_token_unbounded,
     read_organization_claim_token,
     read_password_reset_token,
     read_registration_activation_token,
@@ -21,7 +19,6 @@ class TokenPurposeIsolationTests(SimpleTestCase):
         registration_payload = {"u": "alice", "e": "alice@example.org"}
         settings_payload = {"u": "alice", "a": "mail", "v": "alice@example.org"}
         org_claim_payload = {"org_id": 1, "claim_secret": "secret-value"}
-        invitation_payload = {"invitation_id": 1}
 
         self.assertEqual(
             read_password_reset_token(make_password_reset_token(password_reset_payload)),
@@ -39,10 +36,6 @@ class TokenPurposeIsolationTests(SimpleTestCase):
             read_organization_claim_token(make_organization_claim_token(org_claim_payload)),
             org_claim_payload,
         )
-        self.assertEqual(
-            read_account_invitation_token_unbounded(make_account_invitation_token(invitation_payload)),
-            invitation_payload,
-        )
 
     def test_tokens_are_rejected_by_other_purpose_readers(self) -> None:
         issued_tokens = {
@@ -58,9 +51,6 @@ class TokenPurposeIsolationTests(SimpleTestCase):
             "org_claim": make_organization_claim_token(
                 {"org_id": 1, "claim_secret": "secret-value"}
             ),
-            "account-invitation": make_account_invitation_token(
-                {"invitation_id": 1}
-            ),
         }
 
         readers = {
@@ -68,7 +58,6 @@ class TokenPurposeIsolationTests(SimpleTestCase):
             "registration-activate": read_registration_activation_token,
             "settings-email-validate": read_settings_email_validation_token,
             "org_claim": read_organization_claim_token,
-            "account-invitation": read_account_invitation_token_unbounded,
         }
 
         for token_purpose, token in issued_tokens.items():

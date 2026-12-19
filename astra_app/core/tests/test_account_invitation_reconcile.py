@@ -13,7 +13,7 @@ from core.account_invitation_reconcile import (
     reconcile_account_invitation_for_username,
     schedule_account_invitation_accepted_signal,
 )
-from core.models import AccountInvitation, Organization
+from core.models import AccountInvitation, AccountInvitationSend, Organization
 from core.tokens import _make_signed_token_legacy
 
 
@@ -81,19 +81,52 @@ class AccountInvitationReconcileTests(TestCase):
         self.assertIsNone(loaded)
 
     def test_load_account_invitation_from_token_requires_row_token_match(self) -> None:
-        invitation = AccountInvitation.objects.create(
+        AccountInvitation.objects.create(
             email="invitee@example.com",
             full_name="Invitee",
             invited_by_username="committee",
         )
 
-        with patch(
-            "core.account_invitation_reconcile.read_account_invitation_token_unbounded",
-            return_value={"invitation_id": invitation.pk},
-        ):
-            loaded = load_account_invitation_from_token("forged-token")
+        self.assertIsNone(load_account_invitation_from_token("forged-token"))
 
-        self.assertIsNone(loaded)
+    def test_dismissed_invitation_does_not_load(self) -> None:
+        invitation = AccountInvitation.objects.create(
+            email="dismissed@example.com",
+            invited_by_username="committee",
+            dismissed_at=timezone.now(),
+        )
+
+        self.assertIsNone(load_account_invitation_from_token(invitation.invitation_token))
+
+    def test_invitation_expires_after_the_ttl_from_its_last_queued_send(self) -> None:
+        ttl = datetime.timedelta(seconds=settings.ACCOUNT_INVITATION_TOKEN_TTL_SECONDS)
+        now = timezone.now()
+        invitation = AccountInvitation.objects.create(email="old@example.com", invited_by_username="committee")
+        AccountInvitation.objects.filter(pk=invitation.pk).update(invited_at=now - ttl - datetime.timedelta(days=1))
+
+        self.assertIsNone(load_account_invitation_from_token(invitation.invitation_token))
+
+        # A failed send never reached the invitee, so it does not extend the link.
+        AccountInvitationSend.objects.create(
+            invitation=invitation,
+            sent_by_username="committee",
+            sent_at=now,
+            template_name="t",
+            result=AccountInvitationSend.Result.failed,
+        )
+        self.assertIsNone(load_account_invitation_from_token(invitation.invitation_token))
+
+        AccountInvitationSend.objects.create(
+            invitation=invitation,
+            sent_by_username="committee",
+            sent_at=now - datetime.timedelta(days=1),
+            template_name="t",
+            result=AccountInvitationSend.Result.queued,
+        )
+        loaded = load_account_invitation_from_token(invitation.invitation_token)
+        self.assertIsNotNone(loaded)
+        assert loaded is not None
+        self.assertEqual(loaded.pk, invitation.pk)
 
     def test_load_account_invitation_from_token_returns_matching_invitation(self) -> None:
         invitation = AccountInvitation.objects.create(

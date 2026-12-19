@@ -98,14 +98,6 @@ def make_account_invitation_token(payload: Mapping[str, Any]) -> str:
     return _dumps(purpose=_ACCOUNT_INVITATION_TOKEN_PURPOSE, payload=payload)
 
 
-def read_account_invitation_token_unbounded(token: str) -> dict[str, Any]:
-    return _loads(
-        purpose=_ACCOUNT_INVITATION_TOKEN_PURPOSE,
-        token=token,
-        max_age_seconds=None,
-    )
-
-
 def make_mail_attachment_token(payload: Mapping[str, Any]) -> str:
     return _dumps(purpose=_MAIL_ATTACHMENT_TOKEN_PURPOSE, payload=payload)
 
@@ -120,10 +112,6 @@ def read_mail_attachment_token(token: str) -> dict[str, Any]:
 
 def _make_signed_token_legacy(payload: Mapping[str, Any]) -> str:
     return signing.dumps(dict(payload), salt=settings.SECRET_KEY)
-
-
-def _read_signed_token_unbounded_legacy(token: str) -> dict[str, Any]:
-    return signing.loads(token, salt=settings.SECRET_KEY)
 
 
 def election_genesis_chain_hash(election_id: int) -> str:

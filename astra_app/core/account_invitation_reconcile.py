@@ -1,47 +1,38 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 
-from django.core import signing
+from django.conf import settings
 from django.db import transaction
+from django.db.models import Max, Q
+from django.db.models.functions import Coalesce
+from django.utils import timezone
 
 from core import signals as astra_signals
-from core.models import AccountInvitation
+from core.models import AccountInvitation, AccountInvitationSend
 from core.signals import send_on_commit
-from core.tokens import (
-    _read_signed_token_unbounded_legacy,
-    read_account_invitation_token_unbounded,
-)
 
 
 def load_account_invitation_from_token(invitation_token: str) -> AccountInvitation | None:
+    """Look up a live invitation by its stored token (the bearer secret).
+
+    Links expire ACCOUNT_INVITATION_TOKEN_TTL_SECONDS after the last queued send
+    (or after creation, if none was recorded), so a resend renews them.
+    """
     normalized_token = str(invitation_token or "").strip()
     if not normalized_token:
         return None
 
-    try:
-        payload = read_account_invitation_token_unbounded(normalized_token)
-    except signing.BadSignature:
-        try:
-            payload = _read_signed_token_unbounded_legacy(normalized_token)
-        except signing.BadSignature:
-            return None
-
-        if not isinstance(payload, dict):
-            return None
-
-    if not isinstance(payload, dict):
-        return None
-
-    invitation_id_value = payload.get("invitation_id")
-    try:
-        invitation_id = int(invitation_id_value)
-    except (TypeError, ValueError):
-        return None
-
-    return AccountInvitation.objects.filter(
-        pk=invitation_id,
-        invitation_token=normalized_token,
-        dismissed_at__isnull=True,
-    ).first()
+    cutoff = timezone.now() - timedelta(seconds=settings.ACCOUNT_INVITATION_TOKEN_TTL_SECONDS)
+    return (
+        AccountInvitation.objects.filter(invitation_token=normalized_token, dismissed_at__isnull=True)
+        .annotate(
+            link_issued_at=Coalesce(
+                Max("sends__sent_at", filter=Q(sends__result=AccountInvitationSend.Result.queued)),
+                "invited_at",
+            )
+        )
+        .filter(link_issued_at__gte=cutoff)
+        .first()
+    )
 
 
 def schedule_account_invitation_accepted_signal(*, invitation_id: int, actor: str) -> None:
