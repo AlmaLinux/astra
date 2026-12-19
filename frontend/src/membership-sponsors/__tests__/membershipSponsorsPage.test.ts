@@ -19,9 +19,7 @@ describe("MembershipSponsorsPage", () => {
     const fetchMock = vi.fn(async () => {
       return new Response(
         JSON.stringify({
-          draw: 1,
-          records_total: 1,
-          records_filtered: 1,
+          pagination: { count: 1, page: 1, num_pages: 1, page_size: 25 },
           data: [
             {
               membership_id: 17,
@@ -68,9 +66,7 @@ describe("MembershipSponsorsPage", () => {
       vi.fn(async () => {
         return new Response(
           JSON.stringify({
-            draw: 1,
-            records_total: 1,
-            records_filtered: 1,
+            pagination: { count: 1, page: 1, num_pages: 1, page_size: 25 },
             data: [
               {
                 membership_id: 17,
@@ -101,9 +97,7 @@ describe("MembershipSponsorsPage", () => {
     const fetchMock = vi.fn(async () => {
       return new Response(
         JSON.stringify({
-          draw: 1,
-          records_total: 0,
-          records_filtered: 0,
+          pagination: { count: 0, page: 1, num_pages: 1, page_size: 25 },
           data: [],
         }),
       );
@@ -161,7 +155,7 @@ describe("MembershipSponsorsPage", () => {
       expires_at: "2026-04-28T23:59:59+00:00",
     };
     vi.stubGlobal("fetch", vi.fn()
-      .mockResolvedValueOnce(new Response(JSON.stringify({ draw: 1, records_total: 1, records_filtered: 1, data: [sponsorRow] })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ data: [sponsorRow], pagination: { count: 1, page: 1, num_pages: 1, page_size: 25 } })))
       .mockResolvedValueOnce(new Response("<html>Server Error</html>", { status: 500 })));
 
     const wrapper = mount(MembershipSponsorsPage, { props: { bootstrap } });
@@ -186,9 +180,7 @@ describe("MembershipSponsorsPage", () => {
       expires_at: "2026-04-28T23:59:59+00:00",
     };
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
-      draw: 1,
-      records_total: 2,
-      records_filtered: 2,
+      pagination: { count: 2, page: 1, num_pages: 1, page_size: 25 },
       data: [
         { ...sponsorRow, membership_id: 1, dues_usd: 5000, dues_reason: "Hosting \"in-kind\"" },
         { ...sponsorRow, membership_id: 2, dues_usd: 20000, dues_reason: null },
@@ -250,14 +242,12 @@ describe("MembershipSponsorsPage", () => {
     function stubSponsorsApi(allRows: ReturnType<typeof sponsorRow>[]) {
       const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
         const params = new URL(String(input), "http://localhost").searchParams;
-        const start = Number(params.get("start"));
-        const length = Number(params.get("length"));
+        const page = Number(params.get("page"));
+        const pageSize = Number(params.get("page_size"));
         return new Response(
           JSON.stringify({
-            draw: 1,
-            records_total: allRows.length,
-            records_filtered: allRows.length,
-            data: allRows.slice(start, start + length),
+            data: allRows.slice((page - 1) * pageSize, page * pageSize),
+            pagination: { count: allRows.length, page, num_pages: Math.ceil(allRows.length / pageSize), page_size: pageSize },
           }),
         );
       });
@@ -289,8 +279,8 @@ describe("MembershipSponsorsPage", () => {
       expect(lines[230]).toContain('"Sponsor 230"');
       const exportCalls = fetchMock.mock.calls
         .map(([url]) => new URL(String(url), "http://localhost").searchParams)
-        .filter((params) => params.get("length") === "100");
-      expect(exportCalls.map((params) => params.get("start"))).toEqual(["0", "100", "200"]);
+        .filter((params) => params.get("page_size") === "100");
+      expect(exportCalls.map((params) => params.get("page"))).toEqual(["1", "2", "3"]);
       expect(exportCalls.every((params) => params.get("q") === "gold")).toBe(true);
     });
 
@@ -347,7 +337,7 @@ describe("MembershipSponsorsPage", () => {
 
     it("says so when the full list cannot be loaded", async () => {
       vi.stubGlobal("fetch", vi.fn()
-        .mockResolvedValueOnce(new Response(JSON.stringify({ draw: 1, records_total: 30, records_filtered: 30, data: [sponsorRow(1)] })))
+        .mockResolvedValueOnce(new Response(JSON.stringify({ data: [sponsorRow(1)], pagination: { count: 30, page: 1, num_pages: 2, page_size: 25 } })))
         .mockResolvedValueOnce(new Response("<html>Server Error</html>", { status: 500 })));
       const writeText = stubClipboard();
       const wrapper = mount(MembershipSponsorsPage, { props: { bootstrap } });

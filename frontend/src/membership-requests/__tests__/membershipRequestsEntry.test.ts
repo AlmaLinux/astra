@@ -16,9 +16,9 @@ describe("mountMembershipRequestsPage", () => {
       vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input);
         if (url.includes("/pending")) {
-          return new Response(JSON.stringify({ draw: 1, records_total: 0, records_filtered: 0, data: [] }));
+          return new Response(JSON.stringify({ data: [], pagination: { count: 0, page: 1, num_pages: 1, page_size: 25 } }));
         }
-        return new Response(JSON.stringify({ draw: 1, records_total: 0, records_filtered: 0, data: [] }));
+        return new Response(JSON.stringify({ data: [], pagination: { count: 0, page: 1, num_pages: 1, page_size: 25 } }));
       }),
     );
 

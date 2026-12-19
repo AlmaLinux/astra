@@ -7,6 +7,7 @@ from django.shortcuts import render
 from django.utils import timezone
 from django.views.decorators.http import require_safe
 
+from core.api_pagination import paginate
 from core.form_payloads import form_errors_response
 from core.forms_membership import MembershipUpdateExpiryForm
 from core.membership import expiring_soon_cutoff, terminate_membership, whole_days_left
@@ -23,14 +24,12 @@ from core.permissions import (
 )
 from core.user_helpers import full_names_by_username
 from core.views_utils import (
-    DataTablesOrder,
     _normalize_str,
-    datatables_payload,
     get_username,
     json_error,
     json_get_only,
     json_post_only,
-    parse_datatables_request_base,
+    parse_page_request,
     typed_confirmation_matches,
 )
 
@@ -65,8 +64,8 @@ def _load_dues_reasons(memberships: list[Membership]) -> dict[int, str | None]:
     return {m.pk: reasons.get((m.target_organization_id, m.membership_type_id)) for m in adjusted}
 
 
-def _build_membership_sponsor_rows(*, q: str) -> tuple[int, list[dict[str, object]]]:
-    """How many sponsorships there are in all, and the rows of those matching ``q``."""
+def _build_membership_sponsor_rows(*, q: str) -> list[dict[str, object]]:
+    """The rows of the active sponsorships matching ``q``."""
     active_sponsorships = _load_active_sponsorship_memberships()
     representative_usernames = {
         membership.target_organization.representative
@@ -79,13 +78,11 @@ def _build_membership_sponsor_rows(*, q: str) -> tuple[int, list[dict[str, objec
     now = timezone.now()
     expiring_soon_by = expiring_soon_cutoff(now=now)
     normalized_query = q.strip().lower()
-    total = 0
     rows: list[dict[str, object]] = []
     for membership in active_sponsorships:
         organization = membership.target_organization
         if organization is None:
             continue
-        total += 1
 
         rep_username = organization.representative
         rep_fullname = representative_full_names.get(rep_username, "")
@@ -122,31 +119,20 @@ def _build_membership_sponsor_rows(*, q: str) -> tuple[int, list[dict[str, objec
                 continue
         rows.append(row)
 
-    return total, rows
+    return rows
 
 
 @json_get_only
 @json_permission_required_any(MEMBERSHIP_PERMISSIONS)
 def membership_sponsors_api(request: HttpRequest) -> JsonResponse:
     try:
-        draw, start, length = parse_datatables_request_base(
-            request,
-            additional_allowed_params={"q"},
-            allow_cache_buster=True,
-            expected_order=DataTablesOrder(data="membership_id", direction="asc", name="expires_at"),
-        )
+        page, page_size = parse_page_request(request, additional_allowed_params={"q"})
     except ValueError as exc:
         return json_error(str(exc), status=400)
 
-    records_total, rows = _build_membership_sponsor_rows(q=_normalize_str(request.GET.get("q")))
-    return JsonResponse(
-        datatables_payload(
-            draw=draw,
-            records_total=records_total,
-            records_filtered=len(rows),
-            data=rows[start : start + length],
-        )
-    )
+    rows = _build_membership_sponsor_rows(q=_normalize_str(request.GET.get("q")))
+    page_obj, pagination = paginate(rows, page, page_size)
+    return JsonResponse({"data": list(page_obj), "pagination": pagination})
 
 
 @require_safe

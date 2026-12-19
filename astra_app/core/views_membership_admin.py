@@ -17,6 +17,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_safe
 
+from core.api_pagination import paginate
 from core.country_codes import country_code_status_from_user_data
 from core.freeipa.user import FreeIPAUser
 from core.membership import expiring_soon_cutoff, visible_committee_membership_requests
@@ -31,12 +32,10 @@ from core.permissions import (
 )
 from core.public_urls import build_public_absolute_url
 from core.views_utils import (
-    DataTablesOrder,
     _normalize_str,
-    datatables_payload,
     json_error,
     json_get_only,
-    parse_datatables_request_base,
+    parse_page_request,
     url_template,
 )
 
@@ -243,15 +242,10 @@ def _compute_retention_cohort_12m(
     return summary, chart
 
 
-def _parse_membership_audit_log_datatables_request(
+def _parse_membership_audit_log_request(
     request: HttpRequest,
-) -> tuple[int, int, int, str, str, int | None]:
-    draw, start, length = parse_datatables_request_base(
-        request,
-        additional_allowed_params={"q", "username", "organization"},
-        allow_cache_buster=False,
-        expected_order=DataTablesOrder(data="log_id", direction="desc", name="created_at"),
-    )
+) -> tuple[str, int, str, str, int | None]:
+    page, page_size = parse_page_request(request, additional_allowed_params={"q", "username", "organization"})
 
     q = _normalize_str(request.GET.get("q"))
     username = _normalize_str(request.GET.get("username"))
@@ -260,7 +254,7 @@ def _parse_membership_audit_log_datatables_request(
     if raw_org and organization_id is None:
         raise ValueError("Invalid query parameters.")
 
-    return draw, start, length, q, username, organization_id
+    return page, page_size, q, username, organization_id
 
 
 def _membership_audit_log_queryset(
@@ -415,9 +409,7 @@ def membership_audit_log(request: HttpRequest) -> HttpResponse:
 @json_permission_required_any(MEMBERSHIP_PERMISSIONS)
 def membership_audit_log_detail_api(request: HttpRequest) -> JsonResponse:
     try:
-        draw, start, length, q, username, organization_id = _parse_membership_audit_log_datatables_request(
-            request
-        )
+        page, page_size, q, username, organization_id = _parse_membership_audit_log_request(request)
     except ValueError as exc:
         return json_error(str(exc), status=400)
 
@@ -426,14 +418,9 @@ def membership_audit_log_detail_api(request: HttpRequest) -> JsonResponse:
         username=username,
         organization_id=organization_id,
     )
-    records_total = logs.count()
+    page_obj, pagination = paginate(logs, page, page_size)
     return JsonResponse(
-        datatables_payload(
-            draw=draw,
-            records_total=records_total,
-            records_filtered=records_total,
-            data=[_serialize_membership_audit_log_row(log) for log in logs[start : start + length]],
-        )
+        {"data": [_serialize_membership_audit_log_row(log) for log in page_obj], "pagination": pagination}
     )
 
 

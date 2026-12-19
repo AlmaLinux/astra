@@ -118,7 +118,7 @@ test("committee-pending-filter-renewals preserves on-hold pagination while filte
   const nonRenewalRequestId = findRequestId(queue.pendingRows, "regular05", "mirror");
   const onHoldPageTwoResponse = page.waitForResponse((response) => {
     return response.url().includes("/api/v1/membership/requests/on-hold")
-      && response.url().includes("start=10")
+      && new URL(response.url()).searchParams.get("page") === "2"
       && response.request().method() === "GET";
   });
 

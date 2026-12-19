@@ -63,23 +63,8 @@ class MembershipSponsorsApiTests(TestCase):
     def _committee_reviewer(self) -> FreeIPAUser:
         return self._reviewer_user(groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP])
 
-    def _datatables_query(self, *, start: int = 0, length: int = 25) -> dict[str, str]:
-        return {
-            "draw": "3",
-            "start": str(start),
-            "length": str(length),
-            "search[value]": "",
-            "search[regex]": "false",
-            "order[0][column]": "0",
-            "order[0][dir]": "asc",
-            "order[0][name]": "expires_at",
-            "columns[0][data]": "membership_id",
-            "columns[0][name]": "expires_at",
-            "columns[0][searchable]": "true",
-            "columns[0][orderable]": "true",
-            "columns[0][search][value]": "",
-            "columns[0][search][regex]": "false",
-        }
+    def _page_query(self, *, page: int = 1, length: int = 25) -> dict[str, str]:
+        return {"page": str(page), "page_size": str(length)}
 
     def test_membership_sponsors_api_requires_permission(self) -> None:
         login_as_freeipa(self.client, "reviewer")
@@ -88,14 +73,14 @@ class MembershipSponsorsApiTests(TestCase):
         with patch_freeipa_users(reviewer):
             response = self.client.get(
                 reverse("api-membership-sponsors"),
-                data=self._datatables_query(),
+                data=self._page_query(),
                 HTTP_ACCEPT="application/json",
             )
 
         self.assertEqual(response.status_code, 403)
         self.assertEqual(response.json(), {"ok": False, "error": "Permission denied."})
 
-    def test_membership_sponsors_api_returns_datatables_payload_and_sponsor_rows(self) -> None:
+    def test_membership_sponsors_api_returns_paginated_payload_and_sponsor_rows(self) -> None:
         self._grant_membership_permission()
         login_as_freeipa(self.client, "reviewer")
 
@@ -133,15 +118,13 @@ class MembershipSponsorsApiTests(TestCase):
             with patch("core.freeipa.user.FreeIPAUser.get_many", return_value={"repuser": sponsor_rep}):
                 response = self.client.get(
                     reverse("api-membership-sponsors"),
-                    data=self._datatables_query(),
+                    data=self._page_query(),
                     HTTP_ACCEPT="application/json",
                 )
 
         self.assertEqual(response.status_code, 200)
         payload = response.json()
-        self.assertEqual(payload["draw"], 3)
-        self.assertEqual(payload["records_total"], 2)
-        self.assertEqual(payload["records_filtered"], 2)
+        self.assertEqual(payload["pagination"], {"count": 2, "page": 1, "num_pages": 1, "page_size": 25})
         self.assertEqual(len(payload["data"]), 2)
 
         first = payload["data"][0]
@@ -184,7 +167,7 @@ class MembershipSponsorsApiTests(TestCase):
                 with patch_freeipa_users(self._committee_reviewer()):
                     response = self.client.get(
                         reverse("api-membership-sponsors"),
-                        data=self._datatables_query(),
+                        data=self._page_query(),
                         HTTP_ACCEPT="application/json",
                     )
 
@@ -217,7 +200,7 @@ class MembershipSponsorsApiTests(TestCase):
             with patch_freeipa_users(self._committee_reviewer()):
                 response = self.client.get(
                     reverse("api-membership-sponsors"),
-                    data=self._datatables_query(),
+                    data=self._page_query(),
                     HTTP_ACCEPT="application/json",
                 )
 
@@ -260,7 +243,7 @@ class MembershipSponsorsApiTests(TestCase):
         with patch_freeipa_users(reviewer):
             response = self.client.get(
                 reverse("api-membership-sponsors"),
-                data=self._datatables_query(),
+                data=self._page_query(),
                 HTTP_ACCEPT="application/json",
             )
 
@@ -279,7 +262,7 @@ class MembershipSponsorsApiTests(TestCase):
         with patch_freeipa_users(reviewer):
             response = self.client.get(
                 reverse("api-membership-sponsors"),
-                data={**self._datatables_query(), "unexpected": "1"},
+                data={**self._page_query(), "unexpected": "1"},
                 HTTP_ACCEPT="application/json",
             )
 

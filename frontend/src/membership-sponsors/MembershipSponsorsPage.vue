@@ -2,7 +2,7 @@
 import { onMounted, ref } from "vue";
 
 import SponsorsTable from "./components/SponsorsTable.vue";
-import { useDataTablesPage } from "../shared/composables/useDataTablesPage";
+import { usePagedTable } from "../shared/composables/usePagedTable";
 import { buildRouteUrl, readPageParam, readRouteParams, syncHistory } from "../shared/routeQuery";
 import type { MembershipSponsorsBootstrap, SponsorRow } from "./types";
 
@@ -11,12 +11,9 @@ const props = defineProps<{
 }>();
 
 const q = ref(props.bootstrap.initialQ);
-const table = useDataTablesPage<SponsorRow>({
+const table = usePagedTable<SponsorRow>({
   url: props.bootstrap.apiUrl,
   pageSize: props.bootstrap.pageSize,
-  idColumn: "membership_id",
-  orderName: "expires_at",
-  orderDir: "asc",
   extraParams: () => ({ q: q.value }),
   errorMessage: "Failed to load sponsors.",
 });

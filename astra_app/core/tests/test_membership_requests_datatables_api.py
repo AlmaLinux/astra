@@ -32,23 +32,8 @@ class MembershipRequestsDataTablesApiTests(TestCase):
         )
         ensure_membership_type("individual")
 
-    def _datatables_query(self, *, order_name: str, length: int) -> dict[str, str]:
-        return {
-            "draw": "3",
-            "start": "0",
-            "length": str(length),
-            "search[value]": "",
-            "search[regex]": "false",
-            "order[0][column]": "0",
-            "order[0][dir]": "asc",
-            "order[0][name]": order_name,
-            "columns[0][data]": "request_id",
-            "columns[0][name]": order_name,
-            "columns[0][searchable]": "true",
-            "columns[0][orderable]": "true",
-            "columns[0][search][value]": "",
-            "columns[0][search][regex]": "false",
-        }
+    def _page_query(self, *, length: int) -> dict[str, str]:
+        return {"page": "1", "page_size": str(length)}
 
     def test_enabled_page_shell_skips_shell_summary_and_lightweight_lookup(self) -> None:
         MembershipRequest.objects.create(
@@ -161,7 +146,7 @@ class MembershipRequestsDataTablesApiTests(TestCase):
             response = self.client.get(
                 "/api/v1/membership/requests/pending",
                 data={
-                    **self._datatables_query(order_name="requested_at", length=25),
+                    **self._page_query(length=25),
                     "queue_filter": "all",
                 },
                 HTTP_ACCEPT="application/json",
@@ -211,7 +196,7 @@ class MembershipRequestsDataTablesApiTests(TestCase):
         ):
             response = self.client.get(
                 "/api/v1/membership/requests/on-hold",
-                data=self._datatables_query(order_name="on_hold_at", length=10),
+                data=self._page_query(length=10),
                 HTTP_ACCEPT="application/json",
             )
 
@@ -253,7 +238,7 @@ class MembershipRequestsDataTablesApiTests(TestCase):
             response = self.client.get(
                 "/api/v1/membership/requests/pending",
                 data={
-                    **self._datatables_query(order_name="requested_at", length=25),
+                    **self._page_query(length=25),
                     "queue_filter": "all",
                 },
                 HTTP_ACCEPT="application/json",
@@ -262,9 +247,7 @@ class MembershipRequestsDataTablesApiTests(TestCase):
         self.assertEqual(response.status_code, 200)
         payload = response.json()
 
-        self.assertEqual(payload["draw"], 3)
-        self.assertEqual(payload["records_total"], 1)
-        self.assertEqual(payload["records_filtered"], 1)
+        self.assertEqual(payload["pagination"], {"count": 1, "page": 1, "num_pages": 1, "page_size": 25})
         self.assertEqual(
             payload["pending_filter"],
             {
@@ -328,7 +311,7 @@ class MembershipRequestsDataTablesApiTests(TestCase):
         ):
             response = self.client.get(
                 "/api/v1/membership/requests/pending",
-                data=self._datatables_query(order_name="requested_at", length=25),
+                data=self._page_query(length=25),
             )
 
         self.assertEqual(response.status_code, 200)
@@ -565,16 +548,14 @@ class MembershipRequestsDataTablesApiTests(TestCase):
         ):
             response = self.client.get(
                 "/api/v1/membership/requests/on-hold",
-                data=self._datatables_query(order_name="on_hold_at", length=10),
+                data=self._page_query(length=10),
                 HTTP_ACCEPT="application/json",
             )
 
         self.assertEqual(response.status_code, 200)
         payload = response.json()
 
-        self.assertEqual(payload["draw"], 3)
-        self.assertEqual(payload["records_total"], 1)
-        self.assertEqual(payload["records_filtered"], 1)
+        self.assertEqual(payload["pagination"], {"count": 1, "page": 1, "num_pages": 1, "page_size": 10})
         self.assertEqual(len(payload["data"]), 1)
         row = payload["data"][0]
 
@@ -708,7 +689,7 @@ class MembershipRequestsDataTablesApiTests(TestCase):
             response = self.client.get(
                 "/api/v1/membership/requests/pending",
                 data={
-                    **self._datatables_query(order_name="requested_at", length=25),
+                    **self._page_query(length=25),
                     "queue_filter": "all",
                     "unexpected": "1",
                 },
@@ -733,7 +714,7 @@ class MembershipRequestsDataTablesApiTests(TestCase):
                     response = self.client.get(
                         "/api/v1/membership/requests/pending",
                         data={
-                            **self._datatables_query(order_name="requested_at", length=length),
+                            **self._page_query(length=length),
                             "queue_filter": "all",
                         },
                         HTTP_ACCEPT="application/json",
@@ -768,16 +749,47 @@ class MembershipRequestsDataTablesApiTests(TestCase):
             response = self.client.get(
                 "/api/v1/membership/requests/pending",
                 data={
-                    **self._datatables_query(order_name="requested_at", length=100),
+                    **self._page_query(length=100),
                     "queue_filter": "all",
                 },
                 HTTP_ACCEPT="application/json",
             )
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["records_filtered"], 1)
+        self.assertEqual(response.json()["pagination"]["count"], 1)
 
-    def test_pending_endpoint_rejects_descending_order_it_does_not_honor(self) -> None:
+    def test_pending_endpoint_serves_the_requested_page_and_clamps_past_the_end(self) -> None:
+        usernames = ("alice", "bob", "carol")
+        for username in usernames:
+            MembershipRequest.objects.create(
+                requested_username=username,
+                membership_type_id="individual",
+                status=MembershipRequest.Status.pending,
+            )
+        reviewer = make_freeipa_user(
+            "reviewer",
+            email="reviewer@example.com",
+            groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
+        )
+        users = {name: make_freeipa_user(name, email=f"{name}@example.com") for name in usernames}
+        login_as_freeipa(self.client, "reviewer")
+
+        for page, expected_page, expected_rows in (("2", 2, 1), ("9", 2, 1)):
+            with self.subTest(page=page), patch_freeipa_users(reviewer), patch(
+                "core.freeipa.user.FreeIPAUser.get_many", return_value=users
+            ):
+                response = self.client.get(
+                    "/api/v1/membership/requests/pending",
+                    data={"page": page, "page_size": "2", "queue_filter": "all"},
+                    HTTP_ACCEPT="application/json",
+                )
+
+            self.assertEqual(response.status_code, 200)
+            payload = response.json()
+            self.assertEqual(payload["pagination"], {"count": 3, "page": expected_page, "num_pages": 2, "page_size": 2})
+            self.assertEqual(len(payload["data"]), expected_rows)
+
+    def test_pending_endpoint_rejects_datatables_style_params(self) -> None:
         reviewer = make_freeipa_user(
             "reviewer",
             email="reviewer@example.com",
@@ -788,46 +800,12 @@ class MembershipRequestsDataTablesApiTests(TestCase):
         with patch_freeipa_users(reviewer):
             response = self.client.get(
                 "/api/v1/membership/requests/pending",
-                data={
-                    **self._datatables_query(order_name="requested_at", length=25),
-                    "queue_filter": "all",
-                    "order[0][dir]": "desc",
-                },
+                data={"draw": "1", "start": "0", "length": "25", "queue_filter": "all"},
                 HTTP_ACCEPT="application/json",
             )
 
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json()["error"], "Invalid query parameters.")
-
-    def test_pending_endpoint_rejects_request_matrix_variants_outside_the_frozen_client_shape(self) -> None:
-        reviewer = make_freeipa_user(
-            "reviewer",
-            email="reviewer@example.com",
-            groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
-        )
-        login_as_freeipa(self.client, "reviewer")
-
-        invalid_overrides = (
-            {"order[0][column]": "1"},
-            {"columns[0][searchable]": "false"},
-            {"columns[0][orderable]": "false"},
-        )
-
-        with patch_freeipa_users(reviewer):
-            for overrides in invalid_overrides:
-                with self.subTest(overrides=overrides):
-                    response = self.client.get(
-                        "/api/v1/membership/requests/pending",
-                        data={
-                            **self._datatables_query(order_name="requested_at", length=25),
-                            "queue_filter": "all",
-                            **overrides,
-                        },
-                        HTTP_ACCEPT="application/json",
-                    )
-
-                    self.assertEqual(response.status_code, 400)
-                    self.assertEqual(response.json()["error"], "Invalid query parameters.")
 
     def test_membership_requests_page_renders_datatables_shell(self) -> None:
         MembershipRequest.objects.create(

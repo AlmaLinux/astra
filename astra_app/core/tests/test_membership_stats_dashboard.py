@@ -296,28 +296,13 @@ class MembershipStatsDashboardTests(TestCase):
             },
         )
 
-        query = {
-            "draw": "1",
-            "start": "0",
-            "length": "25",
-            "search[value]": "",
-            "search[regex]": "false",
-            "order[0][column]": "0",
-            "order[0][dir]": "asc",
-            "order[0][name]": "expires_at",
-            "columns[0][data]": "membership_id",
-            "columns[0][name]": "expires_at",
-            "columns[0][searchable]": "true",
-            "columns[0][orderable]": "true",
-            "columns[0][search][value]": "",
-            "columns[0][search][regex]": "false",
-        }
+        query = {"page": "1", "page_size": "25"}
         with patch_freeipa_users(reviewer, sponsor_rep):
             resp = self.client.get(reverse("api-membership-sponsors"), data=query, HTTP_ACCEPT="application/json")
 
         self.assertEqual(resp.status_code, 200)
         payload = resp.json()
-        self.assertEqual(payload["records_filtered"], 1)
+        self.assertEqual(payload["pagination"]["count"], 1)
         self.assertEqual(payload["data"][0]["organization"]["name"], "Drifted Sponsor Org")
 
     def test_membership_sponsors_page_uses_bulk_freeipa_lookup_for_multiple_representatives(self) -> None:
@@ -387,22 +372,7 @@ class MembershipStatsDashboardTests(TestCase):
                 return reviewer
             raise AssertionError(f"Unexpected per-user FreeIPA lookup for representative username={username}")
 
-        query = {
-            "draw": "1",
-            "start": "0",
-            "length": "25",
-            "search[value]": "",
-            "search[regex]": "false",
-            "order[0][column]": "0",
-            "order[0][dir]": "asc",
-            "order[0][name]": "expires_at",
-            "columns[0][data]": "membership_id",
-            "columns[0][name]": "expires_at",
-            "columns[0][searchable]": "true",
-            "columns[0][orderable]": "true",
-            "columns[0][search][value]": "",
-            "columns[0][search][regex]": "false",
-        }
+        query = {"page": "1", "page_size": "25"}
 
         with patch(
             "core.freeipa.user.FreeIPAUser.get_many",

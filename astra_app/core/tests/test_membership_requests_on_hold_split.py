@@ -29,23 +29,8 @@ class MembershipRequestsOnHoldSplitTests(TestCase):
             principal_type=FreeIPAPermissionGrant.PrincipalType.group,
         )
 
-    def _datatables_query(self, *, order_name: str, length: int) -> dict[str, str]:
-        return {
-            "draw": "1",
-            "start": "0",
-            "length": str(length),
-            "search[value]": "",
-            "search[regex]": "false",
-            "order[0][column]": "0",
-            "order[0][dir]": "asc",
-            "order[0][name]": order_name,
-            "columns[0][data]": "request_id",
-            "columns[0][name]": order_name,
-            "columns[0][searchable]": "true",
-            "columns[0][orderable]": "true",
-            "columns[0][search][value]": "",
-            "columns[0][search][regex]": "false",
-        }
+    def _page_query(self, *, length: int) -> dict[str, str]:
+        return {"page": "1", "page_size": str(length)}
 
     def test_requests_page_renders_pending_and_on_hold_shells(self) -> None:
         ensure_membership_type("individual")
@@ -169,7 +154,7 @@ class MembershipRequestsOnHoldSplitTests(TestCase):
             resp = self.client.get(
                 reverse("api-membership-requests-pending"),
                 data={
-                    **self._datatables_query(order_name="requested_at", length=25),
+                    **self._page_query(length=25),
                     "queue_filter": "all",
                 },
                 HTTP_ACCEPT="application/json",

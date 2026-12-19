@@ -2,7 +2,7 @@
 import { onMounted, ref } from "vue";
 
 import AuditLogTable from "./components/AuditLogTable.vue";
-import { useDataTablesPage } from "../shared/composables/useDataTablesPage";
+import { usePagedTable } from "../shared/composables/usePagedTable";
 import { buildRouteUrl, readPageParam, readRouteParams, syncHistory } from "../shared/routeQuery";
 import type { AuditLogRow, MembershipAuditLogBootstrap } from "./types";
 
@@ -13,12 +13,9 @@ const props = defineProps<{
 const q = ref(props.bootstrap.initialQ);
 // The user/organization scope is fixed by the page; only the search and page change.
 const scope = { username: props.bootstrap.initialUsername, organization: props.bootstrap.initialOrganization };
-const table = useDataTablesPage<AuditLogRow>({
+const table = usePagedTable<AuditLogRow>({
   url: props.bootstrap.apiUrl,
   pageSize: props.bootstrap.pageSize,
-  idColumn: "log_id",
-  orderName: "created_at",
-  orderDir: "desc",
   extraParams: () => ({ q: q.value, ...scope }),
   errorMessage: "Failed to load membership audit log.",
 });

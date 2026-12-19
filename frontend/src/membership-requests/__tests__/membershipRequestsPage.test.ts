@@ -33,9 +33,7 @@ describe("MembershipRequestsPage", () => {
       if (url.startsWith("/api/v1/membership/requests/pending")) {
         return new Response(
           JSON.stringify({
-            draw: 1,
-            records_total: 1,
-            records_filtered: 1,
+            pagination: { count: 1, page: 1, num_pages: 1, page_size: 25 },
             pending_filter: {
               selected: "all",
               options: [
@@ -77,9 +75,7 @@ describe("MembershipRequestsPage", () => {
 
       return new Response(
         JSON.stringify({
-          draw: 1,
-          records_total: 1,
-          records_filtered: 1,
+          pagination: { count: 1, page: 1, num_pages: 1, page_size: 25 },
           data: [
             {
               request_id: 11,
@@ -122,8 +118,8 @@ describe("MembershipRequestsPage", () => {
 
     expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(2);
     expect(fetchMock.mock.calls[0]?.[0]).toContain("queue_filter=all");
-    expect(fetchMock.mock.calls[0]?.[0]).toContain("length=25");
-    expect(fetchMock.mock.calls[1]?.[0]).toContain("length=10");
+    expect(fetchMock.mock.calls[0]?.[0]).toContain("page_size=25");
+    expect(fetchMock.mock.calls[1]?.[0]).toContain("page_size=10");
     expect(wrapper.text()).toContain("Pending: 1");
     expect(wrapper.text()).toContain("On hold: 1");
     expect(wrapper.text()).toContain("Alice Example (alice)");
@@ -160,7 +156,7 @@ describe("MembershipRequestsPage", () => {
   });
 
   it("warns when an action taken for a custom email has nobody to email", async () => {
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ draw: 1, records_total: 0, records_filtered: 0, data: [] })));
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ data: [], pagination: { count: 0, page: 1, num_pages: 1, page_size: 25 } })));
     vi.stubGlobal("fetch", fetchMock);
     const wrapper = mount(MembershipRequestsPage, { props: { bootstrap } });
     await flushPromises();
@@ -183,9 +179,7 @@ describe("MembershipRequestsPage", () => {
       if (url.startsWith("/api/v1/membership/requests/pending") && url.includes("queue_filter=renewals")) {
         return new Response(
           JSON.stringify({
-            draw: 1,
-            records_total: 0,
-            records_filtered: 0,
+            pagination: { count: 0, page: 1, num_pages: 1, page_size: 25 },
             pending_filter: {
               selected: "renewals",
               options: [
@@ -201,9 +195,7 @@ describe("MembershipRequestsPage", () => {
       if (url.startsWith("/api/v1/membership/requests/pending")) {
         return new Response(
           JSON.stringify({
-            draw: 1,
-            records_total: 1,
-            records_filtered: 1,
+            pagination: { count: 1, page: 1, num_pages: 1, page_size: 25 },
             pending_filter: {
               selected: "all",
               options: [
@@ -217,7 +209,7 @@ describe("MembershipRequestsPage", () => {
       }
 
       return new Response(
-        JSON.stringify({ draw: 1, records_total: 0, records_filtered: 0, data: [] }),
+        JSON.stringify({ data: [], pagination: { count: 0, page: 1, num_pages: 1, page_size: 25 } }),
       );
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -269,9 +261,7 @@ describe("MembershipRequestsPage", () => {
       if (url.startsWith("/api/v1/membership/requests/pending")) {
         return new Response(
           JSON.stringify({
-            draw: 1,
-            records_total: 0,
-            records_filtered: 0,
+            pagination: { count: 0, page: 1, num_pages: 1, page_size: 25 },
             pending_filter: {
               selected: "all",
               options: [
@@ -287,9 +277,7 @@ describe("MembershipRequestsPage", () => {
       if (url.startsWith("/api/v1/membership/requests/on-hold")) {
         return new Response(
           JSON.stringify({
-            draw: 1,
-            records_total: onHoldRows.length,
-            records_filtered: onHoldRows.length,
+            pagination: { count: onHoldRows.length, page: 1, num_pages: 1, page_size: 25 },
             data: onHoldRows,
           }),
         );

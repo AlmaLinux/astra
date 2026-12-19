@@ -29,23 +29,8 @@ class MembershipAuditLogApiTests(TestCase):
         )
         ensure_membership_type("individual")
 
-    def _datatables_query(self, *, length: int = 50) -> dict[str, str]:
-        return {
-            "draw": "7",
-            "start": "0",
-            "length": str(length),
-            "search[value]": "",
-            "search[regex]": "false",
-            "order[0][column]": "0",
-            "order[0][dir]": "desc",
-            "order[0][name]": "created_at",
-            "columns[0][data]": "log_id",
-            "columns[0][name]": "created_at",
-            "columns[0][searchable]": "true",
-            "columns[0][orderable]": "true",
-            "columns[0][search][value]": "",
-            "columns[0][search][regex]": "false",
-        }
+    def _page_query(self, *, length: int = 50) -> dict[str, str]:
+        return {"page": "1", "page_size": str(length)}
 
     def test_membership_audit_log_api_requires_permission(self) -> None:
         login_as_freeipa(self.client, "unprivileged")
@@ -54,14 +39,14 @@ class MembershipAuditLogApiTests(TestCase):
         with patch_freeipa_users(unprivileged):
             response = self.client.get(
                 reverse("api-membership-audit-log-detail"),
-                data=self._datatables_query(),
+                data=self._page_query(),
                 HTTP_ACCEPT="application/json",
             )
 
         self.assertEqual(response.status_code, 403)
         self.assertEqual(response.json()["error"], "Permission denied.")
 
-    def test_membership_audit_log_api_returns_datatables_envelope_and_row_contract(self) -> None:
+    def test_membership_audit_log_api_returns_paginated_envelope_and_row_contract(self) -> None:
         req = MembershipRequest.objects.create(
             requested_username="alice",
             membership_type_id="individual",
@@ -86,15 +71,13 @@ class MembershipAuditLogApiTests(TestCase):
         with patch_freeipa_users(reviewer):
             response = self.client.get(
                 reverse("api-membership-audit-log-detail"),
-                data=self._datatables_query(),
+                data=self._page_query(),
                 HTTP_ACCEPT="application/json",
             )
 
         self.assertEqual(response.status_code, 200)
         payload = response.json()
-        self.assertEqual(payload["draw"], 7)
-        self.assertEqual(payload["records_filtered"], 1)
-        self.assertEqual(payload["records_total"], 1)
+        self.assertEqual(payload["pagination"], {"count": 1, "page": 1, "num_pages": 1, "page_size": 50})
         row = payload["data"][0]
         self.assertIn("log_id", row)
         self.assertEqual(row["actor_username"], "reviewer")
@@ -123,7 +106,7 @@ class MembershipAuditLogApiTests(TestCase):
         login_as_freeipa(self.client, "reviewer")
         reviewer = make_freeipa_user("reviewer", groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP])
         with patch_freeipa_users(reviewer):
-            response = self.client.get(reverse("api-membership-audit-log-detail"), data=self._datatables_query())
+            response = self.client.get(reverse("api-membership-audit-log-detail"), data=self._page_query())
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
@@ -143,7 +126,7 @@ class MembershipAuditLogApiTests(TestCase):
 
         with patch_freeipa_users(adder):
             page_response = self.client.get(reverse("membership-audit-log"))
-            api_response = self.client.get(reverse("api-membership-audit-log-detail"), data=self._datatables_query())
+            api_response = self.client.get(reverse("api-membership-audit-log-detail"), data=self._page_query())
 
         self.assertEqual(page_response.status_code, 200)
         self.assertEqual(api_response.status_code, 200)
@@ -176,30 +159,30 @@ class MembershipAuditLogApiTests(TestCase):
         with patch_freeipa_users(reviewer):
             resp_username = self.client.get(
                 reverse("api-membership-audit-log-detail"),
-                data={**self._datatables_query(), "username": "alice"},
+                data={**self._page_query(), "username": "alice"},
                 HTTP_ACCEPT="application/json",
             )
             resp_org = self.client.get(
                 reverse("api-membership-audit-log-detail"),
-                data={**self._datatables_query(), "organization": str(org.pk)},
+                data={**self._page_query(), "organization": str(org.pk)},
                 HTTP_ACCEPT="application/json",
             )
             resp_query = self.client.get(
                 reverse("api-membership-audit-log-detail"),
-                data={**self._datatables_query(), "q": "terminated"},
+                data={**self._page_query(), "q": "terminated"},
                 HTTP_ACCEPT="application/json",
             )
 
         self.assertEqual(resp_username.status_code, 200)
-        self.assertEqual(resp_username.json()["records_filtered"], 1)
+        self.assertEqual(resp_username.json()["pagination"]["count"], 1)
         self.assertEqual(resp_username.json()["data"][0]["target"]["kind"], "user")
 
         self.assertEqual(resp_org.status_code, 200)
-        self.assertEqual(resp_org.json()["records_filtered"], 1)
+        self.assertEqual(resp_org.json()["pagination"]["count"], 1)
         self.assertEqual(resp_org.json()["data"][0]["target"]["kind"], "organization")
 
         self.assertEqual(resp_query.status_code, 200)
-        self.assertEqual(resp_query.json()["records_filtered"], 1)
+        self.assertEqual(resp_query.json()["pagination"]["count"], 1)
         self.assertEqual(resp_query.json()["data"][0]["action"], MembershipLog.Action.terminated)
 
     def test_membership_audit_log_detail_api_gives_each_action_its_own_details(self) -> None:
@@ -247,7 +230,7 @@ class MembershipAuditLogApiTests(TestCase):
         with patch_freeipa_users(reviewer):
             response = self.client.get(
                 reverse("api-membership-audit-log-detail"),
-                data=self._datatables_query(),
+                data=self._page_query(),
                 HTTP_ACCEPT="application/json",
             )
 
@@ -313,7 +296,7 @@ class MembershipAuditLogApiTests(TestCase):
             with self.subTest(q=q), patch_freeipa_users(reviewer):
                 response = self.client.get(
                     reverse("api-membership-audit-log-detail"),
-                    data={**self._datatables_query(), "q": q},
+                    data={**self._page_query(), "q": q},
                     HTTP_ACCEPT="application/json",
                 )
                 self.assertEqual([row["log_id"] for row in response.json()["data"]], [expected.pk])
@@ -329,7 +312,7 @@ class MembershipAuditLogApiTests(TestCase):
         with patch_freeipa_users(reviewer):
             response = self.client.get(
                 reverse("api-membership-audit-log-detail"),
-                data={**self._datatables_query(), "unexpected": "1"},
+                data={**self._page_query(), "unexpected": "1"},
                 HTTP_ACCEPT="application/json",
             )
 
@@ -365,7 +348,7 @@ class MembershipAuditLogApiTests(TestCase):
         with patch_freeipa_users(reviewer):
             response = self.client.get(
                 reverse("api-membership-audit-log-detail"),
-                data=self._datatables_query(),
+                data=self._page_query(),
                 HTTP_ACCEPT="application/json",
             )
 
@@ -420,7 +403,7 @@ class MembershipAuditLogApiTests(TestCase):
         with patch_freeipa_users(reviewer):
             response = self.client.get(
                 reverse("api-membership-audit-log-detail"),
-                data=self._datatables_query(),
+                data=self._page_query(),
                 HTTP_ACCEPT="application/json",
             )
 
@@ -464,7 +447,7 @@ class MembershipAuditLogApiTests(TestCase):
         with patch_freeipa_users(reviewer):
             response = self.client.get(
                 reverse("api-membership-audit-log-detail"),
-                data=self._datatables_query(),
+                data=self._page_query(),
                 HTTP_ACCEPT="application/json",
             )
 

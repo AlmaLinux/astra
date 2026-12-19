@@ -12,6 +12,7 @@ from django.shortcuts import render
 from django.urls import reverse
 from django.views.decorators.http import require_safe
 
+from core.api_pagination import paginate
 from core.country_codes import embargoed_country_match_from_user_data
 from core.email_context import (
     freeform_message_email_context,
@@ -65,14 +66,12 @@ from core.permissions import (
 from core.public_urls import build_public_absolute_url
 from core.sponsorship_invoices import InvoiceTerm, invoice_email_parts
 from core.views_utils import (
-    DataTablesOrder,
     _normalize_str,
-    datatables_payload,
     get_username,
     json_error,
     json_get_only,
     json_post_only,
-    parse_datatables_request_base,
+    parse_page_request,
     request_data,
     url_template,
 )
@@ -265,19 +264,11 @@ def _load_membership_request_for_action_api(
     return membership_request
 
 
-_MEMBERSHIP_REQUESTS_ORDER = DataTablesOrder(data="request_id", direction="asc")
-
-
 @json_get_only
 @json_permission_required(ASTRA_ADD_MEMBERSHIP)
 def membership_requests_pending_api(request: HttpRequest) -> JsonResponse:
     try:
-        draw, start, length = parse_datatables_request_base(
-            request,
-            additional_allowed_params={"queue_filter"},
-            allow_cache_buster=True,
-            expected_order=_MEMBERSHIP_REQUESTS_ORDER,
-        )
+        page, page_size = parse_page_request(request, additional_allowed_params={"queue_filter"})
     except ValueError as exc:
         return json_error(str(exc), status=400)
     selected_filter = _normalize_str(request.GET.get("queue_filter")).lower() or "all"
@@ -291,28 +282,21 @@ def membership_requests_pending_api(request: HttpRequest) -> JsonResponse:
         include_rows=True,
     )
     pending_rows = list(snapshot["pending_rows"])
-    payload = datatables_payload(
-        draw=draw,
-        records_total=int(snapshot["filter_counts"]["all"]),
-        records_filtered=len(pending_rows),
-        data=[serialize_membership_request_row(row=row) for row in pending_rows[start : start + length]],
+    page_obj, pagination = paginate(pending_rows, page, page_size)
+    return JsonResponse(
+        {
+            "data": [serialize_membership_request_row(row=row) for row in page_obj],
+            "pagination": pagination,
+            "pending_filter": {"selected": selected_filter, "options": snapshot["filter_options"]},
+        }
     )
-    payload["pending_filter"] = {
-        "selected": selected_filter,
-        "options": snapshot["filter_options"],
-    }
-    return JsonResponse(payload)
 
 
 @json_get_only
 @json_permission_required(ASTRA_ADD_MEMBERSHIP)
 def membership_requests_on_hold_api(request: HttpRequest) -> JsonResponse:
     try:
-        draw, start, length = parse_datatables_request_base(
-            request,
-            allow_cache_buster=True,
-            expected_order=_MEMBERSHIP_REQUESTS_ORDER,
-        )
+        page, page_size = parse_page_request(request)
     except ValueError as exc:
         return json_error(str(exc), status=400)
 
@@ -322,13 +306,9 @@ def membership_requests_on_hold_api(request: HttpRequest) -> JsonResponse:
         include_rows=True,
     )
     on_hold_rows = list(snapshot["on_hold_rows"])
+    page_obj, pagination = paginate(on_hold_rows, page, page_size)
     return JsonResponse(
-        datatables_payload(
-            draw=draw,
-            records_total=len(on_hold_rows),
-            records_filtered=len(on_hold_rows),
-            data=[serialize_membership_request_row(row=row) for row in on_hold_rows[start : start + length]],
-        )
+        {"data": [serialize_membership_request_row(row=row) for row in page_obj], "pagination": pagination}
     )
 
 

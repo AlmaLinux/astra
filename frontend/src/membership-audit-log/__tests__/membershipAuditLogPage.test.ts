@@ -23,9 +23,7 @@ describe("MembershipAuditLogPage", () => {
     const fetchMock = vi.fn(async () => {
       return new Response(
         JSON.stringify({
-          draw: 1,
-          records_total: 1,
-          records_filtered: 1,
+          pagination: { count: 1, page: 1, num_pages: 1, page_size: 25 },
           data: [
             {
               log_id: 10,
@@ -93,9 +91,7 @@ describe("MembershipAuditLogPage", () => {
       termination_reason_category: null,
     };
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
-      draw: 1,
-      records_total: 7,
-      records_filtered: 7,
+      pagination: { count: 7, page: 1, num_pages: 1, page_size: 25 },
       data: [
         { ...base, log_id: 1, action: "approved" },
         { ...base, log_id: 2, action: "expiry_changed", previous_expires_at: "2026-11-18T23:59:59+00:00" },
@@ -126,9 +122,7 @@ describe("MembershipAuditLogPage", () => {
 
   it("labels dues changes and links them to the request of the term they change", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
-      draw: 1,
-      records_total: 1,
-      records_filtered: 1,
+      pagination: { count: 1, page: 1, num_pages: 1, page_size: 25 },
       data: [{
         log_id: 11,
         created_at: "2026-10-15T19:08:00+00:00",
@@ -151,9 +145,7 @@ describe("MembershipAuditLogPage", () => {
 
   it("labels invoice renders and links the stored PDF", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
-      draw: 1,
-      records_total: 2,
-      records_filtered: 2,
+      pagination: { count: 2, page: 1, num_pages: 1, page_size: 25 },
       data: [
         {
           log_id: 13,
@@ -195,9 +187,7 @@ describe("MembershipAuditLogPage", () => {
 
   it("shows who a representative change replaced", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
-      draw: 1,
-      records_total: 1,
-      records_filtered: 1,
+      pagination: { count: 1, page: 1, num_pages: 1, page_size: 25 },
       data: [{
         log_id: 14,
         created_at: "2026-10-18T10:00:00+00:00",
@@ -238,9 +228,7 @@ describe("MembershipAuditLogPage", () => {
       termination_reason_category: null,
     };
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
-      draw: 1,
-      records_total: 3,
-      records_filtered: 3,
+      pagination: { count: 3, page: 1, num_pages: 1, page_size: 25 },
       data: [
         { ...row, log_id: 1, actor_username: "reviewer" },
         { ...row, log_id: 2, actor_username: "-" },
@@ -263,9 +251,7 @@ describe("MembershipAuditLogPage", () => {
 
   it("does not link a missing representative", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
-      draw: 1,
-      records_total: 1,
-      records_filtered: 1,
+      pagination: { count: 1, page: 1, num_pages: 1, page_size: 25 },
       data: [{
         log_id: 15,
         created_at: "2026-10-18T10:00:00+00:00",
@@ -300,9 +286,7 @@ describe("MembershipAuditLogPage", () => {
       vi.fn(async () => {
         return new Response(
           JSON.stringify({
-            draw: 1,
-            records_total: 1,
-            records_filtered: 1,
+            pagination: { count: 1, page: 1, num_pages: 1, page_size: 25 },
             data: [
               {
                 log_id: 11,
@@ -358,9 +342,7 @@ describe("MembershipAuditLogPage", () => {
         const url = String(input);
         return new Response(
           JSON.stringify({
-            draw: 1,
-            records_total: 0,
-            records_filtered: 0,
+            pagination: { count: 0, page: 1, num_pages: 1, page_size: 25 },
             data: [],
             echoedUrl: url,
           }),
@@ -402,9 +384,7 @@ describe("MembershipAuditLogPage", () => {
       const url = String(input);
       return new Response(
         JSON.stringify({
-          draw: 1,
-          records_total: 0,
-          records_filtered: 0,
+          pagination: { count: 0, page: 1, num_pages: 1, page_size: 25 },
           data: [],
           echoedUrl: url,
         }),

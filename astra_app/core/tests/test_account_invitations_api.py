@@ -43,24 +43,9 @@ class AccountInvitationsApiTests(TestCase):
             groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
         )
 
-    def _datatables_query(self, *, length: int) -> dict[str, str]:
-        """Build a valid DataTables query for invitation list endpoints."""
-        return {
-            "draw": "1",
-            "start": "0",
-            "length": str(length),
-            "search[value]": "",
-            "search[regex]": "false",
-            "order[0][column]": "0",
-            "order[0][dir]": "asc",
-            "order[0][name]": "invited_at",
-            "columns[0][data]": "invitation_id",
-            "columns[0][name]": "invited_at",
-            "columns[0][searchable]": "true",
-            "columns[0][orderable]": "true",
-            "columns[0][search][value]": "",
-            "columns[0][search][regex]": "false",
-        }
+    def _page_query(self, *, length: int) -> dict[str, str]:
+        """Build a valid page query for invitation list endpoints."""
+        return {"page": "1", "page_size": str(length)}
 
     def _assert_authenticated_permission_denied(
         self,
@@ -96,7 +81,7 @@ class AccountInvitationsApiTests(TestCase):
         """Anonymous users must be rejected with 403."""
         response = self.client.get(
             reverse("api-account-invitations-pending-detail"),
-            data=self._datatables_query(length=50),
+            data=self._page_query(length=50),
             HTTP_ACCEPT="application/json",
         )
         self.assertEqual(response.status_code, 403)
@@ -105,7 +90,7 @@ class AccountInvitationsApiTests(TestCase):
         self._assert_authenticated_permission_denied(
             method="get",
             url=reverse("api-account-invitations-pending-detail"),
-            data=self._datatables_query(length=50),
+            data=self._page_query(length=50),
         )
 
     def test_pending_invitations_row_includes_required_fields(self) -> None:
@@ -127,7 +112,7 @@ class AccountInvitationsApiTests(TestCase):
         with patch_freeipa_users(self._committee_user()):
             response = self.client.get(
                 reverse("api-account-invitations-pending-detail"),
-                data=self._datatables_query(length=50),
+                data=self._page_query(length=50),
                 HTTP_ACCEPT="application/json",
             )
 
@@ -172,7 +157,7 @@ class AccountInvitationsApiTests(TestCase):
         with patch_freeipa_users(self._committee_user()):
             response = self.client.get(
                 reverse("api-account-invitations-pending-detail"),
-                data=self._datatables_query(length=50),
+                data=self._page_query(length=50),
                 HTTP_ACCEPT="application/json",
             )
 
@@ -206,8 +191,8 @@ class AccountInvitationsApiTests(TestCase):
             dismissed_by_username="committee",
         )
 
-        query = self._datatables_query(length=1)
-        query["start"] = "1"
+        query = self._page_query(length=1)
+        query["page"] = "2"
 
         with patch_freeipa_users(self._committee_user()):
             response = self.client.get(
@@ -219,19 +204,21 @@ class AccountInvitationsApiTests(TestCase):
         self.assertEqual(response.status_code, 200)
         payload = response.json()
         self.assertEqual(camel_case_key_paths(payload), [])
-        self.assertEqual(payload["records_total"], 2)
-        self.assertEqual(payload["records_filtered"], 2)
+        self.assertEqual(
+            payload["pagination"], {"count": 2, "page": 2, "num_pages": 2, "page_size": 1}
+        )
         self.assertEqual(len(payload["data"]), 1)
 
-    def test_invitation_list_endpoints_reject_invalid_datatables_queries(self) -> None:
+    def test_invitation_list_endpoints_reject_invalid_page_queries(self) -> None:
         login_as_freeipa(self.client, "committee")
-        searched = self._datatables_query(length=25)
-        searched["search[value]"] = "pending"
-        unknown_param = self._datatables_query(length=25)
+        searched = self._page_query(length=25)
+        searched["q"] = "pending"
+        unknown_param = self._page_query(length=25)
         unknown_param["bogus"] = "1"
+        datatables_style = {"draw": "1", "start": "0", "length": "25"}
 
         for url in (reverse("api-account-invitations-pending-detail"), reverse("api-account-invitations-accepted-detail")):
-            for query in (self._datatables_query(length=500), searched, unknown_param):
+            for query in (self._page_query(length=500), searched, unknown_param, datatables_style):
                 with (
                     self.subTest(url=url, query=query),
                     patch_freeipa_users(self._committee_user()),
@@ -247,7 +234,7 @@ class AccountInvitationsApiTests(TestCase):
         """Anonymous users must be rejected with 403."""
         response = self.client.get(
             reverse("api-account-invitations-accepted-detail"),
-            data=self._datatables_query(length=50),
+            data=self._page_query(length=50),
             HTTP_ACCEPT="application/json",
         )
         self.assertEqual(response.status_code, 403)
@@ -268,7 +255,7 @@ class AccountInvitationsApiTests(TestCase):
         with patch_freeipa_users(self._committee_user()):
             response = self.client.get(
                 reverse("api-account-invitations-accepted-detail"),
-                data=self._datatables_query(length=50),
+                data=self._page_query(length=50),
                 HTTP_ACCEPT="application/json",
             )
 
@@ -295,7 +282,7 @@ class AccountInvitationsApiTests(TestCase):
         with patch_freeipa_users(self._committee_user()):
             response = self.client.get(
                 reverse("api-account-invitations-accepted-detail"),
-                data=self._datatables_query(length=50),
+                data=self._page_query(length=50),
                 HTTP_ACCEPT="application/json",
             )
 
@@ -308,7 +295,7 @@ class AccountInvitationsApiTests(TestCase):
         self._assert_authenticated_permission_denied(
             method="get",
             url=reverse("api-account-invitations-accepted-detail"),
-            data=self._datatables_query(length=50),
+            data=self._page_query(length=50),
         )
 
     def test_accepted_invitations_detail_endpoint_lists_only_accepted(self) -> None:
@@ -339,14 +326,13 @@ class AccountInvitationsApiTests(TestCase):
         with patch_freeipa_users(self._committee_user()):
             response = self.client.get(
                 reverse("api-account-invitations-accepted-detail"),
-                data=self._datatables_query(length=50),
+                data=self._page_query(length=50),
                 HTTP_ACCEPT="application/json",
             )
 
         self.assertEqual(response.status_code, 200)
         payload = response.json()
-        self.assertEqual(payload["records_total"], 2)
-        self.assertEqual(payload["records_filtered"], 2)
+        self.assertEqual(payload["pagination"]["count"], 2)
         self.assertEqual(
             {row["email"] for row in payload["data"]},
             {"accepted-match@example.com", "accepted-other@example.com"},

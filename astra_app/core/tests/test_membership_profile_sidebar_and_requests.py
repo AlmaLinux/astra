@@ -76,23 +76,8 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
             },
         )
 
-    def _audit_log_datatables_query(self, *, start: int = 0, length: int = 50) -> dict[str, str]:
-        return {
-            "draw": "1",
-            "start": str(start),
-            "length": str(length),
-            "search[value]": "",
-            "search[regex]": "false",
-            "order[0][column]": "0",
-            "order[0][dir]": "desc",
-            "order[0][name]": "created_at",
-            "columns[0][data]": "log_id",
-            "columns[0][name]": "created_at",
-            "columns[0][searchable]": "true",
-            "columns[0][orderable]": "true",
-            "columns[0][search][value]": "",
-            "columns[0][search][regex]": "false",
-        }
+    def _audit_log_page_query(self, *, page: int = 1, length: int = 50) -> dict[str, str]:
+        return {"page": str(page), "page_size": str(length)}
 
     def test_user_profile_detail_shows_request_capability_when_no_membership(self) -> None:
 
@@ -755,26 +740,26 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
             resp_page_1 = self.client.get(
                 reverse("api-membership-audit-log-detail"),
-                data=self._audit_log_datatables_query(start=0, length=50),
+                data=self._audit_log_page_query(page=1, length=50),
                 HTTP_ACCEPT="application/json",
             )
 
         self.assertEqual(resp_page_1.status_code, 200)
         payload_page_1 = resp_page_1.json()
-        self.assertEqual(payload_page_1["records_filtered"], 51)
+        self.assertEqual(payload_page_1["pagination"]["count"], 51)
         self.assertEqual(payload_page_1["data"][0]["target"]["name"], "user50")
         self.assertEqual(payload_page_1["data"][-1]["target"]["name"], "user1")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
             resp_page_2 = self.client.get(
                 reverse("api-membership-audit-log-detail"),
-                data=self._audit_log_datatables_query(start=50, length=50),
+                data=self._audit_log_page_query(page=2, length=50),
                 HTTP_ACCEPT="application/json",
             )
 
         self.assertEqual(resp_page_2.status_code, 200)
         payload_page_2 = resp_page_2.json()
-        self.assertEqual(payload_page_2["records_filtered"], 51)
+        self.assertEqual(payload_page_2["pagination"]["count"], 51)
         self.assertEqual(len(payload_page_2["data"]), 1)
         self.assertEqual(payload_page_2["data"][0]["target"]["name"], "user0")
 
@@ -804,10 +789,10 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
             payload_all = self.client.get(
                 reverse("api-membership-audit-log-detail"),
-                data=self._audit_log_datatables_query(),
+                data=self._audit_log_page_query(),
                 HTTP_ACCEPT="application/json",
             ).json()
-        self.assertEqual(payload_all["records_filtered"], 1)
+        self.assertEqual(payload_all["pagination"]["count"], 1)
         self.assertEqual(payload_all["data"][0]["target"]["name"], "alice")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
@@ -819,10 +804,10 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
             payload_user = self.client.get(
                 reverse("api-membership-audit-log-detail"),
-                data={**self._audit_log_datatables_query(), "username": "alice"},
+                data={**self._audit_log_page_query(), "username": "alice"},
                 HTTP_ACCEPT="application/json",
             ).json()
-        self.assertEqual(payload_user["records_filtered"], 1)
+        self.assertEqual(payload_user["pagination"]["count"], 1)
         self.assertEqual(payload_user["data"][0]["target"]["name"], "alice")
 
     def test_membership_management_menu_stays_open_on_child_pages(self) -> None:

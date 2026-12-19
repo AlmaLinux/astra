@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
 
-import { useDataTablesPage, type DataTablesPayload } from "../shared/composables/useDataTablesPage";
+import { usePagedTable, type PagedTablePayload } from "../shared/composables/usePagedTable";
 import { buildRouteUrl, readPageParam, readRouteParams, syncHistory } from "../shared/routeQuery";
 import MembershipRequestActionModal from "./components/MembershipRequestActionModal.vue";
 import PendingRequestsTable from "./components/PendingRequestsTable.vue";
@@ -28,7 +28,7 @@ const props = defineProps<{
 // Why the last action could not hand over to Send Mail for its custom email.
 const actionWarning = ref("");
 
-type PendingRequestsPayload = DataTablesPayload<MembershipRequestRow> & {
+type PendingRequestsPayload = PagedTablePayload<MembershipRequestRow> & {
   pending_filter?: { selected: string; options: PendingFilterOption[] };
 };
 
@@ -36,12 +36,9 @@ const initialParams = readRouteParams(window.location.href);
 const selectedFilter = ref(initialParams.get("filter") || "all");
 const filterOptions = ref<PendingFilterOption[]>([]);
 
-const pendingTable = useDataTablesPage<MembershipRequestRow, PendingRequestsPayload>({
+const pendingTable = usePagedTable<MembershipRequestRow, PendingRequestsPayload>({
   url: props.bootstrap.pendingApiUrl,
   pageSize: props.bootstrap.pendingPageSize,
-  idColumn: "request_id",
-  orderName: "requested_at",
-  orderDir: "asc",
   initialPage: readPageParam(initialParams, "pending_page"),
   extraParams: () => ({ queue_filter: selectedFilter.value }),
   errorMessage: "Failed to load membership requests.",
@@ -53,12 +50,9 @@ const pendingTable = useDataTablesPage<MembershipRequestRow, PendingRequestsPayl
   },
 });
 
-const onHoldTable = useDataTablesPage<MembershipRequestRow>({
+const onHoldTable = usePagedTable<MembershipRequestRow>({
   url: props.bootstrap.onHoldApiUrl,
   pageSize: props.bootstrap.onHoldPageSize,
-  idColumn: "request_id",
-  orderName: "on_hold_at",
-  orderDir: "asc",
   initialPage: readPageParam(initialParams, "on_hold_page"),
   errorMessage: "Failed to load membership requests.",
 });

@@ -8,7 +8,6 @@ import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import wraps
-from typing import Literal
 from urllib.parse import urlencode
 
 from django.conf import settings
@@ -365,99 +364,26 @@ def typed_confirmation_matches(typed: object, expected: str) -> bool:
     return bool(expected) and _normalize_str(typed).casefold() == expected.casefold()
 
 
-_DATATABLES_BASE_ALLOWED_PARAMS: frozenset[str] = frozenset(
-    {
-        "draw",
-        "start",
-        "length",
-        "search[value]",
-        "search[regex]",
-        "order[0][column]",
-        "order[0][dir]",
-        "order[0][name]",
-        "columns[0][data]",
-        "columns[0][name]",
-        "columns[0][searchable]",
-        "columns[0][orderable]",
-        "columns[0][search][value]",
-        "columns[0][search][regex]",
-    }
-)
+MAX_PAGE_SIZE = 100
 
 
-@dataclass(frozen=True)
-class DataTablesOrder:
-    """The one ordering a server-side DataTables endpoint accepts: its first column, sorted one way.
-
-    With ``name`` set, ``order[0][name]`` and ``columns[0][name]`` must match it too.
-    """
-
-    data: str
-    direction: Literal["asc", "desc"]
-    name: str | None = None
-
-
-def parse_datatables_request_base(
+def parse_page_request(
     request: HttpRequest,
     *,
-    additional_allowed_params: set[str] | frozenset[str] | None = None,
-    allow_cache_buster: bool,
-    expected_order: DataTablesOrder | None = None,
-) -> tuple[int, int, int]:
-    """Validate a DataTables query strictly and return ``(draw, start, length)``.
+    additional_allowed_params: set[str] | frozenset[str] = frozenset(),
+) -> tuple[str, int]:
+    """Validate a table list query strictly and return ``(page, page_size)``.
 
-    Raises ValueError on anything the endpoint does not support: unknown params,
-    client-side search, or an ordering other than ``expected_order``.
+    ``page`` stays a string for ``api_pagination.paginate``, which clamps it into range.
+    Raises ValueError on an unknown param, a bad page or a ``page_size`` outside 1..100.
     """
-    allowed_params = _DATATABLES_BASE_ALLOWED_PARAMS | (additional_allowed_params or frozenset())
-
-    for key in request.GET.keys():
-        if key == "_" and allow_cache_buster:
-            cache_buster = _normalize_str(request.GET.get(key))
-            if not cache_buster.isdigit():
-                raise ValueError("Invalid query parameters.")
-            continue
-        if key not in allowed_params:
-            raise ValueError("Invalid query parameters.")
-
-    try:
-        draw = int(str(request.GET.get("draw") or ""))
-        start = int(str(request.GET.get("start") or ""))
-        length = int(str(request.GET.get("length") or ""))
-    except (TypeError, ValueError) as exc:
-        raise ValueError("Invalid query parameters.") from exc
-
-    if draw < 0 or start < 0:
-        raise ValueError("Invalid query parameters.")
-    if length <= 0 or length > 100:
-        raise ValueError("Invalid query parameters.")
-    if expected_order is not None:
-        order = (
-            _normalize_str(request.GET.get("order[0][column]")),
-            _normalize_str(request.GET.get("order[0][dir]")).lower(),
-            _normalize_str(request.GET.get("columns[0][data]")),
-            _normalize_str(request.GET.get("columns[0][searchable]")).lower(),
-            _normalize_str(request.GET.get("columns[0][orderable]")).lower(),
-        )
-        if order != ("0", expected_order.direction, expected_order.data, "true", "true"):
-            raise ValueError("Invalid query parameters.")
-        if expected_order.name is not None and (
-            _normalize_str(request.GET.get("order[0][name]")) != expected_order.name
-            or _normalize_str(request.GET.get("columns[0][name]")) != expected_order.name
-        ):
-            raise ValueError("Invalid query parameters.")
-    if _normalize_str(request.GET.get("search[regex]")).lower() == "true":
-        raise ValueError("Invalid query parameters.")
-    if _normalize_str(request.GET.get("columns[0][search][regex]")).lower() == "true":
-        raise ValueError("Invalid query parameters.")
-    if _normalize_str(request.GET.get("columns[0][search][value]")).strip():
-        raise ValueError("Invalid query parameters.")
-    if _normalize_str(request.GET.get("search[value]")).strip():
+    if not request.GET.keys() <= {"page", "page_size"} | additional_allowed_params:
         raise ValueError("Invalid query parameters.")
 
-    return draw, start, length
-
-
-def datatables_payload(*, draw: int, records_total: int, records_filtered: int, data: list[object]) -> dict[str, object]:
-    """The DataTables server-side response envelope, with the API's snake_case keys."""
-    return {"draw": draw, "records_total": records_total, "records_filtered": records_filtered, "data": data}
+    page = request.GET.get("page", "1")
+    page_size = request.GET.get("page_size", "")
+    if not (page.isascii() and page.isdecimal() and page_size.isascii() and page_size.isdecimal()):
+        raise ValueError("Invalid query parameters.")
+    if int(page) < 1 or not 1 <= int(page_size) <= MAX_PAGE_SIZE:
+        raise ValueError("Invalid query parameters.")
+    return page, int(page_size)

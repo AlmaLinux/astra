@@ -334,19 +334,7 @@ class MembershipDuesViewTests(MembershipDuesTestMixin, TestCase):
         with patch("core.freeipa.user.FreeIPAUser.get_many", return_value={}):
             queue = self.client.get(
                 reverse("api-membership-requests-pending"),
-                data={
-                    "draw": "1",
-                    "start": "0",
-                    "length": "25",
-                    "order[0][column]": "0",
-                    "order[0][dir]": "asc",
-                    "order[0][name]": "requested_at",
-                    "columns[0][data]": "request_id",
-                    "columns[0][name]": "requested_at",
-                    "columns[0][searchable]": "true",
-                    "columns[0][orderable]": "true",
-                    "queue_filter": "all",
-                },
+                data={"page": "1", "page_size": "25", "queue_filter": "all"},
             ).json()
         [row] = [row for row in queue["data"] if row["request_id"] == renewal.pk]
         self.assertEqual(row["dues"], {"default_usd": 20000, "current_usd": 5000})

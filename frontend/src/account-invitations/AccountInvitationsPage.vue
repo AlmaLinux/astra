@@ -44,7 +44,7 @@
 
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
-import { useDataTablesPage } from "../shared/composables/useDataTablesPage";
+import { usePagedTable } from "../shared/composables/usePagedTable";
 import { postForm } from "../shared/http";
 import { buildRouteUrl, readPageParam, readRouteParams, syncHistory } from "../shared/routeQuery";
 import InvitationsTable from "./components/InvitationsTable.vue";
@@ -62,22 +62,16 @@ const refreshError = ref("");
 
 const initialParams = readRouteParams(window.location.href);
 
-const pendingTable = useDataTablesPage<AccountInvitationRow>({
+const pendingTable = usePagedTable<AccountInvitationRow>({
   url: props.bootstrap.pendingApiUrl,
   pageSize: props.bootstrap.pageSize,
-  idColumn: "invitation_id",
-  orderName: "invited_at",
-  orderDir: "desc",
   initialPage: readPageParam(initialParams, "pending_page"),
   errorMessage: "Failed to load invitations.",
 });
 
-const acceptedTable = useDataTablesPage<AccountInvitationRow>({
+const acceptedTable = usePagedTable<AccountInvitationRow>({
   url: props.bootstrap.acceptedApiUrl,
   pageSize: props.bootstrap.pageSize,
-  idColumn: "invitation_id",
-  orderName: "accepted_at",
-  orderDir: "desc",
   initialPage: readPageParam(initialParams, "accepted_page"),
   errorMessage: "Failed to load invitations.",
 });

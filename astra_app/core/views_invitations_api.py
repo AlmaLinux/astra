@@ -29,6 +29,7 @@ from core.account_invitations import (
     resolve_invitation_template_selection,
     send_account_invitation_rows,
 )
+from core.api_pagination import paginate
 from core.form_payloads import form_errors_response
 from core.freeipa.user import FreeIPAEmailIndex
 from core.logging_extras import current_exception_log_fields
@@ -37,12 +38,11 @@ from core.models import AccountInvitation, AccountInvitationSend, MailRunKind
 from core.permissions import ASTRA_ADD_MEMBERSHIP, json_permission_required
 from core.rate_limit import allow_request
 from core.views_utils import (
-    datatables_payload,
     get_username,
     json_error,
     json_get_only,
     json_post_only,
-    parse_datatables_request_base,
+    parse_page_request,
     request_data,
 )
 
@@ -108,27 +108,21 @@ def _format_invitation_row(invitation: AccountInvitation) -> dict[str, Any]:
     return row
 
 
-def _datatables_response(request: HttpRequest, queryset: QuerySet[AccountInvitation]) -> JsonResponse:
+def _invitations_page_response(request: HttpRequest, queryset: QuerySet[AccountInvitation]) -> JsonResponse:
     try:
-        draw, start, length = parse_datatables_request_base(request, allow_cache_buster=False)
+        page, page_size = parse_page_request(request)
     except ValueError as exc:
         return json_error(str(exc), status=400)
 
-    records_total = queryset.count()
     # _format_invitation_row reads the send stats annotated on the page.
     queued = Q(sends__result=AccountInvitationSend.Result.queued)
-    page = queryset.select_related("organization").annotate(
+    invitations = queryset.select_related("organization").annotate(
         send_count=Count("sends", filter=queued),
         last_sent_at=Max("sends__sent_at", filter=queued),
-    )[start : start + length]
-
+    )
+    page_obj, pagination = paginate(invitations, page, page_size)
     return JsonResponse(
-        datatables_payload(
-            draw=draw,
-            records_total=records_total,
-            records_filtered=records_total,
-            data=[_format_invitation_row(invitation) for invitation in page],
-        )
+        {"data": [_format_invitation_row(invitation) for invitation in page_obj], "pagination": pagination}
     )
 
 
@@ -139,7 +133,7 @@ def account_invitations_pending_detail_api(request: HttpRequest) -> JsonResponse
         accepted_at__isnull=True,
         dismissed_at__isnull=True,
     ).order_by("-invited_at")
-    return _datatables_response(request, queryset)
+    return _invitations_page_response(request, queryset)
 
 
 @json_get_only
@@ -149,7 +143,7 @@ def account_invitations_accepted_detail_api(request: HttpRequest) -> JsonRespons
         accepted_at__isnull=False,
         dismissed_at__isnull=True,
     ).order_by("-accepted_at")
-    return _datatables_response(request, queryset)
+    return _invitations_page_response(request, queryset)
 
 
 class AccountInvitationUploadForm(forms.Form):

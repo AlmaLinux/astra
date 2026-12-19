@@ -12,7 +12,7 @@ describe("mountMembershipSponsorsPage", () => {
   it("mounts when required sponsors bootstrap data exists", () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => new Response(JSON.stringify({ draw: 1, records_total: 0, records_filtered: 0, data: [] }))),
+      vi.fn(async () => new Response(JSON.stringify({ data: [], pagination: { count: 0, page: 1, num_pages: 1, page_size: 25 } }))),
     );
 
     const root = buildRoot("data-membership-sponsors-root", {

@@ -24,6 +24,12 @@ const InvitationsTableStub = defineComponent({
   template: '<button type="button" :data-scope="scope" @click="$emit(\'page-change\', scope === \'accepted\' ? 3 : 2)">{{ scope }}</button>',
 });
 
+// An empty table many pages long, answering with the page asked for (the server only clamps past the end).
+function tablePageResponse(url: unknown): Response {
+  const page = Number(new URL(String(url), "http://localhost").searchParams.get("page"));
+  return new Response(JSON.stringify({ data: [], pagination: { count: 500, page, num_pages: 20, page_size: 25 } }));
+}
+
 describe("AccountInvitationsPage", () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -31,16 +37,7 @@ describe("AccountInvitationsPage", () => {
 
   it("writes pending_page and accepted_page back to the URL while preserving other params", async () => {
     const historySpy = vi.spyOn(window.history, "replaceState");
-    const fetchMock = vi.fn(async () => {
-      return new Response(
-        JSON.stringify({
-          draw: 1,
-          records_total: 0,
-          records_filtered: 0,
-          data: [],
-        }),
-      );
-    });
+    const fetchMock = vi.fn(async (url: unknown) => tablePageResponse(url));
     vi.stubGlobal("fetch", fetchMock);
     window.history.replaceState(null, "", "/membership/invitations/?filter=needs-review&accepted_page=4");
 
@@ -78,16 +75,7 @@ describe("AccountInvitationsPage", () => {
   });
 
   it("restores pending_page and accepted_page from the URL on mount", async () => {
-    const fetchMock = vi.fn(async () => {
-      return new Response(
-        JSON.stringify({
-          draw: 1,
-          records_total: 0,
-          records_filtered: 0,
-          data: [],
-        }),
-      );
-    });
+    const fetchMock = vi.fn(async (url: unknown) => tablePageResponse(url));
     vi.stubGlobal("fetch", fetchMock);
     window.history.replaceState(null, "", "/membership/invitations/?pending_page=2&accepted_page=4");
 
@@ -104,12 +92,12 @@ describe("AccountInvitationsPage", () => {
     await flushPromises();
 
     const urls = (fetchMock.mock.calls as unknown as Array<[unknown, ...unknown[]]>).map(([url]) => String(url));
-    expect(urls.some((url) => url.includes("/pending/detail") && url.includes("start=25"))).toBe(true);
-    expect(urls.some((url) => url.includes("/accepted/detail") && url.includes("start=75"))).toBe(true);
+    expect(urls.some((url) => url.includes("/pending/detail") && url.includes("page=2&"))).toBe(true);
+    expect(urls.some((url) => url.includes("/accepted/detail") && url.includes("page=4&"))).toBe(true);
   });
 
   function emptyTable(): Response {
-    return new Response(JSON.stringify({ draw: 1, records_total: 0, records_filtered: 0, data: [] }));
+    return new Response(JSON.stringify({ data: [], pagination: { count: 0, page: 1, num_pages: 1, page_size: 25 } }));
   }
 
   it("refreshes through the API, reports the counts, and reloads both tables", async () => {
