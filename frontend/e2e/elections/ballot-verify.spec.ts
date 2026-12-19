@@ -65,7 +65,7 @@ test("elections-ballot-verify-tallied-public-states distinguishes invalid, missi
   await page.getByLabel("Ballot receipt code", { exact: true }).fill(talliedReceipt);
   await page.getByRole("button", { name: "Verify", exact: true }).click();
   await talliedResponse;
-  await expect(page.getByText("This ballot was included in the final tally.", { exact: true })).toBeVisible();
+  await expect(page.getByText("The server reports this ballot as counted in the final tally.")).toBeVisible();
   const verificationCard = page.locator("[data-ballot-verify-vue-root]");
   await expect(verificationCard.getByRole("link", { name: "Public ballots ledger (JSON)", exact: true })).toBeVisible();
   await expect(verificationCard.getByRole("link", { name: "Audit log", exact: true })).toBeVisible();
