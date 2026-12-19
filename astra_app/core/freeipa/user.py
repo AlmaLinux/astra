@@ -1,9 +1,7 @@
 import logging
 from collections.abc import Callable, Collection
-from concurrent.futures import ThreadPoolExecutor
 
 from django.conf import settings
-from django.db import connection
 from django.utils.crypto import salted_hmac
 from python_freeipa import ClientMeta, exceptions
 
@@ -11,8 +9,6 @@ from core.freeipa.client import (
     _get_current_viewer_username,
     _get_freeipa_service_client_cached,
     _with_freeipa_service_client_retry,
-    clear_current_viewer_username,
-    set_current_viewer_username,
 )
 from core.freeipa.exceptions import FreeIPAOperationFailed
 from core.freeipa.utils import (
@@ -32,10 +28,6 @@ from core.ipa_utils import bool_from_ipa
 from core.logging_extras import current_exception_log_fields
 
 logger = logging.getLogger("core.backends")
-
-_LIGHTWEIGHT_LOOKUP_SERIAL_THRESHOLD = 2
-_LIGHTWEIGHT_LOOKUP_CHUNK_SIZE = 2
-_LIGHTWEIGHT_LOOKUP_MAX_WORKERS = 4
 
 
 class _FreeIPAPK:
@@ -322,6 +314,9 @@ class FreeIPAUser(_FreeIPAClientMixin):
         per-user cache so that subsequent ``get()`` calls are instant cache hits.
         Usernames not found in the list are silently skipped (``get()`` will
         fall back to its normal IPA RPC call).
+
+        Reads the whole directory (and fetches it when cold), so it is for batch jobs only.
+        Request paths use `get_many`.
         """
         from django.core.cache import cache
 
@@ -442,82 +437,30 @@ class FreeIPAUser(_FreeIPAClientMixin):
             return None
 
     @classmethod
-    def find_lightweight_by_usernames(cls, usernames: Collection[str]) -> dict[str, FreeIPAUser]:
-        normalized_usernames = sorted({username.lower() for username in usernames if username})
-        if not normalized_usernames:
-            return {}
+    def get_many(cls, usernames: Collection[str], *, respect_privacy: bool = True) -> dict[str, FreeIPAUser]:
+        """Fetch several users like `get`, keyed by canonical username; unknown users are absent.
 
-        def _lookup_chunk(chunk_usernames: list[str]) -> dict[str, FreeIPAUser]:
-            def _do(client: ClientMeta) -> dict[str, FreeIPAUser]:
-                users_by_username: dict[str, FreeIPAUser] = {}
-                for username in chunk_usernames:
-                    result = client.user_find(
-                        o_uid=username,
-                        o_all=False,
-                        o_no_members=True,
-                        o_sizelimit=1,
-                        o_timelimit=0,
-                    )
-                    if not isinstance(result, dict) or result.get("count", 0) <= 0:
-                        continue
+        Cached users cost one cache read in total. The rest are fetched serially on the request's
+        own service client, so a batch costs at most one service login. Raises on failure, as
+        `get` does, so an outage never reads as "no such users"; display callers use `try_get_many`.
+        """
+        from django.core.cache import cache
 
-                    first = (result.get("result") or [None])[0]
-                    if not isinstance(first, dict):
-                        continue
+        wanted = {name for name in map(normalize_freeipa_name, usernames) if name}
+        cache_keys = {_user_cache_key(name): name for name in wanted}
+        rows = {cache_keys[key]: data for key, data in cache.get_many(list(cache_keys)).items() if data is not None}
 
-                    resolved_username = _username_from_row(first).lower()
-                    if resolved_username:
-                        users_by_username[resolved_username] = cls(resolved_username, first)
-
-                return users_by_username
-
-            return _with_freeipa_service_client_retry(cls.get_client, _do)
-
-        try:
-            if len(normalized_usernames) <= _LIGHTWEIGHT_LOOKUP_SERIAL_THRESHOLD:
-                return _lookup_chunk(normalized_usernames)
-
-            chunk_size = max(1, _LIGHTWEIGHT_LOOKUP_CHUNK_SIZE)
-            username_chunks = [
-                normalized_usernames[index:index + chunk_size]
-                for index in range(0, len(normalized_usernames), chunk_size)
-            ]
-            if len(username_chunks) == 1:
-                return _lookup_chunk(normalized_usernames)
-
-            max_workers = max(1, min(_LIGHTWEIGHT_LOOKUP_MAX_WORKERS, len(username_chunks)))
-            if max_workers == 1:
-                return _lookup_chunk(normalized_usernames)
-
-            viewer_username = _get_current_viewer_username()
-
-            def _lookup_chunk_as_viewer(chunk_usernames: list[str]) -> dict[str, FreeIPAUser]:
-                # Privacy redaction reads the viewer from a thread-local, which worker threads don't inherit.
-                set_current_viewer_username(viewer_username)
-                try:
-                    return _lookup_chunk(chunk_usernames)
-                finally:
-                    clear_current_viewer_username()
-                    # The breaker's cache reads open a connection in this thread, and with
-                    # persistent connections nothing closes it once the pool is gone.
-                    connection.close()
-
-            with ThreadPoolExecutor(max_workers=max_workers) as executor:
-                chunk_futures = [
-                    executor.submit(_lookup_chunk_as_viewer, chunk_usernames)
-                    for chunk_usernames in username_chunks
-                ]
-
-                users_by_username: dict[str, FreeIPAUser] = {}
-                for chunk_future in chunk_futures:
-                    users_by_username.update(chunk_future.result())
-                return users_by_username
-        except Exception as e:
-            logger.exception(
-                f"Failed to find lightweight users usernames={normalized_usernames}: {e}",
-                extra=current_exception_log_fields(),
+        missing = sorted(wanted - rows.keys())
+        if missing:
+            fetched = _with_freeipa_service_client_retry(
+                cls.get_client,
+                lambda client: {name: cls._fetch_full_user(client, name) for name in missing},
             )
-            return {}
+            found = {name: data for name, data in fetched.items() if data is not None}
+            cache.set_many({_user_cache_key(name): data for name, data in found.items()})
+            rows |= found
+
+        return {name: cls(name, data, respect_privacy=respect_privacy) for name, data in rows.items()}
 
     @classmethod
     def find_usernames_by_email(cls, email: str) -> list[str]:

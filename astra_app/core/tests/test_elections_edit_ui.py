@@ -244,7 +244,7 @@ class ElectionEditDetailApiTests(_ElectionEditTestCase):
         # carol is unknown to FreeIPA.
         with (
             patch_freeipa_users(*users.values()),
-            patch("core.freeipa.user.FreeIPAUser.find_lightweight_by_usernames", return_value=users),
+            patch("core.freeipa.user.FreeIPAUser.get_many", return_value=users),
         ):
             resp = self.client.get(reverse("api-election-edit", args=[election.id]))
 

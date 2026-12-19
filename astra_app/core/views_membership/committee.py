@@ -288,7 +288,6 @@ def membership_requests_pending_api(request: HttpRequest) -> JsonResponse:
         selected_filter=selected_filter,
         visible_membership_requests=visible_committee_membership_requests,
         resolve_requested_by_func=resolve_requested_by,
-        lookup_users=FreeIPAUser.find_lightweight_by_usernames,
         include_rows=True,
     )
     pending_rows = list(snapshot["pending_rows"])
@@ -320,7 +319,6 @@ def membership_requests_on_hold_api(request: HttpRequest) -> JsonResponse:
     snapshot = build_on_hold_membership_request_queue(
         visible_membership_requests=visible_committee_membership_requests,
         resolve_requested_by_func=resolve_requested_by,
-        lookup_users=FreeIPAUser.find_lightweight_by_usernames,
         include_rows=True,
     )
     on_hold_rows = list(snapshot["on_hold_rows"])

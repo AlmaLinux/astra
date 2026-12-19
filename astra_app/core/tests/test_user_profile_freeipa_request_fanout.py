@@ -81,7 +81,7 @@ class UserProfileFreeIPARequestFanoutTests(TestCase):
 
         with (
             patch(
-                "core.membership.FreeIPAUser.find_lightweight_by_usernames",
+                "core.membership.FreeIPAUser.get_many",
                 side_effect=AssertionError("cold-cache profile render must not fan out badge usernames"),
             ),
             patch(
@@ -122,7 +122,7 @@ class UserProfileFreeIPARequestFanoutTests(TestCase):
 
         with (
             patch(
-                "core.membership.FreeIPAUser.find_lightweight_by_usernames",
+                "core.membership.FreeIPAUser.get_many",
                 side_effect=AssertionError("expired-cache profile render must not fan out badge usernames"),
             ),
             patch(
@@ -156,7 +156,7 @@ class UserProfileFreeIPARequestFanoutTests(TestCase):
         with (
             patch("core.membership.cache", failing_cache),
             patch(
-                "core.membership.FreeIPAUser.find_lightweight_by_usernames",
+                "core.membership.FreeIPAUser.get_many",
                 side_effect=AssertionError("cache-failure profile render must not fan out badge usernames"),
             ),
             patch(

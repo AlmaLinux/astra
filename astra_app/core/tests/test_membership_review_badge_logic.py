@@ -95,7 +95,7 @@ class MembershipReviewBadgeLogicTests(TestCase):
         org.delete()
         with (
             patch(
-                "core.membership.FreeIPAUser.find_lightweight_by_usernames",
+                "core.membership.FreeIPAUser.get_many",
                 side_effect=AssertionError("badge counts must stay DB-only on cold-cache recompute"),
             ),
             patch(
@@ -126,7 +126,7 @@ class MembershipReviewBadgeLogicTests(TestCase):
             patch("core.membership.cache.get", side_effect=RuntimeError("cache down")),
             patch("core.membership.cache.set", side_effect=RuntimeError("cache down")),
             patch(
-                "core.membership.FreeIPAUser.find_lightweight_by_usernames",
+                "core.membership.FreeIPAUser.get_many",
                 side_effect=AssertionError("cache-failure recompute must stay DB-only"),
             ),
             patch(
@@ -160,7 +160,7 @@ class MembershipReviewBadgeLogicTests(TestCase):
 
         with (
             patch(
-                "core.membership.FreeIPAUser.find_lightweight_by_usernames",
+                "core.membership.FreeIPAUser.get_many",
                 side_effect=AssertionError("expired-cache recompute must stay DB-only"),
             ),
             patch(

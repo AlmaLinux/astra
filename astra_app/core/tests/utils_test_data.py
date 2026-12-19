@@ -2,7 +2,7 @@ import datetime
 import re
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, _patch, patch
 
 from django.conf import settings
 from django.contrib.messages.storage.fallback import FallbackStorage
@@ -58,12 +58,44 @@ def make_freeipa_user(username: str, *, email: str | None = None, groups: list[s
     return FreeIPAUser(username, user_data)
 
 
-def patch_freeipa_users(*users: FreeIPAUser) -> AbstractContextManager[MagicMock]:
-    """Patch `FreeIPAUser.get` to return these users by username, and None for anyone else."""
+class _FreeIPAUsersPatch:
+    """The `get` and `get_many` patches as one object: a context manager yielding the `get` mock, or `start`/`stop`."""
+
+    def __init__(self, get_patch: _patch[MagicMock], get_many_patch: _patch[MagicMock]) -> None:
+        self._get_patch = get_patch
+        self._get_many_patch = get_many_patch
+
+    def start(self) -> MagicMock:
+        self._get_many_patch.start()
+        return self._get_patch.start()
+
+    def stop(self) -> None:
+        self._get_patch.stop()
+        self._get_many_patch.stop()
+
+    def __enter__(self) -> MagicMock:
+        return self.start()
+
+    def __exit__(self, *_exc_info: object) -> None:
+        self.stop()
+
+
+def patch_freeipa_users(*users: FreeIPAUser) -> _FreeIPAUsersPatch:
+    """Patch `FreeIPAUser.get` and `get_many` to return these users by username, and nobody else."""
     by_username = {user.username: user for user in users}
-    return patch(
-        "core.freeipa.user.FreeIPAUser.get",
-        side_effect=lambda username, **_kwargs: by_username.get(username),
+    return _FreeIPAUsersPatch(
+        patch(
+            "core.freeipa.user.FreeIPAUser.get",
+            side_effect=lambda username, **_kwargs: by_username.get(username),
+        ),
+        patch(
+            "core.freeipa.user.FreeIPAUser.get_many",
+            side_effect=lambda usernames, **_kwargs: {
+                username.lower(): by_username[username.lower()]
+                for username in usernames
+                if username.lower() in by_username
+            },
+        ),
     )
 
 

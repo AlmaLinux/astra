@@ -162,7 +162,7 @@ class MembershipRequestsOnHoldSplitTests(TestCase):
         with (
             patch_freeipa_users(reviewer),
             patch(
-                "core.freeipa.user.FreeIPAUser.find_lightweight_by_usernames",
+                "core.freeipa.user.FreeIPAUser.get_many",
                 return_value={user.username: user for user in users if user.username},
             ),
         ):

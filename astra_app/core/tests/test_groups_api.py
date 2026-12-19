@@ -2,15 +2,17 @@ import json
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+from django.core.cache import cache
 from django.test import TestCase
 from django.urls import reverse
 
 from core.freeipa.exceptions import FreeIPAOperationFailed
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
+from core.freeipa.utils import _user_cache_key, _users_list_cache_key
 from core.models import FreeIPAPermissionGrant
 from core.permissions import ASTRA_ADD_ELECTION, ASTRA_VIEW_MEMBERSHIP
-from core.tests.utils_test_data import grant_permission, login_as_freeipa
+from core.tests.utils_test_data import grant_permission, login_as_freeipa, patch_freeipa_users
 
 
 class GroupsApiTests(TestCase):
@@ -340,7 +342,6 @@ class GroupsApiTests(TestCase):
 
     def test_group_leaders_api_returns_paginated_mixed_leader_items(self) -> None:
         login_as_freeipa(self.client, "alice")
-        viewer = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
         sponsor_user = FreeIPAUser("alice", {"uid": ["alice"], "cn": ["Alice Example"], "memberof_group": [], "c": ["US"]})
 
         group = self._make_group(
@@ -352,12 +353,7 @@ class GroupsApiTests(TestCase):
         )
         sponsor_subgroup = self._make_group("sponsor-subgroup", description="Subgroup")
 
-        def get_user(cn: str) -> FreeIPAUser | None:
-            if cn == "alice":
-                return sponsor_user
-            return viewer
-
-        with patch("core.freeipa.user.FreeIPAUser.get", side_effect=get_user):
+        with patch_freeipa_users(sponsor_user):
             with patch("core.views_groups.FreeIPAGroup.get", side_effect=lambda cn: group if cn == "infra-team" else sponsor_subgroup):
                 with patch("core.views_groups.required_agreements_for_group", return_value=[]):
                     with patch("core.user_helpers.resolve_avatar_urls_for_users", return_value=({"alice": "/avatars/alice.png"}, 1, 0)):
@@ -381,7 +377,6 @@ class GroupsApiTests(TestCase):
 
     def test_group_members_api_returns_paginated_member_items(self) -> None:
         login_as_freeipa(self.client, "alice")
-        viewer = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
         sponsor_user = FreeIPAUser("alice", {"uid": ["alice"], "cn": ["Alice Example"], "memberof_group": [], "c": ["US"]})
         member_user = FreeIPAUser("bob", {"uid": ["bob"], "cn": ["Bob Example"], "memberof_group": [], "c": ["US"]})
 
@@ -395,18 +390,7 @@ class GroupsApiTests(TestCase):
         sponsor_subgroup = self._make_group("sponsor-subgroup", description="Subgroup")
         group.member_count_recursive = MagicMock(return_value=2)
 
-        def get_user(cn: str) -> FreeIPAUser | None:
-            if cn == "infra-team":
-                return None
-            if cn == "sponsor-subgroup":
-                return None
-            if cn == "alice":
-                return sponsor_user
-            if cn == "bob":
-                return member_user
-            return viewer
-
-        with patch("core.freeipa.user.FreeIPAUser.get", side_effect=get_user):
+        with patch_freeipa_users(sponsor_user, member_user):
             with patch("core.views_groups.FreeIPAGroup.get", side_effect=lambda cn: group if cn == "infra-team" else sponsor_subgroup):
                 with patch("core.views_groups.required_agreements_for_group", return_value=[]):
                     with patch("core.user_helpers.resolve_avatar_urls_for_users", return_value=({"alice": "/avatars/alice.png", "bob": "/avatars/bob.png"}, 2, 0)):
@@ -423,6 +407,61 @@ class GroupsApiTests(TestCase):
         self.assertEqual(payload["members"]["items"][0]["full_name"], "Bob Example")
         self.assertEqual(payload["members"]["items"][0]["avatar_url"], "/avatars/bob.png")
         self.assertEqual(payload["members"]["pagination"]["page"], 1)
+
+    def test_group_members_page_of_cached_users_makes_no_freeipa_call_and_never_reads_the_directory_list(self) -> None:
+        cache.clear()
+        self.addCleanup(cache.clear)
+        usernames = ["alice", *(f"user{index:02d}" for index in range(30))]
+        for username in usernames:
+            cache.set(
+                _user_cache_key(username),
+                {"uid": [username], "cn": [f"{username} Example"], "memberof_group": [], "c": ["US"]},
+            )
+        # Otherwise the session middleware drops the viewer's row and re-reads it once.
+        cache.set("astra:session-freshness:alice", True, timeout=3600)
+        group = self._make_group("infra-team", members=usernames)
+        group.member_count_recursive = MagicMock(return_value=len(usernames))
+        login_as_freeipa(self.client, "alice")
+        ipa_client = MagicMock()
+
+        with (
+            patch("core.freeipa.user.FreeIPAUser.get_client", return_value=ipa_client),
+            patch("core.views_groups.FreeIPAGroup.get", return_value=group),
+            patch("core.views_groups.required_agreements_for_group", return_value=[]),
+            patch("core.user_helpers.resolve_avatar_urls_for_users", return_value=({}, 0, 0)),
+            patch.object(cache, "get", wraps=cache.get) as cache_get,
+        ):
+            response = self.client.get(
+                reverse("api-group-detail-members", args=["infra-team"]), HTTP_ACCEPT="application/json"
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(json.loads(response.content)["members"]["items"]), 30)
+        self.assertEqual(ipa_client.method_calls, [])
+        self.assertNotIn(_users_list_cache_key(), [call.args[0] for call in cache_get.call_args_list])
+
+    def test_group_members_page_does_not_dump_the_directory_when_users_are_not_cached(self) -> None:
+        cache.clear()
+        self.addCleanup(cache.clear)
+        group = self._make_group("infra-team", members=["alice", "bob"])
+        group.member_count_recursive = MagicMock(return_value=2)
+        login_as_freeipa(self.client, "alice")
+        rows = {name: {"uid": [name], "cn": [name], "memberof_group": []} for name in ("alice", "bob")}
+        ipa_client = MagicMock()
+        ipa_client.user_show.side_effect = lambda username, **_kwargs: {"result": rows[username]}
+
+        with (
+            patch("core.freeipa.user.FreeIPAUser.get_client", return_value=ipa_client),
+            patch("core.views_groups.FreeIPAGroup.get", return_value=group),
+            patch("core.views_groups.required_agreements_for_group", return_value=[]),
+            patch("core.user_helpers.resolve_avatar_urls_for_users", return_value=({}, 0, 0)),
+        ):
+            response = self.client.get(
+                reverse("api-group-detail-members", args=["infra-team"]), HTTP_ACCEPT="application/json"
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(ipa_client.user_find.call_count, 0)
 
     def test_group_members_api_includes_member_groups(self) -> None:
         login_as_freeipa(self.client, "alice")

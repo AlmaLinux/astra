@@ -52,19 +52,16 @@ class FreeIPALookupFailureCallerTests(TestCase):
         self.assertEqual(target.target_username, "alice")
 
     def test_election_candidates_keep_a_username_stub_when_a_lookup_fails(self) -> None:
-        with patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_failing_for("bob")):
+        with patch("core.freeipa.user.FreeIPAUser.get_many", side_effect=requests.exceptions.Timeout("read timed out")):
             users = _load_candidate_users({"alice", "bob"})
 
         self.assertEqual(set(users), {"alice", "bob"})
         self.assertEqual(users["bob"].username, "bob")
-        self.assertEqual(users["alice"].email, "alice@example.com")
+        self.assertEqual(users["bob"].email, "")
 
     def test_user_list_items_keep_a_blank_entry_when_a_lookup_fails(self) -> None:
-        with (
-            patch("core.freeipa.user.FreeIPAUser.warm_user_cache"),
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_failing_for("bob")),
-        ):
+        with patch("core.freeipa.user.FreeIPAUser.get_many", side_effect=requests.exceptions.Timeout("read timed out")):
             items = user_list_items_for_usernames(["alice", "bob"])
 
         self.assertEqual([item["username"] for item in items], ["alice", "bob"])
-        self.assertEqual(items[1]["full_name"], "")
+        self.assertEqual([item["full_name"] for item in items], ["", ""])

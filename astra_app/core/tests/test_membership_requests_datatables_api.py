@@ -74,7 +74,7 @@ class MembershipRequestsDataTablesApiTests(TestCase):
         with (
             patch_freeipa_users(reviewer),
             patch(
-                "core.views_membership.committee.FreeIPAUser.find_lightweight_by_usernames",
+                "core.views_membership.committee.FreeIPAUser.get_many",
                 side_effect=AssertionError("membership requests shell must not issue lightweight FreeIPA lookups during page render"),
             ),
             patch(
@@ -153,7 +153,7 @@ class MembershipRequestsDataTablesApiTests(TestCase):
         with (
             patch_freeipa_users(reviewer),
             patch(
-                "core.freeipa.user.FreeIPAUser.find_lightweight_by_usernames",
+                "core.freeipa.user.FreeIPAUser.get_many",
                 return_value={user.username: user for user in users if user.username},
             ),
             patch("django.db.models.query.QuerySet.filter", autospec=True, side_effect=fail_on_on_hold_filter),
@@ -204,7 +204,7 @@ class MembershipRequestsDataTablesApiTests(TestCase):
         with (
             patch_freeipa_users(reviewer),
             patch(
-                "core.freeipa.user.FreeIPAUser.find_lightweight_by_usernames",
+                "core.freeipa.user.FreeIPAUser.get_many",
                 return_value={user.username: user for user in users if user.username},
             ),
             patch("django.db.models.query.QuerySet.filter", autospec=True, side_effect=fail_on_pending_filter),
@@ -246,7 +246,7 @@ class MembershipRequestsDataTablesApiTests(TestCase):
         with (
             patch_freeipa_users(reviewer),
             patch(
-                "core.freeipa.user.FreeIPAUser.find_lightweight_by_usernames",
+                "core.freeipa.user.FreeIPAUser.get_many",
                 return_value={user.username: user for user in [reviewer, alice, charlie] if user.username},
             ),
         ):
@@ -322,7 +322,7 @@ class MembershipRequestsDataTablesApiTests(TestCase):
         with (
             patch_freeipa_users(reviewer),
             patch(
-                "core.freeipa.user.FreeIPAUser.find_lightweight_by_usernames",
+                "core.freeipa.user.FreeIPAUser.get_many",
                 return_value={"reviewer": reviewer, "alice": alice},
             ),
         ):
@@ -559,7 +559,7 @@ class MembershipRequestsDataTablesApiTests(TestCase):
         with (
             patch_freeipa_users(reviewer),
             patch(
-                "core.freeipa.user.FreeIPAUser.find_lightweight_by_usernames",
+                "core.freeipa.user.FreeIPAUser.get_many",
                 return_value={user.username: user for user in [reviewer, bob] if user.username},
             ),
         ):
@@ -628,7 +628,7 @@ class MembershipRequestsDataTablesApiTests(TestCase):
         with (
             patch_freeipa_users(reviewer),
             patch(
-                "core.freeipa.user.FreeIPAUser.find_lightweight_by_usernames",
+                "core.freeipa.user.FreeIPAUser.get_many",
                 return_value={user.username: user for user in [reviewer, alice] if user.username},
             ),
         ):
@@ -682,7 +682,7 @@ class MembershipRequestsDataTablesApiTests(TestCase):
         with (
             patch_freeipa_users(reviewer),
             patch(
-                "core.freeipa.user.FreeIPAUser.find_lightweight_by_usernames",
+                "core.freeipa.user.FreeIPAUser.get_many",
                 return_value={user.username: user for user in [reviewer, alice] if user.username},
             ),
         ):
@@ -761,7 +761,7 @@ class MembershipRequestsDataTablesApiTests(TestCase):
         with (
             patch_freeipa_users(reviewer),
             patch(
-                "core.freeipa.user.FreeIPAUser.find_lightweight_by_usernames",
+                "core.freeipa.user.FreeIPAUser.get_many",
                 return_value={user.username: user for user in [reviewer, alice] if user.username},
             ),
         ):

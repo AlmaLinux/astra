@@ -2797,13 +2797,8 @@ class MembershipRequestsFlowTests(TestCase):
         grant_permission("reviewer", ASTRA_VIEW_USER_DIRECTORY)
 
         login_as_freeipa(self.client, "reviewer")
-        with patch_freeipa_users(reviewer):
-            with patch(
-                "core.freeipa.user.FreeIPAUser.find_lightweight_by_usernames",
-                autospec=True,
-                return_value={user.username: user for user in [reviewer, alice, bob] if user.username},
-            ):
-                resp = self.client.get(reverse("users"))
+        with patch_freeipa_users(reviewer, alice, bob):
+            resp = self.client.get(reverse("users"))
 
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, 'navbar-badge">2<')

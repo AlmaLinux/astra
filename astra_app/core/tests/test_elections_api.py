@@ -1,6 +1,6 @@
 import datetime
 import json
-from unittest.mock import ANY, patch
+from unittest.mock import ANY, MagicMock, patch
 
 from django.conf import settings
 from django.contrib.messages import get_messages
@@ -12,6 +12,7 @@ from post_office.models import EmailTemplate
 
 from core import elections_services
 from core.elections_eligibility import VoteWeightLine
+from core.freeipa.client import clear_freeipa_service_client_cache
 from core.freeipa.user import FreeIPAUser
 from core.models import (
     AuditLogEntry,
@@ -423,6 +424,48 @@ class ElectionsApiTests(TestCase):
         self.assertNotIn("nominator_display_name", alice_item)
         self.assertNotIn("nominator_profile_username", alice_item)
 
+    def test_election_detail_candidates_api_names_many_nominators_with_one_service_login(self) -> None:
+        # Every voter opens this page; a service login per lookup thread and an RPC per nominator
+        # made election day a load test for FreeIPA.
+        cache.clear()
+        self.addCleanup(cache.clear)
+        clear_freeipa_service_client_cache()
+        self.addCleanup(clear_freeipa_service_client_cache)
+        login_as_freeipa(self.client, "viewer")
+        now = timezone.now()
+        election = Election.objects.create(
+            name="Board election",
+            description="Elect the board",
+            start_datetime=now - datetime.timedelta(days=1),
+            end_datetime=now + datetime.timedelta(days=1),
+            number_of_seats=2,
+            status=Election.Status.open,
+        )
+        names = ["viewer"]
+        for index in range(12):
+            Candidate.objects.create(
+                election=election, freeipa_username=f"cand{index:02d}", nominated_by=f"nom{index:02d}"
+            )
+            names += [f"cand{index:02d}", f"nom{index:02d}"]
+        rows = {name: {"uid": [name], "displayname": [f"{name} Person"], "memberof_group": []} for name in names}
+        ipa_client = MagicMock()
+        ipa_client.user_show.side_effect = lambda username, **_kwargs: {"result": rows[username]}
+
+        with (
+            patch("core.freeipa.client._get_freeipa_client", return_value=ipa_client) as service_login,
+            patch("core.views_elections.detail.resolve_avatar_urls_for_users", return_value=({}, 0, 0)),
+        ):
+            cold = self.client.get(reverse("api-election-detail-candidates", args=[election.id]))
+            rpc_calls_after_cold_page = len(ipa_client.method_calls)
+            warm = self.client.get(reverse("api-election-detail-candidates", args=[election.id]))
+
+        self.assertEqual(cold.status_code, 200)
+        items = json.loads(cold.content)["candidates"]["items"]
+        self.assertEqual([item["nominator_name"] for item in items], [f"nom{index:02d} Person" for index in range(12)])
+        self.assertLessEqual(service_login.call_count, 1)
+        self.assertEqual(warm.status_code, 200)
+        self.assertEqual(len(ipa_client.method_calls), rpc_calls_after_cold_page)
+
     def test_election_detail_page_api_returns_data_only_payload(self) -> None:
         login_as_freeipa(self.client, "admin")
         grant_permission("admin", ASTRA_ADD_ELECTION)
@@ -546,18 +589,11 @@ class ElectionsApiTests(TestCase):
             )
 
         admin = FreeIPAUser("admin", {"uid": ["admin"], "memberof_group": []})
-
-        def _get_user(username: str, respect_privacy: bool = True):
-            if username == "admin":
-                return admin
-            if username == "alice":
-                return FreeIPAUser("alice", {"uid": ["alice"], "displayname": ["Alice Example"], "memberof_group": []})
-            if username == "bob":
-                return FreeIPAUser("bob", {"uid": ["bob"], "displayname": ["Bob Example"], "memberof_group": []})
-            return None
+        alice = FreeIPAUser("alice", {"uid": ["alice"], "displayname": ["Alice Example"], "memberof_group": []})
+        bob = FreeIPAUser("bob", {"uid": ["bob"], "displayname": ["Bob Example"], "memberof_group": []})
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch_freeipa_users(admin, alice, bob),
             patch("core.user_helpers.resolve_avatar_urls_for_users", return_value=({"alice": "/avatars/alice.png"}, 1, 0)),
         ):
             response = self.client.get(

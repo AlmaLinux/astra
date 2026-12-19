@@ -303,7 +303,7 @@ class MembershipDuesViewTests(MembershipDuesTestMixin, TestCase):
         renewal = self._request(self.gold)
         login_as_freeipa(self.client, "committee")
 
-        with patch("core.freeipa.user.FreeIPAUser.find_lightweight_by_usernames", return_value={}):
+        with patch("core.freeipa.user.FreeIPAUser.get_many", return_value={}):
             queue = self.client.get(
                 reverse("api-membership-requests-pending"),
                 data={

@@ -1,8 +1,7 @@
-import threading
-import time
 from collections.abc import Callable
 from unittest.mock import patch
 
+import requests
 from django.core.cache import cache
 from django.test import TestCase
 from python_freeipa import exceptions
@@ -13,7 +12,7 @@ from core.freeipa.client import (
     set_current_viewer_username,
 )
 from core.freeipa.user import FreeIPAUser
-from core.freeipa.utils import _user_cache_key
+from core.freeipa.utils import _user_cache_key, _users_list_cache_key
 from core.freeipa_directory import search_freeipa_users
 
 
@@ -51,74 +50,9 @@ class _ShapeLookupClient:
     def user_show(self, username: str, *args: object, **kwargs: object) -> dict[str, object]:
         del args
         self.user_show_calls.append((username, dict(kwargs)))
+        if username not in self.user_show_results:
+            raise exceptions.NotFound(message=f"{username}: user not found", code=4001)
         return {"result": self.user_show_results[username]}
-
-
-class _LookupExecutionTracker:
-    def __init__(
-        self,
-        *,
-        transient_unauthorized_by_username: dict[str, int] | None = None,
-        fatal_usernames: set[str] | None = None,
-    ) -> None:
-        self._lock = threading.Lock()
-        self.client_count = 0
-        self.active_calls = 0
-        self.max_active_calls = 0
-        self.lookup_counts_by_username: dict[str, int] = {}
-        self.transient_unauthorized_by_username = dict(transient_unauthorized_by_username or {})
-        self.fatal_usernames = set(fatal_usernames or set())
-
-    def register_client(self) -> int:
-        with self._lock:
-            self.client_count += 1
-            return self.client_count
-
-    def begin_lookup(self, username: str) -> None:
-        with self._lock:
-            self.active_calls += 1
-            if self.active_calls > self.max_active_calls:
-                self.max_active_calls = self.active_calls
-            self.lookup_counts_by_username[username] = self.lookup_counts_by_username.get(username, 0) + 1
-
-    def end_lookup(self) -> None:
-        with self._lock:
-            self.active_calls -= 1
-
-    def consume_transient_unauthorized(self, username: str) -> bool:
-        with self._lock:
-            remaining = self.transient_unauthorized_by_username.get(username, 0)
-            if remaining <= 0:
-                return False
-            self.transient_unauthorized_by_username[username] = remaining - 1
-            return True
-
-
-class _TrackingShapeLookupClient(_ShapeLookupClient):
-    def __init__(
-        self,
-        *,
-        tracker: _LookupExecutionTracker,
-        username_results: dict[str, dict[str, object]],
-        pause_seconds: float = 0.0,
-    ) -> None:
-        super().__init__(username_results=username_results)
-        self.tracker = tracker
-        self.pause_seconds = pause_seconds
-
-    def user_find(self, *args: object, **kwargs: object) -> dict[str, object]:
-        username = str(kwargs.get("o_uid") or "").strip().lower()
-        self.tracker.begin_lookup(username)
-        try:
-            if self.pause_seconds:
-                time.sleep(self.pause_seconds)
-            if username in self.tracker.fatal_usernames:
-                raise RuntimeError(f"boom for {username}")
-            if self.tracker.consume_transient_unauthorized(username):
-                raise exceptions.Unauthorized()
-            return super().user_find(*args, **kwargs)
-        finally:
-            self.tracker.end_lookup()
 
 
 def _lightweight_row(username: str, *, full_name: str | None = None) -> dict[str, object]:
@@ -195,208 +129,6 @@ class FreeIPAUserRequestTimeLookupTests(TestCase):
         with patch("core.freeipa.user.FreeIPAUser.get_client", return_value=missing_uid_client):
             self.assertIsNone(FreeIPAUser.find_by_email("alice@example.com"))
 
-    def test_find_lightweight_by_usernames_deduplicates_and_uses_exact_shape(self) -> None:
-        client = _ShapeLookupClient(
-            username_results={
-                "alice": {"count": 1, "result": [_lightweight_row("alice", full_name="Alice Example")]},
-                "bob": {"count": 1, "result": [_lightweight_row("bob", full_name="Bob Example")]},
-            }
-        )
-
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get_client", return_value=client),
-            patch("core.freeipa.user.FreeIPAUser.all", side_effect=AssertionError("lightweight username lookup must not fall back to FreeIPAUser.all")),
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=AssertionError("lightweight username lookup must not fall back to FreeIPAUser.get")),
-        ):
-            users_by_username = FreeIPAUser.find_lightweight_by_usernames(["Alice", "alice", "bob", ""])
-
-        self.assertEqual(set(users_by_username), {"alice", "bob"})
-        self.assertEqual(users_by_username["alice"].full_name, "Alice Example")
-        self.assertEqual(users_by_username["bob"].full_name, "Bob Example")
-        self.assertCountEqual(
-            client.user_find_calls,
-            [
-                {
-                    "o_uid": "alice",
-                    "o_all": False,
-                    "o_no_members": True,
-                    "o_sizelimit": 1,
-                    "o_timelimit": 0,
-                },
-                {
-                    "o_uid": "bob",
-                    "o_all": False,
-                    "o_no_members": True,
-                    "o_sizelimit": 1,
-                    "o_timelimit": 0,
-                },
-            ],
-        )
-
-    def test_find_lightweight_by_usernames_uses_serial_fast_path_for_small_inputs(self) -> None:
-        tracker = _LookupExecutionTracker()
-
-        def build_client() -> _TrackingShapeLookupClient:
-            tracker.register_client()
-            return _TrackingShapeLookupClient(
-                tracker=tracker,
-                username_results={
-                    "alice": {"count": 1, "result": [_lightweight_row("alice", full_name="Alice Example")]},
-                    "bob": {"count": 1, "result": [_lightweight_row("bob", full_name="Bob Example")]},
-                },
-                pause_seconds=0.01,
-            )
-
-        with (
-            patch("core.freeipa.user._LIGHTWEIGHT_LOOKUP_SERIAL_THRESHOLD", 2, create=True),
-            patch("core.freeipa.user.FreeIPAUser.get_client", side_effect=build_client),
-        ):
-            users_by_username = FreeIPAUser.find_lightweight_by_usernames(["alice", "bob"])
-
-        self.assertEqual(set(users_by_username), {"alice", "bob"})
-        self.assertEqual(tracker.client_count, 1)
-        self.assertEqual(tracker.max_active_calls, 1)
-
-    def test_find_lightweight_by_usernames_bounds_service_client_fanout(self) -> None:
-        tracker = _LookupExecutionTracker()
-        usernames = [f"user{index}" for index in range(8)]
-        max_workers = 3
-        username_results = {
-            username: {"count": 1, "result": [_lightweight_row(username, full_name=f"{username} Example")]}
-            for username in usernames
-        }
-
-        def build_client(*_args: object, **_kwargs: object) -> _TrackingShapeLookupClient:
-            tracker.register_client()
-            return _TrackingShapeLookupClient(
-                tracker=tracker,
-                username_results=username_results,
-                pause_seconds=0.02,
-            )
-
-        with (
-            patch("core.freeipa.user._LIGHTWEIGHT_LOOKUP_SERIAL_THRESHOLD", 2, create=True),
-            patch("core.freeipa.user._LIGHTWEIGHT_LOOKUP_CHUNK_SIZE", 2, create=True),
-            patch("core.freeipa.user._LIGHTWEIGHT_LOOKUP_MAX_WORKERS", max_workers, create=True),
-            patch("core.freeipa.client._get_freeipa_client", side_effect=build_client),
-        ):
-            clear_freeipa_service_client_cache()
-            users_by_username = FreeIPAUser.find_lightweight_by_usernames(usernames)
-            clear_freeipa_service_client_cache()
-
-        self.assertEqual(set(users_by_username), set(usernames))
-        self.assertGreater(tracker.client_count, 1)
-        self.assertLessEqual(tracker.client_count, max_workers)
-        self.assertGreater(tracker.max_active_calls, 1)
-
-    def test_find_lightweight_by_usernames_releases_each_worker_threads_database_connection(self) -> None:
-        # Worker threads reach the database through the circuit breaker; with persistent
-        # connections nothing else would close theirs when the pool ends.
-        usernames = [f"user{index}" for index in range(8)]
-        client = _ShapeLookupClient(
-            username_results={
-                username: {"count": 1, "result": [_lightweight_row(username, full_name=username)]}
-                for username in usernames
-            }
-        )
-
-        with (
-            patch("core.freeipa.user._LIGHTWEIGHT_LOOKUP_SERIAL_THRESHOLD", 2, create=True),
-            patch("core.freeipa.user._LIGHTWEIGHT_LOOKUP_CHUNK_SIZE", 2, create=True),
-            patch("core.freeipa.user.FreeIPAUser.get_client", return_value=client),
-            patch("core.freeipa.user.connection") as connection_mock,
-        ):
-            FreeIPAUser.find_lightweight_by_usernames(usernames)
-
-        self.assertEqual(connection_mock.close.call_count, 4)
-
-    def test_find_lightweight_by_usernames_redacts_private_users_in_worker_threads(self) -> None:
-        # The viewer lives in a thread-local; lookups fanned out to worker threads must still redact.
-        usernames = [f"user{index}" for index in range(5)]
-        client = _ShapeLookupClient(
-            username_results={
-                username: {
-                    "count": 1,
-                    "result": [{**_lightweight_row(username, full_name=f"Secret Name {username}"), "fasIsPrivate": ["TRUE"]}],
-                }
-                for username in usernames
-            }
-        )
-
-        set_current_viewer_username("viewer")
-        try:
-            with patch("core.freeipa.user.FreeIPAUser.get_client", return_value=client):
-                users_by_username = FreeIPAUser.find_lightweight_by_usernames(usernames)
-        finally:
-            clear_current_viewer_username()
-
-        self.assertEqual(set(users_by_username), set(usernames))
-        for username, user in users_by_username.items():
-            with self.subTest(username=username):
-                self.assertNotIn("Secret Name", user.full_name)
-                self.assertEqual(user.email, "")
-
-    def test_find_lightweight_by_usernames_retries_unauthorized_within_worker_chunk(self) -> None:
-        tracker = _LookupExecutionTracker(transient_unauthorized_by_username={"charlie": 1})
-        usernames = ["alice", "bob", "charlie", "dave"]
-        username_results = {
-            username: {"count": 1, "result": [_lightweight_row(username, full_name=f"{username} Example")]}
-            for username in usernames
-        }
-
-        def build_client() -> _TrackingShapeLookupClient:
-            tracker.register_client()
-            return _TrackingShapeLookupClient(tracker=tracker, username_results=username_results)
-
-        with (
-            patch("core.freeipa.user._LIGHTWEIGHT_LOOKUP_SERIAL_THRESHOLD", 2, create=True),
-            patch("core.freeipa.user._LIGHTWEIGHT_LOOKUP_CHUNK_SIZE", 2, create=True),
-            patch("core.freeipa.user._LIGHTWEIGHT_LOOKUP_MAX_WORKERS", 2, create=True),
-            patch("core.freeipa.user.FreeIPAUser.get_client", side_effect=build_client),
-        ):
-            users_by_username = FreeIPAUser.find_lightweight_by_usernames(usernames)
-
-        self.assertEqual(set(users_by_username), set(usernames))
-        self.assertEqual(tracker.lookup_counts_by_username.get("alice"), 1)
-        self.assertEqual(tracker.lookup_counts_by_username.get("bob"), 1)
-        self.assertEqual(tracker.lookup_counts_by_username.get("charlie"), 2)
-        self.assertEqual(tracker.lookup_counts_by_username.get("dave"), 1)
-
-    def test_find_lightweight_by_usernames_returns_empty_dict_when_any_worker_fails(self) -> None:
-        tracker = _LookupExecutionTracker(fatal_usernames={"charlie"})
-        usernames = ["alice", "bob", "charlie", "dave"]
-        username_results = {
-            username: {"count": 1, "result": [_lightweight_row(username, full_name=f"{username} Example")]}
-            for username in usernames
-        }
-
-        def build_client() -> _TrackingShapeLookupClient:
-            tracker.register_client()
-            return _TrackingShapeLookupClient(tracker=tracker, username_results=username_results)
-
-        with (
-            patch("core.freeipa.user._LIGHTWEIGHT_LOOKUP_SERIAL_THRESHOLD", 2, create=True),
-            patch("core.freeipa.user._LIGHTWEIGHT_LOOKUP_CHUNK_SIZE", 2, create=True),
-            patch("core.freeipa.user._LIGHTWEIGHT_LOOKUP_MAX_WORKERS", 2, create=True),
-            patch("core.freeipa.user.FreeIPAUser.get_client", side_effect=build_client),
-        ):
-            users_by_username = FreeIPAUser.find_lightweight_by_usernames(usernames)
-
-        self.assertEqual(users_by_username, {})
-
-    def test_find_lightweight_by_usernames_omits_missing_usernames(self) -> None:
-        client = _ShapeLookupClient(
-            username_results={
-                "alice": {"count": 1, "result": [_lightweight_row("alice", full_name="Alice Example")]},
-                "ghost": {"count": 0, "result": []},
-            }
-        )
-
-        with patch("core.freeipa.user.FreeIPAUser.get_client", return_value=client):
-            users_by_username = FreeIPAUser.find_lightweight_by_usernames(["alice", "ghost"])
-
-        self.assertEqual(set(users_by_username), {"alice"})
-
     def test_shape_a_search_does_not_touch_full_detail_cache(self) -> None:
         client = _ShapeLookupClient(
             search_results={
@@ -416,24 +148,6 @@ class FreeIPAUserRequestTimeLookupTests(TestCase):
             users = search_freeipa_users(query="alice", limit=10)
 
         self.assertEqual([user.username for user in users], ["alice"])
-
-    def test_shape_b_lightweight_username_lookup_does_not_touch_full_detail_cache(self) -> None:
-        client = _ShapeLookupClient(
-            username_results={
-                "alice": {"count": 1, "result": [_lightweight_row("alice", full_name="Alice Example")]},
-            }
-        )
-
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get_client", return_value=client),
-            patch.object(cache, "get", side_effect=AssertionError("shape B must not read the full-detail cache")),
-            patch.object(cache, "set", side_effect=AssertionError("shape B must not write the full-detail cache")),
-            patch.object(cache, "get_or_set", side_effect=AssertionError("shape B must not prime cache aliases")),
-            patch.object(cache, "delete", side_effect=AssertionError("shape B must not invalidate the full-detail cache")),
-        ):
-            users_by_username = FreeIPAUser.find_lightweight_by_usernames(["alice"])
-
-        self.assertEqual(set(users_by_username), {"alice"})
 
     def test_shape_c_lightweight_email_lookup_does_not_touch_full_detail_cache(self) -> None:
         client = _ShapeLookupClient(
@@ -466,17 +180,6 @@ class FreeIPAUserRequestTimeLookupTests(TestCase):
                     "alice": {
                         "result": [_lightweight_row("alice", full_name="Alice Example")],
                     }
-                },
-                user_show_results={"alice": _full_detail_row("alice")},
-            ),
-        )
-
-    def test_shape_b_username_lookup_does_not_satisfy_later_full_detail_get(self) -> None:
-        self._assert_later_get_fetches_full_detail(
-            lambda: FreeIPAUser.find_lightweight_by_usernames(["alice"]),
-            client=_ShapeLookupClient(
-                username_results={
-                    "alice": {"count": 1, "result": [_lightweight_row("alice", full_name="Alice Example")]},
                 },
                 user_show_results={"alice": _full_detail_row("alice")},
             ),
@@ -516,3 +219,104 @@ class FreeIPAUserRequestTimeLookupTests(TestCase):
             client.user_show_calls,
             [("alice", {"o_all": True, "o_no_members": False})],
         )
+
+
+class FreeIPAUserGetManyTests(TestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        cache.clear()
+        clear_freeipa_service_client_cache()
+        self.addCleanup(clear_freeipa_service_client_cache)
+
+    @staticmethod
+    def _client(usernames: list[str]) -> _ShapeLookupClient:
+        return _ShapeLookupClient(user_show_results={name: _full_detail_row(name) for name in usernames})
+
+    def test_returns_each_distinct_user_once_keyed_by_lowercase_username(self) -> None:
+        client = self._client(["alice", "bob"])
+
+        with patch("core.freeipa.user.FreeIPAUser.get_client", return_value=client):
+            users = FreeIPAUser.get_many(["Alice", "alice", "bob", ""])
+
+        self.assertEqual(set(users), {"alice", "bob"})
+        self.assertEqual(users["alice"].full_name, "Alice Example")
+        self.assertEqual(sorted(name for name, _ in client.user_show_calls), ["alice", "bob"])
+
+    def test_cached_users_cost_no_freeipa_call_and_only_missing_ones_are_fetched(self) -> None:
+        client = self._client(["alice", "bob", "carol"])
+
+        with patch("core.freeipa.user.FreeIPAUser.get_client", return_value=client):
+            FreeIPAUser.get_many(["alice", "bob"])
+            client.user_show_calls.clear()
+            self.assertEqual(set(FreeIPAUser.get_many(["alice", "bob"])), {"alice", "bob"})
+            self.assertEqual(client.user_show_calls, [])
+
+            self.assertEqual(set(FreeIPAUser.get_many(["alice", "bob", "carol"])), {"alice", "bob", "carol"})
+
+        self.assertEqual([name for name, _ in client.user_show_calls], ["carol"])
+
+    def test_a_batch_costs_one_service_login_and_never_reads_the_whole_directory(self) -> None:
+        usernames = [f"user{index}" for index in range(30)]
+        client = self._client(usernames)
+
+        with (
+            patch("core.freeipa.client._get_freeipa_client", return_value=client) as login,
+            patch("core.freeipa.user.FreeIPAUser.all", side_effect=AssertionError("get_many must not list the directory")),
+            patch.object(cache, "get", wraps=cache.get) as cache_get,
+        ):
+            users = FreeIPAUser.get_many(usernames)
+
+        self.assertEqual(set(users), set(usernames))
+        login.assert_called_once()
+        self.assertNotIn(_users_list_cache_key(), [call.args[0] for call in cache_get.call_args_list])
+
+    def test_unknown_users_are_omitted(self) -> None:
+        client = self._client(["alice"])
+
+        with patch("core.freeipa.user.FreeIPAUser.get_client", return_value=client):
+            users = FreeIPAUser.get_many(["alice", "ghost"])
+
+        self.assertEqual(set(users), {"alice"})
+
+    def test_private_users_are_redacted_for_the_viewer_like_get(self) -> None:
+        private_row = {**_full_detail_row("alice"), "fasIsPrivate": ["TRUE"]}
+        client = _ShapeLookupClient(user_show_results={"alice": private_row})
+
+        set_current_viewer_username("viewer")
+        try:
+            with patch("core.freeipa.user.FreeIPAUser.get_client", return_value=client):
+                fresh = FreeIPAUser.get_many(["alice"])["alice"]
+                cached = FreeIPAUser.get_many(["alice"])["alice"]
+                single = FreeIPAUser.get("alice")
+        finally:
+            clear_current_viewer_username()
+
+        for user in (fresh, cached, single):
+            self.assertNotIn("Alice", user.full_name)
+            self.assertEqual(user.email, "")
+
+    def test_failure_raises_instead_of_looking_like_missing_users(self) -> None:
+        client = self._client(["alice"])
+        client.user_show = lambda *args, **kwargs: (_ for _ in ()).throw(requests.exceptions.ReadTimeout("slow"))  # type: ignore[method-assign]
+
+        with patch("core.freeipa.user.FreeIPAUser.get_client", return_value=client):
+            with self.assertRaises(requests.exceptions.ReadTimeout):
+                FreeIPAUser.get_many(["alice"])
+
+    def test_expired_service_session_is_renewed_once_for_the_whole_batch(self) -> None:
+        client = self._client(["alice", "bob"])
+        original_show = client.user_show
+        failures = [exceptions.Unauthorized()]
+
+        def flaky_show(username: str, *args: object, **kwargs: object) -> dict[str, object]:
+            if failures:
+                raise failures.pop()
+            return original_show(username, *args, **kwargs)
+
+        client.user_show = flaky_show  # type: ignore[method-assign]
+
+        with patch("core.freeipa.client._get_freeipa_client", return_value=client) as login:
+            users = FreeIPAUser.get_many(["alice", "bob"])
+
+        self.assertEqual(set(users), {"alice", "bob"})
+        self.assertEqual(login.call_count, 2)

@@ -129,8 +129,8 @@ class MembershipSponsorsApiTests(TestCase):
         )
 
         # FreeIPA doesn't return repfallback, so the row keeps a blank full name.
-        with patch("core.freeipa.user.FreeIPAUser.find_lightweight_by_usernames", return_value={"repuser": sponsor_rep}):
-            with patch_freeipa_users(reviewer):
+        with patch_freeipa_users(reviewer):
+            with patch("core.freeipa.user.FreeIPAUser.get_many", return_value={"repuser": sponsor_rep}):
                 response = self.client.get(
                     reverse("api-membership-sponsors"),
                     data=self._datatables_query(),
@@ -180,7 +180,7 @@ class MembershipSponsorsApiTests(TestCase):
             )
 
         with patch("django.utils.timezone.now", autospec=True, return_value=frozen_now):
-            with patch("core.freeipa.user.FreeIPAUser.find_lightweight_by_usernames", return_value={}):
+            with patch("core.freeipa.user.FreeIPAUser.get_many", return_value={}):
                 with patch_freeipa_users(self._committee_reviewer()):
                     response = self.client.get(
                         reverse("api-membership-sponsors"),
@@ -213,7 +213,7 @@ class MembershipSponsorsApiTests(TestCase):
             status=MembershipRequest.Status.pending,
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.find_lightweight_by_usernames", return_value={}):
+        with patch("core.freeipa.user.FreeIPAUser.get_many", return_value={}):
             with patch_freeipa_users(self._committee_reviewer()):
                 response = self.client.get(
                     reverse("api-membership-sponsors"),

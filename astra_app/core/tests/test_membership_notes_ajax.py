@@ -1306,7 +1306,7 @@ class MembershipNotesAjaxTests(TestCase):
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
             patch(
-                "core.membership_requests_datatables.FreeIPAUser.find_lightweight_by_usernames",
+                "core.membership_requests_datatables.FreeIPAUser.get_many",
                 side_effect=_record_lightweight_lookup,
             ),
         ):
@@ -1364,7 +1364,7 @@ class MembershipNotesAjaxTests(TestCase):
 
         with (
             patch(
-                "core.membership_requests_datatables.FreeIPAUser.find_lightweight_by_usernames",
+                "core.membership_requests_datatables.FreeIPAUser.get_many",
                 side_effect=AssertionError("detail notes must stay on the existing full-detail author path"),
             ),
             patch_freeipa_users(committee2, reviewer),

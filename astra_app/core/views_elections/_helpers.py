@@ -10,7 +10,7 @@ from core import elections_services
 from core.email_context import election_committee_email_context, user_email_context
 from core.freeipa.user import FreeIPAUser
 from core.models import Candidate, Election, VotingCredential
-from core.user_helpers import try_get_user
+from core.user_helpers import try_get_many
 from core.views_utils import get_username
 
 
@@ -151,14 +151,12 @@ def _load_candidate_users(usernames: set[str]) -> dict[str, FreeIPAUser]:
     If FreeIPA doesn't return a user (e.g. account deleted), a minimal
     FreeIPAUser is constructed so rendering stays consistent.
     """
-    result: dict[str, FreeIPAUser] = {}
-    for username in sorted(usernames):
-        # A failed lookup keeps the stub too, so election pages stay available during a FreeIPA outage.
-        user = try_get_user(username)
-        if user is None:
-            user = FreeIPAUser(username, {"uid": [username], "memberof_group": []})
-        result[username] = user
-    return result
+    # A failed lookup keeps the stubs too, so election pages stay available during a FreeIPA outage.
+    found = try_get_many(usernames)
+    return {
+        username: found.get(username.lower()) or FreeIPAUser(username, {"uid": [username], "memberof_group": []})
+        for username in sorted(usernames)
+    }
 
 
 def _candidate_usernames(

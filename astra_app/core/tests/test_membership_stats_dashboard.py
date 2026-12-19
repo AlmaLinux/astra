@@ -406,7 +406,7 @@ class MembershipStatsDashboardTests(TestCase):
         }
 
         with patch(
-            "core.freeipa.user.FreeIPAUser.find_lightweight_by_usernames",
+            "core.freeipa.user.FreeIPAUser.get_many",
             return_value={"repone": rep_one, "reptwo": rep_two},
         ) as mocked_lookup:
             with patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user):
