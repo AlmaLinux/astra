@@ -22,6 +22,7 @@ from django.core.cache import cache
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.files.uploadedfile import InMemoryUploadedFile
 from django.db import IntegrityError, models, transaction
+from django.db.models import QuerySet
 from django.http import Http404, HttpRequest, HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import redirect
 from django.template.response import TemplateResponse
@@ -645,10 +646,13 @@ def _override_post_office_email_admin() -> None:
     """
 
     try:
+        from post_office.admin import AttachmentInline
         from post_office.admin import EmailAdmin as PostOfficeEmailAdmin
         from post_office.models import Email
     except Exception:
         return
+
+    _ELECTION_EMAIL_REDACTED = "Hidden: election emails carry voting credentials and ballot receipts."
 
     class SafeEmailAdmin(PostOfficeEmailAdmin):
         readonly_fields = [*PostOfficeEmailAdmin.readonly_fields, "recipient_delivery_summary"]
@@ -679,6 +683,46 @@ def _override_post_office_email_admin() -> None:
                     "Single rolled-up status across all recipients. Individual recipient outcomes may differ.",
                 )
             return summary
+
+        # Credential and receipt emails (receipts carry the ballot hash) would let an admin tie a
+        # voter to their ballot; recipients, dates and status stay visible.
+        @staticmethod
+        def _is_election_email(email: Email) -> bool:
+            return bool(email.context) and "election_id" in email.context
+
+        @admin.display(description="Mail Body")
+        @override
+        def render_plaintext_body(self, instance):
+            if self._is_election_email(instance):
+                return _ELECTION_EMAIL_REDACTED
+            return super().render_plaintext_body(instance)
+
+        @admin.display(description="HTML Body")
+        @override
+        def render_html_body(self, instance):
+            if self._is_election_email(instance):
+                return _ELECTION_EMAIL_REDACTED
+            return super().render_html_body(instance)
+
+        @override
+        def _get_html_payload(self, instance):
+            # Feeds the sandboxed preview page too.
+            if self._is_election_email(instance):
+                return None
+            return super()._get_html_payload(instance)
+
+        @override
+        def fetch_email_image(self, request, pk, content_id):
+            if self._is_election_email(self._get_object_or_deny(request, pk, "view")):
+                raise Http404
+            return super().fetch_email_image(request, pk, content_id)
+
+        @override
+        def get_inline_instances(self, request, obj=None):
+            inlines = super().get_inline_instances(request, obj)
+            if obj is not None and self._is_election_email(obj):
+                return [inline for inline in inlines if not isinstance(inline, AttachmentInline)]
+            return inlines
 
         @override
         def get_fieldsets(self, request, obj=None):
@@ -2591,6 +2635,12 @@ class AuditLogEntryAdmin(ReadOnlyModelAdmin):
         "payload",
         "is_public",
     )
+
+    @override
+    def get_queryset(self, request: HttpRequest) -> QuerySet[AuditLogEntry]:
+        # Each row pairs a ballot hash (also on the voter's receipt) with a submit time, so
+        # staff could tie a voter to a ballot. Managers get per-day counts on the audit page.
+        return super().get_queryset(request).exclude(event_type="ballot_submitted")
 
 
 @admin.register(MembershipTerminationFeedback)

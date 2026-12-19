@@ -620,3 +620,97 @@ class AdminStartedElectionGuardTests(TestCase):
             )
         self.assertTrue(ExclusionGroupCandidate.objects.filter(pk=membership.pk).exists())
 
+
+class AdminElectionPrivacyTests(TestCase):
+    """Superusers see when and where an election email went, never its credential or receipt."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        ensure_core_categories()
+        ensure_email_templates()
+        self.admin_user = FreeIPAUser(
+            "alice", {"uid": ["alice"], "mail": ["alice@example.com"], "memberof_group": ["admins"]}
+        )
+        login_as_freeipa(self.client, "alice")
+
+    def _email(self, *, context: dict[str, object] | None) -> Email:
+        return Email.objects.create(
+            from_email="noreply@example.com",
+            to="voter@example.com",
+            subject="Your vote receipt",
+            message="TEXT-SECRET receipt ballot_hash",
+            html_message='<p>HTML-SECRET <img src="cid:0123456789abcdef0123456789abcdef"></p>',
+            context=context,
+            status=Email.STATUS_CHOICES[0][0],
+            backend_alias="default",
+        )
+
+    def _get(self, path: str):
+        with patch_freeipa_users(self.admin_user):
+            return self.client.get(path)
+
+    def test_election_email_change_view_redacts_the_body_but_keeps_recipient_and_subject(self) -> None:
+        email = self._email(context={"election_id": 7, "username": "voter"})
+
+        resp = self._get(reverse("admin:post_office_email_change", args=[email.pk]))
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "voter@example.com")
+        self.assertContains(resp, "Your vote receipt")
+        self.assertNotContains(resp, "TEXT-SECRET")
+        self.assertNotContains(resp, "HTML-SECRET")
+
+    def test_election_email_html_preview_and_inline_images_are_not_served(self) -> None:
+        email = self._email(context={"election_id": 7, "username": "voter"})
+
+        for path in (
+            reverse("admin:post_office_email_preview", args=[email.pk]),
+            reverse("admin:post_office_email_image", args=[email.pk, "0123456789abcdef0123456789abcdef"]),
+        ):
+            with self.subTest(path=path):
+                resp = self._get(path)
+
+                self.assertEqual(resp.status_code, 404)
+                self.assertNotContains(resp, "HTML-SECRET", status_code=404)
+
+    def test_election_email_changelist_still_lists_recipient_and_subject(self) -> None:
+        email = self._email(context={"election_id": 7, "username": "voter"})
+
+        resp = self._get(reverse("admin:post_office_email_changelist"))
+
+        self.assertContains(resp, email.subject)
+        self.assertContains(resp, "voter@example.com")
+
+    def test_other_emails_keep_their_body_in_the_admin(self) -> None:
+        email = self._email(context={"name": "Alice"})
+
+        resp = self._get(reverse("admin:post_office_email_change", args=[email.pk]))
+
+        self.assertContains(resp, "TEXT-SECRET")
+
+    def test_ballot_submitted_audit_rows_are_not_listed_or_viewable_in_the_admin(self) -> None:
+        election = Election.objects.create(
+            name="Open election",
+            description="",
+            start_datetime=timezone.now() - datetime.timedelta(days=1),
+            end_datetime=timezone.now() + datetime.timedelta(days=1),
+            number_of_seats=1,
+            status=Election.Status.open,
+        )
+        ballot_entry = AuditLogEntry.objects.create(
+            election=election, event_type="ballot_submitted", payload={"ballot_hash": "h" * 64}, is_public=False
+        )
+        other_entry = AuditLogEntry.objects.create(
+            election=election, event_type="election_started", payload={}, is_public=True
+        )
+
+        changelist = self._get(reverse("admin:core_auditlogentry_changelist"))
+        ballot_view = self._get(reverse("admin:core_auditlogentry_change", args=[ballot_entry.pk]))
+        other_view = self._get(reverse("admin:core_auditlogentry_change", args=[other_entry.pk]))
+
+        self.assertEqual(changelist.status_code, 200)
+        self.assertNotContains(changelist, "ballot_submitted</a>")
+        self.assertContains(changelist, "election_started")
+        self.assertEqual(ballot_view.status_code, 302)
+        self.assertEqual(other_view.status_code, 200)
+
