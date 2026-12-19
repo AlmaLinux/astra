@@ -141,18 +141,7 @@ const noteCountTitle = computed(() => {
 });
 const approvalsLabel = computed(() => (summary.value === null ? "..." : String(summary.value.approvals ?? 0)));
 const disapprovalsLabel = computed(() => (summary.value === null ? "..." : String(summary.value.disapprovals ?? 0)));
-// One modal per email, however many notes record it.
-const contactedEmails = computed(() => {
-  const emails = new Map<number, ContactedEmail>();
-  for (const group of details.value?.groups ?? []) {
-    for (const entry of group.entries) {
-      if (entry.contacted_email) {
-        emails.set(entry.contacted_email.email_id, entry.contacted_email);
-      }
-    }
-  }
-  return [...emails.values()];
-});
+const openEmail = ref<ContactedEmail | null>(null);
 
 function emailModalId(contactedEmail: ContactedEmail): string {
   return `membership-email-modal-${props.requestId}-${contactedEmail.email_id}`;
@@ -282,9 +271,8 @@ function membershipRequestHref(group: NoteGroup): string {
                       v-if="entry.contacted_email"
                       type="button"
                       class="btn btn-link btn-sm p-0 ms-2"
-                      data-bs-toggle="modal"
                       aria-label="View email"
-                      :data-bs-target="`#${emailModalId(entry.contacted_email)}`"
+                      @click="openEmail = entry.contacted_email"
                     >View email</button>
                     <div v-if="entry.action.type === 'representative_changed'" class="small">
                       <RepresentativeChange :old="entry.action.old ?? ''" :new="entry.action.new ?? ''" />
@@ -364,13 +352,11 @@ function membershipRequestHref(group: NoteGroup): string {
         </form>
       </div>
     </div>
-    <div :id="`membership-notes-modals-${requestId}`" :data-membership-notes-modals="String(requestId)">
-      <ContactedEmailModal
-        v-for="contactedEmail in contactedEmails"
-        :key="contactedEmail.email_id"
-        :modal-id="emailModalId(contactedEmail)"
-        :contacted-email="contactedEmail"
-      />
-    </div>
+    <ContactedEmailModal
+      v-if="openEmail"
+      :modal-id="emailModalId(openEmail)"
+      :contacted-email="openEmail"
+      @close="openEmail = null"
+    />
   </div>
 </template>

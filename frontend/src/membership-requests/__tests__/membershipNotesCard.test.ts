@@ -485,7 +485,9 @@ describe("MembershipNotesCard", () => {
     await flushPromises();
 
     expect(wrapper.find(".direct-chat-text").text()).toContain("Approval email sent");
-    expect(wrapper.get('button[aria-label="View email"]').attributes("data-bs-target")).toBe("#membership-email-modal-14-77");
+    // The email opens in a Vue-controlled dialog, and only on request.
+    expect(wrapper.find(".modal").exists()).toBe(false);
+    await wrapper.get('button[aria-label="View email"]').trigger("click");
     const modal = wrapper.get("#membership-email-modal-14-77");
     expect(modal.text()).toContain("From");
     expect(modal.text()).toContain("Reply-To");
@@ -504,6 +506,9 @@ describe("MembershipNotesCard", () => {
     expect(wrapper.find('iframe[title="Email HTML preview"]').attributes("srcdoc")).toContain("<img src=x onerror=alert('boom')><p>HTML body</p>");
     expect(wrapper.find('.modal-body img').exists()).toBe(false);
     expect(wrapper.find('.modal-body script').exists()).toBe(false);
+
+    await modal.get(".modal-footer .btn-secondary").trigger("click");
+    expect(wrapper.find(".modal").exists()).toBe(false);
   });
 
   it("links the old and new representatives of a representative change to their profiles", async () => {
