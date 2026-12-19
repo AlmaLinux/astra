@@ -16,6 +16,7 @@ from core.election_nominators import nominator_payloads
 from core.elections_eligibility import ElectionEligibilityError
 from core.form_payloads import form_errors
 from core.forms_elections import (
+    EXCLUSION_GROUP_CAP_ERROR,
     CandidateWizardFormSet,
     ElectionDetailsForm,
     ElectionVotingEmailForm,
@@ -306,8 +307,14 @@ def election_save_draft_api(request: HttpRequest, election_id: int) -> JsonRespo
     _accept_picked_choices(candidate_formset, "freeipa_username", "nominated_by")
     _accept_picked_choices(group_formset, "candidate_usernames")
 
-    formsets_valid = candidate_formset.is_valid() and group_formset.is_valid()
     details_valid = details_form.is_valid()
+    group_formset.is_valid()  # populates each row's cleaned_data
+    if details_valid:
+        seats = details_form.cleaned_data["number_of_seats"]
+        for form in _live_forms(group_formset):
+            if form.cleaned_data.get("max_elected", 0) > seats:
+                form.add_error("max_elected", EXCLUSION_GROUP_CAP_ERROR)
+    formsets_valid = candidate_formset.is_valid() and group_formset.is_valid()
     email_valid = email_form.is_valid()
 
     # Saving an existing draft may keep its previously saved email (the operator's answer when

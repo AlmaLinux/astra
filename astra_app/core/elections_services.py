@@ -24,13 +24,14 @@ from core.elections_eligibility import (
     eligible_voters_from_memberships,
     validate_candidates_for_election,
 )
+from core.elections_meek import MEEK_MAX_SEATS
 from core.elections_timestamping import get_public_payload, schedule_attestation
 from core.email_context import (
     election_committee_email_context,
     format_email_datetime,
     user_email_context,
 )
-from core.forms_elections import is_self_nomination
+from core.forms_elections import EXCLUSION_GROUP_CAP_ERROR, is_self_nomination
 from core.freeipa.user import DegradedFreeIPAUser, FreeIPAUser
 from core.logging_extras import current_exception_log_fields
 from core.mail_delivery import MailDelivery, deliver_in_batches
@@ -39,6 +40,7 @@ from core.models import (
     Ballot,
     Candidate,
     Election,
+    ExclusionGroup,
     Organization,
     VotingCredential,
 )
@@ -1129,6 +1131,23 @@ def open_election_for_start(*, election_id: int, scheduled: bool = True) -> Elec
     if scheduled and (not election.auto_start_enabled or election.start_datetime > now):
         return ElectionStartOpenResult(status="skipped")
 
+    # Everything the tally would reject must be refused here: once voting has happened a tally
+    # that raises cannot be fixed without editing a started election. A manual start restarts the
+    # election at `now`, so its end must be later than that.
+    definition_errors: list[str] = []
+    if election.end_datetime <= now:
+        definition_errors.append("The end date must be in the future. Extend it before starting the election.")
+    if election.number_of_seats > MEEK_MAX_SEATS:
+        definition_errors.append(f"An election cannot have more than {MEEK_MAX_SEATS:,} seats.")
+    definition_errors.extend(
+        f"{EXCLUSION_GROUP_CAP_ERROR} ({name})"
+        for name in ExclusionGroup.objects.filter(
+            election=election, max_elected__gt=election.number_of_seats
+        ).values_list("name", flat=True)
+    )
+    if definition_errors:
+        return ElectionStartOpenResult(status="invalid", reasons=tuple(definition_errors))
+
     candidates = list(Candidate.objects.filter(election=election).only("freeipa_username", "nominated_by"))
     if not candidates:
         return ElectionStartOpenResult(
@@ -1588,7 +1607,7 @@ def issue_credentials_at_start_transition_for_scheduled_election(*, election: El
 
 def tally_election(*, election: Election, actor: str | None = None) -> dict[str, object]:
     from core.elections_meek import MEEK_DEFAULT_EPSILON, MEEK_DEFAULT_MAX_ITERATIONS, tally_meek
-    from core.models import ExclusionGroup, ExclusionGroupCandidate
+    from core.models import ExclusionGroupCandidate
 
     try:
         with transaction.atomic():

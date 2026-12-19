@@ -15,6 +15,7 @@ from core.models import (
     AuditLogEntry,
     Candidate,
     Election,
+    ExclusionGroup,
     Membership,
     MembershipType,
     Organization,
@@ -257,6 +258,38 @@ class ElectionStartLifecycleTests(TestCase):
         election.refresh_from_db()
         self.assertEqual(election.status, Election.Status.draft)
 
+    def _assert_start_blocked_without_credentials(self, election: Election, *, expected: str) -> None:
+        Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="nominator")
+        for username in ("voter1", "alice", "nominator"):
+            self._member(username)
+
+        with (
+            self._committee_group_patch(member_usernames=[]),
+            patch("core.freeipa.user.FreeIPAUser.get", return_value=ADMIN_USER),
+        ):
+            response = self._start(election)
+
+        self._assert_start_blocked(response, expected=expected)
+        election.refresh_from_db()
+        self.assertEqual(election.status, Election.Status.draft)
+        self.assertFalse(VotingCredential.objects.filter(election=election).exists())
+
+    def test_start_blocks_exclusion_group_allowing_more_winners_than_seats(self) -> None:
+        election = self._draft_election(number_of_seats=2)
+        ExclusionGroup.objects.create(election=election, name="Employees of X", max_elected=3)
+
+        self._assert_start_blocked_without_credentials(election, expected="Employees of X")
+
+    def test_start_blocks_end_in_the_past(self) -> None:
+        election = self._draft_election(end_datetime=self.now - datetime.timedelta(hours=1))
+
+        self._assert_start_blocked_without_credentials(election, expected="end date")
+
+    def test_start_blocks_more_seats_than_the_tally_supports(self) -> None:
+        election = self._draft_election(number_of_seats=10_001)
+
+        self._assert_start_blocked_without_credentials(election, expected="seats")
+
     def _organization_nominated_election(
         self,
         *,
@@ -364,3 +397,66 @@ class StartedElectionEditRedirectTests(TestCase):
         self.assertFalse(save_response.json()["ok"])
         election.refresh_from_db()
         self.assertEqual(election.name, "Started election")
+
+
+class DraftExclusionGroupCapSaveTests(TestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        ensure_core_categories()
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
+
+    def _save(self, election: Election, *, seats: int, group_max: int) -> HttpResponse:
+        now = timezone.now()
+        data = {
+            "email_save_mode": "keep_existing",
+            "name": election.name,
+            "description": "",
+            "url": "",
+            "start_datetime": (now + datetime.timedelta(days=1)).strftime("%Y-%m-%dT%H:%M"),
+            "end_datetime": (now + datetime.timedelta(days=2)).strftime("%Y-%m-%dT%H:%M"),
+            "number_of_seats": str(seats),
+            "quorum": "10",
+            "candidates-TOTAL_FORMS": "0",
+            "candidates-INITIAL_FORMS": "0",
+            "candidates-MIN_NUM_FORMS": "0",
+            "candidates-MAX_NUM_FORMS": "1000",
+            "groups-TOTAL_FORMS": "1",
+            "groups-INITIAL_FORMS": "0",
+            "groups-MIN_NUM_FORMS": "0",
+            "groups-MAX_NUM_FORMS": "1000",
+            "groups-0-name": "Employees of X",
+            "groups-0-max_elected": str(group_max),
+            "groups-0-DELETE": "",
+        }
+        with patch("core.freeipa.user.FreeIPAUser.get", return_value=ADMIN_USER):
+            return self.client.post(reverse("api-election-save-draft", args=[election.id]), data=data)
+
+    def _draft(self) -> Election:
+        now = timezone.now()
+        return Election.objects.create(
+            name="Draft",
+            description="",
+            url="",
+            start_datetime=now + datetime.timedelta(days=1),
+            end_datetime=now + datetime.timedelta(days=2),
+            number_of_seats=2,
+            status=Election.Status.draft,
+        )
+
+    def test_save_rejects_group_allowing_more_winners_than_seats(self) -> None:
+        election = self._draft()
+
+        response = self._save(election, seats=2, group_max=3)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertTrue(response.json()["group_errors"][0]["max_elected"])
+        self.assertFalse(ExclusionGroup.objects.filter(election=election).exists())
+
+    def test_save_accepts_group_cap_equal_to_seats(self) -> None:
+        election = self._draft()
+
+        response = self._save(election, seats=2, group_max=2)
+
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(ExclusionGroup.objects.get(election=election).max_elected, 2)

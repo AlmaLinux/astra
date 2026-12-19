@@ -14,6 +14,8 @@ MEEK_DEFAULT_EPSILON: Decimal = Decimal("1e-9")
 # Safety net only: reaching it ends the stage (and is recorded in the round) instead of
 # failing the tally, because a failed tally can never be retried to a different result.
 MEEK_DEFAULT_MAX_ITERATIONS: int = 1000
+# tally_meek rejects more seats than this, so an election must be refused at start, not at tally.
+MEEK_MAX_SEATS: int = 10_000
 
 
 @dataclass(frozen=True, slots=True)
@@ -570,8 +572,8 @@ def tally_meek(
     # Input validation to prevent crashes and DoS attacks
     if seats <= 0:
         raise ValueError("seats must be positive")
-    if seats > 10_000:
-        raise ValueError("seats must not exceed 10,000")
+    if seats > MEEK_MAX_SEATS:
+        raise ValueError(f"seats must not exceed {MEEK_MAX_SEATS:,}")
     if not isinstance(ballots, list):
         raise TypeError("ballots must be a list")
     if len(ballots) > 1_000_000:

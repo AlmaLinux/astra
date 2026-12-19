@@ -277,6 +277,9 @@ CandidateWizardFormSet = modelformset_factory(
 )
 
 
+EXCLUSION_GROUP_CAP_ERROR = "An exclusion group cannot allow more winners than the election has seats."
+
+
 class ExclusionGroupWizardForm(StyledModelForm):
     candidate_usernames = forms.MultipleChoiceField(
         required=False,

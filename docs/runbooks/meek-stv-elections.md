@@ -21,6 +21,7 @@ Draft editing is handled by `election_edit`. Saving draft data stores/updates th
 Starting an election calls `election_start_api` (`/api/v1/elections/<id>/start`), from the Start action on the election detail page's Actions card or on the edit page. On start, Astra:
 
 - Locks the election row.
+- Refuses to start (listing every reason, with no credentials issued) if the definition could not be tallied: the end date is not in the future, there are more than 10,000 seats, or an exclusion group's maximum is higher than the number of seats. The editor also rejects the group maximum when saving.
 - Sets `start_datetime` to `timezone.now()`.
 - Sets `status = open`.
 - Issues and emails voting credentials.
