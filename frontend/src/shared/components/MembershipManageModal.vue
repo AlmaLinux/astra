@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 
+import { useFormValidation } from "../composables/useFormValidation";
 import { formatDateInputValue } from "../dateFormatting";
 import { postForm } from "../http";
 import { duesAmountError } from "../membershipPresentation";
 import { typedConfirmationMatches } from "../typedConfirmation";
 import DuesAmountInput from "./DuesAmountInput.vue";
+import FormField from "./FormField.vue";
 import GuardedButton from "./GuardedButton.vue";
 import VueModal from "./VueModal.vue";
 
@@ -32,6 +34,8 @@ const emit = defineEmits<{
   // The change was saved; the page shows the message and reloads its data.
   done: [message: string];
 }>();
+
+const { validateForm, onFieldBlur, onFieldInput } = useFormValidation();
 
 const isSponsorship = computed(() => props.duesUsd !== undefined);
 const showDues = computed(() => isSponsorship.value && props.membershipType.annual_dues_usd > 0);
@@ -106,7 +110,10 @@ async function submit(url: string, body: FormData, successMessage: (data: Record
   emit("done", successMessage(result.data));
 }
 
-function saveChanges(): void {
+function saveChanges(event: Event): void {
+  if (!validateForm(event.target as HTMLFormElement)) {
+    return;
+  }
   const body = new FormData();
   body.append("expires_on", expiresOn.value);
   body.append("expiration_reason", expirationReason.value);
@@ -122,7 +129,10 @@ function saveChanges(): void {
   });
 }
 
-function terminate(): void {
+function terminate(event: Event): void {
+  if (!validateForm(event.target as HTMLFormElement)) {
+    return;
+  }
   const body = new FormData();
   body.append("confirm", terminationConfirm.value);
   void submit(props.terminateUrl, body, () => (isSponsorship.value ? "Sponsorship terminated." : "Membership terminated."));
@@ -135,11 +145,16 @@ function terminate(): void {
             <div v-for="message in generalErrors" :key="message">{{ message }}</div>
           </div>
 
-          <form data-manage-form="update" novalidate @submit.prevent="saveChanges">
+          <form data-manage-form="update" novalidate @submit.prevent="saveChanges" @focusout="onFieldBlur" @input="onFieldInput" @change="onFieldInput">
             <div v-if="expiresLabel" class="mb-3">Current expiration: {{ expiresLabel }}</div>
 
-            <div class="mb-3">
-              <label class="form-label" :for="`${modalId}-expires-on`">Expiration date</label>
+            <FormField
+              label="Expiration date"
+              :input-id="`${modalId}-expires-on`"
+              required
+              :errors="fieldErrors.expires_on"
+              help-text="Expiration is an end-of-day date in UTC."
+            >
               <input
                 :id="`${modalId}-expires-on`"
                 v-model="expiresOn"
@@ -150,12 +165,14 @@ function terminate(): void {
                 :min="expiryMinDate"
                 required
               >
-              <div v-for="message in fieldErrors.expires_on" :key="message" class="invalid-feedback d-block">{{ message }}</div>
-              <small class="form-text text-muted">Expiration is an end-of-day date in UTC.</small>
-            </div>
+            </FormField>
 
-            <div class="mb-3">
-              <label class="form-label" :for="`${modalId}-expiration-reason`">Reason for the expiration change</label>
+            <FormField
+              label="Reason for the expiration change"
+              :input-id="`${modalId}-expiration-reason`"
+              :errors="fieldErrors.expiration_reason"
+              help-text="Optional. Recorded as a committee note."
+            >
               <textarea
                 :id="`${modalId}-expiration-reason`"
                 v-model="expirationReason"
@@ -164,9 +181,7 @@ function terminate(): void {
                 :class="{ 'is-invalid': fieldErrors.expiration_reason }"
                 rows="2"
               />
-              <div v-for="message in fieldErrors.expiration_reason" :key="message" class="invalid-feedback d-block">{{ message }}</div>
-              <small class="form-text text-muted">Optional. Recorded as a committee note.</small>
-            </div>
+            </FormField>
 
             <div v-if="showDues" class="pt-3 border-top">
               <DuesAmountInput
@@ -174,11 +189,16 @@ function terminate(): void {
                 v-model="dues"
                 name="dues_usd"
                 :default-usd="membershipType.annual_dues_usd"
+                :server-errors="fieldErrors.dues_usd"
               />
-              <div v-for="message in fieldErrors.dues_usd" :key="message" class="invalid-feedback d-block mb-3">{{ message }}</div>
 
-              <div class="mb-3">
-                <label class="form-label" :for="`${modalId}-dues-reason`">Reason for the dues change</label>
+              <FormField
+                label="Reason for the dues change"
+                :input-id="`${modalId}-dues-reason`"
+                :required="duesChanged"
+                :errors="fieldErrors.dues_reason"
+                help-text="Required when changing the dues, e.g. the in-kind agreement it reflects. Recorded as a committee note."
+              >
                 <textarea
                   :id="`${modalId}-dues-reason`"
                   v-model="duesReason"
@@ -188,11 +208,7 @@ function terminate(): void {
                   rows="2"
                   :required="duesChanged"
                 />
-                <div v-for="message in fieldErrors.dues_reason" :key="message" class="invalid-feedback d-block">{{ message }}</div>
-                <small class="form-text text-muted">
-                  Required when changing the dues, e.g. the in-kind agreement it reflects. Recorded as a committee note.
-                </small>
-              </div>
+              </FormField>
             </div>
 
             <div class="d-flex justify-content-between">
@@ -227,9 +243,8 @@ function terminate(): void {
               <div v-if="terminationOpen" class="mt-3" :id="`${modalId}-terminate-section`">
                 <div class="alert alert-danger mb-3">This will end the membership early and cannot be undone.</div>
 
-                <form data-manage-form="terminate" class="m-0" novalidate @submit.prevent="terminate">
-                  <div class="mb-3">
-                    <label class="form-label" :for="`${modalId}-terminate-confirm-input`">Type the name to confirm</label>
+                <form data-manage-form="terminate" class="m-0" novalidate @submit.prevent="terminate" @focusout="onFieldBlur" @input="onFieldInput" @change="onFieldInput">
+                  <FormField label="Type the name to confirm" :input-id="`${modalId}-terminate-confirm-input`" required :errors="fieldErrors.confirm">
                     <input
                       :id="`${modalId}-terminate-confirm-input`"
                       v-model="terminationConfirm"
@@ -245,8 +260,7 @@ function terminate(): void {
                       required
                     >
                     <div class="invalid-feedback">Does not match. Type the name to enable termination (case-insensitive).</div>
-                    <div v-for="message in fieldErrors.confirm" :key="message" class="invalid-feedback d-block">{{ message }}</div>
-                  </div>
+                  </FormField>
 
                   <div class="d-flex justify-content-end">
                     <button

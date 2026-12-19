@@ -126,6 +126,26 @@ describe("MembershipManageModal", () => {
     expect(saveButton(wrapper).title()).toBe("Change the expiration date first.");
   });
 
+  it("marks the required controls and posts nothing while one is empty", async () => {
+    const fetchMock = stubFetch(200, { ok: true });
+    const wrapper = mountModal({ duesUsd: 5000 });
+    const form = saveForm(wrapper);
+
+    const label = (text: string) => form.findAll("label").find((candidate) => candidate.text().startsWith(text));
+    expect(label("Expiration date")?.text()).toContain("Required");
+    expect(label("Reason for the expiration change")?.text()).not.toContain("Required");
+    expect(label("Reason for the dues change")?.text()).not.toContain("Required");
+    await form.get('input[name="dues_usd"]').setValue("1000");
+    expect(label("Reason for the dues change")?.text()).toContain("Required");
+
+    await form.get('input[name="expires_on"]').setValue("");
+    await form.trigger("submit");
+    await flushPromises();
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(form.classes()).toContain("was-validated");
+  });
+
   it("treats typing the standard price as no dues change", async () => {
     const wrapper = mountModal();
 
