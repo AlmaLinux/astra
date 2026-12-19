@@ -77,7 +77,10 @@ class ElectionsTimestampingTests(TestCase):
 
         self.assertEqual(
             get_canonical_bytes(entry),
-            f'{{"election_id":{entry.election_id},"event_type":"election_closed","payload":{{"a":1,"z":2}}}}'.encode(),
+            (
+                f'{{"election_id":{entry.election_id},"event_type":"election_closed",'
+                '"payload":{"a":1,"z":2},"previous_digest":null}'
+            ).encode(),
         )
 
     @override_settings(

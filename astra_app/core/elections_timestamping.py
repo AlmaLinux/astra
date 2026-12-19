@@ -4,7 +4,7 @@ import base64
 import hashlib
 import json
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import requests
@@ -13,6 +13,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from django.conf import settings
 from django.db import transaction
 from django.db.models import F, QuerySet
+from django.utils import timezone
 
 from core.logging_extras import current_exception_log_fields
 from core.models import AuditLogEntry
@@ -30,7 +31,12 @@ ATTESTED_EVENT_TYPES: frozenset[str] = frozenset(
     }
 )
 
-# Version 2 binds the message to its election; version 1 (no election id) is still what older entries carry.
+# Signed within hours of happening or not at all: the sweep refuses to sign these once they are stale, and
+# the verifier compares their signing time with the ``transitioned_at`` in their payload.
+TIME_BOUND_EVENT_TYPES: frozenset[str] = frozenset({"election_started", "election_closed", "tally_completed"})
+
+# Version 2 binds the message to its election and to the election's previous attested entry; version 1
+# (neither) is still what older entries carry.
 CANONICAL_MESSAGE_VERSION = 2
 
 
@@ -80,11 +86,36 @@ def get_public_payload(entry: AuditLogEntry) -> Any:
     return {"data": payload}
 
 
+def _previous_attestation_digest(entry: AuditLogEntry) -> str | None:
+    """Digest of the election's previous attested-type entry, or None for the first.
+
+    "Previous" is the highest-id entry of an attested event type below this one, whether or not it
+    got signed: an entry the sweep abandoned or refused stays in the chain, so the entries after it
+    commit to the digest it will get if it is signed later, and the verifier can recompute that from
+    the export. ``rekor_attestation_failed`` / ``_disabled`` rows are not attested types and do not
+    take part. Once signed, the stored digest is used; otherwise the digest is derived the same way.
+    """
+    previous = (
+        AuditLogEntry.objects.filter(
+            election_id=entry.election_id, event_type__in=ATTESTED_EVENT_TYPES, id__lt=entry.id
+        )
+        .order_by("-id")
+        .first()
+    )
+    if previous is None:
+        return None
+    if previous.rekor_log_id and previous.rekor_message_digest_hex:
+        return previous.rekor_message_digest_hex
+    return hashlib.sha256(get_canonical_bytes(previous)).hexdigest()
+
+
 def get_canonical_bytes(entry: AuditLogEntry) -> bytes:
     canonical_obj = {
         "election_id": entry.election_id,
         "event_type": entry.event_type,
         "payload": get_public_payload(entry),
+        # Fixed by the entry's position, so a forged entry cannot be slotted in without breaking the chain.
+        "previous_digest": _previous_attestation_digest(entry),
     }
     return json.dumps(canonical_obj, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
@@ -295,10 +326,29 @@ def attest_pending_entries() -> int:
     The vote path and the event writers make one attempt and leave the rest to this sweep, so a Rekor
     outage never slows a request. An entry is abandoned after ``ELECTION_REKOR_SWEEP_MAX_FAILURES``
     failed attempts. Returns how many entries were attested.
+
+    A start, close or tally entry older than ``ELECTION_REKOR_MAX_ENTRY_AGE_SECONDS`` is not signed but
+    reported at ERROR: the sweep signs whatever the database holds, so a row rewritten and re-queued
+    long after the event would otherwise get a valid signature. The age is the row's own timestamp,
+    which a database writer can also set; the verifier's check of Rekor's integrated time against
+    ``transitioned_at`` is what holds up in that case.
     """
     if not attestation_configured():
         return 0
-    return sum(attempt_attestation(entry) for entry in _pending_entries().order_by("id"))
+    cutoff = timezone.now() - timedelta(seconds=settings.ELECTION_REKOR_MAX_ENTRY_AGE_SECONDS)
+    attested = 0
+    for entry in _pending_entries().order_by("id"):
+        if entry.event_type in TIME_BOUND_EVENT_TYPES and entry.timestamp < cutoff:
+            logger.error(
+                "rekor.stale_entry_not_attested audit_entry_id=%s election_id=%s event_type=%s created_at=%s",
+                entry.id,
+                entry.election_id,
+                entry.event_type,
+                entry.timestamp.isoformat(),
+            )
+            continue
+        attested += attempt_attestation(entry)
+    return attested
 
 
 def _pending_entries() -> QuerySet[AuditLogEntry]:

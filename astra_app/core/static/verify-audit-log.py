@@ -18,6 +18,13 @@ What it checks, for every attested event:
      every chain_head_checkpoint and tally_completed entry of a finished election.
   4. The entries were logged in the order of the events (integrated times never go backwards), which a
      digest match alone does not show.
+  5. Version 2 messages form a chain: each commits to the digest of the election's previous attested event
+     (start, extension, checkpoint, close, tally), so a removed, inserted, reordered or rewritten entry breaks
+     every later digest. The last entry of the chain is not protected by it.
+  6. The start, close and tally were logged within 7 hours of the transitioned_at in their payload. A
+     later signature is what a forged entry, re-signed after the fact, looks like.
+  Neither 5 nor 6 can rule out a forger who controls the app's database AND rewrites the times: for that,
+  search Rekor for every entry signed by Astra's key in the election window (see the runbook).
 
 Result:
   valid                 every check passed, online, against a pinned signer key.        exit code 0
@@ -43,15 +50,16 @@ allowed_rekor_hosts: tuple[str, ...] = ("rekor.sigstore.dev",)
 
 # SHA-256 of the DER SubjectPublicKeyInfo of the Rekor signing key the project publishes
 # (`openssl pkey -pubin -in key.pub -outform DER | sha256sum`; see docs/runbooks/meek-stv-elections.md).
-# Maintainers: fill this in with the PRODUCTION key, never the development one. While it is empty the
-# best possible result is untrusted_local_only. Several entries are allowed so a key can be rotated.
-TRUSTED_SIGNER_SHA256: tuple[str, ...] = ()
+# This is the PRODUCTION key (`openssl pkey -in rekor-signing-key.pem -pubout -outform DER | sha256sum`), never
+# the development one. While it is empty the best possible result is untrusted_local_only. Several entries are
+# allowed so a key can be rotated.
+TRUSTED_SIGNER_SHA256: tuple[str, ...] = ("036c59f9dac46e992f862449234d71c27bfe068c4a64b12e96f247fd5d0a287d",)
 
 import base64  # noqa: E402
 import hashlib  # noqa: E402
 import json  # noqa: E402
 import re  # noqa: E402
-from datetime import UTC, datetime  # noqa: E402
+from datetime import UTC, datetime, timedelta  # noqa: E402
 from urllib import request as _urllib_request  # noqa: E402
 from urllib.parse import urlsplit  # noqa: E402
 
@@ -64,6 +72,19 @@ _EXIT_CODES = {STATUS_VALID: 0, STATUS_INVALID: 1, STATUS_UNTRUSTED: 4}
 _REQUIRED_ATTESTED = ("election_started", "election_closed")
 # Attested whenever they exist; an unattested one in a finished election is as good as a missing entry.
 _ATTESTED_ONCE_FINISHED = ("chain_head_checkpoint", "tally_completed")
+# The events whose messages commit to the previous one (core.elections_timestamping.ATTESTED_EVENT_TYPES), in
+# export order. rekor_attestation_failed / rekor_attestation_disabled rows are not part of the chain.
+_CHAINED_EVENT_TYPES = frozenset(
+    {"election_started", "election_end_extended", "chain_head_checkpoint", "election_closed", "tally_completed"}
+)
+# These must be signed soon after they happened. The server's sweep refuses to sign them once their row is
+# older than ELECTION_REKOR_MAX_ENTRY_AGE_SECONDS (6 hours by default); the sweep runs hourly and one run may
+# take a while, so 7 hours covers every honest signature. A later one is not something the app produces: it is
+# a re-signed (possibly forged) entry, or an operator who overrode the limit after a long Rekor outage.
+_TIME_BOUND_EVENT_TYPES = frozenset({"election_started", "election_closed", "tally_completed"})
+_MAX_SIGNING_DELAY = timedelta(hours=7)
+# Rekor's clock against the app's: both are NTP-synchronised, so minutes are ample.
+_CLOCK_SKEW = timedelta(minutes=5)
 # Exactly the entry path and a plain id: no dot segments, escapes, query or fragment can redirect the fetch.
 _REKOR_ENTRY_URL_PATH = re.compile(r"/api/v1/log/entries/[A-Za-z0-9_-]+")
 _HEX64 = re.compile(r"[0-9a-f]{64}")
@@ -79,14 +100,18 @@ def exit_code_for(status: str) -> int:
     return _EXIT_CODES[status]
 
 
-def _canonical_bytes(*, event_type: object, payload: object, election_id: object = None) -> bytes:
+def _canonical_bytes(
+    *, event_type: object, payload: object, election_id: object = None, previous_digest: str | None = None
+) -> bytes:
     """Canonical message bytes (must match core.elections_timestamping.get_canonical_bytes).
 
-    Version 2 messages carry the election id; version 1 (older entries) has none.
+    Version 2 messages carry the election id and the digest of the election's previous attested entry
+    (null for the first); version 1 (older entries) has neither.
     """
     message: dict[str, object] = {"event_type": event_type, "payload": payload}
     if election_id is not None:
         message["election_id"] = election_id
+        message["previous_digest"] = previous_digest
     return json.dumps(message, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
 
@@ -103,6 +128,29 @@ class _NoRedirect(_urllib_request.HTTPRedirectHandler):
 
     def redirect_request(self, *args: object, **kwargs: object) -> None:
         return None
+
+
+def _signing_time_problem(*, payload: object, signed_at: datetime) -> str:
+    """Why Rekor's integrated time is not close enough to the attested ``transitioned_at``, or '' when it is.
+
+    ``transitioned_at`` is inside the signed payload, so this catches a forged entry that was re-signed
+    later with the original time left in; a forger who rewrites the time as well is caught only by the
+    Rekor search by public key described in the runbook.
+    """
+    try:
+        raw = payload.get("transitioned_at") if isinstance(payload, dict) else None
+        transitioned = _parse_exported_time(raw)
+        delay = signed_at - transitioned
+    except (ValueError, TypeError):
+        return "the attested payload has no usable transitioned_at, so the time it was signed cannot be checked"
+    if delay > _MAX_SIGNING_DELAY:
+        return (
+            f"signed {delay} after its transitioned_at ({transitioned.isoformat()}), more than the "
+            f"{_MAX_SIGNING_DELAY} the app allows: this entry was signed late, so it may be a re-signed rewrite"
+        )
+    if delay < -_CLOCK_SKEW:
+        return f"signed {-delay} before its transitioned_at ({transitioned.isoformat()}): the time cannot be right"
+    return ""
 
 
 def _fetch_json(url: str) -> object:
@@ -214,6 +262,8 @@ def verify_audit_log(
     seen_signers: set[str] = set()
     # Integrated time of the previous attested event, for the order check.
     previous_time: tuple[str, datetime] | None = None
+    # Digest of the previous chained event, which the next version 2 message must commit to.
+    previous_digest: str | None = None
     for event in audit_log:
         if not isinstance(event, dict):
             fail("audit_log holds a non-object event")
@@ -225,6 +275,16 @@ def verify_audit_log(
         if not isinstance(timestamping, dict):
             if event_type in _REQUIRED_ATTESTED or (finished and event_type in _ATTESTED_ONCE_FINISHED):
                 fail(f"{event_type} carries no attestation")
+            if event_type in _CHAINED_EVENT_TYPES and isinstance(election_id, int):
+                # Unsigned (abandoned or refused by the sweep), but later entries committed to its digest.
+                previous_digest = hashlib.sha256(
+                    _canonical_bytes(
+                        event_type=event_type,
+                        payload=event.get("payload"),
+                        election_id=election_id,
+                        previous_digest=previous_digest,
+                    )
+                ).hexdigest()
             continue
 
         message_version = timestamping.get("canonical_message_version")
@@ -241,10 +301,18 @@ def verify_audit_log(
                 payload=event.get("payload"),
                 # A missing id for a version 2 message gives a digest that cannot match.
                 election_id=election_id if message_version == 2 else None,
+                previous_digest=previous_digest,
             )
         ).hexdigest()
+        if event_type in _CHAINED_EVENT_TYPES:
+            # Whatever Rekor actually logged, so one broken link is reported once, not at every later entry.
+            previous_digest = expected_digest if _HEX64.fullmatch(expected_digest) else None
         if computed_digest != expected_digest:
-            fail(f"{event_type}: digest mismatch (computed={computed_digest} exported={expected_digest})")
+            fail(
+                f"{event_type}: digest mismatch (computed={computed_digest} exported={expected_digest}): the "
+                "event was changed, or an attestation of this election was removed, inserted or reordered "
+                "before it (the attestation chain is broken)"
+            )
             continue
         print(f"  ✓ digest: {computed_digest}")
         attested_types.add(event_type)
@@ -267,6 +335,10 @@ def verify_audit_log(
                     f"event ({previous_time[1].isoformat()}) that precedes it: entries are out of order"
                 )
             previous_time = (event_type, exported_time)
+            if message_version == 2 and event_type in _TIME_BOUND_EVENT_TYPES:
+                problem = _signing_time_problem(payload=event.get("payload"), signed_at=exported_time)
+                if problem:
+                    fail(f"{event_type}: {problem}")
 
         if not verify_online:
             continue

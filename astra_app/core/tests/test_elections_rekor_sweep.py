@@ -1,4 +1,6 @@
 import datetime
+import hashlib
+import json
 from io import StringIO
 from unittest.mock import Mock, patch
 
@@ -191,7 +193,8 @@ class RekorSweepTests(TestCase):
         self.assertIn(f'"election_id":{first.election_id}'.encode(), get_canonical_bytes(first))
 
     def test_lifecycle_command_runs_the_sweep_and_the_daily_checkpoint(self) -> None:
-        entry = self._entry()
+        # Not a time-bound type: the clock is moved a day on, which would make a close stale.
+        entry = self._entry(event_type="election_end_extended")
         election = self._open_election_with_ballot(chain_hash="a" * 64)
 
         with (
@@ -293,3 +296,130 @@ class RekorSweepTests(TestCase):
 
         entry.refresh_from_db()
         self.assertEqual(entry.rekor_canonical_message_version, 2)
+
+
+@override_settings(**_REKOR_ON, ELECTION_REKOR_MAX_ENTRY_AGE_SECONDS=6 * 3600)
+class RekorAttestationChainTests(TestCase):
+    """Each attested message commits to the previous attested entry; the sweep refuses stale time-bound ones."""
+
+    def setUp(self) -> None:
+        now = timezone.now()
+        self.election = Election.objects.create(
+            name="Chain election",
+            description="",
+            start_datetime=now - datetime.timedelta(days=2),
+            end_datetime=now - datetime.timedelta(days=1),
+            number_of_seats=1,
+            status=Election.Status.closed,
+        )
+
+    def _entry(self, event_type: str, *, age: datetime.timedelta = datetime.timedelta(0)) -> AuditLogEntry:
+        entry = AuditLogEntry.objects.create(
+            election=self.election, event_type=event_type, payload={"chain_head": event_type}, is_public=True
+        )
+        AuditLogEntry.objects.filter(pk=entry.pk).update(timestamp=timezone.now() - age)
+        entry.refresh_from_db()
+        return entry
+
+    def _previous(self, entry: AuditLogEntry) -> str | None:
+        return json.loads(get_canonical_bytes(entry))["previous_digest"]
+
+    def _sweep(self) -> int:
+        with (
+            patch("core.elections_timestamping._load_private_key", return_value=_FakePrivateKey()),
+            patch("core.elections_timestamping.requests.post", return_value=_rekor_created_response()) as post_mock,
+        ):
+            attested = attest_pending_entries()
+        self.post_calls = post_mock.call_count
+        return attested
+
+    def test_the_first_entry_has_no_previous_and_each_later_one_commits_to_the_one_before(self) -> None:
+        start, checkpoint, close = (
+            self._entry("election_started"),
+            self._entry("chain_head_checkpoint"),
+            self._entry("election_closed"),
+        )
+        self.assertIsNone(self._previous(start))
+
+        self.assertEqual(self._sweep(), 3)
+
+        for entry in (start, checkpoint, close):
+            entry.refresh_from_db()
+        self.assertEqual(self._previous(checkpoint), start.rekor_message_digest_hex)
+        self.assertEqual(self._previous(close), checkpoint.rekor_message_digest_hex)
+        self.assertEqual(close.rekor_message_digest_hex, hashlib.sha256(get_canonical_bytes(close)).hexdigest())
+
+    def test_the_chain_ignores_other_elections_and_rows_that_are_not_attested_events(self) -> None:
+        start = self._entry("election_started")
+        for event_type in ("rekor_attestation_failed", "rekor_attestation_disabled", "quorum_reached"):
+            AuditLogEntry.objects.create(election=self.election, event_type=event_type, payload={}, is_public=True)
+        other = Election.objects.create(
+            name="Other", description="", start_datetime=timezone.now(), end_datetime=timezone.now(), number_of_seats=1
+        )
+        AuditLogEntry.objects.create(election=other, event_type="election_started", payload={}, is_public=True)
+        close = self._entry("election_closed")
+        self._sweep()
+
+        start.refresh_from_db()
+        self.assertEqual(self._previous(close), start.rekor_message_digest_hex)
+
+    def test_an_abandoned_entry_stays_in_the_chain_with_the_digest_it_would_get(self) -> None:
+        self._entry("election_started")
+        checkpoint = self._entry("chain_head_checkpoint")
+        AuditLogEntry.objects.filter(pk=checkpoint.pk).update(
+            rekor_failure_count=settings.ELECTION_REKOR_SWEEP_MAX_FAILURES
+        )
+        close = self._entry("election_closed")
+        self._sweep()
+        checkpoint.refresh_from_db()
+        self.assertIsNone(checkpoint.rekor_log_id)
+        self.assertEqual(self._previous(close), hashlib.sha256(get_canonical_bytes(checkpoint)).hexdigest())
+
+        # Healed later (the operator reset the counter): it gets exactly the digest the close committed to.
+        AuditLogEntry.objects.filter(pk=checkpoint.pk).update(rekor_failure_count=0)
+        self._sweep()
+        checkpoint.refresh_from_db()
+        self.assertEqual(self._previous(close), checkpoint.rekor_message_digest_hex)
+
+    def test_a_forged_close_is_not_signed_by_the_sweep_once_it_is_stale(self) -> None:
+        self._entry("election_started")
+        close = self._entry("election_closed", age=datetime.timedelta(hours=2))
+        self._sweep()
+        close.refresh_from_db()
+        original_digest = close.rekor_message_digest_hex
+
+        # A database writer rewrites the signed close and clears its Rekor id, hoping the sweep signs it
+        # later; the row still carries its real creation time.
+        AuditLogEntry.objects.filter(pk=close.pk).update(
+            payload={"chain_head": "f" * 64},
+            rekor_log_id=None,
+            rekor_failure_count=0,
+            timestamp=timezone.now() - datetime.timedelta(days=2),
+        )
+
+        with self.assertLogs("core.elections_timestamping", level="ERROR") as logs:
+            self.assertEqual(self._sweep(), 0)
+
+        self.assertEqual(self.post_calls, 0)
+        close.refresh_from_db()
+        self.assertIsNone(close.rekor_log_id)
+        self.assertEqual(close.rekor_message_digest_hex, original_digest)
+        self.assertIn(f"audit_entry_id={close.id}", logs.output[0])
+
+    def test_stale_start_close_and_tally_are_refused_but_fresh_ones_and_other_events_are_signed(self) -> None:
+        stale_age = datetime.timedelta(hours=7)
+        stale = [self._entry(event_type, age=stale_age) for event_type in ("election_started", "tally_completed")]
+        stale_checkpoint = self._entry("chain_head_checkpoint", age=stale_age)
+        fresh_close = self._entry("election_closed", age=datetime.timedelta(hours=5))
+
+        with self.assertLogs("core.elections_timestamping", level="ERROR") as logs:
+            attested = self._sweep()
+
+        self.assertEqual(attested, 2)
+        self.assertEqual(len(logs.output), 2)
+        for entry in stale:
+            entry.refresh_from_db()
+            self.assertIsNone(entry.rekor_log_id, entry.event_type)
+        for entry in (stale_checkpoint, fresh_close):
+            entry.refresh_from_db()
+            self.assertIsNotNone(entry.rekor_log_id, entry.event_type)

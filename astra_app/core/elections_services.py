@@ -374,7 +374,8 @@ def build_public_audit_export(*, election: Election) -> dict[str, object]:
             "rekor_message_digest_hex",
             "rekor_canonical_message_version",
         )
-        .order_by("timestamp", "id")
+        # Id order is the order the attestations chain in; the timestamp could differ for rows written concurrently.
+        .order_by("id")
     )
 
     audit_log: list[dict[str, object]] = []
@@ -1238,13 +1239,14 @@ def close_election(
                 "chain_head": chain_head,
                 "credentials_affected": anonymize["credentials_affected"],
                 "emails_scrubbed": anonymize["emails_scrubbed"],
+                # Always present: the verifier compares it with when Rekor logged the signature.
+                "transitioned_at": ended_at.isoformat(),
             }
             if actor:
                 payload["actor"] = actor
             if scheduled_for is not None:
                 payload["automation"] = True
                 payload["scheduled_for"] = scheduled_for.isoformat()
-                payload["transitioned_at"] = ended_at.isoformat()
 
             audit_entry = AuditLogEntry.objects.create(
                 election=election,
@@ -1886,6 +1888,7 @@ def tally_election(
                 "eliminated": result.get("eliminated"),
                 "forced_excluded": result.get("forced_excluded"),
                 "algorithm": result.get("algorithm"),
+                "transitioned_at": timezone.now().isoformat(),
             }
             if actor:
                 tally_completed_payload["actor"] = actor

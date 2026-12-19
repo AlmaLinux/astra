@@ -4,6 +4,7 @@ Covers what the ranking digest in the chain, the attested manifest as the count'
 database-level insert checks and the one-way status add.
 """
 
+import datetime
 import hashlib
 import importlib.util
 import json
@@ -27,6 +28,7 @@ from core.elections_services import (
     submit_ballot,
     tally_election,
 )
+from core.elections_timestamping import get_public_payload
 from core.models import (
     AuditLogEntry,
     Ballot,
@@ -298,3 +300,14 @@ class StatusOnlyMovesForwardTests(_StartedElectionCase):
 
         self.assertEqual(Election.objects.get(pk=self.election.pk).status, Election.Status.tallied)
         self.assertTrue(AuditLogEntry.objects.filter(election=self.election, event_type="tally_completed").exists())
+
+    def test_close_and_tally_record_when_they_happened_for_the_verifier_to_compare_with_the_signing_time(self) -> None:
+        self._vote()
+        close_election(election=self.election)
+        tally_election(election=Election.objects.get(pk=self.election.pk))
+
+        for event_type in ("election_closed", "tally_completed"):
+            entry = AuditLogEntry.objects.get(election=self.election, event_type=event_type)
+            recorded = datetime.datetime.fromisoformat(entry.payload["transitioned_at"])
+            self.assertLess(abs(entry.timestamp - recorded), datetime.timedelta(minutes=1), event_type)
+            self.assertIn("transitioned_at", get_public_payload(entry), event_type)

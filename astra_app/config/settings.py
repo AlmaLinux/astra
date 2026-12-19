@@ -567,6 +567,10 @@ ELECTION_REKOR_RETRY_COUNT = _env_int("ELECTION_REKOR_RETRY_COUNT", default=2)
 ELECTION_REKOR_TIMEOUT_SECONDS = _env_int("ELECTION_REKOR_TIMEOUT_SECONDS", default=5)
 # The hourly sweep retries an unattested audit entry this many times (hours) before giving up.
 ELECTION_REKOR_SWEEP_MAX_FAILURES = _env_int("ELECTION_REKOR_SWEEP_MAX_FAILURES", default=72)
+# The sweep refuses to sign a start, close or tally entry older than this (it alerts instead), so a row
+# rewritten long after the event cannot get a signature. verify-audit-log.py accepts a signature up to
+# 7 hours after the event: keep this below that, or honest late signatures verify as invalid.
+ELECTION_REKOR_MAX_ENTRY_AGE_SECONDS = _env_int("ELECTION_REKOR_MAX_ENTRY_AGE_SECONDS", default=6 * 3600)
 
 ELECTION_FREEIPA_CIRCUIT_BREAKER_SECONDS = _env_int(
     "ELECTION_FREEIPA_CIRCUIT_BREAKER_SECONDS",

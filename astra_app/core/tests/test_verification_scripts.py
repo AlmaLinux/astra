@@ -5,12 +5,15 @@ import importlib.util
 import io
 import json
 import random
+import shutil
+import subprocess
 from collections.abc import Callable
 from contextlib import redirect_stdout
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
 from typing import Any
+from unittest import skipUnless
 from unittest.mock import patch
 
 from cryptography.hazmat.primitives import serialization
@@ -35,14 +38,47 @@ def _load_script_module(*, name: str, path: Path) -> ModuleType:
     return module
 
 
-def _canonical(*, event_type: str, payload: dict[str, Any], election_id: int = ELECTION_ID) -> bytes:
+_CHAINED_EVENT_TYPES = frozenset(
+    {"election_started", "election_end_extended", "chain_head_checkpoint", "election_closed", "tally_completed"}
+)
+# The events whose signing time the verifier compares with their own transitioned_at.
+_TIME_BOUND_EVENT_TYPES = frozenset({"election_started", "election_closed", "tally_completed"})
+
+
+def _canonical(
+    *, event_type: str, payload: dict[str, Any], election_id: int = ELECTION_ID, previous: str | None = None
+) -> bytes:
     """The message the server signs (core.elections_timestamping.get_canonical_bytes), spelled out."""
-    message = {"election_id": election_id, "event_type": event_type, "payload": payload}
+    message = {"election_id": election_id, "event_type": event_type, "payload": payload, "previous_digest": previous}
     return json.dumps(message, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
 
-def _digest(*, event_type: str, payload: dict[str, Any], election_id: int = ELECTION_ID) -> str:
-    return hashlib.sha256(_canonical(event_type=event_type, payload=payload, election_id=election_id)).hexdigest()
+def _digest(
+    *, event_type: str, payload: dict[str, Any], election_id: int = ELECTION_ID, previous: str | None = None
+) -> str:
+    return hashlib.sha256(
+        _canonical(event_type=event_type, payload=payload, election_id=election_id, previous=previous)
+    ).hexdigest()
+
+
+def _relink(audit_log: list[dict[str, Any]], *, from_event_type: str | None = None) -> None:
+    """Recompute the digests of the chained events, as an attacker who edited one and re-signed everything after it.
+
+    Events before the first ``from_event_type`` keep their digests.
+    """
+    previous: str | None = None
+    relinking = from_event_type is None
+    for event in audit_log:
+        if event["event_type"] not in _CHAINED_EVENT_TYPES:
+            continue
+        relinking = relinking or event["event_type"] == from_event_type
+        stamp = event.get("timestamping")
+        digest = _digest(event_type=event["event_type"], payload=event["payload"], previous=previous)
+        if stamp is not None:
+            if relinking:
+                stamp["message_digest_hex"] = digest
+            digest = stamp["message_digest_hex"]
+        previous = digest
 
 
 class _Signer:
@@ -86,8 +122,15 @@ _attested_count = 0
 
 
 def _attested(*, event_type: str, payload: dict[str, Any], attested: bool = True) -> dict[str, Any]:
-    """An event as exported; each attested one is logged a minute after the previous one built."""
+    """An event as exported; each attested one is logged a minute after the previous one built.
+
+    Time-bound events get a ``transitioned_at`` half a minute before their logging time, unless given one.
+    The digest here is that of a first chained event; ``_relink`` makes a list of events consistent.
+    """
     global _attested_count
+    integrated = datetime.fromtimestamp(_FIRST_INTEGRATED_TIME + 60 * (_attested_count + 1), tz=UTC)
+    if event_type in _TIME_BOUND_EVENT_TYPES and "transitioned_at" not in payload:
+        payload = {"transitioned_at": (integrated - timedelta(seconds=30)).isoformat(), **payload}
     event: dict[str, Any] = {"timestamp": "2026-12-19", "event_type": event_type, "payload": payload}
     if attested:
         _attested_count += 1
@@ -96,9 +139,7 @@ def _attested(*, event_type: str, payload: dict[str, Any], attested: bool = True
             "version": 1,
             "rekor_log_id": log_id,
             "rekor_log_index": 1000 + _attested_count,
-            "rekor_integrated_time": datetime.fromtimestamp(
-                _FIRST_INTEGRATED_TIME + 60 * _attested_count, tz=UTC
-            ).isoformat().replace("+00:00", "Z"),
+            "rekor_integrated_time": integrated.isoformat().replace("+00:00", "Z"),
             "rekor_entry_url": f"https://{_HOST}/api/v1/log/entries/{log_id}",
             "message_digest_hex": _digest(event_type=event_type, payload=payload),
             "canonical_message_version": 2,
@@ -201,6 +242,7 @@ class Published:
                 )
             )
         events.append(_attested(event_type="election_closed", payload={"chain_head": self.head}))
+        _relink(events)
 
         root = {
             "election_id": ELECTION_ID,
@@ -259,9 +301,8 @@ class Published:
         return next(event for event in self.audit["audit_log"] if event["event_type"] == event_type)
 
     def restamp(self, event_type: str) -> None:
-        """Make an edited event's digest match again, as an attacker who recomputes it would."""
-        event = self.event(event_type)
-        event["timestamping"]["message_digest_hex"] = _digest(event_type=event_type, payload=event["payload"])
+        """Make an edited event's digest, and those of the events after it, match again, as an attacker would."""
+        _relink(self.audit["audit_log"], from_event_type=event_type)
 
 
 class AuditScriptTests(SimpleTestCase):
@@ -476,6 +517,144 @@ class AuditScriptTests(SimpleTestCase):
 
         self.assertEqual(status, "untrusted_local_only", out)
 
+    def test_version_1_messages_carry_no_chain_and_no_timing_check(self) -> None:
+        legacy = Published(version=1, signer=self.signer)
+        for event in legacy.audit["audit_log"]:
+            event["payload"].pop("transitioned_at", None)
+            event["timestamping"]["canonical_message_version"] = 1
+            event["timestamping"]["message_digest_hex"] = hashlib.sha256(
+                json.dumps(
+                    {"event_type": event["event_type"], "payload": event["payload"]}, sort_keys=True, separators=(",", ":")
+                ).encode()
+            ).hexdigest()
+
+        status, out, _fetch = self._verify(legacy.audit)
+
+        self.assertEqual(status, "valid", out)
+
+    # The attestations of one election form a chain: each message holds the digest of the one before it.
+
+    def _checkpointed(self) -> Published:
+        return Published(signer=self.signer, checkpoint_after=0)
+
+    def test_a_complete_attestation_chain_is_valid(self) -> None:
+        published = self._checkpointed()
+        status, out, _fetch = self._verify(published.audit)
+        self.assertEqual(status, "valid", out)
+
+    def test_an_attestation_removed_from_the_chain_is_invalid(self) -> None:
+        published = self._checkpointed()
+        published.audit["audit_log"].remove(published.event("chain_head_checkpoint"))
+
+        status, out, _fetch = self._verify(published.audit, online=False)
+
+        self.assertEqual(status, "invalid")
+        self.assertIn("chain", out)
+
+    def test_an_attestation_inserted_into_the_chain_is_invalid(self) -> None:
+        published = self._checkpointed()
+        # A correctly signed checkpoint of its own, which the close entry never committed to.
+        extra = _attested(event_type="chain_head_checkpoint", payload={"chain_head": published.head})
+        published.audit["audit_log"].insert(2, extra)
+        extra["timestamping"]["message_digest_hex"] = _digest(
+            event_type="chain_head_checkpoint",
+            payload=extra["payload"],
+            previous=published.event("chain_head_checkpoint")["timestamping"]["message_digest_hex"],
+        )
+
+        status, out, _fetch = self._verify(published.audit, online=False)
+
+        self.assertEqual(status, "invalid")
+        self.assertIn("chain", out)
+
+    def test_reordered_attestations_are_invalid(self) -> None:
+        published = self._checkpointed()
+        log = published.audit["audit_log"]
+        log[0], log[1] = log[1], log[0]
+
+        status, out, _fetch = self._verify(published.audit, online=False)
+
+        self.assertEqual(status, "invalid")
+        self.assertIn("chain", out)
+
+    def test_a_rewritten_close_leaves_the_attested_tally_pointing_at_the_original(self) -> None:
+        published = self._checkpointed()
+        published.audit["audit_log"].append(_attested(event_type="tally_completed", payload={"elected": [1]}))
+        published.restamp("tally_completed")
+        published.event("election_closed")["payload"]["chain_head"] = "f" * 64
+        close = published.event("election_closed")
+        # The forger gets the new close signed (a fresh digest) but cannot change what the tally committed to.
+        close["timestamping"]["message_digest_hex"] = _digest(
+            event_type="election_closed",
+            payload=close["payload"],
+            previous=published.event("chain_head_checkpoint")["timestamping"]["message_digest_hex"],
+        )
+
+        status, out, _fetch = self._verify(published.audit, online=False)
+
+        self.assertEqual(status, "invalid")
+        self.assertIn("tally_completed", out)
+
+    def test_an_unattested_entry_still_belongs_to_the_chain(self) -> None:
+        # The sweep gave up on the checkpoint (or refused it as stale); the later entries committed to it.
+        published = self._checkpointed()
+        published.event("chain_head_checkpoint").pop("timestamping")
+        _relink(published.audit["audit_log"])
+        status, out, _fetch = self._verify(published.audit, online=False)
+        self.assertEqual(status, "invalid")
+        self.assertIn("chain_head_checkpoint carries no attestation", out)
+        self.assertNotIn("chain", out.replace("chain_head", ""))
+
+    # The close and tally must be signed soon after they happened, which a re-signed forgery is not.
+
+    def _signed_after(self, event_type: str, delay: timedelta) -> tuple[str, str]:
+        published = Published(signer=self.signer)
+        event = published.event(event_type)
+        transitioned = datetime.fromisoformat(event["payload"]["transitioned_at"])
+        event["timestamping"]["rekor_integrated_time"] = (
+            (transitioned + delay).isoformat().replace("+00:00", "Z")
+        )
+        status, out, _fetch = self._verify(published.audit)
+        return status, out
+
+    def test_a_close_signed_within_the_tolerance_is_valid(self) -> None:
+        status, out = self._signed_after("election_closed", timedelta(hours=6))
+        self.assertEqual(status, "valid", out)
+
+    def test_a_close_signed_days_after_it_happened_is_invalid(self) -> None:
+        status, out = self._signed_after("election_closed", timedelta(days=2))
+        self.assertEqual(status, "invalid")
+        self.assertIn("transitioned_at", out)
+
+    def test_a_close_signed_before_it_happened_is_invalid(self) -> None:
+        status, out = self._signed_after("election_closed", timedelta(hours=-3))
+        self.assertEqual(status, "invalid")
+        self.assertIn("transitioned_at", out)
+
+    def test_a_tally_signed_days_late_is_invalid(self) -> None:
+        published = Published(signer=self.signer)
+        tally = _attested(event_type="tally_completed", payload={"elected": [1]})
+        published.audit["audit_log"].append(tally)
+        published.restamp("tally_completed")
+        transitioned = datetime.fromisoformat(tally["payload"]["transitioned_at"])
+        tally["timestamping"]["rekor_integrated_time"] = (transitioned + timedelta(days=3)).isoformat().replace(
+            "+00:00", "Z"
+        )
+
+        status, _out, _fetch = self._verify(published.audit)
+
+        self.assertEqual(status, "invalid")
+
+    def test_a_close_without_transitioned_at_cannot_be_timed_and_is_invalid(self) -> None:
+        published = Published(signer=self.signer)
+        published.event("election_closed")["payload"].pop("transitioned_at")
+        published.restamp("election_closed")
+
+        status, out, _fetch = self._verify(published.audit, online=False)
+
+        self.assertEqual(status, "invalid")
+        self.assertIn("transitioned_at", out)
+
     def test_unattested_checkpoint_or_tally_in_a_finished_election_is_invalid(self) -> None:
         for event_type, payload in (
             ("chain_head_checkpoint", {"chain_head": "a" * 64}),
@@ -495,7 +674,24 @@ class AuditScriptTests(SimpleTestCase):
     def test_fingerprint_matches_openssl_spki_der_sha256(self) -> None:
         self.assertEqual(self.module.public_key_sha256(pem=self.signer.pem), self.signer.fingerprint)
 
+    @skipUnless(shutil.which("openssl"), "openssl is not installed")
+    def test_fingerprint_matches_what_openssl_computes_for_a_generated_key(self) -> None:
+        # The maintainers pinned `openssl pkey -in key.pem -pubout -outform DER | sha256sum`.
+        private_key = ec.generate_private_key(ec.SECP256R1())
+        private_pem = private_key.private_bytes(
+            serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+        )
+        public_pem = private_key.public_key().public_bytes(
+            serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+        )
+        der = subprocess.run(
+            ["openssl", "pkey", "-pubout", "-outform", "DER"], input=private_pem, capture_output=True, check=True
+        ).stdout
+
+        self.assertEqual(self.module.public_key_sha256(pem=public_pem.decode("ascii")), hashlib.sha256(der).hexdigest())
+
     def test_published_script_ships_no_dev_key_as_the_production_expectation(self) -> None:
+        self.assertTrue(self.module.TRUSTED_SIGNER_SHA256, "the production signer key must be pinned")
         for fingerprint in self.module.TRUSTED_SIGNER_SHA256:
             self.assertEqual(len(fingerprint), 64)
             self.assertFalse(fingerprint.startswith("99f3b7b9"), "dev key must not be pinned")
@@ -787,6 +983,7 @@ class ChainScriptTests(SimpleTestCase):
     def _tallied(self, elected: list[int]) -> Published:
         published = Published(checkpoint_after=0, manifest={"number_of_seats": 2})
         published.audit["audit_log"].append(_attested(event_type="tally_completed", payload={"elected": elected}))
+        published.restamp("tally_completed")
         return published
 
     def test_winners_that_are_manifest_candidates_within_the_seats_verify(self) -> None:
