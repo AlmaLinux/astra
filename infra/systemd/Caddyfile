@@ -40,5 +40,8 @@ accounts.almalinux.org {
         header_up X-Forwarded-For {client_ip}
         header_up sentry-trace {http.request.header.sentry-trace}
         header_up baggage {http.request.header.baggage}
+        # Gunicorn would otherwise honour client-sent underscore headers as the WSGI path prefix.
+        header_up -SCRIPT_NAME
+        header_up -PATH_INFO
     }
 }
