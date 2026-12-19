@@ -52,12 +52,14 @@ Once started, the number of seats, quorum, eligible group, candidates (usernames
 7. Confirm support readiness:
    - Identify who will handle voter support during the election window.
    - Prepare a short help response for "I did not get my credential".
+8. Confirm attestation is configured: `ELECTION_REKOR_ENDPOINT` and `ELECTION_REKOR_SIGNING_KEY` are set in `astra.env`. Without them the election starts unattested and its audit log says so publicly, for good.
+9. Remember what starting commits to: the seats, quorum, candidates with their tie-break identifiers, exclusion groups and the algorithm version and parameters are written into a manifest, published in the audit log and signed into Rekor. None of it can be corrected afterwards.
 
 ### 2) Start the election
 1. Open the election detail page and, in the Actions card, click "Start election". (The edit page offers the same action.)
 2. Review the "Start election?" preview, then click "Start election & send credentials".
-3. Wait for the progress dialog to report "Election started" and the credential emails as queued. The election opens and records every voter to email in one step; the mail runner (`process_mail_runs`, every few seconds) then queues the emails and finally writes the `election_started` audit entry. A deploy or restart only pauses it; the next tick carries on from the voters still pending, so you never need to re-trigger a start.
-4. If the runner fails `MAIL_RUN_MAX_FAILED_PASSES` passes in a row (default 20, about two minutes), it gives up on the run: the dialog reports the delivery as stopped and an `astra.mail_run.failed` error is logged with the `run_id`. The election stays open with its credentials issued and the start is not yet recorded. Fix the cause (usually visible in the logs just before the alert), then resume with `manage.py requeue_mail_run <run_id>` (via `astra-manage.sh` in production). Only the voters still pending are emailed, credentials are not issued again, and the start is recorded when the run completes.
+3. Wait for the progress dialog to report "Election started" and the credential emails as queued. Opening the election does three things in one step: it fixes and publicly records the configuration (the `election_started` audit entry, attested to Rekor when configured), issues the credentials, and records every voter who is owed an email. The mail runner (`process_mail_runs`, every few seconds) then queues the emails and, when every voter has been handled, records the delivery counts in a private `election_credentials_delivered` entry and announces the election. A deploy or restart only pauses it; the next tick carries on from the voters still pending, so you never need to re-trigger a start.
+4. If the runner fails `MAIL_RUN_MAX_FAILED_PASSES` passes in a row (default 20, about two minutes), it gives up on the run: the dialog reports the delivery as stopped and an `astra.mail_run.failed` error is logged with the `run_id`. The election stays open, its start is already recorded and its credentials are issued; only the remaining emails, the delivery counts and the announcement are outstanding. Fix the cause (usually visible in the logs just before the alert), then resume with `manage.py requeue_mail_run <run_id>` (via `astra-manage.sh` in production). Only the voters still pending are emailed and credentials are not issued again.
 5. If the dialog reports failed emails, do not ignore it. If it stays at 0% for more than a minute, check that the `astra-process-mail-runs.timer` is running (`systemctl list-timers 'astra-*'`).
 
 ### 3) Verify the election opened
@@ -68,6 +70,7 @@ Once started, the number of seats, quorum, eligible group, candidates (usernames
 3. Confirm the `Vote` button is visible to an eligible test account.
 4. Confirm an audit log entry exists for the start event:
    - Go to `View audit log` (only visible after close/tally). For start validation, rely on the start success message and admin visibility.
+5. Within an hour of starting, check the application log for `Rekor attestation failed` and `rekor.stale_entry_not_attested`. An `election_started` entry that is not attested within 6 hours is never signed (see the incident runbook).
 
 ### 4) Spot-check credential delivery
 1. In the election detail page, use `Send reminder` (single user) for one or two known users.
@@ -95,11 +98,11 @@ Do not try to repair this by editing the database directly in production. If a c
 ## Ballot receipts and security model
 
 Each voter receives a credential containing a `credential_public_id`. When a ballot is submitted, Astra issues a **ballot receipt** consisting of:
-- `ballot_hash`: a hash of the ranking, credential public ID, weight, and a random nonce.
+- `ballot_hash`: a hash of the election ID, credential public ID, ranking, weight, and a random nonce.
 - `nonce`: a single-use random value included in the hash input (not stored after submission).
 - `chain_hash`: the running chain hash that links this ballot into the append-only ballot chain.
 
-**Inclusion verifiability**: a voter can retain their inputs (ranking, credential public ID, nonce) and recompute the receipt hash to confirm their ballot is present in the published audit data.
+**Inclusion verifiability**: a voter who keeps their credential, ranking, weight and receipt can run `verify-ballot-chain.py` after close to confirm that their ballot is in the published chain with the ranking and weight they cast. Recomputing the receipt hash alone (`verify-ballot-hash.py`) only shows the receipt is self-consistent.
 
 **Coercion resistance is not provided**: a voter who discloses their credential, ranking, and nonce to a third party allows that party to verify how they voted. The system does not implement mechanisms to deny or obscure a submitted ranking. Operators should inform voters that their ballot receipt is private and should not be shared.
 

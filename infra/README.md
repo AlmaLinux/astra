@@ -395,6 +395,10 @@ pass `app_image` to Ansible) and run `deploy-prod.sh`. `deploy-prod.sh` keeps `/
 (and `last_app_migrations`) pointing at the image that was running before the latest deploy, and leaves
 them alone when the image is already running, so a retry does not erase the way back.
 
+Do not deploy a release that changes the tally algorithm version while an election is open or closed but not yet tallied. An election started with the config manifest is tallied only by a release implementing the version its manifest records. An election started before the manifest existed is counted with the rules of whatever release tallies it; tally it first if voters were told the old rules.
+
+The first release with Algorithm 2.0 also needs a one-time step for the two elections held under 1.0 (chain version 1): their stored `public-ballots.json` files use the 1.0 format, which the current `verify-ballot-chain.py` rejects. After the deploy, copy the two stored files aside, then run `astra-manage.sh regenerate_election_artifacts 1 2`. The ballots are the same; the files gain the election number and chain details. See "Publish" in `docs/runbooks/meek-stv-elections.md`.
+
 ### Rollback and the database
 
 `rollback-prod.sh` only swaps the image; it never touches the schema. Each deploy that changes the image

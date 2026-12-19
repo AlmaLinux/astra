@@ -4,7 +4,7 @@ This runbook documents how Astra election behavior is implemented in code for Me
 
 ## 1. Overview
 
-Astra tallies elections with a Meek STV implementation (`tally_meek`) and publishes the algorithm label as `Meek STV (High-Precision Variant)` version `2.0` in tally output (`tally_result["algorithm"]`). Tallies produced by earlier code carry version `1.0`; see section 7k for the differences.[^fn1][^fn2][^fn3]
+Astra tallies elections with a Meek STV implementation (`tally_meek`) and publishes the algorithm label as `Meek STV (High-Precision Variant)` version `2.0` in tally output (`tally_result["algorithm"]`). Tallies produced by earlier code carry version `1.0`; see section 7k for the differences. Each version has a page for voters and auditors: `/elections/algorithm/1.0/` and `/elections/algorithm/2.0/`.[^fn1][^fn2][^fn3]
 
 The count uses Python `Decimal` arithmetic with precision set to 80 digits in tally execution.[^fn4]
 
@@ -33,7 +33,7 @@ Starting an election calls `election_start_api` (`/api/v1/elections/<id>/start`)
 
 Once an election leaves `draft`, everything that decides the count or the electorate is frozen in the models themselves, so it holds for the Django admin and any other caller, not just the Vue editor:
 
-- `Election`: `start_datetime`, `number_of_seats`, `quorum`, `eligible_group_cn`, the `voting_email_*` snapshot, `chain_version`, `config_manifest` and the status refuse changes. The status only moves forward (never back to `draft`, and a `closed` or `tallied` election never to `open`), and `deleted` is terminal: nothing can follow it, so a soft-deleted election cannot be reopened. Soft-deleting never removes voting credentials or ballots; whether an admin may soft-delete a started election at all is a separate, still open policy question. `delete()` is refused (the UI soft-deletes with `status = deleted`). `end_datetime`, the auto flags and the tally and artifact fields stay writable because the lifecycle code writes them; the admin shows them read-only.
+- `Election`: `start_datetime`, `number_of_seats`, `quorum`, `eligible_group_cn`, the `voting_email_*` snapshot, `chain_version`, `config_manifest` and the status refuse changes. The status only moves forward (never back to `draft`, and a `closed` or `tallied` election never to `open`), and `deleted` is terminal: nothing can follow it, so a soft-deleted election cannot be reopened. Soft-deleting (the Django admin action "Hide election(s) from users", closed or tallied elections only) never removes credentials, ballots, files or audit rows. `delete()` is refused. `end_datetime`, the auto flags and the tally and artifact fields stay writable because the lifecycle code writes them; the admin shows them read-only.
 - `Candidate`: no adds, deletes, or changes to `freeipa_username`, `nominated_by`, `tiebreak_uuid` or `election`. `description` and `url` stay editable.
 - `ExclusionGroup` and `ExclusionGroupCandidate`: no adds, changes or deletes, including through the `candidates` M2M manager.
 
@@ -179,13 +179,15 @@ The two files are one logical publication: the stored ballots file lives at a st
 
 #### Verification scripts
 
-Get them from the repository (the site being audited could serve altered scripts) and compare the SHA-256 with the value in the release notes of the release you deploy (`sha256sum astra_app/core/static/verify-*.py` at that tag). Python 3.9 or later, standard library only.
+Get the scripts from the repository (https://github.com/AlmaLinux/astra, `astra_app/core/static/`) at the commit the site runs, not from the site whose election you are auditing (a site being audited could serve altered scripts). The algorithm pages link each script there. Python 3.9 or later, standard library only.
+
+The current scripts read the exports of elections of both chain versions. Elections 1 and 2 (chain version 1, algorithm 1.0) were first published in an older file format that `verify-ballot-chain.py` rejects ("Do not trust this export"); their stored `public-ballots.json` files were rebuilt once with `manage.py regenerate_election_artifacts 1 2` after the release that introduced version 2.0 (same ballots, with the election number and chain details added), and then verify against their attested start and close.
 
 - `verify-ballot-hash.py`: recomputes the ballot hash from receipt inputs with the same payload and SHA-256 method as model code. It shows only that the receipt is internally consistent, not what the server stored.[^fn45]
 - `verify-ballot-chain.py` (needs `public-ballots.json` and `public-audit.json`):[^fn46] reconstructs the chain from genesis, verifies per-row hash links and fails on fork, cycle, disconnected graph, missing genesis linkage or head mismatch; requires the genesis hash to be the one in the `election_started` payload (for version 2: derived from the manifest, whose digest must match the payload and the manifest in the audit file; a version 2 election cannot be presented as version 1); requires the head to equal the `election_closed` head and every `chain_head_checkpoint` head to lie on the chain, in order (attested checkpoints with an empty chain fail); rejects a pair of files from different elections, chain versions or snapshots, and duplicate receipts (`ballot_hash`); for version 2 recomputes each chain hash from the ranking ids and weight, checks the ranking names against the manifest, compares the election summary (seats, quorum, exclusion groups) with the manifest, and rejects more counted ballots or more counted weight than the manifest's `credential_count` and `eligible_weight_total`; and checks your own row (receipt found, previous ledger hash equal to your receipt's, not superseded, `ranking` and `weight` equal to the `my_ranking` / `my_weight` you enter). Leave the receipt as shipped for **auditor mode**: all of the above except your own row, with the skipped checks printed. Whatever was not checked is printed whatever the exit code. Exit codes: 0 all passed, 1 a check failed, 3 receipt not found, 4 nothing failed but something was not checked (no audit file, or no ranking entered). What it cannot show: that a counted ballot belongs to an eligible voter (credentials are not published), or anything about the rows of a version 1 election beyond its hash links.
 - `verify-audit-log.py`: see "Rekor Transparency Log Attestation".[^fn103] Beyond the digest and signer checks it requires entries to be logged in event order (`integratedTime` never goes backwards), the Rekor entry's id, index and integrated time to be the exported ones, version 2 messages for version 2 elections, every checkpoint and `tally_completed` entry of a finished election to be attested, and entry URLs to be plain `https://<allowed host>/api/v1/log/entries/<id>` (no port, no dot segments).
 
-The scripts' docstrings and this section name the same pointer for their checksum: the release notes of the release you deploy.
+The scripts' docstrings give the same instruction. Neither the repository nor the deploy pipeline publishes a checksum of the scripts: the commit the site runs is shown in the page footer.
 
 ## 6. Quorum Rules
 
@@ -285,17 +287,19 @@ If no candidates remain eligible while seats remain, count completion allows sea
 
 In code metadata, Astra identifies its tally implementation as `Meek STV (High-Precision Variant)` version `2.0`.[^fn1][^fn2] The implementation is documented via internal architecture artifacts and code docstrings covering quota, retention updates, convergence conditions, exclusion handling, and tie-breaking rules.
 
-As of this commit, the code does not cite an external formal Meek STV specification text directly.[^fn4] Auditors should treat Astra's internal architecture documentation, the published `public-audit.json` round artifacts, and the tally implementation source as the normative reference for this deployment.
+As of this commit, the code does not cite an external formal Meek STV specification text directly.[^fn4] Auditors should treat Astra's internal architecture documentation, the published `public-audit.json` round artifacts, and the tally implementation source as the normative reference for this deployment. The `specification` named in a manifest's `tally_rule` is this file at the commit of the release that started the election.
 
 Convergence parameters: `epsilon` (default `1e-9` votes), `max_iterations` (default `1000`) and `tie_tolerance` (default `1e-6` votes, 7g) are defined as module-level constants (`MEEK_DEFAULT_EPSILON`, `MEEK_DEFAULT_MAX_ITERATIONS`, `MEEK_DEFAULT_TIE_TOLERANCE`) and are included in the `algorithm` key of `tally_result`, published within the `tally_completed` event payload in `public-audit.json`. Independent verifiers can use these to reproduce convergence behavior exactly. A version 2 election counts with the values in its attested manifest (`tally_rule`), not the current constants, and the tally refuses to run if the manifest's algorithm name or version is not the one the code implements; older elections count with the constants. `epsilon` is used twice: as the surplus bound that ends a stage (7h) and as the margin by which a hopeful candidate must exceed the quota to be elected (7e).[^fn4][^fn60]
 
 ### k) Algorithm versions
 
-`tally_result["algorithm"]["version"]` says which rules produced a stored tally, and a stored tally is never recomputed when the code changes. Astra does not keep the old rules selectable: to recount a tally, use the rules of the version it carries (older versions are in the source history of `astra_app/core/elections_meek.py`, at the commit before the one that introduced the next version). Every election tallied before version `2.0` was released carries `1.0`.
+`tally_result["algorithm"]["version"]` says which rules produced a stored tally, and a stored tally is never recomputed when the code changes. Astra does not keep the old rules selectable: to recount a tally, use the rules of the version it carries (the version 1.0 code is at commit `63435b9c`: https://github.com/AlmaLinux/astra/blob/63435b9c/astra_app/core/elections_meek.py). Every election tallied before version `2.0` was released carries `1.0`. Each version has its own page for voters and auditors: `/elections/algorithm/1.0/` and `/elections/algorithm/2.0/` (`/elections/algorithm/` redirects to the current one; the two production tallies still carry that bare URL in their attested payload).
+
+The `audit_text` and `summary_text` stored with each `tally_round` are explanations, not rules. They are not attested and may be worded differently by a later release of the same version; only the numbers and the `tie_breaks` traces are the record. The explanations of a stored tally are never rewritten, so a 1.0 tally keeps its own wording ("quota" reached rather than exceeded, "tied" meaning exactly equal).
 
 | Version | Rules |
 |---|---|
-| `1.0` | Static integer Droop quota, `floor(total_weight / (seats + 1)) + 1`, over all ballots including those that later exhaust. A hopeful candidate was elected at `retained >= quota - epsilon`. Stages ended when the largest retention-factor change was below `epsilon = 1e-28`; after `max_iterations = 200` iterations without that the tally raised and the election stayed `closed`. The exact-fit rule elected all remaining candidates without checking exclusion groups, and elimination ignored group caps, so a cap could be exceeded (brief 083). Ties were exact equality of the stored totals, so mathematically equal totals that differed in the last digits were decided without any tie-break (brief 114). |
+| `1.0` | Static integer Droop quota, `floor(total_weight / (seats + 1)) + 1`, over all ballots including those that later exhaust. A hopeful candidate was elected at `retained >= quota - epsilon`; when more reached it in one step than there were seats left, those with the highest totals were elected. Stages ended when the largest retention-factor change was below `epsilon = 1e-28`; after `max_iterations = 200` iterations without that the tally raised and the election stayed `closed`. The exact-fit rule elected all remaining candidates only when they were exactly as many as the open seats, without checking exclusion groups; with fewer, the count went on and eliminated candidates that never reached the quota (leaving seats empty). Elimination ignored group caps, so a cap could be exceeded (brief 083). Ties were exact equality of the stored totals, so mathematically equal totals that differed in the last digits were decided without any tie-break (brief 114); when one of the first three tie-break rules isolated one candidate, the rest of the tied set followed in candidate-id order. The ballots were summed in no fixed order, so a recount can differ from the published figures in the last digits. Recount inputs for a 1.0 election: the counted ballots and candidate names from `public-ballots.json`, the candidates with ids and tie-break UUIDs from the `election_started` entry, and seats and exclusion groups from the `election` object of `public-audit.json`; whether a recount with the 1.0 code reproduces a published result has not been checked end to end. |
 | `2.0` | The rules described in this document: reference Meek quota recomputed every iteration (7a), election by exceeding the quota (7e), exclusion caps enforced on every election and respected when eliminating (7f, 7i), stopping rule on total surplus below `epsilon = 1e-9` with `max_iterations = 1000` as a recorded safety net (7h); candidates are never eliminated while they are no more than the open seats (7i); the rest of a tied set is ranked by the remaining tie-break rules (7g); totals within `tie_tolerance = 1e-6` of each other are tied everywhere totals are compared (7g). |
 
 ## 8. Audit Report
@@ -305,7 +309,7 @@ Audit records are stored in `AuditLogEntry` with `event_type`, JSON `payload`, t
 Observed election event emission in code includes:
 
 - Public: `election_started`, `election_end_extended`, `chain_head_checkpoint`, `election_closed`, `tally_round`, `tally_completed`, plus `rekor_attestation_disabled` and `rekor_attestation_failed` (empty payloads).
-- Private (managers only): `quorum_reached`, `ballot_submitted`, `election_credentials_delivered`, `election_anonymized`, `election_close_failed`, `tally_failed`.[^fn7][^fn38][^fn50][^fn66][^fn77][^fn78][^fn79][^fn80][^fn81][^fn85]
+- Private (managers only): `quorum_reached`, `ballot_submitted`, `election_credentials_delivered`, `election_anonymized`, `election_close_failed`, `tally_failed`, `election_auto_start_failed`, `election_auto_end_deferred_quorum` and `election_hidden`.[^fn7][^fn38][^fn50][^fn66][^fn77][^fn78][^fn79][^fn80][^fn81][^fn85]
 
 `tally_round` payload includes machine-verifiable round artifacts such as retention factors, retained totals, tie-break traces, exclusions, and generated audit/summary text.[^fn67]
 
@@ -421,6 +425,10 @@ The Rekor index is searched through the public instance's API, so a search can f
 |---|---|---|
 | `ELECTION_ELIGIBILITY_MIN_MEMBERSHIP_AGE_DAYS` | `0` in DEBUG, else `60` | Minimum membership age for vote eligibility cutoff. |
 | `ELECTION_FREEIPA_CIRCUIT_BREAKER_SECONDS` | `30` | Election FreeIPA circuit-breaker duration setting (seconds). |
+| `ELECTION_REKOR_ENDPOINT` | empty | Rekor server URL. Attestation is off unless both this and the signing key are set; an election started without them stays unattested and its audit log says so. |
+| `ELECTION_REKOR_SIGNING_KEY` | empty | Private key (PEM) that signs the attested messages; its public key is committed in `election_started` and its fingerprint is pinned in `verify-audit-log.py`. |
+| `ELECTION_REKOR_RETRY_COUNT` | `2` | Extra attempts per Rekor request within one attempt. |
+| `ELECTION_REKOR_TIMEOUT_SECONDS` | `5` | Timeout of each Rekor request. |
 | `ELECTION_REKOR_SWEEP_MAX_FAILURES` | `72` | Failed attestation attempts (hourly) after which the sweep abandons an audit entry. |
 | `ELECTION_REKOR_MAX_ENTRY_AGE_SECONDS` | `21600` (6 hours) | Age after which the sweep refuses to sign a start, close or tally entry (it logs ERROR instead). Keep it below the verifier's 7 hours. |
 | `ELECTION_RATE_LIMIT_BALLOT_VERIFY_LIMIT` | `30` | Max ballot-verify requests per verify window. |
@@ -498,104 +506,104 @@ Ballots in the published export appear in submission order, which is also chain 
 - Empty-election chain head: if no ballots are cast, the chain head equals the election genesis hash (for version 2, the manifest-derived one). Independent verifiers should account for this case when no ballot rows are present.[^fn41]
 - Quorum and closure: a manual close or tally with quorum unmet needs the explicit `confirm_without_quorum` confirmation (section 6); it is not silently allowed. Extension is a separate explicit action. `quorum_reached` is not in `public-audit.json`; auditors compute participation from the published ballots and the election's quorum setting.[^fn49][^fn51]
 
-[^fn1]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_services.py#L39
-[^fn2]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_services.py#L1033
-[^fn3]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_services.py#L288
-[^fn4]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_meek.py#L8 / https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_meek.py#L614
-[^fn5]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/urls.py#L68
-[^fn6]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/views_elections/edit.py#L731
-[^fn7]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/views_elections/edit.py#L502
-[^fn8]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/urls.py#L88
-[^fn9]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/views_elections/vote.py#L203
-[^fn10]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/views_elections/lifecycle.py#L147
-[^fn11]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_services.py#L897
-[^fn12]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_services.py#L974
-[^fn13]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_services.py#L293 / https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_services.py#L1048
-[^fn14]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/views_elections/audit.py#L45
-[^fn15]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/views_elections/audit.py#L55
-[^fn16]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_eligibility.py#L69
-[^fn17]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_eligibility.py#L98
-[^fn18]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_eligibility.py#L106
-[^fn19]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_eligibility.py#L146
-[^fn20]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_eligibility.py#L321
-[^fn21]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_eligibility.py#L268 / https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_eligibility.py#L297
-[^fn22]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_eligibility.py#L332 / https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_eligibility.py#L348
-[^fn23]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_eligibility.py#L460
-[^fn24]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/config/settings.py#L836
-[^fn25]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_eligibility.py#L537 / https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_eligibility.py#L540
-[^fn26]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/views_elections/vote.py#L89
-[^fn27]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/views_elections/vote.py#L99
-[^fn28]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/views_elections/vote.py#L108
-[^fn29]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/views_elections/vote.py#L32
-[^fn30]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_services.py#L557
-[^fn31]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_services.py#L42 / https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_services.py#L315
-[^fn32]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/models.py#L1438
-[^fn33]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/static/verify-ballot-hash.py#L66
-[^fn34]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_services.py#L590
-[^fn35]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_services.py#L601
-[^fn36]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_services.py#L637 / https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_services.py#L644
-[^fn37]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/models.py#L1391
-[^fn38]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_services.py#L659
-[^fn39]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/views_elections/vote.py#L192
-[^fn40]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_services.py#L372 / https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_services.py#L411
-[^fn41]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/tokens.py#L25
-[^fn42]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/tokens.py#L47
-[^fn43]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_services.py#L183
-[^fn44]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_services.py#L932
-[^fn45]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/static/verify-ballot-hash.py#L70
-[^fn46]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/static/verify-ballot-chain.py#L47
-[^fn47]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/models.py#L1134
-[^fn48]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_services.py#L498
-[^fn49]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_services.py#L528 / https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_services.py#L532
-[^fn50]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_services.py#L674
-[^fn51]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_services.py#L897
-[^fn52]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_meek.py#L617
-[^fn53]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_meek.py#L964
-[^fn54]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_meek.py#L88
-[^fn55]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_meek.py#L530
-[^fn56]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_meek.py#L921
-[^fn57]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_meek.py#L807
-[^fn58]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_meek.py#L687
-[^fn59]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_meek.py#L892 / https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_meek.py#L1076
-[^fn60]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_meek.py#L1004
-[^fn61]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_meek.py#L536 / https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_meek.py#L553
-[^fn62]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_meek.py#L548
-[^fn63]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_meek.py#L1017
-[^fn64]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_meek.py#L632
-[^fn65]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/models.py#L1450
-[^fn66]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_services.py#L941
-[^fn67]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_meek.py#L832
-[^fn68]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_services.py#L261 / https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_timestamping.py#L37
-[^fn69]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/views_elections/audit.py#L84 / https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/views_elections/audit.py#L87
-[^fn70]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/urls.py#L115
-[^fn71]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/views_elections/ballot_verify.py#L19 / https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/views_elections/ballot_verify.py#L26
-[^fn72]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/static/verify-ballot-chain.py#L146 / https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/static/verify-ballot-chain.py#L147
-[^fn73]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/config/settings.py#L450
-[^fn74]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/models.py#L1126
-[^fn75]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/models.py#L1109
-[^fn76]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_services.py#L72
-[^fn77]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_services.py#L813
-[^fn78]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_services.py#L1093
-[^fn79]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_services.py#L959
-[^fn80]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_services.py#L1073
-[^fn81]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_services.py#L959
-[^fn82]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/views_elections/vote.py#L132
-[^fn83]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/views_elections/vote.py#L132
-[^fn84]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_services.py#L72
-[^fn85]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_services.py#L108
-[^fn86]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_services.py#L397
-[^fn87]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/static/verify-ballot-hash.py#L32
-[^fn88]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/models.py#L1391
-[^fn89]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/models.py#L1362
-[^fn90]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/models.py#L1283
-[^fn91]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/views_elections/vote.py#L129
-[^fn92]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_services.py#L854 / https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_services.py#L862
-[^fn93]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/admin.py#L1522 / https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/admin.py#L1532
-[^fn94]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_services.py#L769
-[^fn95]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/models.py#L1385
-[^fn96]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/models.py#L1286
-[^fn98]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_services.py#L800
-[^fn99]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_services.py#L798
-[^fn100]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/models.py#L1199
-[^fn101]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_services.py#L990
-[^fn103]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/static/verify-audit-log.py#L32 / https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/static/verify-audit-log.py#L154
+[^fn1]: [elections_services.py](../../astra_app/core/elections_services.py), `ELECTION_TALLY_ALGORITHM_NAME` and `ELECTION_TALLY_ALGORITHM_VERSION`
+[^fn2]: [elections_services.py](../../astra_app/core/elections_services.py), `tally_election` (`result["algorithm"]`)
+[^fn3]: [elections_services.py](../../astra_app/core/elections_services.py), `build_public_audit_export` (the `algorithm` key)
+[^fn4]: [elections_meek.py](../../astra_app/core/elections_meek.py), `MEEK_DEFAULT_EPSILON` and `tally_meek` (`ctx.prec = 80`)
+[^fn5]: [urls.py](../../astra_app/core/urls.py), the `elections/...` routes
+[^fn6]: [views_elections/edit.py](../../astra_app/core/views_elections/edit.py), `election_edit`
+[^fn7]: [elections_services.py](../../astra_app/core/elections_services.py), `open_election_for_start` and `record_election_started`
+[^fn8]: [urls.py](../../astra_app/core/urls.py), route `election-vote`
+[^fn9]: [views_elections/vote.py](../../astra_app/core/views_elections/vote.py), `election_vote`
+[^fn10]: [views_elections/lifecycle.py](../../astra_app/core/views_elections/lifecycle.py), `election_conclude_api`
+[^fn11]: [elections_services.py](../../astra_app/core/elections_services.py), `close_election`
+[^fn12]: [elections_services.py](../../astra_app/core/elections_services.py), `tally_election`
+[^fn13]: [elections_services.py](../../astra_app/core/elections_services.py), `tally_election` and `cached_public_audit_export`
+[^fn14]: [views_elections/audit.py](../../astra_app/core/views_elections/audit.py), `election_public_ballots`
+[^fn15]: [views_elections/audit.py](../../astra_app/core/views_elections/audit.py), `election_public_audit`
+[^fn16]: [elections_eligibility.py](../../astra_app/core/elections_eligibility.py), `_election_reference_datetime`
+[^fn17]: [elections_eligibility.py](../../astra_app/core/elections_eligibility.py), `_membership_age_cutoff`
+[^fn18]: [elections_eligibility.py](../../astra_app/core/elections_eligibility.py), `_vote_bearing_memberships`
+[^fn19]: [elections_eligibility.py](../../astra_app/core/elections_eligibility.py), `_counts_at`
+[^fn20]: [elections_eligibility.py](../../astra_app/core/elections_eligibility.py), `eligible_voters_from_memberships`
+[^fn21]: [elections_eligibility.py](../../astra_app/core/elections_eligibility.py), `_freeipa_group_recursive_member_usernames`
+[^fn22]: [elections_eligibility.py](../../astra_app/core/elections_eligibility.py), `vote_weight_breakdown_for_username`
+[^fn23]: [elections_eligibility.py](../../astra_app/core/elections_eligibility.py), `election_committee_disqualification`
+[^fn24]: [config/settings.py](../../astra_app/config/settings.py), `FREEIPA_ELECTION_COMMITTEE_GROUP`
+[^fn25]: [elections_eligibility.py](../../astra_app/core/elections_eligibility.py), `eligible_nominator_usernames`
+[^fn26]: [views_elections/vote.py](../../astra_app/core/views_elections/vote.py), `election_vote_submit` (the signed-in user)
+[^fn27]: [views_elections/vote.py](../../astra_app/core/views_elections/vote.py), `election_vote_submit` (the Code of Conduct check)
+[^fn28]: [views_elections/vote.py](../../astra_app/core/views_elections/vote.py), `election_vote_submit` (the rate limit)
+[^fn29]: [views_elections/vote.py](../../astra_app/core/views_elections/vote.py), `_parse_vote_payload`
+[^fn30]: [elections_services.py](../../astra_app/core/elections_services.py), `submit_ballot`
+[^fn31]: [elections_services.py](../../astra_app/core/elections_services.py), `_sanitize_ranking` and `_MAX_RANKING_SIZE`
+[^fn32]: [models.py](../../astra_app/core/models.py), `Ballot.compute_hash`
+[^fn33]: [verify-ballot-hash.py](../../astra_app/core/static/verify-ballot-hash.py), `compute_ballot_hash`
+[^fn34]: [elections_services.py](../../astra_app/core/elections_services.py), `submit_ballot` (the nonce)
+[^fn35]: [elections_services.py](../../astra_app/core/elections_services.py), `submit_ballot` (the chain head)
+[^fn36]: [elections_services.py](../../astra_app/core/elections_services.py), `submit_ballot` (the replaced ballot)
+[^fn37]: [models.py](../../astra_app/core/models.py), `Ballot.superseded_by`
+[^fn38]: [elections_services.py](../../astra_app/core/elections_services.py), `submit_ballot` (the `ballot_submitted` entry)
+[^fn39]: [views_elections/vote.py](../../astra_app/core/views_elections/vote.py), `election_vote_submit` (the receipt in the response)
+[^fn40]: [elections_services.py](../../astra_app/core/elections_services.py), `send_vote_receipt_email`
+[^fn41]: [tokens.py](../../astra_app/core/tokens.py), `election_genesis_chain_hash`
+[^fn42]: [election_chain.py](../../astra_app/core/election_chain.py), `next_chain_hash` (version 1: [tokens.py](../../astra_app/core/tokens.py), `election_chain_next_hash`)
+[^fn43]: [elections_services.py](../../astra_app/core/elections_services.py), `build_public_ballots_export`
+[^fn44]: [elections_services.py](../../astra_app/core/elections_services.py), `close_election` (the chain head in `election_closed`)
+[^fn45]: [verify-ballot-hash.py](../../astra_app/core/static/verify-ballot-hash.py), `compute_ballot_hash`
+[^fn46]: [verify-ballot-chain.py](../../astra_app/core/static/verify-ballot-chain.py), `reconstruct_chain_order` and `verify_chain`
+[^fn47]: [models.py](../../astra_app/core/models.py), `Election.quorum`
+[^fn48]: [elections_services.py](../../astra_app/core/elections_services.py), `election_quorum_status`
+[^fn49]: [elections_services.py](../../astra_app/core/elections_services.py), `election_quorum_status` (the required counts)
+[^fn50]: [elections_services.py](../../astra_app/core/elections_services.py), `submit_ballot` (`_evaluate_quorum_after_commit`)
+[^fn51]: [elections_services.py](../../astra_app/core/elections_services.py), `require_quorum_or_confirmation`, used by `close_election` and `tally_election`
+[^fn52]: [elections_meek.py](../../astra_app/core/elections_meek.py), `tally_meek` (the quota)
+[^fn53]: [elections_meek.py](../../astra_app/core/elections_meek.py), `tally_meek` (the retention factor update)
+[^fn54]: [elections_meek.py](../../astra_app/core/elections_meek.py), `_distribute_votes`
+[^fn55]: [elections_meek.py](../../astra_app/core/elections_meek.py), `_distribute_votes`
+[^fn56]: [elections_meek.py](../../astra_app/core/elections_meek.py), `tally_meek` (election by exceeding the quota)
+[^fn57]: [elections_meek.py](../../astra_app/core/elections_meek.py), `tally_meek` (`apply_exclusions`)
+[^fn58]: [elections_meek.py](../../astra_app/core/elections_meek.py), `tally_meek` (`_tie_break_rules_trace`)
+[^fn59]: [elections_meek.py](../../astra_app/core/elections_meek.py), `tally_meek` (`_reorder_with_tie_breaks`, the `prefer_highest` argument)
+[^fn60]: [elections_meek.py](../../astra_app/core/elections_meek.py), `tally_meek` (the iteration limit, `iteration_limit_reached`)
+[^fn61]: [elections_meek.py](../../astra_app/core/elections_meek.py), `tally_meek` (input validation)
+[^fn62]: [elections_meek.py](../../astra_app/core/elections_meek.py), `tally_meek` (the empty candidate list)
+[^fn63]: [elections_meek.py](../../astra_app/core/elections_meek.py), `tally_meek` (remaining candidates against remaining seats)
+[^fn64]: [elections_meek.py](../../astra_app/core/elections_meek.py), `tally_meek` (`is_count_complete`)
+[^fn65]: [models.py](../../astra_app/core/models.py), `AuditLogEntry`
+[^fn66]: [elections_services.py](../../astra_app/core/elections_services.py), `close_election` (the `election_closed` entry)
+[^fn67]: [elections_meek.py](../../astra_app/core/elections_meek.py), `tally_meek` (the round data)
+[^fn68]: [elections_services.py](../../astra_app/core/elections_services.py), `build_public_audit_export`, and [elections_timestamping.py](../../astra_app/core/elections_timestamping.py), `get_public_payload`
+[^fn69]: [views_elections/audit.py](../../astra_app/core/views_elections/audit.py), `_audit_log_page`
+[^fn70]: [urls.py](../../astra_app/core/urls.py), route `election-audit-log`
+[^fn71]: [views_elections/ballot_verify.py](../../astra_app/core/views_elections/ballot_verify.py), `ballot_verify_api`
+[^fn72]: [verify-ballot-chain.py](../../astra_app/core/static/verify-ballot-chain.py), `verify_chain`
+[^fn73]: [config/settings.py](../../astra_app/config/settings.py), `ELECTION_ELIGIBILITY_MIN_MEMBERSHIP_AGE_DAYS`
+[^fn74]: [models.py](../../astra_app/core/models.py), `Election.Status`
+[^fn75]: [models.py](../../astra_app/core/models.py), `ElectionQuerySet.active`
+[^fn76]: [elections_services.py](../../astra_app/core/elections_services.py), `extend_election_end_datetime`
+[^fn77]: [elections_services.py](../../astra_app/core/elections_services.py), `anonymize_election` (the `election_anonymized` entry)
+[^fn78]: [elections_services.py](../../astra_app/core/elections_services.py), `tally_election` (the `tally_failed` entry, through `_record_election_failure`)
+[^fn79]: [elections_services.py](../../astra_app/core/elections_services.py), `close_election` (the `election_close_failed` entry, through `_record_election_failure`)
+[^fn80]: [elections_services.py](../../astra_app/core/elections_services.py), `tally_election` (the `tally_completed` entry)
+[^fn81]: [elections_services.py](../../astra_app/core/elections_services.py), `close_election` (the `election_close_failed` entry, through `_record_election_failure`)
+[^fn82]: [views_elections/vote.py](../../astra_app/core/views_elections/vote.py), `election_vote_submit` (the credential comparison)
+[^fn83]: [views_elections/vote.py](../../astra_app/core/views_elections/vote.py), `election_vote_submit` (the credential comparison)
+[^fn84]: [elections_services.py](../../astra_app/core/elections_services.py), `extend_election_end_datetime`
+[^fn85]: [elections_services.py](../../astra_app/core/elections_services.py), `extend_election_end_datetime` (the `election_end_extended` entry)
+[^fn86]: [elections_services.py](../../astra_app/core/elections_services.py), `send_vote_receipt_email` (the email context)
+[^fn87]: [verify-ballot-hash.py](../../astra_app/core/static/verify-ballot-hash.py), the "YOUR BALLOT DETAILS" block
+[^fn88]: [models.py](../../astra_app/core/models.py), `Ballot.superseded_by`
+[^fn89]: [models.py](../../astra_app/core/models.py), `VotingCredential.generate_public_id`
+[^fn90]: [models.py](../../astra_app/core/models.py), `VotingCredential.public_id`
+[^fn91]: [views_elections/vote.py](../../astra_app/core/views_elections/vote.py), `election_vote_submit` (the weight check)
+[^fn92]: [elections_services.py](../../astra_app/core/elections_services.py), `issue_credentials_at_start_transition`
+[^fn93]: [elections_services.py](../../astra_app/core/elections_services.py), `_issue_voting_credentials_from_memberships` (refuses unless the election is open)
+[^fn94]: [elections_services.py](../../astra_app/core/elections_services.py), `anonymize_election`
+[^fn95]: [models.py](../../astra_app/core/models.py), `Ballot.credential_public_id`
+[^fn96]: [models.py](../../astra_app/core/models.py), `VotingCredential.freeipa_username`
+[^fn98]: [elections_services.py](../../astra_app/core/elections_services.py), `anonymize_election` (`scrub_election_emails`)
+[^fn99]: [elections_services.py](../../astra_app/core/elections_services.py), `anonymize_election` (the credential update)
+[^fn100]: [models.py](../../astra_app/core/models.py), `Candidate.tiebreak_uuid`
+[^fn101]: [elections_services.py](../../astra_app/core/elections_services.py), `tally_election` (the candidates passed to the count)
+[^fn103]: [verify-audit-log.py](../../astra_app/core/static/verify-audit-log.py), `verify_audit_log`

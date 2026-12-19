@@ -106,8 +106,9 @@ Actions:
 1. Confirm whether the election is `closed` or `tallied`.
 2. Capture the error message.
 3. Do not modify data by hand.
-4. Retry tally once from the election admin UI.
-5. If it continues to fail, escalate to maintainers.
+4. Look the message up in the table under failure A of `elections-tally.md`. A refusal about the manifest or the start entry means the database was changed: do not retry, follow scenario 10.
+5. Otherwise retry tally once from the election admin UI.
+6. If it continues to fail, escalate to maintainers.
 
 ### 7) DDoS or abusive traffic
 Signals:
@@ -130,6 +131,23 @@ Actions:
 3. Point `DATABASE_URL` in `/etc/astra/astra.env` at the restored cluster, then `sudo systemctl start astra-app@1 astra-app@2`.
 4. Anything written after the restore time is lost: ballots, receipts and audit-log rows. For each open election, compare the ballot count with the audit log and Sentry or mail logs, decide with the governance stakeholders whether voters must re-vote, and extend the election to allow that.
 5. Keep the damaged cluster until the review is finished.
+
+### 9) Rekor unreachable, or an entry is not attested
+Signals: `Rekor attestation failed for audit entry id=...` or `rekor.stale_entry_not_attested` in the logs; a public "Public log attempt failed" row in the audit log.
+
+Actions:
+1. Voting, closing and tallying are never blocked by this. Do not delay a close for it.
+2. Check https://status.sigstore.dev and outbound HTTPS from the host. The hourly job retries each entry for about three days.
+3. A start, close or tally entry must be signed within 6 hours of the event. If the outage will last longer, decide with the governance stakeholders whether to raise `ELECTION_REKOR_MAX_ENTRY_AGE_SECONDS` (never beyond 7 hours, the verifier's limit) or to accept that this election will fail `verify-audit-log.py` and explain that publicly.
+4. Entries the sweep gave up on: once Rekor is back, reset their failure counter as described under "Rekor Transparency Log Attestation" in `meek-stv-elections.md`. Never delete a checkpoint row.
+
+### 10) The tally refuses because the manifest does not match, or a verifier reports `invalid`
+Actions:
+1. Treat as High. Do not retry the tally and do not edit rows to make the check pass.
+2. Preserve evidence: a database snapshot, the application logs, both public JSON files, the verifier output.
+3. Run the Rekor search by signer key ("Searching Rekor for a second close or tally" in `meek-stv-elections.md`). An entry signed by Astra's key that matches no published event is a possible forgery.
+4. Review who had write access to the database. Treat it like exposure of the signing key.
+5. Tell the governance stakeholders before publishing anything further about this election.
 
 ## Where to find logs
 - App: `journalctl -u astra-app@1 -u astra-app@2 --since "1 hour ago"` on the host (journald only keeps the current boot unless persistent journaling is configured; rsyslog may keep older lines in `/var/log/messages*`).

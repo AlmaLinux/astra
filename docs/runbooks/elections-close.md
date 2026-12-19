@@ -1,9 +1,9 @@
 # Elections runbook: close an election
 
 ## Purpose
-Close an open election so no further ballots can be submitted, and anonymize voting credentials.
+Close an open election so no further ballots can be submitted, anonymize voting credentials, and publish the ballots.
 
-Closing is an irreversible privacy action. Closing an election anonymizes credentials (sets `freeipa_username` to `NULL` on all credential rows) and scrubs election-related emails from the mail system.
+Closing is irreversible in two ways. It anonymizes credentials (sets `freeipa_username` to `NULL` on all credential rows) and scrubs election-related emails from the mail system. It also publishes: from the moment of close, the ballots ledger (every ranking with its weight, without names) and the public audit log are available to everyone, whether or not the election is tallied. For a small electorate read "Operator Guidance: Privacy in Small Elections" in `meek-stv-elections.md` before closing, not before tallying.
 
 ## Prerequisites
 - You have election admin permissions in Astra.
@@ -78,6 +78,7 @@ The private `election_anonymized` audit event (visible only to admins) records:
 4. Confirm the public ballots file exists: `/elections/<id>/public/ballots.json` redirects to the stored file
    (it is written right after the close commits; ballots are final at close). If it serves JSON directly instead,
    the storage write failed; the file is retried at tally, or run `manage.py regenerate_election_artifacts <id>`.
+5. Confirm the entry was attested. Download `/elections/<id>/public/audit.json` and check that the `election_closed` event has a `timestamping` block with a Rekor entry. If it has none, the hourly sweep retries; if it is still missing after 5 hours, treat it as an incident: after 6 hours the sweep refuses to sign it and the election is `invalid` for `verify-audit-log.py`.
 
 ## Rollback or abort guidance
 - Closing is not reversible.
