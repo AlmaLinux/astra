@@ -143,6 +143,41 @@ class ElectionRollPopulationTests(_CoreCategoriesTestCase):
             "Roll order must differ from credential order to prevent deanonymization.",
         )
 
+    # Credential id and created_at must not follow username order either: sorting the (never
+    # scrubbed) roll usernames and zipping them with the credential rows would re-link every
+    # voter to their ballots after close. With 30 voters a shuffle stays alphabetical with
+    # probability 1/30!.
+    def _issued_usernames(self, *, election: Election, order_by: str) -> list[str]:
+        return list(
+            VotingCredential.objects.filter(election=election)
+            .order_by(order_by)
+            .values_list("freeipa_username", flat=True)
+        )
+
+    def test_bulk_issue_is_not_in_username_order(self) -> None:
+        usernames = [f"voter{i:02d}" for i in range(30)]
+        election = self._make_election_and_members(usernames=usernames)
+
+        issue_credentials_at_start_transition(election=election)
+
+        for order_by in ("id", "created_at"):
+            with self.subTest(order_by=order_by):
+                self.assertNotEqual(self._issued_usernames(election=election, order_by=order_by), usernames)
+
+    def test_reissue_is_not_in_username_order(self) -> None:
+        usernames = [f"voter{i:02d}" for i in range(30)]
+        election = self._make_election_and_members(usernames=usernames)
+        VotingCredential.objects.create(
+            election=election, public_id="pre-existing", freeipa_username="voter00", weight=1
+        )
+
+        issue_credentials_at_start_transition(election=election)
+
+        # The pre-created row comes first; the rest went through the per-row path.
+        added = self._issued_usernames(election=election, order_by="id")[1:]
+        self.assertEqual(sorted(added), usernames[1:])
+        self.assertNotEqual(added, usernames[1:])
+
 
 class ElectionRollEligibleVotersApiTests(_CoreCategoriesTestCase):
     """The eligible voters API must use ElectionRoll for closed/tallied elections."""

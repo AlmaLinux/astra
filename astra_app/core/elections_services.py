@@ -854,6 +854,9 @@ def _issue_voting_credentials_from_memberships(
         election=election,
         require_fresh=True,
     )
+    # The list is sorted by username, and credential id/created_at would keep that order after
+    # the usernames are nulled at close, re-linking every voter to their ballots.
+    secrets.SystemRandom().shuffle(eligible)
 
     # Re-issue guard: if any credentials already exist (e.g. partial retry),
     # fall back to the safe per-row path that handles duplicates.

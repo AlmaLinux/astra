@@ -119,6 +119,8 @@ At close/tally time, Astra performs cleanup: election-linked credential and vote
 
 The post-close model keeps ballots, audit data, and credential rows, but username linkage is removed for non-open elections (`freeipa_username = NULL`). This removes the credential table as a post-close identity linkage surface.
 
+Credential rows are created in random (CSPRNG-shuffled) order, so their `id` and `created_at` do not reveal the username order that the voter roll keeps. Elections that were issued credentials before this change have credential rows in alphabetical username order: anyone with database access can sort the roll usernames and zip them with the credential rows, ordered by `id`, to link each voter to their ballots. Astra does not rewrite those rows, and database backups, dumps, WAL archives and replicas taken before the change keep that mapping until they age out.
+
 **System trust boundary:** ballot secrecy during the open voting window depends on access controls to the application database and credential table. This is an operational control, not a cryptographic one. The system does not implement cryptographic ballot unlinkability at submission time.
 
 ## 5. Ballot Chain Integrity
