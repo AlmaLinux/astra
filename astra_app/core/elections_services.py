@@ -11,6 +11,7 @@ from django.core.files.base import ContentFile
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Q, QuerySet, Sum
+from django.db.models.functions import TruncDay
 from django.http import HttpRequest
 from django.urls import reverse
 from django.utils import timezone
@@ -757,6 +758,8 @@ _ANONYMIZE_SCRUBBED_FIELDS: list[str] = [
     "Email:election_credentials_and_receipts",
     # Per-voter submit throttle rows (they carry the first submit time).
     f"RateLimitCounter:{VOTE_SUBMIT_RATE_LIMIT_SCOPE}",
+    # Exact submit time of every ballot, reduced to its date.
+    "Ballot.created_at",
 ]
 
 
@@ -773,6 +776,8 @@ def anonymize_election(*, election: Election) -> dict[str, int]:
       legacy composed credential emails (matched by vote-path + credential
       fragment in message body).
     - Vote-submit throttle rows for each credential holder.
+
+    - ``Ballot.created_at``: truncated to the UTC date.
 
     What is NOT scrubbed:
     - ``VotingCredential`` rows (public_id, weight) — retained.
@@ -800,6 +805,11 @@ def anonymize_election(*, election: Election) -> dict[str, int]:
         election=election,
         freeipa_username__isnull=False,
     ).update(freeipa_username=None)
+
+    # The exact submit time would let anyone with an outside record of when a voter was active
+    # match them to a ballot. Nothing reads more than the date; the append-only trigger allows
+    # exactly this truncation once the election is closed.
+    Ballot.objects.filter(election=election).update(created_at=TruncDay("created_at", tzinfo=datetime.UTC))
 
     emails_scrubbed = scrub_election_emails(election=election)
 

@@ -32,7 +32,7 @@ The following are explicitly **not** scrubbed:
 
 | Category | Why retained |
 |---|---|
-| `Ballot` rows (ranking, hashes, chain) | Required for tally and the public cryptographic audit trail. These rows are not linkable to a username after close, except by time: `Ballot.created_at` keeps its full timestamp (see the runbook section "Ballot Privacy Model"). |
+| `Ballot` rows (ranking, hashes, chain) | Required for tally and the public cryptographic audit trail. At close, `Ballot.created_at` is truncated to its UTC date, so these rows no longer carry the exact submit time (see the runbook section "Ballot Privacy Model"). |
 | `AuditLogEntry` records | Audit log is append-only and retained in full for accountability. |
 
 The private `election_anonymized` audit event (visible only to admins) records:

@@ -176,3 +176,79 @@ class BallotChainOrderTests(TestCase):
                     previous_chain_hash=a.previous_chain_hash,
                     chain_hash="e" * 64,
                 )
+
+
+class BallotCoarsenAtCloseTests(TestCase):
+    """Closing coarsens Ballot.created_at to the UTC date; nothing else may rewrite it."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        now = timezone.now()
+        self.election = Election.objects.create(
+            name="Coarsen election",
+            description="",
+            start_datetime=now - datetime.timedelta(days=1),
+            end_datetime=now + datetime.timedelta(days=1),
+            number_of_seats=1,
+            status=Election.Status.open,
+        )
+        self.candidate = Candidate.objects.create(
+            election=self.election,
+            freeipa_username="alice",
+            nominated_by="nominator",
+        )
+        self.credentials = [
+            VotingCredential.objects.create(
+                election=self.election,
+                public_id=f"cred-coarsen-{i}",
+                freeipa_username=f"voter{i}",
+                weight=1,
+            )
+            for i in range(2)
+        ]
+
+    def _submit_all(self) -> list[Ballot]:
+        return [
+            submit_ballot(
+                election=self.election,
+                credential_public_id=credential.public_id,
+                ranking=[self.candidate.id],
+            ).ballot
+            for credential in self.credentials
+        ]
+
+    def test_close_truncates_created_at_to_utc_midnight(self) -> None:
+        ballots = self._submit_all()
+        expected = [
+            b.created_at.astimezone(datetime.UTC).replace(hour=0, minute=0, second=0, microsecond=0) for b in ballots
+        ]
+
+        close_election(election=self.election)
+
+        actual = list(Ballot.objects.filter(election=self.election).order_by("id").values_list("created_at", flat=True))
+        self.assertEqual(actual, expected)
+
+    def test_close_keeps_chain_and_public_export_intact(self) -> None:
+        ballots = self._submit_all()
+        before = build_public_ballots_export(election=self.election)
+
+        close_election(election=self.election)
+
+        after = build_public_ballots_export(election=self.election)
+        self.assertEqual(after["ballots"], before["ballots"])
+        self.assertEqual(after["chain_head"], ballots[-1].chain_hash)
+
+    def test_created_at_cannot_be_rewritten_while_open(self) -> None:
+        (ballot, *_) = self._submit_all()
+
+        with self.assertRaises(DatabaseError):
+            with transaction.atomic():
+                Ballot.objects.filter(pk=ballot.pk).update(created_at=ballot.created_at.replace(hour=0, minute=0))
+
+    def test_closed_election_only_allows_truncation_of_created_at(self) -> None:
+        (ballot, *_) = self._submit_all()
+        close_election(election=self.election)
+
+        with self.assertRaises(DatabaseError):
+            with transaction.atomic():
+                Ballot.objects.filter(pk=ballot.pk).update(created_at=timezone.now())
