@@ -55,6 +55,20 @@ describe("UserProfileSummary", () => {
     expect(wrapper.find('a[href="https://example.com/feed.xml"]').text()).toBe("example.com/feed.xml");
   });
 
+  it("links a nickname stored without a server, as the server stores the default network", () => {
+    const wrapper = mount(UserProfileSummary, {
+      props: {
+        bootstrap: { ...bootstrap, irc_nicks: ["irc://alice"] } as UserProfileSummaryBootstrap,
+        chatConfig,
+        currentTimeLabel: "Thursday 12:00:00",
+        settingsProfileUrl: "/settings/?tab=profile",
+      },
+    });
+
+    expect(wrapper.find('a[href="irc://irc.libera.chat/alice,isnick"]').text()).toBe("alice");
+    expect(wrapper.text()).not.toContain("irc://alice");
+  });
+
   it("falls back to the placeholder icon when no avatar URL exists", () => {
     const wrapper = mount(UserProfileSummary, {
       props: { bootstrap, chatConfig, currentTimeLabel: "Thursday 12:00:00", settingsProfileUrl: "/settings/?tab=profile" },

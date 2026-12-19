@@ -18,7 +18,7 @@ export interface ChatRow {
 }
 
 // Lines starting with one of these are already in the stored form.
-const STORED_PREFIX: Record<ChatKind, RegExp> = {
+export const STORED_PREFIX: Record<ChatKind, RegExp> = {
   nickname: /^(mattermost|irc|matrix):/i,
   channel: /^(mattermost|irc|ircs|matrix):/i,
 };

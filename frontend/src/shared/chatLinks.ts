@@ -1,3 +1,5 @@
+import { parseChatLine, STORED_PREFIX, type ChatDefaults } from "./chatListCodec";
+
 export interface ChatLinkConfig {
   irc: {
     defaultServer: string;
@@ -21,6 +23,15 @@ export interface ChatLink {
 
 export type ChatKind = "nickname" | "channel";
 type ChatScheme = "irc" | "matrix" | "mattermost";
+
+function chatDefaults(config: ChatLinkConfig): ChatDefaults {
+  return {
+    mattermostServer: config.mattermost.defaultServer,
+    mattermostTeam: config.mattermost.defaultTeam,
+    ircServer: config.irc.defaultServer,
+    matrixServer: config.matrix.defaultServer,
+  };
+}
 
 interface BuildChatLinkOptions {
   kind: ChatKind;
@@ -131,81 +142,55 @@ function shouldExpandMattermostDisplay(
 }
 
 function buildNicknameLink(rawValue: string, config: ChatLinkConfig, schemeOverride?: string): ChatLink | null {
-  const parsedInput = parseChatInput(rawValue, "nickname", schemeOverride);
-  if (!parsedInput) {
+  const value = String(rawValue || "").trim();
+  if (!value) {
     return null;
   }
+  // A stored `scheme://...` line is read by the list editor's codec, the one parser of the stored
+  // format, and linked from the short form it yields.
+  if (STORED_PREFIX.nickname.test(value)) {
+    const row = parseChatLine("nickname", value, chatDefaults(config));
+    return row ? buildNicknameLink(row.value, config, row.scheme) : null;
+  }
 
-  const { value, parsedUrl, scheme } = parsedInput;
+  const scheme = normalizeScheme(schemeOverride, "nickname", value);
   const defaults = getSchemeDefaults(config, scheme);
 
   let nick = "";
   let server = "";
   let team = "";
 
-  if (parsedUrl) {
-    const path = parsedUrl.path.replace(/^\//, "");
-    const parts = path.split("/").filter(Boolean);
-    const serverFromUrl = parsedUrl.host.trim();
-
-    if (scheme === "mattermost") {
-      if (parts.length >= 2) {
-        team = parts[0] || "";
-        if (parts.length >= 3 && parts[1] === "messages" && parts[2]?.startsWith("@")) {
-          nick = parts[2].replace(/^@/, "");
-        } else {
-          nick = parts[1] || "";
-        }
-        server = serverFromUrl || defaults.defaultServer;
-      } else if (parts.length === 1) {
-        nick = parts[0] || "";
-        server = serverFromUrl || defaults.defaultServer;
-      } else {
-        nick = serverFromUrl;
-        server = defaults.defaultServer;
-      }
+  const cleaned = value.replace(/^@/, "").trim();
+  if (scheme === "matrix" && cleaned.includes(":")) {
+    const index = cleaned.lastIndexOf(":");
+    nick = cleaned.slice(0, index);
+    server = cleaned.slice(index + 1);
+  } else if (scheme === "mattermost" && cleaned.includes(":")) {
+    const parts = cleaned.split(":").filter(Boolean);
+    if (parts.length >= 3) {
+      nick = parts[0] || "";
+      team = parts.at(-1) || "";
+      server = parts.slice(1, -1).join(":");
     } else {
-      nick = path;
-      server = serverFromUrl || defaults.defaultServer;
-    }
-
-    if (!nick && parsedUrl.fragment) {
-      nick = parsedUrl.fragment.replace(/^[@#]/, "");
-    }
-    nick = nick.replace(/^@/, "").trim();
-  } else {
-    const cleaned = value.replace(/^@/, "").trim();
-    if (scheme === "matrix" && cleaned.includes(":")) {
       const index = cleaned.lastIndexOf(":");
       nick = cleaned.slice(0, index);
       server = cleaned.slice(index + 1);
-    } else if (scheme === "mattermost" && cleaned.includes(":")) {
-      const parts = cleaned.split(":").filter(Boolean);
-      if (parts.length >= 3) {
-        nick = parts[0] || "";
-        team = parts.at(-1) || "";
-        server = parts.slice(1, -1).join(":");
-      } else {
-        const index = cleaned.lastIndexOf(":");
-        nick = cleaned.slice(0, index);
-        server = cleaned.slice(index + 1);
-      }
-    } else if (cleaned.includes(":")) {
-      const index = cleaned.indexOf(":");
-      nick = cleaned.slice(0, index);
-      server = cleaned.slice(index + 1);
-    } else if (cleaned.includes("@")) {
-      const index = cleaned.indexOf("@");
-      nick = cleaned.slice(0, index);
-      server = cleaned.slice(index + 1);
-    } else {
-      nick = cleaned;
     }
+  } else if (cleaned.includes(":")) {
+    const index = cleaned.indexOf(":");
+    nick = cleaned.slice(0, index);
+    server = cleaned.slice(index + 1);
+  } else if (cleaned.includes("@")) {
+    const index = cleaned.indexOf("@");
+    nick = cleaned.slice(0, index);
+    server = cleaned.slice(index + 1);
+  } else {
+    nick = cleaned;
+  }
 
-    server = server.trim() || defaults.defaultServer;
-    if (scheme === "mattermost" && !team) {
-      team = defaults.defaultTeam;
-    }
+  server = server.trim() || defaults.defaultServer;
+  if (scheme === "mattermost" && !team) {
+    team = defaults.defaultTeam;
   }
 
   nick = nick.trim();
