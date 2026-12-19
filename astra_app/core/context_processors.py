@@ -3,7 +3,6 @@ from email.utils import parseaddr
 import sentry_sdk
 from django.conf import settings
 from django.templatetags.static import static
-from django.urls import reverse
 
 from core.build_info import get_build_sha
 from core.freeipa.utils import normalize_freeipa_name
@@ -51,7 +50,8 @@ def build_info(_request) -> dict[str, object]:
             "tracesSampleRate": settings.SENTRY_TRACES_SAMPLE_RATE,
             "replaysSessionSampleRate": settings.SENTRY_REPLAY_SESSION_SAMPLE_RATE,
             "replaysOnErrorSampleRate": settings.SENTRY_REPLAY_ON_ERROR_SAMPLE_RATE,
-            "tunnel": reverse("sentry-browser-tunnel"),
+            # Served by Caddy, which forwards it to Sentry (infra/systemd/Caddyfile.j2).
+            "tunnel": "/_ci/envelope/",
         }
         sentry_trace = sentry_sdk.get_traceparent() or ""
         sentry_baggage = sentry_sdk.get_baggage() or ""

@@ -132,7 +132,6 @@ SENTRY_TRACES_SAMPLE_RATE = _env_float("SENTRY_TRACES_SAMPLE_RATE", default=1.0)
 SENTRY_PROFILES_SAMPLE_RATE = _env_float("SENTRY_PROFILES_SAMPLE_RATE", default=1.0)
 SENTRY_REPLAY_SESSION_SAMPLE_RATE = _env_float("SENTRY_REPLAY_SESSION_SAMPLE_RATE", default=1.0)
 SENTRY_REPLAY_ON_ERROR_SAMPLE_RATE = _env_float("SENTRY_REPLAY_ON_ERROR_SAMPLE_RATE", default=1.0)
-MAX_SENTRY_ENVELOPE_BYTES = _env_int("MAX_SENTRY_ENVELOPE_BYTES", default=5 * 1024 * 1024)
 if _sentry_dsn:
     import sentry_sdk
     from sentry_sdk.integrations.django import DjangoIntegration
@@ -1189,9 +1188,6 @@ LOGGING = {
         'hetrix_access': {
             '()': 'config.logging_filters.HetrixAccessFilter',
         },
-        'quiet_request_paths': {
-            '()': 'config.logging_filters.QuietRequestPathFilter',
-        },
         'request_context': {
             '()': 'config.logging_filters.RequestContextFilter',
         },
@@ -1221,14 +1217,14 @@ LOGGING = {
         'core': {
             'handlers': ['console'],
             'level': 'DEBUG' if DEBUG else 'INFO',
-            'filters': ['request_context', 'quiet_request_paths'],
+            'filters': ['request_context'],
             'propagate': False,
         },
         # Structured app-level access logs enriched with request/user context.
         'astra.access': {
             'handlers': ['access_console'],
             'level': 'INFO',
-            'filters': ['health_endpoint', 'hetrix_access', 'request_context', 'quiet_request_paths'],
+            'filters': ['health_endpoint', 'hetrix_access', 'request_context'],
             'propagate': False,
         },
         # WeasyPrint logs every rendering step at INFO; only keep problems (e.g. missing assets).
@@ -1248,14 +1244,14 @@ LOGGING = {
         'django.request': {
             'handlers': ['console'],
             'level': 'DEBUG',
-            'filters': ['request_context', 'quiet_request_paths'],
+            'filters': ['request_context'],
             'propagate': False,
         },
         # Access logs from `runserver`.
         'django.server': {
             'handlers': ['console'],
             'level': 'WARNING',
-            'filters': ['health_endpoint', 'hetrix_access', 'request_context', 'quiet_request_paths'],
+            'filters': ['health_endpoint', 'hetrix_access', 'request_context'],
             'propagate': False,
         },
         # Django security events
