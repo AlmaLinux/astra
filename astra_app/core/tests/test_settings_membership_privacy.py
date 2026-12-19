@@ -3,6 +3,7 @@ import json
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import requests
 from django.core.cache import cache
 from django.core.management import call_command
 from django.db import IntegrityError
@@ -255,7 +256,7 @@ class SelfServiceMembershipPrivacyTests(TestCase):
         self.assertEqual(self._json(response), {"ok": True})
         self.assertFalse(Membership.objects.filter(target_username="alice").exists())
 
-    def test_membership_termination_reauth_failure_logs_exception_object(self) -> None:
+    def test_membership_termination_reauth_outage_is_not_reported_as_a_wrong_password(self) -> None:
         self._create_active_individual_membership()
 
         request = self._terminate_request(
@@ -267,23 +268,19 @@ class SelfServiceMembershipPrivacyTests(TestCase):
             REMOTE_ADDR="198.51.100.20",
         )
 
-        reauth_error = RuntimeError("reauth down")
+        reauth_error = requests.exceptions.ConnectionError("reauth down")
         with (
             patch("core.views_settings._get_freeipa_client", autospec=True, side_effect=reauth_error),
-            patch("core.views_settings.logger.info") as info_mock,
+            self.assertLogs("core.views_settings", "ERROR") as logs,
         ):
             response = views_settings.settings_membership_terminate_api(request, membership_type_code="individual")
 
-        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.status_code, 503)
         self.assertEqual(
             self._json(response),
-            {"ok": False, "errors": {"current_password": ["Unable to verify your current password."]}},
+            {"ok": False, "errors": {"__all__": ["Unable to verify your current password right now. Please try again later."]}},
         )
-        info_mock.assert_called_once_with(
-            "Reauthentication failed username=%s error=%s",
-            "alice",
-            reauth_error,
-        )
+        self.assertIn("Reauthentication failed", "\n".join(logs.output))
         self.assertTrue(Membership.objects.filter(target_username="alice", membership_type_id="individual").exists())
 
     def test_membership_termination_reports_partial_failure_after_ipa_removal(self) -> None:
@@ -547,7 +544,7 @@ class SelfServiceMembershipPrivacyTests(TestCase):
             {"ok": False, "error": "Unable to cancel your account deletion request right now."},
         )
 
-    def test_account_deletion_request_reauth_failure_logs_exception_object(self) -> None:
+    def test_account_deletion_request_reauth_outage_is_not_reported_as_a_wrong_password(self) -> None:
         request = self._api_post(
             reverse("api-settings-account-deletion-request"),
             {
@@ -559,24 +556,20 @@ class SelfServiceMembershipPrivacyTests(TestCase):
             REMOTE_ADDR="198.51.100.21",
         )
 
-        reauth_error = RuntimeError("reauth down")
+        reauth_error = requests.exceptions.ConnectionError("reauth down")
         with (
             patch("core.views_settings._allow_destructive_action", autospec=True, return_value=True),
             patch("core.views_settings._get_freeipa_client", autospec=True, side_effect=reauth_error),
-            patch("core.views_settings.logger.info") as info_mock,
+            self.assertLogs("core.views_settings", "ERROR") as logs,
         ):
             response = views_settings.settings_account_deletion_request_api(request)
 
-        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.status_code, 503)
         self.assertEqual(
             self._json(response),
-            {"ok": False, "errors": {"current_password": ["Unable to verify your current password."]}},
+            {"ok": False, "errors": {"__all__": ["Unable to verify your current password right now. Please try again later."]}},
         )
-        info_mock.assert_called_once_with(
-            "Reauthentication failed username=%s error=%s",
-            "alice",
-            reauth_error,
-        )
+        self.assertIn("Reauthentication failed", "\n".join(logs.output))
 
     def test_account_deletion_request_schedules_reason_cleanup_when_closed(self) -> None:
         from core.models import AccountDeletionRequest  # noqa: PLC0415

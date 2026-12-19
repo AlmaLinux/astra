@@ -631,13 +631,16 @@ def _reauthenticate(request: HttpRequest, form: forms.Form, *, password_field: s
     password = form.cleaned_data[password_field] + _normalize_str(form.cleaned_data.get("otp"))
     try:
         _get_freeipa_client(username, password)
-    except Exception as error:
-        logger.info("Reauthentication failed username=%s error=%s", username, error)
-        # Every error is reported alike, but only a rejected password counts as a guess.
-        if isinstance(error, (exceptions.InvalidSessionPassword, exceptions.Unauthorized)):
-            record_password_failure(request, username)
+    except (exceptions.InvalidSessionPassword, exceptions.Unauthorized) as error:
+        logger.info("Reauthentication rejected username=%s error=%s", username, error)
+        record_password_failure(request, username)
         form.add_error(password_field, "Unable to verify your current password.")
         return form_errors_response(form)
+    except Exception:
+        # An outage must not read as a wrong password: the user would retry and burn the guess budget.
+        logger.exception("Reauthentication failed username=%s", username, extra=current_exception_log_fields())
+        form.add_error(None, "Unable to verify your current password right now. Please try again later.")
+        return form_errors_response(form, status=503)
     return None
 
 

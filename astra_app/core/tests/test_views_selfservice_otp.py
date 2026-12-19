@@ -118,16 +118,19 @@ class SettingsOTPViewTests(_SettingsRequestMixin, TestCase):
         self.assertEqual(reauth_client.call_count, 2)
 
     @override_settings(**FREEIPA_TEST_SETTINGS)
-    def test_otp_add_api_reports_reauth_error_as_password_field_error(self):
+    def test_otp_add_api_reports_a_reauth_outage_as_a_form_error_not_a_wrong_password(self):
         request = self._post({"add-description": "my phone", "add-password": "pw"})
 
-        with patch("core.views_settings._get_freeipa_client", autospec=True, side_effect=RuntimeError("ipa down")):
+        with (
+            patch("core.views_settings._get_freeipa_client", autospec=True, side_effect=RuntimeError("ipa down")),
+            self.assertLogs("core.views_settings", "ERROR"),
+        ):
             response = views_settings.settings_otp_add_api(request)
 
-        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.status_code, 503)
         self.assertEqual(
             self._json(response)["errors"],
-            {"password": ["Unable to verify your current password."]},
+            {"__all__": ["Unable to verify your current password right now. Please try again later."]},
         )
 
     @override_settings(**FREEIPA_TEST_SETTINGS)
