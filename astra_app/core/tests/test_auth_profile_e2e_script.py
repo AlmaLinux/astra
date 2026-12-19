@@ -579,7 +579,7 @@ class AuthProfileE2EScriptTests(unittest.TestCase):
         self.assertLess(startup_index, rebuild_index)
         self.assertLess(rebuild_index, ready_index)
         self.assertFalse(any("auth_profile_reset" in line for line in log_lines), log_lines)
-        self.assertFalse(any(line == "npm\trun e2e:auth-profile" for line in log_lines), log_lines)
+        self.assertNotIn("npm\trun e2e:auth", log_lines)
 
     def test_up_no_rebuild_starts_stack_without_recreating_web_service(self) -> None:
         env, log_path = self._make_fake_environment(ps_output="")
@@ -622,7 +622,7 @@ class AuthProfileE2EScriptTests(unittest.TestCase):
         auth_reset_index = next(index for index, line in enumerate(log_lines) if "auth_profile_reset" in line)
 
         self.assertLess(rebuild_index, auth_reset_index)
-        self.assertFalse(any(line == "npm\trun e2e:auth-profile" for line in log_lines), log_lines)
+        self.assertNotIn("npm\trun e2e:auth", log_lines)
 
     def test_reset_no_rebuild_reuses_stack_without_recreating_web_service(self) -> None:
         env, log_path = self._make_fake_environment(ps_output="astra-e2e_web_1\n")

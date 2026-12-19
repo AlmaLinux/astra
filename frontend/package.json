@@ -1,5 +1,5 @@
 {
-  "name": "astra-membership-requests-frontend",
+  "name": "astra-frontend",
   "version": "0.7.0",
   "private": true,
   "type": "module",
@@ -9,7 +9,6 @@
     "e2e": "playwright test --project=chromium",
     "e2e:raw": "playwright test",
     "e2e:auth": "playwright test e2e/auth --project=chromium",
-    "e2e:auth-profile": "playwright test e2e/auth --project=chromium",
     "e2e:membership-committee": "playwright test e2e/membership/committee-queue.spec.ts --project=chromium",
     "e2e:membership-invitations": "playwright test e2e/membership/account-invitations.spec.ts --project=chromium",
     "e2e:membership-minutes": "playwright test e2e/membership/minutes-generator.spec.ts --project=chromium",
@@ -23,7 +22,6 @@
     "e2e:reports-admin": "playwright test e2e/reports-admin.spec.ts --project=chromium",
     "e2e:membership-self-service": "playwright test e2e/membership/self-service-entry.spec.ts e2e/membership/self-service-detail.spec.ts --project=chromium",
     "e2e:theme": "playwright test e2e/theme/colour-mode.spec.ts --project=chromium",
-    "e2e:wave1": "playwright test e2e/auth --project=chromium",
     "e2e:install": "playwright install chromium",
     "lint": "eslint .",
     "test": "vitest run",

@@ -96,8 +96,6 @@ services:
       - DJANGO_VITE_DEV_MODE=True
       - DJANGO_VITE_DEV_SERVER_HOST=localhost
       - DJANGO_VITE_DEV_SERVER_PORT=${DJANGO_VITE_DEV_SERVER_PORT:-5173}
-      - DJANGO_VITE_DEV_SERVER_HEALTHCHECK_HOST=vite
-      - DJANGO_VITE_DEV_SERVER_HEALTHCHECK_PORT=5173
       - SECRET_KEY=dev_secret_key
       # Error reporting (Bugsink is Sentry-compatible). Get the DSN from Bugsink UI.
       # - SENTRY_DSN=http://fed1fa2cb35545a0873e5a36b5865bb8@bugsink:8080/1
