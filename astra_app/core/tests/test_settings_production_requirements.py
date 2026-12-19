@@ -59,11 +59,22 @@ class TestSettingsProductionRequirements(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("DATABASE_URL or DATABASE_HOST must be set in production", result.stderr)
 
-    def test_database_host_path_enforces_tls_outside_debug(self) -> None:
+    def test_database_host_path_verifies_the_server_certificate_outside_debug(self) -> None:
         result = _run_settings("print(settings.DATABASES['default']['OPTIONS'])")
 
         self.assertEqual(result.returncode, 0, msg=result.stderr)
-        self.assertEqual(result.stdout.strip().splitlines()[-1], "{'sslmode': 'require'}")
+        # The bundle path is where the Dockerfile's runtime stage installs the RDS CA bundle.
+        self.assertEqual(
+            result.stdout.strip().splitlines()[-1],
+            "{'sslmode': 'verify-full', 'sslrootcert': '/etc/ssl/rds/global-bundle.pem'}",
+        )
+
+    def test_database_keeps_libpq_default_in_debug(self) -> None:
+        # Dev and E2E use the compose Postgres, which has no TLS and no CA bundle.
+        result = _run_settings("print(settings.DATABASES['default']['OPTIONS'])", DEBUG="1")
+
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        self.assertEqual(result.stdout.strip().splitlines()[-1], "{'sslmode': 'prefer'}")
 
     def test_database_sslmode_and_root_cert_come_from_env(self) -> None:
         result = _run_settings(
@@ -86,7 +97,10 @@ class TestSettingsProductionRequirements(unittest.TestCase):
         )
 
         self.assertEqual(result.returncode, 0, msg=result.stderr)
-        self.assertEqual(result.stdout.strip().splitlines()[-1], "{'sslmode': 'verify-ca'}")
+        self.assertEqual(
+            result.stdout.strip().splitlines()[-1],
+            "{'sslmode': 'verify-ca', 'sslrootcert': '/etc/ssl/rds/global-bundle.pem'}",
+        )
 
     def test_hsts_defaults_to_one_year(self) -> None:
         result = _run_settings("print(settings.SECURE_HSTS_SECONDS)")

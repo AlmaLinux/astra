@@ -1,4 +1,4 @@
-# Stages: base -> build-base -> {resolve-deps, builder, dev}; base -> runtime (the production image).
+# Stages: base -> build-base -> {resolve-deps, builder, dev}; base -> rds-ca; base -> runtime (the production image).
 # The production image keeps no compilers, git, node or dev tools, and runs as an unprivileged user.
 FROM python:3.15-slim@sha256:5983850b940f437e4bd323858be75fbdcca783d988d0101e4de0b7f4c56d74f5 AS base
 
@@ -85,6 +85,15 @@ RUN cd astra_app && python manage.py collectstatic --noinput
 # Compile now: the runtime filesystem is read-only, so Python could not cache bytecode there.
 RUN python -m compileall -q astra_app
 
+# AWS's global RDS CA bundle, so the app can verify the database server (sslmode=verify-full; see
+# DATABASE_SSLMODE in settings.py). AWS rotates CAs and republishes the file under the same URL, so
+# the checksum is pinned: a changed bundle fails the build until someone has reviewed it and bumped
+# RDS_CA_SHA256 (procedure in infra/README.md, "Database TLS").
+FROM base AS rds-ca
+ARG RDS_CA_URL=https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem
+ARG RDS_CA_SHA256=90a6f1a7978a1b1b096dca6c57511ca48d3b8cf052f8e704baf358f34ea2f21b
+RUN python -c "import hashlib, sys, urllib.request; data = urllib.request.urlopen(sys.argv[1], timeout=60).read(); digest = hashlib.sha256(data).hexdigest(); assert digest == sys.argv[2], f'RDS CA bundle checksum {digest} does not match RDS_CA_SHA256'; open('/rds-global-bundle.pem', 'wb').write(data)" "$RDS_CA_URL" "$RDS_CA_SHA256"
+
 FROM base AS runtime
 
 ARG ASTRA_BUILD_SHA=""
@@ -99,6 +108,8 @@ ENV PYTHONDONTWRITEBYTECODE=1
 WORKDIR /app/astra_app
 
 COPY --from=builder /opt/venv /opt/venv
+# Root-owned and read-only for the unprivileged `astra` user.
+COPY --from=rds-ca --chmod=0644 /rds-global-bundle.pem /etc/ssl/rds/global-bundle.pem
 COPY --from=builder /app/astra_app/astra_app astra_app
 COPY --from=builder /app/astra_app/frontend/dist frontend/dist
 # Served by core.views_static from BASE_DIR.parent/docs.

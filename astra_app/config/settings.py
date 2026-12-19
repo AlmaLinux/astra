@@ -475,12 +475,12 @@ DATABASES = {
 DATABASES["default"]["CONN_MAX_AGE"] = _env_int("DATABASE_CONN_MAX_AGE", default=0 if DEBUG else 60)
 # Revalidate a reused connection (the server may have restarted or timed it out).
 DATABASES["default"]["CONN_HEALTH_CHECKS"] = True
-# libpq's own default (prefer) silently accepts an unencrypted connection. `require` encrypts
-# without checking the server certificate; use `verify-full` plus DATABASE_SSLROOTCERT (the RDS
-# CA bundle) once that bundle is available to the app. Options in DATABASE_URL win.
+# libpq's own default (prefer) silently accepts an unencrypted connection. Outside DEBUG, verify the
+# server certificate against the AWS RDS CA bundle that the Dockerfile's runtime stage installs. DEBUG
+# (dev, E2E) talks to the compose Postgres, which has no TLS. Options in DATABASE_URL win.
 _database_options = DATABASES["default"].setdefault("OPTIONS", {})
-_database_options.setdefault("sslmode", _env_str("DATABASE_SSLMODE", default="prefer" if DEBUG else "require"))
-_database_sslrootcert = _env_str("DATABASE_SSLROOTCERT", default=None)
+_database_options.setdefault("sslmode", _env_str("DATABASE_SSLMODE", default="prefer" if DEBUG else "verify-full"))
+_database_sslrootcert = _env_str("DATABASE_SSLROOTCERT", default=None if DEBUG else "/etc/ssl/rds/global-bundle.pem")
 if _database_sslrootcert:
     _database_options.setdefault("sslrootcert", _database_sslrootcert)
 
