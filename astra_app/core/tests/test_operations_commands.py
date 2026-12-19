@@ -7,8 +7,8 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import TestCase, override_settings
 from django.utils import timezone
-from post_office.models import Email
 from post_office.models import STATUS as PostOfficeStatus
+from post_office.models import Email
 
 from core import mail_progress
 from core.freeipa.user import FreeIPAUser

@@ -5,8 +5,7 @@ Description=Run Astra queued email sender frequently
 OnBootSec=30s
 OnUnitActiveSec=10s
 AccuracySec=1s
-Persistent=true
-Unit=astra-send-queued-mail.service
+Unit=astra-manage@send_queued_mail.service
 
 [Install]
 WantedBy=timers.target

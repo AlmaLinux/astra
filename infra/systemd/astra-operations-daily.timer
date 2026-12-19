@@ -1,0 +1,10 @@
+[Unit]
+Description=Run Astra daily operations
+
+[Timer]
+OnCalendar=*-*-* 00:01:00
+Persistent=true
+Unit=astra-manage@operations_daily.service
+
+[Install]
+WantedBy=timers.target

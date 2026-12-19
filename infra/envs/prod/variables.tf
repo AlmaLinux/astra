@@ -205,29 +205,3 @@ variable "django_migrate_retries" {
   description = "How many times to retry migrations on startup."
   default     = 30
 }
-
-variable "cron_jobs" {
-  type = list(object({
-    name    = string
-    command = string
-    minute  = optional(string)
-    hour    = optional(string)
-    day     = optional(string)
-    month   = optional(string)
-    weekday = optional(string)
-  }))
-  description = "Cron jobs to configure on the host."
-  default = [
-    {
-      name    = "operations-hourly"
-      minute  = "0"
-      command = "podman exec astra-app-1 python manage.py operations_hourly"
-    },
-    {
-      name    = "operations-daily"
-      minute  = "0"
-      hour    = "0"
-      command = "podman exec astra-app-1 python manage.py operations_daily"
-    }
-  ]
-}

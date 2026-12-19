@@ -1,0 +1,10 @@
+[Unit]
+Description=Run Astra weekly operations
+
+[Timer]
+OnCalendar=Wed *-*-* 00:05:00
+Persistent=true
+Unit=astra-manage@operations_weekly.service
+
+[Install]
+WantedBy=timers.target

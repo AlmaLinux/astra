@@ -57,9 +57,16 @@ locals {
     "${path.module}/../../systemd/Caddyfile.j2",
     "${path.module}/../../systemd/astra.env.example",
     "${path.module}/../../systemd/caddy.env",
+    "${path.module}/../../systemd/astra-manage@.service",
+    "${path.module}/../../systemd/astra-manage-failed@.service",
+    "${path.module}/../../systemd/astra-operations-hourly.timer",
+    "${path.module}/../../systemd/astra-operations-daily.timer",
+    "${path.module}/../../systemd/astra-operations-weekly.timer",
+    "${path.module}/../../systemd/astra-send-queued-mail.timer",
     "${path.module}/../../ansible/files/deploy-prod.sh",
     "${path.module}/../../ansible/files/rollback-prod.sh",
     "${path.module}/../../ansible/files/deploy-prod-sha.sh",
+    "${path.module}/../../ansible/files/astra-manage.sh",
   ]
   ansible_hash = sha256(join("", [for path in local.ansible_files : filesha256(path)]))
 }
@@ -254,7 +261,6 @@ resource "null_resource" "configure_instance" {
     config_hash   = local.ansible_hash
     app_image     = var.app_image
     caddy_image   = var.caddy_image
-    cron_jobs     = jsonencode(var.cron_jobs)
     s3_bucket     = var.s3_bucket_name
     s3_domain     = local.s3_domain
     allowed_hosts = jsonencode(var.allowed_hosts)
@@ -315,7 +321,6 @@ ansible-playbook \
     django_migrate_retries = var.django_migrate_retries
 })}' \
   -e "ansible_ssh_common_args='-o UserKnownHostsFile=${local.ansible_known_hosts_path} -o StrictHostKeyChecking=yes'" \
-  -e '${jsonencode({ astra_cron_jobs = var.cron_jobs })}' \
   '${abspath(path.module)}/../../ansible/astra_ec2.yml'
 EOT
 }

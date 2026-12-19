@@ -1,0 +1,8 @@
+[Unit]
+Description=Report that astra-manage@%i failed
+
+# Started by OnFailure= of astra-manage@.service. Logs at error priority so the failure
+# stands out in the journal; add a drop-in (ExecStart=) here to notify someone.
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/logger -p user.err -t astra-manage "astra-manage@%i.service failed; see: journalctl -u astra-manage@%i.service"

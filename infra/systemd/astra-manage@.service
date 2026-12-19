@@ -1,0 +1,13 @@
+[Unit]
+Description=Astra manage.py %i
+After=astra-app@1.service astra-app@2.service
+OnFailure=astra-manage-failed@%i.service
+
+[Service]
+Type=oneshot
+# Output goes to the journal under this tag: journalctl -t astra-<command>
+SyslogIdentifier=astra-%i
+TimeoutStartSec=1h
+ExecStart=/usr/local/bin/astra-manage.sh %i
+User=root
+Group=root

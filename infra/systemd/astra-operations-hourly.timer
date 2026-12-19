@@ -1,0 +1,10 @@
+[Unit]
+Description=Run Astra hourly operations
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+Unit=astra-manage@operations_hourly.service
+
+[Install]
+WantedBy=timers.target

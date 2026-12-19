@@ -29,13 +29,20 @@
     freeipa_service_user_value: "{{ freeipa_service_user | default('') }}"
     freeipa_service_password_value: "{{ freeipa_service_password | default('') }}"
     secret_key_value: "{{ secret_key | default('') }}"
-    django_auto_migrate_value: "{{ django_auto_migrate | default(true) }}"
+    django_auto_migrate_value: "{{ django_auto_migrate | default(false) }}"
     django_migrate_retries_value: "{{ django_migrate_retries | default(30) }}"
     s3_bucket_name_value: "{{ s3_bucket_name | default('') }}"
     s3_domain_value: "{{ s3_domain | default('') }}"
     s3_endpoint_url_value: "{{ s3_endpoint_url | default('') }}"
     s3_region_name_value: "{{ s3_region_name | default('') }}"
-    astra_cron_jobs_value: "{{ astra_cron_jobs | default([]) }}"
+    # Units that run the scheduled manage.py jobs (see infra/README.md, "Scheduled jobs").
+    astra_scheduled_units:
+      - astra-manage@.service
+      - astra-manage-failed@.service
+      - astra-operations-hourly.timer
+      - astra-operations-daily.timer
+      - astra-operations-weekly.timer
+      - astra-send-queued-mail.timer
   handlers:
     - name: Restart astra services
       ansible.builtin.systemd:
@@ -441,6 +448,16 @@
         - deploy-prod.sh
         - rollback-prod.sh
         - deploy-prod-sha.sh
+        - astra-manage.sh
+
+    - name: Install scheduled-job systemd units
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../systemd/{{ item }}"
+        dest: "/etc/systemd/system/{{ item }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop: "{{ astra_scheduled_units }}"
 
     - name: Reload systemd
       ansible.builtin.systemd:
@@ -456,22 +473,9 @@
         - astra-app@2.service
         - astra-caddy.service
 
-    - name: Validate cron jobs
-      ansible.builtin.assert:
-        that:
-          - item.name is defined
-          - item.command is defined
-        fail_msg: "Cron jobs must include name and command."
-      loop: "{{ astra_cron_jobs_value }}"
-
-    - name: Configure cron jobs
-      ansible.builtin.cron:
-        name: "{{ item.name }}"
-        minute: "{{ item.minute | default('0', true) }}"
-        hour: "{{ item.hour | default('0', true) }}"
-        day: "{{ item.day | default('*', true) }}"
-        month: "{{ item.month | default('*', true) }}"
-        weekday: "{{ item.weekday | default('*', true) }}"
-        user: root
-        job: "{{ item.command }}"
-      loop: "{{ astra_cron_jobs_value }}"
+    - name: Enable scheduled-job timers
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        enabled: true
+        state: started
+      loop: "{{ astra_scheduled_units | select('match', '.*[.]timer$') | list }}"

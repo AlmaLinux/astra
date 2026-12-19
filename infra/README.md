@@ -114,6 +114,33 @@ referenced from `ansible-playbook` using `-e @...json`.
 
 This keeps secrets out of Terraform state output, shell history, and most logs.
 
+### Never quote values in `astra.env`
+
+The app receives the file through `podman run --env-file`, which keeps quotes literally. A quoted
+list such as `MEMBERSHIP_EMBARGOED_COUNTRY_CODES='CU,IR,...'` used to lose its first and last entries
+silently, so Astra now refuses to start when a value starts and ends with the same quote character.
+Write `KEY=value`, with spaces and `<>` as they are. The deploy and rollback scripts only read
+`APP_IMAGE` and `PUBLIC_BASE_URL` from the file (they don't source it), so it need not be valid shell.
+
+Fixing an existing host (do this BEFORE deploying an image that has the check, or the app won't start):
+
+```bash
+sudo cp -p /etc/astra/astra.env /etc/astra/astra.env.bak
+sudoedit /etc/astra/astra.env   # or the sed below
+sudo sed -i -E "s/^(FREEIPA_FILTERED_USERNAMES|MEMBERSHIP_EMBARGOED_COUNTRY_CODES)='(.*)'$/\1=\2/" /etc/astra/astra.env
+grep -nE "^[A-Za-z_]+=(['\"]).*\1$" /etc/astra/astra.env   # must print nothing; fix any other hit by hand
+grep -E '^(FREEIPA_FILTERED_USERNAMES|MEMBERSHIP_EMBARGOED_COUNTRY_CODES)=' /etc/astra/astra.env
+```
+
+The embargo line should read `MEMBERSHIP_EMBARGOED_COUNTRY_CODES=CU,IR,KP,MM,RU,VE` (add `SY` if it is
+missing; the app's default list is `CU,IR,KP,MM,RU,SY,VE`). Then restart one instance at a time
+(`sudo systemctl restart astra-app@1.service`, wait for `/readyz`, then `@2`). Afterwards confirm in the
+container: `sudo podman exec astra-app-1 env | grep -E 'EMBARGOED|FILTERED'` shows no quotes. Once the
+setting is fixed, re-run the embargoed-members report, which emails the membership committee
+(`sudo /usr/local/bin/astra-manage.sh membership_embargoed_members --force`; `--force` because the
+digest may already have gone out today), and review any new hits, since Cuba and Venezuela were not
+embargoed while the list was broken.
+
 After updating the env file on the host:
 
 ```bash
@@ -149,28 +176,59 @@ Ansible installs the following scripts:
 - `/usr/local/bin/deploy-prod.sh` (pull latest image, run migrations, restart app instances in order)
 - `/usr/local/bin/rollback-prod.sh` (roll back to the previous digest stored in `/etc/astra/last_app_image`)
 - `/usr/local/bin/deploy-prod-sha.sh <sha256|sha256:hash|image@sha256:hash>` (deploy a specific digest)
+- `/usr/local/bin/astra-manage.sh <command> [args]` (run `manage.py` in whichever app container is running)
 
-## Cron jobs
+## Scheduled jobs
 
-Define cron jobs in Terraform using the `cron_jobs` variable. Example:
+Ansible installs systemd timers (UTC), all running `astra-manage@<command>.service`, which calls
+`astra-manage.sh`. That picks the first running container of `astra-app-1` / `astra-app-2`, so a
+restarting or crash-looping instance doesn't stop the jobs.
 
-```hcl
-cron_jobs = [
-  {
-    name    = "operations-hourly"
-    minute  = "0"
-    command = "podman exec astra-app-1 python manage.py operations_hourly"
-  },
-  {
-    name    = "operations-daily"
-    minute  = "0"
-    hour    = "0"
-    command = "podman exec astra-app-1 python manage.py operations_daily"
-  }
-]
+| Timer | Runs | When |
+| --- | --- | --- |
+| `astra-operations-hourly.timer` | `operations_hourly` | every hour |
+| `astra-operations-daily.timer` | `operations_daily` | 00:01 daily |
+| `astra-operations-weekly.timer` | `operations_weekly` | Wednesdays 00:05 |
+| `astra-send-queued-mail.timer` | `send_queued_mail` | 10 s after each run finishes |
+
+Everything a job prints lands in the journal under the tag `astra-<command>`:
+
+```bash
+systemctl list-timers 'astra-*'
+journalctl -t astra-operations_daily --since today
+sudo systemctl start astra-manage@operations_hourly.service   # run one now
 ```
 
-If `minute` or `hour` are omitted, they default to `0` (midnight local time).
+A failing job starts `astra-manage-failed@<command>.service` (`OnFailure=`), which logs an error line
+tagged `astra-manage`. There is no heartbeat or external alert; to notify someone, add a drop-in to
+`astra-manage-failed@.service`. The journal only keeps the current boot unless persistent journald is
+configured, so check it after a reboot before assuming a job never ran.
+
+`operations_daily` also runs `clearsessions` and `cleanup_mail` (not in dry runs): sent mail, its logs and
+its attachments are deleted after `MAIL_RETENTION_DAYS` (default 500). Keep that longer than the longest
+election, because an open election's credential mails drive its start/resend de-duplication.
+
+### Moving an existing host from cron to timers
+
+The production host has root crontab entries and a hand-installed `astra-send-queued-mail.timer`/`.service`.
+Once Ansible (or the manual copy below) has installed the new units, remove the old schedulers, or the
+jobs run twice. Run this from a checkout of the repo, or copy the files over first:
+
+```bash
+sudo install -m 0755 infra/ansible/files/astra-manage.sh /usr/local/bin/astra-manage.sh
+sudo install -m 0644 infra/systemd/astra-manage@.service infra/systemd/astra-manage-failed@.service \
+  infra/systemd/astra-operations-{hourly,daily,weekly}.timer infra/systemd/astra-send-queued-mail.timer \
+  /etc/systemd/system/
+sudo systemctl disable --now astra-send-queued-mail.timer   # stops the hand-made timer first
+sudo rm -f /etc/systemd/system/astra-send-queued-mail.service
+sudo crontab -e   # delete every astra line (operations_hourly/daily/weekly and send_queued_mail)
+sudo systemctl daemon-reload
+sudo systemctl enable --now astra-operations-{hourly,daily,weekly}.timer astra-send-queued-mail.timer
+sudo /usr/local/bin/astra-manage.sh clearsessions   # first run clears the 1,900+ session backlog
+systemctl list-timers 'astra-*'
+```
+
+The first `operations_daily` after this deletes any sent mail older than 500 days.
 
 The daily operations job includes FreeIPA membership reconciliation in report mode by default and alerts members
 of the configured `FREEIPA_ADMIN_GROUP` when drift or failures are detected.

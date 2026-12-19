@@ -52,18 +52,3 @@ freeipa_service_password = "REPLACE_ME_CHANGE_ME"
 # Keep false: deploy-prod.sh already migrates before restarting the containers.
 django_auto_migrate = false
 django_migrate_retries = 30
-
-# --- Cron jobs on the host
-# cron_jobs = [
-#   {
-#     name    = "operations-hourly"
-#     minute  = "0"
-#     command = "podman exec astra-app-1 python manage.py operations_hourly"
-#   },
-#   {
-#     name    = "operations-daily"
-#     minute  = "0"
-#     hour    = "0"
-#     command = "podman exec astra-app-1 python manage.py operations_daily"
-#   }
-# ]
