@@ -21,6 +21,7 @@ class GroupsApiTests(TestCase):
         members: list[str] | None = None,
         sponsors: list[str] | None = None,
         sponsor_groups: list[str] | None = None,
+        member_groups: list[str] | None = None,
     ) -> FreeIPAGroup:
         return FreeIPAGroup(
             cn,
@@ -30,7 +31,7 @@ class GroupsApiTests(TestCase):
                 "member_user": members or [],
                 "membermanager_user": sponsors or [],
                 "membermanager_group": sponsor_groups or [],
-                "member_group": [],
+                "member_group": member_groups or [],
                 "objectclass": ["fasgroup"],
             },
         )
@@ -495,6 +496,42 @@ class GroupsApiTests(TestCase):
         self.assertFalse(payload["ok"])
         self.assertEqual(payload["error"], "Only Team Leads can manage group members.")
 
+    def test_group_action_api_refuses_nesting_a_group_that_is_not_allowed(self) -> None:
+        non_fas = FreeIPAGroup("child-team", {"cn": ["child-team"], "member_user": ["bob"], "objectclass": []})
+        with_lead = self._make_group("child-team", members=["alice"])
+        nested_lead = self._make_group("child-team", members=["bob"], member_groups=["grandchild"])
+        grandchild = self._make_group("grandchild", members=["alice"])
+        plain = self._make_group("child-team", members=["bob"])
+        # (case, group_name posted, child group FreeIPA knows, parent's gating agreements, expected error)
+        cases = (
+            ("non-FAS child", "child-team", non_fas, [], "FAS group"),
+            ("unknown child", "child-team", None, [], "FAS group"),
+            ("group into itself", "infra-team", None, [], "itself"),
+            ("child containing the Team Lead", "child-team", with_lead, [], "yourself"),
+            ("child nesting a group containing the Team Lead", "child-team", nested_lead, [], "yourself"),
+            ("parent with required agreements", "child-team", plain, ["coc"], "agreement"),
+        )
+        for name, group_name, child, agreements, expected in cases:
+            with self.subTest(case=name):
+                login_as_freeipa(self.client, "alice")
+                viewer = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
+                group = self._make_group("infra-team", members=["alice"], sponsors=["alice"])
+                group.add_member_group = MagicMock()
+                groups = {"infra-team": group, "child-team": child, "grandchild": grandchild}
+                with patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer):
+                    with patch("core.views_groups.FreeIPAGroup.get", side_effect=groups.get):
+                        with patch("core.views_groups.required_agreements_for_group", return_value=agreements):
+                            response = self.client.post(
+                                reverse("api-group-action", args=["infra-team"]),
+                                data=json.dumps({"action": "add_member_group", "group_name": group_name}),
+                                content_type="application/json",
+                                HTTP_ACCEPT="application/json",
+                            )
+
+                self.assertEqual(response.status_code, 400)
+                self.assertIn(expected, response.json()["error"])
+                group.add_member_group.assert_not_called()
+
     def test_group_action_api_allows_team_lead_to_add_and_remove_member_groups(self) -> None:
         login_as_freeipa(self.client, "alice")
         viewer = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
@@ -502,9 +539,11 @@ class GroupsApiTests(TestCase):
         group = self._make_group("infra-team", members=["alice"], sponsors=["alice"])
         group.add_member_group = MagicMock()
         group.remove_member_group = MagicMock()
+        child = self._make_group("child-team", members=["bob"])
+        groups = {"infra-team": group, "child-team": child}
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer):
-            with patch("core.views_groups.FreeIPAGroup.get", return_value=group):
+            with patch("core.views_groups.FreeIPAGroup.get", side_effect=lambda cn: groups.get(cn)):
                 with patch("core.views_groups.required_agreements_for_group", return_value=[]):
                     add_response = self.client.post(
                         reverse("api-group-action", args=["infra-team"]),

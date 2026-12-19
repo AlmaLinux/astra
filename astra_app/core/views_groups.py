@@ -417,6 +417,17 @@ def group_action_api(request: HttpRequest, name: str) -> JsonResponse:
                 success={"message": f"Removed {target} as a Team Lead."},
             )
         case "add_member_group":
+            # Nesting runs as the service account, so apply the add_member rules to the whole subtree here.
+            child = FreeIPAGroup.get(target_group)
+            if child is None or not child.fas_group:
+                return json_error(f"{target_group} is not a FAS group.", status=400)
+            if target_group == normalize_freeipa_name(group.cn):
+                return json_error("You can't add a group to itself.", status=400)
+            if username in child.member_usernames_recursive():
+                return json_error("You can't add yourself to a group.", status=400)
+            # FreeIPA does not enforce agreements for indirect members, so nesting would bypass them.
+            if required_agreements_for_group(group.cn):
+                return json_error("Groups that require an agreement can't contain other groups.", status=400)
             return _freeipa_operation_response(
                 lambda: group.add_member_group(target_group),
                 failure="add member group",
