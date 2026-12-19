@@ -118,7 +118,7 @@ def election_vote_submit(request, election_id: int):
         return json_error(blocked.reason, status=403)
 
     if not allow_request(
-        scope="elections.vote_submit",
+        scope=elections_services.VOTE_SUBMIT_RATE_LIMIT_SCOPE,
         key_parts=[str(election.id), username],
         limit=settings.ELECTION_RATE_LIMIT_VOTE_SUBMIT_LIMIT,
         window_seconds=settings.ELECTION_RATE_LIMIT_VOTE_SUBMIT_WINDOW_SECONDS,

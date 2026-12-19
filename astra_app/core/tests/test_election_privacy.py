@@ -6,13 +6,15 @@ from django.utils import timezone
 from post_office.models import Email, EmailTemplate
 
 from core.elections_services import (
+    VOTE_SUBMIT_RATE_LIMIT_SCOPE,
     close_election,
     deliver_start_credential_emails,
     send_vote_receipt_email,
     send_voting_credential_email,
     submit_ballot,
 )
-from core.models import Election, VotingCredential
+from core.models import Election, RateLimitCounter, VotingCredential
+from core.rate_limit import _rate_limit_cache_key, allow_request
 
 
 class ElectionPrivacyTest(TestCase):

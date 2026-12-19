@@ -43,6 +43,7 @@ from core.models import (
     VotingCredential,
 )
 from core.public_urls import build_public_absolute_url
+from core.rate_limit import clear_rate_limit
 from core.signals import send_on_commit
 from core.templated_email import queue_composed_email, queue_templated_email
 from core.tokens import election_chain_next_hash, election_genesis_chain_hash
@@ -51,6 +52,7 @@ ELECTION_TALLY_ALGORITHM_NAME = "Meek STV (High-Precision Variant)"
 ELECTION_TALLY_ALGORITHM_VERSION = "1.0"
 ELECTION_TALLY_ALGORITHM_SPEC_DOC = "docs/runbooks/meek-stv-elections.md"
 _MAX_RANKING_SIZE = 500
+VOTE_SUBMIT_RATE_LIMIT_SCOPE = "elections.vote_submit"
 
 logger = logging.getLogger(__name__)
 
@@ -753,6 +755,8 @@ _ANONYMIZE_SCRUBBED_FIELDS: list[str] = [
     "VotingCredential.freeipa_username",
     # Credential delivery and vote-receipt emails deleted from mail store.
     "Email:election_credentials_and_receipts",
+    # Per-voter submit throttle rows (they carry the first submit time).
+    f"RateLimitCounter:{VOTE_SUBMIT_RATE_LIMIT_SCOPE}",
 ]
 
 
@@ -768,6 +772,7 @@ def anonymize_election(*, election: Election) -> dict[str, int]:
       credential-delivery emails (matched by ``context["election_id"]``) and
       legacy composed credential emails (matched by vote-path + credential
       fragment in message body).
+    - Vote-submit throttle rows for each credential holder.
 
     What is NOT scrubbed:
     - ``VotingCredential`` rows (public_id, weight) — retained.
@@ -783,6 +788,14 @@ def anonymize_election(*, election: Election) -> dict[str, int]:
         raise ElectionNotClosedError("election must be closed or tallied to anonymize")
 
     credentials_affected = VotingCredential.objects.filter(election=election).count()
+
+    # Throttle rows are keyed on (election, username) and carry the voter's first submit time, so
+    # they would re-link voters to ballots after the usernames below are nulled.
+    for username in VotingCredential.objects.filter(
+        election=election, freeipa_username__isnull=False
+    ).values_list("freeipa_username", flat=True):
+        clear_rate_limit(scope=VOTE_SUBMIT_RATE_LIMIT_SCOPE, key_parts=[str(election.id), username])
+
     VotingCredential.objects.filter(
         election=election,
         freeipa_username__isnull=False,

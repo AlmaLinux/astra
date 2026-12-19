@@ -25,13 +25,14 @@ Closing atomically runs anonymization. The following are the precise fields and 
 | Category | What is removed |
 |---|---|
 | `VotingCredential` rows | `freeipa_username` set to `NULL`; rows retained for chain-of-custody. `public_id` and `weight` are preserved. |
+| Vote-submit throttle rows | The per-voter rate-limit rows for this election are **deleted**; they would otherwise keep each voter's first submit time of their last throttle window. |
 | `Email` records | All `Email` rows where `context["election_id"]` matches the election ID are **deleted**. This covers credential-delivery and vote-receipt emails issued by the current implementation. Legacy credential emails composed as plain `message`/`html_message` with the credential link are also deleted. |
 
 The following are explicitly **not** scrubbed:
 
 | Category | Why retained |
 |---|---|
-| `Ballot` rows (ranking, hashes, chain) | Required for tally and the public cryptographic audit trail. These rows are not linkable to a username after close. |
+| `Ballot` rows (ranking, hashes, chain) | Required for tally and the public cryptographic audit trail. These rows are not linkable to a username after close, except by time: `Ballot.created_at` keeps its full timestamp (see the runbook section "Ballot Privacy Model"). |
 | `AuditLogEntry` records | Audit log is append-only and retained in full for accountability. |
 
 The private `election_anonymized` audit event (visible only to admins) records:

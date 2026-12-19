@@ -115,7 +115,7 @@ When an election leaves `open`, election credentials are anonymized by setting `
 
 Before close-time anonymization, a ballot row can be linked to a voter identity at the database level through the join chain: `Ballot.credential_public_id → VotingCredential.public_id → VotingCredential.freeipa_username`.[^fn95][^fn96] This linkage is accessible to anyone with direct database access (e.g. a DBA) or application-level admin access to credential rows during the active voting window. The `Ballot` model is not registered in Django admin.
 
-At close/tally time, Astra performs cleanup: election-linked credential and vote-receipt emails are scrubbed from the mail queue, and election credential usernames are anonymized (`VotingCredential.freeipa_username = NULL`).[^fn98][^fn99] Ballot rows themselves are not rewritten; they retain ranking, weight, receipt hash, chain hashes, and timestamp.
+At close/tally time, Astra performs cleanup: election-linked credential and vote-receipt emails are scrubbed from the mail queue, and election credential usernames are anonymized (`VotingCredential.freeipa_username = NULL`).[^fn98][^fn99] The per-voter vote-submit throttle rows for the election are deleted as well. Ballot rows themselves are not rewritten; they retain ranking, weight, receipt hash, chain hashes, and the full `created_at` timestamp. That timestamp is never published, but anyone with database access who knows when a voter was active (from other logs, for example) can match it to a ballot. Astra does not coarsen it: ordering and verification do not depend on it, but it is kept at full precision as a deliberate choice.
 
 The post-close model keeps ballots, audit data, and credential rows, but username linkage is removed for non-open elections (`freeipa_username = NULL`). This removes the credential table as a post-close identity linkage surface.
 
@@ -316,7 +316,7 @@ Astra's security properties depend on who is trusted and to what degree.
 
 **Trusted — application server operators:** The app server process, application database, and artifact publication pipeline are controlled by operators. Operators can read and write all data before publication. The system cannot detect or prevent operator-level tampering prior to publishing the final public artifacts. The ballot hash chain and audit log provide tamper *evidence* that is detectable after publication, but this is a forensic control, not a preventive one.
 
-**Partially trusted — database administrators with read access:** During the active voting window, a party with direct database read access can correlate ballot rows to voter identities via the join chain `Ballot.credential_public_id → VotingCredential.public_id → VotingCredential.freeipa_username`. This linkage is removed at close time by anonymization (see section 4B). After the election is closed and anonymized, DBA read access to the credential table no longer reveals which voter submitted which ballot. The system does not provide cryptographic protection against DBA-level read access during the open window; that is an operational access-control responsibility.
+**Partially trusted — database administrators with read access:** During the active voting window, a party with direct database read access can correlate ballot rows to voter identities via the join chain `Ballot.credential_public_id → VotingCredential.public_id → VotingCredential.freeipa_username`. This linkage is removed at close time by anonymization (see section 4B). After the election is closed and anonymized, DBA read access to the credential table no longer reveals which voter submitted which ballot directly; the full-precision `Ballot.created_at` timestamps remain and can be matched against any outside record of when a voter was active (see section 4B). Database backups taken before close keep the username linkage. The system does not provide cryptographic protection against DBA-level read access during the open window; that is an operational access-control responsibility.
 
 **Not trusted — coercers:** Any party attempting to determine or verify how a specific voter voted is treated as an adversary. The system provides inclusion verifiability (a voter can confirm their ballot is in the published set) but does not implement coercion resistance (a voter cannot plausibly deny their submitted ranking if they have disclosed their receipt inputs).
 
@@ -338,7 +338,7 @@ Astra's security properties depend on who is trusted and to what degree.
 
 ## 12. Operator Guidance: Privacy in Small Elections
 
-The public ballots export (`public-ballots.json`) includes all ballot rows for the election. It does not export per-ballot timestamps/dates, but it is ordered by submission time (`created_at`, then `id`). In elections with small electorates, this can create privacy risks beyond the pseudonymization that close-time anonymization provides.
+The public ballots export (`public-ballots.json`) includes all ballot rows for the election. It does not export per-ballot timestamps/dates, but it is ordered by submission order (database `id`, which is chain order). In elections with small electorates, this can create privacy risks beyond the pseudonymization that close-time anonymization provides.
 
 ### Timing-correlation risk
 
