@@ -10,12 +10,14 @@ StandardOutput=null
 StandardError=null
 EnvironmentFile=/etc/astra/caddy.env
 ExecStartPre=-/usr/bin/podman rm -f astra-caddy
-ExecStart=/usr/bin/podman run --rm --name astra-caddy --network host -v /etc/astra/Caddyfile:/etc/caddy/Caddyfile:ro -v /var/lib/caddy:/data --log-driver=journald ${CADDY_IMAGE}
+# Root-only directory for the admin socket (the Caddyfile's `admin unix//run/caddy/admin.sock`).
+ExecStartPre=/usr/bin/mkdir -p -m 0700 /run/astra-caddy
+ExecStart=/usr/bin/podman run --rm --name astra-caddy --network host -v /etc/astra/Caddyfile:/etc/caddy/Caddyfile:ro -v /var/lib/caddy:/data -v /run/astra-caddy:/run/caddy --log-driver=journald ${CADDY_IMAGE}
 ExecStop=/usr/bin/podman stop -t 10 astra-caddy
-# Load the host's Caddyfile through the admin API (host network, localhost:2019)
-# with no downtime. Don't use `podman exec ... caddy reload`: the single-file
-# bind mount keeps pointing at the old file once Ansible replaces it.
-ExecReload=/usr/bin/curl -fsS -H "Content-Type: text/caddyfile" --data-binary @/etc/astra/Caddyfile http://127.0.0.1:2019/load
+# Load the host's Caddyfile through the admin socket with no downtime. The admin API is not on
+# TCP, so other local users cannot reach it. Don't use `podman exec ... caddy reload`: the
+# single-file bind mount keeps pointing at the old file once Ansible replaces it.
+ExecReload=/usr/bin/curl -fsS --unix-socket /run/astra-caddy/admin.sock -H "Content-Type: text/caddyfile" --data-binary @/etc/astra/Caddyfile http://localhost/load
 Restart=always
 RestartSec=5
 User=root

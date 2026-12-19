@@ -15,6 +15,10 @@
 {% set site_addrs = [public_hostname] %}
 {% endif %}
 {
+    # The admin API can replace the whole config, so keep it off TCP (the unit runs Caddy on the
+    # host network, where localhost:2019 is reachable by every local process). The socket lives
+    # in a root-only host directory; see ExecReload in astra-caddy.service.
+    admin unix//run/caddy/admin.sock
     servers {
         # Caddy buffers each whole request body before an app thread sees it (request_buffers below), so
         # a slow sender only ever holds a Caddy connection, and these bound how long that may last.
@@ -58,8 +62,6 @@
         # Exactly one entry, so the app's TRUSTED_PROXY_HOPS = 1 reads the client Caddy resolved.
         # Caddy's default would append the proxy's address after the client's.
         header_up X-Forwarded-For {client_ip}
-        header_up sentry-trace {http.request.header.sentry-trace}
-        header_up baggage {http.request.header.baggage}
         # Gunicorn would otherwise honour client-sent underscore headers as the WSGI path prefix.
         header_up -SCRIPT_NAME
         header_up -PATH_INFO
