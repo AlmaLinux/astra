@@ -213,7 +213,8 @@ class PasswordExpiredViewTests(TestCase):
 
     def test_rate_limit_denial_returns_429_and_skips_freeipa_call(self) -> None:
         with (
-            patch("core.auth_throttle.allow_request", return_value=False) as allow_mock,
+            # Only the password-guess budget is spent; the shared FreeIPA cost budget still has room.
+            patch("core.auth_throttle.allow_request", side_effect=lambda **kw: kw["scope"] != "auth.login") as allow_mock,
             patch("core.views_auth._build_freeipa_client", autospec=True) as build_client_mock,
             patch("core.auth_throttle.logger.warning", autospec=True) as warning_mock,
         ):
@@ -231,7 +232,7 @@ class PasswordExpiredViewTests(TestCase):
         self.assertEqual(response.status_code, 429)
         self.assertContains(response, "Too many password change attempts", status_code=429)
         build_client_mock.assert_not_called()
-        allow_mock.assert_called_once()
+        self.assertEqual([call.kwargs["scope"] for call in allow_mock.call_args_list], ["freeipa.anonymous", "auth.login"])
         warning_mock.assert_called_once()
 
         allow_kwargs = allow_mock.call_args.kwargs

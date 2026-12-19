@@ -1,7 +1,8 @@
 import json
 import logging
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import override
 
 import requests
@@ -109,8 +110,35 @@ def _annotate_freeipa_response_span(response: requests.Response, *_args: object,
     span.update_data(span_data)
     return response
 
+def freeipa_request_timeout() -> tuple[int, int]:
+    """The (connect, read) timeout for every request to FreeIPA."""
+    return settings.FREEIPA_CONNECT_TIMEOUT_SECONDS, settings.FREEIPA_REQUEST_TIMEOUT_SECONDS
+
+
+@contextmanager
+def freeipa_user_call() -> Iterator[None]:
+    """Gate a FreeIPA call made with a user's own credentials by the circuit breaker.
+
+    These calls can't go through `_with_freeipa_service_client_retry`, which would re-login as the
+    service account on `Unauthorized`. Logging is left to the caller, who knows the context.
+    """
+    if not freeipa_breaker.allow_request():
+        raise FreeIPAUnavailableError("FreeIPA circuit breaker is open")
+
+    try:
+        yield
+    except Exception as exc:
+        if _is_freeipa_availability_error(exc):
+            freeipa_breaker.record_failure()
+        else:
+            # FreeIPA answered (e.g. a wrong password), which is all the breaker asks.
+            freeipa_breaker.reset()
+        raise
+    freeipa_breaker.reset()
+
+
 class _FreeIPATimeoutSession(requests.Session):
-    def __init__(self, default_timeout: float) -> None:
+    def __init__(self, default_timeout: float | tuple[float, float]) -> None:
         super().__init__()
         self.default_timeout = default_timeout
         self.hooks["response"].append(_annotate_freeipa_response_span)
@@ -124,7 +152,7 @@ class _FreeIPATimeoutSession(requests.Session):
 
 def _build_freeipa_client() -> ClientMeta:
     client = ClientMeta(host=settings.FREEIPA_HOST, verify_ssl=settings.FREEIPA_VERIFY_SSL)
-    client._session = _FreeIPATimeoutSession(settings.FREEIPA_REQUEST_TIMEOUT_SECONDS)
+    client._session = _FreeIPATimeoutSession(freeipa_request_timeout())
     return client
 
 
@@ -238,6 +266,8 @@ __all__ = [
     "_get_freeipa_client",
     "_get_freeipa_service_client_cached",
     "clear_freeipa_service_client_cache",
+    "freeipa_request_timeout",
+    "freeipa_user_call",
     "set_current_viewer_username",
     "clear_current_viewer_username",
     "_get_current_viewer_username",

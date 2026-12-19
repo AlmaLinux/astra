@@ -8,6 +8,7 @@ from django.utils.safestring import mark_safe
 from django.views.decorators.http import require_GET
 
 from core.agreements import render_agreement_markdown
+from core.auth_throttle import freeipa_cost_budget_error
 from core.freeipa.agreement import FreeIPAFASAgreement
 
 
@@ -46,6 +47,13 @@ def robots_txt(_request: HttpRequest) -> HttpResponse:
 
 @require_GET
 def agreement_detail(request: HttpRequest, cn: str) -> HttpResponse:
+    # Public, and every unknown cn is a FreeIPA lookup.
+    cost_error = freeipa_cost_budget_error(
+        request, endpoint="agreement-detail", message="Too many requests. Please try again later.", site_wide_ceiling=True
+    )
+    if cost_error is not None:
+        return HttpResponse(cost_error[1], status=cost_error[0], content_type="text/plain")
+
     agreement = FreeIPAFASAgreement.get(cn)
     if not agreement or not agreement.enabled:
         raise Http404("Agreement not found.")

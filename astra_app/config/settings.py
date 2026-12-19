@@ -581,6 +581,9 @@ FREEIPA_CIRCUIT_BREAKER_COOLDOWN_SECONDS = _env_int(
     default=60,
 )
 
+# Connect and read timeouts are separate so a black-holed FreeIPA frees a worker after the short
+# connect timeout instead of the full read timeout.
+FREEIPA_CONNECT_TIMEOUT_SECONDS = _env_int("FREEIPA_CONNECT_TIMEOUT_SECONDS", default=3)
 FREEIPA_REQUEST_TIMEOUT_SECONDS = _env_int("FREEIPA_REQUEST_TIMEOUT_SECONDS", default=10)
 
 # Geocoding configuration
@@ -601,6 +604,23 @@ AUTH_RATE_LIMIT_LOGIN_LIMIT = _env_int(
 )
 AUTH_RATE_LIMIT_LOGIN_WINDOW_SECONDS = _env_int(
     "AUTH_RATE_LIMIT_LOGIN_WINDOW_SECONDS",
+    default=5 * 60,
+)
+
+# FreeIPA round trips triggered by anonymous requests (login, password reset, OTP sync, expired
+# password, registration resend and activation, agreement pages), per client across all of them.
+# The routes' own throttles are keyed on values the client picks, so this is what bounds the cost.
+# Generous because offices and universities share one address.
+AUTH_RATE_LIMIT_FREEIPA_CLIENT_LIMIT = _env_int("AUTH_RATE_LIMIT_FREEIPA_CLIENT_LIMIT", default=300)
+AUTH_RATE_LIMIT_FREEIPA_CLIENT_WINDOW_SECONDS = _env_int(
+    "AUTH_RATE_LIMIT_FREEIPA_CLIENT_WINDOW_SECONDS",
+    default=5 * 60,
+)
+# Site-wide ceiling on the same round trips for the routes that are cheap to deny (agreement pages,
+# registration resend). Never applied to login: an attacker could spend it and lock everyone out.
+AUTH_RATE_LIMIT_FREEIPA_GLOBAL_LIMIT = _env_int("AUTH_RATE_LIMIT_FREEIPA_GLOBAL_LIMIT", default=1000)
+AUTH_RATE_LIMIT_FREEIPA_GLOBAL_WINDOW_SECONDS = _env_int(
+    "AUTH_RATE_LIMIT_FREEIPA_GLOBAL_WINDOW_SECONDS",
     default=5 * 60,
 )
 

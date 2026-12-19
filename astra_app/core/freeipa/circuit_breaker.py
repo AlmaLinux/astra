@@ -174,21 +174,22 @@ elections_freeipa_breaker = _CircuitBreaker(
 )
 
 
+FREEIPA_AVAILABILITY_ERRORS = (
+    FreeIPAUnavailableError,
+    requests.exceptions.Timeout,
+    requests.exceptions.ConnectionError,
+    requests.exceptions.SSLError,
+    socket.timeout,
+)
+
+
 def _is_freeipa_availability_error(exc: Exception) -> bool:
     """Whether `exc` means FreeIPA is unreachable (including an open breaker)."""
-    return isinstance(
-        exc,
-        (
-            FreeIPAUnavailableError,
-            requests.exceptions.Timeout,
-            requests.exceptions.ConnectionError,
-            requests.exceptions.SSLError,
-            socket.timeout,
-        ),
-    )
+    return isinstance(exc, FREEIPA_AVAILABILITY_ERRORS)
 
 
 __all__ = [
+    "FREEIPA_AVAILABILITY_ERRORS",
     "_is_freeipa_availability_error",
     "elections_freeipa_breaker",
     "freeipa_breaker",

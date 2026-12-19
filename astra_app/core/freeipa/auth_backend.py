@@ -1,11 +1,11 @@
 import logging
 
-import requests
 from django.contrib.auth.backends import BaseBackend
 from django.contrib.sessions.backends.base import SessionBase
 from python_freeipa import exceptions
 
-from core.freeipa.client import _get_freeipa_client
+from core.freeipa.circuit_breaker import FREEIPA_AVAILABILITY_ERRORS
+from core.freeipa.client import _get_freeipa_client, freeipa_user_call
 from core.freeipa.user import FreeIPAUser
 from core.freeipa.utils import _invalidate_user_cache
 from core.logging_extras import current_exception_log_fields
@@ -48,9 +48,9 @@ class FreeIPAAuthBackend(BaseBackend):
         logger.debug("authenticate: username=%s", username)
 
         try:
-            client = _get_freeipa_client(username, password)
-
-            user_data = FreeIPAUser._fetch_full_user(client, username)
+            with freeipa_user_call():
+                client = _get_freeipa_client(username, password)
+                user_data = FreeIPAUser._fetch_full_user(client, username)
             if user_data:
                 logger.debug("authenticate: success username=%s", username)
                 # No viewer exists yet at login; the user is authenticating as themselves.
@@ -100,8 +100,8 @@ class FreeIPAAuthBackend(BaseBackend):
             if request is not None:
                 setattr(request, "_freeipa_auth_error", "Login failed due to a FreeIPA error.")
             return None
-        except requests.exceptions.ConnectionError:
-            logger.warning("authenticate: connection error username=%s", username)
+        except FREEIPA_AVAILABILITY_ERRORS:
+            logger.warning("authenticate: FreeIPA unavailable username=%s", username)
             if request is not None:
                 setattr(
                     request,

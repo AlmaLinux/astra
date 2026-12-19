@@ -140,7 +140,8 @@ class OTPSyncViewTests(TestCase):
         django_client = Client()
 
         with (
-            patch("core.auth_throttle.allow_request", return_value=False) as allow_mock,
+            # Only the password-guess budget is spent; the shared FreeIPA cost budget still has room.
+            patch("core.auth_throttle.allow_request", side_effect=lambda **kw: kw["scope"] != "auth.login") as allow_mock,
             patch("core.views_auth.requests.Session", autospec=True) as session_cls,
             patch("core.auth_throttle.logger.warning", autospec=True) as warning_mock,
         ):
@@ -158,7 +159,7 @@ class OTPSyncViewTests(TestCase):
         self.assertEqual(response.status_code, 429)
         self.assertContains(response, "Too many OTP sync attempts", status_code=429)
         session_cls.assert_not_called()
-        allow_mock.assert_called_once()
+        self.assertEqual([call.kwargs["scope"] for call in allow_mock.call_args_list], ["freeipa.anonymous", "auth.login"])
         warning_mock.assert_called_once()
 
         allow_kwargs = allow_mock.call_args.kwargs

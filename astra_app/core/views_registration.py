@@ -17,7 +17,7 @@ from core.account_invitation_reconcile import (
     load_account_invitation_from_token,
     reconcile_account_invitation_for_username,
 )
-from core.auth_throttle import emit_rate_limit_denial_log
+from core.auth_throttle import emit_rate_limit_denial_log, freeipa_cost_budget_error
 from core.email_context import token_email_context
 from core.form_payloads import TEXT_INPUT_ATTRS, form_field_payload, form_payload
 from core.freeipa.circuit_breaker import _is_freeipa_availability_error
@@ -541,6 +541,13 @@ def confirm(request: HttpRequest) -> HttpResponse:
                 messages.error(request, "Too many resend attempts. Please try again later.")
                 return _render_register_confirm_page(request, username=username, form=form, status=429)
 
+        cost_error = freeipa_cost_budget_error(
+            request, endpoint="register-confirm", message="Too many resend attempts. Please try again later.", site_wide_ceiling=True
+        )
+        if cost_error is not None:
+            messages.error(request, cost_error[1])
+            return _render_register_confirm_page(request, username=username, form=form, status=cost_error[0])
+
         # The stage user is only looked up to resend: anyone can open this page for any username,
         # so the GET must not reveal whether (or with which email) a registration is pending.
         try:
@@ -628,6 +635,13 @@ def activate(request: HttpRequest) -> HttpResponse:
     username = _normalize_str(token.get("u"))
     token_email = _normalize_str(token.get("e")).lower()
     invitation_token = _normalize_str(token.get("i"))
+
+    # One valid link can be replayed endlessly, each time costing a stage-user lookup.
+    cost_error = freeipa_cost_budget_error(
+        request, endpoint="register-activate", message="Too many requests. Please try again later."
+    )
+    if cost_error is not None:
+        return HttpResponse(cost_error[1], status=cost_error[0], content_type="text/plain")
 
     try:
         client, stage_data = _load_registration_stage_data(username, include_client=True)

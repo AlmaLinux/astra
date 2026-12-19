@@ -312,7 +312,8 @@ class AuthRateLimitEndpointTests(TestCase):
         client = Client()
 
         with (
-            patch("core.auth_throttle.allow_request", return_value=False) as allow_mock,
+            # Only the password-guess budget is spent; the shared FreeIPA cost budget still has room.
+            patch("core.auth_throttle.allow_request", side_effect=lambda **kw: kw["scope"] != "auth.login") as allow_mock,
             patch("core.auth_throttle.logger.warning") as warning_mock,
             patch("django.contrib.auth.forms.authenticate", autospec=True, return_value=None),
         ):
@@ -324,7 +325,7 @@ class AuthRateLimitEndpointTests(TestCase):
 
         self.assertEqual(response.status_code, 429)
         self.assertContains(response, "Too many login attempts", status_code=429)
-        allow_mock.assert_called_once()
+        self.assertEqual([call.kwargs["scope"] for call in allow_mock.call_args_list], ["freeipa.anonymous", "auth.login"])
         warning_mock.assert_called_once()
 
         allow_kwargs = allow_mock.call_args.kwargs

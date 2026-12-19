@@ -21,6 +21,8 @@ logger = logging.getLogger(__name__)
 _CLIENT_SCOPE = "auth.client_failures"
 _ACCOUNT_SCOPE = "auth.account_failures"
 _DEVICE_SCOPE = "auth.device_failures"
+_FREEIPA_CLIENT_SCOPE = "freeipa.anonymous"
+_FREEIPA_GLOBAL_SCOPE = "freeipa.anonymous_global"
 
 # Error code the login form puts on its throttle denial so the view can answer 429.
 RATE_LIMITED_ERROR_CODE = "rate_limited"
@@ -116,6 +118,49 @@ def client_budget_error(request: HttpRequest, *, endpoint: str, message: str) ->
         subject="",
     )
     return 429, message
+
+
+def freeipa_cost_budget_error(
+    request: HttpRequest,
+    *,
+    endpoint: str,
+    message: str,
+    site_wide_ceiling: bool = False,
+) -> tuple[int, str] | None:
+    """Charge one anonymous FreeIPA round trip to the client's shared budget; (429, message) once spent.
+
+    Every anonymous route that costs FreeIPA work calls this before it, whatever its own throttle is
+    keyed on. It is separate from the password-guess budgets and does not change them.
+
+    `site_wide_ceiling` adds a ceiling over all clients, only for routes cheap to deny (agreement
+    pages, registration resend); login must not use it, since spending it would lock everyone out.
+    The client's own budget is charged first, so a client already refused cannot eat the ceiling.
+    """
+    budgets = [
+        (
+            _FREEIPA_CLIENT_SCOPE,
+            [request_client_ip(request)],
+            settings.AUTH_RATE_LIMIT_FREEIPA_CLIENT_LIMIT,
+            settings.AUTH_RATE_LIMIT_FREEIPA_CLIENT_WINDOW_SECONDS,
+        )
+    ]
+    if site_wide_ceiling:
+        budgets.append(
+            (
+                _FREEIPA_GLOBAL_SCOPE,
+                [],
+                settings.AUTH_RATE_LIMIT_FREEIPA_GLOBAL_LIMIT,
+                settings.AUTH_RATE_LIMIT_FREEIPA_GLOBAL_WINDOW_SECONDS,
+            )
+        )
+
+    for scope, key_parts, limit, window_seconds in budgets:
+        if not allow_request(scope=scope, key_parts=key_parts, limit=limit, window_seconds=window_seconds):
+            emit_rate_limit_denial_log(
+                request, endpoint=endpoint, limit=limit, window_seconds=window_seconds, subject=""
+            )
+            return 429, message
+    return None
 
 
 def _blocked_key(scope: str, key: str) -> str:

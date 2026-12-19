@@ -240,7 +240,8 @@ class FreeIPABackendBehaviorTests(TestCase):
             client = _build_freeipa_client()
 
         self.assertIsInstance(client._session, _FreeIPATimeoutSession)
-        self.assertEqual(client._session.default_timeout, 10)
+        # (connect, read): a black-holed host frees the worker after the short connect timeout.
+        self.assertEqual(client._session.default_timeout, (3, 10))
 
     def test_fetch_full_user_does_not_swallow_typeerror(self) -> None:
         class _Client:

@@ -4,7 +4,7 @@ import logging
 from typing import Literal
 
 from django.core.cache import cache
-from python_freeipa import exceptions
+from python_freeipa import ClientMeta, exceptions
 
 from core.cache_tools import state_cache
 from core.freeipa.circuit_breaker import _is_freeipa_availability_error
@@ -22,6 +22,11 @@ from core.ipa_utils import bool_from_ipa
 from core.logging_extras import current_exception_log_fields
 
 logger = logging.getLogger("core.backends")
+
+# Cached in place of an agreement FreeIPA doesn't have, so repeated lookups of a made-up cn cost
+# one cache read. Short, since `create` is the only invalidation for a miss.
+_MISSING = "__missing__"
+_MISSING_CACHE_SECONDS = 60
 
 
 class FreeIPAFASAgreement(_FreeIPAClientMixin):
@@ -123,19 +128,23 @@ class FreeIPAFASAgreement(_FreeIPAClientMixin):
     def get(cls, cn: str) -> FreeIPAFASAgreement | None:
         cache_key = _agreement_cache_key(cn)
         cached = cache.get(cache_key)
+        if cached == _MISSING:
+            return None
         if cached is not None:
             return cls(cn, cached)
 
+        def show(client: ClientMeta) -> object:
+            # Unknown cns are routine on the public agreement page, not an error to log or retry.
+            try:
+                return cls._rpc(client, "fasagreement_show", [cn], {"all": True})
+            except exceptions.NotFound:
+                return _MISSING
+
         try:
-            result = _with_freeipa_service_client_retry(
-                cls.get_client,
-                lambda client: cls._rpc(
-                    client,
-                    "fasagreement_show",
-                    [cn],
-                    {"all": True},
-                ),
-            )
+            result = _with_freeipa_service_client_retry(cls.get_client, show)
+            if result == _MISSING:
+                cache.set(cache_key, _MISSING, timeout=_MISSING_CACHE_SECONDS)
+                return None
             if isinstance(result, dict) and isinstance(result.get("result"), dict):
                 data = result["result"]
                 cache.set(cache_key, data)
@@ -164,6 +173,8 @@ class FreeIPAFASAgreement(_FreeIPAClientMixin):
                 ),
             )
             _invalidate_agreements_list_cache()
+            # A lookup before the add may have cached the cn as missing.
+            _invalidate_agreement_cache(cn)
             return cls.get(cn) or cls(cn, {"cn": [cn], "description": [desc], "ipaenabledflag": ["TRUE"]})
         except Exception:
             logger.exception(

@@ -26,19 +26,26 @@ from core.auth_throttle import (
     RATE_LIMITED_ERROR_CODE,
     canonical_login_uid,
     emit_rate_limit_denial_log,
+    freeipa_cost_budget_error,
     password_guess_rate_limit_error,
     record_client_failure,
     record_password_failure,
     set_device_cookie,
 )
 from core.form_payloads import TEXT_INPUT_ATTRS, form_field_payload, form_payload
-from core.freeipa.client import _build_freeipa_client, _with_freeipa_service_client_retry
+from core.freeipa.circuit_breaker import FREEIPA_AVAILABILITY_ERRORS
+from core.freeipa.client import (
+    _build_freeipa_client,
+    _with_freeipa_service_client_retry,
+    freeipa_request_timeout,
+    freeipa_user_call,
+)
 from core.freeipa.user import FreeIPAUser
 from core.freeipa.utils import _invalidate_user_cache
 from core.logging_extras import auth_log_extra
 from core.rate_limit import allow_request, claim_once, release_claim, request_client_ip
 from core.tokens import make_password_reset_token, read_password_reset_token
-from core.views_utils import _normalize_str, get_username
+from core.views_utils import MSG_SERVICE_UNAVAILABLE, _normalize_str, get_username
 
 from .forms_auth import (
     ExpiredPasswordChangeForm,
@@ -506,6 +513,8 @@ def password_reset_request(request: HttpRequest) -> HttpResponse:
             scope="auth.password_reset_request",
             key_parts=[request_client_ip(request)],
             subject=_normalize_str(request.POST.get("username_or_email")).lower(),
+        ) or freeipa_cost_budget_error(
+            request, endpoint="password-reset", message=_PASSWORD_RESET_THROTTLED_MESSAGE
         ):
             form.add_error(None, _PASSWORD_RESET_THROTTLED_MESSAGE)
             return _render_password_reset_request_page(request, form=form, status=429)
@@ -759,6 +768,13 @@ def password_expired(request: HttpRequest) -> HttpResponse:
         otp = _normalize_str(form.cleaned_data.get("otp")) or None
         new_password = form.cleaned_data["new_password"]
 
+        cost_error = freeipa_cost_budget_error(
+            request, endpoint="password-expired", message="Too many password change attempts. Please try again later."
+        )
+        if cost_error is not None:
+            form.add_error(None, cost_error[1])
+            return _render_password_expired_page(request, form=form, status=cost_error[0])
+
         username = canonical_login_uid(username)
         if username is None:
             record_client_failure(request)
@@ -777,8 +793,9 @@ def password_expired(request: HttpRequest) -> HttpResponse:
 
         try:
             client = _build_freeipa_client()
-            # python-freeipa signature: change_password(username, new_password, old_password, otp=None)
-            client.change_password(username, new_password, current_password, otp=otp)
+            with freeipa_user_call():
+                # python-freeipa signature: change_password(username, new_password, old_password, otp=None)
+                client.change_password(username, new_password, current_password, otp=otp)
             _invalidate_user_cache(username)
 
             try:
@@ -800,6 +817,9 @@ def password_expired(request: HttpRequest) -> HttpResponse:
             form.add_error(None, "Password is expired; please change it below.")
         except exceptions.Unauthorized:
             form.add_error(None, "Unable to change password. Please check your username and current password.")
+        except FREEIPA_AVAILABILITY_ERRORS:
+            logger.warning("password_expired: FreeIPA unavailable username=%s", username)
+            form.add_error(None, MSG_SERVICE_UNAVAILABLE)
         except exceptions.FreeIPAError as error:
             logger.warning(
                 "password_expired: FreeIPA error username=%s error=%s",
@@ -857,6 +877,13 @@ def otp_sync(request: HttpRequest) -> HttpResponse:
         second_code = form.cleaned_data["second_code"]
         token = _normalize_str(form.cleaned_data.get("token")) or None
 
+        cost_error = freeipa_cost_budget_error(
+            request, endpoint="otp-sync", message="Too many OTP sync attempts. Please try again later."
+        )
+        if cost_error is not None:
+            form.add_error(None, cost_error[1])
+            return _render_otp_sync_page(request, form=form, status=cost_error[0])
+
         username = canonical_login_uid(username)
         if username is None:
             record_client_failure(request)
@@ -884,18 +911,22 @@ def otp_sync(request: HttpRequest) -> HttpResponse:
 
         try:
             session = requests.Session()
-            response = session.post(
-                url=url,
-                data=data,
-                verify=settings.FREEIPA_VERIFY_SSL,
-                timeout=10,
-            )
+            with freeipa_user_call():
+                response = session.post(
+                    url=url,
+                    data=data,
+                    verify=settings.FREEIPA_VERIFY_SSL,
+                    timeout=freeipa_request_timeout(),
+                )
             if response.ok and "Token sync rejected" not in response.text:
                 messages.success(request, "Token successfully synchronized")
                 return redirect("login")
 
             record_password_failure(request, username)
             form.add_error(None, "The username, password or token codes are not correct.")
+        except FREEIPA_AVAILABILITY_ERRORS:
+            logger.warning("otp_sync: FreeIPA unavailable username=%s", username)
+            form.add_error(None, MSG_SERVICE_UNAVAILABLE)
         except requests.exceptions.RequestException:
             form.add_error(None, "No IPA server available")
         except Exception as error:
