@@ -1,7 +1,16 @@
 import io
+import tempfile
 from unittest.mock import patch
 
 from django.test import TestCase, override_settings
+
+# Minimal valid 1x1 PNG so MIMEImage can infer the subtype.
+_PNG_BYTES = (
+    b"\x89PNG\r\n\x1a\n"
+    b"\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89"
+    b"\x00\x00\x00\x0bIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01\r\n-\xb4"
+    b"\x00\x00\x00\x00IEND\xaeB`\x82"
+)
 
 
 class TemplatedEmailInlineImagesTests(TestCase):
@@ -142,3 +151,58 @@ class TemplatedEmailInlineImagesTests(TestCase):
         self.assertEqual(len(image_parts), 1)
         self.assertEqual(image_parts[0].get_payload(decode=True), png_bytes)
         self.assertIn(f'src="cid:{image_parts[0]["Content-ID"].strip("<>")}"', email.html_message)
+
+    @override_settings(AWS_STORAGE_BUCKET_NAME="astra-media")
+    def test_unquoted_inline_image_key_sends(self) -> None:
+        """The unquoted form previews and saves, so it must also send (it used to fail to compile)."""
+        from post_office.models import Attachment
+
+        from core.templated_email import queue_composed_email
+
+        with (
+            patch("core.templated_email.default_storage.open", return_value=io.BytesIO(_PNG_BYTES)),
+            patch("post_office.models.Email.dispatch"),
+        ):
+            email = queue_composed_email(
+                recipients=["alice@example.com"],
+                sender="noreply@example.com",
+                subject_source="Hello",
+                text_source="Hi",
+                html_source='<img src="{% inline_image mail-images/logo.png %}" />',
+                context={},
+            )
+
+        self.assertEqual(Attachment.objects.count(), 1)
+        self.assertIn('src="cid:', email.html_message)
+
+    def test_inline_image_is_limited_to_the_mail_image_library(self) -> None:
+        """Only quoted/unquoted keys under mail-images/ are accepted, so no path, variable or
+        filter form can reach the filesystem or other bucket prefixes."""
+        from core.templated_email import queue_composed_email, validate_email_template_sources
+
+        with tempfile.NamedTemporaryFile(suffix=".png") as image:
+            image.write(_PNG_BYTES)
+            image.flush()
+            rejected = [
+                "{% inline_image '/etc/hostname' as x %}{{ x }}",
+                f"{{% inline_image '{image.name}' as x %}}{{{{ x }}}}",
+                f"{{% inline_image '{image.name}'|lower %}}",
+                f"{{% inline_image {image.name} %}}",
+                "{% inline_image 'post_office_attachments/x.png' %}",
+                "{% inline_image some_variable %}",
+            ]
+            for source in rejected:
+                with self.subTest(source=source), patch("core.templated_email.default_storage.open") as open_mock:
+                    with self.assertRaises(ValueError):
+                        validate_email_template_sources(name="t", subject="S", html_content=source, text_content="T")
+                    with self.assertRaises(Exception):  # noqa: B017 - any refusal will do at send
+                        queue_composed_email(
+                            recipients=["alice@example.com"],
+                            sender="noreply@example.com",
+                            subject_source="S",
+                            text_source="T",
+                            html_source=source,
+                            context={},
+                            strict_inline_images=True,
+                        )
+                    open_mock.assert_not_called()

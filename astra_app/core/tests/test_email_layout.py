@@ -1,5 +1,4 @@
 import io
-import os
 from importlib import import_module
 from unittest.mock import patch
 
@@ -146,12 +145,11 @@ class EmailLayoutInlineImageTests(TestCase):
             "{% block content %}{% endblock %}"
         )
 
-    def test_sending_embeds_layout_inline_image_and_cleans_up_temp_file(self) -> None:
+    def test_sending_embeds_layout_inline_image(self) -> None:
         from core.templated_email import queue_composed_email
 
         with (
             patch("core.templated_email.default_storage.open", return_value=io.BytesIO(_PNG_BYTES)),
-            patch("core.templated_email.os.unlink", wraps=os.unlink) as unlink_mock,
             patch("post_office.models.Email.dispatch"),
         ):
             email = queue_composed_email(
@@ -166,9 +164,6 @@ class EmailLayoutInlineImageTests(TestCase):
         self.assertIn('src="cid:', email.html_message)
         image_parts = [part for part in email.email_message().message().walk() if part.get_content_maintype() == "image"]
         self.assertEqual([part.get_payload(decode=True) for part in image_parts], [_PNG_BYTES])
-
-        unlink_mock.assert_called_once()
-        self.assertFalse(os.path.exists(unlink_mock.call_args.args[0]))
 
     def test_preview_shows_layout_inline_image_as_url(self) -> None:
         from core.templated_email import render_templated_email_preview

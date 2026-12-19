@@ -10,9 +10,10 @@ from django.utils import timezone
 from django.views.decorators.http import require_safe
 
 from core.permissions import ASTRA_ADD_SEND_MAIL, json_permission_required, page_permission_required_any
+from core.templated_email import MAIL_IMAGES_DIR
 from core.views_utils import json_error, json_get_only, json_post_only
 
-_MAIL_IMAGES_DIR = "mail-images"
+_MAIL_IMAGES_DIR = MAIL_IMAGES_DIR
 _MAIL_IMAGES_PREFIX = f"{_MAIL_IMAGES_DIR}/"
 
 

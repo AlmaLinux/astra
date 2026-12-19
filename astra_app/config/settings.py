@@ -416,7 +416,10 @@ TEMPLATES = [
             # cannot reach the app's own page templates. It is uncached so layout edits
             # take effect immediately.
             'loaders': ['core.templated_email.EmailTemplateLoader'],
-            'libraries': {'post_office': 'post_office.templatetags.post_office'},
+            # Our own `{% inline_image %}` stands in for post_office's `post_office` library
+            # (existing `{% load post_office %}` keeps working) and is also always available.
+            'libraries': {'post_office': 'core.templated_email'},
+            'builtins': ['core.templated_email'],
             'context_processors': [
                 'django.contrib.auth.context_processors.auth',
                 'django.template.context_processors.debug',

@@ -1,10 +1,10 @@
+import hashlib
 import logging
-import os
 import re
-import tempfile
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextvars import ContextVar
-from pathlib import PurePosixPath
+from dataclasses import dataclass
+from email.mime.image import MIMEImage
 from typing import override
 from urllib.parse import urlsplit
 
@@ -16,8 +16,10 @@ from django.core.files.storage import default_storage
 from django.core.mail import EmailMultiAlternatives
 from django.db.models import QuerySet
 from django.http import HttpRequest, JsonResponse
-from django.template import Context, Origin, Template, TemplateDoesNotExist, engines
+from django.template import Context, Library, Node, Origin, Template, TemplateDoesNotExist, TemplateSyntaxError, engines
+from django.template.base import Parser, Token
 from django.template.loaders.base import Loader
+from post_office.attachments import parse_mime_part
 from post_office.models import Attachment, Email, EmailTemplate
 from post_office.utils import create_attachments
 
@@ -31,17 +33,13 @@ _PLURALIZE_PATTERN = re.compile(
     r"{{\s*(?P<var>[A-Za-z0-9_]+)\s*\|\s*pluralize(?:\s*:\s*(?P<q>['\"])(?P<arg>.*?)(?P=q))?\s*}}"
 )
 
-_INLINE_IMAGE_TAG_PATTERN = re.compile(
-    r"{%-?\s*inline_image\s+(?:(?P<q>['\"])(?P<urlq>.*?)(?P=q)|(?P<urlb>[^\s%}]+))\s*-?%}"
-)
+_INLINE_IMAGE_TAG_PATTERN = re.compile(r"{%-?\s*inline_image\b")
 
-_INLINE_IMAGE_TAG_REWRITE_PATTERN = re.compile(
-    r"(?P<prefix>{%-?\s*inline_image\s+)"
-    r"(?:(?P<q>['\"])(?P<urlq>.*?)(?P=q)|(?P<urlb>[^\s%}]+))"
-    r"(?P<suffix>\s*-?%})"
-)
+# Mail images live under this bucket prefix (uploaded by views_mail_images); templates may not
+# embed anything else from storage.
+MAIL_IMAGES_DIR = "mail-images"
 
-# post_office's inline_image tag renders `cid:<md5 of the image bytes>`.
+# Our `{% inline_image %}` renders `cid:<md5 of the image bytes>`, like post_office's tag.
 _INLINE_IMAGE_CID_PATTERN = re.compile(r"cid:([0-9a-f]{32})")
 
 _MAX_INLINE_IMAGE_BYTES: int = 10 * 1024 * 1024
@@ -145,13 +143,8 @@ def locked_email_template_names() -> frozenset[str]:
 def _storage_key_from_inline_image_arg(raw: str) -> str:
     """Infer a storage key from an inline_image argument.
 
-    django-post-office's built-in `inline_image` tag only supports:
-    - absolute filesystem paths, or
-    - staticfiles finders paths.
-
-    In this app we store uploaded images in default_storage (S3/MinIO). Users
-    paste either a storage URL or a bucket-prefixed path; for sending, we stage
-    the object into a local temp file and point inline_image at that temp path.
+    Uploaded images live in default_storage (S3/MinIO). Users paste either a
+    storage URL or a bucket-prefixed path.
     """
 
     value = str(raw or "").strip()
@@ -197,84 +190,103 @@ def _storage_key_from_inline_image_arg(raw: str) -> str:
     return value.lstrip("/")
 
 
-def stage_inline_images_for_sending(
-    html_content: str,
-    *,
-    strict: bool = True,
-    template_name: str = "unknown",
-) -> tuple[str, list[str]]:
-    """Rewrite inline_image arguments to local temp files for sending.
+class _UnusableInlineImage(ValueError):
+    """The tag's argument is not a mail image; sending may drop the tag, previews refuse it."""
 
-    Returns (rewritten_html, temp_paths). Callers must delete temp_paths.
+
+class _MissingInlineImage(_UnusableInlineImage):
+    """The mail image is not in storage."""
+
+
+@dataclass(frozen=True)
+class _InlineImageSend:
+    strict: bool
+    template_name: str
+
+
+# Set by queue_composed_email while it renders; None (previews, save validation) means the tag
+# renders the image's URL and any unusable image is an error.
+_inline_image_send: ContextVar[_InlineImageSend | None] = ContextVar("inline_image_send", default=None)
+
+# The one `{% inline_image %}` for the post_office engine (its `post_office` library and a
+# builtin, see settings.TEMPLATES). It replaces post_office's tag, which opens any local file.
+register = Library()
+
+
+class _InlineImageNode(Node):
+    def __init__(self, arg: str) -> None:
+        self.arg = arg
+
+    @override
+    def render(self, context: Context) -> str:
+        send = _inline_image_send.get()
+        try:
+            key = _storage_key_from_inline_image_arg(self.arg)
+            if not key.startswith(f"{MAIL_IMAGES_DIR}/"):
+                raise _UnusableInlineImage(f"inline_image only embeds images under {MAIL_IMAGES_DIR}/: {self.arg}")
+            if send is None:
+                return self.arg if "://" in self.arg else default_storage.url(key)
+            return _attach_inline_image(context, key)
+        except _MissingInlineImage:
+            if send is None or send.strict:
+                raise
+            # Best-effort sending: a missing image must not block the email; clients just won't show it.
+            logger.warning(
+                "Inline image missing in storage; sending without image",
+                extra={
+                    "event": "astra.email.inline_image.missing",
+                    "component": "email",
+                    "outcome": "warning",
+                    "template_name": send.template_name or "unknown",
+                    "image_ref": self.arg,
+                    "correlation_id": "email.templated.queue",
+                },
+            )
+            return ""
+        except _UnusableInlineImage:
+            if send is None or send.strict:
+                raise
+            logger.warning("Inline image arg is not a mail image: %s", self.arg, exc_info=True)
+            return ""
+
+
+def _attach_inline_image(context: Context, key: str) -> str:
+    """Attach the stored image to the message being rendered and return its `cid:` reference."""
+    # post_office's Template.render sets this list on the context; a plain Context (the subject
+    # render) has none, and there is nothing to attach to.
+    if not hasattr(context, "_post_office_attached_images"):
+        raise ValueError("inline_image can only be used in the HTML body.")
+    try:
+        file_obj = default_storage.open(key, "rb")
+    except Exception as exc:
+        raise _MissingInlineImage(f"No such file in storage: {key}") from exc
+    with file_obj:
+        data = file_obj.read(_MAX_INLINE_IMAGE_BYTES + 1)
+    if len(data) > _MAX_INLINE_IMAGE_BYTES:
+        raise ValueError(f"Inline image is too large (> {_MAX_INLINE_IMAGE_BYTES} bytes): {key}")
+
+    image = MIMEImage(data)
+    md5sum = hashlib.md5(data, usedforsecurity=False).hexdigest()
+    image.add_header("Content-Disposition", "inline", filename=md5sum)
+    image.add_header("Content-ID", f"<{md5sum}>")
+    context._post_office_attached_images.append(parse_mime_part(image.as_bytes()))
+    return f"cid:{md5sum}"
+
+
+@register.tag
+def inline_image(parser: Parser, token: Token) -> _InlineImageNode:
+    """`{% inline_image 'mail-images/logo.png' %}`: one literal image, quoted or not.
+
+    No variables, filters or `as`: what the tag may read is decided by this one parser, the same
+    at save, preview and send.
     """
-
-    staged: dict[str, str] = {}
-    temp_paths: list[str] = []
-
-    def repl(match: re.Match[str]) -> str:
-        prefix = match.group("prefix")
-        suffix = match.group("suffix")
-        quote = match.group("q")
-        raw_arg = (match.group("urlq") or match.group("urlb") or "").strip()
-        if not raw_arg:
-            return match.group(0)
-
-        local_path = staged.get(raw_arg)
-        if local_path is None:
-            try:
-                key = _storage_key_from_inline_image_arg(raw_arg)
-            except ValueError:
-                if strict:
-                    raise
-                logger.warning("Inline image arg could not be mapped to storage: %s", raw_arg, exc_info=True)
-                return ""
-            try:
-                file_obj = default_storage.open(key, "rb")
-            except Exception as exc:
-                if strict:
-                    raise ValueError(f"No such file in storage: {key}") from exc
-
-                # Best-effort sending: missing inline images should not block the email.
-                # We drop the tag entirely so clients simply won't render the image.
-                logger.warning(
-                    "Inline image missing in storage; sending without image",
-                    extra={
-                        "event": "astra.email.inline_image.missing",
-                        "component": "email",
-                        "outcome": "warning",
-                        "template_name": template_name or "unknown",
-                        "image_ref": raw_arg,
-                        "correlation_id": "email.templated.queue",
-                    },
-                )
-                return ""
-
-            with file_obj:
-                data = file_obj.read(_MAX_INLINE_IMAGE_BYTES + 1)
-            if len(data) > _MAX_INLINE_IMAGE_BYTES:
-                raise ValueError(f"Inline image is too large (> {_MAX_INLINE_IMAGE_BYTES} bytes): {key}")
-
-            suffix_ext = PurePosixPath(key).suffix
-            if not suffix_ext:
-                suffix_ext = ".bin"
-
-            tmp = tempfile.NamedTemporaryFile(prefix="astra-inline-image-", suffix=suffix_ext, delete=False)
-            try:
-                tmp.write(data)
-                tmp.flush()
-            finally:
-                tmp.close()
-
-            local_path = tmp.name
-            staged[raw_arg] = local_path
-            temp_paths.append(local_path)
-
-        if quote:
-            return f"{prefix}{quote}{local_path}{quote}{suffix}"
-        return f"{prefix}{local_path}{suffix}"
-
-    rewritten = _INLINE_IMAGE_TAG_REWRITE_PATTERN.sub(repl, html_content)
-    return rewritten, temp_paths
+    _tag, *args = token.split_contents()
+    if len(args) != 1:
+        raise TemplateSyntaxError("inline_image takes exactly one image path or URL.")
+    arg = args[0]
+    if len(arg) >= 2 and arg[0] == arg[-1] and arg[0] in "'\"":
+        arg = arg[1:-1]
+    return _InlineImageNode(arg)
 
 
 def queue_templated_email(
@@ -431,24 +443,11 @@ def queue_composed_email(
     {"file": ..., "mimetype": ...}}).
     """
 
-    staged_files: list[str] = []
-
-    def stage_source(source: str) -> str:
-        staged_source, paths = stage_inline_images_for_sending(
-            source,
-            strict=strict_inline_images,
-            template_name=template_name,
-        )
-        staged_files.extend(paths)
-        return staged_source
-
-    # Parent templates (the email layout) are loaded mid-render, so they get
-    # their inline images staged through the loader.
-    source_transform_token = _parent_template_source_transform.set(stage_source)
+    send_token = _inline_image_send.set(_InlineImageSend(strict=strict_inline_images, template_name=template_name))
     try:
         template_engine = engines["post_office"]
-        text_template = template_engine.from_string(preview_drop_inline_image_tags(text_source))
-        html_template = template_engine.from_string(stage_source(html_source))
+        text_template = template_engine.from_string(text_source)
+        html_template = template_engine.from_string(html_source)
 
         rendered_context = {
             **system_email_context(),
@@ -486,18 +485,7 @@ def queue_composed_email(
             bulk_save_emails([email], attachments=create_attachments(attachments) if attachments else ())
         return email
     finally:
-        _parent_template_source_transform.reset(source_transform_token)
-        for path in staged_files:
-            try:
-                os.unlink(path)
-            except FileNotFoundError:
-                pass
-            except Exception:
-                logger.exception(
-                    "Failed to delete temp inline image path=%s",
-                    path,
-                    extra=current_exception_log_fields(),
-                )
+        _inline_image_send.reset(send_token)
 
 
 def bulk_save_emails(
@@ -636,37 +624,6 @@ def placeholder_context_from_sources(*sources: str) -> dict[str, str]:
     return {name: f"-{name}-" for name in sorted(names)}
 
 
-def preview_rewrite_inline_image_tags_to_urls(value: str) -> str:
-    """Rewrite `{% inline_image 'URL' %}` to `URL` for HTML previews.
-
-    This is intentionally preview-only: real sending needs the tag so
-    django-post-office can embed the image as an inline attachment.
-    """
-
-    def repl(match: re.Match[str]) -> str:
-        quoted = match.group("urlq")
-        if quoted is not None:
-            return quoted
-        bare = match.group("urlb")
-        return bare or ""
-
-    return _INLINE_IMAGE_TAG_PATTERN.sub(repl, value)
-
-
-def preview_drop_inline_image_tags(value: str) -> str:
-    """Drop `{% inline_image '...' %}` entirely (useful for plain-text previews)."""
-
-    return _INLINE_IMAGE_TAG_PATTERN.sub("", value)
-
-
-# How EmailTemplateLoader rewrites `{% inline_image %}` in parent templates:
-# URLs for previews by default, staged temp files while queue_composed_email sends.
-_parent_template_source_transform: ContextVar[Callable[[str], str]] = ContextVar(
-    "parent_template_source_transform",
-    default=preview_rewrite_inline_image_tags_to_urls,
-)
-
-
 class EmailTemplateLoader(Loader):
     """Load EmailTemplate HTML by name so templates can `{% extends %}` each other."""
 
@@ -679,7 +636,7 @@ class EmailTemplateLoader(Loader):
         template = EmailTemplate.objects.filter(name=origin.name, default_template__isnull=True).first()
         if template is None:
             raise TemplateDoesNotExist(origin)
-        return _parent_template_source_transform.get()(template.html_content)
+        return template.html_content
 
 
 def _inline_css(html: str) -> str:
@@ -733,6 +690,8 @@ def validate_email_template_sources(*, name: str, subject: str, html_content: st
     validate_email_subject(subject)
     if _EXTENDS_TAG_PATTERN.search(text_content):
         raise ValueError("The plain-text version cannot use {% extends %}; the email layout is HTML only.")
+    if _INLINE_IMAGE_TAG_PATTERN.search(text_content):
+        raise ValueError("The plain-text version cannot use {% inline_image %}; images are HTML only.")
     if name == EMAIL_LAYOUT_TEMPLATE_NAME and not _CONTENT_BLOCK_TAG_PATTERN.search(html_content):
         raise ValueError(
             "The email layout must contain {% block content %}{% endblock %} where each email's content goes."
@@ -753,8 +712,6 @@ def render_templated_email_preview(*, subject: str, html_content: str, text_cont
     # Nested loops and large literals cost render time in proportion to the source, so bound it.
     if max(len(subject), len(html_content), len(text_content)) > _MAX_TEMPLATE_SOURCE_CHARS:
         raise ValueError(f"Template sources are limited to {_MAX_TEMPLATE_SOURCE_CHARS:,} characters each.")
-    html_content = preview_rewrite_inline_image_tags_to_urls(html_content)
-    text_content = preview_drop_inline_image_tags(text_content)
     sources = (subject, html_content, text_content)
 
     # Always start with placeholders inferred from the template sources, then
