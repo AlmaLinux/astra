@@ -511,7 +511,7 @@ MEMBERSHIP_REQUEST_BULK_ALLOWED_STATUSES: dict[str, set[str]] = {
 
 MEMBERSHIP_REQUEST_BULK_ALLOWED_ACTIONS: dict[str, set[str]] = {
     "pending": {"approve", "reject", "ignore"},
-    "on_hold": {"reject", "ignore"},
+    "on_hold": {"approve", "reject", "ignore"},
 }
 
 
@@ -831,6 +831,14 @@ def membership_requests_bulk_api(request: HttpRequest) -> JsonResponse:
             return json_error("Choose a valid bulk action for on-hold requests.", status=400)
         return json_error("Choose a valid bulk action.", status=400)
 
+    justification = ""
+    if bulk_scope == "on_hold" and action == "approve":
+        justification = str(data.get("justification") or "").strip()
+        if not justification:
+            return json_error("Override justification is required.", status=400)
+        if too_long := _too_long_error("Override justification", justification):
+            return too_long
+
     actor_username = get_username(request)
     reqs_all = list(membership_request_queryset().filter(pk__in=selected_ids).order_by("pk"))
     if not reqs_all:
@@ -863,9 +871,22 @@ def membership_requests_bulk_api(request: HttpRequest) -> JsonResponse:
 
     done = 0
     failures = 0
+    group_sync_failures = 0
+
+    def count_group_sync_failure() -> None:
+        nonlocal group_sync_failures
+        group_sync_failures += 1
+
     for req in reqs:
         try:
-            if action == "approve":
+            if action == "approve" and bulk_scope == "on_hold":
+                approve_on_hold_membership_request(
+                    request_id=req.pk,
+                    actor_username=actor_username,
+                    justification=justification,
+                    on_group_sync_failed=count_group_sync_failure,
+                )
+            elif action == "approve":
                 approve_membership_request(membership_request=req, actor_username=actor_username, send_approved_email=True)
             elif action == "reject":
                 _log, email_error = reject_membership_request(
@@ -896,6 +917,7 @@ def membership_requests_bulk_api(request: HttpRequest) -> JsonResponse:
             "rejected": done if action == "reject" else 0,
             "ignored": done if action == "ignore" else 0,
             "failures": failures,
+            "group_sync_failures": group_sync_failures,
             "already_in_target": len(already_in_target),
             "skipped_discounted": skipped_discounted,
         }

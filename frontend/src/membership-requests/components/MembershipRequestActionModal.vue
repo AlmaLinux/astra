@@ -5,14 +5,15 @@ import DuesAmountInput from "../../shared/components/DuesAmountInput.vue";
 import FormField from "../../shared/components/FormField.vue";
 import GuardedButton from "../../shared/components/GuardedButton.vue";
 import VueModal from "../../shared/components/VueModal.vue";
-import { postForm } from "../../shared/http";
+import { postForm, postJson } from "../../shared/http";
 import { duesAmountError } from "../../shared/membershipPresentation";
 import type {
+  BulkApproveOnHoldResponse,
   MembershipActionSuccessEventDetail,
   MembershipRequestActionIntent,
   MembershipRequestCustomEmailResponse,
 } from "../types";
-import { buildSendMailUrl, inKindDuesSummary } from "../types";
+import { buildSendMailUrl, bulkApprovalWarning, inKindDuesSummary } from "../types";
 
 const REJECT_PRESETS: Array<{ label: string; value: string }> = [
   {
@@ -87,7 +88,7 @@ watch(
 
 const isOpen = computed(() => props.action !== null);
 
-const isBulkAction = computed(() => (props.action?.requestCount || 1) > 1);
+const isBulkAction = computed(() => (props.action?.bulkRequestIds?.length ?? 0) > 1);
 
 const modalTitle = computed(() => {
   if (!props.action) {
@@ -95,7 +96,7 @@ const modalTitle = computed(() => {
   }
 
   if (isBulkAction.value && props.action.actionKind === "approve_on_hold") {
-    return `Approve ${props.action.requestCount} selected requests`;
+    return `Approve ${props.action.bulkRequestIds?.length} selected requests`;
   }
 
   if (props.action.actionKind === "approve") {
@@ -345,13 +346,31 @@ async function submitAction(): Promise<void> {
   isSubmitting.value = true;
 
   const trimmedMessage = message.value.trim();
-  const actionUrls = props.action.bulkActionUrls?.length ? props.action.bulkActionUrls : [props.action.actionUrl];
-  let payload: MembershipRequestCustomEmailResponse | null = null;
-  for (const actionUrl of actionUrls) {
-    const result = await postForm<MembershipRequestCustomEmailResponse>(actionUrl, buildRequestBody(trimmedMessage), "Failed to process request.");
-    if (!result.ok) {
-      error.value = result.error || "Failed to process request.";
+  const bulkRequestIds = props.action.bulkRequestIds;
+  let payload: MembershipRequestCustomEmailResponse | null;
+  if (bulkRequestIds) {
+    const result = await postJson<BulkApproveOnHoldResponse>(
+      props.action.actionUrl,
+      {
+        bulk_scope: "on_hold",
+        bulk_action: "approve",
+        selected: bulkRequestIds,
+        justification: trimmedMessage,
+      },
+      "Failed to process request.",
+    );
+    if (!result.ok || result.data === null) {
       isSubmitting.value = false;
+      error.value = result.error;
+      return;
+    }
+    // The server carries on past failures, so the page refreshes its tables and reports them.
+    payload = { warning: bulkApprovalWarning(bulkRequestIds.length, result.data) };
+  } else {
+    const result = await postForm<MembershipRequestCustomEmailResponse>(props.action.actionUrl, buildRequestBody(trimmedMessage), "Failed to process request.");
+    if (!result.ok) {
+      isSubmitting.value = false;
+      error.value = result.error;
       return;
     }
     payload = result.data;
@@ -380,7 +399,7 @@ async function submitAction(): Promise<void> {
     <div class="alert alert-light border py-2 px-3 small" role="note">
       <div>Confirming action for:</div>
       <template v-if="isBulkAction">
-        <div><strong>{{ action?.requestCount }}</strong> selected requests</div>
+        <div><strong>{{ action?.bulkRequestIds?.length }}</strong> selected requests</div>
       </template>
       <template v-else>
         <div>Request #<strong>{{ action?.requestId }}</strong></div>

@@ -339,14 +339,14 @@ test("committee-on-hold-bulk-approve reuses one justification for selected rows 
   const justification = "Wave 2 committee override justification for selected on-hold requests.";
   await modal.locator("#membership-request-action-text").fill(justification);
 
-  const approveResponses = selectedIds.map((requestId) => page.waitForResponse((response) => {
-    return response.url().includes(`/api/v1/membership/request/${requestId}/approve-on-hold`)
+  const bulkResponse = page.waitForResponse((response) => {
+    return response.url().includes("/api/v1/membership/requests/bulk")
       && response.request().method() === "POST";
-  }));
+  });
 
   await modal.getByRole("button", { name: "Approve", exact: true }).click();
 
-  await Promise.all(approveResponses);
+  expect((await bulkResponse).ok()).toBe(true);
 
   await expect(modal).toHaveCount(0);
   for (const requestId of selectedIds) {

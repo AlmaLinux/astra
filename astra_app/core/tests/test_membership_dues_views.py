@@ -287,6 +287,34 @@ class MembershipDuesViewTests(MembershipDuesTestMixin, TestCase):
         discounted_renewal.refresh_from_db()
         self.assertEqual(discounted_renewal.status, MembershipRequest.Status.pending)
 
+    def test_bulk_on_hold_approval_leaves_discounted_renewals_for_individual_review(self) -> None:
+        self._active_gold(dues_usd=0)
+        discounted_renewal = self._request(self.gold)
+        discounted_renewal.status = MembershipRequest.Status.on_hold
+        discounted_renewal.save(update_fields=["status"])
+        other_org = Organization.objects.create(name="Other Org", representative="rep2")
+        regular = MembershipRequest.objects.create(
+            requested_organization=other_org, membership_type=self.ruby, status=MembershipRequest.Status.on_hold
+        )
+        login_as_freeipa(self.client, "committee")
+
+        response = self.client.post(
+            reverse("api-membership-requests-bulk"),
+            data={
+                "bulk_action": "approve",
+                "bulk_scope": "on_hold",
+                "justification": "Verified",
+                "selected": [discounted_renewal.pk, regular.pk],
+            },
+            content_type="application/json",
+        )
+
+        payload = response.json()
+        self.assertEqual(payload["approved"], 1)
+        self.assertEqual(payload["skipped_discounted"], [discounted_renewal.pk])
+        discounted_renewal.refresh_from_db()
+        self.assertEqual(discounted_renewal.status, MembershipRequest.Status.on_hold)
+
     def test_organization_page_shows_effective_dues_to_committee_and_representative(self) -> None:
         self._active_gold(dues_usd=5000)
 

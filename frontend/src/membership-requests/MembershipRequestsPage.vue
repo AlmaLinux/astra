@@ -3,7 +3,6 @@ import { onMounted, ref } from "vue";
 
 import { useDataTablesPage, type DataTablesPayload } from "../shared/composables/useDataTablesPage";
 import { buildRouteUrl, readPageParam, readRouteParams, syncHistory } from "../shared/routeQuery";
-import { fillUrlTemplate } from "../shared/urlTemplates";
 import MembershipRequestActionModal from "./components/MembershipRequestActionModal.vue";
 import PendingRequestsTable from "./components/PendingRequestsTable.vue";
 import OnHoldRequestsTable from "./components/OnHoldRequestsTable.vue";
@@ -147,19 +146,14 @@ function onBulkApproveOnHold(payload: BulkApproveOnHoldPayload): void {
   }
 
   const firstRow = selectedRows[0];
-  const bulkActionUrls = selectedRows.map((row) => (
-    fillUrlTemplate(props.bootstrap.approveOnHoldTemplate, "__request_id__", row.request_id)
-  ));
-
   activeAction.value = {
     requestId: firstRow.request_id,
     requestStatus: "on_hold",
     actionKind: "approve_on_hold",
-    actionUrl: bulkActionUrls[0],
+    actionUrl: props.bootstrap.bulkUrl,
     requestTarget: membershipRequestTargetContext(firstRow.target),
     membershipType: firstRow.membership_type.name,
-    bulkActionUrls,
-    requestCount: selectedRows.length,
+    bulkRequestIds: selectedRows.map((row) => row.request_id),
   };
 }
 

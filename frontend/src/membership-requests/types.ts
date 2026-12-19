@@ -1,6 +1,7 @@
 import type { MembershipResponse } from "../shared/components/MembershipResponseAnswer.vue";
 import { readDatasetBoolean, readDatasetPositiveInt } from "../shared/dataset";
 import { formatUsd } from "../shared/membershipPresentation";
+import { plural } from "../shared/plural";
 import type { UserSummary } from "../shared/types";
 import { userLabel } from "../shared/userLabel";
 import type { NoteAction } from "./noteActions";
@@ -83,8 +84,8 @@ export interface MembershipRequestActionIntent {
   actionUrl: string;
   requestTarget: string;
   membershipType: string;
-  bulkActionUrls?: string[];
-  requestCount?: number;
+  // Set when one justification approves several on-hold requests; actionUrl is then the bulk endpoint.
+  bulkRequestIds?: number[];
   // Send Mail, where the committee writes a custom email instead of the standard one.
   sendMailUrl?: string;
   // Only for approvers who may set dues.
@@ -110,6 +111,34 @@ export interface MembershipRequestCustomEmailResponse {
   send_mail?: MembershipRequestSendMail;
   // Set instead of send_mail when the action is done but nobody can be emailed.
   warning?: string;
+}
+
+// The bulk endpoint's answer to approving on-hold requests.
+export interface BulkApproveOnHoldResponse {
+  approved: number;
+  failures: number;
+  group_sync_failures: number;
+  skipped_discounted: number[];
+}
+
+// What went wrong in a bulk approval, or "" when every selected request was approved cleanly.
+export function bulkApprovalWarning(selectedCount: number, result: BulkApproveOnHoldResponse): string {
+  const problems: string[] = [];
+  if (result.failures) {
+    problems.push(`${result.failures} failed`);
+  }
+  if (result.skipped_discounted.length) {
+    const ids = result.skipped_discounted.map((id) => `#${id}`).join(", ");
+    problems.push(
+      `skipped ${plural(result.skipped_discounted.length, "discounted renewal")} (${ids}), to approve individually after confirming the in-kind agreement`,
+    );
+  }
+  if (result.group_sync_failures) {
+    problems.push(
+      `FreeIPA group access could not be updated for ${result.group_sync_failures} (noted on the ${plural(result.group_sync_failures, "request")})`,
+    );
+  }
+  return problems.length ? `Approved ${result.approved} of ${selectedCount}; ${problems.join("; ")}.` : "";
 }
 
 // What the action modal reports once a committee action has gone through.

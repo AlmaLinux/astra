@@ -11,6 +11,7 @@ const bootstrap: MembershipRequestsBootstrap = {
   onHoldApiUrl: "/api/v1/membership/requests/on-hold",
   pendingPageSize: 25,
   onHoldPageSize: 10,
+  bulkUrl: "/api/v1/membership/requests/bulk",
   approveTemplate: "/membership/requests/__request_id__/approve/",
   approveOnHoldTemplate: "/api/v1/membership/request/__request_id__/approve-on-hold",
   rejectTemplate: "/membership/requests/__request_id__/reject/",
@@ -235,7 +236,7 @@ describe("MembershipRequestsPage", () => {
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes("queue_filter=renewals"))).toBe(true);
   });
 
-  it("routes on-hold bulk accept through the approve-on-hold modal and reuses one justification for each selected request", async () => {
+  it("approves on-hold requests with one bulk POST and reports what failed after reloading the table", async () => {
     const onHoldRows = [11, 12].map((requestId) => ({
       request_id: requestId,
       status: "on_hold",
@@ -294,15 +295,18 @@ describe("MembershipRequestsPage", () => {
         );
       }
 
-      if (
-        url === "/api/v1/membership/request/11/approve-on-hold"
-        || url === "/api/v1/membership/request/12/approve-on-hold"
-      ) {
-        return new Response(JSON.stringify({ ok: true }), { status: 200 });
-      }
-
-      if (url === bootstrap.bulkUrl && init?.body) {
-        throw new Error("on-hold accept must not use the shared bulk endpoint");
+      if (url === bootstrap.bulkUrl) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            approved: 1,
+            failures: 1,
+            group_sync_failures: 0,
+            already_in_target: 0,
+            skipped_discounted: [],
+          }),
+          { status: 200 },
+        );
       }
 
       return new Response(JSON.stringify({ ok: true }), { status: 200 });
@@ -336,16 +340,18 @@ describe("MembershipRequestsPage", () => {
     await flushPromises();
     await flushPromises();
 
-    const approveCalls = fetchMock.mock.calls.filter(([url]) => String(url).includes("approve-on-hold"));
-    expect(approveCalls).toHaveLength(2);
-    expect(approveCalls.map(([url]) => String(url))).toEqual([
-      "/api/v1/membership/request/11/approve-on-hold",
-      "/api/v1/membership/request/12/approve-on-hold",
-    ]);
-    expect(approveCalls.map(([, init]) => (init?.body as FormData).get("justification"))).toEqual([
-      "Committee approved after reviewing the response.",
-      "Committee approved after reviewing the response.",
-    ]);
-    expect(fetchMock.mock.calls.some(([url]) => String(url) === bootstrap.bulkUrl)).toBe(false);
+    const bulkCalls = fetchMock.mock.calls.filter(([url]) => String(url) === bootstrap.bulkUrl);
+    expect(bulkCalls).toHaveLength(1);
+    expect(JSON.parse(String(bulkCalls[0]![1]?.body))).toEqual({
+      bulk_scope: "on_hold",
+      bulk_action: "approve",
+      selected: [11, 12],
+      justification: "Committee approved after reviewing the response.",
+    });
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("approve-on-hold"))).toBe(false);
+
+    const onHoldLoads = fetchMock.mock.calls.filter(([url]) => String(url).startsWith(bootstrap.onHoldApiUrl));
+    expect(onHoldLoads.length).toBeGreaterThanOrEqual(2);
+    expect(wrapper.get('[data-test="membership-requests-action-warning"]').text()).toContain("Approved 1 of 2; 1 failed");
   });
 });

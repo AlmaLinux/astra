@@ -202,7 +202,7 @@ describe("MembershipRequestActionModal", () => {
   });
 
   it("offers no custom email without a Send Mail URL or for bulk actions", () => {
-    for (const action of [rejectAction, { ...rejectAction, sendMailUrl: "/email-tools/send-mail/", requestCount: 3 }]) {
+    for (const action of [rejectAction, { ...rejectAction, sendMailUrl: "/email-tools/send-mail/", bulkRequestIds: [1, 2, 3] }]) {
       const wrapper = mount(MembershipRequestActionModal, { props: { action } });
       expect(wrapper.text()).not.toContain("with custom email");
     }

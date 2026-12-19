@@ -2062,45 +2062,113 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         self.assertEqual(response.json(), {"ok": False, "error": "Choose a valid bulk action for on-hold requests."})
         approve_mock.assert_not_called()
 
-    def test_membership_bulk_api_rejects_on_hold_json_raw_approve_payload(self) -> None:
-
-        ensure_membership_type("individual")
-        on_hold_req = MembershipRequest.objects.create(
-            requested_username="alice",
-            membership_type_id="individual",
-            status=MembershipRequest.Status.on_hold,
-            on_hold_at=timezone.now(),
-        )
-
-        committee_cn = settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP
+    def _login_committee_reviewer(self) -> None:
         self._add_freeipa_user(
             username="reviewer",
             email="reviewer@example.com",
-            groups=[committee_cn],
+            groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
             first_name="Reviewer",
             last_name="User",
         )
         login_as_freeipa(self.client, "reviewer")
 
-        with patch(
-            "core.views_membership.committee.approve_membership_request",
-            autospec=True,
-        ) as approve_mock:
-            response = self.client.post(
-                reverse("api-membership-requests-bulk"),
-                data=json.dumps(
-                    {
-                        "bulk_scope": "on_hold",
-                        "bulk_action": "approve",
-                        "selected": [on_hold_req.pk],
-                    }
-                ),
-                content_type="application/json",
+    def _on_hold_requests(self, *usernames: str) -> list[MembershipRequest]:
+        ensure_membership_type("individual")
+        return [
+            MembershipRequest.objects.create(
+                requested_username=username,
+                membership_type_id="individual",
+                status=MembershipRequest.Status.on_hold,
+                on_hold_at=timezone.now(),
             )
+            for username in usernames
+        ]
 
-        self.assertEqual(response.status_code, 400)
-        self.assertEqual(response.json(), {"ok": False, "error": "Choose a valid bulk action for on-hold requests."})
-        approve_mock.assert_not_called()
+    def _bulk_approve_on_hold(self, requests: list[MembershipRequest], **extra: object) -> object:
+        return self.client.post(
+            reverse("api-membership-requests-bulk"),
+            data=json.dumps(
+                {"bulk_scope": "on_hold", "bulk_action": "approve", "selected": [req.pk for req in requests], **extra}
+            ),
+            content_type="application/json",
+        )
+
+    def test_membership_bulk_api_on_hold_approve_needs_justification(self) -> None:
+        requests = self._on_hold_requests("alice")
+        self._login_committee_reviewer()
+
+        for extra in ({}, {"justification": "   "}):
+            with self.subTest(extra=extra), patch(
+                "core.views_membership.committee.approve_on_hold_membership_request", autospec=True
+            ) as approve_mock:
+                response = self._bulk_approve_on_hold(requests, **extra)
+
+            self.assertEqual(response.status_code, 400)
+            self.assertEqual(response.json(), {"ok": False, "error": "Override justification is required."})
+            approve_mock.assert_not_called()
+
+    def test_membership_bulk_api_on_hold_approve_overrides_every_selected_request(self) -> None:
+        requests = self._on_hold_requests("alice", "bob")
+        self._login_committee_reviewer()
+
+        with patch("core.views_membership.committee.approve_on_hold_membership_request", autospec=True) as approve_mock:
+            response = self._bulk_approve_on_hold(requests, justification="  Verified by phone  ")
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual((payload["approved"], payload["failures"]), (2, 0))
+        self.assertEqual(
+            [call.kwargs["request_id"] for call in approve_mock.call_args_list], [req.pk for req in requests]
+        )
+        self.assertEqual({call.kwargs["justification"] for call in approve_mock.call_args_list}, {"Verified by phone"})
+        self.assertEqual({call.kwargs["actor_username"] for call in approve_mock.call_args_list}, {"reviewer"})
+
+    def test_membership_bulk_api_on_hold_approve_continues_past_a_failure(self) -> None:
+        first, broken, last = self._on_hold_requests("alice", "bob", "carol")
+        self._login_committee_reviewer()
+
+        def approve(*, request_id: int, **_kwargs: object) -> None:
+            if request_id == broken.pk:
+                raise RuntimeError("FreeIPA is down")
+
+        with patch(
+            "core.views_membership.committee.approve_on_hold_membership_request", autospec=True, side_effect=approve
+        ) as approve_mock:
+            response = self._bulk_approve_on_hold([first, broken, last], justification="Verified")
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual((payload["approved"], payload["failures"]), (2, 1))
+        self.assertEqual(approve_mock.call_count, 3)
+
+    def test_membership_bulk_api_on_hold_approve_counts_group_sync_failures(self) -> None:
+        requests = self._on_hold_requests("alice", "bob")
+        self._login_committee_reviewer()
+
+        def approve(*, request_id: int, on_group_sync_failed: object, **_kwargs: object) -> None:
+            if request_id == requests[0].pk:
+                on_group_sync_failed()  # type: ignore[operator]
+
+        with patch(
+            "core.views_membership.committee.approve_on_hold_membership_request", autospec=True, side_effect=approve
+        ):
+            response = self._bulk_approve_on_hold(requests, justification="Verified")
+
+        payload = response.json()
+        self.assertEqual((payload["approved"], payload["failures"], payload["group_sync_failures"]), (2, 0, 1))
+
+    def test_membership_bulk_api_on_hold_approve_counts_already_approved_requests(self) -> None:
+        [on_hold] = self._on_hold_requests("alice")
+        approved = MembershipRequest.objects.create(
+            requested_username="bob", membership_type_id="individual", status=MembershipRequest.Status.approved
+        )
+        self._login_committee_reviewer()
+
+        with patch("core.views_membership.committee.approve_on_hold_membership_request", autospec=True):
+            response = self._bulk_approve_on_hold([on_hold, approved], justification="Verified")
+
+        payload = response.json()
+        self.assertEqual((payload["approved"], payload["failures"], payload["already_in_target"]), (1, 0, 1))
 
     def test_membership_bulk_api_parses_selected_ids_from_json_array(self) -> None:
 
@@ -2219,43 +2287,6 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
                 data={
                     "bulk_scope": "on_hold",
                     "bulk_action": "accept",
-                    "selected": [str(on_hold_req.pk)],
-                },
-            )
-
-        self.assertEqual(response.status_code, 400)
-        approve_mock.assert_not_called()
-        self.assertEqual(response.json()["error"], "Choose a valid bulk action for on-hold requests.")
-
-    def test_membership_bulk_api_rejects_on_hold_raw_approve_payload(self) -> None:
-
-        ensure_membership_type("individual")
-        on_hold_req = MembershipRequest.objects.create(
-            requested_username="alice",
-            membership_type_id="individual",
-            status=MembershipRequest.Status.on_hold,
-            on_hold_at=timezone.now(),
-        )
-
-        committee_cn = settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP
-        self._add_freeipa_user(
-            username="reviewer",
-            email="reviewer@example.com",
-            groups=[committee_cn],
-            first_name="Reviewer",
-            last_name="User",
-        )
-        login_as_freeipa(self.client, "reviewer")
-
-        with patch(
-            "core.views_membership.committee.approve_membership_request",
-            autospec=True,
-        ) as approve_mock:
-            response = self.client.post(
-                reverse("api-membership-requests-bulk"),
-                data={
-                    "bulk_scope": "on_hold",
-                    "bulk_action": "approve",
                     "selected": [str(on_hold_req.pk)],
                 },
             )
