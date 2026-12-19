@@ -1,0 +1,42 @@
+name: Refresh requirements.lock
+
+# Dependabot reads requirements*.txt but knows nothing about requirements.lock, so transitive
+# security fixes never reach the lock through it. This re-resolves the lock in the Dockerfile's
+# resolve-deps stage (the same Python and system libraries as the image) and opens a PR when it moved.
+#
+# PRs opened with the default GITHUB_TOKEN don't trigger other workflows, so the checks in deploy.yml
+# would not run on it. Set the LOCK_REFRESH_TOKEN secret (a PAT or app token that may open PRs) to get
+# them; the repository setting "Allow GitHub Actions to create and approve pull requests" is needed either way.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 5 * * 1"
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Re-resolve the lock
+        run: ASTRA_CONTAINER_BIN=docker scripts/update-requirements-lock.sh
+
+      - name: Open a pull request
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
+        with:
+          token: ${{ secrets.LOCK_REFRESH_TOKEN || secrets.GITHUB_TOKEN }}
+          branch: automation/refresh-requirements-lock
+          add-paths: requirements.lock
+          commit-message: Refresh requirements.lock
+          title: Refresh requirements.lock
+          body: |
+            Re-resolved `requirements.txt` and `requirements-dev.txt` with `scripts/update-requirements-lock.sh`.
+            Review the version changes below the diff stat before merging.
+          labels: dependencies,python
