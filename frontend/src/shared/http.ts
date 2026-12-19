@@ -73,6 +73,10 @@ async function send<T>(
   headers: Record<string, string>,
   fallbackError: string,
 ): Promise<ApiFormResult<T>> {
+  // The CSRF token must not leak to another origin, whatever URL a caller was handed.
+  if (new URL(url, window.location.href).origin !== new URL(window.location.href).origin) {
+    return { ok: false, data: null, error: fallbackError, errors: {} };
+  }
   let response: Response;
   let payload: (T & ApiFormPayload) | null;
   try {

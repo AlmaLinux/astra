@@ -6,7 +6,7 @@ const expired = () => new Response(JSON.stringify({ ok: false, error: "Authentic
 
 function stubLocation(pathname: string, search = ""): ReturnType<typeof vi.fn> {
   const assign = vi.fn();
-  vi.stubGlobal("location", { pathname, search, assign });
+  vi.stubGlobal("location", { pathname, search, assign, href: `http://localhost${pathname}${search}` });
   return assign;
 }
 

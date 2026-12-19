@@ -25,6 +25,20 @@ describe("postForm", () => {
     expect(result).toEqual({ ok: true, data: { ok: true, id: 7 }, error: "", errors: {} });
   });
 
+  it("never sends the CSRF token to another origin", async () => {
+    document.cookie = "csrftoken=cookie-token";
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true })));
+    vi.stubGlobal("fetch", fetchMock);
+
+    for (const url of ["https://evil.example/x", "//evil.example/x"]) {
+      expect(await postForm(url, new FormData(), "Refused.")).toEqual({ ok: false, data: null, error: "Refused.", errors: {} });
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    expect((await postForm(`${window.location.origin}/api/v1/thing`, new FormData())).ok).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("returns field errors and the error message from a rejected submission", async () => {
     vi.stubGlobal(
       "fetch",
