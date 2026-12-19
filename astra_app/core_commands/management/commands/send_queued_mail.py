@@ -18,10 +18,6 @@ _LOCK_KEY_1 = 189402183
 _LOCK_KEY_2 = 915734211
 
 
-def _queued_email_ids() -> list[int]:
-    return list(get_queued().values_list("id", flat=True))
-
-
 def _emit_new_bulk_failure_alerts(previous_log_id: int) -> None:
     # django-post-office writes queued-send logs with bulk_create(), so post_save
     # never fires for the production failed-delivery path.
@@ -36,8 +32,7 @@ def _emit_new_bulk_failure_alerts(previous_log_id: int) -> None:
 
 
 def _run_delegate_and_emit_alerts(*args: Any, **options: Any) -> Any:
-    queued_email_ids = _queued_email_ids()
-    if not queued_email_ids:
+    if not get_queued().exists():
         return 0
 
     previous_log_id = PostOfficeLog.objects.order_by("-pk").values_list("pk", flat=True).first() or 0
