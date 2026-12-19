@@ -1,12 +1,7 @@
+import { flushPromises } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { mountGroupDetailPage } from "../../entrypoints/groupDetail";
-
-function flushPromises(): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, 0);
-  });
-}
 
 function buildRoot(attributes: Record<string, string>): HTMLDivElement {
   const root = document.createElement("div");

@@ -1,4 +1,4 @@
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import ElectionTallyAction from "../ElectionTallyAction.vue";
@@ -7,12 +7,6 @@ const props = {
   apiUrl: "/api/v1/elections/1/tally",
   electionName: "Board election",
 };
-
-function flushPromises(): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, 0);
-  });
-}
 
 describe("ElectionTallyAction", () => {
   afterEach(() => {

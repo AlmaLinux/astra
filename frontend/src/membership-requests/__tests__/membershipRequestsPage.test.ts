@@ -1,15 +1,9 @@
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import MembershipRequestActionModal from "../components/MembershipRequestActionModal.vue";
 import MembershipRequestsPage from "../MembershipRequestsPage.vue";
 import type { MembershipRequestsBootstrap } from "../types";
-
-function flushPromises(): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, 0);
-  });
-}
 
 const bootstrap: MembershipRequestsBootstrap = {
   clearFilterUrl: "/membership/requests/",

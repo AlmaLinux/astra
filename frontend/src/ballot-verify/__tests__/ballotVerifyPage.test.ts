@@ -1,14 +1,8 @@
-import { enableAutoUnmount, mount } from "@vue/test-utils";
+import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import BallotVerifyPage from "../BallotVerifyPage.vue";
 import type { BallotVerifyBootstrap, BallotVerifyResponse } from "../types";
-
-function flushPromises(): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, 0);
-  });
-}
 
 const bootstrap: BallotVerifyBootstrap = {
   apiUrl: "/api/v1/elections/ballot/verify",

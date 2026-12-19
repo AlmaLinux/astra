@@ -9,6 +9,8 @@ type WindowWithChart = Window & typeof globalThis & { Chart?: unknown };
 
 const chartWindow = window as WindowWithChart;
 
+// A timer-based flush on purpose: the page queues the Sankey render with setTimeout, and the library's
+// flushPromises (setImmediate) would resolve before that timer fires.
 function flushPromises(): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, 0);

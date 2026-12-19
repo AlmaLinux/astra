@@ -1,15 +1,9 @@
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, nextTick } from "vue";
 
 import AccountInvitationsPage from "../AccountInvitationsPage.vue";
 import type { AccountInvitationsBootstrap } from "../types";
-
-function flushPromises(): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, 0);
-  });
-}
 
 const bootstrap: AccountInvitationsBootstrap = {
   pendingApiUrl: "/api/v1/membership/invitations/pending/detail",

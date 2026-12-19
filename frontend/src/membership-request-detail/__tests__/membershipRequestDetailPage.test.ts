@@ -1,4 +1,4 @@
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import MembershipRequestDetailPage from "../MembershipRequestDetailPage.vue";
@@ -18,12 +18,6 @@ function expectedLocalTimestamp(value: string): string {
   const offsetMinutes = String(absoluteOffsetMinutes % 60).padStart(2, "0");
 
   return `${year}-${month}-${day} ${hour}:${minute} UTC${offsetSign}${offsetHours}:${offsetMinutes}`;
-}
-
-function flushPromises(): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, 0);
-  });
 }
 
 const bootstrap: MembershipRequestDetailBootstrap = {

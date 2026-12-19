@@ -1,14 +1,8 @@
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import MembershipSponsorsPage from "../MembershipSponsorsPage.vue";
 import type { MembershipSponsorsBootstrap } from "../types";
-
-function flushPromises(): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, 0);
-  });
-}
 
 const bootstrap: MembershipSponsorsBootstrap = {
   apiUrl: "/api/v1/membership/sponsors",

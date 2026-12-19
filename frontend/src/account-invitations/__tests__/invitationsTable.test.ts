@@ -1,4 +1,4 @@
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import InvitationsTable from "../components/InvitationsTable.vue";
@@ -45,12 +45,6 @@ const acceptedRow: AccountInvitationRow = {
   accepted_username: "accepteduser",
   freeipa_matched_usernames: ["accepteduser"],
 };
-
-function flushPromises(): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, 0);
-  });
-}
 
 describe("InvitationsTable", () => {
   afterEach(() => {

@@ -1,4 +1,4 @@
-import { mount, type VueWrapper } from "@vue/test-utils";
+import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import ElectionStartAutomation from "../ElectionStartAutomation.vue";
@@ -37,12 +37,6 @@ function progress(overrides: Partial<ElectionMailProgress> = {}): ElectionMailPr
 
 function jsonResponse(body: object, status = 200): Response {
   return new Response(JSON.stringify(body), { status });
-}
-
-function flushPromises(): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, 0);
-  });
 }
 
 /** Answer the preview GET, then every other call with `startBody`. */

@@ -1,4 +1,4 @@
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import ElectionConcludeAction from "../ElectionConcludeAction.vue";
@@ -25,12 +25,6 @@ const props = {
   concludeApiUrl: "/api/v1/elections/1/conclude",
   autoEndApiUrl: "/api/v1/elections/1/auto-end",
 };
-
-function flushPromises(): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, 0);
-  });
-}
 
 describe("ElectionConcludeAction", () => {
   afterEach(() => {

@@ -1,14 +1,8 @@
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import GroupDetailPage from "../GroupDetailPage.vue";
 import type { GroupDetailBootstrap } from "../types";
-
-function flushPromises(): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, 0);
-  });
-}
 
 function deferredResponse(): {
   promise: Promise<Response>;

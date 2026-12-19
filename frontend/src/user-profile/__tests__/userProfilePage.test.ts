@@ -1,15 +1,9 @@
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import UserProfileMembershipPanel from "../UserProfileMembershipPanel.vue";
 import UserProfilePage from "../UserProfilePage.vue";
 import type { UserProfileBootstrap, UserProfileResponse } from "../types";
-
-function flushPromises(): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, 0);
-  });
-}
 
 const bootstrap: UserProfileBootstrap = {
   apiUrl: "/api/v1/users/alice/profile/detail",

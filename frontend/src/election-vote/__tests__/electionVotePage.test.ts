@@ -1,14 +1,8 @@
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import ElectionVotePage from "../ElectionVotePage.vue";
 import type { ElectionVoteBootstrap } from "../types";
-
-function flushPromises(): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, 0);
-  });
-}
 
 const bootstrap: ElectionVoteBootstrap = {
   apiUrl: "/api/v1/elections/1/vote",

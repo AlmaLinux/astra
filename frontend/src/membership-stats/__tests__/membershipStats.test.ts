@@ -1,4 +1,4 @@
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 
@@ -10,12 +10,6 @@ import { readMembershipStatsBootstrap } from "../types";
 import { retentionChartsFromApi } from "../types";
 import { trendsChartsFromApi } from "../types";
 import type { MembershipStatsBootstrap } from "../types";
-
-function flushPromises(): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, 0);
-  });
-}
 
 const BOOTSTRAP: MembershipStatsBootstrap = {
   currentDays: "365",

@@ -1,14 +1,8 @@
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import OrganizationDetailPage from "../OrganizationDetailPage.vue";
 import type { OrganizationDetailBootstrap } from "../types";
-
-function flushPromises(): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, 0);
-  });
-}
 
 const bootstrap: OrganizationDetailBootstrap = {
   apiUrl: "/api/v1/organizations/1/detail",

@@ -1,4 +1,4 @@
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import ElectionExtendAction from "../ElectionExtendAction.vue";
@@ -9,12 +9,6 @@ const props = {
   viewerTimezone: "UTC",
   apiUrl: "/api/v1/elections/1/extend-end",
 };
-
-function flushPromises(): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, 0);
-  });
-}
 
 describe("ElectionExtendAction", () => {
   afterEach(() => {

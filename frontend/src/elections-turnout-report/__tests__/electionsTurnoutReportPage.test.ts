@@ -1,15 +1,9 @@
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { seriesColor } from "../../shared/chartPalette";
 import ElectionsTurnoutReportPage from "../ElectionsTurnoutReportPage.vue";
 import type { ElectionsTurnoutReportBootstrap } from "../types";
-
-function flushPromises(): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, 0);
-  });
-}
 
 const bootstrap: ElectionsTurnoutReportBootstrap = {
   apiUrl: "/api/v1/elections/reports/turnout/detail",
