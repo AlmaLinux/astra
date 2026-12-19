@@ -3,7 +3,6 @@ from django.contrib import admin
 from django.contrib.auth import views as auth_views
 from django.urls import include, path
 from django.views.generic import RedirectView
-from django_ses.views import SESEventWebhookView
 
 from core.views_auth import (
     FreeIPALoginView,
@@ -12,9 +11,10 @@ from core.views_auth import (
     password_reset_confirm,
     password_reset_request,
 )
+from core.views_ses_webhook import AstraSESEventWebhookView
 
 urlpatterns = [
-    path('ses/event-webhook/', SESEventWebhookView.as_view(), name='event_webhook'),
+    path('ses/event-webhook/', AstraSESEventWebhookView.as_view(), name='event_webhook'),
     path('register/', include('core.urls_registration')),
     path('login/', FreeIPALoginView.as_view(), name='login'),
     path('otp/sync/', otp_sync, name='otp-sync'),

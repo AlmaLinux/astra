@@ -922,6 +922,16 @@ AWS_SNS_EVENT_CERT_TRUSTED_DOMAINS = _env_list(
     default=[f"sns.{AWS_SES_REGION_NAME}.amazonaws.com"],
 )
 
+# A valid SNS signature only proves a message came from *some* AWS topic, and anyone can create
+# one and subscribe our public webhook to it. Only these topics are confirmed and processed.
+AWS_SNS_EVENT_TRUSTED_TOPIC_ARNS = _env_list("AWS_SNS_EVENT_TRUSTED_TOPIC_ARNS", default=[])
+if not AWS_SNS_EVENT_TRUSTED_TOPIC_ARNS and not DEBUG and not _ALLOW_MISSING_RUNTIME_SECRETS:
+    raise ImproperlyConfigured("AWS_SNS_EVENT_TRUSTED_TOPIC_ARNS must be set in production.")
+
+# Per-IP throttle for the unauthenticated SNS webhook, generous enough for real SNS bursts.
+SES_EVENT_WEBHOOK_RATE_LIMIT = _env_int("SES_EVENT_WEBHOOK_RATE_LIMIT", default=300)
+SES_EVENT_WEBHOOK_RATE_LIMIT_WINDOW_SECONDS = _env_int("SES_EVENT_WEBHOOK_RATE_LIMIT_WINDOW_SECONDS", default=60)
+
 # Optional blacklisting behavior: when enabled, bounce/complaint signals will
 # add recipients to django_ses.BlacklistedEmail and the SES backend will avoid
 # sending to them.

@@ -13,6 +13,7 @@ _PRODUCTION_ENV = {
     "PUBLIC_BASE_URL": "https://example.com",
     "FREEIPA_SERVICE_PASSWORD": "password",
     "AWS_STORAGE_BUCKET_NAME": "astra-media",
+    "AWS_SNS_EVENT_TRUSTED_TOPIC_ARNS": "arn:aws:sns:us-east-1:111111111111:astra",
     "AWS_S3_DOMAIN": "http://localhost:9000",
     "DATABASE_HOST": "db.example.internal",
     "DATABASE_PORT": "5432",
@@ -121,6 +122,21 @@ class TestSettingsProductionRequirements(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, msg=result.stderr)
         self.assertEqual(result.stdout.strip().splitlines()[-1], "True")
+
+    def test_sns_topic_arns_are_required_outside_debug(self) -> None:
+        result = _run_settings("print('unexpected')", drop=("AWS_SNS_EVENT_TRUSTED_TOPIC_ARNS",))
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("AWS_SNS_EVENT_TRUSTED_TOPIC_ARNS must be set in production", result.stderr)
+
+    def test_migrate_does_not_require_sns_topic_arns(self) -> None:
+        result = _run_settings(
+            "print('ok')",
+            drop=("AWS_SNS_EVENT_TRUSTED_TOPIC_ARNS",),
+            argv=("manage.py", "migrate"),
+        )
+
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
 
     def test_migrate_does_not_require_public_base_url(self) -> None:
         result = _run_settings("print('ok')", drop=("PUBLIC_BASE_URL",), argv=("manage.py", "migrate"))

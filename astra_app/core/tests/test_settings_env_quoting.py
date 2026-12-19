@@ -11,6 +11,7 @@ _BASE_ENV = {
     "PUBLIC_BASE_URL": "https://example.com",
     "FREEIPA_SERVICE_PASSWORD": "password",
     "AWS_STORAGE_BUCKET_NAME": "astra-media",
+    "AWS_SNS_EVENT_TRUSTED_TOPIC_ARNS": "arn:aws:sns:us-east-1:111111111111:astra",
     "AWS_S3_DOMAIN": "http://localhost:9000",
     "DATABASE_HOST": "db.example.internal",
     "DATABASE_PORT": "5432",
