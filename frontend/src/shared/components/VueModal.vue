@@ -3,7 +3,7 @@
 // with v-if and removes it on `close`. Escape, a backdrop click and the header close
 // button all emit `close`, unless `dismissible` is off for work that must not be interrupted.
 // `staticBackdrop` keeps only the close button, for dialogs whose state a stray click would lose.
-import { onBeforeUnmount, onMounted, useId } from "vue";
+import { onBeforeUnmount, onMounted, ref, useId } from "vue";
 
 const props = withDefaults(
   defineProps<{
@@ -52,13 +52,55 @@ function onKeydown(event: KeyboardEvent): void {
   }
 }
 
-onMounted(() => window.addEventListener("keydown", onKeydown));
-onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+const modalEl = ref<HTMLElement | null>(null);
+// Where focus returns when the modal goes away.
+let opener: Element | null = null;
+
+function content(): Element | null {
+  return modalEl.value?.querySelector(".modal-content") ?? null;
+}
+
+function focusables(): HTMLElement[] {
+  return [...(content()?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])];
+}
+
+// aria-modal promises that the page behind is inert, so Tab must not leave the dialog.
+function trapTab(event: KeyboardEvent): void {
+  if (event.key !== "Tab") {
+    return;
+  }
+  const items = focusables();
+  const edge = event.shiftKey ? items[0] : items.at(-1);
+  const wrapTo = event.shiftKey ? items.at(-1) : items[0];
+  const outside = !content()?.contains(document.activeElement);
+  if (items.length === 0 || outside || document.activeElement === edge) {
+    event.preventDefault();
+    (wrapTo ?? modalEl.value)?.focus();
+  }
+}
+
+onMounted(() => {
+  window.addEventListener("keydown", onKeydown);
+  opener = document.activeElement;
+  // A caller may already have focused one of its fields (children mount first).
+  if (!modalEl.value?.contains(document.activeElement)) {
+    (focusables()[0] ?? modalEl.value)?.focus();
+  }
+});
+onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onKeydown);
+  if (opener instanceof HTMLElement && opener.isConnected) {
+    opener.focus();
+  }
+});
 </script>
 
 <template>
   <div
     :id="id"
+    ref="modalEl"
     class="modal d-block"
     tabindex="-1"
     role="dialog"
@@ -66,6 +108,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
     :aria-labelledby="titleId"
     style="background: rgba(0, 0, 0, 0.5);"
     @click.self="dismiss"
+    @keydown="trapTab"
   >
     <div
       class="modal-dialog"
