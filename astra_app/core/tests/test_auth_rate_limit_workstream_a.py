@@ -362,7 +362,7 @@ class AuthRateLimitEndpointTests(TestCase):
 
         allow_kwargs = allow_mock.call_args.kwargs
         self.assertEqual(allow_kwargs["scope"], "auth.password_reset_request")
-        self.assertEqual(allow_kwargs["key_parts"], ["198.51.100.21", "alice@example.com"])
+        self.assertEqual(allow_kwargs["key_parts"], ["198.51.100.21"])
 
         log_extra = warning_mock.call_args.kwargs["extra"]
         self.assertEqual(log_extra["event"], "astra.security.rate_limit.denied")

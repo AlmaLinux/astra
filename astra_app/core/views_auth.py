@@ -122,6 +122,7 @@ def _render_password_reset_confirm_page(
     token_string: str,
     has_otp: bool,
     form: PasswordResetSetForm,
+    status: int = 200,
 ) -> HttpResponse:
     return render(
         request,
@@ -137,6 +138,7 @@ def _render_password_reset_confirm_page(
                 username=username, has_otp=has_otp, form=form
             ),
         },
+        status=status,
     )
 
 
@@ -258,36 +260,82 @@ def _load_password_reset_confirm_state(
     }, None
 
 
+_PASSWORD_RESET_THROTTLED_MESSAGE = "Too many password reset attempts. Please try again later."
+
+
+def _password_reset_budget_spent(
+    request: HttpRequest,
+    *,
+    scope: str,
+    key_parts: list[str],
+    subject: str = "",
+) -> bool:
+    """Charge one hit to a password-reset scope; True (and a denial log) once its budget is spent."""
+    limit = settings.AUTH_RATE_LIMIT_PASSWORD_RESET_LIMIT
+    window_seconds = settings.AUTH_RATE_LIMIT_PASSWORD_RESET_WINDOW_SECONDS
+    if allow_request(scope=scope, key_parts=key_parts, limit=limit, window_seconds=window_seconds):
+        return False
+
+    emit_rate_limit_denial_log(
+        request,
+        endpoint=request.resolver_match.view_name if request.resolver_match is not None else request.path,
+        limit=limit,
+        window_seconds=window_seconds,
+        subject=subject,
+    )
+    return True
+
+
 def _password_reset_confirm_rate_limit_error(
     request: HttpRequest,
     *,
     token_string: str,
 ) -> tuple[int, str] | None:
+    """Cheap per-link throttle that runs before any FreeIPA lookup.
+
+    Only bounds lookups for one link: fresh links are minted after each failure, so the
+    password-changing POST is charged per username and client by `_password_reset_confirm_post_error`.
+    """
     normalized_token = _normalize_str(token_string)
     if not normalized_token:
         return None
 
-    client_ip = request_client_ip(request)
-    limit = settings.AUTH_RATE_LIMIT_PASSWORD_RESET_LIMIT
-    window_seconds = settings.AUTH_RATE_LIMIT_PASSWORD_RESET_WINDOW_SECONDS
     scope = "auth.password_reset_confirm_post" if request.method == "POST" else "auth.password_reset_confirm_get"
-    if allow_request(
-        scope=scope,
-        key_parts=[client_ip, normalized_token],
-        limit=limit,
-        window_seconds=window_seconds,
-    ):
-        return None
-
-    endpoint = request.resolver_match.view_name if request.resolver_match is not None else request.path
-    emit_rate_limit_denial_log(
+    if _password_reset_budget_spent(
         request,
-        endpoint=endpoint,
-        limit=limit,
-        window_seconds=window_seconds,
+        scope=scope,
+        key_parts=[request_client_ip(request), normalized_token],
         subject=normalized_token,
-    )
-    return 429, "Too many password reset attempts. Please try again later."
+    ):
+        return 429, _PASSWORD_RESET_THROTTLED_MESSAGE
+    return None
+
+
+def _password_reset_confirm_post_error(
+    request: HttpRequest,
+    *,
+    username: str,
+    has_otp: bool,
+) -> tuple[int, str] | None:
+    """Throttle a confirm POST that is about to replace `username`'s password.
+
+    Keyed on the username from the verified link and on the client, neither of which a new
+    link resets. A submitted OTP is a guess, so it also draws on the shared password-guess budgets.
+    """
+    if _password_reset_budget_spent(
+        request, scope="auth.password_reset_confirm_client", key_parts=[request_client_ip(request)]
+    ) or _password_reset_budget_spent(
+        request, scope="auth.password_reset_confirm_user", key_parts=[username], subject=username
+    ):
+        return 429, _PASSWORD_RESET_THROTTLED_MESSAGE
+    if has_otp:
+        return password_guess_rate_limit_error(
+            request,
+            uid=username,
+            endpoint="password-reset-confirm",
+            message=_PASSWORD_RESET_THROTTLED_MESSAGE,
+        )
+    return None
 
 
 def _auth_log_extra(
@@ -446,28 +494,15 @@ def password_reset_request(request: HttpRequest) -> HttpResponse:
 
     form = PasswordResetRequestForm(request.POST or None)
     if request.method == "POST":
-        client_ip = request_client_ip(request)
-        submitted_identifier = _normalize_str(request.POST.get("username_or_email")).lower()
-
-        limit = settings.AUTH_RATE_LIMIT_PASSWORD_RESET_LIMIT
-        window_seconds = settings.AUTH_RATE_LIMIT_PASSWORD_RESET_WINDOW_SECONDS
-        if not allow_request(
+        # Keyed on the client alone: a per-identifier key would give one client a fresh budget per
+        # account it names, each costing FreeIPA lookups and a mail.
+        if _password_reset_budget_spent(
+            request,
             scope="auth.password_reset_request",
-            key_parts=[client_ip, submitted_identifier],
-            limit=limit,
-            window_seconds=window_seconds,
+            key_parts=[request_client_ip(request)],
+            subject=_normalize_str(request.POST.get("username_or_email")).lower(),
         ):
-            form.add_error(None, "Too many password reset attempts. Please try again later.")
-
-            endpoint = request.resolver_match.view_name if request.resolver_match is not None else "password-reset"
-            emit_rate_limit_denial_log(
-                request,
-                endpoint=endpoint,
-                limit=limit,
-                window_seconds=window_seconds,
-                subject=submitted_identifier,
-            )
-
+            form.add_error(None, _PASSWORD_RESET_THROTTLED_MESSAGE)
             return _render_password_reset_request_page(request, form=form, status=429)
 
     if request.method == "POST" and form.is_valid():
@@ -482,7 +517,14 @@ def password_reset_request(request: HttpRequest) -> HttpResponse:
             )
             if pending_invitation_token and load_account_invitation_from_token(pending_invitation_token) is None:
                 pending_invitation_token = ""
-            if username and email:
+            # Per account, whatever name or address reached it. When spent, skip the mail but answer
+            # as usual: a 429 here would tell the sender the account exists.
+            if username and email and not _password_reset_budget_spent(
+                request,
+                scope="auth.password_reset_target",
+                key_parts=[username],
+                subject=username,
+            ):
                 try:
                     send_password_reset_email(
                         request=request,
@@ -563,9 +605,22 @@ def password_reset_confirm(request: HttpRequest) -> HttpResponse:
                 form=form,
             )
 
-        # Noggin-style safety: set a random temporary password first, then use the
-        # user's password-change endpoint with OTP. This avoids leaving the user's
-        # chosen password set if OTP validation fails.
+        post_error = _password_reset_confirm_post_error(request, username=username, has_otp=has_otp)
+        if post_error is not None:
+            form.add_error(None, post_error[1])
+            return _render_password_reset_confirm_page(
+                request,
+                username=username,
+                token_string=token_string,
+                has_otp=has_otp,
+                form=form,
+                status=post_error[0],
+            )
+
+        # FreeIPA can only check the OTP together with a known password, and the user's own is
+        # unknown here. So set a random temporary password first, then use the user's
+        # password-change endpoint with OTP. This avoids leaving the user's chosen password set if
+        # OTP validation fails (it does cost the user their old password, hence the throttles above).
         temp_password = secrets.token_urlsafe(32)
         claim_material = f"{username}\0{token_lpc}".encode()
         token_claim_key = f"astra:auth:password-reset-state-used:{hashlib.sha256(claim_material).hexdigest()}"
@@ -589,7 +644,8 @@ def password_reset_confirm(request: HttpRequest) -> HttpResponse:
         except exceptions.PWChangePolicyError:
             form.add_error(None, "Password change rejected by policy. Please choose a stronger password.")
         except exceptions.PWChangeInvalidPassword:
-            # Most commonly: wrong/missing OTP for OTP-enabled accounts.
+            # Most commonly: wrong/missing OTP for OTP-enabled accounts. FreeIPA's lockout counts it.
+            record_password_failure(request, username)
             # Changing the temp password updates the user's password-change timestamp,
             # which invalidates the token; regenerate so the user can retry.
             refreshed = find_user_for_password_reset(username)

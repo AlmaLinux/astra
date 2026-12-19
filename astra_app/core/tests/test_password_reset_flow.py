@@ -1267,3 +1267,152 @@ class PasswordResetEmailPrivacyTests(TestCase):
         for call in queue_mock.call_args_list:
             self.assertEqual(call.kwargs["context"]["first_name"], "Bob")
             self.assertEqual(call.kwargs["context"]["full_name"], "Bob Builder")
+
+
+def _user(username: str, *, lpc: str = "", email: str | None = None) -> SimpleNamespace:
+    return SimpleNamespace(
+        username=username,
+        email=email or f"{username}@example.com",
+        last_password_change=lpc,
+        first_name=username.title(),
+        last_name="User",
+        full_name=f"{username.title()} User",
+    )
+
+
+class _ResetBackend:
+    """FreeIPA stand-in where setting the temp password moves the user's last-password-change stamp."""
+
+    def __init__(self, *usernames: str, has_otp: bool = False, min_length: int = 8) -> None:
+        self.lpc = {username: "0" for username in usernames}
+        self.change_password = Mock(side_effect=exceptions.PWChangeInvalidPassword)
+        self.user_mod = Mock(side_effect=self._user_mod)
+        self.svc = SimpleNamespace(
+            user_mod=self.user_mod,
+            otptoken_find=Mock(return_value={"result": [{"ipatokenuniqueid": ["t"]}] if has_otp else []}),
+            pwpolicy_show=Mock(return_value={"result": {"krbpwdminlength": [str(min_length)]}}),
+        )
+        self.pw_client = SimpleNamespace(change_password=self.change_password)
+
+    def _user_mod(self, username: str, **_kwargs: object) -> dict[str, object]:
+        self.lpc[username] = str(int(self.lpc[username]) + 1)
+        return {"result": {"uid": [username]}}
+
+    def find_user(self, username: str) -> SimpleNamespace:
+        return _user(username, lpc=self.lpc[username])
+
+    def token(self, username: str, **extra: str) -> str:
+        return make_password_reset_token(
+            {"u": username, "e": f"{username}@example.com", "lpc": self.lpc[username], **extra}
+        )
+
+    def patches(self):
+        return (
+            patch("core.views_auth.find_user_for_password_reset", autospec=True, side_effect=self.find_user),
+            patch("core.freeipa.user.FreeIPAUser.get_client", autospec=True, return_value=self.svc),
+            patch("core.views_auth._build_freeipa_client", autospec=True, return_value=self.pw_client),
+        )
+
+
+def _post_confirm(client: Client, token: str, *, otp: str = "", password: str = "S3curePassword!", ip: str = "198.51.100.50"):
+    return client.post(
+        reverse("password-reset-confirm"),
+        data={"token": token, "password": password, "password_confirm": password, "otp": otp},
+        REMOTE_ADDR=ip,
+        follow=False,
+    )
+
+
+@override_settings(
+    PASSWORD_RESET_TOKEN_TTL_SECONDS=60 * 60,
+    AUTH_RATE_LIMIT_PASSWORD_RESET_LIMIT=2,
+    AUTH_RATE_LIMIT_PASSWORD_RESET_WINDOW_SECONDS=300,
+)
+class PasswordResetConfirmThrottleTests(TestCase):
+    def test_regenerated_tokens_do_not_reset_the_per_user_budget(self) -> None:
+        # Each wrong OTP mints a new token (new lpc); the budget must follow the username, not the token.
+        backend = _ResetBackend("alice", has_otp=True)
+        client = Client()
+        token = backend.token("alice")
+        find_patch, svc_patch, pw_patch = backend.patches()
+        statuses = []
+        with find_patch, svc_patch, pw_patch:
+            for index in range(3):
+                # A new address each time: only the username can tie these together.
+                response = _post_confirm(client, token, otp="000000", ip=f"198.51.100.{60 + index}")
+                statuses.append(response.status_code)
+                token = response.context["token"]
+
+        self.assertEqual(statuses, [200, 200, 429])
+        self.assertEqual(backend.user_mod.call_count, 2)
+        self.assertEqual(backend.change_password.call_count, 2)
+
+    def test_budget_is_shared_by_one_client_across_usernames(self) -> None:
+        backend = _ResetBackend("alice", "bob", "carol")
+        client = Client()
+        find_patch, svc_patch, pw_patch = backend.patches()
+        with find_patch, svc_patch, pw_patch:
+            statuses = [_post_confirm(client, backend.token(name)).status_code for name in ("alice", "bob", "carol")]
+
+        self.assertEqual(statuses, [200, 200, 429])
+        self.assertEqual(backend.user_mod.call_count, 2)
+
+    @override_settings(AUTH_RATE_LIMIT_ACCOUNT_FAILURE_LIMIT=2, AUTH_RATE_LIMIT_PASSWORD_RESET_LIMIT=50)
+    def test_wrong_otps_are_charged_to_the_shared_account_failure_budget(self) -> None:
+        backend = _ResetBackend("alice", has_otp=True)
+        client = Client()
+        token = backend.token("alice")
+        find_patch, svc_patch, pw_patch = backend.patches()
+        statuses = []
+        with find_patch, svc_patch, pw_patch:
+            for index in range(3):
+                response = _post_confirm(client, token, otp="000000", ip=f"198.51.100.{70 + index}")
+                statuses.append(response.status_code)
+                token = response.context["token"]
+
+        self.assertEqual(statuses, [200, 200, 429])
+        self.assertEqual(backend.change_password.call_count, 2)
+
+
+@override_settings(
+    AUTH_RATE_LIMIT_PASSWORD_RESET_LIMIT=5,
+    AUTH_RATE_LIMIT_PASSWORD_RESET_WINDOW_SECONDS=300,
+    DEFAULT_FROM_EMAIL="noreply@example.com",
+)
+class PasswordResetRequestThrottleTests(TestCase):
+    def _post(self, identifier: str, ip: str):
+        return self.client.post(reverse("password-reset"), data={"username_or_email": identifier}, REMOTE_ADDR=ip)
+
+    def test_one_client_cannot_mail_many_accounts(self) -> None:
+        users = {f"user{n}": _user(f"user{n}") for n in range(6)}
+        with (
+            patch("core.views_auth.find_user_for_password_reset", autospec=True, side_effect=lambda name: users[name]),
+            patch("core.views_auth.send_password_reset_email", autospec=True) as send_mock,
+        ):
+            statuses = [self._post(name, "198.51.100.80").status_code for name in users]
+
+        self.assertEqual(statuses, [302] * 5 + [429])
+        self.assertEqual(send_mock.call_count, 5)
+
+    def test_one_account_cannot_be_mailed_without_limit_from_many_clients(self) -> None:
+        alice = _user("alice")
+        with (
+            patch("core.views_auth.find_user_for_password_reset", autospec=True, return_value=alice),
+            patch("core.views_auth.send_password_reset_email", autospec=True) as send_mock,
+        ):
+            responses = [
+                self._post("alice" if index % 2 else "alice@example.com", f"198.51.100.{90 + index}")
+                for index in range(6)
+            ]
+
+        self.assertEqual(send_mock.call_count, 5)
+        # The throttled one must look exactly like a request for an unknown account.
+        with (
+            patch("core.views_auth.find_user_for_password_reset", autospec=True, return_value=None),
+            patch("core.views_auth.send_password_reset_email", autospec=True),
+        ):
+            unknown = self._post("nobody", "198.51.100.99")
+        self.assertEqual(responses[-1].status_code, unknown.status_code)
+        self.assertEqual(responses[-1]["Location"], unknown["Location"])
+        last_messages = [m.message for m in get_messages(self.client.get(responses[-1]["Location"]).wsgi_request)]
+        self.assertIn("If an account exists for that username/email, a password reset email has been sent.", last_messages)
