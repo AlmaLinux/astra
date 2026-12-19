@@ -834,6 +834,106 @@ class MeekTieBreakEndToEndTests(TestCase):
                     return rnd, tb
         raise AssertionError(f"No tie-break resolved by rule {rule} was found")
 
+    @staticmethod
+    def _numbered_candidates(count: int) -> list[dict[str, object]]:
+        return [
+            {"id": i, "name": f"C{i}", "tiebreak_uuid": f"00000000-0000-0000-0000-{i:012d}"}
+            for i in range(1, count + 1)
+        ]
+
+    def test_equal_totals_that_differ_by_rounding_noise_are_tied_for_elimination(self) -> None:
+        from core.elections_meek import tally_meek
+
+        # Brief 114. After 1 is elected, 2 and 3 each get exactly 5 * (1 - quota/13) votes, via five
+        # unit ballots for 2 and one weight-5 ballot for 3. The unit ballots round five times, so the
+        # stored totals differ in the last digits and used to decide the elimination without any tie-break.
+        ballots = [{"weight": 1, "ranking": [1, 2]}] * 5 + [{"weight": 5, "ranking": [1, 3]}] + [{"weight": 1, "ranking": [1]}] * 3
+
+        result = tally_meek(ballots=ballots, candidates=self._numbered_candidates(3), seats=2)
+
+        self.assertEqual(result["elected"], [1, 3])
+        self.assertEqual(result["eliminated"], [2])
+        elimination_round = next(r for r in result["rounds"] if r["eliminated"] is not None)
+        (tie_break,) = elimination_round["tie_breaks"]
+        self.assertEqual(tie_break["type"], "elimination")
+        self.assertEqual(tie_break["candidate_ids"], [2, 3])
+        self.assertEqual(tie_break["rule_trace"][-1]["rule"], 4)
+        self.assertEqual(tie_break["rule_trace"][-1]["result"], "resolved")
+
+    def test_equal_totals_that_differ_by_rounding_noise_are_tied_for_election_order(self) -> None:
+        from core.elections_meek import tally_meek
+
+        # Same 5x1 versus 1x5 transfer split, topped up with equal first preferences so that 2 and 3
+        # reach the quota in the same iteration with mathematically equal totals.
+        ballots = (
+            [{"weight": 1, "ranking": [1, 2]}] * 5
+            + [{"weight": 5, "ranking": [1, 3]}]
+            + [{"weight": 1, "ranking": [1]}]
+            + [{"weight": 1, "ranking": [2]}]
+            + [{"weight": 1, "ranking": [3]}]
+            + [{"weight": 1, "ranking": [4]}]
+        )
+
+        result = tally_meek(ballots=ballots, candidates=self._numbered_candidates(4), seats=3)
+
+        tie_break = next(
+            tb
+            for r in result["rounds"]
+            for tb in r["tie_breaks"]
+            if tb["type"] == "election_order" and tb["candidate_ids"] == [2, 3]
+        )
+        self.assertEqual(tie_break["ordered"], [3, 2])
+        self.assertEqual(tie_break["rule_trace"][-1]["result"], "resolved")
+
+    def test_totals_one_vote_apart_are_not_a_tie(self) -> None:
+        from core.elections_meek import tally_meek
+
+        ballots = [{"weight": 1, "ranking": [1, 2]}] * 5 + [{"weight": 6, "ranking": [1, 3]}] + [{"weight": 1, "ranking": [1]}] * 3
+
+        result = tally_meek(ballots=ballots, candidates=self._numbered_candidates(3), seats=2)
+
+        self.assertEqual(result["elected"], [1, 3])
+        self.assertEqual([tb for r in result["rounds"] for tb in r["tie_breaks"]], [])
+
+    def test_splitting_a_ballot_weight_never_changes_the_outcome_of_a_symmetric_election(self) -> None:
+        import random
+
+        from core.elections_meek import tally_meek
+
+        # Exact structural ties: for every random ballot there is its mirror image with 4 and 5
+        # swapped, so 4 and 5 are tied in exact arithmetic. One side is entered as weight-1 ballots
+        # and the other as one weighted ballot (or the reverse); that choice only moves rounding
+        # noise, so it must not move the result.
+        rng = random.Random(114)
+        candidate_ids = [1, 2, 3, 4, 5]
+        swap = {4: 5, 5: 4}
+        for _ in range(60):
+            base = [
+                (rng.sample(candidate_ids, rng.randint(1, 4)), rng.randint(1, 5))
+                for _ in range(rng.randint(3, 6))
+            ]
+
+            def entered(base_ballots: list[tuple[list[int], int]], *, split_ordinary: bool) -> list[dict[str, object]]:
+                ballots: list[dict[str, object]] = []
+                for ranking, weight in base_ballots:
+                    mirror = [swap.get(cid, cid) for cid in ranking]
+                    for ballot_ranking, split in ((ranking, split_ordinary), (mirror, not split_ordinary)):
+                        if split:
+                            ballots.extend({"weight": 1, "ranking": ballot_ranking} for _ in range(weight))
+                        else:
+                            ballots.append({"weight": weight, "ranking": ballot_ranking})
+                return ballots
+
+            seats = rng.randint(1, 3)
+            first = tally_meek(
+                ballots=entered(base, split_ordinary=True), candidates=self._numbered_candidates(5), seats=seats
+            )
+            second = tally_meek(
+                ballots=entered(base, split_ordinary=False), candidates=self._numbered_candidates(5), seats=seats
+            )
+
+            self.assertEqual((first["elected"], first["eliminated"]), (second["elected"], second["eliminated"]), base)
+
     def test_tally_meek_emits_rule_4_tie_break_in_summary(self) -> None:
         from core.elections_meek import tally_meek
 

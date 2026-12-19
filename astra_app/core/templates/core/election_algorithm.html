@@ -67,6 +67,7 @@
           </p>
           <ul>
             <li>High precision makes it much harder for tiny rounding effects to change outcomes.</li>
+            <li>Totals that differ by no more than a millionth of a vote (0.000001) are treated as tied, so leftover rounding noise never decides a tie; the tolerance is published with each result.</li>
             <li>Deterministic tie-breaking avoids any "black box randomness".</li>
           </ul>
 

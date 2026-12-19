@@ -35,7 +35,12 @@ from core.elections_eligibility import (
     eligible_voters_from_memberships,
     validate_candidates_for_election,
 )
-from core.elections_meek import MEEK_DEFAULT_EPSILON, MEEK_DEFAULT_MAX_ITERATIONS, MEEK_MAX_SEATS
+from core.elections_meek import (
+    MEEK_DEFAULT_EPSILON,
+    MEEK_DEFAULT_MAX_ITERATIONS,
+    MEEK_DEFAULT_TIE_TOLERANCE,
+    MEEK_MAX_SEATS,
+)
 from core.elections_timestamping import (
     attempt_attestation,
     attestation_configured,
@@ -230,6 +235,7 @@ def build_config_manifest(*, election: Election, credentials: Sequence[VotingCre
             "specification": ELECTION_TALLY_ALGORITHM_SPEC_DOC,
             "epsilon": str(MEEK_DEFAULT_EPSILON),
             "max_iterations": MEEK_DEFAULT_MAX_ITERATIONS,
+            "tie_tolerance": str(MEEK_DEFAULT_TIE_TOLERANCE),
         },
         "candidates": [
             {"id": candidate.id, "freeipa_username": candidate.freeipa_username, "tiebreak_uuid": str(candidate.tiebreak_uuid)}
@@ -1818,6 +1824,7 @@ def tally_election(
                 exclusion_groups=count_config["exclusion_groups"],
                 epsilon=MEEK_DEFAULT_EPSILON,
                 max_iterations=MEEK_DEFAULT_MAX_ITERATIONS,
+                tie_tolerance=MEEK_DEFAULT_TIE_TOLERANCE,
             )
             result = _json_safe(raw_result)
 
@@ -1831,6 +1838,7 @@ def tally_election(
                 # Exact convergence parameters used — persisted for reproducibility.
                 "epsilon": str(MEEK_DEFAULT_EPSILON),
                 "max_iterations": MEEK_DEFAULT_MAX_ITERATIONS,
+                "tie_tolerance": str(MEEK_DEFAULT_TIE_TOLERANCE),
             }
 
             election.tally_result = result

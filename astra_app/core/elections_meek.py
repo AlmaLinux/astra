@@ -14,6 +14,11 @@ MEEK_DEFAULT_EPSILON: Decimal = Decimal("1e-9")
 # Safety net only: reaching it ends the stage (and is recorded in the round) instead of
 # failing the tally, because a failed tally can never be retried to a different result.
 MEEK_DEFAULT_MAX_ITERATIONS: int = 1000
+# Two totals closer than this are equal for every tie decision (election order, elimination, the
+# protected-candidate check and the tie-break rules). Totals are only converged to about epsilon and
+# are sums of per-ballot rounded products, so mathematically equal totals differ by noise; a millionth
+# of a vote is far above that noise and far below any real difference, since ballot weights are whole votes.
+MEEK_DEFAULT_TIE_TOLERANCE: Decimal = Decimal("1e-6")
 # tally_meek rejects more seats than this, so an election must be refused at start, not at tally.
 MEEK_MAX_SEATS: int = 10_000
 
@@ -114,6 +119,17 @@ def _first_preferences(*, ballots: Iterable[Mapping[str, object]], continuing_id
                 first[cid] += w
                 break
     return first
+
+
+def _tied_for_extreme(values: Mapping[int, Decimal], *, highest: bool, tolerance: Decimal) -> list[int]:
+    """Candidates whose value is within `tolerance` of the highest (or lowest) value.
+
+    Everything is compared with the extreme itself, never with each other, so a chain of
+    values each within the tolerance of the next cannot tie its far ends.
+    """
+    extreme = max(values.values()) if highest else min(values.values())
+    return [cid for cid, value in values.items() if abs(value - extreme) <= tolerance]
+
 
 def _format_list(items: Iterable[str], joiner: str = "and") -> str:
     items_list = list(items)
@@ -548,6 +564,7 @@ def tally_meek(
     exclusion_groups: list[dict[str, object]] | None = None,
     epsilon: Decimal = MEEK_DEFAULT_EPSILON,
     max_iterations: int = MEEK_DEFAULT_MAX_ITERATIONS,
+    tie_tolerance: Decimal = MEEK_DEFAULT_TIE_TOLERANCE,
 ) -> dict[str, object]:
     """Tally an STV election using Meek STV.
 
@@ -563,6 +580,7 @@ def tally_meek(
     - Ballots are distributed fractionally using per-candidate retention factors.
     - Elected candidates remain in circulation with retention adjusted towards quota.
     - A stage ends when the elected candidates' total surplus is below epsilon (or at max_iterations).
+    - Totals within tie_tolerance of the highest (or lowest) one are tied, wherever the rules compare totals.
     - If no new elections occur after convergence, the lowest candidate is eliminated, except that
       a candidate who is needed to fill seats under the exclusion group caps is skipped.
     - Exclusion groups force-exclude candidates once a group reaches its max elected. Every
@@ -586,6 +604,8 @@ def tally_meek(
         raise ValueError("candidate count must not exceed 10,000")
     if epsilon <= 0:
         raise ValueError("epsilon must be positive")
+    if tie_tolerance < 0:
+        raise ValueError("tie_tolerance must not be negative")
     if max_iterations < 1 or max_iterations > 1000:
         raise ValueError("max_iterations must be between 1 and 1000")
 
@@ -737,8 +757,9 @@ def tally_meek(
                 retention=retention,
                 continuing_ids=frozenset(continuing_ids),
             )
-            by_votes = sorted(eligible_candidates, key=lambda cid: retained_totals[cid], reverse=True)
-            ordered, fit_tie_breaks = _reorder_with_tie_breaks(by_votes, retained_totals, incoming_totals=incoming_totals)
+            ordered, fit_tie_breaks = _reorder_with_tie_breaks(
+                eligible_candidates, retained_totals, incoming_totals=incoming_totals
+            )
 
             filled: list[int] = []
             forced_events: list[dict[str, object]] = []
@@ -761,89 +782,60 @@ def tally_meek(
         ) -> tuple[list[int], list[dict[str, object]]]:
             ordered = sorted(candidate_ids)
             trace: list[dict[str, object]] = []
-
-            def _ranked_by_all_rules() -> list[int]:
-                # The whole tied set in rule order, so whoever a rule isolates comes first and the rest
-                # are still ranked by the later rules instead of by candidate id. The uuid also makes
-                # the order deterministic if uuids were missing or duplicated.
-                return sorted(
-                    ordered,
-                    key=lambda cid: (
-                        prior_round_retained.get(cid, Decimal(0)),
-                        cumulative_support.get(cid, Decimal(0)),
-                        first_preferences.get(cid, Decimal(0)),
-                        retention_uuid.get(cid, ""),
-                    ),
-                    reverse=prefer_highest,
-                )
-
-            def _trace_step(*, rule: int, title: str, values: dict[int, object], remaining: list[int]) -> None:
-                trace.append(
-                    {
-                        "rule": rule,
-                        "title": title,
-                        "values": {str(cid): str(values[cid]) for cid in ordered},
-                        "remaining": remaining,
-                    }
-                )
-
-            remaining = ordered
-
-            values1: dict[int, Decimal] = {cid: prior_round_retained.get(cid, Decimal(0)) for cid in remaining}
-            pick1 = max(values1.values()) if prefer_highest else min(values1.values())
-            remaining = [cid for cid in remaining if values1[cid] == pick1]
-            _trace_step(
-                rule=1,
-                title="prior round totals",
-                values={cid: values1.get(cid, Decimal(0)) for cid in ordered},
-                remaining=remaining,
+            numeric_rules = (
+                (1, "prior round totals", prior_round_retained),
+                (2, "current support totals", cumulative_support),
+                (3, "first-preference votes", first_preferences),
             )
-            if len(remaining) == 1:
-                trace[-1]["result"] = "resolved"
-                return _ranked_by_all_rules(), trace
-            trace[-1]["result"] = "tied"
 
-            values2: dict[int, Decimal] = {cid: cumulative_support.get(cid, Decimal(0)) for cid in remaining}
-            pick2 = max(values2.values()) if prefer_highest else min(values2.values())
-            remaining = [cid for cid in remaining if values2[cid] == pick2]
-            _trace_step(
-                rule=2,
-                title="current support totals",
-                values={cid: cumulative_support.get(cid, Decimal(0)) for cid in ordered},
-                remaining=remaining,
-            )
-            if len(remaining) == 1:
-                trace[-1]["result"] = "resolved"
-                return _ranked_by_all_rules(), trace
-            trace[-1]["result"] = "tied"
+            def _narrow(pool: list[int], *, record: bool) -> list[int]:
+                """Apply rules 1-4 in turn to `pool` and return who is left, recording the steps if asked."""
+                remaining = pool
+                for rule, title, source in numeric_rules:
+                    remaining = _tied_for_extreme(
+                        {cid: source.get(cid, Decimal(0)) for cid in remaining},
+                        highest=prefer_highest,
+                        tolerance=tie_tolerance,
+                    )
+                    if record:
+                        trace.append(
+                            {
+                                "rule": rule,
+                                "title": title,
+                                "values": {str(cid): str(source.get(cid, Decimal(0))) for cid in ordered},
+                                "remaining": remaining,
+                                "result": "resolved" if len(remaining) == 1 else "tied",
+                            }
+                        )
+                    if len(remaining) == 1:
+                        return remaining
 
-            values3: dict[int, Decimal] = {cid: first_preferences.get(cid, Decimal(0)) for cid in remaining}
-            pick3 = max(values3.values()) if prefer_highest else min(values3.values())
-            remaining = [cid for cid in remaining if values3[cid] == pick3]
-            _trace_step(
-                rule=3,
-                title="first-preference votes",
-                values={cid: first_preferences.get(cid, Decimal(0)) for cid in ordered},
-                remaining=remaining,
-            )
-            if len(remaining) == 1:
-                trace[-1]["result"] = "resolved"
-                return _ranked_by_all_rules(), trace
-            trace[-1]["result"] = "tied"
+                # Rule 4: deterministic lexical fallback; highest UUID wins. Exact, not a vote total.
+                uuids = {cid: retention_uuid.get(cid, "") for cid in remaining}
+                pick4 = max(uuids.values()) if prefer_highest else min(uuids.values())
+                remaining = [cid for cid in remaining if uuids[cid] == pick4]
+                if record:
+                    trace.append(
+                        {
+                            "rule": 4,
+                            "title": "fixed candidate ordering identifier",
+                            "values": {str(cid): retention_uuid.get(cid, "") for cid in ordered},
+                            "remaining": remaining,
+                            "result": "resolved" if len(remaining) == 1 else "unresolved",
+                        }
+                    )
+                return remaining
 
-            # Rule 4: deterministic lexical fallback; highest UUID wins.
-            values4: dict[int, str] = {cid: retention_uuid.get(cid, "") for cid in remaining}
-            pick4 = max(values4.values()) if prefer_highest else min(values4.values())
-            remaining = [cid for cid in remaining if values4[cid] == pick4]
-            _trace_step(
-                rule=4,
-                title="fixed candidate ordering identifier",
-                values={cid: retention_uuid.get(cid, "") for cid in ordered},
-                remaining=remaining,
-            )
-            trace[-1]["result"] = "resolved" if len(remaining) == 1 else "unresolved"
+            # The whole tied set in rule order: whoever the rules isolate comes first and the rest are
+            # ranked by the same rules again instead of by candidate id. Only the first pass is traced.
+            ranked: list[int] = []
+            pool = ordered
+            while pool:
+                winners = _narrow(pool, record=not ranked)
+                ranked.extend(winners)
+                pool = [cid for cid in pool if cid not in winners]
 
-            return _ranked_by_all_rules(), trace
+            return ranked, trace
 
         def apply_exclusions(*, triggered_by: int) -> list[dict[str, object]]:
             forced_events: list[dict[str, object]] = []
@@ -941,7 +933,7 @@ def tally_meek(
         ) -> tuple[list[int], list[dict[str, object]]]:
             """Deterministically reorder candidates, resolving tied groups via tie-break rules.
 
-            Candidates must already be sorted by primary_totals (descending).
+            Candidates come out by primary_totals (descending); totals within the tie tolerance are tied.
             Returns (reordered_candidates, tie_break_records).
             """
             tie_breaks_out: list[dict[str, object]] = []
@@ -949,15 +941,15 @@ def tally_meek(
                 return list(candidates), tie_breaks_out
 
             reordered: list[int] = []
-            idx = 0
-            while idx < len(candidates):
-                cid = candidates[idx]
-                key = primary_totals.get(cid, Decimal(0))
-                group: list[int] = [cid]
-                idx += 1
-                while idx < len(candidates) and primary_totals.get(candidates[idx], Decimal(0)) == key:
-                    group.append(candidates[idx])
-                    idx += 1
+            pending = list(candidates)
+            while pending:
+                # Each group is whoever is within the tolerance of the highest total still pending.
+                group = _tied_for_extreme(
+                    {cid: primary_totals.get(cid, Decimal(0)) for cid in pending},
+                    highest=True,
+                    tolerance=tie_tolerance,
+                )
+                pending = [cid for cid in pending if cid not in group]
 
                 if len(group) == 1:
                     reordered.extend(group)
@@ -1003,8 +995,6 @@ def tally_meek(
 
                 # Primary ordering is by current retained total (highest first). Tie-break rules only
                 # apply within groups tied on that retained total.
-                newly_elected.sort(key=lambda cid: retained_totals.get(cid, Decimal(0)), reverse=True)
-
                 newly_elected, tie_breaks = _reorder_with_tie_breaks(
                     newly_elected, retained_totals, incoming_totals=incoming_totals,
                 )
@@ -1105,12 +1095,16 @@ def tally_meek(
 
             needed_for_seats = candidates_needed_for_seats(remaining_candidates)
             elimination_pool = [cid for cid in remaining_candidates if cid not in needed_for_seats]
-            min_retained = min(retained_totals.get(cid, Decimal(0)) for cid in elimination_pool)
+            tied_for_elimination = _tied_for_extreme(
+                {cid: retained_totals.get(cid, Decimal(0)) for cid in elimination_pool},
+                highest=False,
+                tolerance=tie_tolerance,
+            )
+            min_retained = min(retained_totals.get(cid, Decimal(0)) for cid in tied_for_elimination)
             protected_from_elimination = [
-                cid for cid in needed_for_seats if retained_totals.get(cid, Decimal(0)) <= min_retained
-            ]
-            tied_for_elimination = [
-                cid for cid in elimination_pool if retained_totals.get(cid, Decimal(0)) == min_retained
+                cid
+                for cid in needed_for_seats
+                if retained_totals.get(cid, Decimal(0)) <= min_retained + tie_tolerance
             ]
 
             tie_breaks: list[dict[str, object]] = []
