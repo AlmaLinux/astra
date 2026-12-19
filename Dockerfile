@@ -1,20 +1,11 @@
-FROM python:3.15-slim AS base
+# Stages: base -> build-base -> {resolve-deps, builder, dev}; base -> runtime (the production image).
+# The production image keeps no compilers, git, node or dev tools, and runs as an unprivileged user.
+FROM python:3.15-slim@sha256:5983850b940f437e4bd323858be75fbdcca783d988d0101e4de0b7f4c56d74f5 AS base
 
-ARG ASTRA_BUILD_SHA=""
-ENV ASTRA_BUILD_SHA=$ASTRA_BUILD_SHA
-
-# Install system dependencies for Postgres, Pillow, in-container JS execution tests,
-# and WeasyPrint (Pango/HarfBuzz plus the fonts used by the sponsorship invoice).
-RUN apt-get update && apt-get install -y \
-    build-essential \
-    libssl-dev \
-    libpq-dev \
-    libjpeg-dev \
-    zlib1g-dev \
+# Runtime libraries only: tzdata-legacy, plus WeasyPrint (Pango/HarfBuzz plus the fonts used
+# by the sponsorship invoice). psycopg2-binary and Pillow wheels bundle their own libraries.
+RUN apt-get update && apt-get install -y --no-install-recommends \
     tzdata-legacy \
-    git \
-    nodejs \
-    npm \
     libpango-1.0-0 \
     libpangoft2-1.0-0 \
     libharfbuzz-subset0 \
@@ -22,17 +13,53 @@ RUN apt-get update && apt-get install -y \
     fonts-liberation \
     && rm -rf /var/lib/apt/lists/*
 
+# Dependencies live in a venv so the runtime stage can copy them without the toolchain.
+ENV VIRTUAL_ENV=/opt/venv
+ENV PATH=/opt/venv/bin:$PATH
+
+FROM base AS build-base
+
+# Toolchain for wheels that need compiling, the frontend build, and in-container JS execution tests.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    libssl-dev \
+    libpq-dev \
+    libjpeg-dev \
+    zlib1g-dev \
+    git \
+    nodejs \
+    npm \
+    && rm -rf /var/lib/apt/lists/* \
+    && python -m venv /opt/venv
+
 WORKDIR /app/astra_app
 
-COPY requirements.txt .
+COPY requirements.txt requirements-dev.txt ./
 
 # Resolution-only stage, built by `scripts/update-requirements-lock.sh`, which
-# freezes it into requirements.lock. It shares `base` so versions are resolved
-# against the same Python and system libraries the app image actually uses.
-FROM base AS resolve-deps
-RUN pip install --no-cache-dir -r requirements.txt
+# freezes it into requirements.lock. It shares `build-base` so versions are resolved
+# against the same Python and system libraries the app image actually uses. The lock
+# covers requirements-dev.txt too, so the dev tools are pinned like everything else.
+FROM build-base AS resolve-deps
+RUN pip install --no-cache-dir -r requirements.txt -r requirements-dev.txt
 
-FROM base AS app
+# Local development (docker-compose.yml): the source is bind-mounted over /app, so this
+# stage only carries the toolchain and every dependency, dev tools included.
+FROM build-base AS dev
+COPY requirements.lock .
+RUN pip install --no-cache-dir -r requirements.txt -r requirements-dev.txt -c requirements.lock
+
+# Keep entrypoint outside the bind-mounted /app volume (devcontainers/compose)
+COPY docker/entrypoint.sh /usr/local/bin/astra-entrypoint
+COPY docker/migrate.sh /usr/local/bin/migrate.sh
+RUN chmod +x /usr/local/bin/astra-entrypoint /usr/local/bin/migrate.sh
+
+EXPOSE 8000
+
+ENTRYPOINT ["/usr/local/bin/astra-entrypoint"]
+CMD ["gunicorn", "config.wsgi:application", "--bind", "0.0.0.0:8000", "--config", "/app/astra_app/gunicorn.conf.py"]
+
+FROM build-base AS builder
 
 # requirements.txt declares intent; requirements.lock pins every resolved
 # version, transitive ones included, so a rebuild installs what was tested
@@ -40,19 +67,49 @@ FROM base AS app
 COPY requirements.lock .
 RUN pip install --no-cache-dir -r requirements.txt -c requirements.lock
 
-# Keep entrypoint outside the bind-mounted /app volume (devcontainers/compose)
-COPY docker/entrypoint.sh /usr/local/bin/astra-entrypoint
-COPY docker/migrate.sh /usr/local/bin/migrate.sh
-RUN chmod +x /usr/local/bin/astra-entrypoint /usr/local/bin/migrate.sh
+# Lifecycle scripts stay off: no package in the lock needs them (esbuild gets its binary
+# from the @esbuild/* optional dependency).
+COPY frontend/package.json frontend/package-lock.json frontend/
+RUN cd frontend && npm ci --ignore-scripts
 
-COPY . .
+COPY frontend frontend
+RUN cd frontend && npm run build
 
-RUN cd frontend && npm ci && npm run build
+COPY astra_app astra_app
 
 # Collect static files for production.
 # This intentionally runs at build time so the runtime container can serve
 # `/static/` via WhiteNoise without requiring any writable volume.
 RUN cd astra_app && python manage.py collectstatic --noinput
+
+# Compile now: the runtime filesystem is read-only, so Python could not cache bytecode there.
+RUN python -m compileall -q astra_app
+
+FROM base AS runtime
+
+ARG ASTRA_BUILD_SHA=""
+ENV ASTRA_BUILD_SHA=$ASTRA_BUILD_SHA
+
+# Fixed uid so host bind mounts (rekor key, invoices) can be given to it. No home directory:
+# HOME points at /tmp, a tmpfs under `podman run --read-only`, for font and other caches.
+RUN useradd --system --uid 10001 --user-group --no-create-home --shell /usr/sbin/nologin astra
+ENV HOME=/tmp
+ENV PYTHONDONTWRITEBYTECODE=1
+
+WORKDIR /app/astra_app
+
+COPY --from=builder /opt/venv /opt/venv
+COPY --from=builder /app/astra_app/astra_app astra_app
+COPY --from=builder /app/astra_app/frontend/dist frontend/dist
+# Served by core.views_static from BASE_DIR.parent/docs.
+COPY docs/privacy-policy.md docs/privacy-policy.md
+COPY gunicorn.conf.py .
+
+COPY docker/entrypoint.sh /usr/local/bin/astra-entrypoint
+COPY docker/migrate.sh /usr/local/bin/migrate.sh
+RUN chmod +x /usr/local/bin/astra-entrypoint /usr/local/bin/migrate.sh
+
+USER astra
 
 EXPOSE 8000
 

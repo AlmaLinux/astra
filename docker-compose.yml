@@ -56,7 +56,9 @@ services:
        mc anonymous set download local/astra-media || true"
 
   web:
-    build: .
+    build:
+      context: .
+      target: dev
     command: python manage.py runserver 0.0.0.0:8000
     volumes:
       - .:/app:z
@@ -119,7 +121,9 @@ services:
       - SPONSORSHIP_INVOICE_PAYMENT_DETAILS_FILE=/app/docker/invoice-payment-details.example.txt
 
   vite:
-    build: .
+    build:
+      context: .
+      target: dev
     working_dir: /app/frontend
     entrypoint: []
     command:
