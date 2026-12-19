@@ -4,22 +4,47 @@ import { describe, expect, it } from "vitest";
 import ElectionAlgorithmPage from "../ElectionAlgorithmPage.vue";
 import type { ElectionAlgorithmBootstrap } from "../types";
 
-const bootstrap: ElectionAlgorithmBootstrap = {
-  runbookUrl: "https://example.com/runbook",
-  verifyBallotHashUrl: "/static/verify-ballot-hash.py",
-  verifyBallotChainUrl: "/static/verify-ballot-chain.py",
-  verifyAuditLogUrl: "/static/verify-audit-log.py",
-};
+function bootstrapFor(version: string): ElectionAlgorithmBootstrap {
+  return {
+    version,
+    versions: ["1.0", "2.0"],
+    sourceUrl: "https://github.com/AlmaLinux/astra/blob/abc123/",
+    verifyBallotHashUrl: "/static/verify-ballot-hash.py",
+    verifyBallotChainUrl: "/static/verify-ballot-chain.py",
+    verifyAuditLogUrl: "/static/verify-audit-log.py",
+  };
+}
 
 describe("ElectionAlgorithmPage", () => {
-  it("renders the published algorithm documentation and verification links", () => {
-    const wrapper = mount(ElectionAlgorithmPage, {
-      props: { bootstrap },
-    });
+  it("renders the rules of version 2.0 and links the other version", () => {
+    const wrapper = mount(ElectionAlgorithmPage, { props: { bootstrap: bootstrapFor("2.0") } });
 
-    expect(wrapper.text()).toContain("Meek STV (High-Precision Variant)");
-    expect(wrapper.text()).toContain("80-digit precision");
-    expect(wrapper.find('a[href="https://example.com/runbook"]').exists()).toBe(true);
-    expect(wrapper.find('a[href="/static/verify-ballot-hash.py"]').exists()).toBe(true);
+    expect(wrapper.find('[data-election-algorithm-version-content="2.0"]').exists()).toBe(true);
+    expect(wrapper.find('[data-election-algorithm-version-content="1.0"]').exists()).toBe(false);
+    expect(wrapper.text()).toContain("version 2.0");
+    expect(wrapper.find("[data-election-algorithm-version-notice]").text()).not.toContain("no longer used for new elections");
+    expect(wrapper.find('[data-election-algorithm-version-notice] a[href="/elections/algorithm/1.0/"]').exists()).toBe(true);
+    expect(wrapper.text()).not.toContain("—");
+  });
+
+  it("renders the rules of version 1.0 as retired, with a link to the current one", () => {
+    const wrapper = mount(ElectionAlgorithmPage, { props: { bootstrap: bootstrapFor("1.0") } });
+
+    expect(wrapper.find('[data-election-algorithm-version-content="1.0"]').exists()).toBe(true);
+    expect(wrapper.find('[data-election-algorithm-version-content="2.0"]').exists()).toBe(false);
+    expect(wrapper.find("[data-election-algorithm-version-notice]").text()).toContain("no longer used for new elections");
+    expect(wrapper.find('[data-election-algorithm-version-notice] a[href="/elections/algorithm/2.0/"]').exists()).toBe(true);
+    expect(wrapper.text()).not.toContain("—");
+  });
+
+  it.each(["1.0", "2.0"])("links each script in the repository at the deployed commit and as a local download (%s)", (version) => {
+    const wrapper = mount(ElectionAlgorithmPage, { props: { bootstrap: bootstrapFor(version) } });
+
+    for (const script of ["verify-ballot-hash.py", "verify-ballot-chain.py", "verify-audit-log.py"]) {
+      expect(
+        wrapper.find(`a[href="https://github.com/AlmaLinux/astra/blob/abc123/astra_app/core/static/${script}"]`).exists(),
+      ).toBe(true);
+      expect(wrapper.find(`a[href="/static/${script}"]`).exists()).toBe(true);
+    }
   });
 });

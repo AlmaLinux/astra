@@ -38,7 +38,7 @@
     data-election-audit-log-api-url="{% url 'api-election-audit-log' election.id %}"
     data-election-audit-summary-api-url="{% url 'api-election-audit-summary' election.id %}"
     data-election-audit-detail-url="{% url 'election-detail' election.id %}"
-    data-election-audit-algorithm-url="{% url 'election-algorithm' %}"
+    data-election-audit-algorithm-url="{% url 'election-algorithm-version' algorithm.version %}"
     data-election-audit-public-ballots-url="{% if election.public_ballots_file %}{{ election.public_ballots_file.url }}{% else %}{% url 'election-public-ballots' election.id %}{% endif %}"
     data-election-audit-public-audit-url="{% url 'election-public-audit' election.id %}"
     data-election-audit-election-name="{{ election.name }}"
@@ -46,8 +46,9 @@
     data-election-audit-start-datetime="{{ election.start_datetime|date:'c' }}"
     data-election-audit-end-datetime="{{ election.end_datetime|date:'c' }}"
     data-election-audit-number-of-seats="{{ number_of_seats }}"
-    data-election-audit-algorithm-name="{{ election.tally_result.algorithm.name|default:'Unknown' }}"
-    data-election-audit-algorithm-version="{{ election.tally_result.algorithm.version|default:'1.0' }}"
+    data-election-audit-algorithm-name="{{ algorithm.name }}"
+    data-election-audit-algorithm-version="{{ algorithm.version }}"
+    data-election-audit-algorithm-tie-tolerance="{{ algorithm.tie_tolerance }}"
   ></div>
 {% endblock %}
 

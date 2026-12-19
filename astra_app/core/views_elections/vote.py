@@ -249,6 +249,7 @@ def election_vote_api(request, election_id: int):
                 "end_datetime": election.end_datetime.isoformat(),
                 "can_submit_vote": vote_access.can_vote,
                 "voter_votes": vote_access.votes,
+                "algorithm_version": elections_services.election_algorithm(election=election)["version"],
             },
             "vote_weight_breakdown": [
                 {

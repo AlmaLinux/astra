@@ -78,6 +78,7 @@ def site_url_templates(_request) -> dict[str, object]:
             "membership_request_detail": url_template("membership-request-detail", pk="request_id"),
             "group_detail": url_template("group-detail", name="group_name"),
             "election_detail": url_template("election-detail", election_id="election_id"),
+            "election_algorithm": url_template("election-algorithm-version", version="version"),
             "email_template_content": url_template("api-email-template-content", template_id="template_id"),
             "logo": static("core/images/almalinux-logo.svg"),
         },

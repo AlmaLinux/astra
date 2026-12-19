@@ -97,7 +97,8 @@ test("elections-audit-log-finished-shell renders jump links and the tally Sankey
   await expect(page.getByRole("group", { name: "Jump to", exact: true }).getByRole("link", { name: "Results", exact: true })).toBeVisible();
   await expect(page.locator("#jump-tally-completed")).toContainText("Tally completed");
   await expect(page.getByRole("link", { name: "Back to election page", exact: true })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Election algorithm", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Election algorithm, version 2.0", exact: true })).toHaveAttribute("href", "/elections/algorithm/2.0/");
+  await expect(page.getByText("Quota (final)", { exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Download ballots (JSON)", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Download audit log (JSON)", exact: true })).toBeVisible();
   await expect(page.locator("#tally-sankey-chart")).toBeVisible();

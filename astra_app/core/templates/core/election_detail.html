@@ -112,17 +112,8 @@
             </button>
           </div>
         </div>
-        <div class="card-body" style="display: none;">
-          <p class="mb-2">Winners are selected using <strong>Meek STV (High-Precision Variant)</strong>, a ranked-choice, multi-winner method.</p>
-
-          <ul class="mb-3">
-            <li><strong>How it works:</strong> you rank candidates. Votes start with your top choice and can transfer to your next choices as candidates are elected or eliminated.</li>
-            <li><strong>How this variant differs:</strong> standard Meek STV uses fractional arithmetic and implementations often rely on rounding. Astra uses <strong>fixed-point arithmetic (80-digit precision)</strong> to eliminate rounding errors and ambiguity.</li>
-            <li><strong>Why you can trust it:</strong> the tally is <strong>deterministic</strong> and produces a public audit trail. Independent observers can verify the final result using the published ballots ledger and audit log once the election is concluded.</li>
-          </ul>
-
-          <p class="mb-2">For full details and verification artifacts, see the <strong>audit log</strong> and the downloadable <strong>ballots ledger (JSON)</strong> and <strong>audit log (JSON)</strong>, linked from this page once the election is concluded.</p>
-        </div>
+        {# The text names the election's algorithm version, so the Vue app fills it in from the election API. #}
+        <div class="card-body" style="display: none;" data-election-detail-counting></div>
       </div>
     </div>
   </div>

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  electionAlgorithmUrl,
   electionDetailUrl,
   groupDetailUrl,
   membershipRequestDetailUrl,
@@ -16,6 +17,7 @@ describe("site URL templates", () => {
     expect(membershipRequestDetailUrl(12)).toBe("/membership/request/12/");
     expect(groupDetailUrl("infra")).toBe("/group/infra/");
     expect(electionDetailUrl(3)).toBe("/elections/3/");
+    expect(electionAlgorithmUrl("1.0")).toBe("/elections/algorithm/1.0/");
     expect(siteLogoUrl()).toBe("/static/core/images/almalinux-logo.svg");
   });
 

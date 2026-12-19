@@ -33,6 +33,7 @@ describe("ElectionVotePage", () => {
               end_datetime: "2026-04-10T10:00:00+00:00",
               can_submit_vote: true,
               voter_votes: 2,
+              algorithm_version: "2.0",
             },
             vote_weight_breakdown: [{ votes: 2, membership_type_name: "Individual", org_name: null }],
             candidates: [{ id: 11, username: "alice", full_name: "Alice User" }],
@@ -91,7 +92,11 @@ describe("ElectionVotePage", () => {
     expect(wrapper.text()).not.toContain("Previous chain hash");
     expect(wrapper.text()).not.toContain("Chain hash");
     expect(wrapper.text()).toContain("No-JS fallback");
-    expect(wrapper.text()).toContain("Save this together with your ballot receipt code.");
+    // Everything the later checks need, not just the nonce.
+    expect(wrapper.text()).toContain("Keep these values, your voting credential and the ranking you submitted.");
+    expect(wrapper.text()).toContain("Meek STV (High-Precision Variant), version 2.0");
+    expect(wrapper.find('a[href="/elections/algorithm/2.0/"]').exists()).toBe(true);
+    expect(wrapper.text()).not.toContain("fixed-point");
   });
 
   it("keeps the ballot unsubmittable, saying what is missing, until it is complete", async () => {

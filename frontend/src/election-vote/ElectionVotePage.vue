@@ -7,6 +7,7 @@ import GuardedButton from "../shared/components/GuardedButton.vue";
 import { formatUtcDateTime } from "../shared/dateFormatting";
 import { errorMessage, getJson, postJson } from "../shared/http";
 import { plural } from "../shared/plural";
+import { electionAlgorithmUrl } from "../shared/urlTemplates";
 import { userLabel } from "../shared/userLabel";
 
 import {
@@ -337,7 +338,7 @@ onMounted(async () => {
                 <div class="mt-2">
                   <a id="election-receipt-verify" :href="verifyReceiptHref" target="_blank" rel="noopener noreferrer">Verify this ballot receipt code</a>
                 </div>
-                <FormField class="mt-2 mb-0" label="Submission nonce" input-id="election-nonce" help-text="Save this together with your ballot receipt code.">
+                <FormField class="mt-2 mb-0" label="Submission nonce" input-id="election-nonce">
                   <input id="election-nonce" class="form-control" :value="nonce" type="text" readonly />
                 </FormField>
                 <FormField class="mt-2 mb-0" label="Previous ledger hash" input-id="election-previous-chain-hash">
@@ -349,7 +350,12 @@ onMounted(async () => {
                     readonly
                   />
                 </FormField>
-                <FormField class="mt-2 mb-3" label="Current ledger hash" input-id="election-chain-hash">
+                <FormField
+                  class="mt-2 mb-3"
+                  label="Current ledger hash"
+                  input-id="election-chain-hash"
+                  help-text="Keep these values, your voting credential and the ranking you submitted. With them you can later check on your own computer that your ballot was stored and counted exactly as you cast it. Do not share them: together they show how you voted."
+                >
                   <input id="election-chain-hash" class="form-control" :value="chainHash" type="text" readonly />
                 </FormField>
               </div>
@@ -444,15 +450,16 @@ onMounted(async () => {
                 designed to select multiple winners fairly.
               </p>
               <ul class="mb-3">
-                <li>Candidates are elected once they have enough total support.</li>
+                <li>A candidate is elected once their support passes the quota, a share of the votes that depends on the number of seats.</li>
                 <li>If a candidate has more support than needed, the extra portion of votes is shared with voters' next choices.</li>
                 <li>If a candidate is eliminated, their votes are transferred to the next ranked candidates.</li>
-                <li>This process continues until all open seats are filled.</li>
+                <li>This continues until all seats are filled or no candidates remain. A seat can stay empty, for example when an exclusion group limit applies.</li>
               </ul>
-              <p class="mb-0">
-                Votes are counted using <strong>Meek STV (High-Precision Variant)</strong>.
-                This is a Meek-family STV method with fractional transfers, implemented using fixed-point arithmetic at <strong>80-digit precision</strong> to eliminate rounding ambiguity.
-                The count is <strong>fully deterministic</strong> (the same ballots always produce the same result) and produces a detailed audit trail that can be <strong>independently verified</strong>. For details, see the election audit log and published artifacts once the election is concluded.
+              <p v-if="election" class="mb-0">
+                Votes are counted using <strong>Meek STV (High-Precision Variant), version {{ election.algorithm_version }}</strong>.
+                Vote shares are calculated to 80 significant digits, and totals within a millionth of a vote of each other are treated as tied and settled by published tie-break rules, so rounding never decides a result. The same ballots always give the same result.
+                Once the election is concluded, the ballots (without names) and every step of the count are published so that anyone can check them.
+                See <a :href="electionAlgorithmUrl(election.algorithm_version)">how the count works and how to check it</a>.
               </p>
             </div>
           </div>

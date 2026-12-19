@@ -148,6 +148,8 @@ class ElectionsApiTests(TestCase):
         self.assertEqual(payload["election"]["eligible_group_cn"], "board-voters")
         self.assertEqual(payload["election"]["number_of_seats"], 2)
         self.assertEqual(payload["election"]["quorum"], 25)
+        # The Vue links the page of the rules that count this election.
+        self.assertEqual(payload["election"]["algorithm_version"], elections_services.ELECTION_TALLY_ALGORITHM_VERSION)
         self.assertFalse(payload["election"]["can_vote"])
         self.assertEqual(payload["election"]["viewer_timezone"], "UTC")
         self.assertNotIn("can_manage_elections", payload["election"])
@@ -808,6 +810,7 @@ class ElectionsApiTests(TestCase):
         self.assertEqual(payload["election"]["name"], "Vote page election")
         self.assertTrue(payload["election"]["can_submit_vote"])
         self.assertEqual(payload["election"]["voter_votes"], 2)
+        self.assertEqual(payload["election"]["algorithm_version"], elections_services.ELECTION_TALLY_ALGORITHM_VERSION)
         self.assertNotIn("submit_url", payload["election"])
         self.assertEqual(
             payload["candidates"],

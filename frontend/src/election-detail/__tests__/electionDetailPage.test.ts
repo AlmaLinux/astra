@@ -40,6 +40,7 @@ function openElection(overrides: Partial<ElectionInfoPayload> = {}): ElectionInf
     viewer_timezone: "UTC",
     number_of_seats: 1,
     quorum: 10,
+    algorithm_version: "2.0",
     eligible_group_cn: "voters",
     can_vote: false,
     viewer_email: null,
@@ -142,6 +143,7 @@ describe("ElectionDetailSummaryPage", () => {
     document.body.innerHTML = [
       "<div data-test-mount-root></div>",
       "<div data-election-detail-actions></div>",
+      "<div data-election-detail-counting></div>",
       '<div class="row" data-election-detail-wide-sections></div>',
       "<div data-election-detail-voters></div>",
     ].join("");
@@ -295,6 +297,7 @@ describe("ElectionDetailSummaryPage", () => {
               end_datetime: "2026-04-10T10:00:00+00:00",
               number_of_seats: 2,
               quorum: 10,
+              algorithm_version: "1.0",
               eligible_group_cn: "board-voters",
               can_vote: false,
               credential_issued_at: null,
@@ -397,6 +400,11 @@ describe("ElectionDetailSummaryPage", () => {
     );
     expect(document.querySelector('a[href="/user/alice/"]')).not.toBeNull();
     expect(document.querySelector('a[href="/user/bob/"]')).not.toBeNull();
+    // The counting card names the version that counted this election and links its page.
+    expect(document.querySelector("[data-election-detail-counting]")?.textContent).toContain(
+      "Meek STV (High-Precision Variant), version 1.0",
+    );
+    expect(document.querySelector('[data-election-detail-counting] a[href="/elections/algorithm/1.0/"]')).not.toBeNull();
     const cardText = (card: Element | undefined, selector: string): string =>
       (card?.querySelector(selector)?.textContent ?? "").replace(/\s+/g, " ").trim();
     const candidateCards = [...document.querySelectorAll(".card.card-primary.h-100")];

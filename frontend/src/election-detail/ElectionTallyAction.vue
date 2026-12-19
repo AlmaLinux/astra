@@ -70,8 +70,8 @@ function onTallied(): void {
       <p class="mb-3">You are about to tally this closed election.</p>
 
       <ul class="mb-3">
-        <li>The tally will process the locked ballot set for this election.</li>
-        <li>Successful tallying publishes the results and public audit records.</li>
+        <li>The count uses the ballots locked at close and the seats, candidates, exclusion groups and counting rules recorded when the election started.</li>
+        <li>A successful tally publishes the results and every step of the count. The ballots ledger has been public since the election closed.</li>
       </ul>
     </ConfirmElectionActionModal>
   </div>

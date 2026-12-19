@@ -38,6 +38,7 @@ function electionPayload(overrides: Partial<ElectionInfoPayload> = {}): Election
     viewer_timezone: "UTC",
     number_of_seats: 1,
     quorum: 10,
+    algorithm_version: "2.0",
     eligible_group_cn: "voters",
     can_vote: false,
     viewer_email: null,

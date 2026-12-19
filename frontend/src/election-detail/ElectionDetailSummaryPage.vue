@@ -12,7 +12,7 @@ import { shiftIsoDay } from "../shared/dateFormatting";
 import { getJson } from "../shared/http";
 import { plural } from "../shared/plural";
 import { buildRouteUrl, readPageParam, routeQuery, syncHistory } from "../shared/routeQuery";
-import { userProfileUrl } from "../shared/urlTemplates";
+import { electionAlgorithmUrl, userProfileUrl } from "../shared/urlTemplates";
 import { userLabel } from "../shared/userLabel";
 import ElectionActionCard from "./ElectionActionCard.vue";
 import ElectionTurnoutSummary from "./ElectionTurnoutSummary.vue";
@@ -247,6 +247,21 @@ onBeforeUnmount(() => {
 
       <Teleport to="[data-election-detail-actions]">
         <ElectionActionCard :bootstrap="bootstrap" :election="election" @refresh="load" @update="applyUpdate" />
+      </Teleport>
+
+      <Teleport to="[data-election-detail-counting]">
+        <p class="mb-2">
+          Winners are selected using <strong>Meek STV (High-Precision Variant), version {{ election.algorithm_version }}</strong>, a ranked-choice, multi-winner method.
+        </p>
+        <ul class="mb-3">
+          <li><strong>How it works:</strong> you rank candidates. Votes start with your top choice and can transfer to your next choices as candidates are elected or eliminated.</li>
+          <li><strong>How it is calculated:</strong> vote shares are calculated to 80 significant digits, and ties are settled by fixed, published tie-break rules.</li>
+          <li><strong>Why you can check it:</strong> the candidates and their tie-break identifiers are published when the election starts. After it is concluded, the ballots (without names) and every step of the count are published. The audit log shows whether the key records were also written to Rekor, a public log that AlmaLinux cannot edit.</li>
+        </ul>
+        <p class="mb-2">
+          See <a :href="electionAlgorithmUrl(election.algorithm_version)">Election algorithm, version {{ election.algorithm_version }}</a> for the exact rules and how to verify a result.
+          The <strong>audit log</strong> and the downloadable <strong>ballots ledger (JSON)</strong> and <strong>audit log (JSON)</strong> are linked from this page once the election is concluded.
+        </p>
       </Teleport>
 
       <Teleport to="[data-election-detail-wide-sections]">

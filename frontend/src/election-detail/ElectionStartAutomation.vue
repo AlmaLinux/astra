@@ -148,6 +148,7 @@ function finish(): void {
       </div>
 
       <p class="mb-2">This will open the election and email voting credentials to all eligible voters.</p>
+      <p class="mb-2">Starting also fixes the seats, quorum, candidates and exclusion groups and records them publicly. They cannot be changed afterwards.</p>
       <p v-if="vacantSeats > 0" class="text-danger mb-2">
         <strong>Warning:</strong>
         This election has {{ preview.number_of_seats }} {{ plural(preview.number_of_seats, "seat") }} but only

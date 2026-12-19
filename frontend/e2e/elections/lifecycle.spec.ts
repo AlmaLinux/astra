@@ -157,10 +157,17 @@ test("elections-algorithm-shell opens the standalone algorithm page and verifica
   await loginViaForm(page, manager.username, manager.password);
   await page.goto(resetState.routes.algorithm);
   await expect(page.locator("[data-election-algorithm-root]")).toBeVisible();
-  await expect(page.getByText("Meek STV (High-Precision Variant)", { exact: true })).toBeVisible();
-  await expect(page.getByRole("link", { name: "verify-ballot-hash.py", exact: true })).toBeVisible();
-  await expect(page.getByRole("link", { name: "verify-ballot-chain.py", exact: true })).toBeVisible();
-  await expect(page.getByRole("link", { name: "verify-audit-log.py", exact: true })).toBeVisible();
+  // The bare URL leads to the current version's page, which links the other version.
+  await expect(page).toHaveURL(/\/elections\/algorithm\/2\.0\/$/);
+  await expect(page.getByText("Meek STV (High-Precision Variant), version 2.0", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "version 1.0", exact: true }).first()).toHaveAttribute("href", "/elections/algorithm/1.0/");
+  for (const script of ["verify-ballot-hash.py", "verify-ballot-chain.py", "verify-audit-log.py"]) {
+    await expect(page.locator(`a[href$="/astra_app/core/static/${script}"]`)).toBeVisible();
+    await expect(page.locator(`a[href$="/static/${script}"]:not([href*="astra_app"])`)).toBeVisible();
+  }
+  await page.goto("/elections/algorithm/1.0/");
+  await expect(page.getByText("Meek STV (High-Precision Variant), version 1.0", { exact: true })).toBeVisible();
+  await expect(page.locator("[data-election-algorithm-version-notice]")).toContainText("no longer used for new elections");
 });
 
 // As a voter, I can open the vote page, enter my credential, rank candidates, inspect vote-weight tooltip details, submit a ballot, and copy the ballot receipt.

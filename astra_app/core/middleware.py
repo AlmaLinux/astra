@@ -375,6 +375,7 @@ class LoginRequiredMiddleware:
             "/admin/",
             "/api/v1/elections/ballot/verify",
             "/elections/ballot/verify",
+            "/elections/algorithm/",
             "/ses/event-webhook/",
             "/agreements/",
         )

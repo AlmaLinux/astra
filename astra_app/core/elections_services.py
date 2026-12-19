@@ -87,6 +87,8 @@ ELECTION_TALLY_ALGORITHM_NAME = "Meek STV (High-Precision Variant)"
 # surplus stopping rule (084). Tallies stored under 1.0 are not reproducible with this code.
 ELECTION_TALLY_ALGORITHM_VERSION = "2.0"
 ELECTION_TALLY_ALGORITHM_SPEC_DOC = "docs/runbooks/meek-stv-elections.md"
+# Versions with a page at /elections/algorithm/<version>/. Elections counted with 1.0 stay published.
+ELECTION_ALGORITHM_VERSIONS = ("1.0", "2.0")
 _MAX_RANKING_SIZE = 500
 VOTE_SUBMIT_RATE_LIMIT_SCOPE = "elections.vote_submit"
 
@@ -223,6 +225,28 @@ def current_tally_rule() -> dict[str, object]:
         "max_iterations": MEEK_DEFAULT_MAX_ITERATIONS,
         "tie_tolerance": str(MEEK_DEFAULT_TIE_TOLERANCE),
     }
+
+
+def election_algorithm(*, election: Election) -> dict[str, str]:
+    """The name, version and (when it has one) tie tolerance of the rules that count or will count this election.
+
+    A tallied election reports what its stored result says; one tallied before results carried a
+    version was counted with 1.0. Every other election reports its count configuration's rule.
+    """
+    if election.status == Election.Status.tallied:
+        stored = (election.tally_result or {}).get("algorithm") or {}
+        info = {
+            "name": stored.get("name") or ELECTION_TALLY_ALGORITHM_NAME,
+            "version": stored.get("version") or "1.0",
+        }
+        if stored.get("tie_tolerance"):
+            info["tie_tolerance"] = stored["tie_tolerance"]
+        return info
+    rule = election_count_config(election=election)["tally_rule"]
+    info = {"name": rule["algorithm"], "version": rule["algorithm_version"]}
+    if rule.get("tie_tolerance"):
+        info["tie_tolerance"] = rule["tie_tolerance"]
+    return info
 
 
 def build_config_manifest(*, election: Election, credentials: Sequence[VotingCredential]) -> dict[str, object]:
@@ -1879,7 +1903,7 @@ def tally_election(
                 "version": ELECTION_TALLY_ALGORITHM_VERSION,
                 "specification": {
                     "doc": ELECTION_TALLY_ALGORITHM_SPEC_DOC,
-                    "url_path": reverse("election-algorithm"),
+                    "url_path": reverse("election-algorithm-version", args=[ELECTION_TALLY_ALGORITHM_VERSION]),
                 },
                 # Exact convergence parameters used — persisted for reproducibility.
                 "epsilon": rule["epsilon"],

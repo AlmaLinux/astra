@@ -13,6 +13,7 @@ from core.views_elections.audit import (
 from core.views_elections.ballot_verify import ballot_verify
 from core.views_elections.detail import (
     election_algorithm,
+    election_algorithm_version,
     election_detail,
     election_detail_candidates_api,
     election_detail_page_api,
@@ -28,6 +29,7 @@ __all__ = [
     "election_detail_candidates_api",
     "election_detail_page_api",
     "election_algorithm",
+    "election_algorithm_version",
     "election_audit_log",
     "election_audit_log_api",
     "election_detail",

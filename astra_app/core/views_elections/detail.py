@@ -7,7 +7,7 @@ from django.conf import settings
 from django.db.models import Count
 from django.db.models.functions import TruncDate
 from django.http import Http404, HttpRequest, JsonResponse
-from django.shortcuts import render
+from django.shortcuts import redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_GET
 
@@ -38,7 +38,19 @@ from core.views_utils import get_username, json_error, json_get_only, url_templa
 
 @require_GET
 def election_algorithm(request):
-    return render(request, "core/election_algorithm.html", {})
+    """The bare URL is kept alive for the tallies that stored it; it leads to the current version."""
+    return redirect("election-algorithm-version", version=elections_services.ELECTION_TALLY_ALGORITHM_VERSION)
+
+
+@require_GET
+def election_algorithm_version(request, version: str):
+    if version not in elections_services.ELECTION_ALGORITHM_VERSIONS:
+        raise Http404
+    return render(
+        request,
+        "core/election_algorithm.html",
+        {"version": version, "documented_versions": elections_services.ELECTION_ALGORITHM_VERSIONS},
+    )
 
 
 def _visible_election(request: HttpRequest, election_id: int) -> tuple[Election, bool]:
@@ -95,6 +107,7 @@ def _serialize_election_detail_page_payload(
         "viewer_timezone": timezone.get_current_timezone_name(),
         "number_of_seats": summary_context["number_of_seats"],
         "quorum": summary_context["quorum"],
+        "algorithm_version": elections_services.election_algorithm(election=election)["version"],
         "eligible_group_cn": election.eligible_group_cn,
         "can_vote": can_vote,
         "viewer_email": request.user.email or None,

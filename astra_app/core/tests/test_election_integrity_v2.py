@@ -189,6 +189,17 @@ class CountComesFromTheManifestTests(_StartedElectionCase):
         self.assertEqual(result["algorithm"]["tie_tolerance"], attested["tie_tolerance"])
         self.assertEqual(result["algorithm"]["epsilon"], attested["epsilon"])
 
+    def test_a_new_tally_points_at_the_page_of_the_version_that_counted_it(self) -> None:
+        self._vote()
+        close_election(election=self.election)
+
+        result = tally_election(election=Election.objects.get(pk=self.election.pk))
+
+        self.assertEqual(
+            result["algorithm"]["specification"]["url_path"],
+            reverse("election-algorithm-version", args=[result["algorithm"]["version"]]),
+        )
+
     def test_an_election_attested_to_another_algorithm_version_is_not_tallied(self) -> None:
         self._vote()
         close_election(election=self.election)

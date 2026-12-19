@@ -100,7 +100,8 @@ function continueAfterTallyError(): void {
       <ul class="mb-3">
         <li>Voting ends and no further ballots can be submitted.</li>
         <li><strong>Irreversible:</strong> Voting credentials are anonymized and election-related emails are scrubbed.</li>
-        <li>If you tally now, results and public audit artifacts will be published.</li>
+        <li><strong>Published immediately:</strong> the ballots ledger (every ranking with its weight, without names) and the public audit log become available as soon as the election is closed, whether or not you tally now.</li>
+        <li>If you tally now, the results are published too.</li>
       </ul>
 
       <div class="form-check">

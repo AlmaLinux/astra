@@ -21,6 +21,7 @@ export interface ElectionVotePayload {
     end_datetime: string;
     can_submit_vote: boolean;
     voter_votes: number | null;
+    algorithm_version: string;
   };
   vote_weight_breakdown: VoteBreakdownRow[];
   candidates: ElectionVoteCandidate[];

@@ -10,6 +10,7 @@ interface SiteUrlTemplates {
   membership_request_detail: string;
   group_detail: string;
   election_detail: string;
+  election_algorithm: string;
   email_template_content: string;
   logo: string;
 }
@@ -49,6 +50,10 @@ export function groupDetailUrl(groupName: string): string {
 
 export function electionDetailUrl(electionId: string | number): string {
   return fillUrlTemplate(siteUrlTemplates().election_detail, "__election_id__", electionId);
+}
+
+export function electionAlgorithmUrl(version: string): string {
+  return fillUrlTemplate(siteUrlTemplates().election_algorithm, "__version__", version);
 }
 
 export function emailTemplateContentUrl(templateId: number): string {

@@ -55,6 +55,11 @@ urlpatterns = [
         name="elections-turnout-report",
     ),
     path("elections/algorithm/", views_elections.election_algorithm, name="election-algorithm"),
+    path(
+        "elections/algorithm/<str:version>/",
+        views_elections.election_algorithm_version,
+        name="election-algorithm-version",
+    ),
     path("elections/ballot/verify/", views_elections.ballot_verify, name="ballot-verify"),
     path("elections/<int:election_id>/edit/", views_elections.election_edit, name="election-edit"),
     path("elections/<int:election_id>/", views_elections.election_detail, name="election-detail"),

@@ -40,6 +40,7 @@ export interface ElectionInfoPayload {
   viewer_timezone: string;
   number_of_seats: number;
   quorum: number;
+  algorithm_version: string;
   eligible_group_cn: string;
   can_vote: boolean;
   viewer_email: string | null;
