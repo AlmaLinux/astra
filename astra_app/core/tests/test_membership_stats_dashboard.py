@@ -675,7 +675,7 @@ class MembershipStatsDashboardTests(TestCase):
             seen_keys.append(key)
             return compute_payload()
 
-        with patch("core.views_membership_admin.cache.get_or_set", side_effect=_cache_get_or_set):
+        with patch("core.views_membership.stats.cache.get_or_set", side_effect=_cache_get_or_set):
             with patch_freeipa_users(reviewer):
                 with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
                     resp_30 = self.client.get(reverse("api-stats-membership-trends-charts-detail"), {"days": "30"})

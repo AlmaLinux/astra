@@ -59,9 +59,9 @@ from core.views_invitations_api import (
 )
 from core.views_mail_images import email_images_delete_api, email_images_detail_api, email_images_upload_api
 from core.views_mail_progress import mail_progress_ack_api, mail_progress_api
-from core.views_membership_admin import (
-    membership_audit_log_detail_api,
-    membership_minutes_api,
+from core.views_membership.audit_log import membership_audit_log_detail_api
+from core.views_membership.minutes import membership_minutes_api
+from core.views_membership.stats import (
     stats_membership_active_memberships_chart_detail_api,
     stats_membership_composition_charts_detail_api,
     stats_membership_retention_chart_detail_api,

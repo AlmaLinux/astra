@@ -15,7 +15,7 @@ from core.models import (
 )
 from core.permissions import ASTRA_VIEW_MEMBERSHIP
 from core.tests.utils_test_data import FAR_FUTURE, grant_permission, login_as_freeipa, patch_freeipa_users
-from core.views_membership_admin import (
+from core.views_membership.minutes import (
     MEMBERSHIP_MINUTES_MAX_RANGE_DAYS,
     _parse_membership_minutes_range,
 )

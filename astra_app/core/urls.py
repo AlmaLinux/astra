@@ -9,7 +9,6 @@ from core import (
     views_health,
     views_mail_images,
     views_membership,
-    views_membership_admin,
     views_organizations,
     views_send_mail,
     views_settings,
@@ -17,6 +16,9 @@ from core import (
     views_templated_email,
     views_users,
 )
+from core.views_membership.audit_log import membership_audit_log
+from core.views_membership.minutes import membership_minutes
+from core.views_membership.stats import membership_stats
 
 urlpatterns = [
     path("", views_users.home, name="home"),
@@ -125,12 +127,12 @@ urlpatterns = [
         name="account-invitations-upload",
     ),
 
-    path("membership/log/", views_membership_admin.membership_audit_log, name="membership-audit-log"),
+    path("membership/log/", membership_audit_log, name="membership-audit-log"),
 
-    path("membership/stats/", views_membership_admin.membership_stats, name="membership-stats"),
+    path("membership/stats/", membership_stats, name="membership-stats"),
     path("membership/sponsors/", views_membership.membership_sponsors_list, name="membership-sponsors"),
 
-    path("membership/minutes/", views_membership_admin.membership_minutes, name="membership-minutes"),
+    path("membership/minutes/", membership_minutes, name="membership-minutes"),
 
 
     path("settings/", views_settings.settings_root, name="settings"),
