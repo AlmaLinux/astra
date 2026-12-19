@@ -22,12 +22,13 @@ def ensure_membership_type_groups_exist() -> None:
 
     Retries up to _STARTUP_MAX_ATTEMPTS times with exponential backoff on
     transient FreeIPA failures. If all attempts fail, logs at ERROR level
-    (alertable) and returns — startup continues, but group sync will be
-    reattempted on the first incoming request.
+    (alertable) and returns — startup continues without the sync, which is
+    only retried the next time a worker boots.
 
-    A successful sync is remembered in the shared cache, so a worker respawned
-    by max_requests or a timeout doesn't repeat the FreeIPA round-trips (which
-    take minutes to give up on when FreeIPA is slow) before it can serve.
+    A successful sync is remembered in the shared cache (default TTL, one hour
+    in production), so a worker respawned by max_requests or a timeout doesn't
+    repeat the FreeIPA round-trips (which take minutes to give up on when
+    FreeIPA is slow) before it can serve; it re-syncs at most hourly.
     """
 
     global _membership_groups_synced
@@ -78,7 +79,7 @@ def ensure_membership_type_groups_exist() -> None:
 
     logger.error(
         "Startup: FreeIPA unavailable after %d attempts; skipping membership group sync."
-        " Will retry on first request.",
+        " Will retry when a worker next boots.",
         _STARTUP_MAX_ATTEMPTS,
         exc_info=last_exc,
     )
