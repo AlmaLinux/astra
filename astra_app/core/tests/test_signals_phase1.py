@@ -190,6 +190,7 @@ class Phase1ElectionSignalTests(TestCase):
         ):
             admin_user = Mock()
             admin_user.username = "admin"
+            admin_user.last_password_change = ""
             freeipa_get.side_effect = [admin_user, Mock(username="voter1", email="voter1@example.com"), None, None]
 
             response = self.client.post(reverse("api-election-start", args=[election.id]))
@@ -684,7 +685,10 @@ class Phase1OrganizationSignalTests(TestCase):
         with (
             patch("core.views_organizations.block_action_without_coc", return_value=None),
             patch("core.views_organizations.block_action_without_country_code", return_value=None),
-            patch("core.views_organizations.FreeIPAUser.get", return_value=Mock(username="alice", _user_data={})),
+            patch(
+                "core.views_organizations.FreeIPAUser.get",
+                return_value=Mock(username="alice", _user_data={}, last_password_change=""),
+            ),
             patch.object(signal_module.organization_claimed, "send", autospec=True) as send_mock,
             self.captureOnCommitCallbacks(execute=True),
         ):
@@ -702,7 +706,10 @@ class Phase1OrganizationSignalTests(TestCase):
         signal_module = importlib.import_module("core.signals")
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=Mock(username="alice", _user_data={})),
+            patch(
+                "core.freeipa.user.FreeIPAUser.get",
+                return_value=Mock(username="alice", _user_data={}, last_password_change=""),
+            ),
             patch("core.views_utils.has_signed_coc", return_value=True),
             patch.object(signal_module.organization_created, "send", autospec=True) as send_mock,
             self.captureOnCommitCallbacks(execute=True),
@@ -769,11 +776,13 @@ class Phase1SignalDebugInspectorTests(TestCase):
             is_authenticated=True,
             is_superuser=True,
             get_username=lambda: "admin",
+            last_password_change="",
         )
         self.user = Mock(
             is_authenticated=True,
             is_superuser=False,
             get_username=lambda: "viewer",
+            last_password_change="",
         )
 
     def test_log_endpoint_superuser_returns_200(self) -> None:

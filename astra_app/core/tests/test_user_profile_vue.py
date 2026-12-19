@@ -7,7 +7,7 @@ from django.urls import reverse
 from core.freeipa.user import FreeIPAUser
 from core.membership import MembershipPanelEntry
 from core.models import Membership, MembershipRequest, MembershipType, Organization
-from core.tests.utils_test_data import login_as_freeipa
+from core.tests.utils_test_data import login_as_freeipa, login_as_live_freeipa
 
 
 class UserProfileVueTests(TestCase):
@@ -240,7 +240,7 @@ class UserProfileVueTests(TestCase):
         self.assertEqual(response.status_code, 405)
 
     def test_user_profile_detail_api_treats_mixed_case_path_as_self_when_resolved_user_matches(self) -> None:
-        login_as_freeipa(self.client, "alex")
+        login_as_live_freeipa(self.client, "alex")
 
         profile_user = FreeIPAUser(
             "alex",

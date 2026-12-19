@@ -7,12 +7,15 @@ from django.contrib.messages.storage.fallback import FallbackStorage
 from django.contrib.sessions.middleware import SessionMiddleware
 from django.core.cache import cache
 from django.http import HttpRequest, HttpResponse
-from django.test import RequestFactory, TestCase, override_settings
+from django.test import Client, RequestFactory, TestCase, override_settings
 from django.urls import reverse
 from python_freeipa import exceptions
 
 from core import views_settings
+from core.freeipa.user import FreeIPAUser
+from core.freeipa.utils import _user_cache_key
 from core.rate_limit import allow_request
+from core.tests.utils_test_data import login_as_freeipa
 from core.views_utils import MSG_SERVICE_UNAVAILABLE
 
 _COUNTRY_SAVED_WARNING = "Country was saved, but some profile fields are still invalid. Please fix the highlighted fields."
@@ -78,6 +81,7 @@ class SelfServiceSettingsPagesTests(TestCase):
     def _api_post(self, path: str, data: dict[str, str]) -> HttpRequest:
         request = RequestFactory().post(path, data=data)
         request.user = self._auth_user("alice")
+        SessionMiddleware(lambda r: None).process_request(request)
         return request
 
     def _settings_detail(self, fake_user: SimpleNamespace, query: str = "") -> dict[str, object]:
@@ -863,6 +867,38 @@ class SelfServiceSettingsPagesTests(TestCase):
         self.assertEqual(_json(response), {"ok": True, "changed": False, "skipped_fields": []})
         mocked_update.assert_not_called()
 
+    @override_settings(FREEIPA_HOST="ipa.test", FREEIPA_VERIFY_SSL=False)
+    def test_password_change_keeps_this_session_and_ends_other_sessions(self) -> None:
+        store = {"krbLastPwdChange": ["20260101000000Z"]}
+        current = Client()
+        other = Client()
+        login_as_freeipa(current, "alice", fingerprint="20260101000000Z")
+        login_as_freeipa(other, "alice", fingerprint="20260101000000Z")
+
+        def _change_password(*_args, **_kwargs) -> None:
+            store["krbLastPwdChange"] = ["20260201000000Z"]
+            cache.delete(_user_cache_key("alice"))
+
+        def _get_alice(username: str, **_kwargs) -> FreeIPAUser:
+            return FreeIPAUser(username, {"uid": [username], **store})
+
+        with (
+            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_alice),
+            patch("core.views_settings._get_full_user", return_value=_fake_ipa_user({"fasstatusnote": ["US"]})),
+            patch("core.views_settings._build_freeipa_client") as mocked_build,
+        ):
+            mocked_build.return_value.change_password.side_effect = _change_password
+            response = current.post(
+                "/api/v1/settings/password",
+                {"current_password": "oldpw", "new_password": "newpw", "confirm_new_password": "newpw"},
+            )
+            current_after = current.get("/api/v1/settings/detail", HTTP_ACCEPT="application/json")
+            other_after = other.get("/api/v1/settings/detail", HTTP_ACCEPT="application/json")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotEqual(current_after.status_code, 403)
+        self.assertEqual(other_after.status_code, 403)
+
     @override_settings(
         FREEIPA_HOST="ipa.test",
         FREEIPA_VERIFY_SSL=False,
@@ -874,7 +910,10 @@ class SelfServiceSettingsPagesTests(TestCase):
         )
         fake_user = SimpleNamespace(_user_data={"fasstatusnote": ["US"]})
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user):
+        with (
+            patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user),
+            patch("core.freeipa.user.FreeIPAUser.get", return_value=FreeIPAUser("alice", {"uid": ["alice"]})),
+        ):
             with patch("core.views_settings._build_freeipa_client", autospec=True) as mocked_build:
                 mocked_client = mocked_build.return_value
                 mocked_client.change_password.return_value = None
@@ -925,7 +964,10 @@ class SelfServiceSettingsPagesTests(TestCase):
         )
         fake_user = SimpleNamespace(_user_data={"fasstatusnote": ["US"]})
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user):
+        with (
+            patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user),
+            patch("core.freeipa.user.FreeIPAUser.get", return_value=FreeIPAUser("alice", {"uid": ["alice"]})),
+        ):
             with patch("core.views_settings._build_freeipa_client", autospec=True) as mocked_build:
                 mocked_client = mocked_build.return_value
                 mocked_client.change_password.return_value = None

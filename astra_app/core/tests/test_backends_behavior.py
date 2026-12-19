@@ -6,7 +6,7 @@ from django.contrib.sessions.middleware import SessionMiddleware
 from django.test import Client, RequestFactory, TestCase
 from python_freeipa import exceptions
 
-from core.freeipa.auth_backend import FreeIPAAuthBackend
+from core.freeipa.auth_backend import SESSION_CREDENTIAL_FINGERPRINT_KEY, FreeIPAAuthBackend
 from core.freeipa.client import _build_freeipa_client, _FreeIPATimeoutSession
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
@@ -37,6 +37,23 @@ class FreeIPABackendBehaviorTests(TestCase):
 
         self.assertIsNotNone(user)
         self.assertEqual(request.session.get("_freeipa_username"), "alice")
+
+    def test_authenticate_stamps_session_with_password_date_from_the_service_view(self):
+        request = RequestFactory().post("/login/")
+        self._add_session(request)
+        # The login-time record (read as the user) and the service-account record can differ in shape;
+        # only the latter is what the session-restore middleware compares against.
+        user_view = {"uid": ["alice"], "krbLastPwdChange": [{"__datetime__": "20250101000000Z"}]}
+        service_view = FreeIPAUser("alice", {"uid": ["alice"], "krbLastPwdChange": ["20260201000000Z"]})
+
+        with (
+            patch("core.freeipa.client.ClientMeta", autospec=True),
+            patch("core.freeipa.user.FreeIPAUser._fetch_full_user", autospec=True, return_value=user_view),
+            patch("core.freeipa.user.FreeIPAUser.get", return_value=service_view),
+        ):
+            FreeIPAAuthBackend().authenticate(request, username="alice", password="pw")
+
+        self.assertEqual(request.session[SESSION_CREDENTIAL_FINGERPRINT_KEY],"20260201000000Z")
 
     def test_authenticate_normalizes_freeipa_username_in_session(self):
         factory = RequestFactory()

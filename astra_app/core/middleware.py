@@ -7,6 +7,7 @@ from django.conf import settings
 from django.contrib.auth import get_user as django_get_user
 from django.contrib.auth.models import AnonymousUser
 from django.contrib.auth.views import redirect_to_login
+from django.core.cache import cache
 from django.core.exceptions import PermissionDenied
 from django.http import Http404, HttpRequest, HttpResponse
 from django.utils import timezone
@@ -15,6 +16,11 @@ from django.utils.deprecation import MiddlewareMixin
 from django.utils.functional import SimpleLazyObject
 
 from config.logging_context import RequestLogContext, reset_request_log_context, set_request_log_context
+from core.freeipa.auth_backend import (
+    SESSION_CREDENTIAL_FINGERPRINT_KEY,
+    SESSION_USERNAME_KEY,
+    credential_fingerprint,
+)
 from core.freeipa.circuit_breaker import _is_freeipa_availability_error, freeipa_breaker
 from core.freeipa.client import (
     clear_current_viewer_username,
@@ -22,6 +28,7 @@ from core.freeipa.client import (
     set_current_viewer_username,
 )
 from core.freeipa.user import DegradedFreeIPAUser, FreeIPAUser
+from core.freeipa.utils import _invalidate_user_cache
 from core.logging_extras import exception_log_fields, redact_url_secrets
 from core.rate_limit import request_client_ip
 from core.views_utils import get_username, json_error, try_get_username_from_user
@@ -106,18 +113,32 @@ def _get_freeipa_or_default_user(request):
 
     # If this is a FreeIPA session, we store the username directly so it survives reloads.
     try:
-        username = request.session.get("_freeipa_username")
+        username = request.session.get(SESSION_USERNAME_KEY)
     except Exception:
         username = None
 
     if username:
+        # Changes made directly in FreeIPA only reach the user cache when its entry expires (an hour).
+        # Re-read at most once per window so a lock or password change ends sessions promptly.
+        if cache.add(f"astra:session-freshness:{username}", True, timeout=settings.SESSION_FRESHNESS_SECONDS):
+            _invalidate_user_cache(username)
         try:
+            # The viewer is the session owner, so privacy redaction leaves their own record intact.
             freeipa_user = FreeIPAUser.get(username)
         except Exception as exc:
             if _is_freeipa_availability_error(exc):
                 return DegradedFreeIPAUser(username)
             raise
-        return freeipa_user if freeipa_user is not None else AnonymousUser()
+        if freeipa_user is None:
+            return AnonymousUser()
+        # A missing stored fingerprint (session from before fingerprints) fails the comparison on purpose.
+        if (
+            not freeipa_user.is_active
+            or request.session.get(SESSION_CREDENTIAL_FINGERPRINT_KEY) != credential_fingerprint(freeipa_user)
+        ):
+            request.session.flush()
+            return AnonymousUser()
+        return freeipa_user
 
     return user
 
@@ -148,7 +169,7 @@ class FreeIPAAuthenticationMiddleware:
 
         # Read session username once; used for both user restoration and viewer context.
         try:
-            session_username: str | None = request.session.get("_freeipa_username")
+            session_username: str | None = request.session.get(SESSION_USERNAME_KEY)
         except Exception:
             session_username = None
 

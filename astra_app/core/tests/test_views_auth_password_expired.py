@@ -4,10 +4,12 @@ from django.contrib.auth.models import AnonymousUser
 from django.contrib.messages import get_messages
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.contrib.sessions.middleware import SessionMiddleware
+from django.core.cache import cache
 from django.test import RequestFactory, TestCase
 from django.urls import reverse
 from python_freeipa import exceptions
 
+from core.freeipa.utils import _user_cache_key
 from core.views_auth import password_expired
 
 
@@ -64,6 +66,7 @@ class PasswordExpiredViewTests(TestCase):
         request.user = AnonymousUser()
         request.session["_freeipa_pwexp_username"] = "alice"
         request.session.save()
+        cache.set(_user_cache_key("alice"), {"uid": ["alice"], "krbLastPwdChange": ["20260101000000Z"]})
 
         with patch("core.views_auth._build_freeipa_client", autospec=True) as mocked_build:
             mocked_client = mocked_build.return_value
@@ -74,6 +77,7 @@ class PasswordExpiredViewTests(TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response["Location"], reverse("login"))
         self.assertIsNone(request.session.get("_freeipa_pwexp_username"))
+        self.assertIsNone(cache.get(_user_cache_key("alice")))
 
         msgs = [m.message for m in get_messages(request)]
         self.assertIn("Password changed. Please log in.", msgs)

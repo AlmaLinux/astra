@@ -34,6 +34,7 @@ from core.tests.utils_test_data import (
     ensure_core_categories,
     grant_permission,
     login_as_freeipa,
+    login_as_live_freeipa,
     patch_freeipa_users,
 )
 from core.tokens import election_genesis_chain_hash
@@ -1619,7 +1620,7 @@ class ElectionsApiTests(TestCase):
         self.assertIsNone(json.loads(response.content)["eligible_voters"]["pending_voter_count"])
 
     def test_election_credential_email_template_api_returns_template_content(self) -> None:
-        login_as_freeipa(self.client, "admin")
+        login_as_live_freeipa(self.client, "admin")
         grant_permission("admin", ASTRA_ADD_ELECTION)
         EmailTemplate.objects.update_or_create(
             name="email-layout", defaults={"html_content": "{% block content %}{% endblock %}"}

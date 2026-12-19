@@ -10,6 +10,7 @@ from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from python_freeipa import exceptions
 
+from core.freeipa.utils import _user_cache_key
 from core.models import AccountInvitation
 from core.password_reset import normalize_last_password_change
 from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
@@ -802,6 +803,9 @@ class PasswordResetFlowTests(TestCase):
         pw_client = SimpleNamespace()
         pw_client.change_password = lambda *_args, **_kwargs: True
 
+        # Sessions restore from this cache entry, so a reset must not leave the old password date in it.
+        cache.set(_user_cache_key("alice"), {"uid": ["alice"], "krbLastPwdChange": ["20260101000000Z"]})
+
         with (
             patch("core.password_reset.FreeIPAUser.get", autospec=True, return_value=user),
             patch("core.views_auth.FreeIPAUser.get_client", autospec=True, return_value=svc_client),
@@ -816,6 +820,7 @@ class PasswordResetFlowTests(TestCase):
 
         self.assertEqual(post_resp.status_code, 302)
         self.assertEqual(post_resp["Location"], "/login/")
+        self.assertIsNone(cache.get(_user_cache_key("alice")))
 
         # Success email should be queued.
         self.assertGreaterEqual(queue_email_mock.call_count, 1)

@@ -26,6 +26,7 @@ from core.tests.utils_test_data import (
     ensure_core_categories,
     grant_permission,
     login_as_freeipa,
+    login_as_live_freeipa,
     patch_freeipa_users,
 )
 
@@ -81,8 +82,12 @@ class _ElectionEditTestCase(TestCase):
         super().setUp()
         ensure_core_categories()
 
-    def _login_as_manager(self) -> None:
-        login_as_freeipa(self.client, "admin")
+    def _login_as_manager(self, *, live_admin: bool = True) -> None:
+        """Log in as an election manager; `live_admin=False` for tests that patch `FreeIPAUser.get`."""
+        if live_admin:
+            login_as_live_freeipa(self.client, "admin")
+        else:
+            login_as_freeipa(self.client, "admin")
         grant_permission("admin", ASTRA_ADD_ELECTION)
 
     def _draft(self, **fields: object) -> Election:
@@ -219,7 +224,7 @@ class ElectionEditDetailApiTests(_ElectionEditTestCase):
         self.assertEqual(payload["min_membership_age_days"], 17)
 
     def test_draft_returns_candidates_with_names_and_exclusion_groups(self) -> None:
-        self._login_as_manager()
+        self._login_as_manager(live_admin=False)
         election = self._draft(eligible_group_cn="restricted", quorum=40)
         organization = Organization.objects.create(name="Acme", representative="")
         alice = Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="bob", url="https://a.example")
@@ -711,7 +716,7 @@ class ElectionCommitteeDisqualificationDraftTests(_ElectionEditTestCase):
             )
 
     def test_save_draft_rejects_committee_member_candidate(self) -> None:
-        self._login_as_manager()
+        self._login_as_manager(live_admin=False)
 
         resp = self._save_with_committee(["alice"])
 
@@ -723,7 +728,7 @@ class ElectionCommitteeDisqualificationDraftTests(_ElectionEditTestCase):
         self.assertFalse(Candidate.objects.filter(freeipa_username="alice").exists())
 
     def test_save_draft_rejects_committee_member_nominator(self) -> None:
-        self._login_as_manager()
+        self._login_as_manager(live_admin=False)
 
         resp = self._save_with_committee(["bob"])
 

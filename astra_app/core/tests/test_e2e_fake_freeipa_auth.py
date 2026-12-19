@@ -9,7 +9,11 @@ from django.urls import reverse
 
 from core.freeipa import e2e_registry
 from core.freeipa.agreement import FreeIPAFASAgreement
-from core.freeipa.auth_backend import FreeIPAAuthBackend
+from core.freeipa.auth_backend import (
+    SESSION_CREDENTIAL_FINGERPRINT_KEY,
+    SESSION_USERNAME_KEY,
+    FreeIPAAuthBackend,
+)
 from core.freeipa.client import _get_freeipa_client
 from core.freeipa.e2e_registry import get_e2e_auth_client, get_e2e_service_client, reset_e2e_fake_freeipa_state
 from core.middleware import FreeIPAAuthenticationMiddleware
@@ -58,7 +62,9 @@ class E2EFakeFreeIPAAuthTests(TestCase):
     def test_e2e_mode_middleware_restores_admin_identity_with_admin_flags(self) -> None:
         request = RequestFactory().get("/user/admin/")
         self._add_session(request)
-        request.session["_freeipa_username"] = "admin"
+        # The fake directory has no password date for admin, so the empty fingerprint is the match.
+        request.session[SESSION_USERNAME_KEY] = "admin"
+        request.session[SESSION_CREDENTIAL_FINGERPRINT_KEY] = ""
         request.session.save()
 
         middleware = FreeIPAAuthenticationMiddleware(lambda req: req.user)

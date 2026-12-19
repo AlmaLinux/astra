@@ -54,6 +54,7 @@ from core.forms_selfservice import (
     normalize_locale_tag,
 )
 from core.freeipa.agreement import FreeIPAFASAgreement
+from core.freeipa.auth_backend import stamp_freeipa_session
 from core.freeipa.circuit_breaker import freeipa_breaker
 from core.freeipa.client import _build_freeipa_client, _get_freeipa_client, _with_freeipa_service_client_retry
 from core.freeipa.user import DegradedFreeIPAUser, FreeIPAUser
@@ -1201,6 +1202,8 @@ def settings_password_api(request: HttpRequest) -> JsonResponse:
         )
         return json_error("Failed to change password due to an internal error.", status=500)
 
+    # The new password date ends every other session; this one keeps working under the new fingerprint.
+    stamp_freeipa_session(request.session, username)
     return JsonResponse({"ok": True})
 
 

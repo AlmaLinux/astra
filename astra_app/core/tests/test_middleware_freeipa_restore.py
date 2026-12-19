@@ -5,21 +5,25 @@ from unittest.mock import patch
 
 from django.contrib.auth.models import AnonymousUser
 from django.contrib.sessions.middleware import SessionMiddleware
+from django.core.cache import cache
 from django.http import HttpResponse, HttpResponseRedirect
-from django.test import RequestFactory, TestCase, override_settings
+from django.test import Client, RequestFactory, TestCase, override_settings
 from django.utils import timezone
 from django.utils.functional import SimpleLazyObject
 
 from config.logging_context import get_request_log_context
+from core.freeipa.auth_backend import SESSION_CREDENTIAL_FINGERPRINT_KEY, SESSION_USERNAME_KEY
 from core.freeipa.circuit_breaker import freeipa_breaker
 from core.freeipa.exceptions import FreeIPAUnavailableError
 from core.freeipa.user import DegradedFreeIPAUser, FreeIPAUser
+from core.freeipa.utils import _user_cache_key
 from core.middleware import (
     FreeIPAAuthenticationMiddleware,
     FreeIPAUnavailableMiddleware,
     SentryRequestContextMiddleware,
     StructuredAccessLogMiddleware,
 )
+from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 from core.views_utils import get_username
 
 
@@ -31,14 +35,20 @@ class FreeIPAMiddlewareRestoreTests(TestCase):
         request.session.save()
         return request
 
+    def _login_session(self, request, username: str, *, fingerprint: str | None = "") -> None:
+        """Leave the session as a login would; `fingerprint=None` models a session from before fingerprints."""
+        request.session[SESSION_USERNAME_KEY] = username
+        if fingerprint is not None:
+            request.session[SESSION_CREDENTIAL_FINGERPRINT_KEY] = fingerprint
+        request.session.save()
+
     def test_restores_freeipa_user_from_session_username(self):
         factory = RequestFactory()
         request = factory.get("/")
         self._add_session(request)
-        request.session["_freeipa_username"] = "alice"
-        request.session.save()
+        self._login_session(request, "alice")
 
-        fake_user = SimpleNamespace(is_authenticated=True, username="alice")
+        fake_user = FreeIPAUser("alice", {"uid": ["alice"]})
 
         with patch("core.middleware.FreeIPAUser.get", autospec=True) as mocked_get:
             mocked_get.return_value = fake_user
@@ -49,6 +59,113 @@ class FreeIPAMiddlewareRestoreTests(TestCase):
         self.assertTrue(getattr(user, "is_authenticated", False))
         self.assertEqual(getattr(user, "username", None), "alice")
         mocked_get.assert_called_once_with("alice")
+
+    def _restore(self, request, freeipa_user):
+        with patch("core.middleware.FreeIPAUser.get", autospec=True, return_value=freeipa_user):
+            return FreeIPAAuthenticationMiddleware(lambda req: req.user)(request)
+
+    def test_password_change_ends_session_stamped_with_old_fingerprint(self):
+        request = self._add_session(RequestFactory().get("/"))
+        self._login_session(request, "alice", fingerprint="20260101000000Z")
+        changed = FreeIPAUser("alice", {"uid": ["alice"], "krbLastPwdChange": ["20260201000000Z"]})
+
+        user = self._restore(request, changed)
+
+        self.assertIsInstance(user, AnonymousUser)
+        self.assertNotIn(SESSION_USERNAME_KEY, request.session)
+
+    def test_session_without_fingerprint_is_ended(self):
+        # Sessions issued before fingerprints existed must re-authenticate once.
+        request = self._add_session(RequestFactory().get("/"))
+        self._login_session(request, "alice", fingerprint=None)
+
+        user = self._restore(request, FreeIPAUser("alice", {"uid": ["alice"]}))
+
+        self.assertIsInstance(user, AnonymousUser)
+        self.assertNotIn(SESSION_USERNAME_KEY, request.session)
+
+    def test_matching_fingerprint_keeps_session_including_users_without_password_change_date(self):
+        for stored, attrs in (("20260101000000Z", {"krbLastPwdChange": ["20260101000000Z"]}), ("", {})):
+            with self.subTest(stored=stored):
+                request = self._add_session(RequestFactory().get("/"))
+                self._login_session(request, "alice", fingerprint=stored)
+
+                user = self._restore(request, FreeIPAUser("alice", {"uid": ["alice"], **attrs}))
+
+                self.assertEqual(user.username, "alice")
+                self.assertEqual(request.session[SESSION_USERNAME_KEY], "alice")
+
+    def test_password_set_after_session_started_without_one_ends_session(self):
+        request = self._add_session(RequestFactory().get("/"))
+        self._login_session(request, "alice", fingerprint="")
+        changed = FreeIPAUser("alice", {"uid": ["alice"], "krbLastPwdChange": ["20260201000000Z"]})
+
+        self.assertIsInstance(self._restore(request, changed), AnonymousUser)
+
+    def test_locked_account_ends_session_but_ipa_false_string_does_not_lock(self):
+        for nsaccountlock, authenticated in ((True, False), (["TRUE"], False), (["FALSE"], True), (["false"], True)):
+            with self.subTest(nsaccountlock=nsaccountlock):
+                request = self._add_session(RequestFactory().get("/"))
+                self._login_session(request, "alice")
+
+                user = self._restore(request, FreeIPAUser("alice", {"uid": ["alice"], "nsaccountlock": nsaccountlock}))
+
+                self.assertEqual(user.is_authenticated, authenticated)
+
+    def test_freeipa_unavailable_keeps_degraded_user_without_ending_session(self):
+        request = self._add_session(RequestFactory().get("/"))
+        self._login_session(request, "alice")
+
+        with patch("core.middleware.FreeIPAUser.get", autospec=True, side_effect=FreeIPAUnavailableError("down")):
+            user = FreeIPAAuthenticationMiddleware(lambda req: req.user)(request)
+
+        self.assertIsInstance(user, DegradedFreeIPAUser)
+        self.assertEqual(request.session[SESSION_USERNAME_KEY], "alice")
+
+    def test_ended_session_is_rejected_by_api_and_redirected_by_pages(self):
+        client = Client()
+        login_as_freeipa(client, "alice", fingerprint="old")
+        locked = FreeIPAUser("alice", {"uid": ["alice"], "nsaccountlock": ["TRUE"]})
+
+        with patch_freeipa_users(locked):
+            api_response = client.get("/api/v1/settings/detail", HTTP_ACCEPT="application/json")
+        login_as_freeipa(client, "alice", fingerprint="old")
+        with patch_freeipa_users(locked):
+            page_response = client.get("/settings/")
+
+        self.assertEqual(api_response.status_code, 403)
+        self.assertEqual(page_response.status_code, 302)
+        self.assertTrue(page_response["Location"].startswith("/login/"))
+
+    def _service_read(self, lpc: str) -> dict[str, object]:
+        return {"uid": ["alice"], "krbLastPwdChange": [lpc]}
+
+    def test_session_restore_rereads_freeipa_when_cached_user_is_stale(self):
+        # A password change made directly in FreeIPA must not wait for the full cache TTL.
+        stale = self._service_read("20260101000000Z")
+        cache.set(_user_cache_key("alice"), stale)
+        request = self._add_session(RequestFactory().get("/"))
+        self._login_session(request, "alice", fingerprint="20260101000000Z")
+
+        with patch(
+            "core.freeipa.user._with_freeipa_service_client_retry",
+            return_value=self._service_read("20260201000000Z"),
+        ) as mocked_read:
+            user = FreeIPAAuthenticationMiddleware(lambda req: req.user)(request)
+
+        self.assertIsInstance(user, AnonymousUser)
+        mocked_read.assert_called_once()
+
+    def test_session_restore_uses_cached_user_within_freshness_window(self):
+        read = self._service_read("20260101000000Z")
+        with patch("core.freeipa.user._with_freeipa_service_client_retry", return_value=read) as mocked_read:
+            for _ in range(3):
+                request = self._add_session(RequestFactory().get("/"))
+                self._login_session(request, "alice", fingerprint="20260101000000Z")
+                user = FreeIPAAuthenticationMiddleware(lambda req: req.user)(request)
+                self.assertEqual(user.username, "alice")
+
+        mocked_read.assert_called_once()
 
     def test_restores_anonymous_when_freeipa_user_missing(self):
         factory = RequestFactory()
@@ -69,8 +186,7 @@ class FreeIPAMiddlewareRestoreTests(TestCase):
         factory = RequestFactory()
         request = factory.get("/")
         self._add_session(request)
-        request.session["_freeipa_username"] = "alice"
-        request.session.save()
+        self._login_session(request, "alice")
 
         fake_user = FreeIPAUser("alice", {"uid": ["alice"], "fasTimezone": ["Europe/Paris"]})
 
@@ -97,8 +213,7 @@ class FreeIPAMiddlewareRestoreTests(TestCase):
         factory = RequestFactory()
         request = factory.get("/")
         self._add_session(request)
-        request.session["_freeipa_username"] = "alice"
-        request.session.save()
+        self._login_session(request, "alice")
 
         fake_user = FreeIPAUser("alice", {"uid": ["alice"], "fasTimezone": ["Not/AZone"]})
 
@@ -219,8 +334,7 @@ class FreeIPAMiddlewareRestoreTests(TestCase):
         factory = RequestFactory()
         request = factory.get("/")
         self._add_session(request)
-        request.session["_freeipa_username"] = "alice"
-        request.session.save()
+        self._login_session(request, "alice")
 
         lazy_eval_count = {"count": 0}
 
@@ -232,7 +346,10 @@ class FreeIPAMiddlewareRestoreTests(TestCase):
 
         middleware = FreeIPAAuthenticationMiddleware(lambda req: HttpResponse("ok"))
 
-        with patch("core.middleware.set_current_viewer_username", autospec=True) as mocked_set_viewer:
+        with (
+            patch("core.middleware.set_current_viewer_username", autospec=True) as mocked_set_viewer,
+            patch("core.middleware.FreeIPAUser.get", return_value=FreeIPAUser("alice", {"uid": ["alice"]})),
+        ):
             response = middleware(request)
 
         self.assertEqual(response.status_code, 200)

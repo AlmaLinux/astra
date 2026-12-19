@@ -996,6 +996,9 @@ LOGIN_URL = '/login/'
 LOGIN_REDIRECT_URL = '/'
 LOGOUT_REDIRECT_URL = '/login/'
 SESSION_COOKIE_AGE = _env_int("SESSION_COOKIE_AGE", default=24 * 60 * 60)
+# How stale the cached FreeIPA user may be when a session is restored. A lock or password change made
+# directly in FreeIPA ends sessions within this window; the user cache itself lives much longer.
+SESSION_FRESHNESS_SECONDS = _env_int("SESSION_FRESHNESS_SECONDS", default=5 * 60)
 
 # django-avatar configuration
 # Prefer a local, non-DB-backed provider. If no local avatar exists, fall back

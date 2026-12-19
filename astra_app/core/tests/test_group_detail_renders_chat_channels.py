@@ -5,12 +5,12 @@ from django.test import TestCase
 from django.urls import reverse
 
 from core.freeipa.group import FreeIPAGroup
-from core.tests.utils_test_data import login_as_freeipa
+from core.tests.utils_test_data import login_as_live_freeipa
 
 
 class GroupDetailRendersChatChannelsTests(TestCase):
     def test_group_detail_renders_chat_channels_links(self) -> None:
-        login_as_freeipa(self.client, "admin")
+        login_as_live_freeipa(self.client, "admin")
 
         group = FreeIPAGroup(
             "fas1",

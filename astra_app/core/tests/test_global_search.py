@@ -14,6 +14,7 @@ from core.tests.utils_test_data import (
     ensure_core_categories,
     grant_permission,
     login_as_freeipa,
+    login_as_live_freeipa,
     patch_freeipa_users,
 )
 
@@ -91,7 +92,7 @@ class GlobalSearchTests(TestCase):
         self.assertIn("/login/", resp.headers.get("Location", ""))
 
     def test_search_returns_users_and_groups(self) -> None:
-        login_as_freeipa(self.client, "admin")
+        login_as_live_freeipa(self.client, "admin")
 
         grant_permission("admin", ASTRA_VIEW_USER_DIRECTORY)
 
@@ -121,7 +122,7 @@ class GlobalSearchTests(TestCase):
         self.assertNotIn("ipa_only", {g["cn"] for g in data["groups"]})
 
     def test_search_empty_query_returns_empty_results(self) -> None:
-        login_as_freeipa(self.client, "admin")
+        login_as_live_freeipa(self.client, "admin")
 
         with (
             patch("core.freeipa.user.FreeIPAUser.all", return_value=[SimpleNamespace(username="alice", full_name="")]),
@@ -157,7 +158,7 @@ class GlobalSearchTests(TestCase):
         self.assertEqual([g["cn"] for g in data["groups"]], ["example-jin"])
 
     def test_search_returns_orgs_with_directory_access(self) -> None:
-        login_as_freeipa(self.client, "admin")
+        login_as_live_freeipa(self.client, "admin")
         grant_permission("admin", ASTRA_VIEW_USER_DIRECTORY)
 
         Organization.objects.create(name="AlmaLinux Foundation")
@@ -200,7 +201,7 @@ class GlobalSearchTests(TestCase):
         self.assertEqual(searched_orgs("committee-viewer"), ["Zeta Active", "Zeta Lapsed", "Zeta Unclaimed"])
 
     def test_search_matches_groups_and_orgs_by_user_display_name(self) -> None:
-        login_as_freeipa(self.client, "admin")
+        login_as_live_freeipa(self.client, "admin")
         grant_permission("admin", ASTRA_VIEW_USER_DIRECTORY)
 
         Organization.objects.create(name="Unrelated Org", representative="")
@@ -239,7 +240,7 @@ class GlobalSearchTests(TestCase):
         self.assertEqual([o["name"] for o in data["orgs"]], ["Infra Services"])
 
     def test_search_orgs_result_includes_id_and_name(self) -> None:
-        login_as_freeipa(self.client, "admin")
+        login_as_live_freeipa(self.client, "admin")
         grant_permission("admin", ASTRA_VIEW_USER_DIRECTORY)
 
         org = Organization.objects.create(name="AlmaLinux Foundation")
@@ -272,7 +273,7 @@ class GlobalSearchTests(TestCase):
         self.assertNotIn("orgs", data)
 
     def test_search_does_not_match_private_user_by_full_name(self) -> None:
-        login_as_freeipa(self.client, "admin")
+        login_as_live_freeipa(self.client, "admin")
 
         grant_permission("admin", ASTRA_VIEW_USER_DIRECTORY)
 

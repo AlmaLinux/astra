@@ -2,13 +2,40 @@ import logging
 
 import requests
 from django.contrib.auth.backends import BaseBackend
+from django.contrib.sessions.backends.base import SessionBase
 from python_freeipa import exceptions
 
 from core.freeipa.client import _get_freeipa_client
 from core.freeipa.user import FreeIPAUser
+from core.freeipa.utils import _invalidate_user_cache
 from core.logging_extras import current_exception_log_fields
+from core.password_reset import normalize_last_password_change
 
 logger = logging.getLogger("core.backends")
+
+SESSION_USERNAME_KEY = "_freeipa_username"
+SESSION_CREDENTIAL_FINGERPRINT_KEY = "_freeipa_credential_fingerprint"
+
+
+def credential_fingerprint(user: FreeIPAUser) -> str:
+    """The credential state a session is valid for.
+
+    A user who never set a password has no krbLastPwdChange; that is the empty
+    fingerprint, a value like any other.
+    """
+    return normalize_last_password_change(user.last_password_change)
+
+
+def stamp_freeipa_session(session: SessionBase, username: str) -> None:
+    """Bind a session to a user and to the credentials it was issued under.
+
+    The fingerprint comes from the service-account view (what the session-restore
+    middleware compares against), read fresh so a just-changed password is included.
+    """
+    _invalidate_user_cache(username)
+    user = FreeIPAUser.get(username, respect_privacy=False)
+    session[SESSION_USERNAME_KEY] = username
+    session[SESSION_CREDENTIAL_FINGERPRINT_KEY] = credential_fingerprint(user)
 
 
 class FreeIPAAuthBackend(BaseBackend):
@@ -29,7 +56,7 @@ class FreeIPAAuthBackend(BaseBackend):
                 # No viewer exists yet at login; the user is authenticating as themselves.
                 user = FreeIPAUser(normalized_username, user_data, respect_privacy=False)
                 if request is not None and hasattr(request, 'session'):
-                    request.session['_freeipa_username'] = normalized_username
+                    stamp_freeipa_session(request.session, normalized_username)
                 return user
             return None
         except exceptions.PasswordExpired:

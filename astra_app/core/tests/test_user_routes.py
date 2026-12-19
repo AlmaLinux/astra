@@ -8,7 +8,7 @@ from urllib.parse import parse_qs, urlsplit
 from django.test import RequestFactory, TestCase, override_settings
 
 from core.freeipa.user import FreeIPAUser
-from core.tests.utils_test_data import login_as_freeipa
+from core.tests.utils_test_data import login_as_freeipa, login_as_live_freeipa
 from core.views_auth import FreeIPALoginView
 
 
@@ -47,7 +47,7 @@ class UserRoutesTests(TestCase):
         },
     )
     def test_users_list_route_renders_vue_shell_contract(self) -> None:
-        login_as_freeipa(self.client, "admin")
+        login_as_live_freeipa(self.client, "admin")
 
         users = [
             self._user_stub("alice", full_name="Alice User", email="alice@example.org"),
@@ -76,7 +76,7 @@ class UserRoutesTests(TestCase):
         self.assertEqual((posted.status_code, posted.json()), (405, {"ok": False, "error": "Method not allowed."}))
 
     def test_users_api_paginates_28_per_page_and_returns_data_only_payload(self) -> None:
-        login_as_freeipa(self.client, "admin")
+        login_as_live_freeipa(self.client, "admin")
 
         users = [
             self._user_stub(f"user{i:03d}", email=f"user{i:03d}@example.org")
@@ -116,7 +116,7 @@ class UserRoutesTests(TestCase):
         self.assertIn("user028", usernames_page_2)
 
     def test_users_api_search_filters_results(self) -> None:
-        login_as_freeipa(self.client, "admin")
+        login_as_live_freeipa(self.client, "admin")
 
         users = [
             self._user_stub("alice", full_name="Alice User", email="alice@example.org"),
@@ -145,7 +145,7 @@ class UserRoutesTests(TestCase):
         )
     )
     def test_users_api_minimal_payload(self) -> None:
-        login_as_freeipa(self.client, "admin")
+        login_as_live_freeipa(self.client, "admin")
 
         users = [
             self._user_stub("alice", full_name="Alice User", email="alice@example.org"),
@@ -170,7 +170,7 @@ class UserRoutesTests(TestCase):
         self.assertIn("gravatar.com/avatar", items[0]["avatar_url"])
 
     def test_users_api_empty_response_returns_data_only_payload(self) -> None:
-        login_as_freeipa(self.client, "admin")
+        login_as_live_freeipa(self.client, "admin")
 
         with (
             patch("core.views_users.snapshot_freeipa_users", return_value=[], create=True),
@@ -194,7 +194,7 @@ class UserRoutesTests(TestCase):
         })
 
     def test_users_api_resolves_avatar_once_per_unique_username_within_request(self) -> None:
-        login_as_freeipa(self.client, "admin")
+        login_as_live_freeipa(self.client, "admin")
 
         users = [
             self._user_stub("alice", full_name="Alice One", email="alice@example.org"),

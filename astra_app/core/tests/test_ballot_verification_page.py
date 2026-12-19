@@ -7,9 +7,10 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
+from core.freeipa.user import FreeIPAUser
 from core.models import Ballot, Candidate, Election
 from core.tests.ballot_chain import compute_chain_hash
-from core.tests.utils_test_data import login_as_freeipa
+from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 from core.tokens import election_genesis_chain_hash
 
 
@@ -272,7 +273,10 @@ class BallotVerificationPageTests(TestCase):
 
         login_as_freeipa(self.client, "other-user")
 
-        resp = self.client.get(reverse("api-ballot-verify"), data={"receipt": ballot.ballot_hash}, HTTP_ACCEPT="application/json")
+        with patch_freeipa_users(FreeIPAUser("other-user", {"uid": ["other-user"]})):
+            resp = self.client.get(
+                reverse("api-ballot-verify"), data={"receipt": ballot.ballot_hash}, HTTP_ACCEPT="application/json"
+            )
         self.assertEqual(resp.status_code, 200)
         self.assertNotIn("cred-owner-1", str(resp.json()))
 

@@ -9,6 +9,11 @@ from django.db.migrations.executor import MigrationExecutor
 from django.test import Client
 from post_office.models import EmailTemplate
 
+from core.freeipa.auth_backend import (
+    SESSION_CREDENTIAL_FINGERPRINT_KEY,
+    SESSION_USERNAME_KEY,
+    credential_fingerprint,
+)
 from core.freeipa.user import FreeIPAUser
 from core.models import FreeIPAPermissionGrant, MembershipTypeCategory
 from core.templated_email import bulk_save_emails, configured_email_template_names
@@ -19,11 +24,23 @@ FAR_FUTURE = datetime.datetime(2099, 1, 1, tzinfo=datetime.UTC)
 _CAMEL_CASE_KEY = re.compile(r"[a-z0-9][A-Z]")
 
 
-def login_as_freeipa(client: Client, username: str) -> None:
-    """Log the test client in as a FreeIPA user, the way the FreeIPA auth backend leaves the session."""
+def login_as_freeipa(client: Client, username: str, *, fingerprint: str = "") -> None:
+    """Log the test client in as a FreeIPA user, the way the FreeIPA auth backend leaves the session.
+
+    The default fingerprint matches a user without krbLastPwdChange, which is what fake test users have.
+    """
     session = client.session
-    session["_freeipa_username"] = username
+    session[SESSION_USERNAME_KEY] = username
+    session[SESSION_CREDENTIAL_FINGERPRINT_KEY] = fingerprint
     session.save()
+
+
+def login_as_live_freeipa(client: Client, username: str) -> None:
+    """Log in as an account that exists on the dev FreeIPA VM, for tests that don't patch `FreeIPAUser.get`.
+
+    The session must carry the real record's password date to survive the fingerprint check.
+    """
+    login_as_freeipa(client, username, fingerprint=credential_fingerprint(FreeIPAUser.get(username)))
 
 
 def patch_freeipa_users(*users: FreeIPAUser) -> AbstractContextManager[MagicMock]:

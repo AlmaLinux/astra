@@ -8,7 +8,7 @@ from post_office.models import EmailTemplate
 
 from core.models import Candidate, Election, Membership, MembershipType
 from core.permissions import ASTRA_ADD_ELECTION
-from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories, grant_permission, login_as_freeipa
+from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories, grant_permission, login_as_live_freeipa
 
 
 class ElectionEditEmailSaveModeTests(TestCase):
@@ -70,7 +70,7 @@ class ElectionEditEmailSaveModeTests(TestCase):
         self._make_eligible(election=election, username="alice")
         self._make_eligible(election=election, username="bob")
 
-        login_as_freeipa(self.client, "admin")
+        login_as_live_freeipa(self.client, "admin")
         grant_permission("admin", ASTRA_ADD_ELECTION)
 
         invalid_response = self.client.post(
@@ -189,7 +189,7 @@ class ElectionEditEmailSaveModeTests(TestCase):
         self._make_eligible(election=election, username="alice")
         self._make_eligible(election=election, username="bob")
 
-        login_as_freeipa(self.client, "admin")
+        login_as_live_freeipa(self.client, "admin")
         grant_permission("admin", ASTRA_ADD_ELECTION)
 
         resp = self.client.post(
@@ -259,7 +259,7 @@ class ElectionEditEmailSaveModeTests(TestCase):
         self._make_eligible(election=election, username="alice")
         self._make_eligible(election=election, username="bob")
 
-        login_as_freeipa(self.client, "admin")
+        login_as_live_freeipa(self.client, "admin")
         grant_permission("admin", ASTRA_ADD_ELECTION)
 
         resp = self.client.post(

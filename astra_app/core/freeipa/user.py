@@ -196,7 +196,7 @@ class FreeIPAUser(_FreeIPAClientMixin):
         # None when unset, so callers fall back to their default zone.
         self.timezone: str | None = _first("fasTimezone") or None
         self.fas_is_private = bool_from_ipa(_first_attr_ci(self._user_data, "fasIsPrivate"), default=False)
-        self.is_active = not bool(_first_attr_ci(self._user_data, "nsaccountlock", False))
+        self.is_active = not bool_from_ipa(_first_attr_ci(self._user_data, "nsaccountlock"), default=False)
 
         self.direct_groups_list = _clean_str_list(self._user_data.get("memberof_group", []))
         self.indirect_groups_list = _clean_str_list(self._user_data.get("memberofindirect_group", []))

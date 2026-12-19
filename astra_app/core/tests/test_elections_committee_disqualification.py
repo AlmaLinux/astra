@@ -13,7 +13,7 @@ from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
 from core.models import Election, Membership, MembershipType, Organization
 from core.permissions import ASTRA_ADD_ELECTION
-from core.tests.utils_test_data import ensure_core_categories, grant_permission, login_as_freeipa
+from core.tests.utils_test_data import ensure_core_categories, grant_permission, login_as_freeipa, login_as_live_freeipa
 
 
 class _CoreCategoriesTestCase(TestCase):
@@ -199,7 +199,7 @@ class ElectionCommitteeDisqualificationSearchTests(_CoreCategoriesTestCase):
             status=Election.Status.draft,
         )
 
-        login_as_freeipa(self.client, "admin")
+        login_as_live_freeipa(self.client, "admin")
         grant_permission("admin", ASTRA_ADD_ELECTION)
 
         committee_group = FreeIPAGroup(
