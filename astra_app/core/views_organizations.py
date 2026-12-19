@@ -489,10 +489,8 @@ def organizations(request: HttpRequest) -> HttpResponse:
     return render(request, "core/organizations.html")
 
 
-@json_get_only
-def organizations_api(request: HttpRequest) -> JsonResponse:
-    username = get_username(request)
-    can_manage_memberships = has_any_membership_permission(request.user)
+def organizations_visible_to(*, can_manage_memberships: bool) -> QuerySet[Organization]:
+    """Organizations a viewer may list: everything for membership reviewers, else claimed ones with an active membership."""
     active_memberships = Membership.objects.filter(target_organization_id=OuterRef("pk")).active()
 
     orgs = Organization.objects.annotate(
@@ -502,6 +500,17 @@ def organizations_api(request: HttpRequest) -> JsonResponse:
         ),
     ).order_by("name", "id")
 
+    if not can_manage_memberships:
+        orgs = orgs.filter(has_active_memberships=True).exclude(representative="")
+    return orgs
+
+
+@json_get_only
+def organizations_api(request: HttpRequest) -> JsonResponse:
+    username = get_username(request)
+    can_manage_memberships = has_any_membership_permission(request.user)
+    orgs = organizations_visible_to(can_manage_memberships=can_manage_memberships)
+
     my_organization = (
         Organization.objects.filter(representative=username)
         .order_by("name", "id")
@@ -509,9 +518,6 @@ def organizations_api(request: HttpRequest) -> JsonResponse:
         if username
         else None
     )
-
-    if not can_manage_memberships:
-        orgs = orgs.filter(has_active_memberships=True).exclude(representative="")
 
     q_sponsor = _normalize_str(request.GET.get("q_sponsor"))
     q_mirror = _normalize_str(request.GET.get("q_mirror"))

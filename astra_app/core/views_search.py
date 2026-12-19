@@ -1,8 +1,7 @@
 from django.http import HttpRequest, JsonResponse
 
 from core.freeipa_directory import search_freeipa_groups, search_freeipa_users
-from core.models import Organization
-from core.permissions import can_view_user_directory
+from core.permissions import can_view_user_directory, has_any_membership_permission
 from core.views_utils import _normalize_str, json_get_only
 
 
@@ -29,13 +28,14 @@ def global_search_api(request: HttpRequest) -> JsonResponse:
         response_payload["users"] = users_out
 
         # Local import avoids creating a hard import cycle between view modules.
-        from core.views_organizations import _filter_organization_queryset_by_search
+        from core.views_organizations import _filter_organization_queryset_by_search, organizations_visible_to
 
+        can_manage_memberships = has_any_membership_permission(request.user)
         orgs_out = list(
             _filter_organization_queryset_by_search(
-                Organization.objects.all(),
+                organizations_visible_to(can_manage_memberships=can_manage_memberships),
                 q=q,
-                can_manage_memberships=False,
+                can_manage_memberships=can_manage_memberships,
                 matched_representative_usernames=matched_usernames,
             )
             .values("id", "name")

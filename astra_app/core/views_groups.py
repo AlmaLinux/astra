@@ -20,7 +20,7 @@ from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import DegradedFreeIPAUser, FreeIPAUser
 from core.freeipa_directory import search_freeipa_groups, search_freeipa_users
 from core.logging_extras import exception_log_fields
-from core.permissions import ASTRA_ADD_ELECTION
+from core.permissions import ASTRA_ADD_ELECTION, has_any_membership_permission
 from core.user_helpers import user_list_items_for_usernames
 from core.views_utils import (
     MSG_SERVICE_UNAVAILABLE,
@@ -179,19 +179,25 @@ def _group_info_payload(request: HttpRequest, group: FreeIPAGroup) -> dict[str, 
         agreement = FreeIPAFASAgreement.get(agreement_cn)
         users_by_agreement[agreement_cn] = set(agreement.users) if agreement else set()
 
-    unsigned_usernames = sorted(
-        (
-            member_username
-            for member_username in set(group.members) | set(group.sponsors)
-            if any(member_username not in users for users in users_by_agreement.values())
-        ),
-        key=str.lower,
+    is_sponsor = _viewer_is_group_sponsor(request, group)
+    # Who has not signed an agreement is only for those who manage the group or review memberships.
+    unsigned_usernames = (
+        sorted(
+            (
+                member_username
+                for member_username in set(group.members) | set(group.sponsors)
+                if any(member_username not in users for users in users_by_agreement.values())
+            ),
+            key=str.lower,
+        )
+        if is_sponsor or has_any_membership_permission(request.user)
+        else []
     )
     return {
         **_group_edit_payload(group),
         "member_count": group.member_count_recursive(fas_only=True),
         "is_member": username in group.members,
-        "is_sponsor": _viewer_is_group_sponsor(request, group),
+        "is_sponsor": is_sponsor,
         "required_agreements": [
             {"cn": agreement_cn, "signed": username in users} for agreement_cn, users in users_by_agreement.items()
         ],

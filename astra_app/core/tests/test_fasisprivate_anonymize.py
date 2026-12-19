@@ -10,7 +10,7 @@ from django.urls import reverse
 from core import views_users
 from core.freeipa.client import clear_current_viewer_username, set_current_viewer_username
 from core.freeipa.user import FreeIPAUser
-from core.models import Membership
+from core.models import Membership, MembershipType
 from core.permissions import ASTRA_VIEW_MEMBERSHIP
 from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories, patch_freeipa_users
 
@@ -157,6 +157,33 @@ class FASIsPrivateAnonymizeTests(TestCase):
         membership = json.loads(resp.content)["membership"]
         self.assertFalse(membership["show_card"])
         self.assertEqual(membership["entries"], [])
+
+    def test_user_profile_detail_sends_can_request_any_only_to_the_owner(self) -> None:
+        # Whether a private user may still request a membership says whether they hold or requested one.
+        ensure_core_categories()
+        MembershipType.objects.update(enabled=False)
+        MembershipType.objects.filter(code="individual").update(enabled=True)
+
+        def can_request_any(viewer: str) -> bool:
+            request = RequestFactory().get(reverse("api-user-profile-detail", args=["bob"]))
+            request.user = SimpleNamespace(is_authenticated=True, get_username=lambda: viewer, groups_list=[])
+            set_current_viewer_username(viewer)
+            try:
+                bob = FreeIPAUser("bob", {"uid": ["bob"], "mail": ["bob@example.org"], "fasIsPrivate": ["TRUE"]})
+            finally:
+                clear_current_viewer_username()
+            with (
+                patch_freeipa_users(bob),
+                patch("core.views_users._get_full_user", autospec=True, return_value=bob),
+                patch("core.views_users.FreeIPAGroup.all", autospec=True, return_value=[]),
+                patch("core.views_users.has_enabled_agreements", autospec=True, return_value=False),
+            ):
+                response = views_users.user_profile_detail_api(request, "bob")
+            self.assertEqual(response.status_code, 200)
+            return json.loads(response.content)["membership"]["can_request_any"]
+
+        self.assertTrue(can_request_any("bob"))
+        self.assertFalse(can_request_any("alice"))
 
     def test_user_profile_detail_redacts_private_fields_from_full_loader_for_non_reviewer(self) -> None:
         factory = RequestFactory()

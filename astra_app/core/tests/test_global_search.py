@@ -3,13 +3,19 @@ import re
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from django.test import TestCase
+from django.test import Client, TestCase
 
 from core.freeipa.client import clear_current_viewer_username, set_current_viewer_username
 from core.freeipa.user import FreeIPAUser
-from core.models import Organization
-from core.permissions import ASTRA_VIEW_USER_DIRECTORY
-from core.tests.utils_test_data import grant_permission, login_as_freeipa
+from core.models import Membership, MembershipType, Organization
+from core.permissions import ASTRA_VIEW_MEMBERSHIP, ASTRA_VIEW_USER_DIRECTORY
+from core.tests.utils_test_data import (
+    FAR_FUTURE,
+    ensure_core_categories,
+    grant_permission,
+    login_as_freeipa,
+    patch_freeipa_users,
+)
 
 
 class _DummyUserFindClient:
@@ -58,6 +64,24 @@ class _BranchingUserFindClient:
                 "mail": [f"{username}@example.org"],
             }
         }
+
+
+def _create_org_with_active_membership(*, name: str, representative: str) -> Organization:
+    """Only claimed organizations with an active membership are listed for non-reviewers."""
+    ensure_core_categories()
+    gold, _ = MembershipType.objects.update_or_create(
+        code="gold",
+        defaults={
+            "name": "Gold Sponsor Member",
+            "group_cn": "almalinux-gold",
+            "category_id": "sponsorship",
+            "sort_order": 0,
+            "enabled": True,
+        },
+    )
+    organization = Organization.objects.create(name=name, representative=representative)
+    Membership.objects.create(target_organization=organization, membership_type=gold, expires_at=FAR_FUTURE)
+    return organization
 
 
 class GlobalSearchTests(TestCase):
@@ -151,12 +175,36 @@ class GlobalSearchTests(TestCase):
         self.assertEqual([o["name"] for o in data["orgs"]], ["AlmaLinux Foundation"])
         self.assertNotIn("Other Corp", {o["name"] for o in data["orgs"]})
 
+    def test_search_lists_only_organizations_the_viewer_may_open(self) -> None:
+        Organization.objects.create(name="Zeta Unclaimed")
+        Organization.objects.create(name="Zeta Lapsed", representative="lapsed-rep")
+        _create_org_with_active_membership(name="Zeta Active", representative="active-rep")
+        grant_permission("election-viewer", ASTRA_VIEW_USER_DIRECTORY)
+        grant_permission("committee-viewer", ASTRA_VIEW_USER_DIRECTORY)
+        grant_permission("committee-viewer", ASTRA_VIEW_MEMBERSHIP)
+
+        def searched_orgs(username: str) -> list[str]:
+            client = Client()
+            login_as_freeipa(client, username)
+            with (
+                patch_freeipa_users(FreeIPAUser(username, {"uid": [username], "memberof_group": []})),
+                patch("core.views_search.search_freeipa_users", return_value=[]),
+                patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
+            ):
+                response = client.get("/api/v1/search?q=Zeta")
+            self.assertEqual(response.status_code, 200)
+            return [org["name"] for org in response.json()["orgs"]]
+
+        # Hidden organizations would link to pages that 404 for these viewers.
+        self.assertEqual(searched_orgs("election-viewer"), ["Zeta Active"])
+        self.assertEqual(searched_orgs("committee-viewer"), ["Zeta Active", "Zeta Lapsed", "Zeta Unclaimed"])
+
     def test_search_matches_groups_and_orgs_by_user_display_name(self) -> None:
         login_as_freeipa(self.client, "admin")
         grant_permission("admin", ASTRA_VIEW_USER_DIRECTORY)
 
         Organization.objects.create(name="Unrelated Org", representative="")
-        Organization.objects.create(name="Infra Services", representative="alice")
+        _create_org_with_active_membership(name="Infra Services", representative="alice")
 
         users = [
             SimpleNamespace(username="alice", full_name="Alice Example"),
@@ -270,7 +318,7 @@ class GlobalSearchTests(TestCase):
         grant_permission("admin", ASTRA_VIEW_USER_DIRECTORY)
 
         Organization.objects.create(name="Unrelated Org", representative="")
-        Organization.objects.create(name="Infra Services", representative="alice")
+        _create_org_with_active_membership(name="Infra Services", representative="alice")
 
         groups = [
             SimpleNamespace(
@@ -319,7 +367,7 @@ class GlobalSearchTests(TestCase):
         grant_permission("admin", ASTRA_VIEW_USER_DIRECTORY)
 
         Organization.objects.create(name="Unrelated Org", representative="")
-        Organization.objects.create(name="Infra Services", representative="alice")
+        _create_org_with_active_membership(name="Infra Services", representative="alice")
 
         groups = [
             SimpleNamespace(

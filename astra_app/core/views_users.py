@@ -452,7 +452,8 @@ def _serialize_user_profile_membership_data(context: dict[str, object], request:
         "show_card": show_card,
         "username": fu.username,
         "can_view_history": membership_can_view,
-        "can_request_any": bool(context["membership_can_request_any"]),
+        # False for everyone else: for a private user it would reveal whether they hold or requested a membership.
+        "can_request_any": is_owner and bool(context["membership_can_request_any"]),
         "is_owner": is_owner,
         "entries": [
             serialize_membership_entry(

@@ -8,7 +8,8 @@ from django.urls import reverse
 from core.freeipa.exceptions import FreeIPAOperationFailed
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
-from core.permissions import ASTRA_ADD_ELECTION
+from core.models import FreeIPAPermissionGrant
+from core.permissions import ASTRA_ADD_ELECTION, ASTRA_VIEW_MEMBERSHIP
 from core.tests.utils_test_data import grant_permission, login_as_freeipa
 
 
@@ -195,6 +196,34 @@ class GroupsApiTests(TestCase):
         payload = json.loads(response.content)
         self.assertEqual(payload["group"]["required_agreements"], [{"cn": "almalinux-coc", "signed": True}])
         self.assertEqual(payload["group"]["unsigned_usernames"], ["bob"])
+
+    def _unsigned_usernames_seen_by(self, *, viewer_groups: list[str], sponsors: list[str]) -> list[str]:
+        login_as_freeipa(self.client, "alice")
+        viewer = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": viewer_groups, "c": ["US"]})
+        group = self._make_group("infra-team", members=["alice", "bob"], sponsors=sponsors)
+        group.member_count_recursive = MagicMock(return_value=2)
+
+        with (
+            patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer),
+            patch("core.views_groups.FreeIPAGroup.get", return_value=group),
+            patch("core.views_groups.required_agreements_for_group", return_value=["almalinux-coc"]),
+            patch("core.views_groups.FreeIPAFASAgreement.get", return_value=SimpleNamespace(users=["alice"])),
+        ):
+            response = self.client.get(reverse("api-group-detail-info", args=["infra-team"]))
+
+        self.assertEqual(response.status_code, 200)
+        return response.json()["group"]["unsigned_usernames"]
+
+    def test_group_info_api_hides_unsigned_members_from_plain_members(self) -> None:
+        self.assertEqual(self._unsigned_usernames_seen_by(viewer_groups=[], sponsors=[]), [])
+
+    def test_group_info_api_shows_unsigned_members_to_sponsors(self) -> None:
+        self.assertEqual(self._unsigned_usernames_seen_by(viewer_groups=[], sponsors=["alice"]), ["bob"])
+
+    def test_group_info_api_shows_unsigned_members_to_the_membership_committee(self) -> None:
+        grant_permission("committee", ASTRA_VIEW_MEMBERSHIP, principal_type=FreeIPAPermissionGrant.PrincipalType.group)
+
+        self.assertEqual(self._unsigned_usernames_seen_by(viewer_groups=["committee"], sponsors=[]), ["bob"])
 
     def test_group_detail_page_renders_route_templates_for_vue_shell(self) -> None:
         login_as_freeipa(self.client, "alice")
