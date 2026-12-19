@@ -12,28 +12,24 @@ else
   exit 1
 fi
 
-echo "[entrypoint] Running migrations (with retry)..."
-for i in $(seq 1 "${DJANGO_MIGRATE_RETRIES:-10}"); do
-  if python manage.py createcachetable; then
-    break
-  fi
-  echo "[entrypoint] createcachetable failed; retry ${i}/${DJANGO_MIGRATE_RETRIES:-10} in 2s"
-  sleep 2
-done
-if (( i == ${DJANGO_MIGRATE_RETRIES:-10} )); then
-  echo "[entrypoint] createcachetable failed after ${DJANGO_MIGRATE_RETRIES:-10} attempts" >&2
-  exit 1
-fi
+retries="${DJANGO_MIGRATE_RETRIES:-10}"
+
+# Retry a manage.py command until it succeeds. Success is returned explicitly: after a
+# `break` the loop counter is the successful attempt, which can't be told apart from
+# "failed on the last attempt".
+run_with_retry() {
+  local attempt
+  for attempt in $(seq 1 "$retries"); do
+    if python manage.py "$@"; then
+      return 0
+    fi
+    echo "[entrypoint] $1 failed; retry ${attempt}/${retries} in 2s"
+    sleep 2
+  done
+  echo "[entrypoint] $1 failed after ${retries} attempts" >&2
+  return 1
+}
 
 echo "[entrypoint] Running migrations (with retry)..."
-for i in $(seq 1 "${DJANGO_MIGRATE_RETRIES:-10}"); do
-  if python manage.py migrate --noinput --skip-checks; then
-    break
-  fi
-  echo "[entrypoint] migrate failed; retry ${i}/${DJANGO_MIGRATE_RETRIES:-10} in 2s"
-  sleep 2
-done
-if (( i == ${DJANGO_MIGRATE_RETRIES:-10} )); then
-  echo "[entrypoint] migrate failed after ${DJANGO_MIGRATE_RETRIES:-10} attempts" >&2
-  exit 1
-fi
+run_with_retry createcachetable
+run_with_retry migrate --noinput --skip-checks
