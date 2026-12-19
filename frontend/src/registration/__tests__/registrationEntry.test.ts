@@ -1,23 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
 
+import { buildRoot } from "../../__tests__/helpers";
 import { mountRegisterPage, mountRegisterConfirmPage, mountRegisterActivatePage } from "../../entrypoints/registration";
 
-function buildRoot(attributeName: string, attributes: Record<string, string>, initialPayload?: object): HTMLDivElement {
-  const root = document.createElement("div");
-  root.setAttribute(attributeName, "");
-  for (const [key, value] of Object.entries(attributes)) {
-    root.setAttribute(key, value);
-  }
-  if (initialPayload) {
-    const script = document.createElement("script");
-    script.type = "application/json";
-    script.id = "registration-initial-payload";
-    script.textContent = JSON.stringify(initialPayload);
-    root.appendChild(script);
-  }
-  document.body.appendChild(root);
-  return root;
-}
+const PAYLOAD_ID = "registration-initial-payload";
 
 const registerAttributes = {
   "data-register-login-url": "/login/",
@@ -32,8 +18,8 @@ describe("registration entrypoints", () => {
 
   it("mounts the register shell from the embedded payload", () => {
     const root = buildRoot("data-register-root", registerAttributes, {
-      registration_open: true,
-      form: { is_bound: false, non_field_errors: [], fields: [] },
+      id: PAYLOAD_ID,
+      payload: { registration_open: true, form: { is_bound: false, non_field_errors: [], fields: [] } },
     });
 
     expect(mountRegisterPage(root)).not.toBeNull();
@@ -49,8 +35,8 @@ describe("registration entrypoints", () => {
   it("does not mount the register shell without its register URL", () => {
     const { "data-register-register-url": _registerUrl, ...withoutRegisterUrl } = registerAttributes;
     const root = buildRoot("data-register-root", withoutRegisterUrl, {
-      registration_open: true,
-      form: { is_bound: false, non_field_errors: [], fields: [] },
+      id: PAYLOAD_ID,
+      payload: { registration_open: true, form: { is_bound: false, non_field_errors: [], fields: [] } },
     });
 
     expect(mountRegisterPage(root)).toBeNull();
@@ -64,8 +50,11 @@ describe("registration entrypoints", () => {
         "data-register-confirm-login-url": "/login/",
       },
       {
-        username: "alice",
-        form: { is_bound: false, non_field_errors: [], fields: [{ name: "username", id: "id_username", widget: "hidden", value: "alice", required: true, disabled: false, errors: [], attrs: {} }] },
+        id: PAYLOAD_ID,
+        payload: {
+          username: "alice",
+          form: { is_bound: false, non_field_errors: [], fields: [{ name: "username", id: "id_username", widget: "hidden", value: "alice", required: true, disabled: false, errors: [], attrs: {} }] },
+        },
       },
     );
     const activateRoot = buildRoot(
@@ -75,11 +64,14 @@ describe("registration entrypoints", () => {
         "data-register-activate-start-over-url": "/register/",
       },
       {
-        username: "alice",
-        form: { is_bound: false, non_field_errors: [], fields: [
-          { name: "password", id: "id_password", widget: "password", value: "", required: true, disabled: false, errors: [], attrs: { autocomplete: "new-password" } },
-          { name: "password_confirm", id: "id_password_confirm", widget: "password", value: "", required: true, disabled: false, errors: [], attrs: { autocomplete: "new-password" } },
-        ] },
+        id: PAYLOAD_ID,
+        payload: {
+          username: "alice",
+          form: { is_bound: false, non_field_errors: [], fields: [
+            { name: "password", id: "id_password", widget: "password", value: "", required: true, disabled: false, errors: [], attrs: { autocomplete: "new-password" } },
+            { name: "password_confirm", id: "id_password_confirm", widget: "password", value: "", required: true, disabled: false, errors: [], attrs: { autocomplete: "new-password" } },
+          ] },
+        },
       },
     );
 

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 
+import { buildRoot } from "../../__tests__/helpers";
 import {
   mountOtpSyncPage,
   mountPasswordExpiredPage,
@@ -7,22 +8,7 @@ import {
   mountPasswordResetRequestPage,
 } from "../../entrypoints/authRecovery";
 
-function buildRoot(attributeName: string, attributes: Record<string, string>, initialPayload?: object): HTMLDivElement {
-  const root = document.createElement("div");
-  root.setAttribute(attributeName, "");
-  for (const [key, value] of Object.entries(attributes)) {
-    root.setAttribute(key, value);
-  }
-  if (initialPayload) {
-    const script = document.createElement("script");
-    script.type = "application/json";
-    script.id = "auth-recovery-initial-payload";
-    script.textContent = JSON.stringify(initialPayload);
-    root.appendChild(script);
-  }
-  document.body.appendChild(root);
-  return root;
-}
+const PAYLOAD_ID = "auth-recovery-initial-payload";
 
 const passwordResetAttributes = {
   "data-auth-recovery-password-reset-submit-url": "/password-reset/",
@@ -45,7 +31,10 @@ describe("auth recovery entrypoints", () => {
   });
 
   it("mounts the password reset request shell from the embedded payload", () => {
-    const root = buildRoot("data-auth-recovery-password-reset-root", passwordResetAttributes, formPayload("username_or_email"));
+    const root = buildRoot("data-auth-recovery-password-reset-root", passwordResetAttributes, {
+      id: PAYLOAD_ID,
+      payload: formPayload("username_or_email"),
+    });
 
     expect(mountPasswordResetRequestPage(root)).not.toBeNull();
     expect(root.querySelector("[data-auth-recovery-password-reset-vue-root]")).not.toBeNull();
@@ -65,7 +54,7 @@ describe("auth recovery entrypoints", () => {
         "data-auth-recovery-password-reset-confirm-login-url": "/login/",
         "data-auth-recovery-password-reset-confirm-token": "abc",
       },
-      { username: "alice", has_otp: false, ...formPayload("password") },
+      { id: PAYLOAD_ID, payload: { username: "alice", has_otp: false, ...formPayload("password") } },
     );
     const expiredRoot = buildRoot(
       "data-auth-recovery-password-expired-root",
@@ -73,7 +62,7 @@ describe("auth recovery entrypoints", () => {
         "data-auth-recovery-password-expired-submit-url": "/password-expired/",
         "data-auth-recovery-password-expired-login-url": "/login/",
       },
-      formPayload("username"),
+      { id: PAYLOAD_ID, payload: formPayload("username") },
     );
     const otpRoot = buildRoot(
       "data-auth-recovery-otp-sync-root",
@@ -81,7 +70,7 @@ describe("auth recovery entrypoints", () => {
         "data-auth-recovery-otp-sync-submit-url": "/otp/sync/",
         "data-auth-recovery-otp-sync-login-url": "/login/",
       },
-      formPayload("username"),
+      { id: PAYLOAD_ID, payload: formPayload("username") },
     );
 
     expect(mountPasswordResetConfirmPage(confirmRoot)).not.toBeNull();

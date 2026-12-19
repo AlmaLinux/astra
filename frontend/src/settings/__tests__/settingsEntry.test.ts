@@ -1,23 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { buildRoot } from "../../__tests__/helpers";
 import { mountSettingsPage } from "../../entrypoints/settings";
-
-function buildRoot(attributes: Record<string, string>, routeConfig?: object): HTMLDivElement {
-  const root = document.createElement("div");
-  root.setAttribute("data-settings-root", "");
-  for (const [key, value] of Object.entries(attributes)) {
-    root.setAttribute(key, value);
-  }
-  if (routeConfig) {
-    const script = document.createElement("script");
-    script.type = "application/json";
-    script.id = "settings-route-config";
-    script.textContent = JSON.stringify(routeConfig);
-    root.appendChild(script);
-  }
-  document.body.appendChild(root);
-  return root;
-}
 
 describe("settings entrypoint", () => {
   afterEach(() => {
@@ -50,7 +34,7 @@ describe("settings entrypoint", () => {
 
   it("mounts the settings shell, which loads its data from the detail API", () => {
     vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
-    const root = buildRoot(attributes, routeConfig);
+    const root = buildRoot("data-settings-root", attributes, { id: "settings-route-config", payload: routeConfig });
 
     const app = mountSettingsPage(root);
 
@@ -59,6 +43,6 @@ describe("settings entrypoint", () => {
   });
 
   it("does not mount the settings shell without its route config", () => {
-    expect(mountSettingsPage(buildRoot(attributes))).toBeNull();
+    expect(mountSettingsPage(buildRoot("data-settings-root", attributes))).toBeNull();
   });
 });

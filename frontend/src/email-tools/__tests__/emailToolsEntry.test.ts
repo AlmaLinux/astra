@@ -1,18 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { buildRoot } from "../../__tests__/helpers";
 import { mountEmailTemplateEditorPage } from "../../entrypoints/emailTemplateEditor";
 import { mountEmailTemplatesPage } from "../../entrypoints/emailTemplates";
 import { mountMailImagesPage } from "../../entrypoints/mailImages";
-
-function buildRoot(attributeName: string, attributes: Record<string, string>): HTMLDivElement {
-  const root = document.createElement("div");
-  root.setAttribute(attributeName, "");
-  for (const [key, value] of Object.entries(attributes)) {
-    root.setAttribute(key, value);
-  }
-  document.body.appendChild(root);
-  return root;
-}
 
 const templatesAttributes = {
   "data-email-templates-api-url": "/api/v1/email-tools/templates/detail",

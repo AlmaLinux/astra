@@ -1,17 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { buildRoot } from "../../__tests__/helpers";
 import { mountSettingsEmailValidationPage } from "../../entrypoints/settingsEmailValidation";
 
-function buildRoot(attributes: Record<string, string>): HTMLDivElement {
-  const root = document.createElement("div");
-  root.setAttribute("data-settings-email-validation-root", "");
-  for (const [key, value] of Object.entries(attributes)) {
-    root.setAttribute(key, value);
-  }
-  const routeConfig = document.createElement("script");
-  routeConfig.type = "application/json";
-  routeConfig.id = "settings-email-validation-route-config";
-  routeConfig.textContent = JSON.stringify({
+const routeConfig = {
+  id: "settings-email-validation-route-config",
+  payload: {
     profile_url: "/settings/?tab=profile",
     emails_url: "/settings/?tab=emails",
     keys_url: "/settings/?tab=keys",
@@ -21,11 +15,8 @@ function buildRoot(attributes: Record<string, string>): HTMLDivElement {
     agreements_url: "/settings/?tab=agreements",
     user_profile_url: "/users/alice/profile/",
     agreement_detail_url_template: "/settings/?tab=agreements&agreement=__agreement_cn__",
-  });
-  root.appendChild(routeConfig);
-  document.body.appendChild(root);
-  return root;
-}
+  },
+};
 
 describe("settings email validation entrypoint", () => {
   afterEach(() => {
@@ -42,7 +33,7 @@ describe("settings email validation entrypoint", () => {
 
   it("mounts the email validation shell, which loads its data from the detail API", () => {
     vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
-    const root = buildRoot(attributes);
+    const root = buildRoot("data-settings-email-validation-root", attributes, routeConfig);
 
     const app = mountSettingsEmailValidationPage(root);
 
@@ -52,7 +43,7 @@ describe("settings email validation entrypoint", () => {
 
   it("does not mount the email validation shell without its detail endpoint", () => {
     const { "data-settings-email-validation-detail-url": _detailUrl, ...withoutDetailUrl } = attributes;
-    const root = buildRoot(withoutDetailUrl);
+    const root = buildRoot("data-settings-email-validation-root", withoutDetailUrl, routeConfig);
 
     expect(mountSettingsEmailValidationPage(root)).toBeNull();
   });

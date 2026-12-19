@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { buildRoot } from "../../__tests__/helpers";
 import { mountMembershipRequestFormPage } from "../../entrypoints/membershipRequestForm";
 
 const attributes = {
@@ -9,16 +10,6 @@ const attributes = {
   "data-membership-request-form-page-title": "Request Membership",
   "data-membership-request-form-privacy-policy-url": "/privacy-policy/",
 };
-
-function buildRoot(rootAttributes: Record<string, string>): HTMLDivElement {
-  const root = document.createElement("div");
-  root.setAttribute("data-membership-request-form-root", "");
-  for (const [key, value] of Object.entries(rootAttributes)) {
-    root.setAttribute(key, value);
-  }
-  document.body.appendChild(root);
-  return root;
-}
 
 describe("mountMembershipRequestFormPage", () => {
   afterEach(() => {
@@ -41,7 +32,7 @@ describe("mountMembershipRequestFormPage", () => {
       }))),
     );
 
-    const root = buildRoot(attributes);
+    const root = buildRoot("data-membership-request-form-root", attributes);
 
     const app = mountMembershipRequestFormPage(root);
 
@@ -54,7 +45,7 @@ describe("mountMembershipRequestFormPage", () => {
       "data-membership-request-form-api-url",
       "data-membership-request-form-submit-url",
     ]) {
-      const root = buildRoot(Object.fromEntries(Object.entries(attributes).filter(([key]) => key !== missing)));
+      const root = buildRoot("data-membership-request-form-root", Object.fromEntries(Object.entries(attributes).filter(([key]) => key !== missing)));
 
       expect(mountMembershipRequestFormPage(root)).toBeNull();
     }
