@@ -169,7 +169,8 @@ describe("ElectionEditPage", () => {
 
     // The compose card shows the saved email, previewed with the draft's own details.
     expect((wrapper.get("#id_subject").element as HTMLInputElement).value).toBe("Saved subject");
-    await vi.waitFor(() => expect(wrapper.get(".cm-content[aria-label='HTML content']").text()).toBe("<p>Saved</p>"), { timeout: 4000 });
+    // The editor itself loads lazily (see codeEditorField.test.ts); its field already carries the content.
+    expect((wrapper.get("input[name='html_content']").element as HTMLInputElement).value).toBe("<p>Saved</p>");
     expect((wrapper.get('select[name="email_template_id"]').element as HTMLSelectElement).value).toBe("1");
     const preview = postedBody(fetchMock, editBootstrap.emailPreviewApiUrl);
     expect(preview.get("subject")).toBe("Saved subject");

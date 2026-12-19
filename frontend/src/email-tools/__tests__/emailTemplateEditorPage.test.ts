@@ -131,7 +131,6 @@ describe("EmailTemplateEditorPage", () => {
     expect(lockedDelete.element.parentElement?.getAttribute("title")).toBe("This template is referenced by the app configuration and cannot be deleted.");
     expect(wrapper.get<HTMLInputElement>("#id_subject").element.value).toBe("Hello {{ username }}");
     expect(wrapper.get<HTMLInputElement>("input[name='html_content']").element.value).toBe("<p>Hello {{ username }}</p>");
-    await vi.waitFor(() => expect(wrapper.get(".cm-content[aria-label='HTML content']").text()).toBe("<p>Hello {{ username }}</p>"));
     expect(wrapper.get("iframe[title='Rendered HTML preview']").attributes("srcdoc")).toContain("<p>Hello -username-</p>");
     expect(wrapper.text()).toContain("Cannot save right now.");
     // The editor starts from the saved template.
