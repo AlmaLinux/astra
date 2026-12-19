@@ -234,7 +234,8 @@ describe("InvitationsTable", () => {
     await wrapper.get("form#bulk-invitations-accepted-form").trigger("submit");
     await flushPromises();
 
-    expect(wrapper.text()).toContain("Dismissed 1 invitation(s)");
+    expect(wrapper.text()).toContain("Dismissed 1 invitation");
+    expect(wrapper.text()).not.toContain("Dismissed 1 invitations");
   });
 
   it("follows the background run when resending invitations in bulk", async () => {
@@ -302,7 +303,7 @@ describe("InvitationsTable", () => {
     await wrapper.get("[data-mail-progress-continue]").trigger("click");
     await flushPromises();
 
-    expect(wrapper.text()).toContain("Resent 37 invitation(s)");
+    expect(wrapper.text()).toContain("Resent 37 invitations");
     expect(wrapper.text()).toContain("Failed to queue 3 emails.");
   });
 

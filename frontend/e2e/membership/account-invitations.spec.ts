@@ -218,7 +218,7 @@ test("invitations-pending-bulk-resend keeps selection table-scoped and refreshes
   const continueButton = page.locator("[data-mail-progress-continue]");
   await expect(continueButton).toBeEnabled({ timeout: 120_000 });
   await continueButton.click();
-  await expect(pending.getByText("Resent 2 invitation(s)")).toBeVisible();
+  await expect(pending.getByText("Resent 2 invitations")).toBeVisible();
   await expect(selectableRow(pending, primaryId).locator("td").nth(8)).toHaveText("1");
   await expect(selectableRow(pending, secondaryId).locator("td").nth(8)).toHaveText("1");
   await expect(selectableRow(pending, extraId).locator("td").nth(8)).toHaveText("0");
@@ -262,7 +262,7 @@ test("invitations-accepted-bulk-dismiss keeps accepted selection isolated and pr
   await bulkRequest;
   await latestInvitationRows(await acceptedRefresh);
 
-  await expect(accepted.getByText("Dismissed 2 invitation(s)")).toBeVisible();
+  await expect(accepted.getByText("Dismissed 2 invitations")).toBeVisible();
   await expect(selectableRow(accepted, primaryId)).toHaveCount(0);
   await expect(selectableRow(accepted, secondaryId)).toHaveCount(0);
   await expect(selectableRow(accepted, extraId)).toBeVisible();
@@ -330,7 +330,7 @@ test("invitations-pending-bulk-dismiss removes only the selected pending invitat
   await bulkRequest;
   await latestInvitationRows(await pendingRefresh);
 
-  await expect(pending.getByText("Dismissed 2 invitation(s)")).toBeVisible();
+  await expect(pending.getByText("Dismissed 2 invitations")).toBeVisible();
   await expect(selectableRow(pending, primaryId)).toHaveCount(0);
   await expect(selectableRow(pending, secondaryId)).toHaveCount(0);
   await expect(selectableRow(pending, observerId)).toBeVisible();
@@ -423,7 +423,7 @@ test("invitations-upload-preview-and-send uses the real CSV workflow and confirm
   await modal.getByRole("button", { name: "Confirm and send", exact: true }).click();
   await sendResponse;
   await expect(modal).toHaveCount(0);
-  await expect(main.getByText("Queued 1 invitation(s).", { exact: true })).toBeVisible();
+  await expect(main.getByText("Queued 1 invitation.", { exact: true })).toBeVisible();
   // The preview was consumed, so the page is back at the upload form.
   await expect(main.getByRole("button", { name: "Preview invitations", exact: true })).toBeVisible();
 

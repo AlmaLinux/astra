@@ -3,6 +3,7 @@ import { computed, ref } from "vue";
 
 import ConfirmModal from "../shared/components/ConfirmModal.vue";
 import { postForm } from "../shared/http";
+import { plural } from "../shared/plural";
 import { userProfileUrl } from "../shared/urlTemplates";
 import type {
   AccountInvitationsUploadBootstrap,
@@ -61,13 +62,13 @@ function templateLabel(template: { name: string; description: string }): string 
 
 function summaryAlerts(summary: InvitationSendSummary): Alert[] {
   const candidates: Array<[number, Alert["kind"], string]> = [
-    [summary.queued, "success", `Queued ${summary.queued} invitation(s).`],
-    [summary.existing, "info", `Skipped ${summary.existing} existing account(s).`],
-    [summary.skipped_org_linked, "info", `Skipped ${summary.skipped_org_linked} organization-linked invitation row(s).`],
-    [summary.duplicate, "info", `Skipped ${summary.duplicate} duplicate row(s).`],
-    [summary.invalid, "danger", `Skipped ${summary.invalid} invalid row(s).`],
+    [summary.queued, "success", `Queued ${summary.queued} ${plural(summary.queued, "invitation")}.`],
+    [summary.existing, "info", `Skipped ${summary.existing} existing ${plural(summary.existing, "account")}.`],
+    [summary.skipped_org_linked, "info", `Skipped ${summary.skipped_org_linked} organization-linked invitation ${plural(summary.skipped_org_linked, "row")}.`],
+    [summary.duplicate, "info", `Skipped ${summary.duplicate} duplicate ${plural(summary.duplicate, "row")}.`],
+    [summary.invalid, "danger", `Skipped ${summary.invalid} invalid ${plural(summary.invalid, "row")}.`],
     [summary.config_error, "danger", PUBLIC_BASE_URL_ERROR],
-    [summary.failed, "danger", `Failed to queue ${summary.failed} invitation(s).`],
+    [summary.failed, "danger", `Failed to queue ${summary.failed} ${plural(summary.failed, "invitation")}.`],
   ];
   return candidates.filter(([count]) => count > 0).map(([, kind, text]) => ({ kind, text }));
 }

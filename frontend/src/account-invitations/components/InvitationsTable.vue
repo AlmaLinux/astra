@@ -7,6 +7,7 @@ import { useMailProgress } from "../../mail-progress/useMailProgress";
 import TableBase, { type BulkSubmitPayload } from "../../shared/components/TableBase.vue";
 import { formatUtcDateTime12h } from "../../shared/dateFormatting";
 import { postJson } from "../../shared/http";
+import { plural } from "../../shared/plural";
 import { fillUrlTemplate, organizationDetailUrl, userProfileUrl } from "../../shared/urlTemplates";
 import type { AccountInvitationRow, AccountInvitationsBootstrap } from "../types";
 
@@ -38,7 +39,7 @@ const { progress, percent, finished, failed, track, reset: resetProgress } = use
 function finishProgress(): void {
   const current = progress.value;
   if (current !== null) {
-    bulkSuccess.value = `Resent ${current.emailed} invitation(s)`;
+    bulkSuccess.value = `Resent ${current.emailed} ${plural(current.emailed, "invitation")}`;
     actionError.value = mailProgressProblem(current);
   }
   resetProgress();
@@ -177,7 +178,9 @@ async function handleBulkAction(payload: BulkSubmitPayload): Promise<void> {
       track(result.data.mail_progress);
     }
   } else {
-    bulkSuccess.value = `Dismissed ${result.data.dismissed} invitation(s)`;
+    // The dismiss response always carries the count; `dismissed` is optional only because resend replies omit it.
+    const dismissed = result.data.dismissed ?? 0;
+    bulkSuccess.value = `Dismissed ${dismissed} ${plural(dismissed, "invitation")}`;
   }
   emit("bulk-success");
 }

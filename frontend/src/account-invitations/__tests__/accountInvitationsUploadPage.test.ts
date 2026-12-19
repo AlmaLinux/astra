@@ -126,11 +126,11 @@ describe("AccountInvitationsUploadPage", () => {
     expect((init.body as FormData).get("email_template")).toBe("account-invite-alt");
 
     expect(wrapper.find(".modal").exists()).toBe(false);
-    expect(wrapper.get(".alert-success").text()).toBe("Queued 2 invitation(s).");
+    expect(wrapper.get(".alert-success").text()).toBe("Queued 2 invitations.");
     const infos = wrapper.findAll(".alert-info").map((alert) => alert.text());
-    expect(infos).toEqual(["Skipped 1 existing account(s).", "Skipped 1 duplicate row(s)."]);
+    expect(infos).toEqual(["Skipped 1 existing account.", "Skipped 1 duplicate row."]);
     const errors = wrapper.findAll(".alert-danger").map((alert) => alert.text());
-    expect(errors).toEqual(["Skipped 1 invalid row(s).", "Failed to queue 1 invitation(s)."]);
+    expect(errors).toEqual(["Skipped 1 invalid row.", "Failed to queue 1 invitation."]);
     // The server consumed the preview, so the page is ready for the next CSV.
     expect(wrapper.find("[data-test='preview-counts']").exists()).toBe(false);
     expect(wrapper.find("form[data-test='upload-form']").exists()).toBe(true);
