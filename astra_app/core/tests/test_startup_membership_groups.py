@@ -72,12 +72,29 @@ class StartupMembershipGroupSyncTests(TestCase):
         self.assertTrue(core.startup._membership_groups_synced)
         freeipa.agreement_get.assert_called_once()
 
-    def test_rejects_membership_type_groups_that_are_fas_groups(self) -> None:
+    def test_membership_type_group_that_is_a_fas_group_is_logged_not_fatal(self) -> None:
         self._membership_type("individual_fas_group", "individual-members-fas", 2)
+        self._membership_type("individual_missing_group", "individual-members-ok", 3)
 
-        with fake_startup_freeipa(groups={"individual-members-fas": True}):
-            with self.assertRaisesMessage(ValueError, "FAS"):
-                ensure_membership_type_groups_exist()
+        with (
+            fake_startup_freeipa(groups={"individual-members-fas": True}) as freeipa,
+            self.assertLogs("core.startup", level="ERROR") as log_context,
+        ):
+            ensure_membership_type_groups_exist()
+
+        self.assertTrue(any("individual-members-fas" in message for message in log_context.output))
+        # The bad group is left alone; every other group is still synced.
+        self.assertEqual(freeipa.groups["individual-members-fas"], True)
+        self.assertIn("individual-members-ok", freeipa.groups)
+
+        # Not remembered as synced, so the next boot checks (and logs) again.
+        core.startup._membership_groups_synced = False
+        with (
+            fake_startup_freeipa(groups={"individual-members-fas": True}) as freeipa,
+            self.assertLogs("core.startup", level="ERROR"),
+        ):
+            ensure_membership_type_groups_exist()
+        self.assertTrue(freeipa.group_get.called)
 
     def test_rejects_committee_groups_that_are_not_fas_groups(self) -> None:
         with fake_startup_freeipa(groups={settings.FREEIPA_ELECTION_COMMITTEE_GROUP: False}):

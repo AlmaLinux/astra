@@ -261,6 +261,14 @@ class MembershipType(models.Model):
     def clean(self) -> None:
         super().clean()
 
+        # Deferred import: protected_resources imports this module.
+        from core.protected_resources import membership_type_blocked_group_cns
+
+        if self.group_cn.lower() in membership_type_blocked_group_cns():
+            raise ValidationError(
+                {"group_cn": "This group is used for access in settings or permission grants, so it cannot be a membership group."}
+            )
+
         # Prevent admin edits that would reclassify a membership type into a
         # category that cannot represent the existing Membership targets.
         if self._state.adding:

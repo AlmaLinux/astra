@@ -130,6 +130,7 @@ from core.organization_membership_csv_import import (
 from core.organization_representative_transition import apply_organization_representative_transition
 from core.protected_resources import (
     freeipa_group_references,
+    membership_type_blocked_group_cns,
     protected_freeipa_group_cns,
     settings_freeipa_group_cns,
 )
@@ -903,12 +904,9 @@ def _freeipa_user_data() -> tuple[list[str], dict[str, FreeIPAUser]]:
     return sorted(by_username, key=str.lower), by_username
 
 
-def _freeipa_group_names(*, fas_only: bool = False) -> list[str]:
-    """Return sorted FreeIPA group CN list, optionally restricted to FAS groups."""
-    groups = FreeIPAGroup.all()
-    if fas_only:
-        return sorted({g.cn for g in groups if g.cn and g.fas_group})
-    return sorted({g.cn for g in groups if g.cn})
+def _freeipa_group_names(*, fas: bool | None = None) -> list[str]:
+    """Return sorted FreeIPA group CN list, optionally only FAS (True) or only non-FAS (False) groups."""
+    return sorted({g.cn for g in FreeIPAGroup.all() if g.cn and (fas is None or fas == bool(g.fas_group))})
 
 
 def _freeipa_attr_value_to_text(value: object) -> str:
@@ -1244,7 +1242,7 @@ class IPAFASAgreementForm(FreeIPAFormMixin, forms.ModelForm):
         if "description" in self.fields:
             self.fields["description"].label = "Text"
 
-        group_names = _freeipa_group_names(fas_only=True)
+        group_names = _freeipa_group_names(fas=True)
         self.fields["groups"].choices = [(name, name) for name in group_names]
 
         usernames, users_by_username = _freeipa_user_data()
@@ -2077,6 +2075,9 @@ class MembershipTypeAdmin(admin.ModelAdmin):
             required=False,
             label="Group",
             help_text="Optional: associate this membership type with a FreeIPA group.",
+            error_messages={
+                "invalid_choice": "Choose an existing group that is not a FAS group and holds no access in settings or permission grants.",
+            },
         )
 
         class Meta:
@@ -2087,8 +2088,11 @@ class MembershipTypeAdmin(admin.ModelAdmin):
         def __init__(self, *args, **kwargs):
             super().__init__(*args, **kwargs)
 
-            group_names = _freeipa_group_names()
+            # Startup refuses FAS groups here, and the blocked ones would be handed out on approval.
+            blocked = membership_type_blocked_group_cns()
+            group_names = [name for name in _freeipa_group_names(fas=False) if name.lower() not in blocked]
 
+            # Kept listed so editing other fields of a type that already has one still validates.
             current = self.initial.get("group_cn") or self.instance.group_cn
             if current and current not in group_names:
                 group_names.append(current)

@@ -3,6 +3,7 @@ from django.core.exceptions import ImproperlyConfigured
 from django.db.models import Q
 
 from core.models import MembershipType
+from core.protected_resources import membership_type_blocked_group_cns
 from core.sponsorship_invoices import payment_details_problems, read_payment_details
 
 
@@ -18,6 +19,24 @@ def check_enabled_membership_types_have_group_cn(_app_configs=None, **_kwargs) -
             )
         )
     return issues
+
+
+@register()
+def check_membership_types_do_not_use_privileged_groups(_app_configs=None, **_kwargs) -> list[Warning]:
+    # FAS groups are not checked here: that needs FreeIPA, which system checks must not call.
+    # Startup logs an ERROR for them instead.
+    blocked = membership_type_blocked_group_cns()
+    return [
+        Warning(
+            f"Membership type {membership_type.code!r} uses group {membership_type.group_cn!r}, "
+            "which is configured in settings or holds permission grants.",
+            hint="Approval would add applicants to this group and reconcile would remove its other members.",
+            obj=membership_type.code,
+            id="core.W003",
+        )
+        for membership_type in MembershipType.objects.exclude(group_cn="")
+        if membership_type.group_cn.lower() in blocked
+    ]
 
 
 @register()

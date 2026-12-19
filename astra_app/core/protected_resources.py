@@ -32,6 +32,20 @@ def settings_freeipa_group_cns() -> frozenset[str]:
     return frozenset(cn.strip().lower() for cn in group_cns if cn and cn.strip())
 
 
+def membership_type_blocked_group_cns() -> frozenset[str]:
+    """Return lowercased group CNs that must not be a membership type's group.
+
+    Approval adds users to the type's group and reconcile strips everyone without
+    an active membership, so a group that confers privileges (settings groups, groups
+    holding permission grants) would be handed out and then emptied of its real holders.
+    """
+
+    grant_groups = FreeIPAPermissionGrant.objects.filter(
+        principal_type=FreeIPAPermissionGrant.PrincipalType.group,
+    ).values_list("principal_name", flat=True)
+    return settings_freeipa_group_cns() | frozenset(grant_groups)
+
+
 def protected_freeipa_group_cns() -> frozenset[str]:
     """Return FreeIPA group CNs that must not be deleted.
 

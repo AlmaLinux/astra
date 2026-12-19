@@ -56,10 +56,16 @@ def ensure_membership_type_groups_exist() -> None:
     must exist. Migrations used to do this and wiped every agreement when run on
     an empty database, so none of it is deleted or modified here, only created.
 
+    A membership-type group that is a FAS group is chosen in the admin, so it is
+    logged at ERROR level and skipped rather than stopping every worker from booting;
+    the committee groups come from settings, where a mismatch still refuses to start.
+
     Retries up to _STARTUP_MAX_ATTEMPTS times with exponential backoff on
     transient FreeIPA failures. If all attempts fail, logs at ERROR level
-    (alertable) and returns — startup continues without the sync, which is
-    only retried the next time a worker boots.
+    (alertable) and returns — startup continues without the sync. There is no
+    retry after boot (the caller is wsgi.py only, nothing runs on a request): the
+    sync is only attempted again the next time a worker boots, and a failed or
+    problematic sync is never remembered in the cache below, so that boot tries again.
 
     A successful sync is remembered in the shared cache (default TTL, one hour
     in production), so a worker respawned by max_requests or a timeout doesn't
@@ -85,14 +91,20 @@ def ensure_membership_type_groups_exist() -> None:
     last_exc: Exception | None = None
     for attempt in range(1, _STARTUP_MAX_ATTEMPTS + 1):
         try:
+            bad_group_chosen = False
             for cn in group_cns:
-                _ensure_group(cn, fas_group=False)
+                try:
+                    _ensure_group(cn, fas_group=False)
+                except ValueError as exc:
+                    logger.error("Startup: membership type group is unusable until fixed in the admin: %s", exc)
+                    bad_group_chosen = True
             for cn in fas_group_cns:
                 _ensure_group(cn, fas_group=True)
             _ensure_coc_agreement()
 
             _membership_groups_synced = True
-            cache.set(cache_key, True)
+            if not bad_group_chosen:
+                cache.set(cache_key, True)
             return
         except (requests.exceptions.ConnectionError, requests.exceptions.Timeout, FreeIPAUnavailableError) as exc:
             last_exc = exc
