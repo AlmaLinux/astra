@@ -1,6 +1,8 @@
 import csv
 import datetime
 import io
+import json
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -20,6 +22,8 @@ from core.csv_import_utils import (
     sanitize_csv_cell,
 )
 from core.tests.utils_test_data import flood_default_cache_past_its_cap
+
+_SANITIZE_CASES = json.loads((Path(__file__).parent / "data" / "csv_cell_sanitization.json").read_text())["cases"]
 
 
 class ParseCsvDateTests(TestCase):
@@ -66,23 +70,11 @@ class ParseCsvDateTests(TestCase):
 
 
 class SanitizeCsvCellTests(TestCase):
-    def test_sanitize_csv_cell_prefixes_formula_prefixes(self) -> None:
-        cases = [
-            "=2+2",
-            "+SUM(A1:A2)",
-            "-1+1",
-            "@cmd",
-            "\tvalue",
-            "\rvalue",
-        ]
-
-        for raw in cases:
-            with self.subTest(raw=raw):
-                self.assertEqual(sanitize_csv_cell(raw), f"'{raw}")
-
-    def test_sanitize_csv_cell_keeps_safe_values_unchanged(self) -> None:
-        self.assertEqual(sanitize_csv_cell("plain text"), "plain text")
-        self.assertEqual(sanitize_csv_cell(""), "")
+    def test_shared_fixtures(self) -> None:
+        # Same fixtures as frontend/src/shared/__tests__/csv.test.ts: the browser and server rules must agree.
+        for case in _SANITIZE_CASES:
+            with self.subTest(case["name"]):
+                self.assertEqual(sanitize_csv_cell(case["input"]), case["expected"])
 
 
 class NormalizeCsvNameTests(TestCase):

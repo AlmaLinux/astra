@@ -1,5 +1,5 @@
 import { flushPromises, mount } from "@vue/test-utils";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import MembershipSponsorsPage from "../MembershipSponsorsPage.vue";
 import type { MembershipSponsorsBootstrap } from "../types";
@@ -211,15 +211,153 @@ describe("MembershipSponsorsPage", () => {
     expect(fullPrice.find("[data-sponsor-dues-reason]").exists()).toBe(false);
 
     await wrapper.get("[data-export-copy]").trigger("click");
+    await flushPromises();
     const lines = String(writeText.mock.calls[0]?.[0]).split("\n");
     expect(lines[0]).toBe('"Organization","Representative","Sponsorship Level","Amount (USD)","Amount Adjustment Reason","Expires"');
-    expect(lines[1]).toBe('"Sponsor Org","-","Gold Sponsor","5000","Hosting ""in-kind""","2026-04-28 (5 days left)"');
-    expect(lines[2]).toBe('"Sponsor Org","-","Gold Sponsor","20000","","2026-04-28 (5 days left)"');
+    expect(lines[1]).toBe('"Sponsor Org","","Gold Sponsor","5000","Hosting ""in-kind""","2026-04-28 (5 days left)"');
+    expect(lines[2]).toBe('"Sponsor Org","","Gold Sponsor","20000","","2026-04-28 (5 days left)"');
 
     // A hidden Dues column leaves the table and the export.
     await wrapper.get("#sponsors-col-dues").trigger("change");
     expect(wrapper.find("[data-sponsor-dues]").exists()).toBe(false);
     await wrapper.get("[data-export-copy]").trigger("click");
+    await flushPromises();
     expect(String(writeText.mock.calls[1]?.[0]).split("\n")[0]).toBe('"Organization","Representative","Sponsorship Level","Expires"');
+  });
+
+  describe("export of every sponsor", () => {
+    // Earlier searches leave their q in the jsdom URL, which the page reads on mount.
+    beforeEach(() => {
+      window.history.replaceState(null, "", "/");
+    });
+
+    function sponsorRow(id: number, overrides: Record<string, unknown> = {}) {
+      return {
+        membership_id: id,
+        organization: { id, name: `Sponsor ${id}` },
+        representative: { username: "", full_name: "" },
+        sponsorship_level: "Gold Sponsor",
+        dues_usd: 20000,
+        dues_reason: null,
+        days_left: 5,
+        is_expiring_soon: false,
+        expires_at: "2026-04-28T23:59:59+00:00",
+        ...overrides,
+      };
+    }
+
+    // Serves `allRows` the way membership_sponsors_api pages them.
+    function stubSponsorsApi(allRows: ReturnType<typeof sponsorRow>[]) {
+      const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+        const params = new URL(String(input), "http://localhost").searchParams;
+        const start = Number(params.get("start"));
+        const length = Number(params.get("length"));
+        return new Response(
+          JSON.stringify({
+            draw: 1,
+            records_total: allRows.length,
+            records_filtered: allRows.length,
+            data: allRows.slice(start, start + length),
+          }),
+        );
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      return fetchMock;
+    }
+
+    function stubClipboard() {
+      const writeText = vi.fn(async () => {});
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+      return writeText;
+    }
+
+    it("copies every page of the matching sponsors, not just the visible one", async () => {
+      const fetchMock = stubSponsorsApi(Array.from({ length: 230 }, (_, index) => sponsorRow(index + 1)));
+      const writeText = stubClipboard();
+      const wrapper = mount(MembershipSponsorsPage, { props: { bootstrap: { ...bootstrap, initialQ: "gold" } } });
+      await flushPromises();
+      await flushPromises();
+      expect(wrapper.findAll("tbody tr")).toHaveLength(25);
+
+      await wrapper.get("[data-export-copy]").trigger("click");
+      await flushPromises();
+      await flushPromises();
+
+      const lines = String(writeText.mock.calls[0]?.[0]).split("\n");
+      expect(lines).toHaveLength(231);
+      expect(lines[1]).toContain('"Sponsor 1"');
+      expect(lines[230]).toContain('"Sponsor 230"');
+      const exportCalls = fetchMock.mock.calls
+        .map(([url]) => new URL(String(url), "http://localhost").searchParams)
+        .filter((params) => params.get("length") === "100");
+      expect(exportCalls.map((params) => params.get("start"))).toEqual(["0", "100", "200"]);
+      expect(exportCalls.every((params) => params.get("q") === "gold")).toBe(true);
+    });
+
+    it("downloads every sponsor as CSV", async () => {
+      stubSponsorsApi(Array.from({ length: 30 }, (_, index) => sponsorRow(index + 1)));
+      let blob: Blob | null = null;
+      URL.createObjectURL = vi.fn((object: Blob | MediaSource) => {
+        blob = object as Blob;
+        return "blob:sponsors";
+      });
+      URL.revokeObjectURL = vi.fn();
+      vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+      const wrapper = mount(MembershipSponsorsPage, { props: { bootstrap } });
+      await flushPromises();
+      await flushPromises();
+
+      await wrapper.get("[data-export-csv]").trigger("click");
+      await flushPromises();
+      await flushPromises();
+
+      expect(blob).not.toBeNull();
+      const text = await new Promise<string>((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.readAsText(blob!);
+      });
+      expect(text.split("\n")).toHaveLength(31);
+    });
+
+    it("neutralises spreadsheet formulas in organization names, representatives and dues reasons", async () => {
+      stubSponsorsApi([
+        sponsorRow(1, {
+          organization: { id: 1, name: "=1+1" },
+          representative: { username: "", full_name: "" },
+          dues_reason: "+cmd|' /C calc'!A0",
+        }),
+        sponsorRow(2, { representative: { username: "@SUM(A1)", full_name: "" } }),
+        sponsorRow(3, { representative: { username: "bob", full_name: "@SUM(A1)" } }),
+      ]);
+      const writeText = stubClipboard();
+      const wrapper = mount(MembershipSponsorsPage, { props: { bootstrap } });
+      await flushPromises();
+      await flushPromises();
+
+      await wrapper.get("[data-export-copy]").trigger("click");
+      await flushPromises();
+      await flushPromises();
+
+      const lines = String(writeText.mock.calls[0]?.[0]).split("\n");
+      expect(lines[1]).toBe('"\'=1+1","","Gold Sponsor","20000","\'+cmd|\' /C calc\'!A0","2026-04-28 (5 days left)"');
+      expect(lines[2]).toContain('"\'@SUM(A1)"');
+      expect(lines[3]).toContain('"\'@SUM(A1) (bob)"');
+    });
+
+    it("says so when the full list cannot be loaded", async () => {
+      vi.stubGlobal("fetch", vi.fn()
+        .mockResolvedValueOnce(new Response(JSON.stringify({ draw: 1, records_total: 30, records_filtered: 30, data: [sponsorRow(1)] })))
+        .mockResolvedValueOnce(new Response("<html>Server Error</html>", { status: 500 })));
+      const writeText = stubClipboard();
+      const wrapper = mount(MembershipSponsorsPage, { props: { bootstrap } });
+      await flushPromises();
+
+      await wrapper.get("[data-export-copy]").trigger("click");
+      await flushPromises();
+
+      expect(writeText).not.toHaveBeenCalled();
+      expect(wrapper.get('[role="alert"]').text()).toContain("Could not load all sponsors");
+    });
   });
 });

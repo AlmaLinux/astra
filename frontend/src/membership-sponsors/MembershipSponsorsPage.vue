@@ -53,6 +53,7 @@ async function onSearch(nextQ: string): Promise<void> {
       :is-loading="table.isLoading.value"
       :error="table.error.value"
       :build-page-href="buildPageHref"
+      :load-all-rows="table.loadAll"
       @page-change="showPage"
       @search="onSearch"
     />

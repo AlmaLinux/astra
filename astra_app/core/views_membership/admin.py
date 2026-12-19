@@ -40,7 +40,8 @@ def _load_active_sponsorship_memberships() -> list[Membership]:
         Membership.objects.active()
         .filter(membership_type__category_id=MembershipCategoryCode.sponsorship)
         .select_related("target_organization", "membership_type")
-        .order_by("expires_at")
+        # pk breaks expiry ties so paging through the list (the export reads every page) never repeats or drops a row.
+        .order_by("expires_at", "pk")
     )
 
 

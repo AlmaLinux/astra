@@ -3,6 +3,9 @@ import { ref, type Ref } from "vue";
 import { getJson } from "../http";
 import { useLatestRequest } from "./useLatestRequest";
 
+// The server refuses a larger `length` (core.views_utils.parse_datatables_request_base).
+const MAX_PAGE_LENGTH = 100;
+
 export interface DataTablesPayload<Row> {
   records_filtered: number;
   data: Row[];
@@ -36,11 +39,11 @@ export function useDataTablesPage<Row, Payload extends DataTablesPayload<Row> = 
   const currentPage = ref(Math.max(1, options.initialPage ?? 1));
   const { isLoading, error, run } = useLatestRequest();
 
-  async function load(): Promise<void> {
+  function pageUrl(start: number, length: number): string {
     const params = new URLSearchParams({
       draw: "1",
-      start: String((currentPage.value - 1) * options.pageSize),
-      length: String(options.pageSize),
+      start: String(start),
+      length: String(length),
       "search[value]": "",
       "search[regex]": "false",
       "order[0][column]": "0",
@@ -58,9 +61,28 @@ export function useDataTablesPage<Row, Payload extends DataTablesPayload<Row> = 
         params.set(name, value);
       }
     }
+    return `${options.url}?${params.toString()}`;
+  }
 
+  /** Every row matching the current filters, fetched in pages of the server's largest allowed size. Throws on a failed request. */
+  async function loadAll(): Promise<Row[]> {
+    const all: Row[] = [];
+    let total = 0;
+    do {
+      const payload = await getJson<Payload>(pageUrl(all.length, MAX_PAGE_LENGTH));
+      all.push(...payload.data);
+      total = payload.records_filtered;
+      // An empty page ends the loop even if the total shrank meanwhile.
+      if (payload.data.length === 0) {
+        break;
+      }
+    } while (all.length < total);
+    return all;
+  }
+
+  async function load(): Promise<void> {
     const loaded = await run(
-      () => getJson<Payload>(`${options.url}?${params.toString()}`),
+      () => getJson<Payload>(pageUrl((currentPage.value - 1) * options.pageSize, options.pageSize)),
       (payload) => {
         rows.value = payload.data;
         totalRows.value = payload.records_filtered;
@@ -80,5 +102,5 @@ export function useDataTablesPage<Row, Payload extends DataTablesPayload<Row> = 
     await load();
   }
 
-  return { rows, totalRows, currentPage, isLoading, error, load, reloadForPage };
+  return { rows, totalRows, currentPage, isLoading, error, load, loadAll, reloadForPage };
 }

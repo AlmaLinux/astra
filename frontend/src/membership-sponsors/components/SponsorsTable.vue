@@ -4,6 +4,7 @@ import { computed, ref } from "vue";
 import { copyToClipboard } from "../../shared/clipboard";
 import SearchInput from "../../shared/components/SearchInput.vue";
 import TableBase from "../../shared/components/TableBase.vue";
+import { csvLine } from "../../shared/csv";
 import { formatDateInputValue } from "../../shared/dateFormatting";
 import { formatUsd } from "../../shared/membershipPresentation";
 import { plural } from "../../shared/plural";
@@ -20,6 +21,8 @@ const props = defineProps<{
   isLoading: boolean;
   error: string;
   buildPageHref: (pageNumber: number) => string;
+  // Every sponsor matching the search, so exports aren't limited to the visible page.
+  loadAllRows: () => Promise<SponsorRow[]>;
 }>();
 
 const emit = defineEmits<{
@@ -28,7 +31,7 @@ const emit = defineEmits<{
 }>();
 
 const searchText = ref(props.q);
-const copyError = ref("");
+const exportError = ref("");
 
 interface ColumnState {
   key: "organization" | "representative" | "sponsorship_level" | "dues" | "expires";
@@ -87,32 +90,44 @@ function toggleColumn(key: ColumnState["key"]): void {
   }
 }
 
-function buildCsv(): string {
+function buildCsv(rows: SponsorRow[]): string {
   const visibleColumns = columnState.value.filter((column) => column.visible);
   // The dues cell splits in two so spreadsheets get the amount as a plain number.
   const labels = visibleColumns.flatMap((column) => {
     return column.key === "dues" ? ["Amount (USD)", "Amount Adjustment Reason"] : [column.label];
   });
-  const header = labels.map((label) => `"${label}"`).join(",");
-  const lines = props.rows.map((row) => {
-    const values = visibleColumns.flatMap((column) => {
+  const lines = rows.map((row) => {
+    const values = visibleColumns.flatMap((column): Array<string | number> => {
       if (column.key === "organization") {
         return [row.organization.name];
       }
       if (column.key === "representative") {
-        return [userLabel(row.representative.username, row.representative.full_name) || "-"];
+        // Empty rather than a "-" placeholder, which the formula guard would turn into "'-".
+        return [userLabel(row.representative.username, row.representative.full_name)];
       }
       if (column.key === "sponsorship_level") {
         return [row.sponsorship_level];
       }
       if (column.key === "dues") {
-        return [String(row.dues_usd), row.dues_reason ?? ""];
+        return [row.dues_usd, row.dues_reason ?? ""];
       }
       return [expiresText(row)];
     });
-    return values.map((value) => `"${String(value).replaceAll('"', '""')}"`).join(",");
+    return csvLine(values);
   });
-  return [header, ...lines].join("\n");
+  return [csvLine(labels), ...lines].join("\n");
+}
+
+// Both exports cover every sponsor matching the search; an export of the visible page alone
+// would look complete while silently leaving rows out.
+async function buildFullCsv(): Promise<string | null> {
+  exportError.value = "";
+  try {
+    return buildCsv(await props.loadAllRows());
+  } catch {
+    exportError.value = "Could not load all sponsors for the export. Please try again.";
+    return null;
+  }
 }
 
 function download(filename: string, content: string, mimeType: string): void {
@@ -128,11 +143,17 @@ function download(filename: string, content: string, mimeType: string): void {
 }
 
 async function copyRows(): Promise<void> {
-  copyError.value = (await copyToClipboard(buildCsv())) ? "" : "Could not copy to the clipboard. Select the text and copy it manually.";
+  const csv = await buildFullCsv();
+  if (csv !== null && !(await copyToClipboard(csv))) {
+    exportError.value = "Could not copy to the clipboard. Select the text and copy it manually.";
+  }
 }
 
-function exportCsv(): void {
-  download("sponsors.csv", buildCsv(), "text/csv;charset=utf-8");
+async function exportCsv(): Promise<void> {
+  const csv = await buildFullCsv();
+  if (csv !== null) {
+    download("sponsors.csv", csv, "text/csv;charset=utf-8");
+  }
 }
 
 function printTable(): void {
@@ -170,7 +191,7 @@ defineSlots<{
         <button data-export-csv type="button" class="btn btn-outline-secondary" title="CSV" @click="exportCsv">CSV</button>
         <button data-export-print type="button" class="btn btn-outline-secondary" title="Print" @click="printTable">Print</button>
       </div>
-      <span v-if="copyError" class="small text-danger ms-2" role="alert">{{ copyError }}</span>
+      <span v-if="exportError" class="small text-danger ms-2" role="alert">{{ exportError }}</span>
       <div class="dropdown d-inline-block ms-2">
         <button
           data-colvis-toggle
