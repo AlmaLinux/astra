@@ -390,4 +390,67 @@ describe("ElectionVotePage", () => {
     expect(document.execCommand).toHaveBeenCalledWith("copy");
     expect(wrapper.text()).toContain("Copy failed. Please copy the ballot receipt code manually.");
   });
+
+  describe("vote count messages", () => {
+    async function mountWithVotes(voterVotes: number | null) {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({
+        election: {
+          id: 1,
+          name: "Board election",
+          start_datetime: "2026-04-01T10:00:00+00:00",
+          end_datetime: "2026-04-10T10:00:00+00:00",
+          can_submit_vote: true,
+          voter_votes: voterVotes,
+        },
+        vote_weight_breakdown: [],
+        candidates: [],
+      }))));
+      const wrapper = mount(ElectionVotePage, { props: { bootstrap } });
+      await flushPromises();
+      await flushPromises();
+      return wrapper.text();
+    }
+
+    it.each([
+      [1, true, false, false],
+      [3, true, true, false],
+      [0, false, false, true],
+      [null, false, false, false],
+    ])("with %s votes", async (voterVotes, hasCount, hasWeightNote, hasIneligible) => {
+      const text = await mountWithVotes(voterVotes);
+      expect(text.includes("You have")).toBe(hasCount);
+      expect(text.includes("applied as extra weight")).toBe(hasWeightNote);
+      expect(text.includes("do not appear to be eligible")).toBe(hasIneligible);
+    });
+  });
+
+  it("shows a loading message while the ballot is being fetched", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
+    const wrapper = mount(ElectionVotePage, { props: { bootstrap } });
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("Loading ballot...");
+    expect(wrapper.text()).toContain("Loading candidates...");
+  });
+
+  it("shows the server's reason when the ballot cannot be loaded", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(
+      new Response(JSON.stringify({ ok: false, error: "Accept the code of conduct first." }), { status: 403 }),
+    ));
+    const wrapper = mount(ElectionVotePage, { props: { bootstrap } });
+    await flushPromises();
+    await flushPromises();
+
+    expect(wrapper.get(".alert-danger").text()).toBe("Accept the code of conduct first.");
+    expect(wrapper.find("#election-vote-form").exists()).toBe(false);
+  });
+
+  it("shows a generic message when the ballot request fails without a reason", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValueOnce(new TypeError("network down")));
+    const wrapper = mount(ElectionVotePage, { props: { bootstrap } });
+    await flushPromises();
+    await flushPromises();
+
+    expect(wrapper.get(".alert-danger").text()).toBe("Unable to load the ballot right now.");
+  });
 });

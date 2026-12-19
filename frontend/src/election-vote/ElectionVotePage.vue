@@ -4,7 +4,7 @@ import { computed, onMounted, ref } from "vue";
 import { copyToClipboard } from "../shared/clipboard";
 import GuardedButton from "../shared/components/GuardedButton.vue";
 import { formatUtcDateTime } from "../shared/dateFormatting";
-import { getJson, postJson } from "../shared/http";
+import { errorMessage, getJson, postJson } from "../shared/http";
 import { plural } from "../shared/plural";
 import { userLabel } from "../shared/userLabel";
 
@@ -20,7 +20,7 @@ const props = defineProps<{
   bootstrap: ElectionVoteBootstrap;
 }>();
 
-const isLoading = ref(false);
+const isLoading = ref(true);
 const loadError = ref("");
 const election = ref<ElectionVotePayload["election"] | null>(null);
 const candidates = ref<ElectionVoteCandidate[]>([]);
@@ -154,8 +154,9 @@ async function load(): Promise<void> {
     election.value = payload.election;
     candidates.value = payload.candidates;
     voteWeightBreakdown.value = payload.vote_weight_breakdown;
-  } catch {
-    loadError.value = "Unable to load the ballot right now.";
+  } catch (error) {
+    // The API explains refusals (code of conduct, election closed); show that reason.
+    loadError.value = errorMessage(error, "Unable to load the ballot right now.");
   } finally {
     isLoading.value = false;
   }
@@ -201,7 +202,7 @@ onMounted(async () => {
 
 <template>
   <div data-election-vote-vue-root>
-    <div v-if="election !== null" class="row">
+    <div class="row">
       <div class="col-lg-7">
         <div class="card card-primary">
           <div class="card-header">
@@ -210,7 +211,7 @@ onMounted(async () => {
           <div class="card-body">
             <div v-if="isLoading" class="text-muted">Loading ballot...</div>
             <div v-else-if="loadError" class="alert alert-danger mb-3">{{ loadError }}</div>
-            <template v-else>
+            <template v-else-if="election !== null">
               <div class="text-muted small mb-3">
                 Voting window: {{ formatUtcDateTime(election.start_datetime) }} → {{ formatUtcDateTime(election.end_datetime) }}
                 <br />
@@ -286,7 +287,7 @@ onMounted(async () => {
                   <small v-if="election.voter_votes > 1" class="text-muted">
                     These votes are applied as extra weight to your single ranked ballot.
                   </small>
-                  <p v-else class="form-text">You do not appear to be eligible for this election.</p>
+                  <p v-if="election.voter_votes === 0" class="form-text">You do not appear to be eligible for this election.</p>
                 </template>
               </div>
 
@@ -380,7 +381,7 @@ onMounted(async () => {
           </div>
           <div class="card-body">
             <div v-if="isLoading" class="text-muted">Loading candidates...</div>
-            <template v-else>
+            <template v-else-if="election !== null">
               <div v-for="candidate in candidates" :key="candidate.id" class="d-flex align-items-center justify-content-between mb-2">
                 <div class="text-truncate pe-2">
                   <div class="fw-bold">{{ userLabel(candidate.username, candidate.full_name) }}</div>
