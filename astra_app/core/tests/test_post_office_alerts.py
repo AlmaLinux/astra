@@ -13,7 +13,7 @@ class PostOfficeQuotaAlertTests(TestCase):
             to="alice@example.com,bob@example.org",
             subject="Quota test",
             message="top secret message body",
-            status=POST_OFFICE_STATUS.requeued,
+            status=POST_OFFICE_STATUS.failed,
             number_of_retries=2,
             backend_alias="default",
         )
@@ -57,7 +57,7 @@ class PostOfficeQuotaAlertTests(TestCase):
             to="alice@example.com",
             subject="Other failure",
             message="body",
-            status=POST_OFFICE_STATUS.requeued,
+            status=POST_OFFICE_STATUS.failed,
             number_of_retries=1,
             backend_alias="default",
         )
@@ -89,14 +89,14 @@ class PostOfficeQuotaAlertTests(TestCase):
         serialized_payload = f"{args!r} {kwargs!r}"
         self.assertNotIn("body", serialized_payload)
 
-    def test_non_ses_failure_does_not_emit_structured_warning(self) -> None:
+    def test_non_ses_final_failure_emits_structured_warning(self) -> None:
         email = PostOfficeEmail.objects.create(
             from_email="from@example.com",
             to="alice@example.com",
             subject="SMTP failure",
             message="private body",
-            status=POST_OFFICE_STATUS.requeued,
-            number_of_retries=1,
+            status=POST_OFFICE_STATUS.failed,
+            number_of_retries=12,
             backend_alias="default",
         )
 
@@ -106,6 +106,35 @@ class PostOfficeQuotaAlertTests(TestCase):
                 status=POST_OFFICE_STATUS.failed,
                 exception_type="SMTPRecipientsRefused",
                 message="SMTPRecipientsRefused: {'alice@example.com': (550, b'User unknown')}",
+            )
+
+        warning_mock.assert_called_once()
+        extra = warning_mock.call_args.kwargs["extra"]
+        self.assertEqual(extra["post_office_email_id"], email.pk)
+        self.assertEqual(extra["exception_type"], "SMTPRecipientsRefused")
+        self.assertNotIn("ses_error_code", extra)
+        self.assertNotIn("private body", repr(warning_mock.call_args))
+
+    def test_failed_attempt_that_will_be_retried_does_not_emit_structured_warning(self) -> None:
+        email = PostOfficeEmail.objects.create(
+            from_email="from@example.com",
+            to="alice@example.com",
+            subject="Quota test",
+            message="body",
+            status=POST_OFFICE_STATUS.requeued,
+            number_of_retries=1,
+            backend_alias="default",
+        )
+
+        with patch("core.post_office_alerts.logger.warning") as warning_mock:
+            PostOfficeLog.objects.create(
+                email=email,
+                status=POST_OFFICE_STATUS.failed,
+                exception_type="ClientError",
+                message=(
+                    "An error occurred (TooManyRequestsException) when calling the "
+                    "SendRawEmail operation: Daily message quota exceeded"
+                ),
             )
 
         warning_mock.assert_not_called()

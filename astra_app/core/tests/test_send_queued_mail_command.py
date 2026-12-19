@@ -1,7 +1,7 @@
 
 import tempfile
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from django.core.management import call_command
 from django.db import DEFAULT_DB_ALIAS, connections
@@ -99,7 +99,7 @@ class TestSendQueuedMailQuotaAlerts(TestCase):
             to="alice@example.com,bob@example.org",
             subject="Quota test",
             message="top secret message body",
-            status=POST_OFFICE_STATUS.queued,
+            status=POST_OFFICE_STATUS.failed,
             number_of_retries=2,
             backend_alias="default",
         )
@@ -175,7 +175,7 @@ class TestSendQueuedMailQuotaAlerts(TestCase):
                 to="later@example.net,later-two@example.org",
                 subject="Later batch",
                 message="later batch private body",
-                status=POST_OFFICE_STATUS.queued,
+                status=POST_OFFICE_STATUS.failed,
                 number_of_retries=3,
                 backend_alias="default",
             )
@@ -236,7 +236,7 @@ class TestSendQueuedMailQuotaAlerts(TestCase):
             to="alice@example.com",
             subject="Rejected test",
             message="private message body",
-            status=POST_OFFICE_STATUS.queued,
+            status=POST_OFFICE_STATUS.failed,
             number_of_retries=1,
             backend_alias="default",
         )
@@ -288,45 +288,77 @@ class TestSendQueuedMailQuotaAlerts(TestCase):
         serialized_payload = f"{args!r} {kwargs!r}"
         self.assertNotIn("private message body", serialized_payload)
 
-    def test_command_does_not_log_non_ses_failure_from_bulk_created_logs(self) -> None:
+    def _run_with_failed_attempt(
+        self, *, exception_type: str, message: str, email_status: int = POST_OFFICE_STATUS.requeued
+    ) -> tuple[PostOfficeEmail, MagicMock]:
+        """Run the command over one queued mail whose delivery attempt fails, as post_office records it."""
         from core_commands.management.commands import send_queued_mail as command_module
 
         email = PostOfficeEmail.objects.create(
             from_email="from@example.com",
             to="alice@example.com",
-            subject="SMTP failure",
+            subject="Failure",
             message="private message body",
             status=POST_OFFICE_STATUS.queued,
             number_of_retries=1,
             backend_alias="default",
         )
 
-        def bulk_create_failed_log(*args: object, **kwargs: object) -> int:
+        def fail_the_attempt(*args: object, **kwargs: object) -> int:
+            PostOfficeEmail.objects.filter(pk=email.pk).update(status=email_status)
             PostOfficeLog.objects.bulk_create(
                 [
                     PostOfficeLog(
                         email=email,
                         status=POST_OFFICE_STATUS.failed,
-                        exception_type="SMTPRecipientsRefused",
-                        message="SMTPRecipientsRefused: {'alice@example.com': (550, b'User unknown')}",
+                        exception_type=exception_type,
+                        message=message,
                     )
                 ]
             )
             return 0
 
         with (
-            patch.object(
-                command_module,
-                "get_queued",
-                return_value=PostOfficeEmail.objects.filter(pk=email.pk),
-            ),
-            patch.object(
-                command_module.PostOfficeCommand,
-                "handle",
-                side_effect=bulk_create_failed_log,
-            ),
+            patch.object(command_module, "get_queued", return_value=PostOfficeEmail.objects.filter(pk=email.pk)),
+            patch.object(command_module.PostOfficeCommand, "handle", side_effect=fail_the_attempt),
             patch("core.post_office_alerts.logger.warning") as warning_mock,
         ):
             command_module.Command().handle()
 
+        email.refresh_from_db()
+        return email, warning_mock
+
+    def test_command_logs_any_final_failure_whatever_its_cause(self) -> None:
+        email, warning_mock = self._run_with_failed_attempt(
+            exception_type="TimeoutError",
+            message="Workers [0] did not return within 180 seconds",
+            email_status=POST_OFFICE_STATUS.failed,
+        )
+
+        warning_mock.assert_called_once()
+        extra = warning_mock.call_args.kwargs["extra"]
+        self.assertEqual(extra["post_office_email_id"], email.pk)
+        self.assertEqual(extra["exception_type"], "TimeoutError")
+        self.assertEqual(extra["recipient_addresses"], ["alice@example.com"])
+        self.assertNotIn("private message body", repr(warning_mock.call_args))
+
+    def test_command_does_not_log_a_failed_attempt_that_will_be_retried(self) -> None:
+        _, warning_mock = self._run_with_failed_attempt(
+            exception_type="ClientError",
+            message=(
+                "An error occurred (TooManyRequestsException) when calling the SendRawEmail operation: "
+                "Daily message quota exceeded"
+            ),
+        )
+
         warning_mock.assert_not_called()
+
+    def test_blacklisted_recipients_are_failed_at_once_and_logged(self) -> None:
+        email, warning_mock = self._run_with_failed_attempt(
+            exception_type="BlacklistedRecipientsError",
+            message="Blacklisted recipients: alice@example.com",
+        )
+
+        self.assertEqual(email.status, POST_OFFICE_STATUS.failed)
+        warning_mock.assert_called_once()
+        self.assertEqual(warning_mock.call_args.kwargs["extra"]["post_office_email_id"], email.pk)

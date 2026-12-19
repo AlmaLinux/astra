@@ -97,10 +97,11 @@ class SESBlacklistTests(TestCase):
         self.ses_client.get_account.return_value = {"SendQuota": {"MaxSendRate": 14}}
         self.addCleanup(session_patcher.stop)
 
-    def _dispatch(self, *, to: list[str]) -> Email:
+    def _dispatch(self, *, to: list[str], cc: list[str] | None = None) -> Email:
         email = Email.objects.create(
             from_email="noreply@example.com",
             to=to,
+            cc=cc or [],
             subject="Hello",
             message="Hi",
             backend_alias="ses",
@@ -118,8 +119,19 @@ class SESBlacklistTests(TestCase):
         self.assertIn("Blocked@example.com", log_entry.message)
         self.ses_client.send_email.assert_not_called()
 
-    def test_email_with_some_blacklisted_recipients_is_sent_to_the_rest(self) -> None:
-        email = self._dispatch(to=["blocked@example.com", "ok@example.com"])
+    def test_email_to_a_blacklisted_address_fails_even_when_cc_is_deliverable(self) -> None:
+        # django-ses would send it to the CC alone and post_office would log it as sent,
+        # though the addressee never gets it.
+        for to in (["blocked@example.com"], ["blocked@example.com", "ok@example.com"]):
+            with self.subTest(to=to):
+                email = self._dispatch(to=to, cc=["committee@example.com"])
+
+                self.assertEqual(email.status, STATUS.failed)
+                self.assertEqual(email.logs.get().exception_type, "BlacklistedRecipientsError")
+        self.ses_client.send_email.assert_not_called()
+
+    def test_blacklisted_cc_is_dropped_and_the_email_still_goes_to_the_addressee(self) -> None:
+        email = self._dispatch(to=["ok@example.com"], cc=["blocked@example.com"])
 
         self.assertEqual(email.status, STATUS.sent)
         self.ses_client.send_email.assert_called_once()

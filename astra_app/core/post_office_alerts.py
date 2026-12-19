@@ -66,48 +66,50 @@ def _ses_failure_kind(log_entry: PostOfficeLog) -> str:
     return "other"
 
 
-def emit_immediate_ses_send_failure_alert(log_entry: PostOfficeLog) -> bool:
-    if log_entry.status != POST_OFFICE_STATUS.failed or not _is_ses_send_failure(log_entry):
+def emit_final_send_failure_alert(log_entry: PostOfficeLog) -> bool:
+    """Warn once per email, when it has run out of retries, whatever the cause."""
+    email = log_entry.email
+    # A failed attempt on a mail that will be retried is not an alert: post_office
+    # logs one per attempt, and only the last one leaves the mail undelivered.
+    if log_entry.status != POST_OFFICE_STATUS.failed or email.status != POST_OFFICE_STATUS.failed:
         return False
 
-    email = log_entry.email
-    logger.warning(
-        _SES_SEND_FAILURE_EVENT,
-        extra={
-            "event": _SES_SEND_FAILURE_EVENT,
-            "component": "email",
+    extra: dict[str, object] = {
+        "event": _SES_SEND_FAILURE_EVENT,
+        "component": "email",
+        "outcome": "failed",
+        # These failures happen during the send attempt, before webhook-driven
+        # SES lifecycle events can exist for the message.
+        "failure_stage": "send_attempt",
+        "is_post_acceptance_event": False,
+        "exception_type": log_entry.exception_type,
+        "post_office_email_id": email.pk,
+        "post_office_log_id": log_entry.pk,
+        "post_office_status": email.status,
+        "retry_count": email.number_of_retries or 0,
+        "backend_alias": email.backend_alias or "default",
+        "recipient_addresses": _recipient_addresses(email),
+    }
+    if _is_ses_send_failure(log_entry):
+        extra |= {
             "provider": "aws_ses",
-            "outcome": "failed",
-            # These failures happen during the send attempt, before webhook-driven
-            # SES lifecycle events can exist for the message.
-            "failure_stage": "send_attempt",
-            "is_post_acceptance_event": False,
             "ses_failure_kind": _ses_failure_kind(log_entry),
             "ses_error_code": _extract_ses_error_code(log_entry.message),
-            "exception_type": log_entry.exception_type,
-            "post_office_email_id": email.pk,
-            "post_office_log_id": log_entry.pk,
-            "post_office_status": email.status,
-            "retry_count": email.number_of_retries or 0,
-            "backend_alias": email.backend_alias or "default",
-            "recipient_addresses": _recipient_addresses(email),
-        },
-    )
+        }
+    logger.warning(_SES_SEND_FAILURE_EVENT, extra=extra)
     return True
 
 
-def emit_immediate_ses_send_failure_alerts(log_entries: Iterable[PostOfficeLog]) -> int:
-    return sum(1 for log_entry in log_entries if emit_immediate_ses_send_failure_alert(log_entry))
+def emit_final_send_failure_alerts(log_entries: Iterable[PostOfficeLog]) -> int:
+    return sum(1 for log_entry in log_entries if emit_final_send_failure_alert(log_entry))
 
 
 @receiver(post_save, sender=PostOfficeLog)
-def alert_on_immediate_ses_send_failure(
+def alert_on_final_send_failure(
     sender: type[PostOfficeLog],
     instance: PostOfficeLog,
     created: bool,
     **_: object,
 ) -> None:
-    if not created or instance.status != POST_OFFICE_STATUS.failed:
-        return
-
-    emit_immediate_ses_send_failure_alert(instance)
+    if created:
+        emit_final_send_failure_alert(instance)

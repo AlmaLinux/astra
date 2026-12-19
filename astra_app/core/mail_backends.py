@@ -71,12 +71,12 @@ class BlacklistedRecipientsError(Exception):
 class SESEmailBackend(RelatedInlineImagesMixin, django_ses.SESBackend):
     @override
     def send_messages(self, email_messages: Sequence[EmailMessage]) -> int:
-        # django-ses silently skips a message whose recipients are all
-        # blacklisted, so post_office would log it as sent. Raising makes
-        # post_office record (and retry) it as failed instead.
+        # django-ses drops blacklisted addresses and sends to the rest (or skips the
+        # message when none are left), so post_office would log it as sent although
+        # the addressee never gets it. Raising makes post_office record it as failed
+        # (send_queued_mail then stops retrying it). Blacklisted CC/BCC are just dropped.
         if settings.AWS_SES_USE_BLACKLIST:
             for message in email_messages:
-                recipients = message.recipients()
-                if recipients and not filter_blacklisted_recipients(recipients):
-                    raise BlacklistedRecipientsError(f"All recipients are blacklisted: {', '.join(recipients)}")
+                if len(filter_blacklisted_recipients(message.to)) < len(message.to):
+                    raise BlacklistedRecipientsError(f"Blacklisted recipients: {', '.join(message.to)}")
         return super().send_messages(email_messages)
