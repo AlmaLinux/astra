@@ -64,7 +64,7 @@ class FreeIPAAuthBackend(BaseBackend):
             if request is not None:
                 setattr(request, "_freeipa_password_expired", True)
                 try:
-                    request.session["_freeipa_pwexp_username"] = username
+                    request.session["_freeipa_pwexp_username"] = normalized_username
                 except Exception:
                     pass
             return None

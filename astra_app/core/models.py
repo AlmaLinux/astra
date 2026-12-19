@@ -19,6 +19,8 @@ from django.dispatch import receiver
 from django.utils import timezone
 from post_office.models import Email as PostOfficeEmail
 
+from core.fields import FreeIPANameField, name_is_lowercase
+from core.freeipa.utils import normalize_freeipa_name
 from core.membership_constants import MembershipCategoryCode
 from core.membership_log_side_effects import apply_membership_log_side_effects
 from core.membership_targets import MembershipTargetIdentity, MembershipTargetKind, MembershipTargetMixin
@@ -347,12 +349,13 @@ class Organization(models.Model):
         null=True,
     )
 
-    representative = models.CharField(max_length=255, blank=True, default="")
+    representative = FreeIPANameField(max_length=255, blank=True, default="")
     claim_secret = models.CharField(max_length=255, blank=True, default="")
 
     class Meta:
         ordering = ("name", "id")
         constraints = [
+            name_is_lowercase("organization", "representative"),
             models.UniqueConstraint(
                 fields=["representative"],
                 condition=~models.Q(representative=""),
@@ -381,7 +384,8 @@ class Organization(models.Model):
 
     @override
     def save(self, *args, **kwargs) -> None:
-        self.representative = self.representative.strip()
+        # Normalised here too because the unclaimed check below needs the final value.
+        self.representative = normalize_freeipa_name(self.representative)
         self.claim_secret = self.claim_secret.strip()
 
         if not self.representative and not self.claim_secret:
@@ -418,7 +422,7 @@ class MembershipRequest(MembershipTargetMixin, models.Model):
     # literals because Meta cannot see this class's namespace.
     OPEN_STATUSES: ClassVar[tuple[str, ...]] = (Status.pending, Status.on_hold)
 
-    requested_username = models.CharField(max_length=255, blank=True, default="")
+    requested_username = FreeIPANameField(max_length=255, blank=True, default="")
     requested_organization = models.ForeignKey(
         Organization,
         on_delete=models.SET_NULL,
@@ -434,13 +438,15 @@ class MembershipRequest(MembershipTargetMixin, models.Model):
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.pending, db_index=True)
     on_hold_at = models.DateTimeField(blank=True, null=True)
     decided_at = models.DateTimeField(blank=True, null=True)
-    decided_by_username = models.CharField(max_length=255, blank=True, default="")
+    decided_by_username = FreeIPANameField(max_length=255, blank=True, default="")
     responses = models.JSONField(blank=True, default=list)
 
     objects = MembershipRequestQuerySet.as_manager()
 
     class Meta:
         constraints = [
+            name_is_lowercase("membershiprequest", "requested_username"),
+            name_is_lowercase("membershiprequest", "decided_by_username"),
             models.UniqueConstraint(
                 fields=["requested_username", "membership_type"],
                 condition=Q(status__in=["pending", "on_hold"], requested_organization__isnull=True)
@@ -591,18 +597,23 @@ class AccountInvitation(models.Model):
         related_name="account_invitations",
     )
     invitation_token = models.CharField(max_length=512, unique=True, editable=False)
-    invited_by_username = models.CharField(max_length=255)
+    invited_by_username = FreeIPANameField(max_length=255)
     invited_at = models.DateTimeField(auto_now_add=True)
     email_template_name = models.CharField(max_length=255, blank=True, default="")
     dismissed_at = models.DateTimeField(blank=True, null=True)
-    dismissed_by_username = models.CharField(max_length=255, blank=True, default="")
+    dismissed_by_username = FreeIPANameField(max_length=255, blank=True, default="")
     accepted_at = models.DateTimeField(blank=True, null=True)
-    accepted_username = models.CharField(max_length=255, blank=True, default="")
+    accepted_username = FreeIPANameField(max_length=255, blank=True, default="")
     freeipa_matched_usernames = models.JSONField(blank=True, default=list)
     freeipa_last_checked_at = models.DateTimeField(blank=True, null=True)
 
     class Meta:
         ordering = ("-invited_at", "email")
+        constraints = [
+            name_is_lowercase("accountinvitation", "invited_by_username"),
+            name_is_lowercase("accountinvitation", "dismissed_by_username"),
+            name_is_lowercase("accountinvitation", "accepted_username"),
+        ]
         indexes = [
             models.Index(fields=["accepted_at"], name="acct_inv_accept_at"),
             models.Index(fields=["dismissed_at"], name="acct_inv_dismiss_at"),
@@ -613,10 +624,7 @@ class AccountInvitation(models.Model):
         self.email = self.email.strip().lower()
         self.full_name = self.full_name.strip()
         self.note = self.note.strip()
-        self.invited_by_username = self.invited_by_username.strip()
         self.email_template_name = self.email_template_name.strip()
-        self.dismissed_by_username = self.dismissed_by_username.strip()
-        self.accepted_username = self.accepted_username.strip().lower()
         if not isinstance(self.freeipa_matched_usernames, list):
             self.freeipa_matched_usernames = []
         else:
@@ -646,7 +654,7 @@ class AccountInvitationSend(models.Model):
         on_delete=models.CASCADE,
         related_name="sends",
     )
-    sent_by_username = models.CharField(max_length=255)
+    sent_by_username = FreeIPANameField(max_length=255)
     sent_at = models.DateTimeField(default=timezone.now)
     template_name = models.CharField(max_length=255)
     post_office_email_id = models.BigIntegerField(blank=True, null=True)
@@ -654,13 +662,13 @@ class AccountInvitationSend(models.Model):
     error_category = models.CharField(max_length=64, blank=True, default="")
 
     class Meta:
+        constraints = [name_is_lowercase("accountinvitationsend", "sent_by_username")]
         indexes = [
             models.Index(fields=["sent_at"], name="acct_inv_send_at"),
         ]
 
     @override
     def save(self, *args, **kwargs) -> None:
-        self.sent_by_username = self.sent_by_username.strip()
         self.template_name = self.template_name.strip()
         self.error_category = self.error_category.strip()
         super().save(*args, **kwargs)
@@ -683,7 +691,7 @@ class Note(models.Model):
         blank=True,
         null=True,
     )
-    username = models.CharField(max_length=255)
+    username = FreeIPANameField(max_length=255)
     timestamp = models.DateTimeField(auto_now_add=True, db_index=True)
     content = models.TextField(blank=True, null=True)
     action = models.JSONField(blank=True, null=True)
@@ -696,6 +704,7 @@ class Note(models.Model):
         ordering = ("timestamp", "pk")
 
         constraints = [
+            name_is_lowercase("note", "username"),
             models.CheckConstraint(
                 condition=Q(content__isnull=False) | Q(action__isnull=False),
                 name="chk_note_content_or_action",
@@ -729,7 +738,7 @@ class Membership(MembershipTargetMixin, models.Model):
     Exactly one of (target_username, target_organization) must be set.
     """
 
-    target_username = models.CharField(max_length=255, blank=True, default="")
+    target_username = FreeIPANameField(max_length=255, blank=True, default="")
     target_organization = models.ForeignKey(
         Organization,
         on_delete=models.CASCADE,
@@ -751,6 +760,7 @@ class Membership(MembershipTargetMixin, models.Model):
 
     class Meta:
         constraints = [
+            name_is_lowercase("membership", "target_username"),
             models.UniqueConstraint(
                 fields=["target_username", "membership_type"],
                 condition=~models.Q(target_username=""),
@@ -859,8 +869,8 @@ class MembershipLog(MembershipTargetMixin, models.Model):
         invoice_generated = "invoice_generated", "Invoice generated"
         invoice_regenerated = "invoice_regenerated", "Invoice regenerated"
 
-    actor_username = models.CharField(max_length=255)
-    target_username = models.CharField(max_length=255, blank=True, default="")
+    actor_username = FreeIPANameField(max_length=255)
+    target_username = FreeIPANameField(max_length=255, blank=True, default="")
     target_organization = models.ForeignKey(
         Organization,
         on_delete=models.SET_NULL,
@@ -894,14 +904,18 @@ class MembershipLog(MembershipTargetMixin, models.Model):
     # Set on invoice actions: the stored PDF is found by number, even after the sponsorship expires.
     invoice_number = models.CharField(max_length=32, blank=True, default="")
     # Set on representative_changed; empty old means the organization was just claimed.
-    old_representative = models.CharField(max_length=255, blank=True, default="")
-    new_representative = models.CharField(max_length=255, blank=True, default="")
+    old_representative = FreeIPANameField(max_length=255, blank=True, default="")
+    new_representative = FreeIPANameField(max_length=255, blank=True, default="")
     import_batch_id = models.UUIDField(blank=True, null=True, db_index=True)
 
     objects = MembershipLogQuerySet.as_manager()
 
     class Meta:
         constraints = [
+            name_is_lowercase("membershiplog", "actor_username"),
+            name_is_lowercase("membershiplog", "target_username"),
+            name_is_lowercase("membershiplog", "old_representative"),
+            name_is_lowercase("membershiplog", "new_representative"),
             models.CheckConstraint(
                 condition=_exactly_one_target_q(
                     username_field="target_username",
@@ -1319,7 +1333,7 @@ class AccountDeletionRequest(PrivacyReasonText):
         Status.completed,
     )
 
-    username = models.CharField(max_length=255, db_index=True)
+    username = FreeIPANameField(max_length=255, db_index=True)
     status = models.CharField(max_length=32, choices=Status.choices, default=Status.pending_review, db_index=True)
     reason_category = models.CharField(max_length=64, choices=ReasonCategory.choices)
     manual_review_required = models.BooleanField(default=False)
@@ -1334,6 +1348,7 @@ class AccountDeletionRequest(PrivacyReasonText):
     class Meta:
         ordering = ("-created_at", "-pk")
         constraints = [
+            name_is_lowercase("accountdeletionrequest", "username"),
             models.UniqueConstraint(
                 fields=["username"],
                 condition=Q(status__in=["pending_review", "pending_privilege_check", "approved"]),
@@ -1545,8 +1560,8 @@ class ElectionAutoEndDeferral(models.Model):
 
 class Candidate(models.Model):
     election = models.ForeignKey(Election, on_delete=models.CASCADE, related_name="candidates")
-    freeipa_username = models.CharField(max_length=255)
-    nominated_by = models.CharField(
+    freeipa_username = FreeIPANameField(max_length=255)
+    nominated_by = FreeIPANameField(
         max_length=255,
         help_text="FreeIPA username of the person who nominated this candidate.",
     )
@@ -1557,6 +1572,8 @@ class Candidate(models.Model):
     class Meta:
         ordering = ("freeipa_username", "id")
         constraints = [
+            name_is_lowercase("candidate", "freeipa_username"),
+            name_is_lowercase("candidate", "nominated_by"),
             models.UniqueConstraint(
                 fields=["election", "freeipa_username"],
                 name="uniq_candidate_election_username",
@@ -1735,13 +1752,14 @@ class VotingCredential(models.Model):
     public_id = models.CharField(max_length=128, unique=True, db_index=True)
 
     # Nullable so we can remove the link post-close to improve privacy.
-    freeipa_username = models.CharField(max_length=255, blank=True, null=True, db_index=True)
+    freeipa_username = FreeIPANameField(max_length=255, blank=True, null=True, db_index=True)
     weight = models.PositiveIntegerField(default=0)
 
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         constraints = [
+            name_is_lowercase("votingcredential", "freeipa_username"),
             models.UniqueConstraint(
                 fields=["election", "freeipa_username"],
                 name="uniq_credential_election_username",
@@ -1829,10 +1847,11 @@ class ElectionRoll(models.Model):
     """
 
     election = models.ForeignKey(Election, on_delete=models.CASCADE, related_name="roll")
-    freeipa_username = models.CharField(max_length=255, db_index=True)
+    freeipa_username = FreeIPANameField(max_length=255, db_index=True)
 
     class Meta:
         constraints = [
+            name_is_lowercase("electionroll", "freeipa_username"),
             models.UniqueConstraint(
                 fields=["election", "freeipa_username"],
                 name="uniq_roll_election_username",
@@ -2029,13 +2048,14 @@ class FreeIPAPermissionGrant(models.Model):
 
     permission = models.CharField(max_length=150, db_index=True)
     principal_type = models.CharField(max_length=10, choices=PrincipalType.choices, db_index=True)
-    principal_name = models.CharField(max_length=255, db_index=True)
+    principal_name = FreeIPANameField(max_length=255, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         verbose_name = "Permission Grant"
         verbose_name_plural = "Permission Grants"
         constraints = [
+            name_is_lowercase("freeipapermissiongrant", "principal_name"),
             models.UniqueConstraint(
                 fields=["permission", "principal_type", "principal_name"],
                 name="uniq_freeipa_permission_grant",
@@ -2052,7 +2072,6 @@ class FreeIPAPermissionGrant(models.Model):
     def save(self, *args, **kwargs) -> None:
         # Normalize for stable matching (FreeIPA names are case-insensitive in practice).
         self.permission = self.permission.strip().lower()
-        self.principal_name = self.principal_name.strip().lower()
         super().save(*args, **kwargs)
 
 
