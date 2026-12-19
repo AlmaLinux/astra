@@ -49,7 +49,7 @@ class _SettingsRequestMixin:
         return request
 
     def _auth_user(self, username: str = "alice") -> Any:
-        return SimpleNamespace(is_authenticated=True, get_username=lambda: username)
+        return SimpleNamespace(is_authenticated=True, get_username=lambda: username, email=f"{username}@example.org")
 
     def _post(self, data: dict[str, str], *, session_of: Any = None) -> Any:
         request = RequestFactory().post("/api/v1/settings/otp/", data=data)
