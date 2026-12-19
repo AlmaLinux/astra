@@ -78,7 +78,7 @@ describe("MailImagesPage", () => {
   });
 
   it("uploads through the API, reports the count and refreshes the list", async () => {
-    const fetchMock = stubApi(() => new Response(JSON.stringify({ ok: true, uploaded: 1 })));
+    const fetchMock = stubApi(() => new Response(JSON.stringify({ ok: true })));
 
     const wrapper = mount(MailImagesPage, { props: { bootstrap } });
     await flushPromises();
@@ -93,16 +93,15 @@ describe("MailImagesPage", () => {
     const body = init.body as FormData;
     expect(body.get("upload_path")).toBe("logos");
     expect(body.get("overwrite")).toBe("1");
-    expect(wrapper.get(".alert-success").text()).toBe("Uploaded 1 image.");
+    expect(wrapper.get(".alert-success").text()).toBe("Uploaded image.");
     expect(wrapper.text()).toContain("logos/new.png");
     expect((wrapper.get("#mail-images-upload-path").element as HTMLInputElement).value).toBe("");
   });
 
-  it("shows field errors and the uploads that were refused", async () => {
+  it("shows the refusal next to the file field and keeps the form filled in", async () => {
     stubApi(() => new Response(JSON.stringify({
       ok: false,
-      uploaded: 1,
-      errors: { files: ["bad.txt: only image uploads are allowed."] },
+      errors: { file: ["bad.txt: Invalid image file."] },
     }), { status: 400 }));
 
     const wrapper = mount(MailImagesPage, { props: { bootstrap } });
@@ -110,11 +109,10 @@ describe("MailImagesPage", () => {
     await wrapper.get("form").trigger("submit");
     await flushPromises();
 
-    expect(wrapper.text()).toContain("bad.txt: only image uploads are allowed.");
-    expect(wrapper.get("#mail-images-upload-files").element.parentElement?.textContent).toContain("bad.txt: only image uploads are allowed.");
-    expect(wrapper.get("label[for='mail-images-upload-files']").text()).toBe("Files");
-    expect(wrapper.get(".alert-success").text()).toBe("Uploaded 1 image.");
-    expect(wrapper.text()).toContain("logos/new.png");
+    expect(wrapper.get("#mail-images-upload-files").element.parentElement?.textContent).toContain("bad.txt: Invalid image file.");
+    expect(wrapper.get("label[for='mail-images-upload-files']").text()).toBe("File");
+    expect(wrapper.find(".alert-success").exists()).toBe(false);
+    expect(wrapper.get("#mail-images-upload-files").attributes("multiple")).toBeUndefined();
   });
 
   it("deletes an image from a Vue-controlled modal", async () => {

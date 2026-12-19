@@ -283,7 +283,7 @@ test("mail-tools-template-manager-and-images", async ({ page }) => {
   await expect(page.locator("#mail-images-overwrite")).toBeChecked();
 
   await page.getByRole("button", { name: "Upload", exact: true }).click();
-  await expect(page.locator("#main").getByText("Uploaded 1 image.", { exact: true })).toBeVisible();
+  await expect(page.locator("#main").getByText("Uploaded image.", { exact: true })).toBeVisible();
 
   const imageRow = page.locator("tbody tr").filter({ hasText: imageName }).first();
   await expect(imageRow).toBeVisible();

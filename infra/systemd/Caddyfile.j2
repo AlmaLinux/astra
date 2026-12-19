@@ -129,19 +129,19 @@
 
 {% endif %}
     # Anything larger than the biggest legitimate upload is refused before it reaches an app thread.
-    # Staff attachments are capped at 20 MB in total by the app, and one request may carry several images.
-    @staff_uploads path /api/v1/email-tools/send-mail/attachments /api/v1/email-tools/images/upload
+    # Staff attachments are capped at 20 MB in total by the app.
+    @staff_uploads path /api/v1/email-tools/send-mail/attachments
     request_body @staff_uploads {
         max_size 22MB
     }
-    @other_bodies not path /api/v1/email-tools/send-mail/attachments /api/v1/email-tools/images/upload
+    @other_bodies not path /api/v1/email-tools/send-mail/attachments
     request_body @other_bodies {
         max_size 10MB
     }
 
     # Image uploads are capped at IMAGE_UPLOAD_MAX_BYTES (5 MB) in the app; this tightens the cap above,
-    # with headroom for the multipart form fields.
-    @image_uploads path /api/v1/settings/avatar/upload /api/v1/organizations/create /api/v1/organizations/*/edit
+    # with headroom for the multipart form fields. Mail images take one file per request.
+    @image_uploads path /api/v1/settings/avatar/upload /api/v1/organizations/create /api/v1/organizations/*/edit /api/v1/email-tools/images/upload
     request_body @image_uploads {
         max_size 6MB
     }

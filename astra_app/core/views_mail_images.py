@@ -1,6 +1,7 @@
 import logging
 import posixpath
 
+from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import UploadedFile
 from django.http import HttpRequest, HttpResponse, JsonResponse
@@ -9,6 +10,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_safe
 
+from core.images import InvalidImageError, normalized_png
 from core.permissions import ASTRA_ADD_SEND_MAIL, json_permission_required, page_permission_required_any
 from core.templated_email import MAIL_IMAGES_DIR
 from core.views_utils import json_error, json_get_only, json_post_only
@@ -41,31 +43,21 @@ def _join_under_prefix(*parts: str) -> str:
     return joined
 
 
-def _iter_image_keys(*, base_dir: str) -> list[str]:
-    keys: list[str] = []
-
-    def walk(dir_path: str) -> None:
-        subdirs, files = default_storage.listdir(dir_path)
-        for name in files:
-            keys.append(posixpath.join(dir_path, name))
-        for subdir in subdirs:
-            walk(posixpath.join(dir_path, subdir))
-
-    walk(base_dir)
-    return sorted(keys)
-
-
 def _store_uploaded_image(upload: UploadedFile, *, upload_path: str, overwrite: bool) -> str | None:
-    """Store one picked file under the mail-images prefix; returns why it was refused, or None."""
+    """Store the picked file under the mail-images prefix; returns why it was refused, or None."""
     filename = posixpath.basename(str(upload.name or "").strip())
     if not filename:
         return "A file without a name was skipped."
 
-    if not str(upload.content_type or "").strip().lower().startswith("image/"):
-        return f"{filename}: only image uploads are allowed."
-
     try:
-        key = _join_under_prefix(MAIL_IMAGES_DIR,upload_path, filename)
+        png = normalized_png(upload)
+    except InvalidImageError as error:
+        return f"{filename}: {error}"
+
+    # The key's extension decides the Content-Type S3 serves, so it must match the re-encoded bytes.
+    key_name = f"{posixpath.splitext(filename)[0]}.png"
+    try:
+        key = _join_under_prefix(MAIL_IMAGES_DIR, upload_path, key_name)
     except ValueError:
         return f"{filename}: invalid upload path."
 
@@ -77,7 +69,7 @@ def _store_uploaded_image(upload: UploadedFile, *, upload_path: str, overwrite: 
 
     if key_exists:
         if not overwrite:
-            return f"{filename}: already exists (enable overwrite to replace it)."
+            return f"{key_name}: already exists (enable overwrite to replace it)."
         try:
             default_storage.delete(key)
         except Exception as e:
@@ -85,7 +77,7 @@ def _store_uploaded_image(upload: UploadedFile, *, upload_path: str, overwrite: 
             return f"{filename}: failed to delete existing file."
 
     try:
-        default_storage.save(key, upload)
+        default_storage.save(key, ContentFile(png))
     except Exception as e:
         logging.exception(f"Failed to upload image {filename}: {e}")
         return f"{filename}: failed to upload."
@@ -100,28 +92,31 @@ def email_images_upload_api(request: HttpRequest) -> JsonResponse:
     except ValueError:
         return JsonResponse({"ok": False, "errors": {"upload_path": ["Upload path must not contain '..'."]}}, status=400)
 
-    files = request.FILES.getlist("files")
-    if not files:
-        return JsonResponse({"ok": False, "errors": {"files": ["Choose one or more files to upload."]}}, status=400)
+    # One image per request: the upload field takes a single file, and the proxy body cap assumes it.
+    files = request.FILES.getlist("file")
+    if len(files) != 1:
+        message = "Choose a file to upload." if not files else "Upload one image at a time."
+        return JsonResponse({"ok": False, "errors": {"file": [message]}}, status=400)
 
-    overwrite = str(request.POST.get("overwrite") or "").strip() == "1"
-    refusals = [
-        refusal
-        for upload in files
-        if (refusal := _store_uploaded_image(upload, upload_path=upload_path, overwrite=overwrite)) is not None
-    ]
-    uploaded = len(files) - len(refusals)
-    if refusals:
-        # Each file is stored on its own, so the ones that went through are reported too.
-        return JsonResponse({"ok": False, "uploaded": uploaded, "errors": {"files": refusals}}, status=400)
-    return JsonResponse({"ok": True, "uploaded": uploaded})
+    refusal = _store_uploaded_image(
+        files[0], upload_path=upload_path, overwrite=str(request.POST.get("overwrite") or "").strip() == "1"
+    )
+    if refusal is not None:
+        return JsonResponse({"ok": False, "errors": {"file": [refusal]}}, status=400)
+    return JsonResponse({"ok": True})
 
 
 @json_post_only
 @json_permission_required(ASTRA_ADD_SEND_MAIL)
 def email_images_delete_api(request: HttpRequest) -> JsonResponse:
-    key = str(request.POST.get("key") or "").strip().lstrip("/")
-    if not key.startswith(_MAIL_IMAGES_PREFIX):
+    raw_key = str(request.POST.get("key") or "").strip().lstrip("/")
+    if not raw_key.startswith(_MAIL_IMAGES_PREFIX):
+        return json_error("Invalid image key.", status=400)
+
+    # S3 storage collapses ".." segments, so a key must be resolved here before it can leave the prefix.
+    try:
+        key = _join_under_prefix(MAIL_IMAGES_DIR, _normalize_relative_path(raw_key.removeprefix(_MAIL_IMAGES_PREFIX)))
+    except ValueError:
         return json_error("Invalid image key.", status=400)
 
     default_storage.delete(key)
@@ -145,20 +140,19 @@ def email_images(request: HttpRequest) -> HttpResponse:
 @json_get_only
 @json_permission_required(ASTRA_ADD_SEND_MAIL)
 def email_images_detail_api(request: HttpRequest) -> JsonResponse:
-    images: list[dict[str, object]] = []
-    for key in _iter_image_keys(base_dir=MAIL_IMAGES_DIR):
-        modified_dt = default_storage.get_modified_time(key)
-        if timezone.is_naive(modified_dt):
-            modified_dt = timezone.make_aware(modified_dt, timezone=timezone.utc)
-        images.append(
-            {
-                "key": key,
-                "relative_key": key.removeprefix(_MAIL_IMAGES_PREFIX),
-                "url": default_storage.url(key),
-                "size_bytes": int(default_storage.size(key)),
-                "modified_at": timezone.localtime(modified_dt).isoformat(),
-            }
-        )
+    # One ListObjectsV2 call already carries size and mtime; size()/get_modified_time() would HEAD each object.
+    summaries = sorted(default_storage.bucket.objects.filter(Prefix=_MAIL_IMAGES_PREFIX), key=lambda obj: obj.key)
+    images: list[dict[str, object]] = [
+        {
+            "key": obj.key,
+            "relative_key": obj.key.removeprefix(_MAIL_IMAGES_PREFIX),
+            "url": default_storage.url(obj.key),
+            "size_bytes": obj.size,
+            "modified_at": timezone.localtime(obj.last_modified).isoformat(),
+        }
+        for obj in summaries
+        if not obj.key.endswith("/")
+    ]
 
     return JsonResponse(
         {

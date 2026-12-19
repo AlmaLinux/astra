@@ -5,7 +5,6 @@ import ConfirmModal from "../shared/components/ConfirmModal.vue";
 import FormField from "../shared/components/FormField.vue";
 import { formatUtcDateTime } from "../shared/dateFormatting";
 import { postForm } from "../shared/http";
-import { plural } from "../shared/plural";
 import { fetchMailImagesPayload, type MailImageItem, type MailImagesBootstrap, type MailImagesPayload } from "./types";
 
 const props = defineProps<{
@@ -31,17 +30,13 @@ async function loadPayload(): Promise<void> {
 async function upload(event: Event): Promise<void> {
   const form = event.target as HTMLFormElement;
   busy.value = true;
-  const result = await postForm<{ uploaded?: number }>(props.bootstrap.uploadUrl, new FormData(form));
+  const result = await postForm(props.bootstrap.uploadUrl, new FormData(form));
   busy.value = false;
   uploadErrors.value = result.errors;
   errorMessages.value = result.error ? [result.error] : [];
-  // A partly refused upload still stored the other files.
-  const uploaded = result.data?.uploaded ?? 0;
-  successMessage.value = uploaded > 0 ? `Uploaded ${uploaded} ${plural(uploaded, "image")}.` : "";
+  successMessage.value = result.ok ? "Uploaded image." : "";
   if (result.ok) {
     form.reset();
-  }
-  if (uploaded > 0) {
     await loadPayload();
   }
 }
@@ -123,15 +118,14 @@ onMounted(loadPayload);
                 <template #help>Stored under <code>{{ payload.mailImagesPrefix }}</code>. Do not include <code>..</code>.</template>
               </FormField>
 
-              <FormField class="col-md-5" label="Files" input-id="mail-images-upload-files" :errors="uploadErrors.files">
+              <FormField class="col-md-5" label="File" input-id="mail-images-upload-files" :errors="uploadErrors.file">
                 <input
                   id="mail-images-upload-files"
                   type="file"
                   class="form-control"
-                  :class="{ 'is-invalid': uploadErrors.files }"
-                  name="files"
-                  multiple
-                  accept="image/*"
+                  :class="{ 'is-invalid': uploadErrors.file }"
+                  name="file"
+                  accept="image/png,image/jpeg,image/gif,image/webp"
                 >
               </FormField>
 
