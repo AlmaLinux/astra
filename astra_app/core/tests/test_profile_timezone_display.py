@@ -17,19 +17,7 @@ class ProfileTimezoneDisplayTests(TestCase):
         request = factory.get("/")
         request_with_session(request)
 
-        setattr(
-            request,
-            "user",
-            cast(
-                Any,
-                SimpleNamespace(
-                    is_authenticated=True,
-                    get_username=lambda: "alice",
-                    username="alice",
-                    email="a@example.org",
-                ),
-            ),
-        )
+        request.user = cast(Any, SimpleNamespace(is_authenticated=True, get_username=lambda: "alice", username="alice", email="a@example.org"))
 
         fake_user = FreeIPAUser(
             "alice",

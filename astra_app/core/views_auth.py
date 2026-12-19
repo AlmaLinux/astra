@@ -256,8 +256,7 @@ def _load_password_reset_confirm_state(
 
     try:
         has_otp = bool(FreeIPAUser.otp_tokens(username))
-    except Exception:
-        # The OTP field only appears when tokens are known to exist; FreeIPA rejects a missing OTP anyway.
+    except Exception:  # noqa: BLE001  the OTP field only appears when tokens are known; FreeIPA rejects a missing OTP anyway
         logger.debug("Password reset: OTP token lookup failed username=%s", username, exc_info=True)
         has_otp = False
 
@@ -755,11 +754,7 @@ def password_expired(request: HttpRequest) -> HttpResponse:
     if request.user.is_authenticated:
         return redirect("home")
 
-    initial_username = None
-    try:
-        initial_username = request.session.get("_freeipa_pwexp_username")
-    except Exception:
-        initial_username = None
+    initial_username = request.session.get("_freeipa_pwexp_username")
 
     form = ExpiredPasswordChangeForm(request.POST or None, initial={"username": initial_username} if initial_username else None)
     if request.method == "POST" and form.is_valid():

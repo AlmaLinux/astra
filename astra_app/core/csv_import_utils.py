@@ -35,7 +35,7 @@ def get_result_attr[T](result: Any, attr_name: str, default: T) -> Any | T:
     # are missing or raise during access depending on the execution path.
     try:
         value = getattr(result, attr_name)
-    except Exception:
+    except Exception:  # noqa: BLE001  duck-typed result attributes may raise anything; the default is the contract
         return default
     return default if value is None else value
 
@@ -44,7 +44,7 @@ def get_result_totals(result: Any) -> dict[str, Any]:
     totals = get_result_attr(result, "totals", {})
     try:
         return dict(totals or {})
-    except Exception:
+    except (TypeError, ValueError):
         return {}
 
 
@@ -231,7 +231,7 @@ def extract_csv_headers_from_uploaded_file(uploaded: UploadedFile) -> list[str]:
 
     try:
         dialect = csv.Sniffer().sniff(text, delimiters=",;\t|")
-    except Exception:
+    except csv.Error:
         dialect = csv.excel
 
     reader = csv.reader(io.StringIO(text, newline=""), dialect)
@@ -480,7 +480,7 @@ class MembershipCSVImportMixin(CSVImportResourceMixin):
             # Error objects differ across import-export versions.
             try:
                 identity = self._row_error_identity(getattr(error, "row", None))
-            except Exception:
+            except Exception:  # noqa: BLE001  only labels an error line in the log; never fail the report for it
                 identity = ""
             resource_logger.error(
                 "%s: row exception row=%s %s exc=%r\n%s",

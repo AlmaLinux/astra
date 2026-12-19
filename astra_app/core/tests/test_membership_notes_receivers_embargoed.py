@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 from django.conf import settings
 from django.core.cache import cache
+from django.dispatch import Signal
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
@@ -76,9 +77,8 @@ class MembershipNotesReceiversEmbargoedTests(TestCase):
             membership_type_id="organization",
         )
 
-    def _count_receivers_with_dispatch_uid(self, *, signal: object, dispatch_uid: str) -> int:
-        signal_receivers = getattr(signal, "receivers")
-        return sum(1 for receiver_entry in signal_receivers if receiver_entry[0][0] == dispatch_uid)
+    def _count_receivers_with_dispatch_uid(self, *, signal: Signal, dispatch_uid: str) -> int:
+        return sum(1 for receiver_entry in signal.receivers if receiver_entry[0][0] == dispatch_uid)
 
     def test_user_signal_embargo_match_creates_note(self) -> None:
         request = self._create_user_request(username="alice")

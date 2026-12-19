@@ -1,4 +1,4 @@
-
+import logging
 from typing import override
 
 from django import forms
@@ -24,7 +24,9 @@ from core.forms_security import (
 from core.freeipa.user import FreeIPAUser
 from core.views_utils import _normalize_str
 
-_RATE_LIMITED_MESSAGE = "Too many login attempts. Please try again later."
+logger = logging.getLogger(__name__)
+
+_RATE_LIMITED_MESSAGE ="Too many login attempts. Please try again later."
 
 
 class FreeIPAAuthenticationForm(_StyledFormMixin, AuthenticationForm):
@@ -75,7 +77,8 @@ class FreeIPAAuthenticationForm(_StyledFormMixin, AuthenticationForm):
             # the OTP belongs on the password. A failed lookup is treated as "has tokens" (fail closed).
             try:
                 has_tokens = bool(FreeIPAUser.otp_tokens(uid))
-            except Exception:
+            except Exception:  # noqa: BLE001  logged; fails closed by assuming the account has tokens
+                logger.warning("Login: OTP token lookup failed uid=%s", uid, exc_info=True)
                 has_tokens = True
             if has_tokens:
                 self.cleaned_data["password"] = f"{password}{otp}"

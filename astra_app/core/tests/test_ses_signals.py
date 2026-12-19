@@ -1083,7 +1083,7 @@ class SESPostOfficeConcurrencyTests(TransactionTestCase):
                     "raw_message": b"{}",
                 }
                 handler(**kwargs)
-            except BaseException as exc:  # pragma: no cover - assertion surfaced below
+            except BaseException as exc:  # noqa: BLE001  # pragma: no cover - handed to the main thread, which asserts on it
                 errors.put(exc)
             finally:
                 close_old_connections()

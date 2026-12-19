@@ -62,50 +62,45 @@ class FreeIPAAuthBackend(BaseBackend):
         except exceptions.PasswordExpired:
             logger.debug("authenticate: password expired username=%s", username)
             if request is not None:
-                setattr(request, "_freeipa_password_expired", True)
+                request._freeipa_password_expired = True
                 request.session["_freeipa_pwexp_username"] = normalized_username
             return None
         except exceptions.UserLocked:
             logger.debug("authenticate: user locked username=%s", username)
             if request is not None:
-                setattr(request, "_freeipa_auth_error", "Your account is locked. Please contact support.")
+                request._freeipa_auth_error = "Your account is locked. Please contact support."
             return None
         except exceptions.KrbPrincipalExpired:
             logger.debug("authenticate: principal expired username=%s", username)
             if request is not None:
-                setattr(request, "_freeipa_auth_error", "Your account credentials have expired. Please contact support.")
+                request._freeipa_auth_error = "Your account credentials have expired. Please contact support."
             return None
         except exceptions.InvalidSessionPassword:
             logger.debug("authenticate: invalid session password username=%s", username)
             if request is not None:
-                setattr(request, "_freeipa_auth_error", "Invalid username or password.")
-                setattr(request, "_freeipa_password_rejected", True)
+                request._freeipa_auth_error = "Invalid username or password."
+                request._freeipa_password_rejected = True
             return None
         except exceptions.Denied:
             logger.debug("authenticate: denied username=%s", username)
             if request is not None:
-                setattr(request, "_freeipa_auth_error", "Login denied.")
+                request._freeipa_auth_error = "Login denied."
             return None
         except exceptions.Unauthorized:
             logger.debug("authenticate: unauthorized username=%s", username)
             if request is not None:
-                setattr(request, "_freeipa_auth_error", "Invalid username or password.")
-                setattr(request, "_freeipa_password_rejected", True)
+                request._freeipa_auth_error = "Invalid username or password."
+                request._freeipa_password_rejected = True
             return None
         except exceptions.BadRequest as e:
             logger.warning("authenticate: bad request username=%s error=%s", username, e)
             if request is not None:
-                setattr(request, "_freeipa_auth_error", "Login failed due to a FreeIPA error.")
+                request._freeipa_auth_error = "Login failed due to a FreeIPA error."
             return None
         except FREEIPA_AVAILABILITY_ERRORS:
             logger.warning("authenticate: FreeIPA unavailable username=%s", username)
             if request is not None:
-                setattr(
-                    request,
-                    "_freeipa_auth_error",
-                    "We cannot sign you in right now because AlmaLinux Accounts is temporarily unavailable. "
-                    "Please try again in a few minutes.",
-                )
+                request._freeipa_auth_error = "We cannot sign you in right now because AlmaLinux Accounts is temporarily unavailable. " "Please try again in a few minutes."
             return None
         except Exception:
             logger.exception(
@@ -114,7 +109,7 @@ class FreeIPAAuthBackend(BaseBackend):
                 extra=current_exception_log_fields(),
             )
             if request is not None:
-                setattr(request, "_freeipa_auth_error", "Login failed due to an internal error.")
+                request._freeipa_auth_error = "Login failed due to an internal error."
             return None
 
     def get_user(self, user_id):

@@ -89,7 +89,7 @@ def decompose_full_address_with_photon(
             else:
                 payload = {}
             break
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001  a geocoder failure is retried, logged and then reported as no match
             last_error = exc
             logger.warning(
                 "Photon geocoding attempt failed query=%r attempt=%d/%d error=%s",

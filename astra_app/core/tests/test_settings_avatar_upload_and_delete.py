@@ -116,7 +116,10 @@ class SettingsAvatarUploadAndDeleteTests(TestCase):
 
     @override_settings(**_LOCAL_AVATAR_SETTINGS)
     def test_avatar_delete_reports_storage_failure(self) -> None:
-        with patch("core.views_settings.default_storage.delete", side_effect=OSError("storage down")):
+        with (
+            patch("core.views_settings.default_storage.delete", side_effect=OSError("storage down")),
+            self.assertLogs("core.views_settings", "ERROR"),
+        ):
             response = self._delete(self._auth_user())
 
         self.assertEqual(response.status_code, 500)

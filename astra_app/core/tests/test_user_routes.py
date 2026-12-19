@@ -309,7 +309,7 @@ class LoginRedirectTests(TestCase):
     def test_freeipa_login_view_redirects_to_canonical_user_profile_url(self) -> None:
         factory = RequestFactory()
         request = factory.get("/login/")
-        setattr(request, "user", cast(Any, SimpleNamespace(get_username=lambda: "alice")))
+        request.user = cast(Any, SimpleNamespace(get_username=lambda: "alice"))
 
         view = FreeIPALoginView()
         view.request = request

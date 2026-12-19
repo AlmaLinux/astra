@@ -240,7 +240,7 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
                 row_decision = self._decision_for_row(row)
                 decision = row_decision.decision
                 reason = row_decision.reason
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001  logged with logger.exception just below
                 reason = f"diagnostics failed: {exc!r}"
 
             logger.exception(
@@ -262,7 +262,7 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
 
         try:
             self._csv_total_records = len(dataset)
-        except Exception:
+        except TypeError:
             self._csv_total_records = 0
         self._matched_by_email = 0
         self._matched_by_name = 0
@@ -950,11 +950,11 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
         matched_total = self._matched_by_email + self._matched_by_name
         total = int(self._csv_total_records or 0)
         percent = round((matched_total / total) * 100.0, 1) if total > 0 else 0.0
-        setattr(result, "csv_total_records", total)
-        setattr(result, "matched_by_email", int(self._matched_by_email))
-        setattr(result, "matched_by_name", int(self._matched_by_name))
-        setattr(result, "matched_total", int(matched_total))
-        setattr(result, "matched_total_percent", float(percent))
+        result.csv_total_records = total
+        result.matched_by_email = int(self._matched_by_email)
+        result.matched_by_name = int(self._matched_by_name)
+        result.matched_total = int(matched_total)
+        result.matched_total_percent = float(percent)
 
         self._log_import_result(result, dry_run=bool(kwargs.get("dry_run")))
         if not self._unmatched:

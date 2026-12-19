@@ -260,8 +260,7 @@ def _account_blocked(request: HttpRequest, uid: str) -> bool:
         return True
     try:
         user = FreeIPAUser.get(uid, respect_privacy=False)
-    except Exception:
-        # Fail closed; FreeIPAUser.get has already logged it.
+    except Exception:  # noqa: BLE001  fail closed; FreeIPAUser.get has already logged it
         return True
     if user is None or normalize_last_password_change(user.last_password_change) != device.last_password_change:
         return True

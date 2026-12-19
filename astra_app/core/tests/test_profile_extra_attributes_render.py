@@ -16,20 +16,7 @@ class ProfileExtraAttributesRenderTests(TestCase):
         factory = RequestFactory()
         request = factory.get(reverse("api-user-profile-detail", args=["alice"]))
 
-        setattr(
-            request,
-            "user",
-            cast(
-                Any,
-                SimpleNamespace(
-                    is_authenticated=True,
-                    get_username=lambda: "alice",
-                    username="alice",
-                    email="a@example.org",
-                    groups_list=[],
-                ),
-            ),
-        )
+        request.user = cast(Any, SimpleNamespace(is_authenticated=True, get_username=lambda: "alice", username="alice", email="a@example.org", groups_list=[]))
 
         fake_user = FreeIPAUser(
             "alice",
@@ -103,20 +90,7 @@ class ProfileExtraAttributesRenderTests(TestCase):
         factory = RequestFactory()
         request = factory.get(reverse("api-user-profile-detail", args=["alice"]))
 
-        setattr(
-            request,
-            "user",
-            cast(
-                Any,
-                SimpleNamespace(
-                    is_authenticated=True,
-                    get_username=lambda: "alice",
-                    username="alice",
-                    email="a@example.org",
-                    groups_list=[],
-                ),
-            ),
-        )
+        request.user = cast(Any, SimpleNamespace(is_authenticated=True, get_username=lambda: "alice", username="alice", email="a@example.org", groups_list=[]))
 
         bsky_url = "bsky.social./profile/alice.test"
         bsky_subdomain_url = "alice.bsky.social"
@@ -178,20 +152,7 @@ class ProfileExtraAttributesRenderTests(TestCase):
         factory = RequestFactory()
         request = factory.get(reverse("api-user-profile-detail", args=["alice"]))
 
-        setattr(
-            request,
-            "user",
-            cast(
-                Any,
-                SimpleNamespace(
-                    is_authenticated=True,
-                    get_username=lambda: "alice",
-                    username="alice",
-                    email="a@example.org",
-                    groups_list=[],
-                ),
-            ),
-        )
+        request.user = cast(Any, SimpleNamespace(is_authenticated=True, get_username=lambda: "alice", username="alice", email="a@example.org", groups_list=[]))
 
         fake_user = FreeIPAUser(
             "alice",
@@ -230,20 +191,7 @@ class ProfileExtraAttributesRenderTests(TestCase):
         factory = RequestFactory()
         request = factory.get(reverse("api-user-profile-detail", args=["alice"]))
 
-        setattr(
-            request,
-            "user",
-            cast(
-                Any,
-                SimpleNamespace(
-                    is_authenticated=True,
-                    get_username=lambda: "alice",
-                    username="alice",
-                    email="a@example.org",
-                    groups_list=[],
-                ),
-            ),
-        )
+        request.user = cast(Any, SimpleNamespace(is_authenticated=True, get_username=lambda: "alice", username="alice", email="a@example.org", groups_list=[]))
 
         fake_user = FreeIPAUser(
             "alice",

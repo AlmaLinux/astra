@@ -56,7 +56,7 @@ def invalidate_sessions_for_freeipa_username(username: str) -> int:
     for session in Session.objects.filter(expire_date__gte=timezone.now()).iterator():
         try:
             decoded_session = session.get_decoded()
-        except Exception:
+        except Exception:  # noqa: BLE001  one undecodable session must not stop the sweep; logged below
             logger.warning(
                 "Failed to decode session during account deletion invalidation session_key=%s",
                 session.session_key,

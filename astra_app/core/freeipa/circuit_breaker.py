@@ -72,7 +72,7 @@ class _CircuitBreaker:
         """
         try:
             return state_cache.get(self.open_key)
-        except Exception:
+        except Exception:  # noqa: BLE001  the breaker's own state store is best-effort; logging every call would flood on a cache outage
             return None
 
     def is_open(self) -> bool:
@@ -95,7 +95,7 @@ class _CircuitBreaker:
         try:
             if not state_cache.add(self._probe_key, True, timeout=self.cooldown_seconds()):
                 return False
-        except Exception:
+        except Exception:  # noqa: BLE001  state store is best-effort (see _open_until); let the request probe
             return True
 
         self._needs_reset.set()
@@ -110,7 +110,7 @@ class _CircuitBreaker:
         cooldown = self.cooldown_seconds()
         try:
             state_cache.set(self.open_key, time.time() + cooldown, timeout=cooldown + _HALF_OPEN_RETENTION_SECONDS)
-        except Exception:
+        except Exception:  # noqa: BLE001  state store is best-effort (see _open_until)
             return
 
         self._needs_reset.set()
@@ -135,7 +135,7 @@ class _CircuitBreaker:
         try:
             was_open = state_cache.get(self.open_key) is not None
             state_cache.delete_many([self.failures_key, self.open_key, self._probe_key])
-        except Exception:
+        except Exception:  # noqa: BLE001  state store is best-effort (see _open_until); retried on the next success
             self._needs_reset.set()
             return
 
@@ -149,7 +149,7 @@ class _CircuitBreaker:
             if open_until is None:
                 state_cache.add(self.failures_key, 0, timeout=self.cooldown_seconds())
                 failures = int(state_cache.incr(self.failures_key))
-        except Exception:
+        except Exception:  # noqa: BLE001  state store is best-effort (see _open_until)
             return
 
         # A failure once the cooldown has passed is the probe failing: reopen at once.

@@ -208,7 +208,7 @@ def parse_invitation_csv(content: str, *, max_rows: int) -> list[dict[str, str]]
     sample = raw[:64 * 1024]
     try:
         dialect = csv.Sniffer().sniff(sample, delimiters=",;\t|")
-    except Exception:
+    except csv.Error:
         dialect = csv.excel
 
     reader = csv.reader(io.StringIO(raw, newline=""), dialect)

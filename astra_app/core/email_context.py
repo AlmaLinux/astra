@@ -44,7 +44,7 @@ def user_email_context(
     if user is None and username:
         try:
             user = FreeIPAUser.get(username, respect_privacy=respect_privacy)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001  the email still goes out, with degraded context
             logger.warning(
                 "Email context degraded due to FreeIPA lookup failure",
                 extra={

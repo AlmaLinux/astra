@@ -166,7 +166,7 @@ def _compute_retention_cohort_12m(
     now_utc = now.astimezone(datetime.UTC)
     cohorts: dict[str, dict[str, int]] = {}
 
-    for username, user_events in events_by_username.items():
+    for user_events in events_by_username.values():
         approvals = [event for event in user_events if event.action == MembershipLog.Action.approved]
         if not approvals:
             continue

@@ -14,7 +14,12 @@ extend-exclude = [
 [lint]
 # Start with a conservative ruleset that still catches real bugs and
 # modernizes syntax.
-select = ["E", "F", "I", "UP"]
+select = [
+  "E", "F", "I", "UP",
+  # bugbear, blind/silent exception handlers and naive datetimes: handlers that swallow errors
+  # hide failures on integrity and security paths, so each one logs, narrows or carries a noqa reason.
+  "B", "BLE001", "S110", "S112", "DTZ",
+]
 ignore = [
   # Let formatting/line-wrapping be handled separately.
   "E501",
@@ -27,4 +32,5 @@ known-first-party = ["core", "config"]
 # Tests intentionally use simple fixtures/mocks that can trip some rules.
 "astra_app/core/tests/**/*.py" = [
   "E731", # lambda assignment (common in tests)
+  "DTZ001", # fixtures build naive datetimes and then localize them, or compare dates only
 ]

@@ -713,7 +713,7 @@ def activate(request: HttpRequest) -> HttpResponse:
                     "Your account has been created, but the password you chose does not comply with policy and has been set as expired. Please log in and change it.",
                 )
                 return redirect("login")
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001  logged; the account exists, so the user is told to change the password after login
                 logger.warning("Activation password unexpire step failed username=%s error=%s", username, e)
                 messages.warning(
                     request,

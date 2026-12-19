@@ -1152,7 +1152,7 @@ def post_mattermost_payload(
             timeout=settings.MATTERMOST_WEBHOOK_TIMEOUT_SECONDS,
             allow_redirects=False,
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001  returned to the caller as a sanitized delivery failure
         return False, None, _sanitize_error(exc), type(exc).__name__, None
 
     if response.status_code < 200 or response.status_code >= 300:

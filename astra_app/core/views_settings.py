@@ -178,7 +178,7 @@ def _apply_attr_changes(
         return blocked
     try:
         skipped, applied = _update_user_attrs(username, addattrs=addattrs, setattrs=setattrs, delattrs=delattrs)
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001  _update_failed_response logs it and answers with an error
         return _update_failed_response(error, label=label, username=username)
     if applied and security_notice is not None:
         send_account_security_notice(username=username, change=security_notice)
@@ -234,7 +234,7 @@ def _detect_avatar_provider(user: object, *, size: int = 140) -> tuple[str | Non
 
         try:
             url = str(get_url(user, size, size)).strip()
-        except Exception:
+        except Exception:  # noqa: BLE001  logged; a failing provider falls through to the next one
             # A provider that fails (e.g. Libravatar DNS) falls through to the next one.
             logger.warning("Avatar provider %s failed", provider_path, exc_info=True)
             continue
@@ -276,7 +276,7 @@ def _invalidate_avatar_cache(user: object) -> None:
         from avatar.utils import invalidate_cache
 
         invalidate_cache(user)
-    except Exception:
+    except Exception:  # noqa: BLE001  logged; must not block the avatar change
         # Cache keys depend on the django-avatar runtime; a failure must not block the avatar change.
         logger.warning("Avatar cache invalidation failed", exc_info=True)
 
@@ -756,7 +756,7 @@ def _build_settings_payload(request: HttpRequest, *, fu: FreeIPAUser) -> dict[st
 
     try:
         raw_otp_tokens = FreeIPAUser.otp_tokens(username)
-    except Exception:
+    except Exception:  # noqa: BLE001  logged; the other settings tabs stay usable
         # The rest of the settings stay usable; the security tab then lists no tokens.
         logger.warning("Settings: OTP token lookup failed username=%s", username, exc_info=True)
         raw_otp_tokens = []
@@ -777,7 +777,7 @@ def _build_settings_payload(request: HttpRequest, *, fu: FreeIPAUser) -> dict[st
 
     try:
         show_agreements_tab = has_enabled_agreements()
-    except Exception:
+    except Exception:  # noqa: BLE001  logged; the page renders without the agreements tab
         logger.warning("Settings: agreements check failed username=%s", username, exc_info=True)
         show_agreements_tab = False
 
@@ -797,7 +797,7 @@ def _build_settings_payload(request: HttpRequest, *, fu: FreeIPAUser) -> dict[st
                     raise Http404("Agreement not found")
         except Http404:
             raise
-        except Exception:
+        except Exception:  # noqa: BLE001  logged; the page renders without the agreements tab
             logger.warning("Settings: agreements lookup failed username=%s", username, exc_info=True)
             show_agreements_tab = False
             agreements = []
@@ -1048,7 +1048,7 @@ def settings_profile_api(request: HttpRequest) -> JsonResponse:
             setattrs=setattrs,
             delattrs=delattrs,
         )
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001  _update_failed_response logs it and answers with an error
         return _update_failed_response(error, label="profile", username=username)
 
     if applied and new_country and old_country != new_country and country_attr not in skipped:
@@ -1128,7 +1128,7 @@ def settings_emails_api(request: HttpRequest) -> JsonResponse:
             _send_email_validation_email(
                 username=username, name=fu.full_name, attr=attr, email_to_validate=address,
             )
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001  _update_failed_response logs it and answers with an error
         return _update_failed_response(error, label="email settings", username=username)
 
     # Only addresses applied right here (already verified ones); the others are announced once validated.
@@ -1298,7 +1298,7 @@ def settings_agreement_sign_api(request: HttpRequest) -> JsonResponse:
         # A failed add (e.g. racing a double submit) is only "already signed" if FreeIPA now lists the user.
         try:
             refreshed_agreement = FreeIPAFASAgreement.get(cn)
-        except Exception:
+        except Exception:  # noqa: BLE001  the original failure is logged below
             refreshed_agreement = None
         if refreshed_agreement is not None and username in refreshed_agreement.users:
             return already_signed
@@ -1367,6 +1367,9 @@ def settings_otp_confirm_api(request: HttpRequest) -> JsonResponse:
             ),
         )
     except Exception as error:
+        logger.exception(
+            "Failed to create OTP token username=%s", get_username(request), extra=exception_log_fields(error)
+        )
         if settings.DEBUG and not isinstance(error, exceptions.FreeIPAError):
             return json_error(f"Cannot create the token (debug): {error}", status=502)
         return json_error("Cannot create the token.", status=502)
@@ -1500,8 +1503,7 @@ def settings_avatar_upload_api(request: HttpRequest) -> JsonResponse:
     # auto-rename on collisions (e.g. FileSystemStorage).
     try:
         default_storage.delete(key)
-    except Exception:
-        # The save below overwrites or reports the real storage problem.
+    except Exception:  # noqa: BLE001  logged; the save below overwrites or reports the real storage problem
         logger.warning("Removing the previous avatar failed key=%s", key, exc_info=True)
 
     default_storage.save(key, ContentFile(png_bytes, name="avatar.png"))
@@ -1515,6 +1517,7 @@ def settings_avatar_delete_api(request: HttpRequest) -> JsonResponse:
     try:
         default_storage.delete(key)
     except Exception:
+        logger.exception("Failed to delete avatar key=%s", key, extra=current_exception_log_fields())
         return json_error("Failed to delete avatar.", status=500)
 
     _invalidate_avatar_cache(request.user)

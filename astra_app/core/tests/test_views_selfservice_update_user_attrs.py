@@ -147,7 +147,7 @@ class UpdateUserAttrsTests(TestCase):
 
     def test_unexpected_user_mod_failure_logs_exception_fields(self) -> None:
         client = Mock()
-        error = Exception("an internal error has occurred")
+        error = RuntimeError("an internal error has occurred")
         client.user_mod.side_effect = [error]
 
         with (
@@ -159,7 +159,7 @@ class UpdateUserAttrsTests(TestCase):
             # The retry wrapper is the single place FreeIPA failures are logged.
             patch("core.freeipa.client.logger") as client_logger,
         ):
-            with self.assertRaises(Exception):
+            with self.assertRaises(RuntimeError):
                 ipa_user_attrs._update_user_attrs(
                     "alice",
                     setattrs=["fasTimezone=UTC"],
@@ -172,9 +172,9 @@ class UpdateUserAttrsTests(TestCase):
         self.assertEqual(
             warning_kwargs["extra"],
             {
-                "error_type": "Exception",
+                "error_type": "RuntimeError",
                 "error_message": "an internal error has occurred",
-                "error_repr": "Exception('an internal error has occurred')",
+                "error_repr": "RuntimeError('an internal error has occurred')",
                 "error_args": "('an internal error has occurred',)",
             },
         )

@@ -26,7 +26,7 @@ def safe_cache_preview(value: Any, *, max_chars: int) -> Any:
             text = json.dumps(value, sort_keys=True, default=str)
         else:
             text = str(value)
-    except Exception:
+    except Exception:  # noqa: BLE001  a debug preview of an arbitrary cached object falls back to repr()
         text = repr(value)
 
     if max_chars > 0 and len(text) > max_chars:

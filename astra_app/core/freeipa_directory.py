@@ -96,7 +96,7 @@ def _user_find_rows(**kwargs: object) -> list[dict[str, object]]:
             FreeIPAUser.get_client,
             lambda client: client.user_find(o_all=False, o_no_members=True, o_timelimit=0, **kwargs),
         )
-    except Exception:
+    except Exception:  # noqa: BLE001  the retry wrapper logged it; the directory search degrades to no rows
         return []
     rows = result.get("result") if isinstance(result, dict) else None
     return rows if isinstance(rows, list) else []

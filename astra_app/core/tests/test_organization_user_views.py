@@ -1060,7 +1060,7 @@ class OrganizationUserViewsTests(TestCase):
         request.session.save()
         request.session["_freeipa_username"] = "bob"
         request.session.save()
-        setattr(request, "_messages", FallbackStorage(request))
+        request._messages = FallbackStorage(request)
         request.user = SimpleNamespace(
             is_authenticated=True,
             get_username=lambda: "bob",

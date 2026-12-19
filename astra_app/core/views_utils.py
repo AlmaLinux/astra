@@ -170,7 +170,7 @@ def try_get_username_from_user(user: object) -> str:
     if hasattr(user, "username"):
         try:
             username_obj = user.username
-        except Exception:
+        except Exception:  # noqa: BLE001  best-effort lookup on duck-typed users (template tags, test doubles)
             username_obj = ""
         username = normalize_freeipa_name(username_obj)
         if username:
@@ -179,12 +179,12 @@ def try_get_username_from_user(user: object) -> str:
     if hasattr(user, "get_username"):
         try:
             username_func = user.get_username
-        except Exception:
+        except Exception:  # noqa: BLE001  best-effort lookup on duck-typed users
             username_func = None
         if callable(username_func):
             try:
                 username = normalize_freeipa_name(username_func())
-            except Exception:
+            except Exception:  # noqa: BLE001  best-effort lookup on duck-typed users
                 username = ""
             if username:
                 return username
@@ -216,9 +216,7 @@ def settings_context(active_tab: str, *, show_agreements_tab: bool | None = None
     if show_agreements_tab is None:
         try:
             show_agreements_tab = has_enabled_agreements()
-        except Exception:
-            # Dedicated settings sub-pages should still render even if FreeIPA-backed
-            # agreement discovery is temporarily unavailable.
+        except Exception:  # noqa: BLE001  settings sub-pages still render while agreement discovery is unavailable
             show_agreements_tab = False
 
     visible_tabs = list(get_settings_tabs(show_agreements_tab=show_agreements_tab))

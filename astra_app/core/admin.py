@@ -624,7 +624,7 @@ def _override_post_office_log_admin():
     try:
         from post_office.admin import LogAdmin as PostOfficeLogAdmin
         from post_office.models import Log
-    except Exception:
+    except ImportError:
         return
 
     class ReadOnlyAddLogAdmin(ReadOnlyModelAdmin, PostOfficeLogAdmin):
@@ -649,7 +649,7 @@ def _override_post_office_email_admin() -> None:
         from post_office.admin import AttachmentInline
         from post_office.admin import EmailAdmin as PostOfficeEmailAdmin
         from post_office.models import Email
-    except Exception:
+    except ImportError:
         return
 
     _ELECTION_EMAIL_REDACTED = "Hidden: election emails carry voting credentials and ballot receipts."
@@ -728,7 +728,7 @@ def _override_post_office_email_admin() -> None:
         def get_fieldsets(self, request, obj=None):
             try:
                 fieldsets = super().get_fieldsets(request, obj=obj)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001  the preview needs SMTP; the failure is shown to the admin as a warning
                 messages.warning(request, f"Unable to render email preview: {e}")
 
                 fields: list[object] = [
@@ -772,7 +772,7 @@ def _override_django_ses_admin():
 
     try:
         from django_ses.models import BlacklistedEmail, SESStat
-    except Exception:
+    except ImportError:
         return
 
     class SESStatAdmin(ReadOnlyModelAdmin):
@@ -1312,7 +1312,7 @@ class IPAUserAdmin(FreeIPAModelAdmin):
                         fetched_user = FreeIPAUser.get(username)
                     except exceptions.NotFound:
                         pass
-                    except Exception:
+                    except Exception:  # noqa: BLE001  the change page renders without the FreeIPA extras
                         logger.debug("Admin FreeIPA user lookup failed username=%s", username, exc_info=True)
                     else:
                         if fetched_user is not None:
@@ -1321,7 +1321,7 @@ class IPAUserAdmin(FreeIPAModelAdmin):
                         freeipa_attribute_rows = _freeipa_user_attribute_rows(freeipa)
                     try:
                         has_otp_tokens = bool(FreeIPAUser.otp_tokens(username))
-                    except Exception:
+                    except Exception:  # noqa: BLE001  the change page renders without the OTP flag
                         logger.debug("Admin OTP token lookup failed username=%s", username, exc_info=True)
                         has_otp_tokens = False
 
@@ -1415,7 +1415,7 @@ class IPAUserAdmin(FreeIPAModelAdmin):
         # The retry wrapper logs FreeIPA failures; here they only become admin messages.
         try:
             tokens = [token_id for token in FreeIPAUser.otp_tokens(username) if (token_id := _token_id(token))]
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001  reported to the admin as a message
             self.message_user(request, f"Failed to look up OTP tokens: {e}", level=messages.ERROR)
             return HttpResponseRedirect(reverse("admin:auth_ipauser_change", args=[object_id]))
 
@@ -1429,7 +1429,7 @@ class IPAUserAdmin(FreeIPAModelAdmin):
 
         try:
             _with_freeipa_service_client_retry(FreeIPAUser.get_client, _disable_all)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001  reported to the admin as a message
             self.message_user(request, f"Failed to disable OTP tokens: {e}", level=messages.ERROR)
         else:
             self.message_user(
@@ -1482,7 +1482,7 @@ class IPAUserAdmin(FreeIPAModelAdmin):
         # Persist FAS attributes via user_mod setattr/addattr/delattr.
         try:
             current = FreeIPAUser.get(username)
-        except Exception:
+        except Exception:  # noqa: BLE001  FreeIPAUser.get logged it; fall back to the object being saved
             current = freeipa
 
         if current is not None:
@@ -2844,7 +2844,7 @@ class AccountDeletionRequestAdmin(admin.ModelAdmin):
             deletion_request.status = new_status
             try:
                 deletion_request.save()
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001  reported to the admin as a message
                 self.message_user(request, f"{deletion_request}: {exc}", level=messages.ERROR)
                 continue
 
@@ -2956,7 +2956,7 @@ class AccountDeletionRequestAdmin(admin.ModelAdmin):
                     deletion_request.status = AccountDeletionRequest.Status.approved
                     try:
                         deletion_request.save()
-                    except Exception as exc:
+                    except Exception as exc:  # noqa: BLE001  reported to the admin as a message
                         self.message_user(request, f"{deletion_request}: {exc}", level=messages.ERROR)
                         continue
 
@@ -3005,7 +3005,12 @@ class AccountDeletionRequestAdmin(admin.ModelAdmin):
                         deletion_request,
                         actor_username=actor,
                     )
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001  recorded on the request, logged and shown to the admin below
+                    logger.exception(
+                        "Account deletion execution failed request_id=%s",
+                        deletion_request.pk,
+                        extra=exception_log_fields(exc),
+                    )
                     blocker_codes, _warnings = get_account_deletion_blockers(deletion_request.username)
                     failure_message = str(exc)
                     if blocker_codes:
@@ -3013,7 +3018,7 @@ class AccountDeletionRequestAdmin(admin.ModelAdmin):
                         deletion_request.blocker_codes = blocker_codes
                         try:
                             deletion_request.save(update_fields=["manual_review_required", "blocker_codes", "updated_at"])
-                        except Exception as metadata_exc:
+                        except Exception as metadata_exc:  # noqa: BLE001  appended to the failure message shown below
                             failure_message = f"{failure_message} Blocker metadata update failed: {metadata_exc}"
 
                     self.log_change(request, deletion_request, f"Deletion execution failed: {failure_message}")
@@ -3023,7 +3028,7 @@ class AccountDeletionRequestAdmin(admin.ModelAdmin):
                 deletion_request.status = AccountDeletionRequest.Status.completed
                 try:
                     deletion_request.save()
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001  recorded on the request and shown to the admin below
                     deletion_request.status = AccountDeletionRequest.Status.approved
                     self.log_change(
                         request,
@@ -3338,7 +3343,7 @@ class MattermostWebhookEndpointAdmin(admin.ModelAdmin):
                     f"Test failed: {error}. Ref: {test_ref}.",
                     level=messages.ERROR,
                 )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001  logged below with a sanitized error and shown to the admin
             sanitized_error = mattermost_webhooks._sanitize_error(exc)
             duration_ms = round((time.monotonic() - started_at) * 1000, 1)
             mattermost_webhooks.logger.error(
@@ -3435,7 +3440,7 @@ class BaseCsvImportAdmin(ImportMixin, admin.ModelAdmin):
 
         try:
             headers = list(dataset.headers or [])
-        except Exception:
+        except (TypeError, ValueError):
             headers = []
 
         filtered = Dataset(headers=headers)

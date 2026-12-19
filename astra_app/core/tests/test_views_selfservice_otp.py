@@ -258,11 +258,12 @@ class SettingsOTPViewTests(_SettingsRequestMixin, TestCase):
     def test_otp_confirm_api_reports_freeipa_failure(self):
         add_request, secret = self._enrol()
 
-        response, _client = self._confirm(
-            add_request,
-            {"confirm-code": pyotp.TOTP(secret).now()},
-            add_error=exceptions.FreeIPAError("boom", 500),
-        )
+        with self.assertLogs("core.views_settings", "ERROR"):
+            response, _client = self._confirm(
+                add_request,
+                {"confirm-code": pyotp.TOTP(secret).now()},
+                add_error=exceptions.FreeIPAError("boom", 500),
+            )
 
         self.assertEqual(response.status_code, 502)
         self.assertEqual(self._json(response), {"ok": False, "error": "Cannot create the token."})

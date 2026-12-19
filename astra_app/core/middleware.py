@@ -1,7 +1,7 @@
 import logging
 import time
 from typing import override
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import sentry_sdk
 from django.conf import settings
@@ -57,7 +57,7 @@ def _response_body_size(response: HttpResponse | None) -> str:
 
     try:
         return str(len(response.content))
-    except Exception:
+    except AttributeError:  # streaming responses have no content
         return "-"
 
 
@@ -110,10 +110,7 @@ def _get_freeipa_or_default_user(request):
         return user
 
     # If this is a FreeIPA session, we store the username directly so it survives reloads.
-    try:
-        username = request.session.get(SESSION_USERNAME_KEY)
-    except Exception:
-        username = None
+    username = request.session.get(SESSION_USERNAME_KEY)
 
     if username:
         # Changes made directly in FreeIPA only reach the user cache when its entry expires (an hour).
@@ -162,14 +159,11 @@ class FreeIPAAuthenticationMiddleware:
         if upstream_user is not None and not isinstance(upstream_user, SimpleLazyObject):
             try:
                 upstream_is_authenticated = bool(getattr(upstream_user, "is_authenticated", False))
-            except Exception:
+            except Exception:  # noqa: BLE001  an unresolvable upstream user counts as unauthenticated
                 upstream_is_authenticated = False
 
         # Read session username once; used for both user restoration and viewer context.
-        try:
-            session_username: str | None = request.session.get(SESSION_USERNAME_KEY)
-        except Exception:
-            session_username = None
+        session_username: str | None = request.session.get(SESSION_USERNAME_KEY)
 
         if not upstream_is_authenticated:
             if session_username and freeipa_breaker.is_open():
@@ -212,7 +206,7 @@ class FreeIPAAuthenticationMiddleware:
 
             try:
                 timezone.activate(ZoneInfo(tz_name))
-            except Exception:
+            except (ZoneInfoNotFoundError, ValueError):
                 timezone.activate(ZoneInfo("UTC"))
 
             activated = True

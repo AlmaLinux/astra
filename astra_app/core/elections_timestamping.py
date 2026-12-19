@@ -236,7 +236,7 @@ def _attest_entry(entry: AuditLogEntry) -> None:
                 ]
             )
             return
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001  retried; the last error is re-raised below
             last_error = exc
 
     if last_error is not None:

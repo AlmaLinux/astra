@@ -737,7 +737,7 @@ def _parse_mirror_timestamp_value(raw_value: bytes) -> datetime.datetime | None:
 
     for timestamp_format in ("%a %b %d %H:%M:%S UTC %Y", "%a %b %d %I:%M:%S %p UTC %Y"):
         try:
-            parsed = datetime.datetime.strptime(text, timestamp_format)
+            parsed = datetime.datetime.strptime(text, timestamp_format)  # noqa: DTZ007  the literal "UTC" in the format is made explicit below
         except ValueError:
             continue
         return parsed.replace(tzinfo=datetime.UTC)

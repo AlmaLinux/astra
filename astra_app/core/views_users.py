@@ -1,7 +1,7 @@
 import logging
 from typing import cast
 from urllib.parse import urlsplit
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django.conf import settings
 from django.contrib import messages
@@ -67,7 +67,7 @@ def _profile_context_for_user(
         try:
             ZoneInfo(fas_tz_name)
             tz_name = fas_tz_name
-        except Exception:
+        except (ZoneInfoNotFoundError, ValueError):
             tz_name = ""
 
     groups_list = fu.groups_list
@@ -322,7 +322,7 @@ def _profile_context_for_user(
         # The committee reviews private profiles: fill the redacted email/country from the unredacted record.
         try:
             full_profile_user = FreeIPAUser.get(fu.username, respect_privacy=False)
-        except Exception:
+        except Exception:  # noqa: BLE001  FreeIPAUser.get logged it; the profile shows the redacted values
             full_profile_user = None
         if full_profile_user is not None:
             profile_email = profile_email or full_profile_user.email

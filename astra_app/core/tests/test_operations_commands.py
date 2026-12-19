@@ -36,9 +36,9 @@ class OperationsFailureIsolationTests(TestCase):
             with self.subTest(operations_command=operations_command):
                 ran: list[str] = []
 
-                def _run(command_name: str, **_kwargs) -> None:
-                    ran.append(command_name)
-                    if len(ran) == 1:
+                def _run(command_name: str, *, _ran: list[str] = ran, **_kwargs) -> None:
+                    _ran.append(command_name)
+                    if len(_ran) == 1:
                         raise RuntimeError("FreeIPA is down")
 
                 with (

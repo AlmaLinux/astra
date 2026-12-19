@@ -5,7 +5,6 @@ from unittest.mock import patch
 from django.conf import settings
 from django.core.management.base import CommandError
 from django.urls import reverse
-from django.utils import timezone
 
 from core.e2e_reset import E2EResetCommand, ensure_user_grants
 from core.elections_services import (
@@ -92,7 +91,7 @@ class MembershipSeedDefinition(TypedDict):
 
 
 def _dt(*, year: int, month: int, day: int, hour: int = 9, minute: int = 0) -> datetime.datetime:
-    return timezone.make_aware(datetime.datetime(year, month, day, hour, minute, 0), timezone=datetime.UTC)
+    return datetime.datetime(year, month, day, hour, minute, 0, tzinfo=datetime.UTC)
 
 
 def _ballot_hash_for_seed(

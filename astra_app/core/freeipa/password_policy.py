@@ -29,7 +29,7 @@ def password_min_length(username: str | None = None) -> int | None:
             lambda client: client.pwpolicy_show(o_user=username),
         )["result"]
         min_length = int(policy["krbpwdminlength"][0])
-    except Exception:
+    except Exception:  # noqa: BLE001  logged; callers fall back to no known minimum length
         logger.warning("Could not read FreeIPA password policy", exc_info=True, extra=current_exception_log_fields())
         return None
 

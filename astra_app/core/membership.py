@@ -271,7 +271,7 @@ def sync_organization_representative_groups(
                     new_user.add_to_group(group_name=group_cn)
                     new_groups.add(group_cn)
                     new_added_group_cns.append(group_cn)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001  recorded in failure_details for the sync journal
             failure_details[group_cn] = str(exc)
 
     journal = FreeIPARepresentativeSyncJournal(
@@ -593,7 +593,7 @@ def invalidate_membership_review_badge_cache() -> None:
     """Invalidate the cached membership review badge counts."""
     try:
         cache.delete(_MEMBERSHIP_REVIEW_BADGE_COUNTS_CACHE_KEY)
-    except Exception:
+    except Exception:  # noqa: BLE001  logged; the membership change must not fail on a cache outage
         # A cache outage must not fail the membership change; the badge goes stale until its TTL.
         logger.warning("Membership review badge cache invalidation failed", exc_info=True)
 
@@ -601,7 +601,7 @@ def invalidate_membership_review_badge_cache() -> None:
 def get_membership_review_badge_counts() -> dict[str, int]:
     try:
         cached_counts = cache.get(_MEMBERSHIP_REVIEW_BADGE_COUNTS_CACHE_KEY)
-    except Exception:
+    except Exception:  # noqa: BLE001  a cache outage recomputes the counts from the database
         cached_counts = None
 
     if isinstance(cached_counts, dict) and {"pending_count", "on_hold_count"}.issubset(cached_counts):
@@ -626,7 +626,7 @@ def get_membership_review_badge_counts() -> dict[str, int]:
             counts,
             timeout=_MEMBERSHIP_REVIEW_BADGE_COUNTS_TTL_SECONDS,
         )
-    except Exception:
+    except Exception:  # noqa: BLE001  logged; the counts were computed, only caching them failed
         logger.warning("Membership review badge cache write failed", exc_info=True)
 
     return counts

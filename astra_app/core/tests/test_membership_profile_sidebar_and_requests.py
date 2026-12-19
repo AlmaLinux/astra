@@ -1012,7 +1012,7 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
         )
 
         # Alice holds active, non-expiring memberships in both categories.
-        for mt_code, group_cn in [("individual", "almalinux-individual"), ("mirror", "almalinux-mirror")]:
+        for mt_code in ("individual", "mirror"):
             create_membership_log_with_side_effects(
                 actor_username="reviewer",
                 target_username="alice",

@@ -303,14 +303,14 @@ class OrganizationMembershipCSVImportResource(
     def _populate_preview_fields(self, instance: Organization, row: Any) -> None:
         row_decision = self._decision_for_row(row)
         organization = row_decision.organization
-        setattr(instance, "csv_organization_id", self._row_value(row, "organization_id"))
-        setattr(instance, "csv_organization_name", self._row_value(row, "organization_name"))
-        setattr(instance, "csv_membership_start_date", self._row_value(row, "membership_start_date"))
-        setattr(instance, "csv_membership_end_date", self._row_value(row, "membership_end_date"))
-        setattr(instance, "csv_committee_notes", row_decision.row_note)
-        setattr(instance, "matched_organization", organization.name if organization is not None else "")
-        setattr(instance, "decision", row_decision.decision)
-        setattr(instance, "decision_reason", row_decision.reason)
+        instance.csv_organization_id = self._row_value(row, "organization_id")
+        instance.csv_organization_name = self._row_value(row, "organization_name")
+        instance.csv_membership_start_date = self._row_value(row, "membership_start_date")
+        instance.csv_membership_end_date = self._row_value(row, "membership_end_date")
+        instance.csv_committee_notes = row_decision.row_note
+        instance.matched_organization = organization.name if organization is not None else ""
+        instance.decision = row_decision.decision
+        instance.decision_reason = row_decision.reason
 
     def _record_unmatched(self, *, row: Any, row_number: int, reason: str) -> None:
         self._unmatched.append(

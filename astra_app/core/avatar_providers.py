@@ -77,7 +77,7 @@ def resolve_avatar_urls_for_users(
         avatar_resolution_count += 1
         try:
             resolved_avatar_url = str(avatar_url(user, width, height) or "").strip()
-        except Exception:
+        except Exception:  # noqa: BLE001  a failing provider counts as a fallback below
             resolved_avatar_url = ""
 
         if not resolved_avatar_url:
