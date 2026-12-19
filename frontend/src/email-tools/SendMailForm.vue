@@ -5,6 +5,7 @@ import MailProgressModal from "../mail-progress/MailProgressModal.vue";
 import { useMailProgress } from "../mail-progress/useMailProgress";
 import { select2JQuery } from "../shared/browserGlobals";
 import ConfirmModal from "../shared/components/ConfirmModal.vue";
+import FormField from "../shared/components/FormField.vue";
 import GuardedButton from "../shared/components/GuardedButton.vue";
 import { applyFieldErrors, postForm } from "../shared/http";
 import { plural } from "../shared/plural";
@@ -69,10 +70,6 @@ function listFieldValue(name: string): string[] {
 
 function fieldOptions(name: string): ServerFormOption[] {
   return field(name)?.options || [];
-}
-
-function fieldErrors(name: string): string[] {
-  return field(name)?.errors || [];
 }
 
 const recipientTabs = [
@@ -465,8 +462,7 @@ onBeforeUnmount(cancelScheduledLoad);
                   <div class="tab-content mb-3" id="send-mail-recipient-tab-content">
                     <div class="tab-pane fade" :class="{ 'active show': recipientMode === 'group' }" id="send-mail-recipients-group" role="tabpanel" aria-labelledby="send-mail-recipients-group-tab">
                       <div class="mt-3">
-                        <div class="mb-0">
-                          <label :for="field('group_cn')?.id || 'id_group_cn'" class="form-label">Group cn:</label>
+                        <FormField class="mb-0" label="Group cn:" :field="field('group_cn')" help-text="Includes nested group members.">
                           <select
                             :id="field('group_cn')?.id || 'id_group_cn'"
                             v-model="groupCn"
@@ -478,15 +474,12 @@ onBeforeUnmount(cancelScheduledLoad);
                             <option value="">(Select a group)</option>
                             <option v-for="option in fieldOptions('group_cn')" :key="option.value" :value="option.value">{{ option.label }}</option>
                           </select>
-                          <small class="form-text text-muted">Includes nested group members.</small>
-                          <div v-for="errorItem in fieldErrors('group_cn')" :key="errorItem" class="invalid-feedback d-block">{{ errorItem }}</div>
-                        </div>
+                        </FormField>
                       </div>
                     </div>
                     <div class="tab-pane fade" :class="{ 'active show': recipientMode === 'users' }" id="send-mail-recipients-users" role="tabpanel" aria-labelledby="send-mail-recipients-users-tab">
                       <div class="mt-3">
-                        <div class="mb-0">
-                          <label :for="field('user_usernames')?.id || 'id_user_usernames'" class="form-label">User usernames:</label>
+                        <FormField class="mb-0" label="User usernames:" :field="field('user_usernames')" help-text="Select one or more users.">
                           <select
                             :id="field('user_usernames')?.id || 'id_user_usernames'"
                             ref="usersSelectEl"
@@ -499,26 +492,25 @@ onBeforeUnmount(cancelScheduledLoad);
                           >
                             <option v-for="option in fieldOptions('user_usernames')" :key="option.value" :value="option.value">{{ option.label }}</option>
                           </select>
-                          <small class="form-text text-muted">Select one or more users.</small>
-                          <div v-for="errorItem in fieldErrors('user_usernames')" :key="errorItem" class="invalid-feedback d-block">{{ errorItem }}</div>
-                        </div>
+                        </FormField>
                       </div>
                     </div>
                     <div class="tab-pane fade" :class="{ 'active show': recipientMode === 'csv' }" id="send-mail-recipients-csv" role="tabpanel" aria-labelledby="send-mail-recipients-csv-tab">
                       <div class="mt-3">
-                        <div class="mb-0">
-                          <label :for="field('csv_file')?.id || 'id_csv_file'" class="form-label">Csv file:</label>
+                        <FormField
+                          class="mb-0"
+                          label="Csv file:"
+                          :field="field('csv_file')"
+                          help-text="CSV should include an Email column. If you previously uploaded a CSV, you can leave this blank to reuse it."
+                        >
                           <input :id="field('csv_file')?.id || 'id_csv_file'" type="file" name="csv_file" :class="fieldClass(field('csv_file'))" v-bind="fieldAttrs(field('csv_file'))" @change="onCsvChosen">
-                          <small class="form-text text-muted">CSV should include an Email column. If you previously uploaded a CSV, you can leave this blank to reuse it.</small>
-                          <div v-for="errorItem in fieldErrors('csv_file')" :key="errorItem" class="invalid-feedback d-block">{{ errorItem }}</div>
-                        </div>
+                        </FormField>
                         <button type="button" class="mt-3 btn btn-primary" id="send-mail-load-file-btn" title="Load recipients from CSV" @click="scheduleRecipientsLoad(0)">Load file</button>
                       </div>
                     </div>
                     <div class="tab-pane fade" :class="{ 'active show': recipientMode === 'manual' }" id="send-mail-recipients-manual" role="tabpanel" aria-labelledby="send-mail-recipients-manual-tab">
                       <div class="mt-3">
-                        <div class="mb-0">
-                          <label :for="field('manual_to')?.id || 'id_manual_to'" class="form-label">Manual to:</label>
+                        <FormField class="mb-0" label="Manual to:" :field="field('manual_to')" help-text="Comma-separated email addresses.">
                           <input
                             :id="field('manual_to')?.id || 'id_manual_to'"
                             v-model="manualTo"
@@ -528,9 +520,7 @@ onBeforeUnmount(cancelScheduledLoad);
                             v-bind="fieldAttrs(field('manual_to'))"
                             @input="onManualInput"
                           >
-                          <small class="form-text text-muted">Comma-separated email addresses.</small>
-                          <div v-for="errorItem in fieldErrors('manual_to')" :key="errorItem" class="invalid-feedback d-block">{{ errorItem }}</div>
-                        </div>
+                        </FormField>
                       </div>
                     </div>
                   </div>
@@ -569,24 +559,15 @@ onBeforeUnmount(cancelScheduledLoad);
                   <div class="card card-body">
                     <div class="row">
                       <div class="col-md-6">
-                        <div class="mb-3">
-                          <label :for="field('cc')?.id || 'id_cc'" class="form-label">Cc:</label>
+                        <FormField label="Cc:" :field="field('cc')" help-text="Comma-separated email addresses.">
                           <input :id="field('cc')?.id || 'id_cc'" v-model="cc" type="text" name="cc" :class="fieldClass(field('cc'))" v-bind="fieldAttrs(field('cc'))" @input="onAddressInput('cc')">
-                          <small class="form-text text-muted">Comma-separated email addresses.</small>
-                          <div v-for="errorItem in fieldErrors('cc')" :key="errorItem" class="invalid-feedback d-block">{{ errorItem }}</div>
-                        </div>
-                        <div class="mb-3">
-                          <label :for="field('bcc')?.id || 'id_bcc'" class="form-label">Bcc:</label>
+                        </FormField>
+                        <FormField label="Bcc:" :field="field('bcc')" help-text="Comma-separated email addresses.">
                           <input :id="field('bcc')?.id || 'id_bcc'" v-model="bcc" type="text" name="bcc" :class="fieldClass(field('bcc'))" v-bind="fieldAttrs(field('bcc'))" @input="onAddressInput('bcc')">
-                          <small class="form-text text-muted">Comma-separated email addresses.</small>
-                          <div v-for="errorItem in fieldErrors('bcc')" :key="errorItem" class="invalid-feedback d-block">{{ errorItem }}</div>
-                        </div>
-                        <div class="mb-0">
-                          <label :for="field('reply_to')?.id || 'id_reply_to'" class="form-label">Reply to:</label>
+                        </FormField>
+                        <FormField class="mb-0" label="Reply to:" :field="field('reply_to')" help-text="Comma-separated email addresses.">
                           <input :id="field('reply_to')?.id || 'id_reply_to'" v-model="replyTo" type="text" name="reply_to" :class="fieldClass(field('reply_to'))" v-bind="fieldAttrs(field('reply_to'))" @input="onAddressInput('reply_to')">
-                          <small class="form-text text-muted">Comma-separated email addresses.</small>
-                          <div v-for="errorItem in fieldErrors('reply_to')" :key="errorItem" class="invalid-feedback d-block">{{ errorItem }}</div>
-                        </div>
+                        </FormField>
                       </div>
                       <div class="col-md-6">
                         <SendMailAttachments

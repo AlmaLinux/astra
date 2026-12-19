@@ -136,6 +136,8 @@ describe("EmailTemplateEditorPage", () => {
     expect(wrapper.text()).toContain("Template details");
     expect(wrapper.text()).toContain("This template is referenced by the app configuration and cannot be renamed.");
     expect(wrapper.get("#id_name").attributes("disabled")).toBeDefined();
+    expect(wrapper.get("label[for='id_name']").text()).toBe("Name: *Required");
+    expect(wrapper.get("label[for='id_description']").text()).toBe("Description:");
     const lockedDelete = wrapper.findAll("button").find((button) => button.text() === "Delete")!;
     expect(lockedDelete.attributes("disabled")).toBeDefined();
     expect(lockedDelete.element.parentElement?.getAttribute("title")).toBe("This template is referenced by the app configuration and cannot be deleted.");

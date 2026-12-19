@@ -234,7 +234,7 @@ test("mail-tools-template-manager-and-images", async ({ page }) => {
   await page.getByRole("link", { name: "New template", exact: true }).click();
 
   await expect(page.locator("[data-email-template-editor-root]")).toBeVisible();
-  await page.getByLabel("Name:", { exact: true }).fill(templateName);
+  await page.getByLabel("Name:").fill(templateName);
   await page.getByLabel("Description:", { exact: true }).fill("Wave 7 browser-created template");
   await page.getByLabel("Subject:", { exact: true }).fill("Wave 7 template subject");
   await expect(page.locator(".CodeMirror")).toHaveCount(2);

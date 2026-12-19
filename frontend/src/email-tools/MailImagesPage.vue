@@ -2,6 +2,7 @@
 import { onMounted, ref } from "vue";
 
 import ConfirmModal from "../shared/components/ConfirmModal.vue";
+import FormField from "../shared/components/FormField.vue";
 import { formatUtcDateTime } from "../shared/dateFormatting";
 import { postForm } from "../shared/http";
 import { plural } from "../shared/plural";
@@ -109,8 +110,7 @@ onMounted(loadPayload);
         <div class="card-body">
           <form class="mb-0" @submit.prevent="upload">
             <div class="row gx-2">
-              <div class="mb-3 col-md-5">
-                <label for="mail-images-upload-path" class="form-label mb-1">Folder (optional)</label>
+              <FormField class="col-md-5" label="Folder (optional)" input-id="mail-images-upload-path" :errors="uploadErrors.upload_path">
                 <input
                   id="mail-images-upload-path"
                   type="text"
@@ -120,12 +120,10 @@ onMounted(loadPayload);
                   placeholder="e.g. logos"
                   autocomplete="off"
                 >
-                <div v-for="message in uploadErrors.upload_path || []" :key="message" class="invalid-feedback d-block">{{ message }}</div>
-                <small class="form-text text-muted">Stored under <code>{{ payload.mailImagesPrefix }}</code>. Do not include <code>..</code>.</small>
-              </div>
+                <template #help>Stored under <code>{{ payload.mailImagesPrefix }}</code>. Do not include <code>..</code>.</template>
+              </FormField>
 
-              <div class="mb-3 col-md-5">
-                <label for="mail-images-upload-files" class="form-label mb-1">Files</label>
+              <FormField class="col-md-5" label="Files" input-id="mail-images-upload-files" :errors="uploadErrors.files">
                 <input
                   id="mail-images-upload-files"
                   type="file"
@@ -135,8 +133,7 @@ onMounted(loadPayload);
                   multiple
                   accept="image/*"
                 >
-                <div v-for="message in uploadErrors.files || []" :key="message" class="invalid-feedback d-block">{{ message }}</div>
-              </div>
+              </FormField>
 
               <div class="mb-3 col-md-2 d-flex align-items-end">
                 <div class="w-100">

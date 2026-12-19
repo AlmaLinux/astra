@@ -392,6 +392,10 @@ describe("SendMailPage", () => {
     await flushPromises();
 
     expect(wrapper.text()).toContain("Invalid Reply-To address list: bad");
+    // The error sits under the control its label points at.
+    const replyToLabel = wrapper.findAll("label").find((label) => label.text() === "Reply to:");
+    expect(wrapper.get(`#${replyToLabel?.attributes("for")}`).element.tagName).toBe("INPUT");
+    expect(wrapper.get(`#${replyToLabel?.attributes("for")}`).element.parentElement?.textContent).toContain("Invalid Reply-To address list: bad");
     expect(wrapper.get("#send-mail-extra-options").classes()).toContain("show");
     expect(wrapper.text()).not.toContain("Sending");
     expect(subject.value).toBe("Typed subject");

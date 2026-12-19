@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from "vue";
 
+import FormField from "../shared/components/FormField.vue";
 import { postForm } from "../shared/http";
 import type { SendMailAttachment } from "./types";
 
@@ -59,8 +60,7 @@ function formatFileSize(bytes: number): string {
 </script>
 
 <template>
-  <div class="mb-0">
-    <label for="send-mail-attachments" class="form-label">Attachments:</label>
+  <FormField class="mb-0" label="Attachments:" input-id="send-mail-attachments" :errors="error ? [error] : []" help-text="Sent to every recipient.">
     <ul v-if="attachments.length" class="list-unstyled mb-2">
       <li v-for="attachment in attachments" :key="attachment.token" class="d-flex align-items-center mb-1">
         <input type="hidden" name="attachment" :value="attachment.token">
@@ -85,7 +85,5 @@ function formatFileSize(bytes: number): string {
       @change="upload"
     >
     <div v-if="isUploading" class="small text-muted mt-1">Uploading...</div>
-    <div v-if="error" class="invalid-feedback d-block">{{ error }}</div>
-    <small class="form-text text-muted">Sent to every recipient.</small>
-  </div>
+  </FormField>
 </template>

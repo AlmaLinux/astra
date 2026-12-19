@@ -111,6 +111,8 @@ describe("MailImagesPage", () => {
     await flushPromises();
 
     expect(wrapper.text()).toContain("bad.txt: only image uploads are allowed.");
+    expect(wrapper.get("#mail-images-upload-files").element.parentElement?.textContent).toContain("bad.txt: only image uploads are allowed.");
+    expect(wrapper.get("label[for='mail-images-upload-files']").text()).toBe("Files");
     expect(wrapper.get(".alert-success").text()).toBe("Uploaded 1 image.");
     expect(wrapper.text()).toContain("logos/new.png");
   });

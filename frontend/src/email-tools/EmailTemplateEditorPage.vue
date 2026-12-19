@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, ref } from "vue";
 
 import { applyFieldErrors, postForm } from "../shared/http";
 import ConfirmModal from "../shared/components/ConfirmModal.vue";
+import FormField from "../shared/components/FormField.vue";
 import GuardedButton from "../shared/components/GuardedButton.vue";
 import { fieldAttrs, fieldClass } from "../shared/serverForm";
 import { fillUrlTemplate } from "../shared/urlTemplates";
@@ -114,8 +115,13 @@ onMounted(async () => {
               <h3 class="card-title">Template details</h3>
             </div>
             <div class="card-body">
-              <div v-for="fieldName in ['name', 'description']" :key="fieldName" :class="fieldName === 'description' ? 'mb-0' : 'mb-3'">
-                <label v-if="templateField(fieldName)" :for="templateField(fieldName)?.id" class="form-label">{{ fieldLabels[fieldName] }}:</label>
+              <FormField
+                v-for="fieldName in ['name', 'description']"
+                :key="fieldName"
+                :class="fieldName === 'description' ? 'mb-0' : ''"
+                :label="`${fieldLabels[fieldName]}:`"
+                :field="templateField(fieldName)"
+              >
                 <input
                   v-if="templateField(fieldName)"
                   :id="templateField(fieldName)?.id"
@@ -127,8 +133,7 @@ onMounted(async () => {
                   :required="templateField(fieldName)?.required"
                   v-bind="fieldAttrs(templateField(fieldName))"
                 >
-                <div v-for="fieldError in templateField(fieldName)?.errors || []" :key="fieldError" class="invalid-feedback d-block">{{ fieldError }}</div>
-              </div>
+              </FormField>
               <div v-if="payload.template?.isLocked" class="text-muted small mt-1">This template is referenced by the app configuration and cannot be renamed.</div>
             </div>
           </div>
