@@ -6,6 +6,7 @@ from django.conf import settings
 from django.core import signing
 
 TOKEN_SALT_PREFIX = "astra.core.tokens:v1:"
+_DEVICE_TOKEN_PURPOSE = "device"
 _PASSWORD_RESET_TOKEN_PURPOSE = "password-reset"
 _REGISTRATION_ACTIVATION_TOKEN_PURPOSE = "registration-activate"
 _SETTINGS_EMAIL_VALIDATION_TOKEN_PURPOSE = "settings-email-validate"
@@ -31,6 +32,18 @@ def _loads(*, purpose: str, token: str, max_age_seconds: int | None) -> dict[str
     if not isinstance(payload, dict):
         raise signing.BadSignature("Invalid token payload")
     return payload
+
+
+def make_device_token(payload: Mapping[str, Any]) -> str:
+    return _dumps(purpose=_DEVICE_TOKEN_PURPOSE, payload=payload)
+
+
+def read_device_token(token: str) -> dict[str, Any]:
+    return _loads(
+        purpose=_DEVICE_TOKEN_PURPOSE,
+        token=token,
+        max_age_seconds=settings.AUTH_DEVICE_COOKIE_MAX_AGE_SECONDS,
+    )
 
 
 def make_password_reset_token(payload: Mapping[str, Any]) -> str:

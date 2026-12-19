@@ -34,7 +34,7 @@ from core.agreements import (
     has_enabled_agreements,
     list_agreements_for_user,
 )
-from core.auth_throttle import password_guess_rate_limit_error
+from core.auth_throttle import password_guess_rate_limit_error, record_password_failure
 from core.avatar_storage import avatar_path_handler
 from core.country_codes import country_code_status_from_user_data, is_valid_country_alpha2, normalize_country_alpha2
 from core.email_context import token_email_context, user_email_context
@@ -603,6 +603,12 @@ def _password_recheck_throttle_error(request: HttpRequest, username: str) -> Jso
         message="Too many password attempts. Please try again later.",
     )
     return None if error is None else json_error(error[1], status=error[0])
+
+
+def _record_if_password_rejected(request: HttpRequest, username: str, error: Exception) -> None:
+    # The re-auth sites catch every error; only a rejected password is a guess.
+    if isinstance(error, (exceptions.InvalidSessionPassword, exceptions.Unauthorized)):
+        record_password_failure(request, username)
 
 
 def _active_account_deletion_request(username: str) -> AccountDeletionRequest | None:
@@ -1175,12 +1181,14 @@ def settings_password_api(request: HttpRequest) -> JsonResponse:
     except exceptions.PWChangeInvalidPassword as error:
         # Most commonly: wrong/missing OTP for OTP-enabled accounts.
         logger.info("Password change rejected (invalid current password/OTP) username=%s error=%s", username, error)
+        record_password_failure(request, username)
         return json_error("Incorrect current password or OTP.", status=400)
     except exceptions.PasswordExpired:
         return json_error("Password is expired; please change it below.", status=400)
     except (exceptions.InvalidSessionPassword, exceptions.Unauthorized) as error:
         # Treat auth failures as a normal user error, not a crash.
         logger.info("Password change rejected (bad credentials) username=%s error=%s", username, error)
+        record_password_failure(request, username)
         return json_error("Incorrect current password or OTP.", status=400)
     except exceptions.FreeIPAError as error:
         logger.warning("Password change failed (FreeIPA error) username=%s error=%s", username, error)
@@ -1264,6 +1272,7 @@ def settings_otp_add_api(request: HttpRequest) -> JsonResponse:
     try:
         _get_freeipa_client(username, password)
     except (exceptions.InvalidSessionPassword, exceptions.Unauthorized):
+        record_password_failure(request, username)
         otp_add_form.add_error("password", "Incorrect password")
         return form_errors_response(otp_add_form)
     except Exception as error:
@@ -1488,6 +1497,7 @@ def settings_membership_terminate_api(request: HttpRequest, membership_type_code
         _get_freeipa_client(username, form.cleaned_data["current_password"])
     except Exception as error:
         logger.info("Membership self-termination reauthentication failed username=%s error=%s", username, error)
+        _record_if_password_rejected(request, username, error)
         form.add_error("current_password", "Unable to verify your current password.")
         return form_errors_response(form)
 
@@ -1559,6 +1569,7 @@ def settings_account_deletion_request_api(request: HttpRequest) -> JsonResponse:
         _get_freeipa_client(username, form.cleaned_data["current_password"])
     except Exception as error:
         logger.info("Account deletion request reauthentication failed username=%s error=%s", username, error)
+        _record_if_password_rejected(request, username, error)
         form.add_error("current_password", "Unable to verify your current password.")
         return form_errors_response(form)
 

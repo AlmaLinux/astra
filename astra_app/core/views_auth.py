@@ -26,6 +26,9 @@ from core.auth_throttle import (
     canonical_login_uid,
     emit_rate_limit_denial_log,
     password_guess_rate_limit_error,
+    record_client_failure,
+    record_password_failure,
+    set_device_cookie,
 )
 from core.form_payloads import TEXT_INPUT_ATTRS, form_field_payload, form_payload
 from core.freeipa.client import _build_freeipa_client, _with_freeipa_service_client_retry
@@ -404,6 +407,12 @@ class FreeIPALoginView(auth_views.LoginView):
 
     def form_valid(self, form) -> HttpResponse:
         response = super().form_valid(form)
+        user = form.get_user()
+        set_device_cookie(
+            response,
+            uid=user.username,
+            last_password_change=normalize_last_password_change(user.last_password_change),
+        )
 
         invite_token = _normalize_str(
             self.request.POST.get("invite")
@@ -697,6 +706,7 @@ def password_expired(request: HttpRequest) -> HttpResponse:
 
         username = canonical_login_uid(username)
         if username is None:
+            record_client_failure(request)
             form.add_error("current_password", "Current password is incorrect.")
             return _render_password_expired_page(request, form=form)
 
@@ -727,6 +737,7 @@ def password_expired(request: HttpRequest) -> HttpResponse:
             form.add_error(None, "Password change rejected by policy. Please choose a stronger password.")
         except exceptions.PWChangeInvalidPassword as e:
             logger.debug("password_expired: invalid password username=%s error=%s", username, e)
+            record_password_failure(request, username)
             form.add_error("current_password", "Current password is incorrect.")
         except exceptions.PasswordExpired:
             # Still expired is fine; user is here to change it.
@@ -792,6 +803,7 @@ def otp_sync(request: HttpRequest) -> HttpResponse:
 
         username = canonical_login_uid(username)
         if username is None:
+            record_client_failure(request)
             form.add_error(None, "The username, password or token codes are not correct.")
             return _render_otp_sync_page(request, form=form)
 
@@ -826,6 +838,7 @@ def otp_sync(request: HttpRequest) -> HttpResponse:
                 messages.success(request, "Token successfully synchronized")
                 return redirect("login")
 
+            record_password_failure(request, username)
             form.add_error(None, "The username, password or token codes are not correct.")
         except requests.exceptions.RequestException:
             form.add_error(None, "No IPA server available")

@@ -2,7 +2,14 @@
 from django import forms
 from django.contrib.auth.forms import AuthenticationForm
 
-from core.auth_throttle import RATE_LIMITED_ERROR_CODE, canonical_login_uid, password_guess_rate_limit_error
+from core.auth_throttle import (
+    RATE_LIMITED_ERROR_CODE,
+    canonical_login_uid,
+    client_budget_error,
+    password_guess_rate_limit_error,
+    record_client_failure,
+    record_password_failure,
+)
 from core.forms_base import StyledForm, _StyledFormMixin
 from core.forms_security import (
     PasswordConfirmationMixin,
@@ -12,6 +19,8 @@ from core.forms_security import (
 )
 from core.freeipa.user import FreeIPAUser
 from core.views_utils import _normalize_str
+
+_RATE_LIMITED_MESSAGE = "Too many login attempts. Please try again later."
 
 
 class FreeIPAAuthenticationForm(_StyledFormMixin, AuthenticationForm):
@@ -33,17 +42,20 @@ class FreeIPAAuthenticationForm(_StyledFormMixin, AuthenticationForm):
         if not typed_username or not password:
             return super().clean()
 
+        # Before canonicalising: an email identifier costs a FreeIPA lookup.
+        rate_limit_error = client_budget_error(self.request, endpoint="login", message=_RATE_LIMITED_MESSAGE)
+        if rate_limit_error is not None:
+            raise forms.ValidationError(rate_limit_error[1], code=RATE_LIMITED_ERROR_CODE)
+
         uid = canonical_login_uid(typed_username)
         if uid is None:
             # No account this identifier could stand for: never send it to FreeIPA.
+            record_client_failure(self.request)
             raise self.get_invalid_login_error()
         self.cleaned_data["username"] = uid
 
         rate_limit_error = password_guess_rate_limit_error(
-            self.request,
-            uid=uid,
-            endpoint="login",
-            message="Too many login attempts. Please try again later.",
+            self.request, uid=uid, endpoint="login", message=_RATE_LIMITED_MESSAGE
         )
         if rate_limit_error is not None:
             raise forms.ValidationError(rate_limit_error[1], code=RATE_LIMITED_ERROR_CODE)
@@ -59,7 +71,14 @@ class FreeIPAAuthenticationForm(_StyledFormMixin, AuthenticationForm):
             if has_tokens:
                 self.cleaned_data["password"] = f"{password}{otp}"
 
-        return super().clean()
+        try:
+            return super().clean()
+        except forms.ValidationError:
+            # Set by the backend only when FreeIPA rejected the password itself, so an expired
+            # password, a locked account or an outage do not eat into the guess budgets.
+            if getattr(self.request, "_freeipa_password_rejected", False):
+                record_password_failure(self.request, uid)
+            raise
 
 
 class ExpiredPasswordChangeForm(PasswordConfirmationMixin, StyledForm):

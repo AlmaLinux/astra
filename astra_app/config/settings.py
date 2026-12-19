@@ -558,6 +558,26 @@ AUTH_RATE_LIMIT_LOGIN_WINDOW_SECONDS = _env_int(
     default=5 * 60,
 )
 
+# Failed password checks (wrong password only) per client across all usernames: bounds password
+# spraying and username enumeration. Once spent, the client is refused for the full window.
+AUTH_RATE_LIMIT_CLIENT_FAILURE_LIMIT = _env_int("AUTH_RATE_LIMIT_CLIENT_FAILURE_LIMIT", default=20)
+AUTH_RATE_LIMIT_CLIENT_FAILURE_WINDOW_SECONDS = _env_int(
+    "AUTH_RATE_LIMIT_CLIENT_FAILURE_WINDOW_SECONDS",
+    default=15 * 60,
+)
+# Failed password checks per account from all clients together. FreeIPA's global password policy
+# (the only one in production) locks an account for 600 s at krbPwdMaxFailure=6 failures, and counts
+# them until krbPwdFailureCountInterval=60 s pass without another failure. So the limit is
+# krbPwdMaxFailure - 1, and once spent the account is refused for one full interval, which lets
+# FreeIPA's own count reset before another guess is forwarded. Keep both in step with `ipa pwpolicy-show`.
+AUTH_RATE_LIMIT_ACCOUNT_FAILURE_LIMIT = _env_int("AUTH_RATE_LIMIT_ACCOUNT_FAILURE_LIMIT", default=5)
+AUTH_RATE_LIMIT_ACCOUNT_FAILURE_WINDOW_SECONDS = _env_int(
+    "AUTH_RATE_LIMIT_ACCOUNT_FAILURE_WINDOW_SECONDS",
+    default=60,
+)
+# Device cookies let the real owner past a spent account budget. A password change revokes them.
+AUTH_DEVICE_COOKIE_MAX_AGE_SECONDS = _env_int("AUTH_DEVICE_COOKIE_MAX_AGE_SECONDS", default=90 * 24 * 60 * 60)
+
 AUTH_RATE_LIMIT_PASSWORD_RESET_LIMIT = _env_int(
     "AUTH_RATE_LIMIT_PASSWORD_RESET_LIMIT",
     default=5,

@@ -55,6 +55,7 @@ class FreeIPAAuthBackend(BaseBackend):
             logger.debug("authenticate: invalid session password username=%s", username)
             if request is not None:
                 setattr(request, "_freeipa_auth_error", "Invalid username or password.")
+                setattr(request, "_freeipa_password_rejected", True)
             return None
         except exceptions.Denied:
             logger.debug("authenticate: denied username=%s", username)
@@ -65,6 +66,7 @@ class FreeIPAAuthBackend(BaseBackend):
             logger.debug("authenticate: unauthorized username=%s", username)
             if request is not None:
                 setattr(request, "_freeipa_auth_error", "Invalid username or password.")
+                setattr(request, "_freeipa_password_rejected", True)
             return None
         except exceptions.BadRequest as e:
             logger.warning("authenticate: bad request username=%s error=%s", username, e)

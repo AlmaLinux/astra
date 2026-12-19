@@ -1,0 +1,200 @@
+from datetime import timedelta
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from django.http import HttpResponse
+from django.test import Client, RequestFactory, TestCase
+from django.test.utils import override_settings
+from django.urls import reverse
+from django.utils import timezone
+from python_freeipa import exceptions
+
+from core.auth_throttle import device_cookie_name, set_device_cookie
+from core.forms_auth import FreeIPAAuthenticationForm
+
+_CURRENT_PASSWORD_CHANGE = "20260101000000Z"
+
+
+def _wrong_password() -> Mock:
+    return patch(
+        "core.freeipa.auth_backend._get_freeipa_client",
+        autospec=True,
+        side_effect=exceptions.InvalidSessionPassword("bad", 401),
+    )
+
+
+def _device_cookie(uid: str, last_password_change: str = _CURRENT_PASSWORD_CHANGE) -> str:
+    response = HttpResponse()
+    set_device_cookie(response, uid=uid, last_password_change=last_password_change)
+    return response.cookies[device_cookie_name(uid)].value
+
+
+# The per-(client, uid) attempt limit is raised out of the way so the new budgets are what trips.
+@override_settings(
+    TRUSTED_PROXY_HOPS=0,
+    AUTH_RATE_LIMIT_LOGIN_LIMIT=100,
+    AUTH_RATE_LIMIT_CLIENT_FAILURE_LIMIT=4,
+    AUTH_RATE_LIMIT_ACCOUNT_FAILURE_LIMIT=3,
+)
+class PasswordGuessBudgetTests(TestCase):
+    def _login(self, username: str, *, ip: str = "198.51.100.1", cookies: dict[str, str] | None = None) -> int:
+        client = Client()
+        for name, value in (cookies or {}).items():
+            client.cookies[name] = value
+        return client.post(
+            reverse("login"), data={"username": username, "password": "guess"}, REMOTE_ADDR=ip
+        ).status_code
+
+    def test_one_client_cannot_spray_wrong_passwords_across_usernames(self) -> None:
+        with _wrong_password() as freeipa_login:
+            statuses = [self._login(f"user{index}") for index in range(6)]
+
+        self.assertEqual(statuses, [200, 200, 200, 200, 429, 429])
+        self.assertEqual(freeipa_login.call_count, 4)
+
+    def test_unresolvable_email_lookups_count_against_the_client_budget(self) -> None:
+        with (
+            patch("core.auth_throttle.FreeIPAUser.find_by_email", autospec=True, return_value=None) as find_by_email,
+            _wrong_password(),
+        ):
+            statuses = [self._login(f"nobody{index}@example.org") for index in range(6)]
+
+        self.assertEqual(statuses[-1], 429)
+        self.assertEqual(find_by_email.call_count, 4)
+
+    def test_many_clients_cannot_lock_one_account(self) -> None:
+        # FreeIPA locks at the 6th failure inside its window; Astra must stop forwarding before then.
+        with _wrong_password() as freeipa_login:
+            statuses = [self._login("alice", ip=f"198.51.100.{index}") for index in range(1, 6)]
+
+        self.assertEqual(statuses, [200, 200, 200, 429, 429])
+        self.assertEqual(freeipa_login.call_count, 3)
+
+    def test_the_block_outlasts_the_failure_window_by_freeipas_interval(self) -> None:
+        # FreeIPA's failure count only resets after a quiet interval, so a fixed window that merely
+        # rolls over would let an attacker pace 3 guesses per window and still reach the lockout.
+        start = timezone.now()
+        with _wrong_password(), patch("core.rate_limit.timezone.now") as now:
+            now.return_value = start
+            for index in range(1, 3):
+                self._login("alice", ip=f"198.51.100.{index}")
+            now.return_value = start + timedelta(seconds=59)
+            self._login("alice", ip="198.51.100.3")
+            # The first window has rolled over, but the last failure was only 2s ago.
+            now.return_value = start + timedelta(seconds=61)
+            still_blocked = self._login("alice", ip="198.51.100.9")
+            now.return_value = start + timedelta(seconds=120)
+            reopened = self._login("alice", ip="198.51.100.10")
+
+        self.assertEqual((still_blocked, reopened), (429, 200))
+
+    def test_successful_logins_do_not_consume_the_account_budget(self) -> None:
+        request = RequestFactory().post("/login/", REMOTE_ADDR="198.51.100.1")
+        user = SimpleNamespace(is_active=True)
+        with patch("django.contrib.auth.forms.authenticate", autospec=True, return_value=user):
+            for _ in range(5):
+                form = FreeIPAAuthenticationForm(
+                    request=request, data={"username": "alice", "password": "pw", "otp": ""}
+                )
+                self.assertTrue(form.is_valid())
+
+        with _wrong_password() as freeipa_login:
+            self.assertEqual(self._login("alice"), 200)
+        freeipa_login.assert_called_once()
+
+    def test_expired_password_and_service_errors_are_not_counted_as_guesses(self) -> None:
+        for error in (exceptions.PasswordExpired("expired", 401), exceptions.UserLocked("locked", 401)):
+            with (
+                self.subTest(error=type(error).__name__),
+                patch("core.freeipa.auth_backend._get_freeipa_client", autospec=True, side_effect=error),
+            ):
+                statuses = [self._login("alice", ip=f"198.51.100.{index}") for index in range(1, 6)]
+            self.assertNotIn(429, statuses)
+
+    def test_a_valid_device_cookie_bypasses_the_account_block_but_not_forged_ones(self) -> None:
+        with _wrong_password() as freeipa_login:
+            for index in range(1, 4):
+                self._login("alice", ip=f"198.51.100.{index}")
+            self.assertEqual(self._login("alice", ip="198.51.100.20"), 429)
+            self.assertEqual(freeipa_login.call_count, 3)
+
+            with patch(
+                "core.auth_throttle.FreeIPAUser.get",
+                autospec=True,
+                return_value=SimpleNamespace(last_password_change=_CURRENT_PASSWORD_CHANGE),
+            ):
+                name = device_cookie_name("alice")
+                owner = self._login("alice", ip="198.51.100.21", cookies={name: _device_cookie("alice")})
+                other_account = self._login("alice", ip="198.51.100.22", cookies={name: _device_cookie("bob")})
+                tampered = self._login("alice", ip="198.51.100.23", cookies={name: _device_cookie("alice")[:-2] + "xx"})
+                # A password change since the cookie was issued revokes it.
+                stale = self._login(
+                    "alice", ip="198.51.100.24", cookies={name: _device_cookie("alice", "20250101000000Z")}
+                )
+
+        self.assertEqual((owner, other_account, tampered, stale), (200, 429, 429, 429))
+        self.assertEqual(freeipa_login.call_count, 4)
+
+    def test_a_device_cookie_has_its_own_small_budget(self) -> None:
+        # A stolen cookie must not let guesses through without limit either.
+        cookies = {device_cookie_name("alice"): _device_cookie("alice")}
+        with (
+            _wrong_password() as freeipa_login,
+            patch(
+                "core.auth_throttle.FreeIPAUser.get",
+                autospec=True,
+                return_value=SimpleNamespace(last_password_change=_CURRENT_PASSWORD_CHANGE),
+            ),
+        ):
+            statuses = [self._login("alice", ip=f"198.51.100.{index}", cookies=cookies) for index in range(1, 6)]
+
+        self.assertEqual(statuses, [200, 200, 200, 429, 429])
+        self.assertEqual(freeipa_login.call_count, 3)
+
+    def test_successful_login_issues_a_device_cookie_bound_to_the_password_change(self) -> None:
+        user_data = {"uid": ["alice"], "krblastpwdchange": [_CURRENT_PASSWORD_CHANGE]}
+        with (
+            patch("core.freeipa.auth_backend._get_freeipa_client", autospec=True),
+            patch("core.freeipa.user.FreeIPAUser._fetch_full_user", autospec=True, return_value=user_data),
+        ):
+            response = Client().post(reverse("login"), data={"username": "alice", "password": "pw"})
+
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(device_cookie_name("alice"), response.cookies)
+        cookie = response.cookies[device_cookie_name("alice")]
+        self.assertTrue(cookie["httponly"])
+        self.assertEqual(cookie["max-age"], 90 * 24 * 60 * 60)
+
+    def test_tripping_a_budget_emits_one_structured_alert(self) -> None:
+        with _wrong_password(), self.assertLogs("core.auth_throttle", level="WARNING") as logs:
+            for index in range(1, 7):
+                self._login("alice", ip=f"198.51.100.{index}")
+            for index in range(10):
+                self._login(f"user{index}", ip="203.0.113.5")
+
+        events = [getattr(record, "event", "") for record in logs.records]
+        self.assertEqual(events.count("astra.security.auth.account_budget_exhausted"), 1)
+        self.assertEqual(events.count("astra.security.auth.client_budget_exhausted"), 1)
+
+    def test_password_change_failures_share_the_account_budget(self) -> None:
+        new_password = "N3w-Correct-Horse-Battery"
+        with (
+            patch("core.views_auth._build_freeipa_client", autospec=True) as build_client,
+            _wrong_password() as freeipa_login,
+        ):
+            build_client.return_value.change_password.side_effect = exceptions.PWChangeInvalidPassword("bad", 400)
+            for index in range(1, 4):
+                Client().post(
+                    reverse("password-expired"),
+                    data={
+                        "username": "alice",
+                        "current_password": "guess",
+                        "new_password": new_password,
+                        "confirm_new_password": new_password,
+                    },
+                    REMOTE_ADDR=f"198.51.100.{index}",
+                )
+            blocked = self._login("alice", ip="198.51.100.9")
+
+        self.assertEqual(blocked, 429)
+        freeipa_login.assert_not_called()
