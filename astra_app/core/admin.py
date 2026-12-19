@@ -418,6 +418,10 @@ class FreeIPAModelAdmin(admin.ModelAdmin):
         for obj in list(queryset):
             self.delete_model(request, obj)
 
+    @property
+    def _changelist_url(self) -> str:
+        return reverse(f"admin:{self.opts.app_label}_{self.opts.model_name}_changelist")
+
     def _view_or_error_redirect(
         self,
         request: HttpRequest,
@@ -450,7 +454,8 @@ class FreeIPAModelAdmin(admin.ModelAdmin):
             lambda: super(FreeIPAModelAdmin, self).changeform_view(request, object_id, form_url, extra_context),
             view_name="changeform_view",
             object_id=object_id,
-            error_url=request.path,
+            # A failed GET sent back to itself would loop; only a failed save returns to the form.
+            error_url=request.path if request.method == "POST" else self._changelist_url,
         )
 
     @override
@@ -460,7 +465,7 @@ class FreeIPAModelAdmin(admin.ModelAdmin):
             lambda: super(FreeIPAModelAdmin, self).delete_view(request, object_id, extra_context),
             view_name="delete_view",
             object_id=object_id,
-            error_url=reverse(f"admin:{self.opts.app_label}_{self.opts.model_name}_changelist"),
+            error_url=self._changelist_url,
         )
 
     @override
