@@ -62,3 +62,6 @@ rekor-signing-key.pem
 memories/
 frontend/test-results/
 .e2e-reset-state/
+
+# Fetched by freeipa_setup.yml from the staging IPA server.
+infra/ansible/ipa_ca.crt

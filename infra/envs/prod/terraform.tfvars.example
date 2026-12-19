@@ -11,10 +11,9 @@ key_name = "YOUR_EC2_KEYPAIR_NAME"
 allowed_ssh_cidrs = ["203.0.113.10/32"]
 
 # --- Container images
-# Use GitLab Container Registry images, e.g.:
-# app_image   = "registry.gitlab.com/<group>/<project>/astra:<tag>"
-# caddy_image = "registry.gitlab.com/<group>/<project>/caddy:<tag>"
-app_image   = "registry.gitlab.com/REPLACE_ME/astra:REPLACE_ME"
+# CI pushes the app image to GitHub Container Registry (ghcr.io/<owner>/<repo>), e.g.:
+# app_image   = "ghcr.io/<owner>/<repo>:<tag>"
+app_image   = "ghcr.io/REPLACE_ME/astra:REPLACE_ME"
 caddy_image = "docker.io/library/caddy:2"
 
 # --- S3 (uploads)

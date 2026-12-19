@@ -454,7 +454,6 @@
           - "FreeIPA installation complete!"
           - "Web UI: https://{{ ipa_hostname }}/"
           - "Admin user: admin"
-          - "Admin password: {{ ipa_admin_password }}"
           - "Realm: {{ ipa_realm }}"
           - "Domain: {{ ipa_domain }}"
           - "LDAP URI: ldaps://{{ ipa_hostname }}"

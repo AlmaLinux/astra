@@ -12,7 +12,7 @@ from core.post_office_alerts import emit_immediate_ses_send_failure_alerts
 
 logger = logging.getLogger(__name__)
 
-# Coordinates scheduled ECS runs so multiple invocations do not send the same queued email
+# Coordinates scheduled runs so multiple invocations do not send the same queued email
 # concurrently (e.g. if a prior run is still executing when the next minute triggers).
 _LOCK_KEY_1 = 189402183
 _LOCK_KEY_2 = 915734211

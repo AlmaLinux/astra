@@ -13,13 +13,14 @@ EOF
   exit 1
 fi
 
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-cd "$REPO_ROOT"
-
-COMPOSE_CMD=(podman-compose)
 if [[ -n "${ASTRA_COMPOSE_COMMAND:-}" ]]; then
-  # Allow operators to swap the compose entry command without editing the script.
+  # Dev override: run through compose, e.g. ASTRA_COMPOSE_COMMAND="podman-compose".
+  REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+  cd "$REPO_ROOT"
   read -r -a COMPOSE_CMD <<<"${ASTRA_COMPOSE_COMMAND}"
+  exec "${COMPOSE_CMD[@]}" exec -T web python manage.py "$@"
 fi
 
-exec "${COMPOSE_CMD[@]}" exec -T web python manage.py "$@"
+# Production has no compose project: the app runs as the container astra-app-1 (same path as
+# astra-send-queued-mail.service).
+exec podman exec -i astra-app-1 python astra_app/manage.py "$@"

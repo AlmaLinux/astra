@@ -24,7 +24,7 @@ The command does not currently support arbitrary field edits or other state tran
 - You have confirmed the request should return to `pending` rather than stay rejected.
 
 ## Preferred entrypoint
-If you are running from a checkout of this repository on the container host, prefer the wrapper script instead of hand-assembling `podman-compose exec` each time.
+If you are running from a checkout of this repository on the container host, prefer the wrapper script instead of hand-assembling `podman exec` each time.
 
 ```bash
 infra/scripts/astra-manage-web.sh help membership_request_repair
@@ -45,7 +45,7 @@ infra/scripts/astra-manage-web.sh membership_request_repair \
 Equivalent direct container invocation:
 
 ```bash
-podman-compose exec -T web python manage.py membership_request_repair \
+podman exec -i astra-app-1 python astra_app/manage.py membership_request_repair \
   --request-id 232 \
   --reset-to-pending \
   --dry-run
@@ -79,7 +79,7 @@ infra/scripts/astra-manage-web.sh membership_request_repair \
 Equivalent direct container invocation:
 
 ```bash
-podman-compose exec -T web python manage.py membership_request_repair \
+podman exec -i astra-app-1 python astra_app/manage.py membership_request_repair \
   --request-id 232 \
   --reset-to-pending \
   --apply \
