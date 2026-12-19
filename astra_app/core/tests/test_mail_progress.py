@@ -22,7 +22,13 @@ from core.models import (
     VotingCredential,
 )
 from core.permissions import ASTRA_ADD_ELECTION, ASTRA_ADD_MEMBERSHIP, ASTRA_ADD_SEND_MAIL
-from core.tests.utils_test_data import grant_permission, login_as_freeipa, patch_freeipa_users, run_inline
+from core.tests.utils_test_data import (
+    flood_default_cache_past_its_cap,
+    grant_permission,
+    login_as_freeipa,
+    patch_freeipa_users,
+    run_inline,
+)
 
 
 class MailDeliveryTests(TestCase):
@@ -115,6 +121,18 @@ class PersonalMailProgressApiTests(TestCase):
         grant_permission("operator", ASTRA_ADD_SEND_MAIL)
 
         self.assertEqual(self._get("start").status_code, 400)
+
+    def test_progress_survives_the_default_cache_culling(self) -> None:
+        mail_progress.write(
+            scope="operator",
+            kind=MailRunKind.send_mail,
+            progress=MailRunProgress(state=MailRunState.done, total=5, processed=5, emailed=5),
+        )
+
+        flood_default_cache_past_its_cap()
+
+        stored = mail_progress.read(scope="operator", kind=MailRunKind.send_mail)
+        self.assertIsNotNone(stored)
 
     def test_acknowledging_a_run_drops_its_record(self) -> None:
         grant_permission("operator", ASTRA_ADD_MEMBERSHIP)

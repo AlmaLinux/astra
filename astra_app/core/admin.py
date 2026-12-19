@@ -46,6 +46,7 @@ from core.account_deletion import (
 from core.account_security import send_email_change_notice
 from core.admin_import_preview_utils import apply_selected_row_numbers_initial, build_result_preview_transport
 from core.agreements import missing_required_agreements_for_user_in_group
+from core.cache_tools import state_cache
 from core.csv_import_utils import CSVColumnImportForm, get_result_attr
 from core.elections_services import (
     START_TRANSITION_CREDENTIAL_ISSUANCE_ERROR,
@@ -3370,7 +3371,7 @@ class BaseCsvImportAdmin(ImportMixin, admin.ModelAdmin):
             raise PermissionDenied
 
         cache_key = f"{cache_key_prefix}:{token}"
-        content = cache.get(cache_key)
+        content = state_cache.get(cache_key)
         if content is None:
             content = request.session.get(cache_key)
             if content is not None:

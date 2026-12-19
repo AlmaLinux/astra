@@ -7,8 +7,8 @@ from dataclasses import dataclass, field
 
 import requests
 from django.conf import settings
-from django.core.cache import cache
 
+from core.cache_tools import state_cache
 from core.freeipa.exceptions import FreeIPAUnavailableError
 
 logger = logging.getLogger("core.backends")
@@ -71,7 +71,7 @@ class _CircuitBreaker:
         the breaker keeps failing fast until a probe succeeds.
         """
         try:
-            return cache.get(self.open_key)
+            return state_cache.get(self.open_key)
         except Exception:
             return None
 
@@ -93,7 +93,7 @@ class _CircuitBreaker:
             return False
 
         try:
-            if not cache.add(self._probe_key, True, timeout=self.cooldown_seconds()):
+            if not state_cache.add(self._probe_key, True, timeout=self.cooldown_seconds()):
                 return False
         except Exception:
             return True
@@ -109,7 +109,7 @@ class _CircuitBreaker:
 
         cooldown = self.cooldown_seconds()
         try:
-            cache.set(self.open_key, time.time() + cooldown, timeout=cooldown + _HALF_OPEN_RETENTION_SECONDS)
+            state_cache.set(self.open_key, time.time() + cooldown, timeout=cooldown + _HALF_OPEN_RETENTION_SECONDS)
         except Exception:
             return
 
@@ -133,8 +133,8 @@ class _CircuitBreaker:
         self._needs_reset.clear()
 
         try:
-            was_open = cache.get(self.open_key) is not None
-            cache.delete_many([self.failures_key, self.open_key, self._probe_key])
+            was_open = state_cache.get(self.open_key) is not None
+            state_cache.delete_many([self.failures_key, self.open_key, self._probe_key])
         except Exception:
             self._needs_reset.set()
             return
@@ -145,10 +145,10 @@ class _CircuitBreaker:
     def record_failure(self) -> None:
         self._needs_reset.set()
         try:
-            open_until = cache.get(self.open_key)
+            open_until = state_cache.get(self.open_key)
             if open_until is None:
-                cache.add(self.failures_key, 0, timeout=self.cooldown_seconds())
-                failures = int(cache.incr(self.failures_key))
+                state_cache.add(self.failures_key, 0, timeout=self.cooldown_seconds())
+                failures = int(state_cache.incr(self.failures_key))
         except Exception:
             return
 

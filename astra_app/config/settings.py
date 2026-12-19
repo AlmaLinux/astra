@@ -1277,10 +1277,20 @@ CACHES = {
         'BACKEND': 'django.core.cache.backends.db.DatabaseCache',
         'LOCATION': 'astra_cache',
         'TIMEOUT': 300 if DEBUG else 3600,
-        # Django's 300-entry default culls a third of the table on every write
-        # once it is reached, which can evict long-lived rows such as bulk email
-        # progress records while the run they describe is still going.
-        'OPTIONS': {'MAX_ENTRIES': _env_int('CACHE_MAX_ENTRIES', default=2000)},
+        # Once the table exceeds the cap, a cull deletes expired rows and then the
+        # alphabetically first third of the keys. The cap is sized to the working set
+        # (per-user FreeIPA and avatar rows for a few thousand users) so culls stay rare.
+        'OPTIONS': {'MAX_ENTRIES': _env_int('CACHE_MAX_ENTRIES', default=50_000)},
+    },
+    # State that must not be lost (circuit breaker, bulk mail progress, import downloads, the
+    # last known agreement list). It holds a handful of rows, so the cap is only a safety net;
+    # keeping it out of `default` means a cull there can never evict it. Needs its own
+    # `createcachetable` (docker/migrate.sh runs it for every configured table).
+    'state': {
+        'BACKEND': 'django.core.cache.backends.db.DatabaseCache',
+        'LOCATION': 'astra_state_cache',
+        'TIMEOUT': 300 if DEBUG else 3600,
+        'OPTIONS': {'MAX_ENTRIES': 100_000},
     },
     # Rate-limit counters and single-use token markers live in core.RateLimitCounter, not here:
     # anyone can fill this cache up, and culling it would reset limits and revive used links.

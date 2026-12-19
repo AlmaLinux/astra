@@ -4,6 +4,10 @@ from typing import Any
 
 from django.core.cache import cache, caches
 from django.db import connections
+from django.utils.connection import ConnectionProxy
+
+# Keys that must outlive a cull of `default`; see CACHES["state"].
+state_cache = ConnectionProxy(caches, "state")
 
 _CACHE_VERSION_PREFIX_RE = re.compile(r"^:\d+:")
 

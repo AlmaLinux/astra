@@ -4,12 +4,14 @@ from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from unittest.mock import MagicMock, patch
 
+from django.conf import settings
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.contrib.sessions.middleware import SessionMiddleware
+from django.core.cache import caches
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from django.http import HttpRequest
-from django.test import Client
+from django.test import Client, override_settings
 from post_office.models import EmailTemplate
 
 from core.freeipa.auth_backend import (
@@ -200,6 +202,17 @@ def ensure_membership_type(code: str, **overrides: object) -> MembershipType:
         code=code,
         defaults={**_MEMBERSHIP_TYPE_DEFAULTS[code], **overrides},
     )[0]
+
+
+def flood_default_cache_past_its_cap() -> None:
+    """Fill the `default` cache until it has culled, as heavy traffic does.
+
+    Flood keys sort after every real key family, so a cull removes the real ones first.
+    """
+    tiny_default = {**settings.CACHES["default"], "OPTIONS": {"MAX_ENTRIES": 10}}
+    with override_settings(CACHES={**settings.CACHES, "default": tiny_default}):
+        for i in range(40):
+            caches["default"].set(f"zzz_flood_{i}", i)
 
 
 def ensure_email_templates() -> None:

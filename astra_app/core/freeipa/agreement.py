@@ -6,6 +6,7 @@ from typing import Literal
 from django.core.cache import cache
 from python_freeipa import exceptions
 
+from core.cache_tools import state_cache
 from core.freeipa.circuit_breaker import _is_freeipa_availability_error
 from core.freeipa.client import _with_freeipa_service_client_retry
 from core.freeipa.exceptions import FreeIPAOperationFailed
@@ -91,9 +92,9 @@ class FreeIPAFASAgreement(_FreeIPAClientMixin):
                 )
                 agreements = (result or {}).get("result", []) if isinstance(result, dict) else []
                 cache.set(cache_key, agreements)
-                # Never expires and survives invalidation, so an outage right after
-                # someone signs doesn't make every user look unsigned.
-                cache.set(f"{cache_key}:last_known", agreements, timeout=None)
+                # Never expires and survives invalidation and culls (hence the state cache), so an
+                # outage right after someone signs doesn't make every user look unsigned.
+                state_cache.set(f"{cache_key}:last_known", agreements, timeout=None)
             except Exception as e:
                 logger.exception(
                     f"Failed to list FAS agreements: {e}",
@@ -102,7 +103,7 @@ class FreeIPAFASAgreement(_FreeIPAClientMixin):
                 if not _is_freeipa_availability_error(e):
                     return []
                 # Callers gate actions on this list; an outage must not read as "no agreements".
-                agreements = cache.get(f"{cache_key}:last_known")
+                agreements = state_cache.get(f"{cache_key}:last_known")
                 if agreements is None:
                     raise
 

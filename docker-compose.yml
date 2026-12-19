@@ -59,7 +59,9 @@ services:
     build:
       context: .
       target: dev
-    command: python manage.py runserver 0.0.0.0:8000
+    # createcachetable is idempotent; it creates cache tables added since the dev database was
+    # made (dev doesn't auto-migrate), such as the "state" cache.
+    command: sh -c "python manage.py createcachetable && python manage.py runserver 0.0.0.0:8000"
     volumes:
       - .:/app:z
       - ./rekor-signing-key.pem:/run/secrets/rekor-signing-key.pem:ro,z

@@ -10,12 +10,12 @@ from typing import Any, ClassVar, override
 
 from dateutil import parser
 from django import forms
-from django.core.cache import cache
 from django.core.files.uploadedfile import UploadedFile
 from django.urls import reverse
 from import_export.forms import ConfirmImportForm, ImportForm
 from tablib import Dataset
 
+from core.cache_tools import state_cache
 from core.forms_membership import MembershipRequestForm
 from core.logging_extras import current_exception_log_fields
 from core.models import MembershipType, Organization
@@ -161,7 +161,7 @@ def attach_unmatched_csv_to_result(
     token = secrets.token_urlsafe(16)
     cache_key = f"{cache_key_prefix}:{token}"
     csv_content = safe_dataset.export("csv")
-    cache.set(cache_key, csv_content, timeout=60 * 60)
+    state_cache.set(cache_key, csv_content, timeout=60 * 60)
 
     download_url = reverse(reverse_url_name, kwargs={"token": token})
     # `Result` is a third-party import-export type with no extension hook;

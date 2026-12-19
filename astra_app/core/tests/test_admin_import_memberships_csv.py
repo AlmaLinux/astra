@@ -730,7 +730,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         self.assertIn(cache_key, session)
 
         with (
-            patch("core.admin.cache.get", return_value=None),
+            patch("core.admin.state_cache.get", return_value=None),
             patch_freeipa_users(admin_user, alice_user),
         ):
             download_resp = self.client.get(download_url)

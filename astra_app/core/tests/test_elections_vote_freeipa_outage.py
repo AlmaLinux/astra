@@ -11,7 +11,7 @@ from core.freeipa.agreement import FreeIPAFASAgreement
 from core.freeipa.user import FreeIPAUser
 from core.freeipa.utils import _agreements_list_cache_key
 from core.models import Election
-from core.tests.utils_test_data import login_as_freeipa
+from core.tests.utils_test_data import flood_default_cache_past_its_cap, login_as_freeipa
 from core.views_elections._helpers import _load_candidate_users
 from core.views_utils import has_signed_coc
 
@@ -42,8 +42,10 @@ class AgreementListOutageTests(TestCase):
         ):
             self.assertEqual([a.cn for a in FreeIPAFASAgreement.all()], [_COC_CN])
 
-        # Signing or editing an agreement deletes the list; the outage then hits a cold cache.
+        # Signing or editing an agreement deletes the list, and a busy cache culls it; the outage
+        # then hits a cold cache.
         cache.delete(_agreements_list_cache_key())
+        flood_default_cache_past_its_cap()
         with _freeipa_down():
             self.assertEqual([a.cn for a in FreeIPAFASAgreement.all()], [_COC_CN])
 

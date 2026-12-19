@@ -4,23 +4,24 @@ from unittest.mock import patch
 
 import requests
 from django.conf import settings
-from django.core.cache import cache
 from django.db import connection
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 
+from core.cache_tools import state_cache
 from core.freeipa.circuit_breaker import elections_freeipa_breaker, freeipa_breaker
 from core.freeipa.client import _with_freeipa_service_client_retry
 from core.freeipa.exceptions import FreeIPAUnavailableError
 from core.freeipa.group import get_freeipa_group_for_elections
+from core.tests.utils_test_data import flood_default_cache_past_its_cap
 
 
 class FreeIPACircuitBreakerTests(TestCase):
     def setUp(self) -> None:
-        cache.clear()
+        state_cache.clear()
 
     def tearDown(self) -> None:
-        cache.clear()
+        state_cache.clear()
 
     def test_circuit_opens_after_three_availability_failures(self) -> None:
         calls: dict[str, int] = {"count": 0}
@@ -128,8 +129,8 @@ class FreeIPACircuitBreakerTests(TestCase):
 
 class FreeIPACircuitBreakerHalfOpenTests(TestCase):
     def setUp(self) -> None:
-        cache.clear()
-        self.addCleanup(cache.clear)
+        state_cache.clear()
+        self.addCleanup(state_cache.clear)
 
     @staticmethod
     def _open_breaker() -> None:
@@ -142,6 +143,15 @@ class FreeIPACircuitBreakerHalfOpenTests(TestCase):
         real_time = time.time
         return patch("core.freeipa.circuit_breaker.time.time", side_effect=lambda: real_time() + seconds + 1)
 
+    def test_open_breaker_survives_the_default_cache_culling(self) -> None:
+        self._open_breaker()
+        # The process-local reset flag outlives the test otherwise.
+        self.addCleanup(freeipa_breaker.reset)
+
+        flood_default_cache_past_its_cap()
+
+        self.assertTrue(freeipa_breaker.is_open())
+
     def test_success_with_a_clean_breaker_costs_one_statement(self) -> None:
         with CaptureQueriesContext(connection) as queries:
             _with_freeipa_service_client_retry(object, lambda _client: {"ok": True})
@@ -151,11 +161,11 @@ class FreeIPACircuitBreakerHalfOpenTests(TestCase):
 
     def test_success_after_a_recorded_failure_clears_the_failure_count(self) -> None:
         freeipa_breaker.record_failure()
-        self.assertEqual(cache.get(freeipa_breaker.failures_key), 1)
+        self.assertEqual(state_cache.get(freeipa_breaker.failures_key), 1)
 
         _with_freeipa_service_client_retry(object, lambda _client: {"ok": True})
 
-        self.assertIsNone(cache.get(freeipa_breaker.failures_key))
+        self.assertIsNone(state_cache.get(freeipa_breaker.failures_key))
 
     def test_only_one_request_probes_after_the_cooldown(self) -> None:
         self._open_breaker()

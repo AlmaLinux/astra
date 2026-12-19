@@ -11,6 +11,7 @@ from django.utils import timezone
 from post_office.models import Email
 
 from core import elections_services, mail_delivery, mail_progress
+from core.cache_tools import state_cache
 from core.freeipa.user import FreeIPAUser
 from core.mail_progress import MailRunKind, MailRunProgress, MailRunState
 from core.models import (
@@ -151,7 +152,7 @@ class ElectionStartProgressApiTests(TestCase):
     def test_abandoned_delivery_is_reported_as_stalled(self) -> None:
         stale = MailRunProgress(total=100, processed=40)
         stale.updated_at = time.time() - mail_progress.PROGRESS_STALE_SECONDS - 1
-        cache.set(
+        state_cache.set(
             mail_progress._cache_key(str(self.election.id), MailRunKind.election_start),
             asdict(stale),
             mail_progress.PROGRESS_TTL_SECONDS,

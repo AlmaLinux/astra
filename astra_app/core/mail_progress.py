@@ -6,7 +6,7 @@ takes minutes. The HTTP request that triggers such a run therefore returns as
 soon as the recipients are known and hands delivery to a background thread,
 while the operator's browser polls the progress record this module keeps.
 
-The record lives in the shared cache (database-backed in this deployment) rather
+The record lives in the shared "state" cache (database-backed, never culled) rather
 than in process memory because the polling request is usually served by a
 different worker process than the one running delivery.
 
@@ -22,9 +22,9 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 
-from django.core.cache import cache
 from django.db import connection
 
+from core.cache_tools import state_cache
 from core.logging_extras import current_exception_log_fields
 from core.mail_delivery import MailDelivery
 
@@ -79,12 +79,12 @@ def _cache_key(scope: str, kind: MailRunKind) -> str:
 
 def write(*, scope: str, kind: MailRunKind, progress: MailRunProgress) -> None:
     progress.updated_at = time.time()
-    cache.set(_cache_key(scope, kind), asdict(progress), PROGRESS_TTL_SECONDS)
+    state_cache.set(_cache_key(scope, kind), asdict(progress), PROGRESS_TTL_SECONDS)
 
 
 def read(*, scope: str, kind: MailRunKind) -> MailRunProgress | None:
     """Return the stored progress, reporting an abandoned run as stalled."""
-    stored = cache.get(_cache_key(scope, kind))
+    stored = state_cache.get(_cache_key(scope, kind))
     if stored is None:
         return None
     progress = MailRunProgress(**stored)
@@ -112,7 +112,7 @@ def _spawn(target: Callable[[], None], *, name: str) -> None:
 
 def forget(*, scope: str, kind: MailRunKind) -> None:
     """Drop a finished record once the operator has seen its outcome."""
-    cache.delete(_cache_key(scope, kind))
+    state_cache.delete(_cache_key(scope, kind))
 
 
 def deliver_in_background(

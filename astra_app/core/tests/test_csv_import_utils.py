@@ -4,6 +4,7 @@ import io
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from django.core.cache import caches
 from django.test import TestCase
 from tablib import Dataset
 
@@ -18,6 +19,7 @@ from core.csv_import_utils import (
     resolve_column_header,
     sanitize_csv_cell,
 )
+from core.tests.utils_test_data import flood_default_cache_past_its_cap
 
 
 class ParseCsvDateTests(TestCase):
@@ -165,7 +167,7 @@ class AttachUnmatchedCsvToResultTests(TestCase):
 
         with (
             patch("core.csv_import_utils.secrets.token_urlsafe", return_value="token-123"),
-            patch("core.csv_import_utils.cache.set") as cache_set,
+            patch("core.csv_import_utils.state_cache.set") as cache_set,
             patch("core.csv_import_utils.reverse", return_value="/admin/download/token-123/") as reverse,
         ):
             attach_unmatched_csv_to_result(
@@ -187,13 +189,34 @@ class AttachUnmatchedCsvToResultTests(TestCase):
         )
 
 
+    def test_unmatched_csv_survives_the_default_cache_culling(self) -> None:
+        result = SimpleNamespace()
+        dataset = Dataset()
+        dataset.headers = ["Email"]
+        dataset.append(["missing@example.org"])
+
+        with patch("core.csv_import_utils.secrets.token_urlsafe", return_value="token-123"):
+            attach_unmatched_csv_to_result(
+                result=result,
+                dataset=dataset,
+                cache_key_prefix="membership-import-unmatched",
+                reverse_url_name="admin:core_membershipcsvimportlink_download_unmatched",
+            )
+
+        flood_default_cache_past_its_cap()
+
+        self.assertEqual(
+            caches["state"].get("membership-import-unmatched:token-123"),
+            result.unmatched_csv_content,
+        )
+
     def test_attach_unmatched_csv_to_result_neutralises_formulas_in_headers_and_cells(self) -> None:
         result = SimpleNamespace()
         dataset = Dataset()
         dataset.headers = ["=HYPERLINK(1)", "Email"]
         dataset.append(["+cmd", "@evil"])
 
-        with patch("core.csv_import_utils.cache.set"), patch("core.csv_import_utils.reverse", return_value="/x/"):
+        with patch("core.csv_import_utils.state_cache.set"), patch("core.csv_import_utils.reverse", return_value="/x/"):
             attach_unmatched_csv_to_result(
                 result=result,
                 dataset=dataset,
