@@ -11,9 +11,12 @@ from django.utils import timezone
 from django.views.decorators.http import require_safe
 
 from core.images import InvalidImageError, normalized_png
+from core.logging_extras import current_exception_log_fields
 from core.permissions import ASTRA_ADD_SEND_MAIL, json_permission_required, page_permission_required_any
 from core.templated_email import MAIL_IMAGES_DIR
 from core.views_utils import json_error, json_get_only, json_post_only
+
+logger = logging.getLogger(__name__)
 
 _MAIL_IMAGES_PREFIX = f"{MAIL_IMAGES_DIR}/"
 
@@ -63,8 +66,8 @@ def _store_uploaded_image(upload: UploadedFile, *, upload_path: str, overwrite: 
 
     try:
         key_exists = default_storage.exists(key)
-    except Exception as e:
-        logging.exception(f"Failed to check if file exists for {filename}: {e}")
+    except Exception:
+        logger.exception("Failed to check if file exists for %s", filename, extra=current_exception_log_fields())
         return f"{filename}: failed to check if file exists."
 
     if key_exists:
@@ -72,14 +75,14 @@ def _store_uploaded_image(upload: UploadedFile, *, upload_path: str, overwrite: 
             return f"{key_name}: already exists (enable overwrite to replace it)."
         try:
             default_storage.delete(key)
-        except Exception as e:
-            logging.exception(f"Failed to delete existing file {filename}: {e}")
+        except Exception:
+            logger.exception("Failed to delete existing file %s", filename, extra=current_exception_log_fields())
             return f"{filename}: failed to delete existing file."
 
     try:
         default_storage.save(key, ContentFile(png))
-    except Exception as e:
-        logging.exception(f"Failed to upload image {filename}: {e}")
+    except Exception:
+        logger.exception("Failed to upload image %s", filename, extra=current_exception_log_fields())
         return f"{filename}: failed to upload."
     return None
 
