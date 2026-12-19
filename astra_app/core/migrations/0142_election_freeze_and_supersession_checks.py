@@ -65,15 +65,12 @@ END;
 $$ LANGUAGE plpgsql;
 """
 
-# Once an election has left draft, what the count and the chain root rest on stays as it was. While it
-# is open and has no election_started entry yet, the start itself is still writing them.
+# Once an election has left draft, what the count and the chain root rest on stays as it was. The start
+# writes them in the same UPDATE that opens the election, so no exception is needed.
 _FREEZE_SQL = """
 CREATE OR REPLACE FUNCTION core_election_freeze_started() RETURNS trigger AS $$
 BEGIN
     IF OLD.status <> 'draft' AND (
-        OLD.status <> 'open'
-        OR EXISTS (SELECT 1 FROM core_auditlogentry WHERE election_id = OLD.id AND event_type = 'election_started')
-    ) AND (
         NEW.number_of_seats IS DISTINCT FROM OLD.number_of_seats
         OR NEW.quorum IS DISTINCT FROM OLD.quorum
         OR NEW.chain_version IS DISTINCT FROM OLD.chain_version

@@ -121,6 +121,10 @@ class StartedElectionFreezeTests(_StartedElectionCase):
     def test_the_count_columns_cannot_be_rewritten_while_the_election_is_open(self) -> None:
         self._assert_columns_are_frozen()
 
+    def test_the_freeze_does_not_depend_on_the_start_entry_still_existing(self) -> None:
+        AuditLogEntry.objects.filter(election=self.election, event_type="election_started").delete()
+        self._assert_columns_are_frozen()
+
     def test_the_count_columns_cannot_be_rewritten_once_the_election_is_closed_or_tallied(self) -> None:
         close_election(election=self.election)
         self._assert_columns_are_frozen()

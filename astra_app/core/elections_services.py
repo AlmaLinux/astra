@@ -1392,18 +1392,15 @@ def open_election_for_start(*, election_id: int, scheduled: bool = True, actor: 
         Election.objects.filter(pk=election.pk).update(start_datetime=now)
     credentials = issue_credentials_at_start_transition_for_scheduled_election(election=election)
     # The chain root is fixed here, under the row lock, after the electorate is known (the manifest
-    # counts it) and before any ballot; both fields are frozen from then on. A queryset update,
-    # because the model refuses changes to a started election and the credential step flipped the row.
+    # counts it) and before any ballot. One write opens the election and sets the manifest, so the
+    # database can freeze both from the moment the election leaves draft, with no exception.
     election.chain_version = CHAIN_VERSION_CONFIG_ANCHOR
     election.config_manifest = build_config_manifest(election=election, credentials=credentials)
-    Election.objects.filter(pk=election.pk).update(
-        chain_version=election.chain_version, config_manifest=election.config_manifest
-    )
     if not scheduled:
         election.start_datetime = now
     election.status = Election.Status.open
     election.auto_start_enabled = False
-    election.save(update_fields=["status", "auto_start_enabled", "updated_at"])
+    election.save(update_fields=["status", "chain_version", "config_manifest", "auto_start_enabled", "updated_at"])
 
     # Before the run exists, so no credential email can precede the recorded (and attested) start.
     record_election_started(
@@ -1723,8 +1720,9 @@ def start_scheduled_election(*, election_id: int, scheduled: bool = True) -> dic
 
 
 def issue_credentials_at_start_transition_for_scheduled_election(*, election: Election) -> list[VotingCredential]:
+    # The issuance guards and the eligibility reference date look at the status in memory only. It is
+    # not saved: the row opens in one write together with the manifest (see open_election_for_start).
     election.status = Election.Status.open
-    election.save(update_fields=["status"])
     try:
         return issue_credentials_at_start_transition(election=election)
     finally:
