@@ -1,66 +1,61 @@
 from importlib import import_module
-from typing import override
 
+from django.apps import apps
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
-from django.db import connection
-from django.db.migrations.executor import MigrationExecutor
-from django.test import TransactionTestCase, override_settings
+from django.test import TestCase, override_settings
 
+from core.models import Organization
 from core.tests.test_sponsorship_invoices import IN_MEMORY_STORAGES
-from core.tests.utils_test_data import migrate_to_latest
+
+# Run in a normal TestCase: a TransactionTestCase migration test would flush the seeded rows
+# and break later --keepdb runs.
+rename_logos = import_module("core.migrations.0128_organization_logo_keys").rename_logos
 
 
 @override_settings(STORAGES=IN_MEMORY_STORAGES)
-class OrganizationLogoKeyMigrationTests(TransactionTestCase):
-    migrate_from = [("core", "0127_ratelimitcounter")]
-    migrate_to = [("core", "0128_organization_logo_keys")]
+class OrganizationLogoKeyMigrationTests(TestCase):
+    def _organization_with_logo(self, name: str, representative: str, *, stored: bool) -> Organization:
+        organization = Organization.objects.create(name=name, representative=representative)
+        old_name = f"organizations/logos/{organization.pk}.png"
+        Organization.objects.filter(pk=organization.pk).update(logo=old_name)
+        if stored:
+            default_storage.save(old_name, ContentFile(b"stored-logo"))
+        return organization
 
-    @override
-    def setUp(self) -> None:
-        super().setUp()
-        self.addCleanup(migrate_to_latest)
-        executor = MigrationExecutor(connection)
-        executor.migrate(self.migrate_from)
-
-        organization_model = executor.loader.project_state(self.migrate_from).apps.get_model("core", "Organization")
-        self.stored = organization_model.objects.create(name="Stored", representative="rep")
-        self.stored.logo = f"organizations/logos/{self.stored.pk}.png"
-        self.stored.save(update_fields=["logo"])
-        default_storage.save(self.stored.logo.name, ContentFile(b"stored-logo"))
-        # The row names a logo whose object is gone, e.g. deleted by hand in the bucket.
-        self.missing = organization_model.objects.create(name="Missing", representative="rep2")
-        self.missing.logo = f"organizations/logos/{self.missing.pk}.png"
-        self.missing.save(update_fields=["logo"])
-        self.without_logo = organization_model.objects.create(name="Plain", representative="rep3")
-
-        executor = MigrationExecutor(connection)
-        executor.migrate(self.migrate_to)
-        self.apps = executor.loader.project_state(self.migrate_to).apps
-        self.organization_model = self.apps.get_model("core", "Organization")
+    def _logo_names(self) -> dict[int, str]:
+        return dict(Organization.objects.values_list("pk", "logo"))
 
     def test_existing_logos_move_to_keys_not_derived_from_the_id(self) -> None:
-        old_name = f"organizations/logos/{self.stored.pk}.png"
-        stored = self.organization_model.objects.get(pk=self.stored.pk)
+        stored = self._organization_with_logo("Stored", "rep1", stored=True)
+        old_name = f"organizations/logos/{stored.pk}.png"
 
-        self.assertNotEqual(stored.logo.name, old_name)
-        self.assertTrue(stored.logo.name.startswith("organizations/logos/"))
-        with default_storage.open(stored.logo.name, "rb") as moved:
+        rename_logos(apps, None)
+
+        new_name = self._logo_names()[stored.pk]
+        self.assertNotEqual(new_name, old_name)
+        self.assertTrue(new_name.startswith("organizations/logos/"))
+        with default_storage.open(new_name, "rb") as moved:
             self.assertEqual(moved.read(), b"stored-logo")
         self.assertFalse(default_storage.exists(old_name))
 
     def test_rows_without_a_stored_object_are_left_alone(self) -> None:
-        missing = self.organization_model.objects.get(pk=self.missing.pk)
-        plain = self.organization_model.objects.get(pk=self.without_logo.pk)
+        missing = self._organization_with_logo("Missing", "rep2", stored=False)
+        plain = Organization.objects.create(name="Plain", representative="rep3")
 
-        self.assertEqual(missing.logo.name, f"organizations/logos/{self.missing.pk}.png")
-        self.assertFalse(plain.logo)
+        rename_logos(apps, None)
+
+        names = self._logo_names()
+        self.assertEqual(names[missing.pk], f"organizations/logos/{missing.pk}.png")
+        self.assertEqual(names[plain.pk], "")
 
     def test_running_it_again_changes_nothing(self) -> None:
-        before = dict(self.organization_model.objects.values_list("pk", "logo"))
+        stored = self._organization_with_logo("Stored", "rep1", stored=True)
+        rename_logos(apps, None)
+        before = self._logo_names()
 
-        import_module("core.migrations.0128_organization_logo_keys").rename_logos(self.apps, None)
+        rename_logos(apps, None)
 
-        self.assertEqual(dict(self.organization_model.objects.values_list("pk", "logo")), before)
-        with default_storage.open(before[self.stored.pk], "rb") as moved:
+        self.assertEqual(self._logo_names(), before)
+        with default_storage.open(before[stored.pk], "rb") as moved:
             self.assertEqual(moved.read(), b"stored-logo")
