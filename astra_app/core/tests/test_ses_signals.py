@@ -564,6 +564,27 @@ class SESPostOfficeAuditLogTests(TestCase):
             [RecipientDeliveryStatus.OPENED, RecipientDeliveryStatus.CLICKED],
         )
 
+    def test_bounce_after_engagement_is_recorded(self) -> None:
+        email = self._create_email(message_id="<open-then-bounce@example.com>", status=POST_OFFICE_STATUS.sent)
+        mail_obj = {"commonHeaders": {"messageId": "<open-then-bounce@example.com>"}}
+
+        open_received.send(
+            sender=self.__class__, mail_obj=mail_obj, open_obj={"recipients": ["to@example.com"]}, raw_message=b"{}"
+        )
+        handle_ses_bounce_received(
+            sender=self.__class__,
+            mail_obj=mail_obj,
+            bounce_obj={"bounceType": "Transient", "bouncedRecipients": [{"emailAddress": "to@example.com"}]},
+            raw_message=b"{}",
+        )
+
+        email.refresh_from_db()
+        self.assertEqual(email.recipient_delivery_status, RecipientDeliveryStatus.SOFT_BOUNCED)
+        self.assertEqual(
+            list(PostOfficeLog.objects.filter(email=email).order_by("id").values_list("status", flat=True)),
+            [RecipientDeliveryStatus.OPENED, RecipientDeliveryStatus.SOFT_BOUNCED],
+        )
+
 
 class SESEmailCorrelationAttemptTests(TestCase):
     def _attempt_model(self):

@@ -27,18 +27,6 @@ from core.models import SESEmailCorrelationAttempt
 
 logger = logging.getLogger(__name__)
 
-_RECIPIENT_STATUS_PRECEDENCE: dict[int, int] = {
-    RecipientDeliveryStatus.ACCEPTED: 10,
-    RecipientDeliveryStatus.DELIVERED: 20,
-    RecipientDeliveryStatus.OPENED: 30,
-    RecipientDeliveryStatus.CLICKED: 40,
-    RecipientDeliveryStatus.DEFERRED: 50,
-    RecipientDeliveryStatus.SOFT_BOUNCED: 30,
-    RecipientDeliveryStatus.UNDETERMINED_BOUNCED: 40,
-    RecipientDeliveryStatus.HARD_BOUNCED: 50,
-    RecipientDeliveryStatus.SPAM_COMPLAINT: 60,
-}
-
 
 def _message_id_hash(raw_message_id: str | None) -> str | None:
     raw_message_id = str(raw_message_id or "").strip()
@@ -235,12 +223,6 @@ def _smtp_matched_post_office_emails(smtp_message_id: str | None) -> list[PostOf
     return list(PostOfficeEmail.objects.filter(message_id__in=candidate_values).order_by("pk")[:2])
 
 
-def _recipient_status_precedence(status: int | None) -> int:
-    if status is None:
-        return 0
-    return _RECIPIENT_STATUS_PRECEDENCE.get(status, 0)
-
-
 def _bounce_delivery_status(bounce_obj: dict[str, Any] | None) -> int:
     if not isinstance(bounce_obj, dict):
         return RecipientDeliveryStatus.UNDETERMINED_BOUNCED
@@ -327,10 +309,7 @@ def _resolve_post_office_email_match(
 
 def _matched_post_office_email(
     *,
-    ses_event_type: str,
     mail_obj: dict[str, Any] | None,
-    recipient_domain: str | None,
-    event_source: str,
     resolution: dict[str, object] | None = None,
 ) -> PostOfficeEmail | None:
     match_resolution = _resolve_post_office_email_match(mail_obj=mail_obj)
@@ -459,13 +438,7 @@ def _record_post_office_milestone(
     mark_unsent_as_failed: bool,
 ) -> None:
     match_resolution: dict[str, object] = {}
-    matched_post_office_email = _matched_post_office_email(
-        ses_event_type=ses_event_type,
-        mail_obj=mail_obj,
-        recipient_domain=recipient_domain,
-        event_source=event_source,
-        resolution=match_resolution,
-    )
+    matched_post_office_email = _matched_post_office_email(mail_obj=mail_obj, resolution=match_resolution)
     if matched_post_office_email is None:
         _log_ses_event_outcome(
             ses_event_type=ses_event_type,
@@ -494,9 +467,8 @@ def _record_post_office_milestone(
         post_office_email = PostOfficeEmail.objects.select_for_update().get(pk=matched_post_office_email.pk)
 
         current_status = post_office_email.recipient_delivery_status
-        if _recipient_status_precedence(recipient_delivery_status) <= _recipient_status_precedence(
-            current_status
-        ):
+        # post_office orders RecipientDeliveryStatus by severity, so a later event only wins if higher.
+        if current_status is not None and recipient_delivery_status <= current_status:
             _log_ses_event_outcome(
                 ses_event_type=ses_event_type,
                 mail_obj=mail_obj,
