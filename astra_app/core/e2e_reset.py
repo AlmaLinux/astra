@@ -36,7 +36,10 @@ def ensure_committee_grants(*permissions: str, members: Iterable[str] = ()) -> N
     """Create the membership committee group in the fake directory, make `members` committee
     members (and packagers), and grant the committee group `permissions`."""
     committee_group = settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP
-    get_e2e_service_client().group_add(committee_group, o_description="Fake E2E membership committee group")
+    # The startup sync refuses to boot unless the committee groups are FAS groups.
+    get_e2e_service_client().group_add(
+        committee_group, o_description="Fake E2E membership committee group", fasgroup=True
+    )
     for username in members:
         seed_e2e_user(username, memberof_group=["packagers", committee_group])
     for permission in permissions:

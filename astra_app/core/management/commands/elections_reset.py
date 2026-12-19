@@ -160,6 +160,8 @@ class Command(E2EResetCommand):
             client.group_add(
                 committee_group_cn,
                 o_description="Wave 6 E2E election committee group",
+                # The startup sync refuses to boot unless the committee groups are FAS groups.
+                fasgroup=True,
             )
 
         required_members = {MANAGER_ELIGIBLE_USERNAME, CANDIDATE_ONE_USERNAME, CANDIDATE_TWO_USERNAME}
