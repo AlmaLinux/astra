@@ -11,6 +11,7 @@ import { applyFieldErrors, postForm } from "../shared/http";
 import { membershipLogActionLabel } from "../shared/membershipPresentation";
 import { fieldAttrs, fieldClass } from "../shared/serverForm";
 import { fillUrlTemplate, groupDetailUrl } from "../shared/urlTemplates";
+import { avatarProviderInfo } from "./avatarProviders";
 import {
   fetchSettingsPayload,
   settingsTabLabels,
@@ -95,6 +96,7 @@ const accountDeletionStatusLabels: Record<string, string> = {
 };
 
 const tabs = computed(() => payload.value.tabs);
+const avatarProvider = computed(() => avatarProviderInfo(payload.value.profile.avatarProvider));
 // The server refuses to disable or delete the last enabled token, so don't offer it.
 const lastEnabledTokenId = computed(() => {
   const enabled = payload.value.security.otpTokens.filter((token) => !token.disabled);
@@ -563,8 +565,8 @@ onMounted(initEnhancements);
                       <div class="d-flex align-items-center">
                         <div style="width: 96px; height: 96px;"><img :src="payload.profile.avatarUrl" class="img-fluid rounded-circle" style="width:96px;height:96px;object-fit:cover;" alt="Avatar"></div>
                         <div class="ms-3">
-                          <div><strong>Source:</strong> {{ payload.profile.avatarProvider || 'unknown' }}</div>
-                          <div v-if="payload.profile.avatarManageUrl && !payload.profile.avatarIsLocal" class="mt-1"><a :href="payload.profile.avatarManageUrl" target="_blank" rel="noopener">Manage at provider</a></div>
+                          <div><strong>Source:</strong> {{ avatarProvider.label }}</div>
+                          <div v-if="avatarProvider.manageUrl && !payload.profile.avatarIsPrivate" class="mt-1"><a :href="avatarProvider.manageUrl" target="_blank" rel="noopener">Manage at provider</a></div>
                         </div>
                       </div>
                       <hr>
@@ -574,7 +576,7 @@ onMounted(initEnhancements);
                         </FormField>
                         <button type="submit" class="btn btn-primary" title="Upload a new avatar" :disabled="submitting">Upload</button>
                       </form>
-                      <form v-if="payload.profile.avatarIsLocal" @submit.prevent="changeAvatar(bootstrap.routeConfig.avatarDeleteUrl, $event, 'Avatar deleted.')">
+                      <form v-if="payload.profile.avatarProvider === 'local'" @submit.prevent="changeAvatar(bootstrap.routeConfig.avatarDeleteUrl, $event, 'Avatar deleted.')">
                         <button type="submit" class="btn btn-outline-danger" title="Remove uploaded avatar" :disabled="submitting">Delete local avatar</button>
                       </form>
               </VueModal>

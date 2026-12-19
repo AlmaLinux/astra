@@ -71,8 +71,7 @@ export interface SettingsPayload {
     form: SettingsForm;
     avatarUrl: string;
     avatarProvider: string;
-    avatarIsLocal: boolean;
-    avatarManageUrl: string;
+    avatarIsPrivate: boolean;
     highlight: string;
     chatDefaults: ChatDefaults;
     localeOptions: string[];
@@ -157,8 +156,7 @@ interface SettingsApiPayload {
     form: SettingsFormApiPayload;
     avatar_url: string;
     avatar_provider: string;
-    avatar_is_local: boolean;
-    avatar_manage_url: string;
+    avatar_is_private: boolean;
     highlight: string;
     chat_defaults: {
       mattermost_server: string;
@@ -211,8 +209,7 @@ function normalizePayload(payload: SettingsApiPayload): SettingsPayload {
       form: normalizeForm(payload.profile.form),
       avatarUrl: payload.profile.avatar_url || "",
       avatarProvider: payload.profile.avatar_provider || "",
-      avatarIsLocal: Boolean(payload.profile.avatar_is_local),
-      avatarManageUrl: payload.profile.avatar_manage_url || "",
+      avatarIsPrivate: payload.profile.avatar_is_private,
       highlight: payload.profile.highlight || "",
       chatDefaults: {
         mattermostServer: profileChatDefaults.mattermost_server || "",

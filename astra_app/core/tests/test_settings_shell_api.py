@@ -96,14 +96,14 @@ class SettingsShellApiTests(TestCase):
         self.assertEqual(fields["country_code"]["widget"], "select")
         self.assertEqual(fields["country_code"]["value"], "US")
 
-    def test_settings_profile_avatar_manage_url_follows_first_avatar_provider(self) -> None:
+    def test_settings_profile_avatar_provider_is_a_code_without_urls(self) -> None:
         login_as_freeipa(self.client, "alice")
         cases = [
-            (("avatar.providers.LibRAvatarProvider", "avatar.providers.GravatarAvatarProvider"), "https://www.libravatar.org/"),
-            (("avatar.providers.GravatarAvatarProvider", "avatar.providers.DefaultAvatarProvider"), "https://gravatar.com/"),
+            (("avatar.providers.LibRAvatarProvider", "avatar.providers.GravatarAvatarProvider"), "libravatar"),
+            (("avatar.providers.GravatarAvatarProvider", "avatar.providers.DefaultAvatarProvider"), "gravatar"),
         ]
 
-        for providers, expected_url in cases:
+        for providers, expected_code in cases:
             with (
                 self.subTest(providers=providers),
                 override_settings(AVATAR_PROVIDERS=providers),
@@ -113,9 +113,13 @@ class SettingsShellApiTests(TestCase):
                 response = self.client.get(f'{reverse("api-settings-detail")}?tab=profile')
 
             self.assertEqual(response.status_code, 200)
-            self.assertEqual(response.json()["profile"]["avatar_manage_url"], expected_url)
+            profile = response.json()["profile"]
+            self.assertEqual(profile["avatar_provider"], expected_code)
+            self.assertIs(profile["avatar_is_private"], False)
+            self.assertNotIn("avatar_manage_url", profile)
+            self.assertNotIn("avatar_is_local", profile)
 
-    def test_settings_profile_private_user_has_no_avatar_manage_url(self) -> None:
+    def test_settings_profile_flags_private_users_so_the_vue_hides_the_provider_link(self) -> None:
         # A private user's identicon is forced by username, so a photo uploaded at the provider would never show.
         login_as_freeipa(self.client, "alice")
         fake_user = self._fake_user()
@@ -129,7 +133,7 @@ class SettingsShellApiTests(TestCase):
             response = self.client.get(f'{reverse("api-settings-detail")}?tab=profile')
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["profile"]["avatar_manage_url"], "")
+        self.assertIs(response.json()["profile"]["avatar_is_private"], True)
 
     def test_settings_detail_api_rejects_non_get(self) -> None:
         login_as_freeipa(self.client, "alice")

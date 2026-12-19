@@ -17,7 +17,7 @@ function buildPayload(): SettingsPayload {
   return {
     activeTab: "emails",
     tabs: ["profile", "emails", "keys", "security", "privacy", "membership"],
-    profile: { form: form([field("givenname", "text", { value: "Alice" })]), avatarUrl: "https://example.com/avatar.png", avatarProvider: "Libravatar", avatarIsLocal: false, avatarManageUrl: "", highlight: "", chatDefaults: { mattermostServer: "chat.almalinux.org", mattermostTeam: "almalinux", ircServer: "irc.libera.chat", matrixServer: "matrix.org" }, localeOptions: [], timezoneOptions: [] },
+    profile: { form: form([field("givenname", "text", { value: "Alice" })]), avatarUrl: "https://example.com/avatar.png", avatarProvider: "libravatar", avatarIsPrivate: false, highlight: "", chatDefaults: { mattermostServer: "chat.almalinux.org", mattermostTeam: "almalinux", ircServer: "irc.libera.chat", matrixServer: "matrix.org" }, localeOptions: [], timezoneOptions: [] },
     emails: { form: form([field("mail", "email", { value: "alice@example.org", required: true }), field("fasRHBZEmail", "email")]), emailIsBlacklisted: true },
     keys: { form: form() },
     security: { usingOtp: false, password: { form: form([field("current_password", "password"), field("new_password", "password"), field("confirm_new_password", "password")]) }, otpAdd: { form: form([field("description", "text", { id: "id_add-description" }), field("password", "password", { id: "id_add-password" })]) }, otpConfirm: { form: form([field("code", "text", { id: "id_confirm-code" })]) }, otpTokenAction: { form: form([field("password", "password", { id: "id_password" }), field("otp", "text", { id: "id_otp" })]) }, otpTokens: [] },
@@ -468,6 +468,46 @@ describe("SettingsTabs", () => {
     expect(postedBody(fetchMock).has("avatar")).toBe(true);
     expect(wrapper.find("#avatar-modal").exists()).toBe(false);
     expect(wrapper.text()).toContain("Avatar updated.");
+  });
+
+  it("maps the avatar provider code to a label and a link to manage the avatar there", async () => {
+    const wrapper = mountWith({
+      activeTab: "profile",
+      profile: { ...buildPayload().profile, avatarProvider: "libravatar" },
+    });
+
+    await wrapper.get('button[title="Update your avatar"]').trigger("click");
+
+    const modal = wrapper.get("#avatar-modal");
+    expect(modal.text()).toContain("Libravatar");
+    expect(modal.get('a[href="https://www.libravatar.org/"]').text()).toBe("Manage at provider");
+    expect(modal.text()).not.toContain("Delete local avatar");
+  });
+
+  it("hides the provider link for a private user, whose photo never shows", async () => {
+    const wrapper = mountWith({
+      activeTab: "profile",
+      profile: { ...buildPayload().profile, avatarProvider: "gravatar", avatarIsPrivate: true },
+    });
+
+    await wrapper.get('button[title="Update your avatar"]').trigger("click");
+
+    const modal = wrapper.get("#avatar-modal");
+    expect(modal.text()).toContain("Gravatar");
+    expect(modal.find("a").exists()).toBe(false);
+  });
+
+  it("offers deleting a locally uploaded avatar but no provider link", async () => {
+    const wrapper = mountWith({
+      activeTab: "profile",
+      profile: { ...buildPayload().profile, avatarProvider: "local" },
+    });
+
+    await wrapper.get('button[title="Update your avatar"]').trigger("click");
+
+    const modal = wrapper.get("#avatar-modal");
+    expect(modal.text()).toContain("Delete local avatar");
+    expect(modal.find("a").exists()).toBe(false);
   });
 
   it("renders inline field errors for the account deletion form", () => {

@@ -245,21 +245,10 @@ def _detect_avatar_provider(user: object, *, size: int = 140) -> tuple[str | Non
     return None, None
 
 
-def _avatar_manage_url_for_provider(provider_path: str | None) -> str | None:
+def _avatar_provider_code(provider_path: str | None) -> str:
+    """The provider as a code the Vue maps to a label and a management link; "" when none yields an avatar."""
     if not provider_path:
-        return None
-
-    if provider_path.endswith("LibRAvatarProvider"):
-        return "https://www.libravatar.org/"
-    if provider_path.endswith("GravatarAvatarProvider"):
-        return "https://gravatar.com/"
-
-    return None
-
-
-def _avatar_provider_label(provider_path: str | None) -> str:
-    if not provider_path:
-        return "unknown"
+        return ""
     if provider_path.endswith("LocalS3AvatarProvider"):
         return "local"
     if provider_path.endswith("LibRAvatarProvider"):
@@ -815,12 +804,9 @@ def _build_settings_payload(request: HttpRequest, *, fu: FreeIPAUser) -> dict[st
         "profile": {
             "form": _serialize_settings_form(form=profile_form),
             "avatar_url": avatar_url,
-            "avatar_provider": _avatar_provider_label(avatar_provider_path),
-            "avatar_is_local": bool(avatar_provider_path and avatar_provider_path.endswith("LocalS3AvatarProvider")),
+            "avatar_provider": _avatar_provider_code(avatar_provider_path),
             # A private user's identicon is forced by username, so a photo uploaded at the provider never shows.
-            "avatar_manage_url": ""
-            if _is_private(data)
-            else _normalize_str(_avatar_manage_url_for_provider(avatar_provider_path)),
+            "avatar_is_private": _is_private(data),
             "highlight": highlight,
             "chat_defaults": {
                 "mattermost_server": settings.CHAT_NETWORKS["mattermost"]["default_server"],
