@@ -34,6 +34,7 @@ from core.agreements import (
     has_enabled_agreements,
     list_agreements_for_user,
 )
+from core.auth_throttle import password_guess_rate_limit_error
 from core.avatar_storage import avatar_path_handler
 from core.country_codes import country_code_status_from_user_data, is_valid_country_alpha2, normalize_country_alpha2
 from core.email_context import token_email_context, user_email_context
@@ -590,6 +591,20 @@ def _allow_destructive_action(
     return allowed
 
 
+def _password_recheck_throttle_error(request: HttpRequest, username: str) -> JsonResponse | None:
+    """Charge the shared password-guess budget before re-checking the session user's password.
+
+    Without it a stolen session could keep guessing the current password, or lock the owner out.
+    """
+    error = password_guess_rate_limit_error(
+        request,
+        uid=username,
+        endpoint=request.resolver_match.view_name if request.resolver_match is not None else request.path,
+        message="Too many password attempts. Please try again later.",
+    )
+    return None if error is None else json_error(error[1], status=error[0])
+
+
 def _active_account_deletion_request(username: str) -> AccountDeletionRequest | None:
     return (
         AccountDeletionRequest.objects.filter(username=username, status__in=AccountDeletionRequest.ACTIVE_STATUSES)
@@ -1144,6 +1159,9 @@ def settings_password_api(request: HttpRequest) -> JsonResponse:
         return blocked
 
     username = get_username(request)
+    throttled = _password_recheck_throttle_error(request, username)
+    if throttled is not None:
+        return throttled
     try:
         _build_freeipa_client().change_password(
             username,
@@ -1238,6 +1256,9 @@ def settings_otp_add_api(request: HttpRequest) -> JsonResponse:
         return form_errors_response(otp_add_form)
 
     username = get_username(request)
+    throttled = _password_recheck_throttle_error(request, username)
+    if throttled is not None:
+        return throttled
     # FreeIPA expects the current OTP appended to the password for OTP-enabled accounts.
     password = otp_add_form.cleaned_data["password"] + _normalize_str(otp_add_form.cleaned_data.get("otp"))
     try:
@@ -1460,6 +1481,9 @@ def settings_membership_terminate_api(request: HttpRequest, membership_type_code
     if not form.is_valid():
         return form_errors_response(form)
 
+    throttled = _password_recheck_throttle_error(request, username)
+    if throttled is not None:
+        return throttled
     try:
         _get_freeipa_client(username, form.cleaned_data["current_password"])
     except Exception as error:
@@ -1528,6 +1552,9 @@ def settings_account_deletion_request_api(request: HttpRequest) -> JsonResponse:
     if not form.is_valid():
         return form_errors_response(form)
 
+    throttled = _password_recheck_throttle_error(request, username)
+    if throttled is not None:
+        return throttled
     try:
         _get_freeipa_client(username, form.cleaned_data["current_password"])
     except Exception as error:

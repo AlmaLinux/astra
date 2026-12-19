@@ -16,6 +16,7 @@ from core.account_invitation_reconcile import (
     load_account_invitation_from_token,
     reconcile_account_invitation_for_username,
 )
+from core.auth_throttle import emit_rate_limit_denial_log
 from core.email_context import token_email_context
 from core.form_payloads import TEXT_INPUT_ATTRS, form_field_payload, form_payload
 from core.freeipa.circuit_breaker import _is_freeipa_availability_error
@@ -26,10 +27,7 @@ from core.freeipa.utils import _invalidate_users_list_cache
 from core.logging_extras import exception_log_fields
 from core.rate_limit import allow_request, allow_validation_mail_to, request_client_ip
 from core.templated_email import queue_templated_email
-from core.views_auth import (
-    PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY,
-    _emit_rate_limit_denial_log,
-)
+from core.views_auth import PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY
 from core.views_utils import _normalize_str
 
 from .forms_registration import PasswordSetForm, RegistrationForm, ResendRegistrationEmailForm
@@ -337,7 +335,7 @@ def register(request: HttpRequest) -> HttpResponse:
 
             endpoint = request.resolver_match.view_name if request.resolver_match is not None else "register"
             subject = submitted_username or submitted_email
-            _emit_rate_limit_denial_log(
+            emit_rate_limit_denial_log(
                 request,
                 endpoint=endpoint,
                 limit=limit,
@@ -359,7 +357,7 @@ def register(request: HttpRequest) -> HttpResponse:
         # Refused before the stage user exists, so a denied attempt also reserves nothing.
         if not allow_validation_mail_to(email):
             form.add_error(None, "Too many registration attempts. Please try again later.")
-            _emit_rate_limit_denial_log(
+            emit_rate_limit_denial_log(
                 request,
                 endpoint="register",
                 limit=settings.AUTH_RATE_LIMIT_VALIDATION_MAIL_LIMIT,
@@ -533,7 +531,7 @@ def confirm(request: HttpRequest) -> HttpResponse:
             ),
         ):
             if not allow_request(scope=scope, key_parts=[username], limit=limit, window_seconds=window_seconds):
-                _emit_rate_limit_denial_log(
+                emit_rate_limit_denial_log(
                     request,
                     endpoint="register-confirm",
                     limit=limit,

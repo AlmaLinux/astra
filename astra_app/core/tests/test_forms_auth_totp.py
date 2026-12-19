@@ -2,6 +2,7 @@
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from django.core.cache import cache
 from django.test import RequestFactory, TestCase
 
 from core.forms_auth import ExpiredPasswordChangeForm, FreeIPAAuthenticationForm, PasswordResetSetForm
@@ -14,12 +15,22 @@ from core.forms_security import (
 
 
 class FreeIPAAuthenticationFormTests(TestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        cache.clear()
+
     def test_appends_otp_to_password(self):
         request = RequestFactory().post("/login/")
 
         user = SimpleNamespace(is_active=True)
+        otp_lookup_client = SimpleNamespace(
+            otptoken_find=Mock(return_value={"result": [{"ipatokenuniqueid": ["token-1"]}]})
+        )
 
-        with patch("django.contrib.auth.forms.authenticate", autospec=True) as authenticate:
+        with (
+            patch("core.forms_auth.FreeIPAUser.get_client", autospec=True, return_value=otp_lookup_client),
+            patch("django.contrib.auth.forms.authenticate", autospec=True) as authenticate,
+        ):
             authenticate.return_value = user
             form = FreeIPAAuthenticationForm(
                 request=request,
@@ -59,7 +70,7 @@ class FreeIPAAuthenticationFormTests(TestCase):
             self.assertEqual(find_by_email.call_args.args[-1], "alice@example.com")
             authenticate.assert_called_once_with(request, username="alice", password="pw")
 
-    def test_otp_retry_falls_back_to_plain_password_when_combined_fails(self) -> None:
+    def test_otp_is_not_appended_for_accounts_without_tokens(self) -> None:
         request = RequestFactory().post("/login/")
         user = SimpleNamespace(is_active=True)
 
@@ -69,7 +80,7 @@ class FreeIPAAuthenticationFormTests(TestCase):
             patch("core.forms_auth.FreeIPAUser.get_client", autospec=True, return_value=otp_lookup_client),
             patch("django.contrib.auth.forms.authenticate", autospec=True) as authenticate,
         ):
-            authenticate.side_effect = [None, user]
+            authenticate.return_value = user
 
             form = FreeIPAAuthenticationForm(
                 request=request,
@@ -81,9 +92,7 @@ class FreeIPAAuthenticationFormTests(TestCase):
             )
 
             self.assertTrue(form.is_valid())
-            self.assertEqual(authenticate.call_count, 2)
-            self.assertEqual(authenticate.call_args_list[0].kwargs, {"username": "alice", "password": "pw123456"})
-            self.assertEqual(authenticate.call_args_list[1].kwargs, {"username": "alice", "password": "pw"})
+            authenticate.assert_called_once_with(request, username="alice", password="pw")
             otp_lookup_client.otptoken_find.assert_called_once_with(o_ipatokenowner="alice", o_all=True)
 
     def test_otp_retry_does_not_fallback_when_otp_tokens_exist(self) -> None:
@@ -111,7 +120,7 @@ class FreeIPAAuthenticationFormTests(TestCase):
             self.assertFalse(form.is_valid())
             self.assertEqual(authenticate.call_count, 1)
 
-    def test_otp_retry_does_not_fallback_when_otp_lookup_errors(self) -> None:
+    def test_otp_is_appended_when_otp_lookup_errors(self) -> None:
         request = RequestFactory().post("/login/")
 
         with (
@@ -134,7 +143,7 @@ class FreeIPAAuthenticationFormTests(TestCase):
             )
 
             self.assertFalse(form.is_valid())
-            self.assertEqual(authenticate.call_count, 1)
+            authenticate.assert_called_once_with(request, username="alice", password="pw123456")
 
 
 class AuthPasswordFormsConsolidationTests(TestCase):

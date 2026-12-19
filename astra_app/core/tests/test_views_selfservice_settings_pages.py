@@ -12,6 +12,7 @@ from django.urls import reverse
 from python_freeipa import exceptions
 
 from core import views_settings
+from core.rate_limit import allow_request
 from core.views_utils import MSG_SERVICE_UNAVAILABLE
 
 _COUNTRY_SAVED_WARNING = "Country was saved, but some profile fields are still invalid. Please fix the highlighted fields."
@@ -885,6 +886,28 @@ class SelfServiceSettingsPagesTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(_json(response), {"ok": True})
         mocked_client.change_password.assert_called_once_with("alice", "newpw", "oldpw", otp=None)
+
+    @override_settings(FREEIPA_HOST="ipa.test", FREEIPA_VERIFY_SSL=False, AUTH_RATE_LIMIT_LOGIN_LIMIT=3)
+    def test_settings_password_api_shares_the_login_password_guess_budget(self):
+        # A stolen session must not get unlimited guesses at the current password, and the guesses
+        # count against the same bucket as anonymous logins for the account.
+        cache.clear()
+        fake_user = SimpleNamespace(_user_data={"fasstatusnote": ["US"]})
+        data = {"current_password": "guess", "new_password": "newpw", "confirm_new_password": "newpw"}
+
+        with (
+            patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user),
+            patch("core.views_settings._build_freeipa_client", autospec=True) as mocked_build,
+        ):
+            mocked_build.return_value.change_password.side_effect = exceptions.PWChangeInvalidPassword("bad", 400)
+            allow_request(scope="auth.login", key_parts=["127.0.0.1", "alice"], limit=3, window_seconds=300)
+            statuses = [
+                views_settings.settings_password_api(self._api_post("/api/v1/settings/password", data)).status_code
+                for _ in range(3)
+            ]
+
+        self.assertEqual(statuses, [400, 400, 429])
+        self.assertEqual(mocked_build.return_value.change_password.call_count, 2)
 
     @override_settings(
         FREEIPA_HOST="ipa.test",

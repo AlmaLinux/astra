@@ -1,5 +1,4 @@
 import hashlib
-import hmac
 import logging
 import secrets
 from functools import partial
@@ -21,6 +20,12 @@ from python_freeipa import exceptions
 from core.account_invitation_reconcile import (
     load_account_invitation_from_token,
     reconcile_account_invitation_for_username,
+)
+from core.auth_throttle import (
+    RATE_LIMITED_ERROR_CODE,
+    canonical_login_uid,
+    emit_rate_limit_denial_log,
+    password_guess_rate_limit_error,
 )
 from core.form_payloads import TEXT_INPUT_ATTRS, form_field_payload, form_payload
 from core.freeipa.client import _build_freeipa_client, _with_freeipa_service_client_retry
@@ -250,84 +255,6 @@ def _load_password_reset_confirm_state(
     }, None
 
 
-def _login_style_rate_limit_error(
-    request: HttpRequest,
-    *,
-    subject: str,
-    endpoint: str,
-    message: str,
-) -> tuple[int, str] | None:
-    normalized_subject = _normalize_str(subject).lower()
-    client_ip = request_client_ip(request)
-
-    limit = settings.AUTH_RATE_LIMIT_LOGIN_LIMIT
-    window_seconds = settings.AUTH_RATE_LIMIT_LOGIN_WINDOW_SECONDS
-    # Shares the login page's bucket: FreeIPA's lockout counts failed password checks from every
-    # endpoint, so separate budgets would let one client make more guesses or lock the account.
-    if allow_request(
-        scope="auth.login",
-        key_parts=[client_ip, normalized_subject],
-        limit=limit,
-        window_seconds=window_seconds,
-    ):
-        return None
-
-    _emit_rate_limit_denial_log(
-        request,
-        endpoint=endpoint,
-        limit=limit,
-        window_seconds=window_seconds,
-        subject=normalized_subject,
-    )
-    return 429, message
-
-
-def _emit_rate_limit_denial_log(
-    request: HttpRequest,
-    *,
-    endpoint: str,
-    limit: int,
-    window_seconds: int,
-    subject: str,
-) -> None:
-    client_ip = request_client_ip(request)
-
-    log_payload: dict[str, str | int | bool] = {
-        "event": "astra.security.rate_limit.denied",
-        "component": "auth",
-        "outcome": "denied",
-        "endpoint": endpoint,
-        "http_method": request.method,
-        "limit": limit,
-        "window_seconds": window_seconds,
-    }
-
-    request_id = _normalize_str(request.META.get("HTTP_X_REQUEST_ID"))
-    if not request_id:
-        request_id = _normalize_str(request.headers.get("X-Request-ID"))
-    if request_id:
-        log_payload["request_id"] = request_id
-
-    secret = str(settings.SECRET_KEY).encode("utf-8")
-    if client_ip:
-        log_payload["ip_hash"] = hmac.new(
-            key=secret,
-            msg=client_ip.lower().encode("utf-8"),
-            digestmod=hashlib.sha256,
-        ).hexdigest()
-    else:
-        log_payload["ip_present"] = False
-
-    if subject:
-        log_payload["subject_hash"] = hmac.new(
-            key=secret,
-            msg=subject.encode("utf-8"),
-            digestmod=hashlib.sha256,
-        ).hexdigest()
-
-    logger.warning("Rate limit denied", extra=log_payload)
-
-
 def _password_reset_confirm_rate_limit_error(
     request: HttpRequest,
     *,
@@ -350,7 +277,7 @@ def _password_reset_confirm_rate_limit_error(
         return None
 
     endpoint = request.resolver_match.view_name if request.resolver_match is not None else request.path
-    _emit_rate_limit_denial_log(
+    emit_rate_limit_denial_log(
         request,
         endpoint=endpoint,
         limit=limit,
@@ -401,51 +328,6 @@ class FreeIPALoginView(auth_views.LoginView):
         return super().dispatch(request, *args, **kwargs)
 
     @override
-    def post(self, request: HttpRequest, *args, **kwargs) -> HttpResponse:
-        client_ip = request_client_ip(request)
-        submitted_username = _normalize_str(request.POST.get("username")).lower()
-
-        limit = settings.AUTH_RATE_LIMIT_LOGIN_LIMIT
-        window_seconds = settings.AUTH_RATE_LIMIT_LOGIN_WINDOW_SECONDS
-        if not allow_request(
-            scope="auth.login",
-            key_parts=[client_ip, submitted_username],
-            limit=limit,
-            window_seconds=window_seconds,
-        ):
-            form = self.get_form()
-            form.add_error(None, "Too many login attempts. Please try again later.")
-
-            endpoint = request.resolver_match.view_name if request.resolver_match is not None else "login"
-            _emit_rate_limit_denial_log(
-                request,
-                endpoint=endpoint,
-                limit=limit,
-                window_seconds=window_seconds,
-                subject=submitted_username,
-            )
-
-            logger.info(
-                "Login failed username=%s reason=rate_limited",
-                submitted_username,
-                extra=_auth_log_extra(
-                    event="astra.auth.login.failed",
-                    outcome="rate_limited",
-                    username=submitted_username or None,
-                    endpoint="login",
-                ),
-            )
-
-            # Bypass FreeIPALoginView.form_invalid() so 429 throttling does not emit
-            # invalid-credentials warnings.
-            typed_form = cast(FreeIPAAuthenticationForm, form)
-            response = auth_views.LoginView.form_invalid(self, typed_form)
-            response.status_code = 429
-            return response
-
-        return super().post(request, *args, **kwargs)
-
-    @override
     def get_success_url(self) -> str:
         next_url = self.get_redirect_url()
         if next_url:
@@ -460,6 +342,22 @@ class FreeIPALoginView(auth_views.LoginView):
     def form_invalid(self, form) -> HttpResponse:
         request: HttpRequest = self.request
         submitted_username = _normalize_str(request.POST.get("username")).lower()
+
+        if form.has_error(NON_FIELD_ERRORS, code=RATE_LIMITED_ERROR_CODE):
+            logger.info(
+                "Login failed username=%s reason=rate_limited",
+                submitted_username,
+                extra=_auth_log_extra(
+                    event="astra.auth.login.failed",
+                    outcome="rate_limited",
+                    username=submitted_username or None,
+                    endpoint="login",
+                ),
+            )
+            # Skip the invalid-credentials warning below: this guess never reached FreeIPA.
+            response = super().form_invalid(form)
+            response.status_code = 429
+            return response
 
         if getattr(request, "_freeipa_password_expired", False):
             logger.info(
@@ -553,7 +451,7 @@ def password_reset_request(request: HttpRequest) -> HttpResponse:
             form.add_error(None, "Too many password reset attempts. Please try again later.")
 
             endpoint = request.resolver_match.view_name if request.resolver_match is not None else "password-reset"
-            _emit_rate_limit_denial_log(
+            emit_rate_limit_denial_log(
                 request,
                 endpoint=endpoint,
                 limit=limit,
@@ -797,9 +695,14 @@ def password_expired(request: HttpRequest) -> HttpResponse:
         otp = _normalize_str(form.cleaned_data.get("otp")) or None
         new_password = form.cleaned_data["new_password"]
 
-        rate_limit_error = _login_style_rate_limit_error(
+        username = canonical_login_uid(username)
+        if username is None:
+            form.add_error("current_password", "Current password is incorrect.")
+            return _render_password_expired_page(request, form=form)
+
+        rate_limit_error = password_guess_rate_limit_error(
             request,
-            subject=username,
+            uid=username,
             endpoint=request.resolver_match.view_name if request.resolver_match is not None else "password-expired",
             message="Too many password change attempts. Please try again later.",
         )
@@ -887,9 +790,14 @@ def otp_sync(request: HttpRequest) -> HttpResponse:
         second_code = form.cleaned_data["second_code"]
         token = _normalize_str(form.cleaned_data.get("token")) or None
 
-        rate_limit_error = _login_style_rate_limit_error(
+        username = canonical_login_uid(username)
+        if username is None:
+            form.add_error(None, "The username, password or token codes are not correct.")
+            return _render_otp_sync_page(request, form=form)
+
+        rate_limit_error = password_guess_rate_limit_error(
             request,
-            subject=username,
+            uid=username,
             endpoint=request.resolver_match.view_name if request.resolver_match is not None else "otp-sync",
             message="Too many OTP sync attempts. Please try again later.",
         )

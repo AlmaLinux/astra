@@ -2,6 +2,7 @@
 from django import forms
 from django.contrib.auth.forms import AuthenticationForm
 
+from core.auth_throttle import RATE_LIMITED_ERROR_CODE, canonical_login_uid, password_guess_rate_limit_error
 from core.forms_base import StyledForm, _StyledFormMixin
 from core.forms_security import (
     PasswordConfirmationMixin,
@@ -27,43 +28,38 @@ class FreeIPAAuthenticationForm(_StyledFormMixin, AuthenticationForm):
         self._apply_css_classes()
 
     def clean(self):
-        username = _normalize_str(self.cleaned_data.get("username"))
+        typed_username = self.cleaned_data.get("username")
         password = (self.cleaned_data.get("password") or "")
+        if not typed_username or not password:
+            return super().clean()
+
+        uid = canonical_login_uid(typed_username)
+        if uid is None:
+            # No account this identifier could stand for: never send it to FreeIPA.
+            raise self.get_invalid_login_error()
+        self.cleaned_data["username"] = uid
+
+        rate_limit_error = password_guess_rate_limit_error(
+            self.request,
+            uid=uid,
+            endpoint="login",
+            message="Too many login attempts. Please try again later.",
+        )
+        if rate_limit_error is not None:
+            raise forms.ValidationError(rate_limit_error[1], code=RATE_LIMITED_ERROR_CODE)
+
         otp = _normalize_str(self.cleaned_data.get("otp"))
-        resolved_username = username
-
-        if username and "@" in username:
-            resolved_username = ""
+        if otp:
+            # One request must cost exactly one FreeIPA password check, so decide up front whether
+            # the OTP belongs on the password. A failed lookup is treated as "has tokens" (fail closed).
             try:
-                user = FreeIPAUser.find_by_email(username)
+                has_tokens = bool(FreeIPAUser.otp_tokens(uid))
             except Exception:
-                user = None
-
-            if user is not None:
-                resolved_username = _normalize_str(user.username)
-                if resolved_username:
-                    self.cleaned_data["username"] = resolved_username
-
-        if not password or not otp:
-            return super().clean()
-
-        # Fail closed unless token lookup explicitly proves this account has no OTP tokens.
-        self.cleaned_data["password"] = f"{password}{otp}"
-        try:
-            return super().clean()
-        except forms.ValidationError as invalid_login_error:
-            if not resolved_username:
-                raise invalid_login_error
-
-            try:
-                has_tokens = bool(FreeIPAUser.otp_tokens(resolved_username))
-            except Exception:
-                raise invalid_login_error
+                has_tokens = True
             if has_tokens:
-                raise invalid_login_error
+                self.cleaned_data["password"] = f"{password}{otp}"
 
-            self.cleaned_data["password"] = password
-            return super().clean()
+        return super().clean()
 
 
 class ExpiredPasswordChangeForm(PasswordConfirmationMixin, StyledForm):

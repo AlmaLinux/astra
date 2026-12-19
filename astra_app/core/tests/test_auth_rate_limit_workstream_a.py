@@ -257,6 +257,127 @@ class SharedPasswordGuessBudgetTests(TestCase):
         self.assertEqual(second_round, {"login": 429, "password-expired": 429, "otp-sync": 429})
 
 
+@override_settings(TRUSTED_PROXY_HOPS=0, AUTH_RATE_LIMIT_LOGIN_LIMIT=5)
+class PasswordGuessAliasTests(TestCase):
+    """One account must have one budget however its identifier is spelled."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        cache.clear()
+
+    def _login(self, username: str, password: str = "guess", otp: str = "") -> int:
+        return Client().post(
+            reverse("login"), data={"username": username, "password": password, "otp": otp}
+        ).status_code
+
+    def test_every_spelling_of_one_account_shares_one_budget(self) -> None:
+        spellings = ["alice", "alice@example.org", "Alice", "\uff41lice", "ALICE@example.org", "alice"]
+
+        with (
+            patch(
+                "core.auth_throttle.FreeIPAUser.find_by_email",
+                autospec=True,
+                return_value=SimpleNamespace(username="alice"),
+            ),
+            patch(
+                "core.freeipa.auth_backend._get_freeipa_client",
+                autospec=True,
+                side_effect=exceptions.InvalidSessionPassword("bad", 401),
+            ) as freeipa_login,
+        ):
+            statuses = [self._login(spelling) for spelling in spellings]
+
+        self.assertEqual(statuses[-1], 429)
+        self.assertEqual(freeipa_login.call_count, 5)
+
+    def test_unresolvable_principal_is_rejected_without_a_freeipa_check(self) -> None:
+        # FreeIPA would kinit "alice@REALM" as alice, outside any bucket we can name.
+        with (
+            patch("core.auth_throttle.FreeIPAUser.find_by_email", autospec=True, return_value=None),
+            patch("core.freeipa.auth_backend._get_freeipa_client", autospec=True) as freeipa_login,
+        ):
+            response = Client().post(reverse("login"), data={"username": "alice@EXAMPLE.TEST", "password": "guess"})
+
+        self.assertEqual(response.status_code, 200)
+        freeipa_login.assert_not_called()
+
+    def test_username_outside_freeipa_uid_charset_is_rejected_without_a_freeipa_check(self) -> None:
+        with patch("core.freeipa.auth_backend._get_freeipa_client", autospec=True) as freeipa_login:
+            response = Client().post(reverse("login"), data={"username": "ali ce/../x", "password": "guess"})
+
+        self.assertEqual(response.status_code, 200)
+        freeipa_login.assert_not_called()
+
+    def test_otp_on_an_account_without_tokens_costs_one_freeipa_check_per_request(self) -> None:
+        with (
+            patch("core.forms_auth.FreeIPAUser.otp_tokens", autospec=True, return_value=[]),
+            patch(
+                "core.freeipa.auth_backend._get_freeipa_client",
+                autospec=True,
+                side_effect=exceptions.InvalidSessionPassword("bad", 401),
+            ) as freeipa_login,
+        ):
+            statuses = [self._login("alice", otp="123456") for _ in range(6)]
+
+        self.assertEqual(statuses[-1], 429)
+        self.assertEqual(freeipa_login.call_count, 5)
+        self.assertEqual({call.args for call in freeipa_login.call_args_list}, {("alice", "guess")})
+
+    def test_password_expired_and_otp_sync_charge_the_canonical_uid(self) -> None:
+        new_password = "N3w-Correct-Horse-Battery"
+        expired = {
+            "username": "alice@example.org",
+            "current_password": "guess",
+            "new_password": new_password,
+            "confirm_new_password": new_password,
+        }
+        sync = {"username": "ALICE", "password": "guess", "first_code": "123456", "second_code": "654321"}
+
+        with (
+            override_settings(AUTH_RATE_LIMIT_LOGIN_LIMIT=2),
+            patch(
+                "core.auth_throttle.FreeIPAUser.find_by_email",
+                autospec=True,
+                return_value=SimpleNamespace(username="alice"),
+            ),
+            patch("core.views_auth._build_freeipa_client", autospec=True) as build_client,
+            patch("core.views_auth.requests.Session", autospec=True) as session_class,
+        ):
+            build_client.return_value.change_password.side_effect = exceptions.PWChangeInvalidPassword("bad", 400)
+            session_class.return_value.post.return_value = SimpleNamespace(ok=False, text="Token sync rejected")
+            first = Client().post(reverse("password-expired"), data=expired).status_code
+            second = Client().post(reverse("otp-sync"), data=sync).status_code
+            third = Client().post(reverse("password-expired"), data=expired).status_code
+
+        self.assertEqual((first, second, third), (200, 200, 429))
+        self.assertEqual(build_client.return_value.change_password.call_args.args[0], "alice")
+        self.assertEqual(session_class.return_value.post.call_args.kwargs["data"]["user"], "alice")
+
+    def test_unresolvable_principal_is_rejected_by_password_expired_and_otp_sync(self) -> None:
+        new_password = "N3w-Correct-Horse-Battery"
+        with (
+            patch("core.auth_throttle.FreeIPAUser.find_by_email", autospec=True, return_value=None),
+            patch("core.views_auth._build_freeipa_client", autospec=True) as build_client,
+            patch("core.views_auth.requests.Session", autospec=True) as session_class,
+        ):
+            Client().post(
+                reverse("password-expired"),
+                data={
+                    "username": "alice@EXAMPLE.TEST",
+                    "current_password": "guess",
+                    "new_password": new_password,
+                    "confirm_new_password": new_password,
+                },
+            )
+            Client().post(
+                reverse("otp-sync"),
+                data={"username": "alice@EXAMPLE.TEST", "password": "g", "first_code": "1", "second_code": "2"},
+            )
+
+        build_client.return_value.change_password.assert_not_called()
+        session_class.return_value.post.assert_not_called()
+
+
 class AdminLoginTests(TestCase):
     def test_admin_login_hands_off_to_the_throttled_login_page(self) -> None:
         # Django's own admin login form authenticates against FreeIPA outside the login throttle.
@@ -275,8 +396,8 @@ class AuthRateLimitEndpointTests(TestCase):
         client = Client()
 
         with (
-            patch("core.views_auth.allow_request", return_value=False, create=True) as allow_mock,
-            patch("core.views_auth.logger.warning") as warning_mock,
+            patch("core.auth_throttle.allow_request", return_value=False) as allow_mock,
+            patch("core.auth_throttle.logger.warning") as warning_mock,
             patch("django.contrib.auth.forms.authenticate", autospec=True, return_value=None),
         ):
             response = client.post(
@@ -309,7 +430,7 @@ class AuthRateLimitEndpointTests(TestCase):
 
         with (
             patch("core.views_auth.allow_request", return_value=False, create=True) as allow_mock,
-            patch("core.views_auth.logger.warning") as warning_mock,
+            patch("core.auth_throttle.logger.warning") as warning_mock,
             patch("core.password_reset.queue_templated_email", autospec=True) as queue_email_mock,
         ):
             response = client.post(
@@ -343,7 +464,7 @@ class AuthRateLimitEndpointTests(TestCase):
 
         with (
             patch("core.views_registration.allow_request", return_value=False, create=True) as allow_mock,
-            patch("core.views_auth.logger.warning") as warning_mock,
+            patch("core.auth_throttle.logger.warning") as warning_mock,
             patch("core.views_registration.FreeIPAUser.get_client", autospec=True) as get_client_mock,
         ):
             response = client.post(

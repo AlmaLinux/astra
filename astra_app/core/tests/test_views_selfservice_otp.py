@@ -107,6 +107,21 @@ class SettingsOTPViewTests(_SettingsRequestMixin, TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(self._json(response), {"ok": False, "errors": {"password": ["Incorrect password"]}})
 
+    @override_settings(**FREEIPA_TEST_SETTINGS, AUTH_RATE_LIMIT_LOGIN_LIMIT=2)
+    def test_otp_add_api_reauthentication_counts_against_the_password_guess_budget(self):
+        with patch(
+            "core.views_settings._get_freeipa_client",
+            autospec=True,
+            side_effect=exceptions.InvalidSessionPassword("bad password", 401),
+        ) as reauth_client:
+            statuses = [
+                views_settings.settings_otp_add_api(self._post({"add-description": "x", "add-password": "guess"})).status_code
+                for _ in range(3)
+            ]
+
+        self.assertEqual(statuses, [400, 400, 429])
+        self.assertEqual(reauth_client.call_count, 2)
+
     @override_settings(**FREEIPA_TEST_SETTINGS)
     def test_otp_add_api_reports_reauth_internal_error_as_form_error(self):
         request = self._post({"add-description": "my phone", "add-password": "pw"})

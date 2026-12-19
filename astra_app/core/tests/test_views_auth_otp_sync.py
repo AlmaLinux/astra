@@ -140,9 +140,9 @@ class OTPSyncViewTests(TestCase):
         django_client = Client()
 
         with (
-            patch("core.views_auth.allow_request", return_value=False, create=True) as allow_mock,
+            patch("core.auth_throttle.allow_request", return_value=False) as allow_mock,
             patch("core.views_auth.requests.Session", autospec=True) as session_cls,
-            patch("core.views_auth.logger.warning", autospec=True) as warning_mock,
+            patch("core.auth_throttle.logger.warning", autospec=True) as warning_mock,
         ):
             response = django_client.post(
                 reverse("otp-sync"),
