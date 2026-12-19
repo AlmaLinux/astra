@@ -1170,15 +1170,30 @@ def scrub_election_emails(*, election: Election) -> int:
     return count
 
 
-def _record_election_failure(*, election: Election, event_type: str, exc: Exception, actor: str | None) -> None:
+def _record_election_failure(
+    *,
+    election: Election,
+    event_type: str,
+    exc: Exception,
+    actor: str | None,
+    scheduled_for: datetime.datetime | None = None,
+) -> None:
     """Write the failure audit entry outside the failed transaction.
 
     A failing audit write is logged and swallowed so the caller can still raise the original error.
+    A scheduled (automatic) attempt is retried hourly, so it records one entry per schedule; the
+    caller logs every attempt.
     """
     payload: dict[str, object] = {"error": str(exc), "error_type": type(exc).__name__}
     if actor:
         payload["actor"] = actor
     try:
+        if scheduled_for is not None:
+            payload["scheduled_for"] = scheduled_for.isoformat()
+            if AuditLogEntry.objects.filter(
+                election=election, event_type=event_type, payload__scheduled_for=payload["scheduled_for"]
+            ).exists():
+                return
         AuditLogEntry.objects.create(election=election, event_type=event_type, payload=payload, is_public=False)
     except Exception:
         logger.exception(
@@ -1295,7 +1310,13 @@ def close_election(
     except ElectionError:
         raise
     except Exception as exc:
-        _record_election_failure(election=election, event_type="election_close_failed", exc=exc, actor=actor)
+        _record_election_failure(
+            election=election,
+            event_type="election_close_failed",
+            exc=exc,
+            actor=actor,
+            scheduled_for=scheduled_for,
+        )
         raise ElectionError(
             "Failed to close election. "
             "Recovery: Verify database connectivity and election state, then retry. "

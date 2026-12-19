@@ -445,15 +445,16 @@ class OperationsHourlyCommandTests(TestCase):
         Election.objects.filter(pk=election.pk).update(auto_end_enabled=True)
         return election
 
-    def test_a_failed_automatic_close_keeps_its_audit_entry_retries_and_fails_the_command(self) -> None:
+    def test_a_failed_automatic_close_keeps_one_audit_entry_per_schedule_retries_and_fails_every_run(self) -> None:
         election = self._due_end_election("Unclosable")
 
-        with (
-            patch("core.elections_services.anonymize_election", side_effect=RuntimeError("boom")),
-            self.assertLogs("core.management.commands.election_lifecycle_automation", level="ERROR"),
-            self.assertRaises(CommandError),
-        ):
-            call_command("election_lifecycle_automation")
+        for _ in range(2):
+            with (
+                patch("core.elections_services.anonymize_election", side_effect=RuntimeError("boom")),
+                self.assertLogs("core.management.commands.election_lifecycle_automation", level="ERROR"),
+                self.assertRaises(CommandError),
+            ):
+                call_command("election_lifecycle_automation")
 
         failure = AuditLogEntry.objects.get(election=election, event_type="election_close_failed")
         self.assertEqual(failure.payload["actor"], "operations_hourly")
