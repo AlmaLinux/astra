@@ -5,6 +5,12 @@
   vars:
     app_image_value: "{{ app_image | default('') }}"
     caddy_image_value: "{{ caddy_image | default('') }}"
+    # Staging only: self-signed certificate instead of ACME.
+    caddy_tls_internal_value: "{{ caddy_tls_internal | default(false) | bool }}"
+    # CIDRs allowed to name the client IP (the CDN in front of production); empty when Caddy faces clients directly.
+    caddy_trusted_proxies_value: "{{ caddy_trusted_proxies | default([]) }}"
+    # Extra hostnames that redirect to the public hostname.
+    caddy_redirect_hostnames_value: "{{ caddy_redirect_hostnames | default([]) }}"
     django_settings_module_value: "{{ django_settings_module | default('config.settings') }}"
     database_host_value: "{{ database_host | default('') }}"
     database_port_value: "{{ database_port | default('') }}"

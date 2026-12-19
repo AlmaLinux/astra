@@ -304,6 +304,8 @@ ansible-playbook \
     database_user          = var.db_username
     allowed_hosts          = var.allowed_hosts
     public_base_url        = var.public_base_url
+    caddy_trusted_proxies    = var.caddy_trusted_proxies
+    caddy_redirect_hostnames = var.caddy_redirect_hostnames
     default_from_email     = var.default_from_email
     freeipa_host           = var.freeipa_host
     freeipa_verify_ssl     = var.freeipa_verify_ssl

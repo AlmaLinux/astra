@@ -23,4 +23,6 @@ class HealthViewsTests(TestCase):
 
         self.assertEqual(resp.status_code, 503)
         self.assertEqual(resp["Content-Type"], "application/json")
-        self.assertEqual(resp.json(), {"status": "not ready", "error": "db down"})
+        # The exception text names the DB host and user, so it must stay out of the response.
+        self.assertEqual(resp.json(), {"status": "not ready"})
+        self.assertNotIn("db down", resp.content.decode())

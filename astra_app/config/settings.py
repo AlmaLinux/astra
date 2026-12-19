@@ -543,7 +543,7 @@ GEOCODING_TIMEOUT = _env_int("GEOCODING_TIMEOUT", default=10)  # seconds
 
 # Number of our own reverse proxies that append to X-Forwarded-For. The client IP used for
 # throttling and logs is taken that many entries from the right; entries further left are
-# client-supplied. Production runs one Caddy in front of the app (infra/systemd/Caddyfile),
+# client-supplied. Production runs one Caddy in front of the app (infra/systemd/Caddyfile.j2),
 # which overwrites X-Forwarded-For. Set to 0 when the app is reached without a proxy.
 TRUSTED_PROXY_HOPS = _env_int("TRUSTED_PROXY_HOPS", default=1)
 

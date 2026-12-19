@@ -3,51 +3,30 @@
 {% set public_ipv4 = (_astra_imds_json.stdout | default('{}') | from_json).get('public_ipv4', '') %}
 {% set public_hostname = public_hostname_from_base_url if (public_hostname_from_base_url | length > 0) else public_hostname_from_imds %}
 
-{% if public_hostname | length > 0 %}
-{% set http_addrs = [public_hostname ~ ":80"] %}
-{% set https_addrs = [public_hostname ~ ":443"] %}
-{% if public_ipv4 | length > 0 %}
-{% set http_addrs = http_addrs + [public_ipv4 ~ ":80"] %}
-{% set https_addrs = https_addrs + [public_ipv4 ~ ":443"] %}
-{% endif %}
-
-{{ http_addrs | unique | join(", ") }} {
-    @blocked_scanners {
-        path /.env /.git/config /phpinfo.php /vendor/phpunit* /wp-admin /wp-admin/* /wp-login.php /xmlrpc.php
-    }
-    abort @blocked_scanners
-
-    redir https://{host}{uri} permanent
-}
-
-{{ https_addrs | unique | join(", ") }} {
-    # Staging-friendly HTTPS without needing a public DNS name you control.
-    # Clients must trust Caddy's internal CA (or use curl -k).
-    tls internal
-
-    @blocked_scanners {
-        path /.env /.git/config /phpinfo.php /vendor/phpunit* /wp-admin /wp-admin/* /wp-login.php /xmlrpc.php
-    }
-    abort @blocked_scanners
-
-    reverse_proxy 127.0.0.1:8001 127.0.0.1:8002 {
-        lb_policy least_conn
-        # While one instance restarts, retry the other instead of returning 502.
-        lb_try_duration 30s
-        lb_try_interval 250ms
-        # Passive health check: skip an instance for 5s after a failed attempt.
-        # deploy-prod.sh waits longer than this between the two restarts.
-        fail_duration 5s
-        header_up X-Forwarded-For {http.request.remote.host}
-        header_up sentry-trace {http.request.header.sentry-trace}
-        header_up baggage {http.request.header.baggage}
-        # Gunicorn would otherwise honour client-sent underscore headers as the WSGI path prefix.
-        header_up -SCRIPT_NAME
-        header_up -PATH_INFO
-    }
-}
+{# Staging serves a self-signed certificate on the hostname and bare IP; production lets Caddy get a certificate for the hostname alone (and redirect port 80 itself). #}
+{% if caddy_tls_internal_value %}
+{% set staging_hosts = [public_hostname, public_ipv4] | select | list or [''] %}
+{% set http_addrs = staging_hosts | map('regex_replace', '^(.*)$', '\\1:80') | list %}
+{% set site_addrs = staging_hosts | map('regex_replace', '^(.*)$', '\\1:443') | list %}
 {% else %}
-:80 {
+{% set site_addrs = [public_hostname] %}
+{% endif %}
+{% if caddy_trusted_proxies_value | length > 0 %}
+{
+    servers {
+        # Only these addresses may name the client. A request from any other address keeps its
+        # connection address as the client IP, whatever headers it sends. Pinned lists need
+        # refreshing when the proxy provider changes its ranges.
+        trusted_proxies static {{ caddy_trusted_proxies_value | join(" ") }}
+        client_ip_headers CF-Connecting-IP X-Forwarded-For
+        # Read X-Forwarded-For right to left: entries left of the proxy's own are client-supplied.
+        trusted_proxies_strict
+    }
+}
+
+{% endif %}
+{% if caddy_tls_internal_value %}
+{{ http_addrs | join(", ") }} {
     @blocked_scanners {
         path /.env /.git/config /phpinfo.php /vendor/phpunit* /wp-admin /wp-admin/* /wp-login.php /xmlrpc.php
     }
@@ -56,15 +35,37 @@
     redir https://{host}{uri} permanent
 }
 
-:443 {
-    # Staging-friendly HTTPS without needing a public DNS name.
+{% endif %}
+{% for redirect_hostname in caddy_redirect_hostnames_value %}
+{{ redirect_hostname }} {
+    redir https://{{ public_hostname }}{uri} permanent
+}
+
+{% endfor %}
+{{ site_addrs | join(", ") }} {
+{% if caddy_tls_internal_value %}
     # Clients must trust Caddy's internal CA (or use curl -k).
     tls internal
+
+{% endif %}
+    # Health endpoints are for the host's own probes; they would leak DB errors and let anyone open DB connections.
+    @blocked_health {
+        path /healthz /readyz
+        not remote_ip 127.0.0.1 ::1
+    }
+    respond @blocked_health 404
 
     @blocked_scanners {
         path /.env /.git/config /phpinfo.php /vendor/phpunit* /wp-admin /wp-admin/* /wp-login.php /xmlrpc.php
     }
     abort @blocked_scanners
+
+    # Image uploads are capped at IMAGE_UPLOAD_MAX_BYTES (5 MB) in the app; this refuses oversized
+    # bodies before they reach a worker, with headroom for the multipart form fields.
+    @image_uploads path /api/v1/settings/avatar/upload /api/v1/organizations/create /api/v1/organizations/*/edit
+    request_body @image_uploads {
+        max_size 6MB
+    }
 
     reverse_proxy 127.0.0.1:8001 127.0.0.1:8002 {
         lb_policy least_conn
@@ -74,7 +75,9 @@
         # Passive health check: skip an instance for 5s after a failed attempt.
         # deploy-prod.sh waits longer than this between the two restarts.
         fail_duration 5s
-        header_up X-Forwarded-For {http.request.remote.host}
+        # Exactly one entry, so the app's TRUSTED_PROXY_HOPS = 1 reads the client Caddy resolved.
+        # Caddy's default would append the proxy's address after the client's.
+        header_up X-Forwarded-For {client_ip}
         header_up sentry-trace {http.request.header.sentry-trace}
         header_up baggage {http.request.header.baggage}
         # Gunicorn would otherwise honour client-sent underscore headers as the WSGI path prefix.
@@ -82,4 +85,3 @@
         header_up -PATH_INFO
     }
 }
-{% endif %}

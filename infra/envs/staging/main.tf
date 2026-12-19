@@ -149,7 +149,7 @@ resource "null_resource" "configure_freeipa" {
     "${path.module}/../../ansible/astra_ec2.yml",
     "${path.module}/../../systemd/astra-app@.service",
     "${path.module}/../../systemd/astra-caddy.service",
-    "${path.module}/../../systemd/Caddyfile",
+    "${path.module}/../../systemd/Caddyfile.j2",
     "${path.module}/../../systemd/astra.env.example",
     "${path.module}/../../systemd/caddy.env.example",
     "${path.module}/../../ansible/files/deploy-prod.sh",
@@ -442,6 +442,7 @@ ansible-playbook \
     database_user          = var.db_username
     allowed_hosts          = var.allowed_hosts
     public_base_url        = var.public_base_url
+    caddy_tls_internal     = true
     default_from_email     = var.default_from_email
     freeipa_host           = module.freeipa.ipa_hostname
     freeipa_private_ip     = module.freeipa.private_ip

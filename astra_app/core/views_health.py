@@ -18,11 +18,11 @@ def healthz(_request: HttpRequest) -> JsonResponse:
 def readyz(_request: HttpRequest) -> JsonResponse:
     try:
         connection.ensure_connection()
-    except Exception as exc:
+    except Exception:
         logger.exception(
             "Health check readyz failed",
             extra=current_exception_log_fields(),
         )
-        return JsonResponse({"status": "not ready", "error": str(exc)}, status=503)
+        return JsonResponse({"status": "not ready"}, status=503)
 
     return JsonResponse({"status": "ready", "database": "ok"})
