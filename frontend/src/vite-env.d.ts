@@ -73,9 +73,8 @@ interface Window {
   TemplatedEmailComposePreview?: {
     schedulePreviewRefresh: (compose: import("./email-tools/compose-actions").ComposeInstance, delayMs: number) => void;
   };
-  // Set by entrypoints/sentryBrowser.ts for base.html's inline Sentry.init script.
+  // Set by entrypoints/sentryBrowser.ts, which also runs Sentry.init.
   Sentry?: typeof import("@sentry/browser");
-  astraScrubSentryEvent?: <T>(event: T) => T;
   __astraSentryBrowserState?: {
     footerFeedbackBound: boolean;
     readyListenerInstalled: boolean;

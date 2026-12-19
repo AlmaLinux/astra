@@ -1,11 +1,23 @@
 import { describe, expect, it } from "vitest";
 
+import urlSecretFixtures from "../../../../astra_app/core/tests/data/url_secret_redaction.json";
 import { scrubSentryEvent } from "../sentryScrub";
 
 describe("scrubSentryEvent", () => {
-  it("redacts receipt, token and invite values wherever a URL appears in the event", () => {
+  // Same fixtures as core.tests.test_url_secret_redaction: the browser and server rules must agree.
+  it.each(urlSecretFixtures.cases)("redacts like the server: $name", ({ input, expected }) => {
+    expect(scrubSentryEvent(input)).toBe(expected);
+  });
+
+  it("redacts secrets wherever a URL appears in the event", () => {
     const event = {
-      request: { url: "https://x.example/elections/ballot/verify/?receipt=RECEIPT-SECRET" },
+      transaction: "/organizations/claim/CLAIM-SECRET/",
+      tags: { thin_shell_path: "/organizations/claim/CLAIM-SECRET/" },
+      request: {
+        url: "https://x.example/elections/1/vote/#credential=CRED-SECRET",
+        headers: { Referer: "https://x.example/login/?invite=INVITE-SECRET" },
+      },
+      urls: ["https://x.example/password-reset/confirm/?token=TOKEN-SECRET"],
       breadcrumbs: [
         { category: "fetch", data: { url: "/api/v1/elections/ballot/verify/?receipt=RECEIPT-SECRET&x=1" } },
         { category: "navigation", data: { from: "/a/?invite=INVITE-SECRET", to: "/b/?token=TOKEN-SECRET#frag" } },
@@ -15,7 +27,7 @@ describe("scrubSentryEvent", () => {
 
     const scrubbed = JSON.stringify(scrubSentryEvent(event));
 
-    expect(scrubbed).not.toMatch(/RECEIPT-SECRET|INVITE-SECRET|TOKEN-SECRET/);
+    expect(scrubbed).not.toMatch(/SECRET/);
     expect(scrubbed).toContain("/api/v1/elections/ballot/verify/?receipt=[redacted]&x=1");
     expect(scrubbed).toContain("/b/?token=[redacted]#frag");
     expect(scrubbed).toContain('"http.query":"receipt=[redacted]"');

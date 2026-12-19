@@ -97,8 +97,7 @@ class SentryBrowserContextTests(SimpleTestCase):
 class SentryBrowserTemplateTests(TestCase):
     def _assert_rendered_page_disables_sentry_replay(self, response) -> None:
         self.assertContains(response, 'id="sentry-browser-config"')
-        self.assertContains(response, "window.Sentry && window.Sentry.init")
-        self.assertNotContains(response, "window.Sentry.replayIntegration")
+        self.assertContains(response, '<meta name="sentry-replay" content="">', html=True)
 
     @override_settings(
         SENTRY_DSN="https://public@example.ingest.sentry.io/1",
@@ -139,15 +138,7 @@ class SentryBrowserTemplateTests(TestCase):
         self.assertContains(response, 'id="sentry-browser-config"')
         self.assertContains(response, '<meta name="sentry-trace" content="trace-parent">', html=True)
         self.assertContains(response, '<meta name="baggage" content="sentry-sample=value">', html=True)
-        self.assertContains(response, "window.Sentry && window.Sentry.init")
-        self.assertContains(response, "window.Sentry.feedbackIntegration")
-        self.assertContains(response, "window.Sentry.replayIntegration")
-        self.assertContains(response, "window.Sentry.browserSessionIntegration")
-        self.assertContains(response, "beforeSend: window.astraScrubSentryEvent")
-        self.assertContains(response, "beforeSendTransaction: window.astraScrubSentryEvent")
-        self.assertContains(response, "maskAllText: false")
-        self.assertContains(response, "maskAllInputs: true")
-        self.assertContains(response, "blockAllMedia: false")
+        self.assertContains(response, '<meta name="sentry-replay" content="on">', html=True)
         self.assertContains(response, '"environment": "staging"')
         self.assertContains(response, '"release": "build-123"')
         self.assertContains(response, '"sendDefaultPii": false')
@@ -170,28 +161,7 @@ class SentryBrowserTemplateTests(TestCase):
         response = self.client.get("/login/")
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "window.Sentry.feedbackIntegration")
-        self.assertNotContains(response, "window.Sentry.replayIntegration")
-
-    @override_settings(
-        SENTRY_DSN="https://public@example.ingest.sentry.io/1",
-        SENTRY_REPLAY_SESSION_SAMPLE_RATE=0.0,
-        SENTRY_REPLAY_ON_ERROR_SAMPLE_RATE=0.0,
-    )
-    def test_sentry_browser_init_denies_browser_extension_frames(self) -> None:
-        """Extension scripts injected into our pages trip the global onerror handler."""
-        response = self.client.get("/login/")
-
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "denyUrls:")
-        for pattern in (
-            r"/^chrome-extension:\/\//i",
-            r"/^moz-extension:\/\//i",
-            r"/^safari-(web-)?extension:\/\//i",
-            r"/^chrome:\/\//i",
-            r"/^resource:\/\//i",
-        ):
-            self.assertContains(response, pattern)
+        self.assertContains(response, '<meta name="sentry-replay" content="">', html=True)
 
     @override_settings(
         SENTRY_DSN="https://public@example.ingest.sentry.io/1",
@@ -304,11 +274,11 @@ class SentryReplayPagesRenderedTests(TestCase):
     def _assert_replay_disabled(self, response) -> None:
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'id="sentry-browser-config"')
-        self.assertNotContains(response, "window.Sentry.replayIntegration")
+        self.assertContains(response, '<meta name="sentry-replay" content="">', html=True)
 
     def _assert_replay_kept(self, response) -> None:
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "window.Sentry.replayIntegration")
+        self.assertContains(response, '<meta name="sentry-replay" content="on">', html=True)
 
     def test_register_page_disables_replay(self) -> None:
         self._assert_replay_disabled(self.client.get("/register/"))
@@ -347,6 +317,15 @@ class SentryReplayPagesRenderedTests(TestCase):
             patch("core.views_auth.FreeIPAUser.get_client", autospec=True, return_value=otp_lookup_client),
         ):
             response = self.client.get(f'{reverse("password-reset-confirm")}?token={token}')
+
+        self._assert_replay_disabled(response)
+
+    def test_organization_claim_page_disables_replay(self) -> None:
+        login_as_freeipa(self.client, "alice")
+        alice = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
+
+        with patch_freeipa_users(alice):
+            response = self.client.get(reverse("organization-claim", args=["not-a-valid-token"]))
 
         self._assert_replay_disabled(response)
 

@@ -3,6 +3,9 @@
 
 {% block title %}Claim organization{% endblock %}
 
+{# The claim token is in the page URL. #}
+{% block sentry_replay_integration %}{% endblock %}
+
 {% block extra_head %}
   {% vite_asset 'src/entrypoints/organizationClaim.ts' %}
 {% endblock %}

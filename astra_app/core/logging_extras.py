@@ -7,7 +7,13 @@ import sys
 # The login redirect carries the original URL percent-encoded in `?next=`, so the query parameters
 # of that URL show up with `%3F`/`%26` before the name and `%3D` after it; the claim pattern
 # likewise accepts an encoded slash. The value of an encoded parameter ends at the next `%26`.
-_SECRET_QUERY_PARAM_RE = re.compile(r"(^|[?&]|%3F|%26)(token|invite|receipt)(=|%3D)(?:(?!%26)[^&#])*", re.IGNORECASE)
+# The voting credential and ballot receipt travel in the URL fragment (`#credential=`, `#receipt=`),
+# which browsers never send to the server but which the login redirect can carry into `?next=`.
+# frontend/src/shared/sentryScrub.ts applies the same rules to browser Sentry events; both are
+# tested against astra_app/core/tests/data/url_secret_redaction.json.
+_SECRET_QUERY_PARAM_RE = re.compile(
+    r"(^|[?&#]|%3F|%26|%23)(token|invite|receipt|credential)(=|%3D)(?:(?!%26)[^&#])*", re.IGNORECASE
+)
 _ORGANIZATION_CLAIM_TOKEN_RE = re.compile(r"(organizations(?:/|%2F)claim(?:/|%2F))[^/?&#%]+", re.IGNORECASE)
 
 

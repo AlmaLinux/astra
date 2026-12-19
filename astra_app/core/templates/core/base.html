@@ -29,82 +29,8 @@
     {% if sentry_baggage %}<meta name="baggage" content="{{ sentry_baggage }}">{% endif %}
     {{ sentry_browser_config|json_script:"sentry-browser-config" }}
     {% vite_asset sentry_browser_bundle_src %}
-    <script type="module" nonce="{{ csp_nonce }}">
-      (function () {
-        var configElement = document.getElementById("sentry-browser-config");
-        if (!configElement) {
-          return;
-        }
-
-        if (!(window.Sentry && window.Sentry.init)) {
-          return;
-        }
-
-        var config = JSON.parse(configElement.textContent);
-        var integrations = [
-          window.Sentry.browserTracingIntegration(),
-          window.Sentry.browserSessionIntegration(),
-        ];
-
-        if (typeof window.Sentry.feedbackIntegration === "function") {
-          integrations.push(
-            window.Sentry.feedbackIntegration({
-              autoInject: false,
-              enableScreenshot: false,
-              showBranding: false,
-              useSentryUser: false,
-              showEmail: true,
-              showName: true,
-            }),
-          );
-        }
-
-        {# Pages where people type secrets empty this block to drop replay. #}
-        {% block sentry_replay_integration %}
-        if (typeof window.Sentry.replayIntegration === "function") {
-          integrations.push(
-            window.Sentry.replayIntegration({
-              maskAllText: false,
-              maskAllInputs: true,
-              blockAllMedia: false,
-            }),
-          );
-        }
-        {% endblock %}
-
-        window.Sentry.init({
-          dsn: config.dsn,
-          environment: config.environment,
-          release: config.release || undefined,
-          tunnel: config.tunnel,
-          integrations: integrations,
-          // The global onerror handler captures every uncaught error on the page, including
-          // ones thrown by user-installed browser extensions injected into our markup. Those
-          // are not our bugs and they get tagged with whatever release is deployed, so drop
-          // any event whose stack frames come from an extension or browser-internal script.
-          denyUrls: [
-            /^chrome-extension:\/\//i,
-            /^moz-extension:\/\//i,
-            /^safari-(web-)?extension:\/\//i,
-            /^chrome:\/\//i,
-            /^resource:\/\//i,
-          ],
-          // Strips receipt/token/invite query values from every URL in the event.
-          beforeSend: window.astraScrubSentryEvent,
-          beforeSendTransaction: window.astraScrubSentryEvent,
-          sendDefaultPii: config.sendDefaultPii === true,
-          initialScope: {
-            tags: {
-              thin_shell_path: window.location.pathname,
-            },
-          },
-          tracesSampleRate: config.tracesSampleRate,
-          replaysSessionSampleRate: config.replaysSessionSampleRate,
-          replaysOnErrorSampleRate: config.replaysOnErrorSampleRate,
-        });
-        document.dispatchEvent(new CustomEvent("astra:sentry-ready"));
-      })();
-    </script>
+    {# Pages where people type secrets empty this block to drop replay; sentryBrowser.ts reads it. #}
+    <meta name="sentry-replay" content="{% block sentry_replay_integration %}on{% endblock %}">
   {% endif %}
 </head>
 

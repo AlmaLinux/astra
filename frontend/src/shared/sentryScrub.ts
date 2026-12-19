@@ -1,11 +1,17 @@
-// Query parameters whose values must not reach Sentry: the ballot receipt ties a signed-in voter
-// to a ballot in the public ballot export, and tokens/invites are bearer secrets. The server
-// scrubs the same names in core/logging_extras.py.
-const SECRET_QUERY_PARAM_RE = /(^|[?&])(token|invite|receipt)=[^&#\s"']*/gi;
+// Browser counterpart of core/logging_extras.py (`_SECRET_QUERY_PARAM_RE`,
+// `_ORGANIZATION_CLAIM_TOKEN_RE`): same parameter names, same handling of the percent-encoded
+// `?next=` URL the login redirect builds. Both are tested against
+// astra_app/core/tests/data/url_secret_redaction.json. Differences: this pattern also stops a value
+// at whitespace and quotes because it runs over free text (messages, JSON-ish breadcrumbs), and
+// browser URLs carry the fragment, where the voting credential and ballot receipt live.
+const SECRET_QUERY_PARAM_RE = /(^|[?&#]|%3F|%26|%23)(token|invite|receipt|credential)(=|%3D)(?:(?!%26)[^&#\s"'])*/gi;
+const ORGANIZATION_CLAIM_TOKEN_RE = /(organizations(?:\/|%2F)claim(?:\/|%2F))[^/?&#%\s"']+/gi;
 
 function scrubValue(value: unknown): unknown {
   if (typeof value === "string") {
-    return value.replace(SECRET_QUERY_PARAM_RE, "$1$2=[redacted]");
+    return value
+      .replace(SECRET_QUERY_PARAM_RE, "$1$2$3[redacted]")
+      .replace(ORGANIZATION_CLAIM_TOKEN_RE, "$1[redacted]");
   }
   if (Array.isArray(value)) {
     return value.map(scrubValue);
@@ -16,8 +22,10 @@ function scrubValue(value: unknown): unknown {
   return value;
 }
 
-// Used as both `beforeSend` and `beforeSendTransaction`. Walks the whole event because URLs
-// appear in the request, breadcrumbs, spans and trace context alike.
+// Walks the whole event because URLs appear in the request, Referer, transaction name, tags,
+// breadcrumbs, spans, trace context and replay URL lists alike. Used for `beforeSend`,
+// `beforeSendTransaction`, `beforeBreadcrumb`, replay recording events and as an event processor
+// (replay events skip `beforeSend` but do run event processors).
 export function scrubSentryEvent<T>(event: T): T {
   return scrubValue(event) as T;
 }
