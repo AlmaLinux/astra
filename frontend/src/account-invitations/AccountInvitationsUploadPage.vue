@@ -2,6 +2,8 @@
 import { computed, ref } from "vue";
 
 import ConfirmModal from "../shared/components/ConfirmModal.vue";
+import FormField from "../shared/components/FormField.vue";
+import { useFormValidation } from "../shared/composables/useFormValidation";
 import { postForm } from "../shared/http";
 import { plural } from "../shared/plural";
 import { userProfileUrl } from "../shared/urlTemplates";
@@ -19,6 +21,10 @@ const props = defineProps<{
 type Alert = { kind: "success" | "info" | "danger"; text: string };
 
 const fileInput = ref<HTMLInputElement | null>(null);
+// A custom rule rather than `required`: it reads the same `files` the upload sends.
+const { validateForm, onFieldBlur, onFieldInput } = useFormValidation(() => {
+  fileInput.value?.setCustomValidity(fileInput.value.files?.length ? "" : "Choose a CSV file.");
+});
 const fileErrors = ref<string[]>([]);
 const preview = ref<InvitationPreview | null>(null);
 const selectedTemplate = ref("");
@@ -73,7 +79,10 @@ function summaryAlerts(summary: InvitationSendSummary): Alert[] {
   return candidates.filter(([count]) => count > 0).map(([, kind, text]) => ({ kind, text }));
 }
 
-async function upload(): Promise<void> {
+async function upload(event: Event): Promise<void> {
+  if (!validateForm(event.target as HTMLFormElement)) {
+    return;
+  }
   const body = new FormData();
   const file = fileInput.value?.files?.[0];
   if (file) {
@@ -124,9 +133,8 @@ function startOver(): void {
 
     <div v-if="preview === null" class="card">
       <div class="card-body">
-        <form data-test="upload-form" novalidate @submit.prevent="upload">
-          <div class="mb-3">
-            <label class="form-label" for="id_csv_file">CSV file</label>
+        <form data-test="upload-form" novalidate @submit.prevent="upload" @focusout="onFieldBlur" @input="onFieldInput" @change="onFieldInput">
+          <FormField label="CSV file" input-id="id_csv_file" required :errors="fileErrors">
             <input
               id="id_csv_file"
               ref="fileInput"
@@ -135,11 +143,9 @@ function startOver(): void {
               accept=".csv,text/csv"
               :class="['form-control', { 'is-invalid': fileErrors.length > 0 }]"
               aria-describedby="id_csv_file_help"
-              required
             />
-            <div v-for="error in fileErrors" :key="error" class="invalid-feedback">{{ error }}</div>
-            <div id="id_csv_file_help" class="form-text">Columns: email, full_name, note.</div>
-          </div>
+            <template #help><span id="id_csv_file_help">Columns: email, full_name, note.</span></template>
+          </FormField>
           <button type="submit" class="btn btn-primary" title="Preview invitations before sending" :disabled="busy">
             Preview invitations
           </button>
@@ -227,12 +233,13 @@ function startOver(): void {
           This will queue <strong>{{ queuedCount }}</strong> emails.
           Existing and invalid rows will be skipped.
         </p>
-        <label class="form-label" for="id_email_template">Email template</label>
-        <select id="id_email_template" v-model="selectedTemplate" name="email_template" class="form-select">
-          <option v-for="template in preview.email_templates" :key="template.name" :value="template.name">
-            {{ templateLabel(template) }}
-          </option>
-        </select>
+        <FormField label="Email template" input-id="id_email_template" class="mb-0">
+          <select id="id_email_template" v-model="selectedTemplate" name="email_template" class="form-select">
+            <option v-for="template in preview.email_templates" :key="template.name" :value="template.name">
+              {{ templateLabel(template) }}
+            </option>
+          </select>
+        </FormField>
       </ConfirmModal>
     </template>
   </div>

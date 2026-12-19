@@ -81,6 +81,19 @@ describe("AccountInvitationsUploadPage", () => {
     expect(wrapper.find("form[data-test='upload-form']").exists()).toBe(false);
   });
 
+  it("posts nothing until a CSV file is chosen", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const wrapper = mount(AccountInvitationsUploadPage, { props: { bootstrap } });
+
+    await wrapper.get("form[data-test='upload-form']").trigger("submit");
+    await flushPromises();
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(wrapper.get("form[data-test='upload-form']").classes()).toContain("was-validated");
+    expect(wrapper.get("label[for='id_csv_file']").text()).toContain("Required");
+  });
+
   it("shows CSV validation errors on the file field", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ ok: false, errors: { csv_file: ["CSV file must be UTF-8 encoded."] } }, 400)));
     const wrapper = mount(AccountInvitationsUploadPage, { props: { bootstrap } });

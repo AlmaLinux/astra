@@ -445,7 +445,7 @@ test("organizations-inkind-dues-invoice lets the committee discount dues and pri
   // A dues change cannot even be submitted without a reason.
   await expect(save).toBeDisabled();
   await expect(managementModal.locator('span[title="Enter a reason for the dues change first."]')).toContainText("Save changes");
-  await managementModal.getByLabel("Reason for the dues change", { exact: true }).fill("Hosts our CI runners worth $15,000 a year");
+  await managementModal.getByLabel("Reason for the dues change").fill("Hosts our CI runners worth $15,000 a year");
   await expect(save).toBeEnabled();
   await save.click();
 
