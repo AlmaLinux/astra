@@ -2,6 +2,7 @@
 import { computed, ref, watch } from "vue";
 
 import DuesAmountInput from "../../shared/components/DuesAmountInput.vue";
+import FormField from "../../shared/components/FormField.vue";
 import GuardedButton from "../../shared/components/GuardedButton.vue";
 import VueModal from "../../shared/components/VueModal.vue";
 import { postForm } from "../../shared/http";
@@ -397,8 +398,7 @@ async function submitAction(): Promise<void> {
         v-model="duesInput"
         :default-usd="action.dues.default_usd"
       />
-      <div v-if="duesChanged" class="mb-0">
-        <label for="membership-request-action-dues-reason" class="form-label">Reason for the dues change</label>
+      <FormField v-if="duesChanged" class="mb-0" label="Reason for the dues change" input-id="membership-request-action-dues-reason" required>
         <textarea
           id="membership-request-action-dues-reason"
           v-model="duesReason"
@@ -407,12 +407,16 @@ async function submitAction(): Promise<void> {
           placeholder="E.g. the in-kind agreement this reflects"
           required
         />
-      </div>
+      </FormField>
     </div>
 
     <div v-if="supportsTextarea" class="mb-3">
-      <div v-if="presets.length" class="mb-3">
-        <label for="membership-request-action-preset" class="form-label">Quick responses</label>
+      <FormField
+        v-if="presets.length"
+        label="Quick responses"
+        input-id="membership-request-action-preset"
+        help-text="Selecting a preset will copy it into the box below. You can still edit it."
+      >
         <select
           id="membership-request-action-preset"
           v-model="selectedPreset"
@@ -422,11 +426,9 @@ async function submitAction(): Promise<void> {
           <option value="">Choose a preset (optional)</option>
           <option v-for="preset in presets" :key="preset.label" :value="preset.value">{{ preset.label }}</option>
         </select>
-        <div class="text-muted small mt-1">Selecting a preset will copy it into the box below. You can still edit it.</div>
-      </div>
+      </FormField>
 
-      <div class="mb-0">
-        <label for="membership-request-action-text" class="form-label">{{ fieldLabel }}</label>
+      <FormField class="mb-0" :label="fieldLabel" input-id="membership-request-action-text" :required="requiresMessage">
         <textarea
           id="membership-request-action-text"
           v-model="message"
@@ -434,7 +436,7 @@ async function submitAction(): Promise<void> {
           rows="4"
           :required="requiresMessage"
         />
-      </div>
+      </FormField>
       <div v-if="helpText" class="text-muted small mt-2">{{ helpText }}</div>
     </div>
 
