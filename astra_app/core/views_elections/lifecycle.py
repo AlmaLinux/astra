@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass
 from django.conf import settings
 from django.db import transaction
 from django.http import HttpRequest, JsonResponse
+from django.shortcuts import get_object_or_404
 from post_office.models import EmailTemplate
 
 from core import elections_services, mail_runs
@@ -332,7 +333,7 @@ def _automation_payload(*, election: Election) -> dict[str, object]:
 
 def _toggle_automation(*, election_id: int, field_name: str, required_status: str) -> JsonResponse:
     with transaction.atomic():
-        election = Election.objects.select_for_update().get(pk=election_id)
+        election = get_object_or_404(Election.objects.active().select_for_update(), pk=election_id)
         if election.status != required_status:
             return json_error(f"Automation can only be changed while the election is {required_status}.", status=400)
         if field_name == "auto_start_enabled":
@@ -388,6 +389,8 @@ def election_start_preview_api(request: HttpRequest, election_id: int) -> JsonRe
 @json_post_only
 @json_permission_required(ASTRA_ADD_ELECTION)
 def election_start_api(request: HttpRequest, election_id: int) -> JsonResponse:
+    # Before the service call: an unknown or hidden id is a 404, not a DoesNotExist 500.
+    _get_active_election(election_id, fields=["id"])
     opened = elections_services.open_election_for_start(
         election_id=election_id,
         scheduled=False,

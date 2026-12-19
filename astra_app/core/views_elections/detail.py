@@ -22,12 +22,12 @@ from core.models import (
     AuditLogEntry,
     Candidate,
     Election,
-    ElectionRoll,
 )
 from core.permissions import ASTRA_ADD_ELECTION
 from core.user_helpers import user_list_items_for_usernames
 from core.views_elections._helpers import (
     _elected_candidate_display,
+    _eligible_voter_usernames,
     _get_active_election,
     _load_candidate_users,
     _tally_elected_ids,
@@ -346,26 +346,6 @@ def election_detail_candidates_api(request: HttpRequest, election_id: int) -> Js
             }
         }
     )
-
-
-def _eligible_voter_usernames(*, election: Election, q: str) -> list[str]:
-    """Usernames of the election's eligible voters containing ``q`` (case-insensitive)."""
-    # Once an election has been started, the ElectionRoll is the source of
-    # truth for who was eligible (it's a snapshot taken at credential issuance
-    # and survives anonymization).  Fall back to computing from current
-    # memberships only for drafts (no roll yet) or legacy elections started
-    # before the roll migration.
-    roll = ElectionRoll.objects.filter(election=election)
-    if roll.exists():
-        return list(
-            roll.filter(freeipa_username__icontains=q).order_by("freeipa_username").values_list("freeipa_username", flat=True)
-        )
-    q_lower = q.lower()
-    return [
-        voter.username
-        for voter in elections_eligibility.eligible_voters_from_memberships(election=election)
-        if q_lower in voter.username.lower()
-    ]
 
 
 @json_get_only

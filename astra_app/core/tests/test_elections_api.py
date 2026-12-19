@@ -2115,3 +2115,63 @@ class ElectionsApiTests(TestCase):
         self.assertNotIn("profile_url", json.dumps(payload))
         self.assertNotIn("/user/", json.dumps(payload))
 
+    def test_lifecycle_posts_for_an_unknown_election_are_404_not_500(self) -> None:
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
+        admin = FreeIPAUser("admin", {"uid": ["admin"], "memberof_group": []})
+
+        for route in ("api-election-start", "api-election-auto-start", "api-election-auto-end"):
+            with self.subTest(route=route), patch_freeipa_users(admin):
+                response = self.client.post(reverse(route, args=[987654]), HTTP_ACCEPT="application/json")
+
+            self.assertEqual(response.status_code, 404)
+            self.assertIn("error", json.loads(response.content))
+
+    def _credential_template_preview_email(self, *, election: Election, preview_username: str) -> str:
+        """The email address the credential template variables show for ``preview_username``."""
+        users = [
+            FreeIPAUser("admin", {"uid": ["admin"], "mail": ["admin@example.com"], "memberof_group": []}),
+            FreeIPAUser("alice", {"uid": ["alice"], "mail": ["alice@example.com"], "memberof_group": []}),
+            FreeIPAUser("mallory", {"uid": ["mallory"], "mail": ["mallory@example.com"], "memberof_group": []}),
+        ]
+        with patch_freeipa_users(*users):
+            response = self.client.get(
+                reverse("api-election-credential-email-template", args=[election.id]),
+                {"preview_username": preview_username},
+            )
+        self.assertEqual(response.status_code, 200)
+        return next(v["example"] for v in json.loads(response.content)["variables"] if v["name"] == "email")
+
+    def test_credential_template_preview_shows_a_voter_on_the_roll(self) -> None:
+        election = self._election_with_voters(voters=["alice"])
+
+        self.assertEqual(
+            self._credential_template_preview_email(election=election, preview_username="alice"),
+            "alice@example.com",
+        )
+
+    def test_credential_template_preview_does_not_reveal_users_outside_the_roll(self) -> None:
+        election = self._election_with_voters(voters=["alice"])
+
+        # Falls back to the manager's own context instead of exposing another user's email.
+        self.assertEqual(
+            self._credential_template_preview_email(election=election, preview_username="mallory"),
+            "admin@example.com",
+        )
+
+    def test_email_render_preview_does_not_reveal_users_outside_the_roll(self) -> None:
+        election = self._election_with_voters(voters=["alice"])
+        users = [
+            FreeIPAUser("admin", {"uid": ["admin"], "mail": ["admin@example.com"], "memberof_group": []}),
+            FreeIPAUser("mallory", {"uid": ["mallory"], "mail": ["mallory@example.com"], "memberof_group": []}),
+        ]
+
+        with patch_freeipa_users(*users):
+            response = self.client.post(
+                reverse("api-election-email-render-preview", args=[election.id]),
+                {"preview_username": "mallory", "html_content": "{{ email }}", "text_content": "{{ email }}"},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("mallory@example.com", response.content.decode())
+

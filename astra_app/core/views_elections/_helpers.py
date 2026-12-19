@@ -6,10 +6,11 @@ from dataclasses import dataclass
 
 from django.http import Http404
 
-from core import elections_services
+from core import elections_eligibility, elections_services
+from core.elections_eligibility import ElectionEligibilityError
 from core.email_context import election_committee_email_context, user_email_context
 from core.freeipa.user import FreeIPAUser
-from core.models import Candidate, Election, VotingCredential
+from core.models import Candidate, Election, ElectionRoll, VotingCredential
 from core.user_helpers import try_get_many
 from core.views_utils import get_username
 
@@ -17,8 +18,8 @@ from core.views_utils import get_username
 def _get_active_election(election_id: int, *, fields: list[str] | None = None) -> Election:
     """Load an active election by PK or raise Http404."""
     qs = Election.objects.active().filter(pk=election_id)
-    if fields:
-        qs = qs.only(*fields)
+    # The tally (every round's totals) is large and few callers read it; those load it on first access.
+    qs = qs.only(*fields) if fields else qs.defer("tally_result")
     election = qs.first()
     if election is None:
         raise Http404
@@ -102,6 +103,27 @@ def _elected_candidate_display(
     return result
 
 
+def _eligible_voter_usernames(*, election: Election, q: str) -> list[str]:
+    """Usernames of the election's eligible voters containing ``q`` (case-insensitive)."""
+    # Once an election has been started, the ElectionRoll is the source of
+    # truth for who was eligible (it's a snapshot taken at credential issuance
+    # and survives anonymization).  Fall back to computing from current
+    # memberships only for drafts (no roll yet) or legacy elections started
+    # before the roll migration.
+    # election_id, not election: an unsaved election (pk None) simply has no roll.
+    roll = ElectionRoll.objects.filter(election_id=election.pk)
+    if roll.exists():
+        return list(
+            roll.filter(freeipa_username__icontains=q).order_by("freeipa_username").values_list("freeipa_username", flat=True)
+        )
+    q_lower = q.lower()
+    return [
+        voter.username
+        for voter in elections_eligibility.eligible_voters_from_memberships(election=election)
+        if q_lower in voter.username.lower()
+    ]
+
+
 def _election_email_preview_context(
     *,
     request,
@@ -114,11 +136,22 @@ def _election_email_preview_context(
     and placeholder values for the two secret per-recipient variables.
 
     ``preview_username`` overrides the user shown in the preview (e.g. the
-    selected recipient).  Falls back to the logged-in user when omitted.
+    selected recipient), but only for someone on the election's electorate:
+    otherwise any manager could read any user's name and email. Falls back to
+    the logged-in user when omitted or not a voter.
 
     A new election's preview passes an unsaved Election (id 0 or None).
     """
-    username = preview_username or get_username(request) or "preview"
+    own_username = get_username(request) or "preview"
+    username = own_username
+    if preview_username and preview_username.lower() != own_username:
+        try:
+            on_electorate = preview_username.lower() in _eligible_voter_usernames(election=election, q="")
+        except ElectionEligibilityError:
+            # FreeIPA is unavailable: the electorate cannot be checked, so show the manager's own context.
+            on_electorate = False
+        if on_electorate:
+            username = preview_username.lower()
     ctx = {
         **user_email_context(username=username),
         **election_committee_email_context(),
