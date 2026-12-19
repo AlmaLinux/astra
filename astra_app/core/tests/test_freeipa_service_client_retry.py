@@ -107,7 +107,7 @@ class FreeIPAServiceClientRetryTests(TestCase):
 
     def test_get_raises_on_password_expired(self) -> None:
         with patch(
-            "core.freeipa.client._get_freeipa_client",
+            "core.freeipa.client.get_freeipa_client",
             autospec=True,
             side_effect=exceptions.PasswordExpired(),
         ):
@@ -129,7 +129,7 @@ class FreeIPAServiceClientRetryTests(TestCase):
         with (
             patch("core.freeipa.client._service_client_local", new=patched_local),
             patch(
-                "core.freeipa.client._get_freeipa_client",
+                "core.freeipa.client.get_freeipa_client",
                 autospec=True,
                 side_effect=[first_client, second_client],
             ),

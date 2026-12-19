@@ -154,7 +154,7 @@ class SelfServiceMembershipPrivacyTests(TestCase):
         )
 
         with (
-            patch("core.views_settings._get_freeipa_client", autospec=True) as reauth_client,
+            patch("core.views_settings.get_freeipa_client", autospec=True) as reauth_client,
             patch("core.views_settings.transaction.on_commit", autospec=True, side_effect=lambda callback: callback()),
         ):
             response = views_settings.settings_membership_terminate_api(request, membership_type_code="individual")
@@ -206,7 +206,7 @@ class SelfServiceMembershipPrivacyTests(TestCase):
         )
 
         with (
-            patch("core.views_settings._get_freeipa_client", autospec=True) as reauth_client,
+            patch("core.views_settings.get_freeipa_client", autospec=True) as reauth_client,
             patch("core.membership.FreeIPAUser.get", autospec=True, return_value=ipa_user),
             patch.object(ipa_user, "remove_from_group", autospec=True),
             patch("core.views_settings.transaction.on_commit", autospec=True, side_effect=lambda callback: callback()),
@@ -247,7 +247,7 @@ class SelfServiceMembershipPrivacyTests(TestCase):
         )
 
         with (
-            patch("core.views_settings._get_freeipa_client", autospec=True, return_value=True),
+            patch("core.views_settings.get_freeipa_client", autospec=True, return_value=True),
             patch("core.views_settings.membership_self_terminated.send", autospec=True),
         ):
             response = views_settings.settings_membership_terminate_api(request, membership_type_code="individual")
@@ -270,7 +270,7 @@ class SelfServiceMembershipPrivacyTests(TestCase):
 
         reauth_error = requests.exceptions.ConnectionError("reauth down")
         with (
-            patch("core.views_settings._get_freeipa_client", autospec=True, side_effect=reauth_error),
+            patch("core.views_settings.get_freeipa_client", autospec=True, side_effect=reauth_error),
             self.assertLogs("core.views_settings", "ERROR") as logs,
         ):
             response = views_settings.settings_membership_terminate_api(request, membership_type_code="individual")
@@ -296,7 +296,7 @@ class SelfServiceMembershipPrivacyTests(TestCase):
         )
 
         with (
-            patch("core.views_settings._get_freeipa_client", autospec=True, return_value=True),
+            patch("core.views_settings.get_freeipa_client", autospec=True, return_value=True),
             patch("core.membership.revoke_membership_group_access", autospec=True, return_value=True),
             patch(
                 "core.membership.MembershipLog.create_for_termination",
@@ -329,7 +329,7 @@ class SelfServiceMembershipPrivacyTests(TestCase):
         )
 
         with (
-            patch("core.views_settings._get_freeipa_client", autospec=True, return_value=True),
+            patch("core.views_settings.get_freeipa_client", autospec=True, return_value=True),
             patch("core.membership.revoke_membership_group_access", autospec=True, return_value=False),
         ):
             response = views_settings.settings_membership_terminate_api(request, membership_type_code="individual")
@@ -345,7 +345,7 @@ class SelfServiceMembershipPrivacyTests(TestCase):
             {"reason_category": "privacy", "reason_text": "", "current_password": "correct horse battery staple"}
         )
 
-        with patch("core.views_settings._get_freeipa_client", autospec=True) as reauth:
+        with patch("core.views_settings.get_freeipa_client", autospec=True) as reauth:
             response = views_settings.settings_membership_terminate_api(request, membership_type_code="individual")
 
         self.assertEqual(response.status_code, 404)
@@ -361,7 +361,7 @@ class SelfServiceMembershipPrivacyTests(TestCase):
 
         with (
             patch("core.views_settings._allow_destructive_action", autospec=True, return_value=False) as allow_action,
-            patch("core.views_settings._get_freeipa_client", autospec=True) as reauth,
+            patch("core.views_settings.get_freeipa_client", autospec=True) as reauth,
         ):
             response = views_settings.settings_membership_terminate_api(request, membership_type_code="individual")
 
@@ -388,7 +388,7 @@ class SelfServiceMembershipPrivacyTests(TestCase):
         )
 
         with (
-            patch("core.views_settings._get_freeipa_client", autospec=True),
+            patch("core.views_settings.get_freeipa_client", autospec=True),
             patch("core.views_settings.transaction.on_commit", autospec=True, side_effect=lambda callback: callback()),
             patch("core.views_settings.astra_signals.account_deletion_requested.send", autospec=True) as signal_send,
         ):
@@ -418,7 +418,7 @@ class SelfServiceMembershipPrivacyTests(TestCase):
             {"reason_category": "privacy", "reason_text": "", "current_password": "correct horse battery staple"},
         )
 
-        with patch("core.views_settings._get_freeipa_client", autospec=True) as reauth:
+        with patch("core.views_settings.get_freeipa_client", autospec=True) as reauth:
             response = views_settings.settings_account_deletion_request_api(request)
 
         self.assertEqual(response.status_code, 400)
@@ -441,7 +441,7 @@ class SelfServiceMembershipPrivacyTests(TestCase):
 
         with (
             patch("core.views_settings._allow_destructive_action", autospec=True, return_value=False) as allow_action,
-            patch("core.views_settings._get_freeipa_client", autospec=True) as reauth,
+            patch("core.views_settings.get_freeipa_client", autospec=True) as reauth,
         ):
             response = views_settings.settings_account_deletion_request_api(request)
 
@@ -477,7 +477,7 @@ class SelfServiceMembershipPrivacyTests(TestCase):
 
         with (
             patch("core.views_settings._allow_destructive_action", autospec=True, return_value=True) as allow_action,
-            patch("core.views_settings._get_freeipa_client", autospec=True, return_value=True) as reauth,
+            patch("core.views_settings.get_freeipa_client", autospec=True, return_value=True) as reauth,
         ):
             response = views_settings.settings_account_deletion_request_api(request)
 
@@ -559,7 +559,7 @@ class SelfServiceMembershipPrivacyTests(TestCase):
         reauth_error = requests.exceptions.ConnectionError("reauth down")
         with (
             patch("core.views_settings._allow_destructive_action", autospec=True, return_value=True),
-            patch("core.views_settings._get_freeipa_client", autospec=True, side_effect=reauth_error),
+            patch("core.views_settings.get_freeipa_client", autospec=True, side_effect=reauth_error),
             self.assertLogs("core.views_settings", "ERROR") as logs,
         ):
             response = views_settings.settings_account_deletion_request_api(request)

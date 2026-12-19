@@ -240,7 +240,7 @@ class UserRoutesTests(TestCase):
 class LoginRedirectTests(TestCase):
     def test_freeipa_login_post_honors_safe_next_redirect(self) -> None:
         with patch(
-            "core.freeipa.auth_backend._get_freeipa_client",
+            "core.freeipa.auth_backend.get_freeipa_client",
             autospec=True,
             return_value=SimpleNamespace(),
         ), patch("core.freeipa.user.FreeIPAUser._fetch_full_user", autospec=True) as mocked_fetch_full_user:
@@ -261,7 +261,7 @@ class LoginRedirectTests(TestCase):
 
     def test_freeipa_login_post_ignores_unsafe_external_next_redirect(self) -> None:
         with patch(
-            "core.freeipa.auth_backend._get_freeipa_client",
+            "core.freeipa.auth_backend.get_freeipa_client",
             autospec=True,
             return_value=SimpleNamespace(),
         ), patch("core.freeipa.user.FreeIPAUser._fetch_full_user", autospec=True) as mocked_fetch_full_user:
@@ -291,7 +291,7 @@ class LoginRedirectTests(TestCase):
         self.assertEqual(parse_qs(location.query), {"next": [deep_link]})
 
         with patch(
-            "core.freeipa.auth_backend._get_freeipa_client",
+            "core.freeipa.auth_backend.get_freeipa_client",
             autospec=True,
             return_value=SimpleNamespace(),
         ), patch("core.freeipa.user.FreeIPAUser._fetch_full_user", autospec=True) as mocked_fetch_full_user:

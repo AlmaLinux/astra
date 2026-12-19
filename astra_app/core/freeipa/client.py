@@ -11,7 +11,7 @@ from django.core.signals import setting_changed
 from django.dispatch import receiver
 from python_freeipa import ClientMeta, exceptions
 
-from core.freeipa.circuit_breaker import _is_freeipa_availability_error, freeipa_breaker
+from core.freeipa.circuit_breaker import freeipa_breaker, is_freeipa_availability_error
 from core.freeipa.e2e_registry import (
     get_e2e_auth_client,
     get_e2e_service_client,
@@ -119,7 +119,7 @@ def freeipa_request_timeout() -> tuple[int, int]:
 def freeipa_user_call() -> Iterator[None]:
     """Gate a FreeIPA call made with a user's own credentials by the circuit breaker.
 
-    These calls can't go through `_with_freeipa_service_client_retry`, which would re-login as the
+    These calls can't go through `with_freeipa_service_client_retry`, which would re-login as the
     service account on `Unauthorized`. Logging is left to the caller, who knows the context.
     """
     if not freeipa_breaker.allow_request():
@@ -128,7 +128,7 @@ def freeipa_user_call() -> Iterator[None]:
     try:
         yield
     except Exception as exc:
-        if _is_freeipa_availability_error(exc):
+        if is_freeipa_availability_error(exc):
             freeipa_breaker.record_failure()
         else:
             # FreeIPA answered (e.g. a wrong password), which is all the breaker asks.
@@ -150,17 +150,17 @@ class _FreeIPATimeoutSession(requests.Session):
         return super().request(method, url, **kwargs)
 
 
-def _build_freeipa_client() -> ClientMeta:
+def build_freeipa_client() -> ClientMeta:
     client = ClientMeta(host=settings.FREEIPA_HOST, verify_ssl=settings.FREEIPA_VERIFY_SSL)
     client._session = _FreeIPATimeoutSession(freeipa_request_timeout())
     return client
 
 
-def _get_freeipa_client(username: str, password: str) -> ClientMeta:
+def get_freeipa_client(username: str, password: str) -> ClientMeta:
     if is_e2e_fake_freeipa_enabled():
         return get_e2e_auth_client(username=username, password=password)
 
-    client = _build_freeipa_client()
+    client = build_freeipa_client()
     client.login(username, password)
     return client
 
@@ -176,7 +176,7 @@ def _get_freeipa_service_client_cached() -> ClientMeta:
         _service_client_local.client = client
         return client
 
-    client = _get_freeipa_client(settings.FREEIPA_SERVICE_USER, settings.FREEIPA_SERVICE_PASSWORD)
+    client = get_freeipa_client(settings.FREEIPA_SERVICE_USER, settings.FREEIPA_SERVICE_PASSWORD)
     _service_client_local.client = client
     return client
 
@@ -225,7 +225,7 @@ def _get_current_viewer_username() -> str | None:
     return None
 
 
-def _with_freeipa_service_client_retry[T](get_client: Callable[[], ClientMeta], fn: Callable[[ClientMeta], T]) -> T:
+def with_freeipa_service_client_retry[T](get_client: Callable[[], ClientMeta], fn: Callable[[ClientMeta], T]) -> T:
     """Run `fn` with the service client; the single place FreeIPA RPC failures are logged.
 
     Re-logs in once when the cached session has expired, and feeds the
@@ -243,7 +243,7 @@ def _with_freeipa_service_client_retry[T](get_client: Callable[[], ClientMeta], 
     except Exception as exc:
         if isinstance(exc, exceptions.PasswordExpired):
             clear_freeipa_service_client_cache()
-        if _is_freeipa_availability_error(exc):
+        if is_freeipa_availability_error(exc):
             freeipa_breaker.record_failure()
 
         if isinstance(exc, exceptions.BadRequest) and "no modifications to be performed" in str(exc).lower():
@@ -261,9 +261,9 @@ def _with_freeipa_service_client_retry[T](get_client: Callable[[], ClientMeta], 
 __all__ = [
     "_annotate_freeipa_response_span",
     "_FreeIPATimeoutSession",
-    "_build_freeipa_client",
+    "build_freeipa_client",
     "_freeipa_rpc_span_data_from_body",
-    "_get_freeipa_client",
+    "get_freeipa_client",
     "_get_freeipa_service_client_cached",
     "clear_freeipa_service_client_cache",
     "freeipa_request_timeout",
@@ -271,5 +271,5 @@ __all__ = [
     "set_current_viewer_username",
     "clear_current_viewer_username",
     "_get_current_viewer_username",
-    "_with_freeipa_service_client_retry",
+    "with_freeipa_service_client_retry",
 ]

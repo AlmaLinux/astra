@@ -7,7 +7,7 @@ from core.permissions import (
     ASTRA_ADD_MEMBERSHIP,
     ASTRA_CHANGE_MEMBERSHIP,
     ASTRA_DELETE_MEMBERSHIP,
-    _has_permission,
+    has_permission,
     membership_review_permissions,
 )
 from core.tests.utils_test_data import grant_permission, login_as_freeipa, make_freeipa_user, patch_freeipa_users
@@ -31,20 +31,20 @@ class _GrantedPermissionUser:
 
 
 class PermissionHelpersTests(SimpleTestCase):
-    def test_has_permission_logs_unexpected_exception_and_returns_false(self) -> None:
+    def testhas_permission_logs_unexpected_exception_and_returns_false(self) -> None:
         user = _RaisesRuntimeErrorUser()
 
         with self.assertLogs("core.permissions", level="ERROR") as log_capture:
-            allowed = _has_permission(user=user, permission="astra.view_membership")
+            allowed = has_permission(user=user, permission="astra.view_membership")
 
         self.assertEqual(allowed, False)
-        self.assertTrue(any("Unexpected error in _has_permission" in line for line in log_capture.output))
+        self.assertTrue(any("Unexpected error in has_permission" in line for line in log_capture.output))
 
-    def test_has_permission_handles_user_like_stub_without_logging(self) -> None:
+    def testhas_permission_handles_user_like_stub_without_logging(self) -> None:
         user = _NoHasPermUser()
 
         with self.assertNoLogs("core.permissions", level="ERROR"):
-            allowed = _has_permission(user=user, permission="astra.view_membership")
+            allowed = has_permission(user=user, permission="astra.view_membership")
 
         self.assertEqual(allowed, False)
 

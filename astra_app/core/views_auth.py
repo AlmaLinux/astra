@@ -34,13 +34,13 @@ from core.auth_throttle import (
 from core.form_payloads import TEXT_INPUT_ATTRS, form_errors, form_errors_response, form_field_payload, form_payload
 from core.freeipa.circuit_breaker import FREEIPA_AVAILABILITY_ERRORS
 from core.freeipa.client import (
-    _build_freeipa_client,
-    _with_freeipa_service_client_retry,
+    build_freeipa_client,
     freeipa_request_timeout,
     freeipa_user_call,
+    with_freeipa_service_client_retry,
 )
 from core.freeipa.user import FreeIPAUser
-from core.freeipa.utils import _invalidate_user_cache
+from core.freeipa.utils import invalidate_user_cache
 from core.logging_extras import auth_log_extra
 from core.rate_limit import allow_request, claim_once, release_claim, request_client_ip
 from core.text import normalize_str
@@ -539,12 +539,12 @@ def password_reset_confirm_api(request: HttpRequest) -> HttpResponse:
             return json_error("This password reset link is no longer valid. Please request a new one.", status=400)
 
         try:
-            _with_freeipa_service_client_retry(
+            with_freeipa_service_client_retry(
                 FreeIPAUser.get_client,
                 lambda svc: svc.user_mod(username, o_userpassword=temp_password),
             )
 
-            client = _build_freeipa_client()
+            client = build_freeipa_client()
             # python-freeipa signature: change_password(username, new_password, old_password, otp=None)
             client.change_password(username, new_password, temp_password, otp=otp)
         except exceptions.PWChangePolicyError:
@@ -584,7 +584,7 @@ def password_reset_confirm_api(request: HttpRequest) -> HttpResponse:
                 form.add_error(None, "Unable to reset password due to an internal error.")
         else:
             # Sessions are checked against this cached record's password date.
-            _invalidate_user_cache(username)
+            invalidate_user_cache(username)
             invitation_token = normalize_str(token.get("i"))
             if invitation_token:
                 invitation = load_account_invitation_from_token(invitation_token)
@@ -672,11 +672,11 @@ def password_expired_api(request: HttpRequest) -> HttpResponse:
             return form_errors_response(form, status=rate_limit_error[0])
 
         try:
-            client = _build_freeipa_client()
+            client = build_freeipa_client()
             with freeipa_user_call():
                 # python-freeipa signature: change_password(username, new_password, old_password, otp=None)
                 client.change_password(username, new_password, current_password, otp=otp)
-            _invalidate_user_cache(username)
+            invalidate_user_cache(username)
 
             request.session.pop("_freeipa_pwexp_username", None)
 

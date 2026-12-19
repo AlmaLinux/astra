@@ -70,18 +70,18 @@ from core.forms_base import StyledForm
 from core.forms_organizations import clean_logo_upload, clean_representative_username
 from core.forms_selfservice import FasProfileCleanMixin
 from core.freeipa.agreement import FreeIPAFASAgreement
-from core.freeipa.circuit_breaker import _is_freeipa_availability_error
-from core.freeipa.client import _with_freeipa_service_client_retry, clear_current_viewer_username
+from core.freeipa.circuit_breaker import is_freeipa_availability_error
+from core.freeipa.client import clear_current_viewer_username, with_freeipa_service_client_retry
 from core.freeipa.exceptions import FreeIPAOperationFailed
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
 from core.freeipa.utils import (
-    _first_attr_ci,
-    _get_attr_ci,
-    _invalidate_agreement_cache,
-    _invalidate_agreements_list_cache,
-    _invalidate_group_cache,
-    _invalidate_user_cache,
+    first_attr_ci,
+    get_attr_ci,
+    invalidate_agreement_cache,
+    invalidate_agreements_list_cache,
+    invalidate_group_cache,
+    invalidate_user_cache,
 )
 from core.freeipa_directory import search_freeipa_users
 from core.ipa_user_attrs import (
@@ -89,10 +89,10 @@ from core.ipa_user_attrs import (
     _add_change_list_setattr,
     _form_label_for_attr,
     _split_lines,
-    _split_list_field,
     _update_user_attrs,
     _value_to_csv,
     _value_to_text,
+    split_list_field,
 )
 from core.ipa_utils import bool_to_ipa, sync_set_membership
 from core.logging_extras import exception_log_fields
@@ -1045,16 +1045,16 @@ class IPAUserBaseForm(FreeIPAFormMixin, FasProfileCleanMixin, forms.ModelForm):
                 self.initial.setdefault("groups", current)
 
                 # FAS attributes (only when editing an existing FreeIPA user).
-                self.initial.setdefault("fasPronoun", _value_to_csv(_get_attr_ci(data, "fasPronoun", [])))
-                self.initial.setdefault("fasLocale", normalize_str(_first_attr_ci(data, "fasLocale", "")))
-                self.initial.setdefault("fasTimezone", normalize_str(_first_attr_ci(data, "fasTimezone", "")))
-                self.initial.setdefault("fasWebsiteUrl", _value_to_text(_get_attr_ci(data, "fasWebsiteUrl", [])))
-                self.initial.setdefault("fasRssUrl", _value_to_text(_get_attr_ci(data, "fasRssUrl", [])))
-                self.initial.setdefault("fasIRCNick", _value_to_text(_get_attr_ci(data, "fasIRCNick", [])))
-                self.initial.setdefault("fasGitHubUsername", normalize_str(_first_attr_ci(data, "fasGitHubUsername", "")))
-                self.initial.setdefault("fasGitLabUsername", normalize_str(_first_attr_ci(data, "fasGitLabUsername", "")))
-                self.initial.setdefault("fasRHBZEmail", normalize_str(_first_attr_ci(data, "fasRHBZEmail", "")))
-                self.initial.setdefault("fasGPGKeyId", _value_to_text(_get_attr_ci(data, "fasGPGKeyId", [])))
+                self.initial.setdefault("fasPronoun", _value_to_csv(get_attr_ci(data, "fasPronoun", [])))
+                self.initial.setdefault("fasLocale", normalize_str(first_attr_ci(data, "fasLocale", "")))
+                self.initial.setdefault("fasTimezone", normalize_str(first_attr_ci(data, "fasTimezone", "")))
+                self.initial.setdefault("fasWebsiteUrl", _value_to_text(get_attr_ci(data, "fasWebsiteUrl", [])))
+                self.initial.setdefault("fasRssUrl", _value_to_text(get_attr_ci(data, "fasRssUrl", [])))
+                self.initial.setdefault("fasIRCNick", _value_to_text(get_attr_ci(data, "fasIRCNick", [])))
+                self.initial.setdefault("fasGitHubUsername", normalize_str(first_attr_ci(data, "fasGitHubUsername", "")))
+                self.initial.setdefault("fasGitLabUsername", normalize_str(first_attr_ci(data, "fasGitLabUsername", "")))
+                self.initial.setdefault("fasRHBZEmail", normalize_str(first_attr_ci(data, "fasRHBZEmail", "")))
+                self.initial.setdefault("fasGPGKeyId", _value_to_text(get_attr_ci(data, "fasGPGKeyId", [])))
                 self.initial.setdefault("fasIsPrivate", bool(freeipa.fas_is_private))
 
 
@@ -1436,7 +1436,7 @@ class IPAUserAdmin(FreeIPAModelAdmin):
                 client.otptoken_mod(a_ipatokenuniqueid=token_id, o_ipatokendisabled=True)
 
         try:
-            _with_freeipa_service_client_retry(FreeIPAUser.get_client, _disable_all)
+            with_freeipa_service_client_retry(FreeIPAUser.get_client, _disable_all)
         except Exception as e:  # noqa: BLE001  reported to the admin as a message
             self.message_user(request, f"Failed to disable OTP tokens: {e}", level=messages.ERROR)
         else:
@@ -1475,7 +1475,7 @@ class IPAUserAdmin(FreeIPAModelAdmin):
             )
         else:
             # Cached data may predate changes made outside Astra.
-            _invalidate_user_cache(username)
+            invalidate_user_cache(username)
             freeipa = FreeIPAUser.get(username)
             if not freeipa:
                 return
@@ -1507,21 +1507,21 @@ class IPAUserAdmin(FreeIPAModelAdmin):
                 setattrs=setattrs,
                 delattrs=delattrs,
                 attr="fasPronoun",
-                current_values=_get_attr_ci(data, "fasPronoun", []),
-                new_values=_split_list_field(form.cleaned_data.get("fasPronoun") or ""),
+                current_values=get_attr_ci(data, "fasPronoun", []),
+                new_values=split_list_field(form.cleaned_data.get("fasPronoun") or ""),
             )
             _add_change(
                 setattrs=setattrs,
                 delattrs=delattrs,
                 attr="fasLocale",
-                current_value=_first_attr_ci(data, "fasLocale", ""),
+                current_value=first_attr_ci(data, "fasLocale", ""),
                 new_value=form.cleaned_data.get("fasLocale") or "",
             )
             _add_change(
                 setattrs=setattrs,
                 delattrs=delattrs,
                 attr="fasTimezone",
-                current_value=_first_attr_ci(data, "fasTimezone", ""),
+                current_value=first_attr_ci(data, "fasTimezone", ""),
                 new_value=form.cleaned_data.get("fasTimezone") or "",
             )
             _add_change_list_setattr(
@@ -1529,44 +1529,44 @@ class IPAUserAdmin(FreeIPAModelAdmin):
                 setattrs=setattrs,
                 delattrs=delattrs,
                 attr="fasWebsiteUrl",
-                current_values=_get_attr_ci(data, "fasWebsiteUrl", []),
-                new_values=_split_list_field(form.cleaned_data.get("fasWebsiteUrl") or ""),
+                current_values=get_attr_ci(data, "fasWebsiteUrl", []),
+                new_values=split_list_field(form.cleaned_data.get("fasWebsiteUrl") or ""),
             )
             _add_change_list_setattr(
                 addattrs=addattrs,
                 setattrs=setattrs,
                 delattrs=delattrs,
                 attr="fasRssUrl",
-                current_values=_get_attr_ci(data, "fasRssUrl", []),
-                new_values=_split_list_field(form.cleaned_data.get("fasRssUrl") or ""),
+                current_values=get_attr_ci(data, "fasRssUrl", []),
+                new_values=split_list_field(form.cleaned_data.get("fasRssUrl") or ""),
             )
             _add_change_list_setattr(
                 addattrs=addattrs,
                 setattrs=setattrs,
                 delattrs=delattrs,
                 attr="fasIRCNick",
-                current_values=_get_attr_ci(data, "fasIRCNick", []),
-                new_values=_split_list_field(form.cleaned_data.get("fasIRCNick") or ""),
+                current_values=get_attr_ci(data, "fasIRCNick", []),
+                new_values=split_list_field(form.cleaned_data.get("fasIRCNick") or ""),
             )
             _add_change(
                 setattrs=setattrs,
                 delattrs=delattrs,
                 attr="fasGitHubUsername",
-                current_value=_first_attr_ci(data, "fasGitHubUsername", ""),
+                current_value=first_attr_ci(data, "fasGitHubUsername", ""),
                 new_value=form.cleaned_data.get("fasGitHubUsername") or "",
             )
             _add_change(
                 setattrs=setattrs,
                 delattrs=delattrs,
                 attr="fasGitLabUsername",
-                current_value=_first_attr_ci(data, "fasGitLabUsername", ""),
+                current_value=first_attr_ci(data, "fasGitLabUsername", ""),
                 new_value=form.cleaned_data.get("fasGitLabUsername") or "",
             )
             _add_change(
                 setattrs=setattrs,
                 delattrs=delattrs,
                 attr="fasRHBZEmail",
-                current_value=_first_attr_ci(data, "fasRHBZEmail", ""),
+                current_value=first_attr_ci(data, "fasRHBZEmail", ""),
                 new_value=form.cleaned_data.get("fasRHBZEmail") or "",
             )
             _add_change_list_setattr(
@@ -1574,8 +1574,8 @@ class IPAUserAdmin(FreeIPAModelAdmin):
                 setattrs=setattrs,
                 delattrs=delattrs,
                 attr="fasGPGKeyId",
-                current_values=_get_attr_ci(data, "fasGPGKeyId", []),
-                new_values=_split_list_field(form.cleaned_data.get("fasGPGKeyId") or ""),
+                current_values=get_attr_ci(data, "fasGPGKeyId", []),
+                new_values=split_list_field(form.cleaned_data.get("fasGPGKeyId") or ""),
             )
 
             new_private = bool(form.cleaned_data.get("fasIsPrivate"))
@@ -1722,7 +1722,7 @@ class IPAGroupAdmin(FreeIPAModelAdmin):
         has to be renamed back to match them.
         """
         if group.cn != new_cn:
-            if _is_freeipa_availability_error(error):
+            if is_freeipa_availability_error(error):
                 # The request may have reached FreeIPA before the connection failed.
                 return (
                     f"FreeIPA did not respond, so the group may or may not have been renamed. "
@@ -1891,7 +1891,7 @@ class IPAGroupAdmin(FreeIPAModelAdmin):
                 )
         else:
             # Cached data may predate changes made outside Astra.
-            _invalidate_group_cache(cn)
+            invalidate_group_cache(cn)
             freeipa = FreeIPAGroup.get(cn)
             if not freeipa:
                 return
@@ -1979,7 +1979,7 @@ class IPAFASAgreementAdmin(FreeIPAModelAdmin):
                 freeipa = FreeIPAFASAgreement.create(cn, description=description or None)
             else:
                 # Cached data may predate changes made outside Astra.
-                _invalidate_agreement_cache(cn)
+                invalidate_agreement_cache(cn)
                 freeipa = FreeIPAFASAgreement.get(cn)
                 if freeipa is None:
                     raise FreeIPAOperationFailed(f"Agreement not found after edit: {cn}")
@@ -2001,8 +2001,8 @@ class IPAFASAgreementAdmin(FreeIPAModelAdmin):
             if freeipa.enabled != enabled:
                 freeipa.set_enabled(enabled)
 
-            _invalidate_agreement_cache(cn)
-            _invalidate_agreements_list_cache()
+            invalidate_agreement_cache(cn)
+            invalidate_agreements_list_cache()
         except FreeIPAOperationFailed:
             raise
         except Exception as e:

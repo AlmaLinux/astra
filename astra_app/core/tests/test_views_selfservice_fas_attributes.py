@@ -8,7 +8,7 @@ from django.conf import settings
 from django.core.cache import cache
 from django.test import RequestFactory, TestCase, override_settings
 
-from core.freeipa.utils import _first_attr_ci
+from core.freeipa.utils import first_attr_ci
 from core.tests.utils_test_data import capture_sent_emails, ensure_membership_type, request_with_session
 from core.views_settings import settings_emails_api, settings_keys_api, settings_profile_api
 from core.views_users import user_profile_detail_api
@@ -32,7 +32,7 @@ class _DummyFreeIPAUser:
     @property
     def timezone(self) -> str:
         # Derived from _user_data so the simulated user_mod updates it too.
-        return str(_first_attr_ci(self._user_data or {}, "fasTimezone") or "").strip()
+        return str(first_attr_ci(self._user_data or {}, "fasTimezone") or "").strip()
 
     def get_full_name(self) -> str:
         return self.full_name

@@ -52,7 +52,7 @@ class FreeIPAFASAgreementDeleteUnlinksTests(TestCase):
             return fn(object())
 
         with (
-            patch("core.freeipa.agreement._with_freeipa_service_client_retry", side_effect=retry),
+            patch("core.freeipa.agreement.with_freeipa_service_client_retry", side_effect=retry),
             patch.object(FreeIPAFASAgreement, "_rpc", side_effect=rpc),
             patch.object(FreeIPAFASAgreement, "get", side_effect=get),
         ):

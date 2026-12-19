@@ -61,19 +61,19 @@ from core.forms_selfservice import (
 from core.freeipa.agreement import FreeIPAFASAgreement
 from core.freeipa.auth_backend import stamp_freeipa_session
 from core.freeipa.circuit_breaker import freeipa_breaker
-from core.freeipa.client import _build_freeipa_client, _get_freeipa_client, _with_freeipa_service_client_retry
+from core.freeipa.client import build_freeipa_client, get_freeipa_client, with_freeipa_service_client_retry
 from core.freeipa.user import DegradedFreeIPAUser, FreeIPAUser
-from core.freeipa.utils import _first_attr_ci, _get_attr_ci
+from core.freeipa.utils import first_attr_ci, get_attr_ci
 from core.images import InvalidImageError, normalized_png
 from core.ipa_user_attrs import (
     _add_change,
     _add_change_list_setattr,
     _get_full_user,
     _split_lines,
-    _split_list_field,
     _update_user_attrs,
     _value_to_csv,
     _value_to_text,
+    split_list_field,
 )
 from core.ipa_utils import bool_from_ipa, bool_to_ipa
 from core.logging_extras import current_exception_log_fields, exception_log_fields
@@ -276,30 +276,30 @@ def _country_attr() -> str:
 
 def _profile_initial(data: dict[str, Any], *, country_attr: str) -> dict[str, object]:
     return {
-        "givenname": _first_attr_ci(data, "givenname", "") or "",
-        "sn": _first_attr_ci(data, "sn", "") or "",
-        "country_code": _first_attr_ci(data, country_attr, "") or "",
-        "fasPronoun": _value_to_csv(_get_attr_ci(data, "fasPronoun", "")),
-        "fasLocale": normalize_locale_tag(_first_attr_ci(data, "fasLocale", "") or ""),
-        "fasTimezone": _first_attr_ci(data, "fasTimezone", "") or "",
-        "fasWebsiteUrl": _value_to_text(_get_attr_ci(data, "fasWebsiteUrl", "")),
-        "fasRssUrl": _value_to_text(_get_attr_ci(data, "fasRssUrl", "")),
-        "fasIRCNick": _value_to_text(_get_attr_ci(data, "fasIRCNick", "")),
-        "fasGitHubUsername": _first_attr_ci(data, "fasGitHubUsername", "") or "",
-        "fasGitLabUsername": _first_attr_ci(data, "fasGitLabUsername", "") or "",
+        "givenname": first_attr_ci(data, "givenname", "") or "",
+        "sn": first_attr_ci(data, "sn", "") or "",
+        "country_code": first_attr_ci(data, country_attr, "") or "",
+        "fasPronoun": _value_to_csv(get_attr_ci(data, "fasPronoun", "")),
+        "fasLocale": normalize_locale_tag(first_attr_ci(data, "fasLocale", "") or ""),
+        "fasTimezone": first_attr_ci(data, "fasTimezone", "") or "",
+        "fasWebsiteUrl": _value_to_text(get_attr_ci(data, "fasWebsiteUrl", "")),
+        "fasRssUrl": _value_to_text(get_attr_ci(data, "fasRssUrl", "")),
+        "fasIRCNick": _value_to_text(get_attr_ci(data, "fasIRCNick", "")),
+        "fasGitHubUsername": first_attr_ci(data, "fasGitHubUsername", "") or "",
+        "fasGitLabUsername": first_attr_ci(data, "fasGitLabUsername", "") or "",
     }
 
 
 def _emails_initial(data: dict[str, Any]) -> dict[str, object]:
     return {
-        "mail": _first_attr_ci(data, "mail", "") or "",
-        "fasRHBZEmail": _first_attr_ci(data, "fasRHBZEmail", "") or "",
+        "mail": first_attr_ci(data, "mail", "") or "",
+        "fasRHBZEmail": first_attr_ci(data, "fasRHBZEmail", "") or "",
     }
 
 
 def _keys_initial(data: dict[str, Any]) -> dict[str, object]:
-    gpg = _get_attr_ci(data, "fasGPGKeyId", [])
-    ssh = _get_attr_ci(data, "ipasshpubkey", [])
+    gpg = get_attr_ci(data, "fasGPGKeyId", [])
+    ssh = get_attr_ci(data, "ipasshpubkey", [])
     if isinstance(gpg, str):
         gpg = [gpg]
     if isinstance(ssh, str):
@@ -311,7 +311,7 @@ def _keys_initial(data: dict[str, Any]) -> dict[str, object]:
 
 
 def _is_private(data: dict[str, Any]) -> bool:
-    return bool_from_ipa(_get_attr_ci(data, "fasIsPrivate", "FALSE"), default=False)
+    return bool_from_ipa(get_attr_ci(data, "fasIsPrivate", "FALSE"), default=False)
 
 
 def _form_invalid_values(form: forms.Form, *, max_value_length: int = 200) -> dict[str, str]:
@@ -428,7 +428,7 @@ def _build_profile_changes(
         new_value=profile_form.cleaned_data["sn"],
     )
     new_cn = f"{profile_form.cleaned_data['givenname']} {profile_form.cleaned_data['sn']}".strip() or username
-    current_cn = _first_attr_ci(data, "cn", "")
+    current_cn = first_attr_ci(data, "cn", "")
     _add_change(
         updates=direct_updates, delattrs=delattrs,
         attr="cn", current_value=current_cn, new_value=new_cn,
@@ -437,8 +437,8 @@ def _build_profile_changes(
     _add_change_list_setattr(
         addattrs=addattrs, setattrs=setattrs, delattrs=delattrs,
         attr="fasPronoun",
-        current_values=_get_attr_ci(data, "fasPronoun", []),
-        new_values=_split_list_field(profile_form.cleaned_data["fasPronoun"]),
+        current_values=get_attr_ci(data, "fasPronoun", []),
+        new_values=split_list_field(profile_form.cleaned_data["fasPronoun"]),
     )
     _add_change(
         setattrs=setattrs, delattrs=delattrs,
@@ -455,20 +455,20 @@ def _build_profile_changes(
     _add_change_list_setattr(
         addattrs=addattrs, setattrs=setattrs, delattrs=delattrs,
         attr="fasWebsiteUrl",
-        current_values=_get_attr_ci(data, "fasWebsiteUrl", []),
-        new_values=_split_list_field(profile_form.cleaned_data["fasWebsiteUrl"]),
+        current_values=get_attr_ci(data, "fasWebsiteUrl", []),
+        new_values=split_list_field(profile_form.cleaned_data["fasWebsiteUrl"]),
     )
     _add_change_list_setattr(
         addattrs=addattrs, setattrs=setattrs, delattrs=delattrs,
         attr="fasRssUrl",
-        current_values=_get_attr_ci(data, "fasRssUrl", []),
-        new_values=_split_list_field(profile_form.cleaned_data["fasRssUrl"]),
+        current_values=get_attr_ci(data, "fasRssUrl", []),
+        new_values=split_list_field(profile_form.cleaned_data["fasRssUrl"]),
     )
     _add_change_list_setattr(
         addattrs=addattrs, setattrs=setattrs, delattrs=delattrs,
         attr="fasIRCNick",
-        current_values=_get_attr_ci(data, "fasIRCNick", []),
-        new_values=_split_list_field(profile_form.cleaned_data["fasIRCNick"]),
+        current_values=get_attr_ci(data, "fasIRCNick", []),
+        new_values=split_list_field(profile_form.cleaned_data["fasIRCNick"]),
     )
     _add_change(
         setattrs=setattrs, delattrs=delattrs,
@@ -563,13 +563,13 @@ def _build_keys_changes(
     _add_change_list_setattr(
         addattrs=addattrs, setattrs=setattrs, delattrs=delattrs,
         attr="fasGPGKeyId",
-        current_values=_get_attr_ci(data, "fasGPGKeyId", []),
+        current_values=get_attr_ci(data, "fasGPGKeyId", []),
         new_values=_split_lines(keys_form.cleaned_data["fasGPGKeyId"]),
     )
     _add_change_list_setattr(
         addattrs=addattrs, setattrs=setattrs, delattrs=delattrs,
         attr="ipasshpubkey",
-        current_values=_get_attr_ci(data, "ipasshpubkey", []),
+        current_values=get_attr_ci(data, "ipasshpubkey", []),
         new_values=_split_lines(keys_form.cleaned_data["ipasshpubkey"]),
     )
 
@@ -621,7 +621,7 @@ def _reauthenticate(request: HttpRequest, form: forms.Form, *, password_field: s
     # FreeIPA expects the current OTP appended to the password for OTP-enabled accounts.
     password = form.cleaned_data[password_field] + normalize_str(form.cleaned_data.get("otp"))
     try:
-        _get_freeipa_client(username, password)
+        get_freeipa_client(username, password)
     except (exceptions.InvalidSessionPassword, exceptions.Unauthorized) as error:
         logger.info("Reauthentication rejected username=%s error=%s", username, error)
         record_password_failure(request, username)
@@ -734,7 +734,7 @@ def _build_settings_payload(request: HttpRequest, *, fu: FreeIPAUser) -> dict[st
     username = get_username(request)
 
     email_is_blacklisted = False
-    current_email = normalize_str(_first_attr_ci(data, "mail", ""))
+    current_email = normalize_str(first_attr_ci(data, "mail", ""))
     if current_email:
         try:
             from django_ses.models import BlacklistedEmail
@@ -752,8 +752,8 @@ def _build_settings_payload(request: HttpRequest, *, fu: FreeIPAUser) -> dict[st
     otp_tokens = sorted(
         (
             {
-                "description": normalize_str(_first_attr_ci(token, "description", "")),
-                "unique_id": normalize_str(_first_attr_ci(token, "ipatokenuniqueid", "")),
+                "description": normalize_str(first_attr_ci(token, "description", "")),
+                "unique_id": normalize_str(first_attr_ci(token, "ipatokenuniqueid", "")),
                 "disabled": bool_from_ipa(token.get("ipatokendisabled")),
             }
             for token in raw_otp_tokens
@@ -1215,7 +1215,7 @@ def settings_password_api(request: HttpRequest) -> JsonResponse:
     if throttled is not None:
         return throttled
     try:
-        _build_freeipa_client().change_password(
+        build_freeipa_client().change_password(
             username,
             password_form.cleaned_data["new_password"],
             password_form.cleaned_data["current_password"],
@@ -1346,7 +1346,7 @@ def settings_otp_confirm_api(request: HttpRequest) -> JsonResponse:
     # Single use: the secret is spent whether or not FreeIPA accepts the token.
     del request.session[_OTP_PENDING_SESSION_KEY]
     try:
-        _with_freeipa_service_client_retry(
+        with_freeipa_service_client_retry(
             FreeIPAUser.get_client,
             lambda client: client.otptoken_add(
                 o_ipatokenowner=get_username(request),
@@ -1380,7 +1380,7 @@ def _otp_token_action_form[F: forms.Form](
 
     # The actions run as the service account, which may change anyone's tokens.
     tokens = FreeIPAUser.otp_tokens(get_username(request))
-    owned_token_ids = {normalize_str(_first_attr_ci(token, "ipatokenuniqueid", "")) for token in tokens}
+    owned_token_ids = {normalize_str(first_attr_ci(token, "ipatokenuniqueid", "")) for token in tokens}
     if form.cleaned_data["token"] not in owned_token_ids:
         return json_error("Token not found.", status=404)
     if isinstance(form, ReauthForm) and (reauth_error := _reauthenticate(request, form)) is not None:
@@ -1389,7 +1389,7 @@ def _otp_token_action_form[F: forms.Form](
     # FreeIPA's own last-token guard never fires for the service account, so enforce it here.
     if protects_last_token_verb:
         enabled_token_ids = {
-            normalize_str(_first_attr_ci(token, "ipatokenuniqueid", ""))
+            normalize_str(first_attr_ci(token, "ipatokenuniqueid", ""))
             for token in tokens
             if not bool_from_ipa(token.get("ipatokendisabled"))
         }
@@ -1404,7 +1404,7 @@ def _otp_toggle(request: HttpRequest, *, disable: bool) -> JsonResponse:
         return form
 
     try:
-        _with_freeipa_service_client_retry(
+        with_freeipa_service_client_retry(
             FreeIPAUser.get_client,
             lambda client: client.otptoken_mod(a_ipatokenuniqueid=form.cleaned_data["token"], o_ipatokendisabled=disable),
         )
@@ -1434,7 +1434,7 @@ def settings_otp_delete_api(request: HttpRequest) -> JsonResponse:
         return form
 
     try:
-        _with_freeipa_service_client_retry(
+        with_freeipa_service_client_retry(
             FreeIPAUser.get_client, lambda client: client.otptoken_del(a_ipatokenuniqueid=form.cleaned_data["token"])
         )
     except exceptions.FreeIPAError:
@@ -1450,7 +1450,7 @@ def settings_otp_rename_api(request: HttpRequest) -> JsonResponse:
         return form
 
     try:
-        _with_freeipa_service_client_retry(
+        with_freeipa_service_client_retry(
             FreeIPAUser.get_client,
             lambda client: client.otptoken_mod(
                 a_ipatokenuniqueid=form.cleaned_data["token"],

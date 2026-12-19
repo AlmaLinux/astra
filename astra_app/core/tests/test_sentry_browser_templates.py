@@ -188,7 +188,7 @@ class SentryBrowserTemplateTests(TestCase):
         with (
             patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user),
             patch("core.views_settings.has_enabled_agreements", autospec=True, return_value=False),
-            patch("core.views_settings._get_freeipa_client", autospec=True, return_value=otp_client),
+            patch("core.views_settings.get_freeipa_client", autospec=True, return_value=otp_client),
         ):
             response = self.client.get("/settings/?tab=security")
 

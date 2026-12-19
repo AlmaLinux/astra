@@ -118,7 +118,7 @@ class SettingsChangeNoticeTests(_SettingsRequestMixin, TestCase):
                 with (
                     _captured_notices() as queued,
                     patch("core.views_settings._get_full_user", autospec=True, return_value=fu),
-                    patch("core.views_settings._build_freeipa_client", autospec=True) as build,
+                    patch("core.views_settings.build_freeipa_client", autospec=True) as build,
                 ):
                     build.return_value.change_password.side_effect = error
                     views_settings.settings_password_api(self._post(data))
@@ -157,7 +157,7 @@ class SettingsChangeNoticeTests(_SettingsRequestMixin, TestCase):
                         autospec=True,
                         return_value=[{"ipatokenuniqueid": ["t1"]}, {"ipatokenuniqueid": ["t2"]}],
                     ),
-                    patch("core.views_settings._get_freeipa_client", autospec=True),
+                    patch("core.views_settings.get_freeipa_client", autospec=True),
                 ):
                     response = view(self._post({"token": "t1", "password": "pw"}))
 
@@ -170,7 +170,7 @@ class SettingsChangeNoticeTests(_SettingsRequestMixin, TestCase):
             _captured_notices() as queued,
             patch("core.views_settings._get_full_user", autospec=True, return_value=fu),
             patch("core.views_settings.FreeIPAUser.otp_tokens", autospec=True, return_value=[{"ipatokenuniqueid": ["t1"]}]),
-            patch("core.views_settings._get_freeipa_client", autospec=True, side_effect=exceptions.Unauthorized("no", 401)),
+            patch("core.views_settings.get_freeipa_client", autospec=True, side_effect=exceptions.Unauthorized("no", 401)),
         ):
             response = views_settings.settings_otp_delete_api(self._post({"token": "t1", "password": "wrong"}))
 
@@ -263,7 +263,7 @@ class AdminEmailChangeNoticeTests(TestCase):
             patch_freeipa_users(admin_user),
             _captured_notices(None) as queued,
             patch(
-                "core.freeipa.user._with_freeipa_service_client_retry",
+                "core.freeipa.user.with_freeipa_service_client_retry",
                 side_effect=lambda _get, fn: fn(MagicMock(otptoken_find=MagicMock(return_value={"result": []}))),
             ),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=None),

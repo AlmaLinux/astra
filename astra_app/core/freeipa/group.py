@@ -5,8 +5,8 @@ from django.conf import settings
 from django.core.cache import cache
 from python_freeipa import exceptions
 
-from core.freeipa.circuit_breaker import _is_freeipa_availability_error, elections_freeipa_breaker
-from core.freeipa.client import _with_freeipa_service_client_retry
+from core.freeipa.circuit_breaker import elections_freeipa_breaker, is_freeipa_availability_error
+from core.freeipa.client import with_freeipa_service_client_retry
 from core.freeipa.exceptions import (
     FreeIPAMisconfiguredError,
     FreeIPAOperationFailed,
@@ -16,14 +16,14 @@ from core.freeipa.user import _FreeIPAClientMixin
 from core.freeipa.utils import (
     _clean_str_list,
     _compact_repr,
-    _first_attr_ci,
     _group_cache_key,
     _groups_list_cache_key,
-    _invalidate_group_cache,
-    _invalidate_groups_list_cache,
-    _invalidate_user_cache,
-    _invalidate_users_list_cache,
     _raise_if_freeipa_failed,
+    first_attr_ci,
+    invalidate_group_cache,
+    invalidate_groups_list_cache,
+    invalidate_user_cache,
+    invalidate_users_list_cache,
 )
 from core.ipa_user_attrs import _add_change, _add_change_list_setattr
 from core.logging_extras import current_exception_log_fields
@@ -55,12 +55,12 @@ def get_freeipa_group_for_elections(*, cn: str, require_fresh: bool = False) -> 
         raise FreeIPAUnavailableError("FreeIPA circuit breaker is open")
 
     try:
-        result = _with_freeipa_service_client_retry(
+        result = with_freeipa_service_client_retry(
             FreeIPAGroup.get_client,
             lambda client: client.group_find(o_cn=cn, o_all=True, o_no_members=False),
         )
     except Exception as exc:
-        if _is_freeipa_availability_error(exc):
+        if is_freeipa_availability_error(exc):
             elections_freeipa_breaker.record_failure()
             logger.exception(
                 "FreeIPA elections group lookup failed cn=%s: %s",
@@ -229,7 +229,7 @@ class FreeIPAGroup(_FreeIPAClientMixin):
         """
 
         def _fetch_groups() -> list[dict[str, object]]:
-            result = _with_freeipa_service_client_retry(
+            result = with_freeipa_service_client_retry(
                 cls.get_client,
                 lambda client: client.group_find(o_all=True, o_no_members=False, o_sizelimit=0, o_timelimit=0),
             )
@@ -257,7 +257,7 @@ class FreeIPAGroup(_FreeIPAClientMixin):
             return cls(cn, cached_data)
 
         # Failures propagate (the retry helper logs them): only an empty result means the group is missing.
-        result = _with_freeipa_service_client_retry(
+        result = with_freeipa_service_client_retry(
             cls.get_client,
             lambda client: client.group_find(o_cn=cn, o_all=True, o_no_members=False),
         )
@@ -281,11 +281,11 @@ class FreeIPAGroup(_FreeIPAClientMixin):
             if fas_group:
                 kwargs['fasgroup'] = True
 
-            _with_freeipa_service_client_retry(
+            with_freeipa_service_client_retry(
                 cls.get_client,
                 lambda client: client.group_add(cn, **kwargs),
             )
-            _invalidate_groups_list_cache()
+            invalidate_groups_list_cache()
             return cls.get(cn)
         except Exception:
             logger.exception(
@@ -314,7 +314,7 @@ class FreeIPAGroup(_FreeIPAClientMixin):
                 setattrs=setattrs,
                 delattrs=delattrs,
                 attr=attr,
-                current_value=_first_attr_ci(self._group_data, attr),
+                current_value=first_attr_ci(self._group_data, attr),
                 new_value=new_value,
             )
         _add_change_list_setattr(
@@ -334,7 +334,7 @@ class FreeIPAGroup(_FreeIPAClientMixin):
             if values
         }
         try:
-            _with_freeipa_service_client_retry(
+            with_freeipa_service_client_retry(
                 self.get_client,
                 lambda client: client.group_mod(self.cn, **kwargs),
             )
@@ -343,8 +343,8 @@ class FreeIPAGroup(_FreeIPAClientMixin):
             if "no modifications to be performed" not in str(e).lower():
                 raise
 
-        _invalidate_group_cache(self.cn)
-        _invalidate_groups_list_cache()
+        invalidate_group_cache(self.cn)
+        invalidate_groups_list_cache()
         try:
             FreeIPAGroup.get(self.cn)
         except Exception:  # noqa: BLE001, S110  only re-warms the cache; the retry wrapper logged it and the change succeeded
@@ -359,15 +359,15 @@ class FreeIPAGroup(_FreeIPAClientMixin):
         old_cn = self.cn
         # Resolve members while the old name still exists in FreeIPA.
         affected_usernames = self.member_usernames_recursive() | set(self.sponsors)
-        _with_freeipa_service_client_retry(
+        with_freeipa_service_client_retry(
             self.get_client,
             lambda client: client.group_mod(old_cn, o_rename=new_cn),
         )
         # Callers rely on cn changing only once FreeIPA has accepted the rename.
         self.cn = new_cn
 
-        _invalidate_groups_list_cache()
-        _invalidate_users_list_cache()
+        invalidate_groups_list_cache()
+        invalidate_users_list_cache()
         # Child groups list the old name in memberof; parents and groups this one
         # sponsors are found in a fresh listing by the new name.
         affected_groups = {old_cn, new_cn, *self.member_groups}
@@ -375,9 +375,9 @@ class FreeIPAGroup(_FreeIPAClientMixin):
             if new_cn in group.member_groups or new_cn in group.sponsor_groups:
                 affected_groups.add(group.cn)
         for cn in affected_groups:
-            _invalidate_group_cache(cn)
+            invalidate_group_cache(cn)
         for username in affected_usernames:
-            _invalidate_user_cache(username)
+            invalidate_user_cache(username)
 
     def delete(self):
         """
@@ -386,27 +386,27 @@ class FreeIPAGroup(_FreeIPAClientMixin):
         """
         try:
             if self.members:
-                res = _with_freeipa_service_client_retry(
+                res = with_freeipa_service_client_retry(
                     self.get_client,
                     lambda client: client.group_remove_member(self.cn, o_user=self.members),
                 )
                 _raise_if_freeipa_failed(res, action="group_remove_member", subject=f"group={self.cn}")
                 for username in self.members:
-                    _invalidate_user_cache(username)
+                    invalidate_user_cache(username)
 
             if self.member_groups:
-                res = _with_freeipa_service_client_retry(
+                res = with_freeipa_service_client_retry(
                     self.get_client,
                     lambda client: client.group_remove_member(self.cn, o_group=self.member_groups),
                 )
                 _raise_if_freeipa_failed(res, action="group_remove_member", subject=f"group={self.cn}")
 
-            _with_freeipa_service_client_retry(
+            with_freeipa_service_client_retry(
                 self.get_client,
                 lambda client: client.group_del(self.cn),
             )
-            _invalidate_group_cache(self.cn)
-            _invalidate_groups_list_cache()
+            invalidate_group_cache(self.cn)
+            invalidate_groups_list_cache()
         except Exception:
             logger.exception(
                 "Failed to delete group cn=%s",
@@ -436,14 +436,14 @@ class FreeIPAGroup(_FreeIPAClientMixin):
                 subject=f"group={self.cn} {kind}={name}",
             )
 
-        _invalidate_group_cache(self.cn)
-        _invalidate_groups_list_cache()
+        invalidate_group_cache(self.cn)
+        invalidate_groups_list_cache()
         if sponsor:
             return result
 
         self._recursive_member_usernames_cache = None
         if kind == "user":
-            _invalidate_user_cache(name)
+            invalidate_user_cache(name)
         else:
             # Nesting changes the parent's indirect membership of the child group
             # and of every user below it (memberofindirect_group).
@@ -451,7 +451,7 @@ class FreeIPAGroup(_FreeIPAClientMixin):
                 child = FreeIPAGroup.get(name)
                 if child is not None:
                     for username in child.member_usernames_recursive():
-                        _invalidate_user_cache(username)
+                        invalidate_user_cache(username)
             except Exception:
                 # Cache hygiene after a change FreeIPA already accepted; it must not report that change as failed.
                 logger.exception(
@@ -460,7 +460,7 @@ class FreeIPAGroup(_FreeIPAClientMixin):
                     name,
                     extra=current_exception_log_fields(),
                 )
-            _invalidate_group_cache(name)
+            invalidate_group_cache(name)
         return result
 
     def _change_user_membership(self, username: str, *, add: bool) -> None:

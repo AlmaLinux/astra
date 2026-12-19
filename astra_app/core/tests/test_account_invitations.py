@@ -62,7 +62,7 @@ class AccountInvitationFreeIPAServiceTests(TestCase):
         }
 
         with (
-            patch("core.freeipa.user._with_freeipa_service_client_retry", return_value=response),
+            patch("core.freeipa.user.with_freeipa_service_client_retry", return_value=response),
             patch("core.freeipa.user.FreeIPAUser.get_many", return_value={"alice": Mock(), "bob": Mock()}),
         ):
             usernames = find_account_invitation_matches("team@example.com")

@@ -10,7 +10,7 @@ from urllib.parse import urlparse
 
 from django import forms
 
-from core.ipa_user_attrs import _split_list_field
+from core.ipa_user_attrs import split_list_field
 
 
 def validate_http_url(value: str, *, field_label: str) -> str:
@@ -39,7 +39,7 @@ def validate_http_urls(value: str, *, field_label: str) -> str:
     Each URL is validated individually via validate_http_url.
     Returns normalized newline-separated output.
     """
-    urls = [u.strip() for u in _split_list_field(value)]
+    urls = [u.strip() for u in split_list_field(value)]
     normalized: list[str] = []
     for u in urls:
         if not u:

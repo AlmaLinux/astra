@@ -42,7 +42,7 @@ class AdminIPAUserNoOpSaveTests(TestCase):
         with (
             patch("core.admin.FreeIPAGroup.all", return_value=[SimpleNamespace(cn="admins")]),
             patch_freeipa_users(freeipa_user),
-            patch("core.freeipa.user._with_freeipa_service_client_retry", side_effect=fake_retry),
+            patch("core.freeipa.user.with_freeipa_service_client_retry", side_effect=fake_retry),
         ):
             url = reverse("admin:auth_ipauser_change", args=[username])
             resp = self.client.post(

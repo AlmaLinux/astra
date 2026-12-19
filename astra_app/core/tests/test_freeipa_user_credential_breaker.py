@@ -50,7 +50,7 @@ class LoginBreakerTests(_BreakerTestCase):
     def test_open_breaker_fails_the_login_at_once_without_calling_freeipa(self) -> None:
         freeipa_breaker.open()
 
-        with patch("core.freeipa.auth_backend._get_freeipa_client", autospec=True) as freeipa_login:
+        with patch("core.freeipa.auth_backend.get_freeipa_client", autospec=True) as freeipa_login:
             user, request = self._authenticate()
 
         self.assertIsNone(user)
@@ -59,7 +59,7 @@ class LoginBreakerTests(_BreakerTestCase):
 
     def test_read_timeout_feeds_the_breaker_and_is_not_logged_as_an_error(self) -> None:
         with patch(
-            "core.freeipa.auth_backend._get_freeipa_client",
+            "core.freeipa.auth_backend.get_freeipa_client",
             autospec=True,
             side_effect=requests.exceptions.ReadTimeout("read timed out"),
         ):
@@ -72,7 +72,7 @@ class LoginBreakerTests(_BreakerTestCase):
 
     def test_repeated_timeouts_open_the_breaker_for_later_logins(self) -> None:
         with patch(
-            "core.freeipa.auth_backend._get_freeipa_client",
+            "core.freeipa.auth_backend.get_freeipa_client",
             autospec=True,
             side_effect=requests.exceptions.ConnectTimeout("connect timed out"),
         ) as freeipa_login:
@@ -83,7 +83,7 @@ class LoginBreakerTests(_BreakerTestCase):
 
     def test_wrong_password_is_not_an_availability_failure(self) -> None:
         with patch(
-            "core.freeipa.auth_backend._get_freeipa_client",
+            "core.freeipa.auth_backend.get_freeipa_client",
             autospec=True,
             side_effect=exceptions.InvalidSessionPassword("bad", 401),
         ):
@@ -102,7 +102,7 @@ class PasswordExpiredBreakerTests(_BreakerTestCase):
     def test_open_breaker_skips_the_outbound_call(self) -> None:
         freeipa_breaker.open()
 
-        with patch("core.views_auth._build_freeipa_client", autospec=True) as build_client:
+        with patch("core.views_auth.build_freeipa_client", autospec=True) as build_client:
             response = self.client.post(reverse("api-password-expired"), data=_PASSWORD_EXPIRED_POST)
 
         self.assertEqual(response.status_code, 400)
@@ -110,7 +110,7 @@ class PasswordExpiredBreakerTests(_BreakerTestCase):
         self.assertContains(response, "temporarily unavailable", status_code=400)
 
     def test_timeout_feeds_the_breaker_and_is_not_logged_as_an_error(self) -> None:
-        with patch("core.views_auth._build_freeipa_client", autospec=True) as build_client:
+        with patch("core.views_auth.build_freeipa_client", autospec=True) as build_client:
             build_client.return_value.change_password.side_effect = requests.exceptions.ReadTimeout("slow")
             with self.assertNoLogs("core.views_auth", level="ERROR"):
                 response = self.client.post(reverse("api-password-expired"), data=_PASSWORD_EXPIRED_POST)

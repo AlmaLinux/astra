@@ -260,7 +260,7 @@ class FreeIPAUserGetManyTests(TestCase):
         client = self._client(usernames)
 
         with (
-            patch("core.freeipa.client._get_freeipa_client", return_value=client) as login,
+            patch("core.freeipa.client.get_freeipa_client", return_value=client) as login,
             patch("core.freeipa.user.FreeIPAUser.all", side_effect=AssertionError("get_many must not list the directory")),
             patch.object(cache, "get", wraps=cache.get) as cache_get,
         ):
@@ -315,7 +315,7 @@ class FreeIPAUserGetManyTests(TestCase):
 
         client.user_show = flaky_show  # type: ignore[method-assign]
 
-        with patch("core.freeipa.client._get_freeipa_client", return_value=client) as login:
+        with patch("core.freeipa.client.get_freeipa_client", return_value=client) as login:
             users = FreeIPAUser.get_many(["alice", "bob"])
 
         self.assertEqual(set(users), {"alice", "bob"})

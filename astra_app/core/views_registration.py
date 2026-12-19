@@ -19,11 +19,11 @@ from core.account_invitation_reconcile import (
 from core.auth_throttle import emit_rate_limit_denial_log, freeipa_cost_budget_error
 from core.email_context import token_email_context
 from core.form_payloads import TEXT_INPUT_ATTRS, form_errors_response, form_field_payload, form_payload
-from core.freeipa.circuit_breaker import _is_freeipa_availability_error
-from core.freeipa.client import _build_freeipa_client, _with_freeipa_service_client_retry
+from core.freeipa.circuit_breaker import is_freeipa_availability_error
+from core.freeipa.client import build_freeipa_client, with_freeipa_service_client_retry
 from core.freeipa.stageuser import stage_creation_timestamp
 from core.freeipa.user import FreeIPAUser
-from core.freeipa.utils import _invalidate_users_list_cache
+from core.freeipa.utils import invalidate_users_list_cache
 from core.logging_extras import exception_log_fields
 from core.public_urls import build_public_absolute_url
 from core.rate_limit import allow_request, allow_validation_mail_to, request_client_ip
@@ -140,7 +140,7 @@ def _load_registration_stage_data(
         except exceptions.NotFound:
             return not_found
 
-    stage = _with_freeipa_service_client_retry(_get_service_client, _load_stageuser)
+    stage = with_freeipa_service_client_retry(_get_service_client, _load_stageuser)
     if stage is not_found:
         stage_data = None
     elif not isinstance(stage, dict):
@@ -308,7 +308,7 @@ def register_api(request: HttpRequest) -> HttpResponse:
                 return duplicate_stageuser_result
 
         try:
-            result = _with_freeipa_service_client_retry(_get_service_client, _create_stageuser)
+            result = with_freeipa_service_client_retry(_get_service_client, _create_stageuser)
             if result is duplicate_stageuser_result:
                 logger.info(
                     "Registration duplicate entry username=%s email=%s error=%s",
@@ -452,7 +452,7 @@ def confirm_api(request: HttpRequest) -> HttpResponse:
         try:
             stage_data = _load_registration_stage_data(username)
         except Exception as exc:
-            if _is_freeipa_availability_error(exc):
+            if is_freeipa_availability_error(exc):
                 raise
 
             logger.exception(
@@ -539,7 +539,7 @@ def activate_api(request: HttpRequest) -> HttpResponse:
     try:
         client, stage_data = _load_registration_stage_data(username, include_client=True)
     except Exception as exc:
-        if _is_freeipa_availability_error(exc):
+        if is_freeipa_availability_error(exc):
             raise
 
         logger.exception(
@@ -586,7 +586,7 @@ def activate_api(request: HttpRequest) -> HttpResponse:
         password = form.cleaned_data["password"]
         try:
             _stageuser_activate(client, username)
-            _invalidate_users_list_cache()
+            invalidate_users_list_cache()
 
             # Set password as a privileged client.
             try:
@@ -596,7 +596,7 @@ def activate_api(request: HttpRequest) -> HttpResponse:
 
             # Try to un-expire it by changing it "as the user".
             try:
-                c = _build_freeipa_client()
+                c = build_freeipa_client()
                 # python-freeipa signature: change_password(username, new_password, old_password, otp=None)
                 c.change_password(username, password, password, otp=None)
             except exceptions.PWChangePolicyError as e:

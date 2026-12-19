@@ -533,7 +533,7 @@ class PasswordResetFlowTests(TestCase):
         with (
             patch("core.views_auth.find_user_for_password_reset", autospec=True, return_value=current_user),
             patch("core.views_auth.FreeIPAUser.get_client", autospec=True, return_value=svc_client),
-            patch("core.views_auth._build_freeipa_client", autospec=True, return_value=pw_client),
+            patch("core.views_auth.build_freeipa_client", autospec=True, return_value=pw_client),
             patch("core.views_auth.send_password_reset_success_email", autospec=True),
             self.assertLogs("core.views_auth", level="INFO") as log_capture,
         ):
@@ -822,7 +822,7 @@ class PasswordResetFlowTests(TestCase):
         with (
             patch("core.password_reset.FreeIPAUser.get", autospec=True, return_value=user),
             patch("core.views_auth.FreeIPAUser.get_client", autospec=True, return_value=svc_client),
-            patch("core.views_auth._build_freeipa_client", autospec=True, return_value=pw_client),
+            patch("core.views_auth.build_freeipa_client", autospec=True, return_value=pw_client),
             patch("core.password_reset.queue_templated_email", autospec=True) as queue_email_mock,
         ):
             post_resp = client.post(
@@ -867,7 +867,7 @@ class PasswordResetFlowTests(TestCase):
         with (
             patch("core.views_auth.find_user_for_password_reset", autospec=True, return_value=current_user),
             patch("core.views_auth.FreeIPAUser.get_client", autospec=True, return_value=svc_client),
-            patch("core.views_auth._build_freeipa_client", autospec=True, return_value=pw_client),
+            patch("core.views_auth.build_freeipa_client", autospec=True, return_value=pw_client),
             patch("core.views_auth.send_password_reset_success_email", autospec=True) as send_success_email_mock,
         ):
             first_post = client.post(
@@ -928,7 +928,7 @@ class PasswordResetFlowTests(TestCase):
         with (
             patch("core.views_auth.find_user_for_password_reset", autospec=True, return_value=current_user),
             patch("core.views_auth.FreeIPAUser.get_client", autospec=True, return_value=svc_client),
-            patch("core.views_auth._build_freeipa_client", autospec=True, return_value=pw_client),
+            patch("core.views_auth.build_freeipa_client", autospec=True, return_value=pw_client),
             patch("core.views_auth.send_password_reset_success_email", autospec=True),
         ):
             client.get(f'{reverse("api-password-reset-confirm")}?token={token}', follow=False)
@@ -1001,7 +1001,7 @@ class PasswordResetFlowTests(TestCase):
         with (
             patch("core.views_auth.find_user_for_password_reset", autospec=True, return_value=user),
             patch("core.views_auth.FreeIPAUser.get_client", autospec=True, return_value=svc_client),
-            patch("core.views_auth._build_freeipa_client", autospec=True, return_value=pw_client),
+            patch("core.views_auth.build_freeipa_client", autospec=True, return_value=pw_client),
             patch("core.password_reset.queue_templated_email", autospec=True),
         ):
             post_resp = client.post(
@@ -1072,7 +1072,7 @@ class PasswordResetFlowTests(TestCase):
                 side_effect=[user, refreshed_user, refreshed_user],
             ),
             patch("core.views_auth.FreeIPAUser.get_client", autospec=True, return_value=svc_client),
-            patch("core.views_auth._build_freeipa_client", autospec=True, return_value=pw_client),
+            patch("core.views_auth.build_freeipa_client", autospec=True, return_value=pw_client),
             patch("core.views_auth.send_password_reset_success_email", autospec=True),
         ):
             first_post = client.post(
@@ -1322,7 +1322,7 @@ class _ResetBackend:
         return (
             patch("core.views_auth.find_user_for_password_reset", autospec=True, side_effect=self.find_user),
             patch("core.freeipa.user.FreeIPAUser.get_client", autospec=True, return_value=self.svc),
-            patch("core.views_auth._build_freeipa_client", autospec=True, return_value=self.pw_client),
+            patch("core.views_auth.build_freeipa_client", autospec=True, return_value=self.pw_client),
         )
 
 

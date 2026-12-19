@@ -74,7 +74,7 @@ class SettingsOTPViewTests(_SettingsRequestMixin, TestCase):
         request = self._post({"add-description": "my phone", "add-password": "pw", "add-otp": "123456"})
 
         with (
-            patch("core.views_settings._get_freeipa_client", autospec=True) as reauth_client,
+            patch("core.views_settings.get_freeipa_client", autospec=True) as reauth_client,
             patch("core.views_settings.os.urandom", return_value=b"A" * OTP_KEY_LENGTH),
         ):
             response = views_settings.settings_otp_add_api(request)
@@ -93,7 +93,7 @@ class SettingsOTPViewTests(_SettingsRequestMixin, TestCase):
         request = self._post({"add-description": "my phone", "add-password": "wrong"})
 
         with patch(
-            "core.views_settings._get_freeipa_client",
+            "core.views_settings.get_freeipa_client",
             autospec=True,
             side_effect=exceptions.InvalidSessionPassword("bad password", 401),
         ):
@@ -105,7 +105,7 @@ class SettingsOTPViewTests(_SettingsRequestMixin, TestCase):
     @override_settings(**FREEIPA_TEST_SETTINGS, AUTH_RATE_LIMIT_LOGIN_LIMIT=2)
     def test_otp_add_api_reauthentication_counts_against_the_password_guess_budget(self):
         with patch(
-            "core.views_settings._get_freeipa_client",
+            "core.views_settings.get_freeipa_client",
             autospec=True,
             side_effect=exceptions.InvalidSessionPassword("bad password", 401),
         ) as reauth_client:
@@ -122,7 +122,7 @@ class SettingsOTPViewTests(_SettingsRequestMixin, TestCase):
         request = self._post({"add-description": "my phone", "add-password": "pw"})
 
         with (
-            patch("core.views_settings._get_freeipa_client", autospec=True, side_effect=RuntimeError("ipa down")),
+            patch("core.views_settings.get_freeipa_client", autospec=True, side_effect=RuntimeError("ipa down")),
             self.assertLogs("core.views_settings", "ERROR"),
         ):
             response = views_settings.settings_otp_add_api(request)
@@ -137,7 +137,7 @@ class SettingsOTPViewTests(_SettingsRequestMixin, TestCase):
     def test_otp_add_api_requires_password(self):
         request = self._post({"add-description": "my phone"})
 
-        with patch("core.views_settings._get_freeipa_client", autospec=True) as reauth_client:
+        with patch("core.views_settings.get_freeipa_client", autospec=True) as reauth_client:
             response = views_settings.settings_otp_add_api(request)
 
         self.assertEqual(response.status_code, 400)
@@ -147,7 +147,7 @@ class SettingsOTPViewTests(_SettingsRequestMixin, TestCase):
     def _enrol(self, description: str = "my phone") -> tuple[Any, str]:
         """Run the add step; return its request (for its session) and the secret the server issued."""
         add_request = self._post({"add-description": description, "add-password": "pw"})
-        with patch("core.views_settings._get_freeipa_client", autospec=True):
+        with patch("core.views_settings.get_freeipa_client", autospec=True):
             response = views_settings.settings_otp_add_api(add_request)
         return add_request, pyotp.parse_uri(self._json(response)["otp_uri"]).secret
 
@@ -321,7 +321,7 @@ class SettingsOTPTokenActionApiTests(_SettingsRequestMixin, TestCase):
             patch("core.views_settings.FreeIPAUser.get", autospec=True, return_value=fake_user),
             patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user),
             patch("core.views_settings.FreeIPAUser.get_client", autospec=True) as get_client,
-            patch("core.views_settings._get_freeipa_client", autospec=True, side_effect=reauth_error) as reauth_client,
+            patch("core.views_settings.get_freeipa_client", autospec=True, side_effect=reauth_error) as reauth_client,
         ):
             self.reauth_client = reauth_client
             self.client_mock = get_client.return_value

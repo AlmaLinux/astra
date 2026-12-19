@@ -10,12 +10,12 @@ from django.dispatch import receiver
 from python_freeipa import ClientMeta, exceptions
 
 from core.freeipa.utils import (
-    _invalidate_agreement_cache,
-    _invalidate_agreements_list_cache,
-    _invalidate_group_cache,
-    _invalidate_groups_list_cache,
-    _invalidate_user_cache,
-    _invalidate_users_list_cache,
+    invalidate_agreement_cache,
+    invalidate_agreements_list_cache,
+    invalidate_group_cache,
+    invalidate_groups_list_cache,
+    invalidate_user_cache,
+    invalidate_users_list_cache,
 )
 from core.text import normalize_str
 
@@ -147,15 +147,15 @@ def reset_e2e_fake_freeipa_state() -> None:
 
     # This rewrites the directory behind the app's back, so drop everything it cached.
     for username in {*existing["users"], *existing["stageusers"], *_E2E_REGISTRIES["users"]}:
-        _invalidate_user_cache(username)
+        invalidate_user_cache(username)
     for group_cn in {*existing["groups"], *_E2E_REGISTRIES["groups"]}:
-        _invalidate_group_cache(group_cn)
+        invalidate_group_cache(group_cn)
     for agreement_cn in existing["agreements"]:
-        _invalidate_agreement_cache(agreement_cn)
+        invalidate_agreement_cache(agreement_cn)
 
-    _invalidate_users_list_cache()
-    _invalidate_groups_list_cache()
-    _invalidate_agreements_list_cache()
+    invalidate_users_list_cache()
+    invalidate_groups_list_cache()
+    invalidate_agreements_list_cache()
 
 
 def _agreement_membership_response() -> dict[str, object]:
@@ -497,8 +497,8 @@ def seed_e2e_user(username: str, **attrs: object) -> None:
     """
 
     get_e2e_service_client().user_mod(username, **attrs)
-    _invalidate_user_cache(_normalize_username(username))
-    _invalidate_users_list_cache()
+    invalidate_user_cache(_normalize_username(username))
+    invalidate_users_list_cache()
 
 
 def ensure_e2e_actors(usernames: Iterable[str], *, country: str = "US", sign_coc: bool = True) -> None:

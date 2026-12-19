@@ -5,9 +5,9 @@ from django.contrib.sessions.backends.base import SessionBase
 from python_freeipa import exceptions
 
 from core.freeipa.circuit_breaker import FREEIPA_AVAILABILITY_ERRORS
-from core.freeipa.client import _get_freeipa_client, freeipa_user_call
+from core.freeipa.client import freeipa_user_call, get_freeipa_client
 from core.freeipa.user import FreeIPAUser
-from core.freeipa.utils import _invalidate_user_cache
+from core.freeipa.utils import invalidate_user_cache
 from core.logging_extras import current_exception_log_fields
 from core.password_reset import normalize_last_password_change
 
@@ -32,7 +32,7 @@ def stamp_freeipa_session(session: SessionBase, username: str) -> None:
     The fingerprint comes from the service-account view (what the session-restore
     middleware compares against), read fresh so a just-changed password is included.
     """
-    _invalidate_user_cache(username)
+    invalidate_user_cache(username)
     user = FreeIPAUser.get(username, respect_privacy=False)
     session[SESSION_USERNAME_KEY] = username
     session[SESSION_CREDENTIAL_FINGERPRINT_KEY] = credential_fingerprint(user)
@@ -49,7 +49,7 @@ class FreeIPAAuthBackend(BaseBackend):
 
         try:
             with freeipa_user_call():
-                client = _get_freeipa_client(username, password)
+                client = get_freeipa_client(username, password)
                 user_data = FreeIPAUser._fetch_full_user(client, username)
             if user_data:
                 logger.debug("authenticate: success username=%s", username)

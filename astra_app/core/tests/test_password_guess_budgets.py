@@ -17,7 +17,7 @@ _CURRENT_PASSWORD_CHANGE = "20260101000000Z"
 
 def _wrong_password() -> Mock:
     return patch(
-        "core.freeipa.auth_backend._get_freeipa_client",
+        "core.freeipa.auth_backend.get_freeipa_client",
         autospec=True,
         side_effect=exceptions.InvalidSessionPassword("bad", 401),
     )
@@ -106,7 +106,7 @@ class PasswordGuessBudgetTests(TestCase):
         for error in (exceptions.PasswordExpired("expired", 401), exceptions.UserLocked("locked", 401)):
             with (
                 self.subTest(error=type(error).__name__),
-                patch("core.freeipa.auth_backend._get_freeipa_client", autospec=True, side_effect=error),
+                patch("core.freeipa.auth_backend.get_freeipa_client", autospec=True, side_effect=error),
             ):
                 statuses = [self._login("alice", ip=f"198.51.100.{index}") for index in range(1, 6)]
             self.assertNotIn(429, statuses)
@@ -154,7 +154,7 @@ class PasswordGuessBudgetTests(TestCase):
     def test_successful_login_issues_a_device_cookie_bound_to_the_password_change(self) -> None:
         user_data = {"uid": ["alice"], "krblastpwdchange": [_CURRENT_PASSWORD_CHANGE]}
         with (
-            patch("core.freeipa.auth_backend._get_freeipa_client", autospec=True),
+            patch("core.freeipa.auth_backend.get_freeipa_client", autospec=True),
             patch("core.freeipa.user.FreeIPAUser._fetch_full_user", autospec=True, return_value=user_data),
         ):
             response = Client().post(reverse("login"), data={"username": "alice", "password": "pw"})
@@ -179,7 +179,7 @@ class PasswordGuessBudgetTests(TestCase):
     def test_password_change_failures_share_the_account_budget(self) -> None:
         new_password = "N3w-Correct-Horse-Battery"
         with (
-            patch("core.views_auth._build_freeipa_client", autospec=True) as build_client,
+            patch("core.views_auth.build_freeipa_client", autospec=True) as build_client,
             _wrong_password() as freeipa_login,
         ):
             build_client.return_value.change_password.side_effect = exceptions.PWChangeInvalidPassword("bad", 400)

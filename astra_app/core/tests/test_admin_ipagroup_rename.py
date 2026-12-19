@@ -35,7 +35,7 @@ REVERT = ("promo-sig", {"o_rename": "marketing-sig"})
 
 def _fake_retry(fake_client: _FakeClient):
     return patch(
-        "core.freeipa.group._with_freeipa_service_client_retry",
+        "core.freeipa.group.with_freeipa_service_client_retry",
         side_effect=lambda _get_client, fn: fn(fake_client),
     )
 
@@ -62,10 +62,10 @@ class FreeIPAGroupRenameTests(SimpleTestCase):
             _fake_retry(fake_client),
             patch.object(group, "member_usernames_recursive", return_value={"bob", "dave"}),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[parent, sponsored, unrelated]),
-            patch("core.freeipa.group._invalidate_group_cache") as invalidate_group,
-            patch("core.freeipa.group._invalidate_user_cache") as invalidate_user,
-            patch("core.freeipa.group._invalidate_groups_list_cache") as invalidate_list,
-            patch("core.freeipa.group._invalidate_users_list_cache") as invalidate_users_list,
+            patch("core.freeipa.group.invalidate_group_cache") as invalidate_group,
+            patch("core.freeipa.group.invalidate_user_cache") as invalidate_user,
+            patch("core.freeipa.group.invalidate_groups_list_cache") as invalidate_list,
+            patch("core.freeipa.group.invalidate_users_list_cache") as invalidate_users_list,
         ):
             group.rename("promo-sig")
 
@@ -88,7 +88,7 @@ class FreeIPAGroupRenameTests(SimpleTestCase):
         with (
             _fake_retry(fake_client),
             patch.object(group, "member_usernames_recursive", return_value=set()),
-            patch("core.freeipa.group._invalidate_group_cache") as invalidate_group,
+            patch("core.freeipa.group.invalidate_group_cache") as invalidate_group,
             self.assertRaises(exceptions.DuplicateEntry),
         ):
             group.rename("promo-sig")
@@ -291,7 +291,7 @@ class AdminIPAGroupRenameTests(TestCase):
 
         with (
             patch(
-                "core.freeipa.group._invalidate_groups_list_cache",
+                "core.freeipa.group.invalidate_groups_list_cache",
                 side_effect=[DatabaseError("cache table locked"), None],
             ),
             self.assertLogs("core.admin", level="ERROR"),
@@ -310,7 +310,7 @@ class AdminIPAGroupRenameTests(TestCase):
 
         with (
             patch(
-                "core.freeipa.group._invalidate_groups_list_cache",
+                "core.freeipa.group.invalidate_groups_list_cache",
                 side_effect=DatabaseError("cache table locked"),
             ),
             self.assertLogs("core.admin", level="CRITICAL"),

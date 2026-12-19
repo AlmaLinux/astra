@@ -231,7 +231,7 @@ class AdminIPAGroupCRUDTests(TestCase):
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user),
             patch("core.admin.FreeIPAUser.all", return_value=all_users),
-            patch("core.freeipa.group._with_freeipa_service_client_retry", side_effect=_fake_retry),
+            patch("core.freeipa.group.with_freeipa_service_client_retry", side_effect=_fake_retry),
             patch("core.freeipa.group.FreeIPAGroup.add_member"),
             patch("core.freeipa.group.FreeIPAGroup.remove_member"),
         ):
@@ -335,7 +335,7 @@ class AdminIPAGroupCRUDTests(TestCase):
             patch("core.admin.FreeIPAUser.all", return_value=all_users),
             patch("core.freeipa.group.FreeIPAGroup.get", side_effect=_fake_get),
             patch.object(existing_group, "save"),
-            patch("core.freeipa.group._with_freeipa_service_client_retry", side_effect=_fake_retry),
+            patch("core.freeipa.group.with_freeipa_service_client_retry", side_effect=_fake_retry),
             patch.object(existing_group, "add_member"),
             patch.object(existing_group, "remove_member"),
         ):

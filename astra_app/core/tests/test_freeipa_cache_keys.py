@@ -6,7 +6,7 @@ from django.test import TestCase
 
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
-from core.freeipa.utils import _invalidate_group_cache, _invalidate_user_cache
+from core.freeipa.utils import invalidate_group_cache, invalidate_user_cache
 
 
 def _user_row(uid: str, **extra: object) -> dict[str, object]:
@@ -32,7 +32,7 @@ class FreeIPACacheKeyCaseTests(TestCase):
         client = self._client()
         with patch("core.freeipa.user.FreeIPAUser.get_client", autospec=True, return_value=client):
             FreeIPAUser.get("Alice")
-            _invalidate_user_cache("alice")
+            invalidate_user_cache("alice")
             FreeIPAUser.get("Alice")
 
         self.assertEqual(client.user_show.call_count, 2)
@@ -63,7 +63,7 @@ class FreeIPACacheKeyCaseTests(TestCase):
             FreeIPAGroup.get("admins")
             self.assertEqual(client.group_find.call_count, 1)
 
-            _invalidate_group_cache("admins")
+            invalidate_group_cache("admins")
             FreeIPAGroup.get("Admins")
 
         self.assertEqual(client.group_find.call_count, 2)

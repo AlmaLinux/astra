@@ -882,7 +882,7 @@ class SelfServiceSettingsPagesTests(TestCase):
         with (
             patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_alice),
             patch("core.views_settings._get_full_user", return_value=_fake_ipa_user({"fasstatusnote": ["US"]})),
-            patch("core.views_settings._build_freeipa_client") as mocked_build,
+            patch("core.views_settings.build_freeipa_client") as mocked_build,
         ):
             mocked_build.return_value.change_password.side_effect = _change_password
             response = current.post(
@@ -911,7 +911,7 @@ class SelfServiceSettingsPagesTests(TestCase):
             patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user),
             patch_freeipa_users(FreeIPAUser("alice", {"uid": ["alice"]})),
         ):
-            with patch("core.views_settings._build_freeipa_client", autospec=True) as mocked_build:
+            with patch("core.views_settings.build_freeipa_client", autospec=True) as mocked_build:
                 mocked_client = mocked_build.return_value
                 mocked_client.change_password.return_value = None
                 mocked_client.login.side_effect = AssertionError("login() fallback should not run")
@@ -935,7 +935,7 @@ class SelfServiceSettingsPagesTests(TestCase):
                 with (
                     patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user),
                     patch_freeipa_users(FreeIPAUser("alice", {"uid": ["alice"]})),
-                    patch("core.views_settings._build_freeipa_client", autospec=True) as mocked_build,
+                    patch("core.views_settings.build_freeipa_client", autospec=True) as mocked_build,
                 ):
                     response = views_settings.settings_password_api(request)
 
@@ -953,7 +953,7 @@ class SelfServiceSettingsPagesTests(TestCase):
 
         with (
             patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user),
-            patch("core.views_settings._build_freeipa_client", autospec=True) as mocked_build,
+            patch("core.views_settings.build_freeipa_client", autospec=True) as mocked_build,
         ):
             mocked_build.return_value.change_password.side_effect = exceptions.PWChangeInvalidPassword("bad", 400)
             allow_request(scope="auth.login", key_parts=["127.0.0.1", "alice"], limit=3, window_seconds=300)
@@ -985,7 +985,7 @@ class SelfServiceSettingsPagesTests(TestCase):
             patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user),
             patch_freeipa_users(FreeIPAUser("alice", {"uid": ["alice"]})),
         ):
-            with patch("core.views_settings._build_freeipa_client", autospec=True) as mocked_build:
+            with patch("core.views_settings.build_freeipa_client", autospec=True) as mocked_build:
                 mocked_client = mocked_build.return_value
                 mocked_client.change_password.return_value = None
 
@@ -1007,7 +1007,7 @@ class SelfServiceSettingsPagesTests(TestCase):
         fake_user = SimpleNamespace(_user_data={"fasstatusnote": ["US"]})
 
         with patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user):
-            with patch("core.views_settings._build_freeipa_client", autospec=True) as mocked_build:
+            with patch("core.views_settings.build_freeipa_client", autospec=True) as mocked_build:
                 response = views_settings.settings_password_api(request)
 
         self.assertEqual(response.status_code, 400)
@@ -1031,7 +1031,7 @@ class SelfServiceSettingsPagesTests(TestCase):
 
         with (
             patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user),
-            patch("core.views_settings._build_freeipa_client", autospec=True) as mocked_build,
+            patch("core.views_settings.build_freeipa_client", autospec=True) as mocked_build,
             patch("core.views_settings.logger.info") as info_mock,
         ):
             mocked_client = mocked_build.return_value
@@ -1062,7 +1062,7 @@ class SelfServiceSettingsPagesTests(TestCase):
 
         with (
             patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user),
-            patch("core.views_settings._build_freeipa_client", autospec=True) as mocked_build,
+            patch("core.views_settings.build_freeipa_client", autospec=True) as mocked_build,
             patch("core.views_settings.logger.info") as info_mock,
         ):
             mocked_client = mocked_build.return_value
@@ -1091,7 +1091,7 @@ class SelfServiceSettingsPagesTests(TestCase):
 
         with (
             patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user),
-            patch("core.views_settings._build_freeipa_client", autospec=True) as mocked_build,
+            patch("core.views_settings.build_freeipa_client", autospec=True) as mocked_build,
         ):
             mocked_build.return_value.change_password.side_effect = exceptions.PWChangePolicyError("too weak")
 

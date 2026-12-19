@@ -3,7 +3,7 @@ from unittest.mock import patch
 from django.core.cache import cache
 from django.test import TestCase
 
-from core.freeipa.utils import _invalidate_users_list_cache, _users_list_cache_key
+from core.freeipa.utils import _users_list_cache_key, invalidate_users_list_cache
 from core.freeipa_directory import search_freeipa_users, snapshot_freeipa_users
 
 
@@ -41,7 +41,7 @@ class FreeIPADirectoryPerformanceTests(TestCase):
             second = snapshot_freeipa_users()
             self.assertEqual(len(client.calls), 1)
 
-            _invalidate_users_list_cache()
+            invalidate_users_list_cache()
             snapshot_freeipa_users()
 
         self.assertEqual([user.username for user in first], ["alice"])

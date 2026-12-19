@@ -458,7 +458,7 @@ class ElectionsApiTests(TestCase):
         ipa_client.user_show.side_effect = lambda username, **_kwargs: {"result": rows[username]}
 
         with (
-            patch("core.freeipa.client._get_freeipa_client", return_value=ipa_client) as service_login,
+            patch("core.freeipa.client.get_freeipa_client", return_value=ipa_client) as service_login,
             patch("core.views_elections.detail.resolve_avatar_urls_for_users", return_value=({}, 0, 0)),
         ):
             cold = self.client.get(reverse("api-election-detail-candidates", args=[election.id]))

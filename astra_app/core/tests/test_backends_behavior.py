@@ -8,7 +8,7 @@ from django.test import Client, RequestFactory, TestCase
 from python_freeipa import exceptions
 
 from core.freeipa.auth_backend import SESSION_CREDENTIAL_FINGERPRINT_KEY, FreeIPAAuthBackend
-from core.freeipa.client import _build_freeipa_client, _FreeIPATimeoutSession
+from core.freeipa.client import _FreeIPATimeoutSession, build_freeipa_client
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
 from core.tests.utils_test_data import patch_freeipa_users
@@ -116,7 +116,7 @@ class FreeIPABackendBehaviorTests(TestCase):
         backend = FreeIPAAuthBackend()
 
         with patch(
-            "core.freeipa.auth_backend._get_freeipa_client",
+            "core.freeipa.auth_backend.get_freeipa_client",
             autospec=True,
             side_effect=requests.exceptions.ConnectionError(),
         ):
@@ -133,7 +133,7 @@ class FreeIPABackendBehaviorTests(TestCase):
         client = Client()
 
         with patch(
-            "core.freeipa.auth_backend._get_freeipa_client",
+            "core.freeipa.auth_backend.get_freeipa_client",
             autospec=True,
             side_effect=requests.exceptions.ConnectionError(),
         ):
@@ -161,7 +161,7 @@ class FreeIPABackendBehaviorTests(TestCase):
 
         with (
             patch(
-                "core.freeipa.auth_backend._get_freeipa_client",
+                "core.freeipa.auth_backend.get_freeipa_client",
                 autospec=True,
                 side_effect=exceptions.InvalidSessionPassword,
             ),
@@ -219,13 +219,13 @@ class FreeIPABackendBehaviorTests(TestCase):
 
         with (
             patch(
-                "core.freeipa.user._with_freeipa_service_client_retry",
+                "core.freeipa.user.with_freeipa_service_client_retry",
                 autospec=True,
                 return_value=freeipa_duplicate_member_response,
             ),
-            patch("core.freeipa.user._invalidate_user_cache", autospec=True),
-            patch("core.freeipa.group._invalidate_group_cache", autospec=True),
-            patch("core.freeipa.group._invalidate_groups_list_cache", autospec=True),
+            patch("core.freeipa.user.invalidate_user_cache", autospec=True),
+            patch("core.freeipa.group.invalidate_group_cache", autospec=True),
+            patch("core.freeipa.group.invalidate_groups_list_cache", autospec=True),
             patch(
                 "core.freeipa.group.FreeIPAGroup.get",
                 autospec=True,
@@ -243,7 +243,7 @@ class FreeIPABackendBehaviorTests(TestCase):
                 self._session = None
 
         with patch("core.freeipa.client.ClientMeta", new=FakeClient):
-            client = _build_freeipa_client()
+            client = build_freeipa_client()
 
         self.assertIsInstance(client._session, _FreeIPATimeoutSession)
         # (connect, read): a black-holed host frees the worker after the short connect timeout.
@@ -269,10 +269,10 @@ class FreeIPABackendBehaviorTests(TestCase):
 
         with (
             # Membership mutations run through the shared `_mutate` primitive in user.py.
-            patch("core.freeipa.user._with_freeipa_service_client_retry", side_effect=lambda _get_client, fn: fn(_Client())),
+            patch("core.freeipa.user.with_freeipa_service_client_retry", side_effect=lambda _get_client, fn: fn(_Client())),
             patch("core.freeipa.group.FreeIPAGroup.get", autospec=True, return_value=group),
-            patch("core.freeipa.group._invalidate_group_cache", autospec=True),
-            patch("core.freeipa.group._invalidate_groups_list_cache", autospec=True),
+            patch("core.freeipa.group.invalidate_group_cache", autospec=True),
+            patch("core.freeipa.group.invalidate_groups_list_cache", autospec=True),
         ):
             with self.assertRaises(TypeError):
                 group.add_member_group("child")

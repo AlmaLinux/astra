@@ -39,7 +39,7 @@ def _clean_str_list(values: object) -> list[str]:
     return [s] if s else []
 
 
-def _get_attr_ci(data: dict[str, object], key: str, default: object | None = None) -> object | None:
+def get_attr_ci(data: dict[str, object], key: str, default: object | None = None) -> object | None:
     """Return the raw value of an attribute key, case-insensitively.
 
     LDAP attribute names are case-insensitive and FreeIPA extensions expose
@@ -56,10 +56,10 @@ def _get_attr_ci(data: dict[str, object], key: str, default: object | None = Non
     return default
 
 
-def _first_attr_ci(data: dict[str, object], key: str, default: object | None = None) -> object | None:
+def first_attr_ci(data: dict[str, object], key: str, default: object | None = None) -> object | None:
     """Return the first value of an attribute key, case-insensitively."""
 
-    value = _get_attr_ci(data, key, default)
+    value = get_attr_ci(data, key, default)
     if isinstance(value, list):
         return value[0] if value else default
     return value
@@ -68,7 +68,7 @@ def _first_attr_ci(data: dict[str, object], key: str, default: object | None = N
 def _username_from_row(row: dict[str, object]) -> str:
     """Return the username (first `uid`) of a FreeIPA user row, or "" if missing."""
 
-    return str(_first_attr_ci(row, "uid") or "").strip()
+    return str(first_attr_ci(row, "uid") or "").strip()
 
 
 def _directory_user_rows(rows: object) -> Iterator[tuple[str, dict[str, object]]]:
@@ -261,28 +261,28 @@ def _agreement_cache_key(cn: str) -> str:
     return f"freeipa_fasagreement_{digest}"
 
 
-def _invalidate_users_list_cache() -> None:
+def invalidate_users_list_cache() -> None:
     cache.delete(_users_list_cache_key())
     cache.delete(_users_snapshot_cache_key())
 
 
-def _invalidate_groups_list_cache() -> None:
+def invalidate_groups_list_cache() -> None:
     cache.delete(_groups_list_cache_key())
 
 
-def _invalidate_agreements_list_cache() -> None:
+def invalidate_agreements_list_cache() -> None:
     cache.delete(_agreements_list_cache_key())
 
 
-def _invalidate_user_cache(username: str) -> None:
+def invalidate_user_cache(username: str) -> None:
     cache.delete(_user_cache_key(username))
 
 
-def _invalidate_group_cache(cn: str) -> None:
+def invalidate_group_cache(cn: str) -> None:
     cache.delete(_group_cache_key(cn))
 
 
-def _invalidate_agreement_cache(cn: str) -> None:
+def invalidate_agreement_cache(cn: str) -> None:
     cache.delete(_agreement_cache_key(cn))
 
 
@@ -304,8 +304,8 @@ def _session_user_id_for_username(username: str) -> int:
 __all__ = [
     "_clean_str_list",
     "_directory_user_rows",
-    "_get_attr_ci",
-    "_first_attr_ci",
+    "get_attr_ci",
+    "first_attr_ci",
     "_username_from_row",
     "_compact_repr",
     "_has_truthy_failure",
@@ -317,12 +317,12 @@ __all__ = [
     "_groups_list_cache_key",
     "_agreements_list_cache_key",
     "_agreement_cache_key",
-    "_invalidate_users_list_cache",
-    "_invalidate_groups_list_cache",
-    "_invalidate_agreements_list_cache",
-    "_invalidate_user_cache",
-    "_invalidate_group_cache",
-    "_invalidate_agreement_cache",
+    "invalidate_users_list_cache",
+    "invalidate_groups_list_cache",
+    "invalidate_agreements_list_cache",
+    "invalidate_user_cache",
+    "invalidate_group_cache",
+    "invalidate_agreement_cache",
     "_session_user_id_for_username",
     "normalize_freeipa_name",
 ]

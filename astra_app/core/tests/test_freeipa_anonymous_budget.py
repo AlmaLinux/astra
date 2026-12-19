@@ -42,7 +42,7 @@ class AnonymousFreeIPAClientBudgetTests(TestCase):
 
     def test_login_with_rotating_usernames(self) -> None:
         with patch(
-            "core.freeipa.auth_backend._get_freeipa_client",
+            "core.freeipa.auth_backend.get_freeipa_client",
             autospec=True,
             side_effect=exceptions.InvalidSessionPassword("bad", 401),
         ) as freeipa_login:
@@ -82,7 +82,7 @@ class AnonymousFreeIPAClientBudgetTests(TestCase):
         new_password = "N3w-Correct-Horse-Battery"
         with (
             patch("core.forms_security.password_min_length", autospec=True, return_value=None),
-            patch("core.views_auth._build_freeipa_client", autospec=True) as build_client,
+            patch("core.views_auth.build_freeipa_client", autospec=True) as build_client,
         ):
             build_client.return_value.change_password.side_effect = exceptions.PWChangeInvalidPassword("bad", 400)
             self._assert_fourth_distinct_request_is_refused(
@@ -132,7 +132,7 @@ class AnonymousFreeIPAClientBudgetTests(TestCase):
         client = Client()
         with (
             patch(
-                "core.freeipa.auth_backend._get_freeipa_client",
+                "core.freeipa.auth_backend.get_freeipa_client",
                 autospec=True,
                 side_effect=exceptions.InvalidSessionPassword("bad", 401),
             ),
@@ -210,7 +210,7 @@ class AnonymousFreeIPAGlobalCeilingTests(TestCase):
 
     def test_login_is_never_capped_globally(self) -> None:
         with patch(
-            "core.freeipa.auth_backend._get_freeipa_client",
+            "core.freeipa.auth_backend.get_freeipa_client",
             autospec=True,
             side_effect=exceptions.InvalidSessionPassword("bad", 401),
         ) as freeipa_login:

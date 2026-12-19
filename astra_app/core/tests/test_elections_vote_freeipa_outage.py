@@ -21,7 +21,7 @@ _AGREEMENT_ROW = {"cn": [_COC_CN], "ipaenabledflag": ["TRUE"], "memberuser_user"
 
 def _freeipa_down() -> object:
     return patch(
-        "core.freeipa.agreement._with_freeipa_service_client_retry",
+        "core.freeipa.agreement.with_freeipa_service_client_retry",
         side_effect=requests.exceptions.Timeout("read timed out"),
     )
 
@@ -37,7 +37,7 @@ class AgreementListOutageTests(TestCase):
 
     def test_all_serves_the_last_known_list_when_the_cache_entry_is_gone_during_an_outage(self) -> None:
         with patch(
-            "core.freeipa.agreement._with_freeipa_service_client_retry",
+            "core.freeipa.agreement.with_freeipa_service_client_retry",
             return_value={"result": [_AGREEMENT_ROW]},
         ):
             self.assertEqual([a.cn for a in FreeIPAFASAgreement.all()], [_COC_CN])

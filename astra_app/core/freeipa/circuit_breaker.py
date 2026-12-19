@@ -183,14 +183,14 @@ FREEIPA_AVAILABILITY_ERRORS = (
 )
 
 
-def _is_freeipa_availability_error(exc: Exception) -> bool:
+def is_freeipa_availability_error(exc: Exception) -> bool:
     """Whether `exc` means FreeIPA is unreachable (including an open breaker)."""
     return isinstance(exc, FREEIPA_AVAILABILITY_ERRORS)
 
 
 __all__ = [
     "FREEIPA_AVAILABILITY_ERRORS",
-    "_is_freeipa_availability_error",
+    "is_freeipa_availability_error",
     "elections_freeipa_breaker",
     "freeipa_breaker",
 ]

@@ -55,7 +55,7 @@ class AdminIPAUserGroupMembershipFailureTests(TestCase):
         # then loads the edited user. Keep it simple: both are alex here.
         with (
             patch_freeipa_users(target_user),
-            patch("core.freeipa.user._with_freeipa_service_client_retry", side_effect=fake_retry),
+            patch("core.freeipa.user.with_freeipa_service_client_retry", side_effect=fake_retry),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=None),
             patch("core.admin.FreeIPAGroup.all", return_value=[SimpleNamespace(cn="admins"), SimpleNamespace(cn="ambassadors")]),
         ):
@@ -114,7 +114,7 @@ class AdminIPAUserGroupMembershipFailureTests(TestCase):
 
         with (
             patch_freeipa_users(target_user),
-            patch("core.freeipa.user._with_freeipa_service_client_retry", side_effect=fake_retry),
+            patch("core.freeipa.user.with_freeipa_service_client_retry", side_effect=fake_retry),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=None),
             patch(
                 "core.admin.FreeIPAGroup.all",
@@ -175,7 +175,7 @@ class AdminIPAUserGroupMembershipFailureTests(TestCase):
 
         with (
             patch_freeipa_users(target_user),
-            patch("core.freeipa.user._with_freeipa_service_client_retry", side_effect=fake_retry),
+            patch("core.freeipa.user.with_freeipa_service_client_retry", side_effect=fake_retry),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=None),
             patch(
                 "core.admin.FreeIPAGroup.all",
@@ -265,7 +265,7 @@ class AdminIPAUserGroupMembershipFailureTests(TestCase):
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", side_effect=fake_user_get),
-            patch("core.freeipa.user._with_freeipa_service_client_retry", side_effect=fake_retry),
+            patch("core.freeipa.user.with_freeipa_service_client_retry", side_effect=fake_retry),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=None),
             patch("core.admin.FreeIPAUser.all", return_value=[after]),
             patch("core.admin.IPAUserAdmin.log_change"),

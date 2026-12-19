@@ -15,8 +15,8 @@ class UpdateUserAttrsTests(TestCase):
         existing.last_name = "User"
 
         with patch("core.ipa_user_attrs.FreeIPAUser.get_client", return_value=client, autospec=True):
-            with patch("core.ipa_user_attrs._invalidate_user_cache", autospec=True):
-                with patch("core.ipa_user_attrs._invalidate_users_list_cache", autospec=True):
+            with patch("core.ipa_user_attrs.invalidate_user_cache", autospec=True):
+                with patch("core.ipa_user_attrs.invalidate_users_list_cache", autospec=True):
                     with patch("core.ipa_user_attrs.FreeIPAUser.get", return_value=existing, autospec=True):
                         skipped, applied = ipa_user_attrs._update_user_attrs(
                             "alice",
@@ -46,8 +46,8 @@ class UpdateUserAttrsTests(TestCase):
                 client = Mock()
                 with (
                     patch("core.ipa_user_attrs.FreeIPAUser.get_client", return_value=client, autospec=True),
-                    patch("core.ipa_user_attrs._invalidate_user_cache", autospec=True),
-                    patch("core.ipa_user_attrs._invalidate_users_list_cache", autospec=True),
+                    patch("core.ipa_user_attrs.invalidate_user_cache", autospec=True),
+                    patch("core.ipa_user_attrs.invalidate_users_list_cache", autospec=True),
                     patch("core.ipa_user_attrs.FreeIPAUser.get", return_value=existing, autospec=True),
                 ):
                     ipa_user_attrs._update_user_attrs("alice", direct_updates=direct_updates)
@@ -63,8 +63,8 @@ class UpdateUserAttrsTests(TestCase):
         client.user_mod.side_effect = [Exception("attribute 'fasNotAllowed' not allowed"), None]
 
         with patch("core.ipa_user_attrs.FreeIPAUser.get_client", return_value=client, autospec=True):
-            with patch("core.ipa_user_attrs._invalidate_user_cache", autospec=True):
-                with patch("core.ipa_user_attrs._invalidate_users_list_cache", autospec=True):
+            with patch("core.ipa_user_attrs.invalidate_user_cache", autospec=True):
+                with patch("core.ipa_user_attrs.invalidate_users_list_cache", autospec=True):
                     with patch("core.ipa_user_attrs.FreeIPAUser.get", autospec=True):
                         skipped, applied = ipa_user_attrs._update_user_attrs(
                             "alice",
@@ -85,8 +85,8 @@ class UpdateUserAttrsTests(TestCase):
         client.user_mod.side_effect = [Exception("attribute fasNotAllowed not allowed")]
 
         with patch("core.ipa_user_attrs.FreeIPAUser.get_client", return_value=client, autospec=True):
-            with patch("core.ipa_user_attrs._invalidate_user_cache", autospec=True):
-                with patch("core.ipa_user_attrs._invalidate_users_list_cache", autospec=True):
+            with patch("core.ipa_user_attrs.invalidate_user_cache", autospec=True):
+                with patch("core.ipa_user_attrs.invalidate_users_list_cache", autospec=True):
                     with patch("core.ipa_user_attrs.FreeIPAUser.get", autospec=True):
                         skipped, applied = ipa_user_attrs._update_user_attrs(
                             "alice",
@@ -103,8 +103,8 @@ class UpdateUserAttrsTests(TestCase):
         client.user_mod.side_effect = [Exception("Internal error"), None]
 
         with patch("core.ipa_user_attrs.FreeIPAUser.get_client", return_value=client, autospec=True):
-            with patch("core.ipa_user_attrs._invalidate_user_cache", autospec=True):
-                with patch("core.ipa_user_attrs._invalidate_users_list_cache", autospec=True):
+            with patch("core.ipa_user_attrs.invalidate_user_cache", autospec=True):
+                with patch("core.ipa_user_attrs.invalidate_users_list_cache", autospec=True):
                     with patch("core.ipa_user_attrs.FreeIPAUser.get", autospec=True):
                         skipped, applied = ipa_user_attrs._update_user_attrs(
                             "alice",
@@ -126,8 +126,8 @@ class UpdateUserAttrsTests(TestCase):
         client.user_mod.side_effect = [Exception("an internal error has occurred"), None]
 
         with patch("core.ipa_user_attrs.FreeIPAUser.get_client", return_value=client, autospec=True):
-            with patch("core.ipa_user_attrs._invalidate_user_cache", autospec=True):
-                with patch("core.ipa_user_attrs._invalidate_users_list_cache", autospec=True):
+            with patch("core.ipa_user_attrs.invalidate_user_cache", autospec=True):
+                with patch("core.ipa_user_attrs.invalidate_users_list_cache", autospec=True):
                     with patch("core.ipa_user_attrs.FreeIPAUser.get", autospec=True):
                         skipped, applied = ipa_user_attrs._update_user_attrs(
                             "alice",
@@ -152,8 +152,8 @@ class UpdateUserAttrsTests(TestCase):
 
         with (
             patch("core.ipa_user_attrs.FreeIPAUser.get_client", return_value=client, autospec=True),
-            patch("core.ipa_user_attrs._invalidate_user_cache", autospec=True),
-            patch("core.ipa_user_attrs._invalidate_users_list_cache", autospec=True),
+            patch("core.ipa_user_attrs.invalidate_user_cache", autospec=True),
+            patch("core.ipa_user_attrs.invalidate_users_list_cache", autospec=True),
             patch("core.ipa_user_attrs.FreeIPAUser.get", autospec=True),
             patch("core.ipa_user_attrs.logger") as logger,
             # The retry wrapper is the single place FreeIPA failures are logged.

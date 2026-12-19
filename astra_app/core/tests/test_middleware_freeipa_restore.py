@@ -162,7 +162,7 @@ class FreeIPAMiddlewareRestoreTests(TestCase):
         self._login_session(request, "alice", fingerprint="20260101000000Z")
 
         with patch(
-            "core.freeipa.user._with_freeipa_service_client_retry",
+            "core.freeipa.user.with_freeipa_service_client_retry",
             return_value=self._service_read("20260201000000Z"),
         ) as mocked_read:
             user = FreeIPAAuthenticationMiddleware(lambda req: req.user)(request)
@@ -172,7 +172,7 @@ class FreeIPAMiddlewareRestoreTests(TestCase):
 
     def test_session_restore_uses_cached_user_within_freshness_window(self):
         read = self._service_read("20260101000000Z")
-        with patch("core.freeipa.user._with_freeipa_service_client_retry", return_value=read) as mocked_read:
+        with patch("core.freeipa.user.with_freeipa_service_client_retry", return_value=read) as mocked_read:
             for _ in range(3):
                 request = self._add_session(RequestFactory().get("/"))
                 self._login_session(request, "alice", fingerprint="20260101000000Z")

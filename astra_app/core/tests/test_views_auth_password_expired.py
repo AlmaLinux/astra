@@ -53,7 +53,7 @@ class PasswordExpiredViewTests(TestCase):
         session.save()
         cache.set(_user_cache_key("alice"), {"uid": ["alice"], "krbLastPwdChange": ["20260101000000Z"]})
 
-        with patch("core.views_auth._build_freeipa_client", autospec=True) as mocked_build:
+        with patch("core.views_auth.build_freeipa_client", autospec=True) as mocked_build:
             mocked_build.return_value.change_password.return_value = None
             response = self._post()
 
@@ -68,7 +68,7 @@ class PasswordExpiredViewTests(TestCase):
     def test_weak_new_passwords_are_rejected_before_calling_freeipa(self) -> None:
         for weak in ("password", "12345678", "alice123"):
             with self.subTest(password=weak):
-                with patch("core.views_auth._build_freeipa_client", autospec=True) as mocked_build:
+                with patch("core.views_auth.build_freeipa_client", autospec=True) as mocked_build:
                     response = self._post(new=weak)
 
                 self.assertEqual(response.status_code, 400)
@@ -76,7 +76,7 @@ class PasswordExpiredViewTests(TestCase):
                 mocked_build.return_value.change_password.assert_not_called()
 
     def test_policy_error_shows_form_error(self) -> None:
-        with patch("core.views_auth._build_freeipa_client", autospec=True) as mocked_build:
+        with patch("core.views_auth.build_freeipa_client", autospec=True) as mocked_build:
             mocked_build.return_value.change_password.side_effect = exceptions.PWChangePolicyError("policy")
             response = self._post(new="weak")
 
@@ -84,7 +84,7 @@ class PasswordExpiredViewTests(TestCase):
         self.assertIn("Password change rejected by policy", str(response.json()["errors"]))
 
     def test_invalid_current_password_marks_field_error(self) -> None:
-        with patch("core.views_auth._build_freeipa_client", autospec=True) as mocked_build:
+        with patch("core.views_auth.build_freeipa_client", autospec=True) as mocked_build:
             mocked_build.return_value.change_password.side_effect = exceptions.PWChangeInvalidPassword("bad")
             response = self._post(current="wrongpw")
 
@@ -93,7 +93,7 @@ class PasswordExpiredViewTests(TestCase):
 
     def test_freeipa_error_logs_structured_extra(self) -> None:
         with (
-            patch("core.views_auth._build_freeipa_client", autospec=True) as mocked_build,
+            patch("core.views_auth.build_freeipa_client", autospec=True) as mocked_build,
             patch("core.views_auth.logger.warning", autospec=True) as mocked_warning,
         ):
             mocked_build.return_value.change_password.side_effect = exceptions.FreeIPAError("service down")
@@ -116,7 +116,7 @@ class PasswordExpiredViewTests(TestCase):
         with (
             # Only the password-guess budget is spent; the shared FreeIPA cost budget still has room.
             patch("core.auth_throttle.allow_request", side_effect=lambda **kw: kw["scope"] != "auth.login") as allow_mock,
-            patch("core.views_auth._build_freeipa_client", autospec=True) as build_client_mock,
+            patch("core.views_auth.build_freeipa_client", autospec=True) as build_client_mock,
             patch("core.auth_throttle.logger.warning", autospec=True) as warning_mock,
         ):
             response = self._post(new="newpw12345", REMOTE_ADDR="198.51.100.41")
@@ -143,7 +143,7 @@ class PasswordExpiredViewTests(TestCase):
 
     def test_unexpected_error_logs_structured_extra(self) -> None:
         with (
-            patch("core.views_auth._build_freeipa_client", autospec=True) as mocked_build,
+            patch("core.views_auth.build_freeipa_client", autospec=True) as mocked_build,
             patch("core.views_auth.logger.exception", autospec=True) as mocked_exception,
         ):
             mocked_build.return_value.change_password.side_effect = RuntimeError("boom")

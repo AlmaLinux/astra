@@ -115,7 +115,7 @@ class UsernameCanonicalisationTests(TestCase):
     def test_expired_password_form_is_prefilled_with_the_canonical_username(self) -> None:
         request = request_with_session(RequestFactory().post("/login/"))
 
-        with patch("core.freeipa.auth_backend._get_freeipa_client", side_effect=exceptions.PasswordExpired):
+        with patch("core.freeipa.auth_backend.get_freeipa_client", side_effect=exceptions.PasswordExpired):
             FreeIPAAuthBackend().authenticate(request, username="Alice", password="secret")
 
         self.assertEqual(request.session["_freeipa_pwexp_username"], "alice")

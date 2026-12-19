@@ -16,9 +16,9 @@ from core.avatar_providers import resolve_avatar_urls_for_users
 from core.country_codes import country_code_status_from_user_data
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
-from core.freeipa.utils import _first_attr_ci, _get_attr_ci, normalize_freeipa_name
+from core.freeipa.utils import first_attr_ci, get_attr_ci, normalize_freeipa_name
 from core.freeipa_directory import normalize_user_search_query, snapshot_freeipa_users, user_matches_search_query
-from core.ipa_user_attrs import _get_full_user, _split_list_field, _value_to_text
+from core.ipa_user_attrs import _get_full_user, _value_to_text, split_list_field
 from core.membership import MembershipPanelEntry, membership_panel
 from core.membership_payloads import (
     membership_action_url_templates,
@@ -201,13 +201,13 @@ def _profile_context_for_user(
                 return platform_key
         return None
 
-    irc_nicks = _as_list(_get_attr_ci(data, "fasIRCNick", []))
+    irc_nicks = _as_list(get_attr_ci(data, "fasIRCNick", []))
     # FreeIPA generally stores `fasWebsiteUrl` as a multi-valued attribute, but some
     # legacy/hand-edited records may contain multiple URLs in a single value.
     fas_website_urls: list[str] = []
-    for value in _as_list(_get_attr_ci(data, "fasWebsiteUrl", [])):
+    for value in _as_list(get_attr_ci(data, "fasWebsiteUrl", [])):
         if "\n" in value or "," in value:
-            fas_website_urls.extend(_split_list_field(value))
+            fas_website_urls.extend(split_list_field(value))
         else:
             fas_website_urls.append(value)
     social_urls_by_platform: dict[str, list[str]] = {platform_key: [] for platform_key in social_platform_domains}
@@ -353,16 +353,16 @@ def _profile_context_for_user(
         "agreements": agreements,
         "missing_agreements": missing_agreements,
         "timezone_name": tz_name,
-        "pronouns": _value_to_text(_get_attr_ci(data, "fasPronoun", "")),
-        "locale": _first_attr_ci(data, "fasLocale", "") or "",
+        "pronouns": _value_to_text(get_attr_ci(data, "fasPronoun", "")),
+        "locale": first_attr_ci(data, "fasLocale", "") or "",
         "irc_nicks": irc_nicks,
         "website_url_values": website_url_values,
-        "rss_url_values": _as_list(_get_attr_ci(data, "fasRssUrl", [])),
-        "rhbz_email": _first_attr_ci(data, "fasRHBZEmail", "") or "",
-        "github_username": _first_attr_ci(data, "fasGitHubUsername", "") or "",
-        "gitlab_username": _first_attr_ci(data, "fasGitLabUsername", "") or "",
-        "gpg_keys": _as_list(_get_attr_ci(data, "fasGPGKeyId", [])),
-        "ssh_keys": _as_list(_get_attr_ci(data, "ipasshpubkey", [])),
+        "rss_url_values": _as_list(get_attr_ci(data, "fasRssUrl", [])),
+        "rhbz_email": first_attr_ci(data, "fasRHBZEmail", "") or "",
+        "github_username": first_attr_ci(data, "fasGitHubUsername", "") or "",
+        "gitlab_username": first_attr_ci(data, "fasGitLabUsername", "") or "",
+        "gpg_keys": _as_list(get_attr_ci(data, "fasGPGKeyId", [])),
+        "ssh_keys": _as_list(get_attr_ci(data, "ipasshpubkey", [])),
     }
 
 

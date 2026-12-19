@@ -3,10 +3,10 @@ from collections.abc import Collection
 
 from django.core.cache import cache
 
-from core.freeipa.client import _with_freeipa_service_client_retry
+from core.freeipa.client import with_freeipa_service_client_retry
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
-from core.freeipa.utils import _directory_user_rows, _get_attr_ci, _users_snapshot_cache_key
+from core.freeipa.utils import _directory_user_rows, _users_snapshot_cache_key, get_attr_ci
 
 # Short because user changes made outside Astra are only picked up on expiry.
 _SNAPSHOT_CACHE_TTL_SECONDS = 60
@@ -79,7 +79,7 @@ def user_matches_search_query(
 def _snapshot_user_data(*, username: str, user_data: dict[str, object]) -> dict[str, object]:
     snapshot_data: dict[str, object] = {"uid": [username]}
     for key in _SNAPSHOT_USER_ATTRS:
-        value = _get_attr_ci(user_data, key)
+        value = get_attr_ci(user_data, key)
         if value is not None:
             snapshot_data[key] = list(value) if isinstance(value, list) else value
     return snapshot_data
@@ -92,7 +92,7 @@ def _user_find_rows(**kwargs: object) -> list[dict[str, object]]:
     """
 
     try:
-        result = _with_freeipa_service_client_retry(
+        result = with_freeipa_service_client_retry(
             FreeIPAUser.get_client,
             lambda client: client.user_find(o_all=False, o_no_members=True, o_timelimit=0, **kwargs),
         )

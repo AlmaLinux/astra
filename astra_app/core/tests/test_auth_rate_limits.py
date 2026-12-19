@@ -133,7 +133,7 @@ class SharedPasswordGuessBudgetTests(TestCase):
 
         with (
             patch("django.contrib.auth.forms.authenticate", autospec=True, return_value=None),
-            patch("core.views_auth._build_freeipa_client", autospec=True) as build_client,
+            patch("core.views_auth.build_freeipa_client", autospec=True) as build_client,
             patch("core.views_auth.requests.Session", autospec=True) as session_class,
         ):
             build_client.return_value.change_password.side_effect = exceptions.PWChangeInvalidPassword("bad", 400)
@@ -168,7 +168,7 @@ class PasswordGuessAliasTests(TestCase):
                 return_value=SimpleNamespace(username="alice"),
             ),
             patch(
-                "core.freeipa.auth_backend._get_freeipa_client",
+                "core.freeipa.auth_backend.get_freeipa_client",
                 autospec=True,
                 side_effect=exceptions.InvalidSessionPassword("bad", 401),
             ) as freeipa_login,
@@ -182,7 +182,7 @@ class PasswordGuessAliasTests(TestCase):
         # FreeIPA would kinit "alice@REALM" as alice, outside any bucket we can name.
         with (
             patch("core.auth_throttle.FreeIPAUser.find_by_email", autospec=True, return_value=None),
-            patch("core.freeipa.auth_backend._get_freeipa_client", autospec=True) as freeipa_login,
+            patch("core.freeipa.auth_backend.get_freeipa_client", autospec=True) as freeipa_login,
         ):
             response = Client().post(reverse("login"), data={"username": "alice@EXAMPLE.TEST", "password": "guess"})
 
@@ -193,8 +193,8 @@ class PasswordGuessAliasTests(TestCase):
         new_password = "N3w-Correct-Horse-Battery"
         with (
             patch("core.auth_throttle.FreeIPAUser.find_by_email", autospec=True, side_effect=RuntimeError("ipa down")),
-            patch("core.freeipa.auth_backend._get_freeipa_client", autospec=True) as freeipa_login,
-            patch("core.views_auth._build_freeipa_client", autospec=True) as build_client,
+            patch("core.freeipa.auth_backend.get_freeipa_client", autospec=True) as freeipa_login,
+            patch("core.views_auth.build_freeipa_client", autospec=True) as build_client,
             patch("core.views_auth.requests.Session", autospec=True) as session_class,
         ):
             login = Client().post(reverse("login"), data={"username": "alice@example.org", "password": "guess"})
@@ -218,7 +218,7 @@ class PasswordGuessAliasTests(TestCase):
         session_class.return_value.post.assert_not_called()
 
     def test_username_outside_freeipa_uid_charset_is_rejected_without_a_freeipa_check(self) -> None:
-        with patch("core.freeipa.auth_backend._get_freeipa_client", autospec=True) as freeipa_login:
+        with patch("core.freeipa.auth_backend.get_freeipa_client", autospec=True) as freeipa_login:
             response = Client().post(reverse("login"), data={"username": "ali ce/../x", "password": "guess"})
 
         self.assertEqual(response.status_code, 200)
@@ -228,7 +228,7 @@ class PasswordGuessAliasTests(TestCase):
         with (
             patch("core.forms_auth.FreeIPAUser.otp_tokens", autospec=True, return_value=[]),
             patch(
-                "core.freeipa.auth_backend._get_freeipa_client",
+                "core.freeipa.auth_backend.get_freeipa_client",
                 autospec=True,
                 side_effect=exceptions.InvalidSessionPassword("bad", 401),
             ) as freeipa_login,
@@ -256,7 +256,7 @@ class PasswordGuessAliasTests(TestCase):
                 autospec=True,
                 return_value=SimpleNamespace(username="alice"),
             ),
-            patch("core.views_auth._build_freeipa_client", autospec=True) as build_client,
+            patch("core.views_auth.build_freeipa_client", autospec=True) as build_client,
             patch("core.views_auth.requests.Session", autospec=True) as session_class,
         ):
             build_client.return_value.change_password.side_effect = exceptions.PWChangeInvalidPassword("bad", 400)
@@ -273,7 +273,7 @@ class PasswordGuessAliasTests(TestCase):
         new_password = "N3w-Correct-Horse-Battery"
         with (
             patch("core.auth_throttle.FreeIPAUser.find_by_email", autospec=True, return_value=None),
-            patch("core.views_auth._build_freeipa_client", autospec=True) as build_client,
+            patch("core.views_auth.build_freeipa_client", autospec=True) as build_client,
             patch("core.views_auth.requests.Session", autospec=True) as session_class,
         ):
             Client().post(

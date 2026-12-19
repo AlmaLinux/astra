@@ -121,12 +121,12 @@ def has_any_membership_manage_permission(user: object) -> bool:
 
 
 def can_view_user_directory(user: object) -> bool:
-    return _has_permission(user=user, permission=ASTRA_VIEW_USER_DIRECTORY)
+    return has_permission(user=user, permission=ASTRA_VIEW_USER_DIRECTORY)
 
 
 def membership_review_permissions(user: object) -> dict[str, bool]:
     permissions = {
-        key: _has_permission(user=user, permission=perm)
+        key: has_permission(user=user, permission=perm)
         for key, perm in MEMBERSHIP_REVIEW_PERMISSION_MAP.items()
     }
 
@@ -143,7 +143,7 @@ def membership_review_permissions(user: object) -> dict[str, bool]:
     return permissions
 
 
-def _has_permission(*, user: object, permission: str) -> bool:
+def has_permission(*, user: object, permission: str) -> bool:
     try:
         return bool(user.has_perm(permission))
     except (AttributeError, TypeError):
@@ -151,7 +151,7 @@ def _has_permission(*, user: object, permission: str) -> bool:
         return False
     except Exception:
         logger.exception(
-            "Unexpected error in _has_permission for permission=%r",
+            "Unexpected error in has_permission for permission=%r",
             permission,
             extra=current_exception_log_fields(),
         )
@@ -160,6 +160,6 @@ def _has_permission(*, user: object, permission: str) -> bool:
 
 def _has_any_permission(*, user: object, permissions: Collection[str]) -> bool:
     for perm in permissions:
-        if _has_permission(user=user, permission=perm):
+        if has_permission(user=user, permission=perm):
             return True
     return False

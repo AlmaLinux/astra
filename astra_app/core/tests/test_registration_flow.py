@@ -1020,7 +1020,7 @@ class RegistrationFlowTests(TestCase):
         ipa_client2.user_mod = lambda *args, **kwargs: {"result": {"uid": ["alice"]}}
 
         with patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=ipa_client2):
-            with patch("core.views_registration._build_freeipa_client", autospec=True) as mocked_build:
+            with patch("core.views_registration.build_freeipa_client", autospec=True) as mocked_build:
                 client_meta = mocked_build.return_value
                 client_meta.change_password.return_value = None
 
@@ -1099,7 +1099,7 @@ class RegistrationFlowTests(TestCase):
         ipa_client2.user_mod = lambda *args, **kwargs: {"result": {"uid": ["alice"]}}
 
         with patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=ipa_client2):
-            with patch("core.views_registration._build_freeipa_client", autospec=True) as mocked_build:
+            with patch("core.views_registration.build_freeipa_client", autospec=True) as mocked_build:
                 client_meta = mocked_build.return_value
                 client_meta.change_password.return_value = None
 
@@ -1153,7 +1153,7 @@ class RegistrationFlowTests(TestCase):
 
         with (
             patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=ipa_client),
-            patch("core.views_registration._build_freeipa_client", autospec=True) as mocked_build,
+            patch("core.views_registration.build_freeipa_client", autospec=True) as mocked_build,
             patch(
                 "core.views_registration.load_account_invitation_from_token",
                 return_value=invitation,
@@ -1227,7 +1227,7 @@ class RegistrationFlowTests(TestCase):
         cache.set(_users_list_cache_key(), [{"uid": ["bob"]}])
 
         with patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=ipa_client2):
-            with patch("core.views_registration._build_freeipa_client", autospec=True) as mocked_build:
+            with patch("core.views_registration.build_freeipa_client", autospec=True) as mocked_build:
                 client_meta = mocked_build.return_value
                 client_meta.change_password.return_value = None
 
@@ -1371,7 +1371,7 @@ class RegistrationFlowTests(TestCase):
 
         with (
             patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=stage_client),
-            patch("core.views_registration._build_freeipa_client", autospec=True, return_value=password_client),
+            patch("core.views_registration.build_freeipa_client", autospec=True, return_value=password_client),
             patch("core.views_registration.load_account_invitation_from_token", return_value=invitation),
             patch(
                 "core.views_registration.reconcile_account_invitation_for_username",

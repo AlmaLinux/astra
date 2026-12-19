@@ -23,14 +23,14 @@ from core.freeipa.auth_backend import (
     SESSION_USERNAME_KEY,
     credential_fingerprint,
 )
-from core.freeipa.circuit_breaker import _is_freeipa_availability_error, freeipa_breaker
+from core.freeipa.circuit_breaker import freeipa_breaker, is_freeipa_availability_error
 from core.freeipa.client import (
     clear_current_viewer_username,
     clear_freeipa_service_client_cache,
     set_current_viewer_username,
 )
 from core.freeipa.user import DegradedFreeIPAUser, FreeIPAUser
-from core.freeipa.utils import _invalidate_user_cache
+from core.freeipa.utils import invalidate_user_cache
 from core.logging_extras import exception_log_fields, redact_url_secrets
 from core.rate_limit import request_client_ip
 from core.text import normalize_str
@@ -117,12 +117,12 @@ def _get_freeipa_or_default_user(request):
         # Changes made directly in FreeIPA only reach the user cache when its entry expires (an hour).
         # Re-read at most once per window so a lock or password change ends sessions promptly.
         if cache.add(f"astra:session-freshness:{username}", True, timeout=settings.SESSION_FRESHNESS_SECONDS):
-            _invalidate_user_cache(username)
+            invalidate_user_cache(username)
         try:
             # The viewer is the session owner, so privacy redaction leaves their own record intact.
             freeipa_user = FreeIPAUser.get(username)
         except Exception as exc:
-            if _is_freeipa_availability_error(exc):
+            if is_freeipa_availability_error(exc):
                 return DegradedFreeIPAUser(username)
             raise
         if freeipa_user is None:
@@ -191,7 +191,7 @@ class FreeIPAAuthenticationMiddleware:
             try:
                 user = request.user
             except Exception as exc:
-                if session_username and _is_freeipa_availability_error(exc):
+                if session_username and is_freeipa_availability_error(exc):
                     user = DegradedFreeIPAUser(session_username)
                     request.user = user
                 else:
@@ -457,7 +457,7 @@ class FreeIPAUnavailableMiddleware(MiddlewareMixin):
     """Render a friendly 503 when FreeIPA is unavailable."""
 
     def process_exception(self, request, exception):
-        if not _is_freeipa_availability_error(exception):
+        if not is_freeipa_availability_error(exception):
             return None
 
         logger.warning(

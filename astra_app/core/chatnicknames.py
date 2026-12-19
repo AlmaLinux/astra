@@ -4,7 +4,7 @@ from urllib.parse import urlparse
 
 from django.conf import settings
 
-from core.ipa_user_attrs import _split_list_field
+from core.ipa_user_attrs import split_list_field
 from core.text import normalize_str
 
 
@@ -73,7 +73,7 @@ def _validate_channel_name(*, scheme: ChatScheme, channel: str) -> None:
 
 
 def normalize_chat_channels_text(value: str, *, max_item_len: int = 64) -> str:
-    items = _split_list_field(value)
+    items = split_list_field(value)
 
     normalized: list[str] = []
     for item in items:
@@ -222,7 +222,7 @@ def normalize_chat_channels_text(value: str, *, max_item_len: int = 64) -> str:
 
 
 def normalize_chat_nicknames_text(value: str, *, max_item_len: int = 64, allow_irc_channels: bool = False) -> str:
-    items = _split_list_field(value)
+    items = split_list_field(value)
 
     normalized: list[str] = []
     for item in items:

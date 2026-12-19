@@ -12,9 +12,9 @@ from collections.abc import Callable
 
 from python_freeipa import ClientMeta
 
-from core.freeipa.client import _with_freeipa_service_client_retry
+from core.freeipa.client import with_freeipa_service_client_retry
 from core.freeipa.user import FreeIPAUser, _derived_name_attrs
-from core.freeipa.utils import _invalidate_user_cache, _invalidate_users_list_cache
+from core.freeipa.utils import invalidate_user_cache, invalidate_users_list_cache
 from core.logging_extras import exception_log_fields
 from core.text import normalize_str
 
@@ -143,7 +143,7 @@ def _split_lines(value: str) -> list[str]:
     return [line for line in lines if line]
 
 
-def _split_list_field(value: str) -> list[str]:
+def split_list_field(value: str) -> list[str]:
     # Allow comma-separated in addition to newlines.
     out: list[str] = []
     for line in _split_lines(value):
@@ -325,13 +325,13 @@ def _update_user_attrs(
                 # The retry wrapper logs the failure (with traceback) once.
                 raise
 
-    skipped_attrs, applied = _with_freeipa_service_client_retry(FreeIPAUser.get_client, _apply)
+    skipped_attrs, applied = with_freeipa_service_client_retry(FreeIPAUser.get_client, _apply)
     if not applied:
         return skipped_attrs, False
 
     # Invalidate caches so lists/details refresh immediately.
-    _invalidate_user_cache(username)
-    _invalidate_users_list_cache()
+    invalidate_user_cache(username)
+    invalidate_users_list_cache()
 
     # Re-warm the user object so the next page load reflects the change. A failed
     # refetch is already logged by the retry wrapper and must not undo the save.

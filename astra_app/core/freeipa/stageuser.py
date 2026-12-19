@@ -12,7 +12,7 @@ from django.conf import settings
 from django.utils import timezone
 from python_freeipa import ClientMeta, exceptions
 
-from core.freeipa.client import _with_freeipa_service_client_retry
+from core.freeipa.client import with_freeipa_service_client_retry
 from core.freeipa.user import FreeIPAUser
 
 logger = logging.getLogger(__name__)
@@ -83,5 +83,5 @@ def sweep_stage_users(*, dry_run: bool) -> StageSweepResult:
                 # Activated or removed since the listing; nothing left to do.
                 logger.info("Stage user %s vanished during the sweep", username)
 
-    _with_freeipa_service_client_retry(FreeIPAUser.get_client, _sweep)
+    with_freeipa_service_client_retry(FreeIPAUser.get_client, _sweep)
     return StageSweepResult(deleted=deleted, stamped=stamped)

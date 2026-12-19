@@ -7,7 +7,7 @@ from core.e2e_reset import E2EResetCommand, ensure_user_grants
 from core.freeipa.agreement import FreeIPAFASAgreement
 from core.freeipa.e2e_registry import load_e2e_registry, store_e2e_registry
 from core.freeipa.group import FreeIPAGroup
-from core.freeipa.utils import _invalidate_group_cache, _invalidate_groups_list_cache
+from core.freeipa.utils import invalidate_group_cache, invalidate_groups_list_cache
 from core.permissions import ASTRA_VIEW_USER_DIRECTORY
 
 ACTOR_PASSWORD: Final[str] = "password"
@@ -197,8 +197,8 @@ class Command(E2EResetCommand):
         self._seed_required_agreement()
         ensure_user_grants(SPONSOR_USERNAME, ASTRA_VIEW_USER_DIRECTORY)
         for group_cn in {*existing_registry.keys(), *seeded_registry.keys()}:
-            _invalidate_group_cache(group_cn)
-        _invalidate_groups_list_cache()
+            invalidate_group_cache(group_cn)
+        invalidate_groups_list_cache()
 
         visible_group_aliases = [
             str(definition["alias"])

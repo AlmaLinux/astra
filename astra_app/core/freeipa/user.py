@@ -8,20 +8,20 @@ from python_freeipa import ClientMeta, exceptions
 from core.freeipa.client import (
     _get_current_viewer_username,
     _get_freeipa_service_client_cached,
-    _with_freeipa_service_client_retry,
+    with_freeipa_service_client_retry,
 )
 from core.freeipa.exceptions import FreeIPAOperationFailed
 from core.freeipa.utils import (
     _clean_str_list,
     _directory_user_rows,
-    _first_attr_ci,
-    _invalidate_user_cache,
-    _invalidate_users_list_cache,
     _raise_if_freeipa_failed,
     _session_user_id_for_username,
     _user_cache_key,
     _username_from_row,
     _users_list_cache_key,
+    first_attr_ci,
+    invalidate_user_cache,
+    invalidate_users_list_cache,
     normalize_freeipa_name,
 )
 from core.ipa_utils import bool_from_ipa
@@ -141,7 +141,7 @@ class _FreeIPAClientMixin:
             _raise_if_freeipa_failed(result, action=action, subject=subject)
             return result
 
-        return _with_freeipa_service_client_retry(cls.get_client, _call)
+        return with_freeipa_service_client_retry(cls.get_client, _call)
 
     @classmethod
     def _rpc(cls, client: ClientMeta, method: str, args: list[object] | None, params: dict[str, object] | None):
@@ -174,7 +174,7 @@ class FreeIPAUser(_FreeIPAClientMixin):
         self.last_login = None
 
         def _first(key: str) -> str:
-            value = _first_attr_ci(self._user_data, key)
+            value = first_attr_ci(self._user_data, key)
             return str(value).strip() if value else ""
 
         self.first_name = _first("givenname")
@@ -187,8 +187,8 @@ class FreeIPAUser(_FreeIPAClientMixin):
         self.fasstatusnote = _first("fasstatusnote")
         # None when unset, so callers fall back to their default zone.
         self.timezone: str | None = _first("fasTimezone") or None
-        self.fas_is_private = bool_from_ipa(_first_attr_ci(self._user_data, "fasIsPrivate"), default=False)
-        self.is_active = not bool_from_ipa(_first_attr_ci(self._user_data, "nsaccountlock"), default=False)
+        self.fas_is_private = bool_from_ipa(first_attr_ci(self._user_data, "fasIsPrivate"), default=False)
+        self.is_active = not bool_from_ipa(first_attr_ci(self._user_data, "nsaccountlock"), default=False)
 
         self.direct_groups_list = _clean_str_list(self._user_data.get("memberof_group", []))
         self.indirect_groups_list = _clean_str_list(self._user_data.get("memberofindirect_group", []))
@@ -289,7 +289,7 @@ class FreeIPAUser(_FreeIPAClientMixin):
         """
 
         def _fetch_users() -> list[dict[str, object]]:
-            result = _with_freeipa_service_client_retry(
+            result = with_freeipa_service_client_retry(
                 cls.get_client,
                 lambda client: client.user_find(o_all=True, o_no_members=False, o_sizelimit=0, o_timelimit=0),
             )
@@ -389,7 +389,7 @@ class FreeIPAUser(_FreeIPAClientMixin):
             return cls(username, cached_data, respect_privacy=respect_privacy)
 
         try:
-            user_data = _with_freeipa_service_client_retry(
+            user_data = with_freeipa_service_client_retry(
                 cls.get_client,
                 lambda client: cls._fetch_full_user(client, username),
             )
@@ -420,7 +420,7 @@ class FreeIPAUser(_FreeIPAClientMixin):
             )
 
         try:
-            res = _with_freeipa_service_client_retry(cls.get_client, _do)
+            res = with_freeipa_service_client_retry(cls.get_client, _do)
             if not isinstance(res, dict) or res.get("count", 0) <= 0:
                 return None
 
@@ -456,7 +456,7 @@ class FreeIPAUser(_FreeIPAClientMixin):
 
         missing = sorted(wanted - rows.keys())
         if missing:
-            fetched = _with_freeipa_service_client_retry(
+            fetched = with_freeipa_service_client_retry(
                 cls.get_client,
                 lambda client: {name: cls._fetch_full_user(client, name) for name in missing},
             )
@@ -476,7 +476,7 @@ class FreeIPAUser(_FreeIPAClientMixin):
             return client.user_find(o_mail=normalized, o_all=True, o_no_members=False)
 
         try:
-            res = _with_freeipa_service_client_retry(cls.get_client, _do)
+            res = with_freeipa_service_client_retry(cls.get_client, _do)
         except Exception:
             logger.exception(
                 "Failed to find users by email",
@@ -517,7 +517,7 @@ class FreeIPAUser(_FreeIPAClientMixin):
         # An empty owner filter would list tokens of every user.
         if not username.strip():
             return []
-        res = _with_freeipa_service_client_retry(
+        res = with_freeipa_service_client_retry(
             cls.get_client, lambda client: client.otptoken_find(o_ipatokenowner=username, o_all=True)
         )
         tokens = res["result"]
@@ -554,11 +554,11 @@ class FreeIPAUser(_FreeIPAClientMixin):
                 else:
                     ipa_kwargs[f"o_{key}"] = value
 
-            _with_freeipa_service_client_retry(
+            with_freeipa_service_client_retry(
                 cls.get_client,
                 lambda client: client.user_add(username, givenname, sn, cn, **ipa_kwargs),
             )
-            _invalidate_users_list_cache()
+            invalidate_users_list_cache()
             return cls.get(username)
         except Exception:
             logger.exception(
@@ -596,7 +596,7 @@ class FreeIPAUser(_FreeIPAClientMixin):
         try:
             if updates:
                 try:
-                    _with_freeipa_service_client_retry(
+                    with_freeipa_service_client_retry(
                         self.get_client,
                         lambda client: client.user_mod(self.username, **updates),
                     )
@@ -605,8 +605,8 @@ class FreeIPAUser(_FreeIPAClientMixin):
                         raise
                     logger.info("FreeIPA user_mod was a no-op username=%s", self.username)
 
-            _invalidate_user_cache(self.username)
-            _invalidate_users_list_cache()
+            invalidate_user_cache(self.username)
+            invalidate_users_list_cache()
             try:
                 FreeIPAUser.get(self.username)
             except Exception:  # noqa: BLE001, S110  only re-warms the cache; the retry wrapper logged it and the save succeeded
@@ -625,12 +625,12 @@ class FreeIPAUser(_FreeIPAClientMixin):
         Delete the user from FreeIPA.
         """
         try:
-            _with_freeipa_service_client_retry(
+            with_freeipa_service_client_retry(
                 self.get_client,
                 lambda client: client.user_del(self.username),
             )
-            _invalidate_user_cache(self.username)
-            _invalidate_users_list_cache()
+            invalidate_user_cache(self.username)
+            invalidate_users_list_cache()
         except Exception:
             logger.exception(
                 "Failed to delete user username=%s",

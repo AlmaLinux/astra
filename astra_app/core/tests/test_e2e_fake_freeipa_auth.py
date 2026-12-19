@@ -14,7 +14,7 @@ from core.freeipa.auth_backend import (
     SESSION_USERNAME_KEY,
     FreeIPAAuthBackend,
 )
-from core.freeipa.client import _get_freeipa_client
+from core.freeipa.client import get_freeipa_client
 from core.freeipa.e2e_registry import get_e2e_auth_client, get_e2e_service_client, reset_e2e_fake_freeipa_state
 from core.middleware import FreeIPAAuthenticationMiddleware
 from core.tests.utils_test_data import login_as_freeipa
@@ -208,8 +208,8 @@ class E2EFakeFreeIPAAuthTests(TestCase):
     def test_client_factory_uses_live_freeipa_path_when_only_e2e_mode_leaks(self) -> None:
         fake_client = Mock()
 
-        with patch("core.freeipa.client._build_freeipa_client", return_value=fake_client) as build_client:
-            _get_freeipa_client("regular", "real-password")
+        with patch("core.freeipa.client.build_freeipa_client", return_value=fake_client) as build_client:
+            get_freeipa_client("regular", "real-password")
 
         build_client.assert_called_once_with()
         fake_client.login.assert_called_once_with("regular", "real-password")

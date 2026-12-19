@@ -8,16 +8,16 @@ from django.core.cache import cache
 from python_freeipa import ClientMeta, exceptions
 
 from core.cache_tools import state_cache
-from core.freeipa.circuit_breaker import _is_freeipa_availability_error
-from core.freeipa.client import _with_freeipa_service_client_retry
+from core.freeipa.circuit_breaker import is_freeipa_availability_error
+from core.freeipa.client import with_freeipa_service_client_retry
 from core.freeipa.exceptions import FreeIPAOperationFailed
 from core.freeipa.user import _FreeIPAClientMixin
 from core.freeipa.utils import (
     _agreement_cache_key,
     _agreements_list_cache_key,
     _clean_str_list,
-    _invalidate_agreement_cache,
-    _invalidate_agreements_list_cache,
+    invalidate_agreement_cache,
+    invalidate_agreements_list_cache,
 )
 from core.ipa_utils import bool_from_ipa
 from core.logging_extras import current_exception_log_fields
@@ -87,7 +87,7 @@ class FreeIPAFASAgreement(_FreeIPAClientMixin):
             agreements = cached or []
         else:
             try:
-                result = _with_freeipa_service_client_retry(
+                result = with_freeipa_service_client_retry(
                     cls.get_client,
                     lambda client: cls._rpc(
                         client,
@@ -106,7 +106,7 @@ class FreeIPAFASAgreement(_FreeIPAClientMixin):
                     f"Failed to list FAS agreements: {e}",
                     extra=current_exception_log_fields(),
                 )
-                if not _is_freeipa_availability_error(e):
+                if not is_freeipa_availability_error(e):
                     return []
                 # Callers gate actions on this list; an outage must not read as "no agreements".
                 agreements = state_cache.get(f"{cache_key}:last_known")
@@ -150,7 +150,7 @@ class FreeIPAFASAgreement(_FreeIPAClientMixin):
                 return _MISSING
 
         try:
-            result = _with_freeipa_service_client_retry(cls.get_client, show)
+            result = with_freeipa_service_client_retry(cls.get_client, show)
             if result == _MISSING:
                 cache.set(cache_key, _MISSING, timeout=_MISSING_CACHE_SECONDS)
                 return None
@@ -172,7 +172,7 @@ class FreeIPAFASAgreement(_FreeIPAClientMixin):
             params: dict[str, object] = {}
             if desc:
                 params["description"] = desc
-            _with_freeipa_service_client_retry(
+            with_freeipa_service_client_retry(
                 cls.get_client,
                 lambda client: cls._rpc(
                     client,
@@ -181,9 +181,9 @@ class FreeIPAFASAgreement(_FreeIPAClientMixin):
                     params,
                 ),
             )
-            _invalidate_agreements_list_cache()
+            invalidate_agreements_list_cache()
             # A lookup before the add may have cached the cn as missing.
-            _invalidate_agreement_cache(cn)
+            invalidate_agreement_cache(cn)
             return cls.get(cn) or cls(cn, {"cn": [cn], "description": [desc], "ipaenabledflag": ["TRUE"]})
         except Exception:
             logger.exception(
@@ -196,7 +196,7 @@ class FreeIPAFASAgreement(_FreeIPAClientMixin):
     def set_description(self, description: str | None) -> None:
         desc = description.strip() if description else ""
         try:
-            _with_freeipa_service_client_retry(
+            with_freeipa_service_client_retry(
                 self.get_client,
                 lambda client: self._rpc(
                     client,
@@ -205,8 +205,8 @@ class FreeIPAFASAgreement(_FreeIPAClientMixin):
                     {"description": desc},
                 ),
             )
-            _invalidate_agreement_cache(self.cn)
-            _invalidate_agreements_list_cache()
+            invalidate_agreement_cache(self.cn)
+            invalidate_agreements_list_cache()
             self.description = desc
         except Exception:
             logger.exception(
@@ -219,17 +219,17 @@ class FreeIPAFASAgreement(_FreeIPAClientMixin):
     def set_enabled(self, enabled: bool) -> None:
         try:
             if enabled:
-                _with_freeipa_service_client_retry(
+                with_freeipa_service_client_retry(
                     self.get_client,
                     lambda client: self._rpc(client, "fasagreement_enable", [self.cn], {}),
                 )
             else:
-                _with_freeipa_service_client_retry(
+                with_freeipa_service_client_retry(
                     self.get_client,
                     lambda client: self._rpc(client, "fasagreement_disable", [self.cn], {}),
                 )
-            _invalidate_agreement_cache(self.cn)
-            _invalidate_agreements_list_cache()
+            invalidate_agreement_cache(self.cn)
+            invalidate_agreements_list_cache()
             self.enabled = bool(enabled)
         except Exception:
             logger.exception(
@@ -250,8 +250,8 @@ class FreeIPAFASAgreement(_FreeIPAClientMixin):
             action=action,
             subject=f"agreement={self.cn} {kind}={name}",
         )
-        _invalidate_agreement_cache(self.cn)
-        _invalidate_agreements_list_cache()
+        invalidate_agreement_cache(self.cn)
+        invalidate_agreements_list_cache()
 
         fresh = type(self).get(self.cn)
         if fresh is None:
@@ -284,12 +284,12 @@ class FreeIPAFASAgreement(_FreeIPAClientMixin):
 
     def delete(self) -> None:
         try:
-            _with_freeipa_service_client_retry(
+            with_freeipa_service_client_retry(
                 self.get_client,
                 lambda client: self._rpc(client, "fasagreement_del", [self.cn], {}),
             )
-            _invalidate_agreement_cache(self.cn)
-            _invalidate_agreements_list_cache()
+            invalidate_agreement_cache(self.cn)
+            invalidate_agreements_list_cache()
         except exceptions.Denied as e:
             msg = str(e)
             if "Not allowed to delete User Agreement with linked groups" not in msg:
@@ -305,19 +305,19 @@ class FreeIPAFASAgreement(_FreeIPAClientMixin):
                 self.cn,
             )
 
-            _invalidate_agreement_cache(self.cn)
+            invalidate_agreement_cache(self.cn)
             fresh = self.get(self.cn) or self
             for group_cn in list(fresh.groups):
                 fresh.remove_group(group_cn)
             for username in list(fresh.users):
                 fresh.remove_user(username)
 
-            _with_freeipa_service_client_retry(
+            with_freeipa_service_client_retry(
                 self.get_client,
                 lambda client: self._rpc(client, "fasagreement_del", [self.cn], {}),
             )
-            _invalidate_agreement_cache(self.cn)
-            _invalidate_agreements_list_cache()
+            invalidate_agreement_cache(self.cn)
+            invalidate_agreements_list_cache()
         except Exception:
             logger.exception(
                 "Failed to delete FAS agreement cn=%s",

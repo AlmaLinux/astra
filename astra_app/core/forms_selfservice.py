@@ -20,7 +20,7 @@ from core.forms_security import (
     make_password_confirmation_field,
     make_password_field,
 )
-from core.ipa_user_attrs import _split_list_field
+from core.ipa_user_attrs import split_list_field
 from core.models import AccountDeletionRequest, MembershipTerminationFeedback
 from core.text import normalize_str
 
@@ -187,7 +187,7 @@ class FasProfileCleanMixin:
     @classmethod
     def _validate_multivalued_maxlen(cls, value: str, *, field_label: str, maxlen: int) -> str:
         normalized: list[str] = []
-        for item in (i.strip() for i in _split_list_field(value)):
+        for item in (i.strip() for i in split_list_field(value)):
             if not item:
                 continue
             if len(item) > maxlen:
@@ -199,7 +199,7 @@ class FasProfileCleanMixin:
     def _validate_gpg_key_ids(cls, value: str) -> str:
         # Matches baseruserfas: Str("fasgpgkeyid*", minlength=16, maxlength=40)
         normalized: list[str] = []
-        for item in (i.strip() for i in _split_list_field(value)):
+        for item in (i.strip() for i in split_list_field(value)):
             if not item:
                 continue
             if len(item) < 16 or len(item) > 40:

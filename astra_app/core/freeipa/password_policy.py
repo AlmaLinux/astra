@@ -2,7 +2,7 @@ import logging
 
 from django.core.cache import cache
 
-from core.freeipa.client import _with_freeipa_service_client_retry
+from core.freeipa.client import with_freeipa_service_client_retry
 from core.freeipa.user import FreeIPAUser
 from core.logging_extras import current_exception_log_fields
 
@@ -24,7 +24,7 @@ def password_min_length(username: str | None = None) -> int | None:
         return cached
 
     try:
-        policy = _with_freeipa_service_client_retry(
+        policy = with_freeipa_service_client_retry(
             FreeIPAUser.get_client,
             lambda client: client.pwpolicy_show(o_user=username),
         )["result"]

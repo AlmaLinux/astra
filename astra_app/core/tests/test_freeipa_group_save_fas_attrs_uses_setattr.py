@@ -41,11 +41,11 @@ class FreeIPAGroupSaveFASAttrsTests(SimpleTestCase):
 
         with (
             patch(
-                "core.freeipa.group._with_freeipa_service_client_retry",
+                "core.freeipa.group.with_freeipa_service_client_retry",
                 side_effect=lambda _get_client, fn: fn(fake_client),
             ),
-            patch("core.freeipa.group._invalidate_group_cache"),
-            patch("core.freeipa.group._invalidate_groups_list_cache"),
+            patch("core.freeipa.group.invalidate_group_cache"),
+            patch("core.freeipa.group.invalidate_groups_list_cache"),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=group),
         ):
             # Should not raise UnknownOption.
@@ -81,11 +81,11 @@ class FreeIPAGroupSaveFASAttrsTests(SimpleTestCase):
 
         with (
             patch(
-                "core.freeipa.group._with_freeipa_service_client_retry",
+                "core.freeipa.group.with_freeipa_service_client_retry",
                 side_effect=lambda _get_client, fn: fn(fake_client),
             ),
-            patch("core.freeipa.group._invalidate_group_cache"),
-            patch("core.freeipa.group._invalidate_groups_list_cache"),
+            patch("core.freeipa.group.invalidate_group_cache"),
+            patch("core.freeipa.group.invalidate_groups_list_cache"),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=group),
         ):
             group.save()
