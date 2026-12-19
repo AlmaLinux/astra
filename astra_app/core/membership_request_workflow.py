@@ -169,6 +169,20 @@ def _resolve_approval_template_name(
     return settings.MEMBERSHIP_REQUEST_APPROVED_EMAIL_TEMPLATE_NAME
 
 
+def lock_membership_request(pk: int) -> MembershipRequest:
+    """Re-read a request under a row lock.
+
+    Callers must be inside a transaction and check status on the returned row, not on
+    the instance they were handed, which may be stale.
+    """
+
+    return (
+        MembershipRequest.objects.select_related("membership_type", "requested_organization")
+        .select_for_update(of=("self",))
+        .get(pk=pk)
+    )
+
+
 def _try_add_note(
     *,
     membership_request: MembershipRequest,
@@ -810,11 +824,7 @@ def approve_membership_request(
     (None: keep a same-tier waiver); changing them requires *dues_reason*.
     """
 
-    membership_request = (
-        MembershipRequest.objects.select_related("membership_type", "requested_organization")
-        .select_for_update(of=("self",))
-        .get(pk=membership_request.pk)
-    )
+    membership_request = lock_membership_request(membership_request.pk)
     membership_type = membership_request.membership_type
     decided = decided_at or timezone.now()
     log_prefix = "approve_membership_request"
@@ -976,11 +986,7 @@ def reject_membership_request(
     send_rejected_email: bool,
     decided_at: datetime.datetime | None = None,
 ) -> tuple[MembershipLog, Exception | None]:
-    membership_request = (
-        MembershipRequest.objects.select_related("membership_type", "requested_organization")
-        .select_for_update(of=("self",))
-        .get(pk=membership_request.pk)
-    )
+    membership_request = lock_membership_request(membership_request.pk)
     membership_type = membership_request.membership_type
     decided = decided_at or timezone.now()
     log_prefix = "reject_membership_request"
@@ -1069,11 +1075,7 @@ def ignore_membership_request(
     actor_username: str,
     decided_at: datetime.datetime | None = None,
 ) -> MembershipLog:
-    membership_request = (
-        MembershipRequest.objects.select_related("membership_type", "requested_organization")
-        .select_for_update(of=("self",))
-        .get(pk=membership_request.pk)
-    )
+    membership_request = lock_membership_request(membership_request.pk)
     decided = decided_at or timezone.now()
     log_prefix = "ignore_membership_request"
 
@@ -1113,11 +1115,7 @@ def reopen_ignored_membership_request(
     Raises ValidationError if the request is not ignored, or if another
     open request already exists for the same target + membership type.
     """
-    membership_request = (
-        MembershipRequest.objects.select_related("membership_type", "requested_organization")
-        .select_for_update(of=("self",))
-        .get(pk=membership_request.pk)
-    )
+    membership_request = lock_membership_request(membership_request.pk)
     if membership_request.status != MembershipRequest.Status.ignored:
         raise ValidationError("Only ignored requests can be reopened")
 
@@ -1172,11 +1170,7 @@ def put_membership_request_on_hold(
     - pending -> on_hold
     """
 
-    membership_request = (
-        MembershipRequest.objects.select_related("membership_type", "requested_organization")
-        .select_for_update(of=("self",))
-        .get(pk=membership_request.pk)
-    )
+    membership_request = lock_membership_request(membership_request.pk)
     membership_type = membership_request.membership_type
     now = held_at or timezone.now()
     log_prefix = "put_membership_request_on_hold"
@@ -1274,11 +1268,7 @@ def resubmit_membership_request(
 ) -> MembershipLog:
     """Update a request's answers and move it from on-hold back to pending."""
 
-    membership_request = (
-        MembershipRequest.objects.select_related("membership_type")
-        .select_for_update(of=("self",))
-        .get(pk=membership_request.pk)
-    )
+    membership_request = lock_membership_request(membership_request.pk)
 
     if membership_request.status != MembershipRequest.Status.on_hold:
         raise ValidationError("Only on-hold requests can be resubmitted")
@@ -1341,6 +1331,7 @@ def resubmit_membership_request(
     return log
 
 
+@transaction.atomic
 def rescind_membership_request(
     *,
     membership_request: MembershipRequest,
@@ -1349,6 +1340,7 @@ def rescind_membership_request(
 ) -> MembershipLog:
     """Allow the requester to rescind a pending request."""
 
+    membership_request = lock_membership_request(membership_request.pk)
     now = rescinded_at or timezone.now()
 
     if membership_request.status not in MembershipRequest.OPEN_STATUSES:

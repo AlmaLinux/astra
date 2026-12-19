@@ -5,6 +5,7 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 
 from core.membership_notes import add_note
+from core.membership_request_workflow import lock_membership_request
 from core.models import MembershipRequest
 
 
@@ -73,7 +74,7 @@ def reset_rejected_membership_request_to_pending(
         )
 
     with transaction.atomic():
-        current_request = MembershipRequest.objects.select_for_update(of=("self",)).get(pk=membership_request.pk)
+        current_request = lock_membership_request(membership_request.pk)
         if current_request.status != MembershipRequest.Status.rejected:
             raise ValidationError("Only rejected requests can be reset to pending")
 

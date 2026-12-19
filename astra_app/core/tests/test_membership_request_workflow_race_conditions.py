@@ -12,9 +12,17 @@ from core.membership_request_workflow import (
     put_membership_request_on_hold,
     reject_membership_request,
     reopen_ignored_membership_request,
+    rescind_membership_request,
     resubmit_membership_request,
 )
-from core.models import Membership, MembershipRequest, MembershipType, MembershipTypeCategory, Organization
+from core.models import (
+    Membership,
+    MembershipLog,
+    MembershipRequest,
+    MembershipType,
+    MembershipTypeCategory,
+    Organization,
+)
 
 
 class MembershipRequestWorkflowRaceConditionTests(TestCase):
@@ -133,6 +141,29 @@ class MembershipRequestWorkflowRaceConditionTests(TestCase):
                 membership_request=stale_request,
                 actor_username="reviewer",
             )
+
+    def test_rescind_rechecks_status_from_db_for_stale_request(self) -> None:
+        membership_request = MembershipRequest.objects.create(
+            requested_username="alice",
+            membership_type_id="individual",
+            status=MembershipRequest.Status.pending,
+        )
+        stale_request = membership_request
+        MembershipRequest.objects.filter(pk=membership_request.pk).update(status=MembershipRequest.Status.approved)
+
+        with self.assertRaisesMessage(ValidationError, "Only pending or on-hold requests can be rescinded"):
+            rescind_membership_request(
+                membership_request=stale_request,
+                actor_username="alice",
+            )
+
+        membership_request.refresh_from_db()
+        self.assertEqual(membership_request.status, MembershipRequest.Status.approved)
+        self.assertFalse(
+            MembershipLog.objects.filter(
+                membership_request=membership_request, action=MembershipLog.Action.rescinded
+            ).exists()
+        )
 
     def test_put_on_hold_rechecks_status_from_db_for_stale_request(self) -> None:
         membership_request = MembershipRequest.objects.create(
