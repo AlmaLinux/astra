@@ -1,0 +1,11 @@
+[Unit]
+Description=Run Astra bulk mail runs (Send Mail, election emails, invitation resends) frequently
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=5s
+AccuracySec=1s
+Unit=astra-manage@process_mail_runs.service
+
+[Install]
+WantedBy=timers.target

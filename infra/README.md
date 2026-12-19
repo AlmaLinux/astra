@@ -290,6 +290,18 @@ restarting or crash-looping instance doesn't stop the jobs.
 | `astra-operations-daily.timer` | `operations_daily` | 00:01 daily |
 | `astra-operations-weekly.timer` | `operations_weekly` | Wednesdays 00:05 |
 | `astra-send-queued-mail.timer` | `send_queued_mail` | 10 s after each run finishes |
+| `astra-process-mail-runs.timer` | `process_mail_runs` | 5 s after each run finishes |
+
+`process_mail_runs` renders the emails of bulk runs (Send Mail, election start and reminders, invitation
+resends) into the mail queue that `send_queued_mail` then delivers. Runs are stored in the database, so a
+deploy or crash only pauses one: the next tick carries on from the recipients still pending. Without this
+timer a bulk run never starts, and the progress dialog stays at 0%. On an existing host install it by hand:
+
+```bash
+sudo install -m 0644 infra/systemd/astra-process-mail-runs.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now astra-process-mail-runs.timer
+```
 
 Everything a job prints lands in the journal under the tag `astra-<command>`:
 
@@ -305,8 +317,8 @@ tagged `astra-manage`. There is no heartbeat or external alert; to notify someon
 configured, so check it after a reboot before assuming a job never ran.
 
 `operations_daily` also runs `clearsessions` and `cleanup_mail` (not in dry runs): sent mail, its logs and
-its attachments are deleted after `MAIL_RETENTION_DAYS` (default 500). Keep that longer than the longest
-election, because an open election's credential mails drive its start/resend de-duplication.
+its attachments are deleted after `MAIL_RETENTION_DAYS` (default 500), together with the bulk mail runs
+(`cleanup_mail_runs`) that queued them.
 
 ### Moving an existing host from cron to timers
 

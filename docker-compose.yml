@@ -60,8 +60,13 @@ services:
       context: .
       target: dev
     # createcachetable is idempotent; it creates cache tables added since the dev database was
-    # made (dev doesn't auto-migrate), such as the "state" cache.
-    command: sh -c "python manage.py createcachetable && python manage.py runserver 0.0.0.0:8000"
+    # made (dev doesn't auto-migrate), such as the "state" cache. The background loop stands in
+    # for the astra-process-mail-runs systemd timer, which delivers bulk mail runs (Send Mail,
+    # election start and reminders, invitation resends); the E2E stack inherits it from here.
+    command: >
+      sh -c "python manage.py createcachetable &&
+      { (while true; do python manage.py process_mail_runs; sleep 2; done) &
+      exec python manage.py runserver 0.0.0.0:8000; }"
     volumes:
       - .:/app:z
       - ./rekor-signing-key.pem:/run/secrets/rekor-signing-key.pem:ro,z

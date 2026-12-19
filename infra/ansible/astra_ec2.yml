@@ -43,6 +43,7 @@
       - astra-operations-daily.timer
       - astra-operations-weekly.timer
       - astra-send-queued-mail.timer
+      - astra-process-mail-runs.timer
   handlers:
     # One instance at a time, waiting for /readyz in between, so env changes don't take the site down.
     - name: Restart astra apps
