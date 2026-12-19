@@ -10,8 +10,8 @@ from dataclasses import asdict
 
 from django.http import HttpRequest, JsonResponse
 
-from core import mail_progress
-from core.mail_progress import MailRunKind
+from core import mail_runs
+from core.models import MailRunKind
 from core.permissions import ASTRA_ADD_MEMBERSHIP, ASTRA_ADD_SEND_MAIL, _has_permission
 from core.views_utils import get_username, json_error, json_get_only, json_post_only
 
@@ -43,7 +43,7 @@ def mail_progress_api(request: HttpRequest) -> JsonResponse:
         return resolved
     username, kind = resolved
 
-    progress = mail_progress.read(scope=username, kind=kind)
+    progress = mail_runs.read(scope=username, kind=kind)
     return JsonResponse({"ok": True, "mail_progress": asdict(progress) if progress is not None else None})
 
 
@@ -55,5 +55,5 @@ def mail_progress_ack_api(request: HttpRequest) -> JsonResponse:
         return resolved
     username, kind = resolved
 
-    mail_progress.forget(scope=username, kind=kind)
+    mail_runs.acknowledge(scope=username, kind=kind)
     return JsonResponse({"ok": True, "mail_progress": None})

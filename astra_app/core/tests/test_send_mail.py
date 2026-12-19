@@ -8,13 +8,18 @@ from django.conf import settings
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 
-from core import mail_progress
+from core import mail_runs
 from core.freeipa.client import clear_current_viewer_username, set_current_viewer_username
 from core.freeipa.user import FreeIPAUser
-from core.mail_progress import MailRunKind, MailRunProgress
-from core.models import AccountInvitation, AccountInvitationSend, FreeIPAPermissionGrant, Organization
+from core.mail_runs import MailRunProgress
+from core.models import AccountInvitation, AccountInvitationSend, FreeIPAPermissionGrant, MailRunKind, Organization
 from core.permissions import ASTRA_ADD_SEND_MAIL
-from core.tests.utils_test_data import grant_permission, login_as_freeipa, patch_freeipa_users, run_inline
+from core.tests.utils_test_data import (
+    deliver_mail_runs_inline,
+    grant_permission,
+    login_as_freeipa,
+    patch_freeipa_users,
+)
 from core.views_send_mail import _CSV_SESSION_KEY, _PREVIEW_CONTEXT_SESSION_KEY, SendMailForm, _parse_csv_upload
 
 
@@ -48,8 +53,8 @@ class SendMailUrlHelperTests(SimpleTestCase):
 
 
 def _deliver_send_mail_inline(test_case) -> None:
-    """Run Send Mail delivery on the test connection instead of a worker thread."""
-    patcher = patch("core.mail_progress._spawn", side_effect=run_inline)
+    """Deliver Send Mail runs as soon as they are recorded instead of waiting for the timer."""
+    patcher = deliver_mail_runs_inline()
     patcher.start()
     test_case.addCleanup(patcher.stop)
 
@@ -65,7 +70,7 @@ class SendMailTests(TestCase):
         _deliver_send_mail_inline(self)
 
     def _send_mail_progress(self) -> MailRunProgress:
-        progress = mail_progress.read(scope="reviewer", kind=MailRunKind.send_mail)
+        progress = mail_runs.read(scope="reviewer", kind=MailRunKind.send_mail)
         self.assertIsNotNone(progress)
         return progress
 
@@ -112,7 +117,7 @@ class SendMailTests(TestCase):
 
         with (
             patch_freeipa_users(reviewer),
-            patch("core.views_send_mail.queue_composed_email") as queue_mock,
+            patch("core.mail_runner.queue_composed_email") as queue_mock,
         ):
             resp = self.client.post(
                 reverse("send-mail"),
@@ -129,7 +134,7 @@ class SendMailTests(TestCase):
 
         with (
             patch_freeipa_users(alice),
-            patch("core.views_send_mail.queue_composed_email") as queue_mock,
+            patch("core.mail_runner.queue_composed_email") as queue_mock,
         ):
             denied = [
                 self.client.post(reverse("api-send-mail-recipients"), data=data),
@@ -594,7 +599,7 @@ class SendMailTests(TestCase):
             patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
             patch("core.freeipa.user.FreeIPAUser.all", return_value=[]),
-            patch("core.views_send_mail.queue_composed_email") as queue_mock,
+            patch("core.mail_runner.queue_composed_email") as queue_mock,
         ):
             queue_mock.return_value = type("_QueuedEmail", (), {"id": 1})()
             resp = self.client.post(
@@ -627,7 +632,7 @@ class SendMailTests(TestCase):
             patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
             patch("core.freeipa.user.FreeIPAUser.all", return_value=[]),
-            patch("core.views_send_mail.queue_composed_email") as queue_mock,
+            patch("core.mail_runner.queue_composed_email") as queue_mock,
         ):
             resp = self.client.post(
                 reverse("api-send-mail-send"),
@@ -897,7 +902,7 @@ class SendMailTests(TestCase):
             patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
             patch("core.freeipa.user.FreeIPAUser.all", return_value=[]),
-            patch("core.views_send_mail.queue_composed_email") as queue_mock,
+            patch("core.mail_runner.queue_composed_email") as queue_mock,
         ):
             responses = [
                 self.client.post(reverse("api-send-mail-recipients"), data=data),
@@ -970,7 +975,7 @@ class SendMailTests(TestCase):
             patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
             patch("core.freeipa.user.FreeIPAUser.all", return_value=[]),
-            patch("core.views_send_mail.queue_composed_email") as queue_mock,
+            patch("core.mail_runner.queue_composed_email") as queue_mock,
         ):
             resp = self.client.post(
                 reverse("api-send-mail-send"),
@@ -1011,7 +1016,7 @@ class SendMailTests(TestCase):
             patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
             patch("core.freeipa.user.FreeIPAUser.all", return_value=[]),
-            patch("core.views_send_mail.queue_composed_email") as queue_mock,
+            patch("core.mail_runner.queue_composed_email") as queue_mock,
         ):
             queue_mock.return_value = type("_QueuedEmail", (), {"id": 1})()
             response = self.client.post(
@@ -1069,7 +1074,7 @@ class SendMailTests(TestCase):
             patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
             patch("core.freeipa.user.FreeIPAUser.all", return_value=[]),
-            patch("core.views_send_mail.queue_composed_email", side_effect=_queue_email),
+            patch("core.mail_runner.queue_composed_email", side_effect=_queue_email),
         ):
             response = self.client.post(
                 reverse("api-send-mail-send"),
@@ -1215,7 +1220,7 @@ class SendMailTests(TestCase):
             patch_freeipa_users(reviewer, alice),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=_FakeGroup()),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[_FakeGroup()]),
-            patch("core.views_send_mail.queue_composed_email") as queue_mock,
+            patch("core.mail_runner.queue_composed_email") as queue_mock,
         ):
             queue_mock.return_value = type("_QueuedEmail", (), {"id": 1})()
             resp = self.client.post(
@@ -1280,7 +1285,7 @@ class SendMailTests(TestCase):
             patch_freeipa_users(reviewer, alice),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=_FakeGroup()),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[_FakeGroup()]),
-            patch("core.views_send_mail.queue_composed_email") as queue_mock,
+            patch("core.mail_runner.queue_composed_email") as queue_mock,
         ):
             queue_mock.return_value = type("_QueuedEmail", (), {"id": 1})()
             resp = self.client.post(
@@ -1338,7 +1343,7 @@ class SendMailTests(TestCase):
             patch_freeipa_users(reviewer, alice),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=_FakeGroup()),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[_FakeGroup()]),
-            patch("core.views_send_mail.queue_composed_email") as queue_mock,
+            patch("core.mail_runner.queue_composed_email") as queue_mock,
         ):
             queue_mock.return_value = type("_QueuedEmail", (), {"id": 1})()
             resp = self.client.post(
@@ -1365,7 +1370,7 @@ class SendMailTests(TestCase):
         with (
             patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
-            patch("core.views_send_mail.queue_composed_email") as queue_mock,
+            patch("core.mail_runner.queue_composed_email") as queue_mock,
         ):
             queue_mock.return_value = type("_QueuedEmail", (), {"id": 1})()
             resp = self.client.post(
@@ -1393,7 +1398,7 @@ class SendMailTests(TestCase):
         with (
             patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
-            patch("core.views_send_mail.queue_composed_email") as queue_mock,
+            patch("core.mail_runner.queue_composed_email") as queue_mock,
         ):
             queue_mock.return_value = type("_QueuedEmail", (), {"id": 1})()
             resp = self.client.post(
@@ -1433,7 +1438,7 @@ class SendMailTests(TestCase):
 
         with (
             patch_freeipa_users(reviewer),
-            patch("core.views_send_mail.queue_composed_email") as queue_mock,
+            patch("core.mail_runner.queue_composed_email") as queue_mock,
             patch("django.core.files.storage.default_storage.open", return_value=io.BytesIO(png_bytes)),
         ):
             queue_mock.return_value = type("_QueuedEmail", (), {"id": 1})()
@@ -1473,7 +1478,7 @@ class SendMailTests(TestCase):
             patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
             patch(
-                "core.views_send_mail.queue_composed_email",
+                "core.mail_runner.queue_composed_email",
                 side_effect=[first_error, queued_email],
             ) as queue_mock,
         ):
@@ -1507,7 +1512,7 @@ class SendMailTests(TestCase):
         with (
             patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
-            patch("core.views_send_mail.queue_composed_email") as queue_composed_mock,
+            patch("core.mail_runner.queue_composed_email") as queue_composed_mock,
             patch("core.account_invitations.queue_templated_email", return_value=SimpleNamespace(id=777)),
         ):
             response = self.client.post(
@@ -1551,7 +1556,7 @@ class SendMailTests(TestCase):
         with (
             patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
-            patch("core.views_send_mail.queue_composed_email") as queue_composed_mock,
+            patch("core.mail_runner.queue_composed_email") as queue_composed_mock,
             patch("core.account_invitations.queue_templated_email", return_value=SimpleNamespace(id=777)) as queue_mock,
         ):
             response = self.client.post(
@@ -1642,7 +1647,7 @@ class SendMailTests(TestCase):
             patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
             patch("core.views_send_mail.allow_request", return_value=False),
-            patch("core.views_send_mail.queue_composed_email") as queue_composed_mock,
+            patch("core.mail_runner.queue_composed_email") as queue_composed_mock,
             patch("core.account_invitations.queue_templated_email") as queue_templated_mock,
         ):
             response = self.client.post(
@@ -1679,7 +1684,7 @@ class SendMailTests(TestCase):
         with (
             patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
-            patch("core.views_send_mail.queue_composed_email") as queue_composed_mock,
+            patch("core.mail_runner.queue_composed_email") as queue_composed_mock,
             patch("core.account_invitations.queue_templated_email") as queue_templated_mock,
         ):
             response = self.client.post(
@@ -1712,7 +1717,7 @@ class SendMailTests(TestCase):
         with (
             patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
-            patch("core.views_send_mail.queue_composed_email") as queue_composed_mock,
+            patch("core.mail_runner.queue_composed_email") as queue_composed_mock,
             patch("core.account_invitations.queue_templated_email") as queue_templated_mock,
         ):
             response = self.client.post(
@@ -1749,7 +1754,7 @@ class SendMailTests(TestCase):
             patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
             patch("core.freeipa.user.FreeIPAUser.all", return_value=[]),
-            patch("core.views_send_mail.queue_composed_email") as queue_composed_mock,
+            patch("core.mail_runner.queue_composed_email") as queue_composed_mock,
             patch("core.account_invitations.queue_templated_email") as queue_templated_mock,
         ):
             response = self.client.post(

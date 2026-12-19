@@ -3,7 +3,7 @@ import io
 import json
 import logging
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any, override
 
@@ -17,16 +17,15 @@ from django.http import HttpRequest, HttpResponse, JsonResponse, QueryDict
 from django.shortcuts import render
 from django.utils import timezone
 from django.views.decorators.http import require_safe
-from post_office.models import Email, EmailTemplate
+from post_office.models import EmailTemplate
 
-from core import mail_progress
+from core import mail_runs
 from core.account_invitations import send_organization_claim_invitation
 from core.email_context import system_email_context, user_email_context
 from core.form_payloads import form_errors_response, form_field_payload, form_payload
 from core.forms_base import StyledForm
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
-from core.logging_extras import current_exception_log_fields
 from core.mail_attachments import (
     MailAttachment,
     create_post_office_attachments,
@@ -35,10 +34,8 @@ from core.mail_attachments import (
     store_uploaded_mail_attachments,
     validate_mail_attachments,
 )
-from core.mail_delivery import MailDelivery, deliver_in_batches
-from core.mail_progress import MailRunKind
-from core.membership_notes import add_note
-from core.models import MembershipRequest, Organization
+from core.mail_runs import MailRunActive
+from core.models import MailRunKind, MembershipRequest, Organization
 from core.permissions import (
     ASTRA_ADD_SEND_MAIL,
     has_any_membership_permission,
@@ -48,7 +45,6 @@ from core.permissions import (
 )
 from core.rate_limit import allow_request
 from core.templated_email import (
-    queue_composed_email,
     render_templated_email_preview,
     render_templated_email_preview_response,
     sendable_email_templates,
@@ -993,6 +989,10 @@ def send_mail_send_api(request: HttpRequest) -> JsonResponse:
     # Checked last, so runs refused above don't use up the sender's budget.
     if len(deliverable) > settings.SEND_MAIL_CONFIRM_RECIPIENT_THRESHOLD and not form_data["confirm_large_run"]:
         return json_error(f"Confirm sending to {len(deliverable)} recipients to continue.", status=400)
+    # Also enforced by the database; checked here first so a refused double submit leaves no attachments behind.
+    running = mail_runs.read(scope=actor, kind=MailRunKind.send_mail)
+    if running is not None and running.state == "running":
+        return json_error("Your previous send is still in progress.", status=409)
     if not allow_request(
         scope="send_mail_run",
         key_parts=[actor],
@@ -1023,70 +1023,38 @@ def send_mail_send_api(request: HttpRequest) -> JsonResponse:
     post_office_attachments = create_post_office_attachments(attachments)
     discard_uploaded_mail_attachments(attachments)
 
-    # Emails that need a membership-request note once they have ids.
-    deferred_note_emails: list[object] = []
-
-    def _prepare(recipient: dict[str, str]) -> Email | None:
-        queued_email = queue_composed_email(
-            recipients=[recipient["email"]],
-            sender=settings.DEFAULT_FROM_EMAIL,
-            subject_source=subject,
-            text_source=text_content,
-            html_source=html_content,
-            context=recipient,
-            cc=cc,
-            bcc=bcc,
-            reply_to=reply_to,
-            priority="low",
-            commit=False,
+    try:
+        # Rendering one email per recipient takes minutes for a large list, so the runner
+        # does it off the request and the page follows its progress. Recipients without an
+        # address are rows too, so the totals cover everyone the list named.
+        mail_runs.start(
+            kind=MailRunKind.send_mail,
+            scope=actor,
+            actor=actor,
+            spec={
+                "subject": subject,
+                "html_content": html_content,
+                "text_content": text_content,
+                "cc": cc,
+                "bcc": bcc,
+                "reply_to": reply_to,
+                "attachment_ids": [attachment.pk for attachment in post_office_attachments],
+                "membership_request_id": membership_request.pk if membership_request is not None else None,
+                "email_kind": email_kind,
+            },
+            recipients=[
+                {
+                    "context": recipient,
+                    "note": note_recipient is not None
+                    and bool(recipient.get("email"))
+                    and _is_note_recipient(recipient, note_recipient),
+                }
+                for recipient in recipients
+            ],
         )
-
-        # Makes the mail store attributable to the sender even after log rotation.
-        queued_email.context = {"send_mail_actor": actor}
-        if note_recipient is not None and _is_note_recipient(recipient, note_recipient):
-            deferred_note_emails.append(queued_email)
-        return queued_email if isinstance(queued_email, Email) else None
-
-    def _add_pending_notes() -> None:
-        # Notes need the email ids, so they wait for the bulk insert.
-        for queued_email in deferred_note_emails:
-            try:
-                add_note(
-                    membership_request=membership_request,
-                    username=get_username(request),
-                    action={
-                        "type": "contacted",
-                        "kind": email_kind,
-                        "email_id": queued_email.id,
-                    },
-                )
-            except Exception:
-                logger.exception(
-                    "Send mail email-note failed membership_request_id=%s",
-                    raw_request_id,
-                    extra=current_exception_log_fields(),
-                )
-        deferred_note_emails.clear()
-
-    def _deliver(on_progress: Callable[[MailDelivery], None] | None) -> MailDelivery:
-        delivery = deliver_in_batches(
-            items=deliverable,
-            prepare=_prepare,
-            skipped=skipped,
-            on_progress=on_progress,
-            attachments=post_office_attachments,
-        )
-        _add_pending_notes()
-        return delivery
-
-    # Rendering one email per recipient takes minutes for a large list, so
-    # delivery runs off the request and the page follows its progress.
-    mail_progress.deliver_in_background(
-        scope=get_username(request) or "",
-        kind=MailRunKind.send_mail,
-        total=len(deliverable) + skipped,
-        deliver=_deliver,
-    )
+    except MailRunActive:
+        # Lost a race with a concurrent submit; the pre-check above covers the usual double click.
+        return json_error("Your previous send is still in progress.", status=409)
     if deliverable:
         request.session.pop(_CSV_SESSION_KEY, None)
         request.session.pop(_PREVIEW_CONTEXT_SESSION_KEY, None)

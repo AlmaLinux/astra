@@ -1,21 +1,27 @@
 
 import json
-from unittest.mock import patch
 
 from django.conf import settings
 from django.test import TestCase
 from django.urls import reverse
+from post_office.models import Email
 
 from core.freeipa.user import FreeIPAUser
 from core.models import FreeIPAPermissionGrant, MembershipRequest, Note
 from core.permissions import ASTRA_ADD_SEND_MAIL
-from core.tests.utils_test_data import ensure_membership_type, grant_permission, login_as_freeipa, patch_freeipa_users
+from core.tests.utils_test_data import (
+    deliver_mail_runs_inline,
+    ensure_membership_type,
+    grant_permission,
+    login_as_freeipa,
+    patch_freeipa_users,
+)
 
 
 class SendMailMembershipContactedNoteTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
-        patcher = patch("core.mail_progress._spawn", side_effect=lambda target, *, name: target())
+        patcher = deliver_mail_runs_inline()
         patcher.start()
         self.addCleanup(patcher.stop)
         grant_permission(
@@ -39,11 +45,7 @@ class SendMailMembershipContactedNoteTests(TestCase):
             "reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]}
         )
         login_as_freeipa(self.client, sender.username)
-        with (
-            patch_freeipa_users(sender, *extra_users),
-            patch("core.views_send_mail.queue_composed_email") as queue_mock,
-        ):
-            queue_mock.return_value = type("_QueuedEmail", (), {"id": 4242})()
+        with patch_freeipa_users(sender, *extra_users):
             resp = self.client.post(
                 reverse("api-send-mail-send"),
                 data={
@@ -57,7 +59,6 @@ class SendMailMembershipContactedNoteTests(TestCase):
             )
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.json(), {"ok": True, "sent": 1})
-        queue_mock.assert_called()
 
     @staticmethod
     def _user(username: str) -> FreeIPAUser:
@@ -74,7 +75,7 @@ class SendMailMembershipContactedNoteTests(TestCase):
                 username="reviewer",
                 action__type="contacted",
                 action__kind="custom",
-                action__email_id=4242,
+                action__email_id=Email.objects.get(to=["alice@example.com"]).pk,
             ).exists()
         )
 

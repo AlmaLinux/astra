@@ -15,7 +15,7 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from post_office.models import EmailTemplate
 
-from core import mail_progress
+from core import mail_runs
 from core.account_invitation_reconcile import persist_non_org_invitation_acceptance
 from core.account_invitations import (
     _send_account_invitation_email,
@@ -32,9 +32,8 @@ from core.account_invitations import (
 from core.form_payloads import form_errors_response
 from core.freeipa.user import FreeIPAEmailIndex
 from core.logging_extras import current_exception_log_fields
-from core.mail_delivery import MailDeliveryError, deliver_in_batches
-from core.mail_progress import MailRunKind, MailRunProgress
-from core.models import AccountInvitation, AccountInvitationSend
+from core.mail_runs import MailRunActive
+from core.models import AccountInvitation, AccountInvitationSend, MailRunKind
 from core.permissions import ASTRA_ADD_MEMBERSHIP, json_permission_required
 from core.rate_limit import allow_request
 from core.views_utils import (
@@ -425,47 +424,28 @@ def account_invitations_bulk_api(request: HttpRequest) -> JsonResponse:
         ):
             return json_error("Too many resend attempts. Try again shortly.", status=429)
 
-        invitations = list(
+        invitation_ids = list(
             AccountInvitation.objects.filter(
                 pk__in=selected_ids,
                 accepted_at__isnull=True,
                 dismissed_at__isnull=True,
-            )
+            ).values_list("pk", flat=True)
         )
-        now = timezone.now()
-
-        def _prepare(invitation: AccountInvitation) -> None:
-            result = _send_account_invitation_email(
-                invitation=invitation,
-                actor_username=username,
-                template_name=invitation.email_template_name,
-                now=now,
-            )
-            if result != "queued":
-                # The helper already recorded the failed send; surface it in
-                # the run totals rather than silently under-reporting.
-                raise MailDeliveryError(result)
 
         # Resending a full page of invitations queues hundreds of emails, so
-        # delivery runs off the request and reports progress.
-        mail_progress.deliver_in_background(
-            scope=username,
-            kind=MailRunKind.invitation_resend,
-            total=len(invitations),
-            deliver=lambda on_progress: deliver_in_batches(
-                items=invitations,
-                prepare=_prepare,
-                on_progress=on_progress,
-            ),
-        )
+        # the runner does it off the request and reports progress.
+        try:
+            run = mail_runs.start(
+                kind=MailRunKind.invitation_resend,
+                scope=username,
+                actor=username,
+                spec={},
+                recipients=[{"invitation_id": invitation_id} for invitation_id in invitation_ids],
+            )
+        except MailRunActive:
+            return json_error("Your previous resend is still in progress.", status=409)
 
-        return JsonResponse({
-            "ok": True,
-            "mail_progress": asdict(
-                mail_progress.read(scope=username, kind=MailRunKind.invitation_resend)
-                or MailRunProgress()
-            ),
-        })
+        return JsonResponse({"ok": True, "mail_progress": asdict(mail_runs.progress_of(run))})
 
     except Exception:
         logger.exception(

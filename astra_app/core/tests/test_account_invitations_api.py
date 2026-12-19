@@ -9,11 +9,13 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
+from core import mail_runs
 from core.freeipa.user import FreeIPAUser
-from core.models import AccountInvitation, AccountInvitationSend, FreeIPAPermissionGrant, Organization
+from core.models import AccountInvitation, AccountInvitationSend, FreeIPAPermissionGrant, MailRunKind, Organization
 from core.permissions import ASTRA_ADD_MEMBERSHIP
 from core.tests.utils_test_data import (
     camel_case_key_paths,
+    deliver_mail_runs_inline,
     ensure_core_categories,
     grant_permission,
     login_as_freeipa,
@@ -728,7 +730,7 @@ class AccountInvitationsApiTests(TestCase):
 
         with (
             patch_freeipa_users(self._committee_user()),
-            patch("core.mail_progress._spawn", side_effect=lambda target, *, name: target()),
+            deliver_mail_runs_inline(),
             patch(
                 "core.views_invitations_api.find_account_invitation_matches",
                 side_effect=AssertionError("bulk resend should not run acceptance precheck"),
@@ -753,9 +755,9 @@ class AccountInvitationsApiTests(TestCase):
         payload = response.json()
         self.assertTrue(payload["ok"])
         self.assertNotIn("message", payload)
-        # Delivery runs in the background and reports through a progress record.
-        self.assertEqual(payload["mail_progress"]["emailed"], 1)
-        self.assertEqual(payload["mail_progress"]["failures"], 0)
+        # Delivery runs in the background; the response carries the run as recorded.
+        self.assertEqual(payload["mail_progress"]["total"], 1)
+        self.assertEqual(mail_runs.read(scope="committee", kind=MailRunKind.invitation_resend).emailed, 1)
         invitation.refresh_from_db()
         self.assertIsNone(invitation.accepted_at)
         self.assertEqual(invitation.sends.filter(result=AccountInvitationSend.Result.queued).count(), 1)

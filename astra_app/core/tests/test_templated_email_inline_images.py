@@ -214,8 +214,10 @@ class TemplatedEmailInlineImagesTests(TestCase):
         from django.test.utils import CaptureQueriesContext
         from post_office.models import Attachment, EmailTemplate
 
-        from core.mail_delivery import deliver_in_batches
-        from core.templated_email import EMAIL_LAYOUT_TEMPLATE_NAME, queue_composed_email
+        from core import mail_runs
+        from core.mail_runner import process_mail_runs
+        from core.models import MailRunKind
+        from core.templated_email import EMAIL_LAYOUT_TEMPLATE_NAME
 
         # A migration seeds the layout; replace its HTML with one that has a single logo image.
         EmailTemplate.objects.filter(name=EMAIL_LAYOUT_TEMPLATE_NAME).update(
@@ -226,16 +228,26 @@ class TemplatedEmailInlineImagesTests(TestCase):
             "<img src=\"{% inline_image 'mail-images/banner.png' %}\" />{% endblock %}"
         )
 
-        def _prepare(address: str):
-            return queue_composed_email(
-                recipients=[address],
-                sender="noreply@example.com",
-                subject_source="Hello",
-                text_source="Hi",
-                html_source=child,
-                context={},
-                commit=False,
-            )
+        mail_runs.start(
+            kind=MailRunKind.send_mail,
+            scope="operator",
+            actor="operator",
+            spec={
+                "subject": "Hello",
+                "html_content": child,
+                "text_content": "Hi",
+                "cc": [],
+                "bcc": [],
+                "reply_to": [],
+                "attachment_ids": [],
+                "membership_request_id": None,
+                "email_kind": "",
+            },
+            recipients=[
+                {"context": {"email": address}, "note": False}
+                for address in ["a@example.com", "b@example.com", "c@example.com"]
+            ],
+        )
 
         with (
             patch(
@@ -245,11 +257,9 @@ class TemplatedEmailInlineImagesTests(TestCase):
             patch("post_office.models.Email.dispatch"),
             CaptureQueriesContext(connection) as queries,
         ):
-            delivery = deliver_in_batches(
-                items=["a@example.com", "b@example.com", "c@example.com"], prepare=_prepare
-            )
+            process_mail_runs()
 
-        self.assertEqual(delivery.emailed, 3)
+        self.assertEqual(mail_runs.read(scope="operator", kind=MailRunKind.send_mail).emailed, 3)
         self.assertEqual(
             sorted(call.args[0] for call in open_mock.call_args_list),
             ["mail-images/banner.png", "mail-images/logo.png"],
