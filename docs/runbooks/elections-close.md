@@ -32,8 +32,8 @@ The following are explicitly **not** scrubbed:
 
 | Category | Why retained |
 |---|---|
-| `Ballot` rows (ranking, hashes, chain) | Required for tally and the public cryptographic audit trail. At close, `Ballot.created_at` is truncated to its UTC date, so these rows no longer carry the exact submit time (see the runbook section "Ballot Privacy Model"). |
-| `AuditLogEntry` records | Audit log is append-only and retained in full for accountability. |
+| `Ballot` rows (ranking, hashes, chain) | Required for tally and the public cryptographic audit trail. At close, `Ballot.created_at` is truncated to its UTC date, so these rows no longer carry the exact submit time (see the runbook section "Ballot Privacy Model"). `Ballot.credential_public_id` is kept: anyone holding a copy of a voter's credential email can still find that voter's ballot rows after close. |
+| `AuditLogEntry` records | Audit log is append-only and retained for accountability; only the timestamps of `ballot_submitted` and `quorum_reached` rows are truncated to the UTC date. |
 
 The private `election_anonymized` audit event (visible only to admins) records:
 - `credentials_affected`: count of credentials affected by close-time credential cleanup.

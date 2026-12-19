@@ -412,6 +412,12 @@ class ElectionAuditLogPageTests(TestCase):
         ]
         self.assertEqual(sorted(item["ballots_count"] for item in summaries), [1, 3])
         self.assertNotIn("hash-", json.dumps(summaries))
+        # A day's item carries the date and count only: no per-ballot time, not even the first or last.
+        for item in summaries:
+            self.assertEqual(
+                set(item), {"timestamp", "event_type", "payload", "ballot_date", "ballots_count"}
+            )
+            self.assertEqual(item["timestamp"], f"{item['ballot_date']}T00:00:00+00:00")
 
     def test_audit_log_renders_election_closed_and_anonymized_events_prettily(self) -> None:
         login_as_freeipa(self.client, "viewer")

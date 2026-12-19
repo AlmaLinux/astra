@@ -76,7 +76,7 @@ Once started, the number of seats, quorum, eligible group, candidates (usernames
 4. If resend reports missing credentials, do not attempt out-of-band issuance. Investigate why the start transition did not create credentials and resolve before continuing operations.
 
 ### 5) Remind pending voters
-While the election is open, `Remind pending voters (N)` in the eligible voters card emails a credential reminder only to pending voters: those with no ballot yet. Astra shows how many voters that is, never which ones, and cannot be asked about a single voter. The option disappears at close, because anonymization removes the link between voters and ballots.
+While the election is open, `Remind pending voters (N)` in the eligible voters card emails a credential reminder only to pending voters: those with no ballot yet. Astra shows how many voters that is, never which ones, and cannot be asked about a single voter. The option disappears at close, because anonymization removes the usernames from the credentials. Anonymization does not remove `Ballot.credential_public_id`, so anyone who holds a copy of a voter's credential or receipt email can still find that voter's ballot after close.
 
 ## Rollback or abort guidance
 Starting an election cannot be "undone" cleanly:
