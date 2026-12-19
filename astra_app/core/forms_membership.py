@@ -3,6 +3,7 @@ import json
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import override
+from urllib.parse import urlsplit
 
 from django import forms
 from django.conf import settings
@@ -53,8 +54,38 @@ class _QuestionSpec:
         return (self.title, self.name, *self.csv_header_aliases, self.field_name, self.field_name.removeprefix("q_"))
 
 
+_WEB_PORTS = {80, 443}
+
+
+def http_url_authority_error(url: str) -> str | None:
+    """Return a category when the URL's host or port cannot be validated safely, else None.
+
+    URLValidator accepts hostnames that cannot be IDNA-encoded (they would crash the DNS
+    lookup) and any port (which would let applicants aim our requests at arbitrary services).
+    """
+    split = urlsplit(url)
+    try:
+        port = split.port
+    except ValueError:
+        # Unparseable ports are reported as invalid URLs by the callers' own parsing.
+        return None
+    if port is not None and port not in _WEB_PORTS:
+        return "invalid_port"
+    if split.hostname:
+        try:
+            split.hostname.encode("idna")
+        except UnicodeError:
+            return "invalid_hostname"
+    return None
+
+
+def _validate_http_url_authority(value: str) -> None:
+    if http_url_authority_error(value) is not None:
+        raise ValidationError("Enter a valid web address (hostname and port 80 or 443).", code="invalid")
+
+
 class _AssumedSchemeURLField(forms.URLField):
-    default_validators = [URLValidator(schemes=["http", "https"])]
+    default_validators = [URLValidator(schemes=["http", "https"]), _validate_http_url_authority]
 
     def __init__(
         self,

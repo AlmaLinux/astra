@@ -132,3 +132,45 @@ class MembershipMirrorValidationCommandTests(TestCase):
             call_command("membership_mirror_validation", "--fix")
 
         self.assertFalse(MirrorMembershipValidation.objects.filter(membership_request=closed_request).exists())
+
+    def test_unexpected_exception_in_one_row_does_not_stall_the_queue(self) -> None:
+        poisoned = self._create_mirror_request(username="poisoned")
+        healthy = self._create_mirror_request(username="healthy")
+        now = timezone.now()
+        poisoned_row = MirrorMembershipValidation.objects.create(
+            membership_request=poisoned,
+            status=MirrorMembershipValidation.Status.pending,
+            answer_fingerprint="a",
+            next_run_at=now - datetime.timedelta(hours=2),
+        )
+        healthy_row = MirrorMembershipValidation.objects.create(
+            membership_request=healthy,
+            status=MirrorMembershipValidation.Status.pending,
+            answer_fingerprint="b",
+            next_run_at=now - datetime.timedelta(hours=1),
+        )
+
+        def run(*, membership_request: MembershipRequest) -> ValidationOutcome:
+            if membership_request.pk == poisoned.pk:
+                raise ValueError("boom")
+            return self._fake_validation_outcome()
+
+        with patch("core.management.commands.membership_mirror_validation.run_validation", side_effect=run):
+            call_command("membership_mirror_validation")
+
+        poisoned_row.refresh_from_db()
+        healthy_row.refresh_from_db()
+        self.assertEqual(poisoned_row.status, MirrorMembershipValidation.Status.failed_retryable)
+        self.assertEqual(poisoned_row.attempt_count, 1)
+        self.assertEqual(healthy_row.status, MirrorMembershipValidation.Status.completed)
+
+        for _ in range(2):
+            MirrorMembershipValidation.objects.filter(pk=poisoned_row.pk).update(
+                next_run_at=now - datetime.timedelta(hours=1),
+            )
+            with patch("core.management.commands.membership_mirror_validation.run_validation", side_effect=run):
+                call_command("membership_mirror_validation")
+
+        poisoned_row.refresh_from_db()
+        self.assertEqual(poisoned_row.status, MirrorMembershipValidation.Status.failed_terminal)
+        self.assertEqual(poisoned_row.attempt_count, 3)

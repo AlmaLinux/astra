@@ -7,6 +7,7 @@ from django.utils import timezone
 from core.membership_constants import MembershipCategoryCode
 from core.mirror_membership_validation import (
     _CLOSED_MEMBERSHIP_REQUEST_STATUSES,
+    ValidationOutcome,
     build_validation_debug_lines,
     build_validation_note_content,
     claim_next_validation,
@@ -125,7 +126,16 @@ class Command(BaseCommand):
                 )
                 continue
 
-            outcome = run_validation(membership_request=validation.membership_request)
+            try:
+                outcome = run_validation(membership_request=validation.membership_request)
+            except Exception as exc:  # noqa: BLE001  one bad row must not stall the rest of the queue
+                logger.exception(f"mirror_validation.unexpected_error: {request_id}", extra={"request_id": request_id})
+                # Finalising as a retryable failure raises attempt_count, so the attempt cap ends the row.
+                outcome = ValidationOutcome(
+                    overall_status=MirrorMembershipValidation.Status.failed_retryable,
+                    result={"error": {"status": "internal_error", "detail": type(exc).__name__}},
+                    should_retry=True,
+                )
             note_content = finalize_validation(
                 validation=validation,
                 outcome=outcome,

@@ -18,6 +18,7 @@ from core.forms_membership import (
     MembershipRequestForm,
     _AnswerKind,
     _QuestionSpec,
+    http_url_authority_error,
 )
 from core.membership_constants import MembershipCategoryCode
 from core.membership_notes import CUSTOS, add_note
@@ -29,6 +30,7 @@ _MAX_ATTEMPTS = 3
 _CLAIM_LEASE = datetime.timedelta(minutes=5)
 _MIRROR_STALE_AFTER = datetime.timedelta(hours=24)
 _TIMESTAMP_CONTENT_READ_LIMIT_BYTES = 256
+_GITHUB_DIFF_READ_LIMIT_BYTES = 2 * 1024 * 1024
 _TIMESTAMP_FILENAME = "TIME"
 _TIMESTAMP_PATH_PREFIXES = (
     "/almalinux",
@@ -137,7 +139,12 @@ class _BoundHTTPResponse:
             self._pool.close()
 
     def read(self, amt: int | None = None, decode_content: bool = False) -> bytes:
-        return self._response.read(amt, decode_content=decode_content)
+        try:
+            return self._response.read(amt, decode_content=decode_content)
+        except (urllib3.exceptions.HTTPError, OSError) as exc:
+            # The mirror controls the body, so a bogus Content-Encoding or a stalled read
+            # must surface as a retryable request error, not escape the validation run.
+            raise _coerce_transport_exception(exc) from exc
 
 
 def is_mirror_membership_request(membership_request: MembershipRequest) -> bool:
@@ -705,6 +712,12 @@ def _validate_timestamp_files(url: str) -> dict[str, object]:
                     "detail": f"timestamp_http_{response.status_code}",
                     "checked_urls": checked_urls,
                 }
+        except requests.exceptions.RequestException as exc:
+            return {
+                "status": "retryable_failure",
+                "detail": _request_error_category(exc),
+                "checked_urls": checked_urls,
+            }
         finally:
             response.close()
 
@@ -813,13 +826,14 @@ def _validate_github_reference(
                         **expected_result,
                     }
 
+                diff_text = _read_bounded_text(diff_response, _GITHUB_DIFF_READ_LIMIT_BYTES)
                 escaped_expected_file_path = re.escape(expected_file_path)
                 matches_expected_file = re.search(
                     rf"(?m)^\+\+\+ b/{escaped_expected_file_path}$",
-                    diff_response.text,
+                    diff_text,
                 ) is not None or re.search(
                     rf"(?m)^diff --git a/{escaped_expected_file_path} b/{escaped_expected_file_path}$",
-                    diff_response.text,
+                    diff_text,
                 ) is not None
                 if matches_expected_file:
                     return {
@@ -835,6 +849,14 @@ def _validate_github_reference(
                     "expected_file_status": "missing",
                     "diff_url": diff_url,
                     "diff_http_status": int(diff_response.status_code),
+                    **expected_result,
+                }
+            except requests.exceptions.RequestException as exc:
+                return {
+                    "status": "retryable_upstream_failure",
+                    "detail": _request_error_category(exc),
+                    "url": normalized,
+                    "diff_url": diff_url,
                     **expected_result,
                 }
             finally:
@@ -865,6 +887,18 @@ def _validate_github_reference(
         }
     finally:
         response.close()
+
+
+def _read_bounded_text(response: requests.Response, limit: int) -> str:
+    """Read at most `limit` bytes of a streamed response so a huge body cannot exhaust memory."""
+    chunks: list[bytes] = []
+    size = 0
+    for chunk in response.iter_content(chunk_size=64 * 1024):
+        chunks.append(chunk)
+        size += len(chunk)
+        if size >= limit:
+            break
+    return b"".join(chunks)[:limit].decode("utf-8", errors="replace")
 
 
 def _validate_almalinux_mirror_network_registration(url: str) -> dict[str, object]:
@@ -931,6 +965,9 @@ def _normalize_http_url(url: str) -> str:
     split = urlsplit(str(url or "").strip())
     if split.scheme not in _ALLOWED_SCHEMES or not split.netloc:
         raise MalformedMirrorAnswerError(category="invalid_http_url")
+    authority_error = http_url_authority_error(split.geturl())
+    if authority_error is not None:
+        raise MalformedMirrorAnswerError(category=authority_error)
     return urlunsplit((split.scheme, _sanitized_authority(split), split.path.rstrip("/"), "", ""))
 
 
@@ -963,6 +1000,9 @@ def _resolve_public_ip_addresses(url: str) -> tuple[str, ...]:
         address_info = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
     except socket.gaierror:
         raise InaccessibleMirrorTargetError(category="dns_lookup_failed") from None
+    except UnicodeError:
+        # getaddrinfo IDNA-encodes the name first; over-long labels fail there, not as gaierror.
+        raise MalformedMirrorAnswerError(category="invalid_hostname") from None
 
     addresses: list[str] = []
     for family, _socktype, _proto, _canonname, sockaddr in address_info:
@@ -970,15 +1010,10 @@ def _resolve_public_ip_addresses(url: str) -> tuple[str, ...]:
             continue
         address = sockaddr[0]
         ip = ipaddress.ip_address(address)
-        # DNS resolution is the trust boundary for outbound validation.
-        if (
-            ip.is_private
-            or ip.is_loopback
-            or ip.is_link_local
-            or ip.is_multicast
-            or ip.is_reserved
-            or ip.is_unspecified
-        ):
+        # DNS resolution is the trust boundary for outbound validation. is_global also
+        # excludes ranges the individual flags miss, such as carrier-grade NAT 100.64.0.0/10
+        # (multicast can still count as global).
+        if not ip.is_global or ip.is_multicast:
             logger.debug("mirror_validation.unsafe_target host=%s resolved_to=%s", hostname, address)
             raise UnsafeMirrorTargetError(category="unsafe_target")
         addresses.append(address)

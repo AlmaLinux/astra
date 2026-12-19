@@ -1,28 +1,36 @@
 import datetime
 import socket
+from collections.abc import Iterator
 from typing import override
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
 import requests
+import urllib3
 from django.core.exceptions import ValidationError
 from django.core.management import CommandError, call_command
 from django.test import TestCase
 from django.utils import timezone
 
 from core import signals as astra_signals
+from core.forms_membership import _AssumedSchemeURLField
 from core.membership_notes import CUSTOS
 from core.membership_request_workflow import record_membership_request_created, resubmit_membership_request
 from core.mirror_membership_validation import (
     InaccessibleMirrorTargetError,
+    MalformedMirrorAnswerError,
     UnsafeMirrorTargetError,
     ValidationOutcome,
+    _BoundHTTPResponse,
     _describe_github_result,
     _parse_mirror_timestamp_value,
+    _resolve_public_ip_addresses,
     _sanitize_timestamp_url_for_storage,
     _timestamp_candidate_urls,
     _validate_almalinux_mirror_network_registration,
+    _validate_domain,
     _validate_github_reference,
+    _validate_timestamp_files,
     build_validation_note_content,
     finalize_validation,
     mirror_answers_fingerprint,
@@ -54,6 +62,10 @@ class _FakeResponse:
         if amt is None or amt < 0:
             return self._body
         return self._body[:amt]
+
+    def iter_content(self, chunk_size: int = 1) -> Iterator[bytes]:
+        for start in range(0, len(self._body), chunk_size):
+            yield self._body[start : start + chunk_size]
 
     def close(self) -> None:
         return None
@@ -1029,7 +1041,7 @@ class MirrorMembershipValidationTests(TestCase):
     def test_command_redacts_userinfo_from_stored_mirror_urls_and_notes(self) -> None:
         membership_request = self._create_user_request(
             responses=self._mirror_responses(
-                domain="https://user:secret@mirror.example.org:8443/private/token123/?token=secret",
+                domain="https://user:secret@mirror.example.org:443/private/token123/?token=secret",
             ),
         )
         with self.captureOnCommitCallbacks(execute=True):
@@ -1039,11 +1051,11 @@ class MirrorMembershipValidationTests(TestCase):
                 send_submitted_email=False,
             )
 
-        sanitized_domain_url = "https://mirror.example.org:8443"
-        sanitized_timestamp_url = "https://mirror.example.org:8443/almalinux/TIME"
-        checked_domain_url = "https://mirror.example.org:8443/private/token123"
-        checked_root_timestamp_url = "https://mirror.example.org:8443/TIME"
-        checked_timestamp_url = "https://mirror.example.org:8443/almalinux/TIME"
+        sanitized_domain_url = "https://mirror.example.org:443"
+        sanitized_timestamp_url = "https://mirror.example.org:443/almalinux/TIME"
+        checked_domain_url = "https://mirror.example.org:443/private/token123"
+        checked_root_timestamp_url = "https://mirror.example.org:443/TIME"
+        checked_timestamp_url = "https://mirror.example.org:443/almalinux/TIME"
 
         def bound_http_get(url: str) -> _FakeResponse:
             if url == checked_domain_url:
@@ -1052,7 +1064,7 @@ class MirrorMembershipValidationTests(TestCase):
                 return _FakeResponse(status_code=404)
             if url == checked_timestamp_url:
                 return _FakeResponse(status_code=200, body=self._alma_timestamp_text(age=datetime.timedelta(hours=2)))
-            if url == "https://mirror.example.org:8443/almalinux-kitten/TIME":
+            if url == "https://mirror.example.org:443/almalinux-kitten/TIME":
                 return _FakeResponse(status_code=404)
             return _FakeResponse(status_code=404)
 
@@ -1207,6 +1219,86 @@ class MirrorMembershipValidationTests(TestCase):
         note = Note.objects.get(membership_request=membership_request, username=CUSTOS)
         self.assertIn("unsafe target", note.content)
         self.assertNotIn("192.168.10.50", note.content)
+
+    def test_undecodable_idna_domain_is_malformed_and_never_reaches_the_network(self) -> None:
+        # 58 CJK characters pass URLValidator but exceed the 63-byte IDNA label limit.
+        domain = f"https://{'\u4e2d' * 58}.com"
+
+        with patch("core.mirror_membership_validation.socket.getaddrinfo", autospec=True) as getaddrinfo:
+            result = _validate_domain(domain)
+
+        self.assertEqual(result["status"], "malformed")
+        getaddrinfo.assert_not_called()
+
+    def test_resolver_turns_unencodable_hostname_into_malformed_error(self) -> None:
+        with self.assertRaises(MalformedMirrorAnswerError) as ctx:
+            _resolve_public_ip_addresses(f"https://{'\u4e2d' * 58}.com")
+        self.assertEqual(ctx.exception.category, "invalid_hostname")
+
+    def test_resolver_rejects_carrier_grade_nat_address(self) -> None:
+        with self.assertRaises(UnsafeMirrorTargetError):
+            _resolve_public_ip_addresses("https://100.64.0.1")
+
+    def test_domain_with_non_web_port_is_malformed(self) -> None:
+        with patch("core.mirror_membership_validation._bound_http_get", autospec=True) as bound_get:
+            result = _validate_domain("https://mirror.example.org:8080")
+
+        self.assertEqual(result["status"], "malformed")
+        bound_get.assert_not_called()
+
+    def test_domain_with_standard_ports_is_accepted(self) -> None:
+        for url in ("https://mirror.example.org:443", "http://mirror.example.org:80", "https://mirror.example.org"):
+            with (
+                self.subTest(url=url),
+                patch(
+                    "core.mirror_membership_validation._bound_http_get",
+                    return_value=_FakeResponse(status_code=200),
+                    autospec=True,
+                ),
+            ):
+                self.assertEqual(_validate_domain(url)["status"], "reachable")
+
+    def test_form_field_rejects_undecodable_hostname_and_non_web_port(self) -> None:
+        field = _AssumedSchemeURLField(assume_scheme="https", required=False)
+        for value in (f"{'\u4e2d' * 58}.com", "mirror.example.org:8080"):
+            with self.subTest(value=value), self.assertRaises(ValidationError):
+                field.clean(value)
+        self.assertEqual(field.clean("mirror.example.org"), "https://mirror.example.org")
+
+    def test_timestamp_body_decode_error_is_retryable_instead_of_raising(self) -> None:
+        class _BrokenBody(_FakeUrllib3Response):
+            def read(self, amt: int | None = None, decode_content: bool = False) -> bytes:
+                raise urllib3.exceptions.DecodeError("bad gzip")
+
+        class _Pool:
+            def close(self) -> None:
+                return None
+
+        response = _BoundHTTPResponse(response=_BrokenBody(status=200), pool=_Pool())  # type: ignore[arg-type]
+        with patch("core.mirror_membership_validation._bound_http_get", return_value=response, autospec=True):
+            result = _validate_timestamp_files("https://mirror.example.org")
+
+        self.assertEqual(result["status"], "retryable_failure")
+
+    def test_github_diff_body_read_error_is_retryable_instead_of_raising(self) -> None:
+        class _BrokenDiff(_FakeResponse):
+            @override
+            def iter_content(self, chunk_size: int = 1):
+                raise requests.exceptions.ChunkedEncodingError("truncated")
+
+        def fake_get(url: str, **kwargs) -> _FakeResponse:
+            _ = kwargs
+            if url.endswith(".diff"):
+                return _BrokenDiff(status_code=200)
+            return _FakeResponse(status_code=200)
+
+        with patch("core.mirror_membership_validation.requests.get", side_effect=fake_get, autospec=True):
+            result = _validate_github_reference(
+                "https://github.com/AlmaLinux/mirrors/pull/123",
+                expected_file_path="mirrors.d/mirror.example.org.yml",
+            )
+
+        self.assertEqual(result["status"], "retryable_upstream_failure")
 
     def test_command_marks_malformed_domain_terminally(self) -> None:
         membership_request = self._create_user_request(
@@ -1818,7 +1910,7 @@ class MirrorMembershipValidationTests(TestCase):
     def test_command_request_id_reruns_completed_validation_with_sanitized_debug_output(self) -> None:
         membership_request = self._create_user_request(
             responses=self._mirror_responses(
-                domain="https://user:secret@mirror.example.org:8443/private/token123/?token=secret",
+                domain="https://user:secret@mirror.example.org:443/private/token123/?token=secret",
                 pull_request="https://user:secret@github.com/AlmaLinux/mirrors/pull/123?token=secret",
             ),
         )
@@ -1833,12 +1925,12 @@ class MirrorMembershipValidationTests(TestCase):
         validation.status = MirrorMembershipValidation.Status.completed
         validation.attempt_count = 2
         validation.next_run_at = timezone.now() + datetime.timedelta(days=1)
-        validation.result = {"domain": {"status": "reachable", "url": "https://mirror.example.org:8443"}}
+        validation.result = {"domain": {"status": "reachable", "url": "https://mirror.example.org:443"}}
         validation.save(update_fields=["status", "attempt_count", "next_run_at", "result"])
 
-        checked_domain_url = "https://mirror.example.org:8443/private/token123"
-        checked_root_timestamp_url = "https://mirror.example.org:8443/TIME"
-        checked_timestamp_url = "https://mirror.example.org:8443/almalinux/TIME"
+        checked_domain_url = "https://mirror.example.org:443/private/token123"
+        checked_root_timestamp_url = "https://mirror.example.org:443/TIME"
+        checked_timestamp_url = "https://mirror.example.org:443/almalinux/TIME"
 
         def bound_http_get(url: str) -> _FakeResponse:
             if url == checked_domain_url:
@@ -1847,7 +1939,7 @@ class MirrorMembershipValidationTests(TestCase):
                 return _FakeResponse(status_code=404)
             if url == checked_timestamp_url:
                 return _FakeResponse(status_code=200, body=self._alma_timestamp_text(age=datetime.timedelta(hours=2)))
-            if url == "https://mirror.example.org:8443/almalinux-kitten/TIME":
+            if url == "https://mirror.example.org:443/almalinux-kitten/TIME":
                 return _FakeResponse(status_code=404)
             raise AssertionError(f"unexpected bound URL: {url}")
 
@@ -1868,11 +1960,11 @@ class MirrorMembershipValidationTests(TestCase):
         self.assertEqual(validation.status, MirrorMembershipValidation.Status.completed)
         self.assertEqual(validation.attempt_count, 3)
         self.assertIn(
-            "debug: domain target=https://mirror.example.org:8443 result=reachable",
+            "debug: domain target=https://mirror.example.org:443 result=reachable",
             command_output,
         )
         self.assertIn(
-            "debug: mirror targets=https://mirror.example.org:8443/TIME, https://mirror.example.org:8443/almalinux/TIME result=up_to_date",
+            "debug: mirror targets=https://mirror.example.org:443/TIME, https://mirror.example.org:443/almalinux/TIME result=up_to_date",
             command_output,
         )
         self.assertIn(
