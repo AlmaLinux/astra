@@ -2131,6 +2131,21 @@ class RateLimitCounter(models.Model):
     window_ends = models.DateTimeField(db_index=True)
 
 
+class PaymentDetailsBaseline(models.Model):
+    """The one row remembering which sponsorship invoice payment details were last accepted.
+
+    A database row rather than a cache entry: culling or clearing the cache would silently
+    re-baseline the file and swallow the alert about a changed bank account.
+    """
+
+    # sha256 of the approved file; empty until the first check.
+    sha256 = models.CharField(max_length=64, blank=True, default="")
+    # Digest of a changed file the admins were already told about, so the daily check and
+    # every invoice render don't repeat the same alert.
+    alerted_sha256 = models.CharField(max_length=64, blank=True, default="")
+    updated_at = models.DateTimeField(auto_now=True)
+
+
 class MailRunKind(models.TextChoices):
     """Which bulk email run a MailRun is.
 

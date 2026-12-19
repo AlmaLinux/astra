@@ -143,6 +143,12 @@ def render_invoice_html(membership: Membership, term: InvoiceTerm) -> str:
     amount_due = effective_dues_usd(membership)
     discount = list_price - amount_due
 
+    # Imported here: membership_notifications, which the alert needs, imports this module.
+    from core.payment_details_check import alert_if_payment_details_changed
+
+    payment_details = read_payment_details()
+    alert_if_payment_details_changed(payment_details)
+
     return render_to_string(
         "core/sponsorship_invoice.html",
         {
@@ -158,7 +164,7 @@ def render_invoice_html(membership: Membership, term: InvoiceTerm) -> str:
             "amount_due_usd": f"${amount_due:,}",
             "term_start_date": term_start,
             "term_end_date": term_end,
-            "payment_details": read_payment_details(),
+            "payment_details": payment_details,
             "billing_notes_max_lines": BILLING_NOTES_MAX_LINES,
         },
     )
