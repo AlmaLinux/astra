@@ -1,24 +1,26 @@
 <script setup lang="ts">
-import { computed } from "vue";
+// The email editor: template picker, subject, HTML and text editors, live previews and, when the
+// page supplies the save URLs, Restore/Save/Save as. The page owns the state (useComposeCard)
+// and reads the content from it or from the form this card sits in.
+import { computed, ref, useId } from "vue";
 
-import { escapeHtml } from "../shared/html";
-import type { ComposeFieldSpec, ComposePreview, ComposeTemplateOption, ComposeVariable } from "./types";
+import ConfirmModal from "../shared/components/ConfirmModal.vue";
+import FormField from "../shared/components/FormField.vue";
+import GuardedButton from "../shared/components/GuardedButton.vue";
+import VueModal from "../shared/components/VueModal.vue";
+import CodeEditor from "./CodeEditor.vue";
+import { htmlPreviewDocument, PREVIEW_UNAVAILABLE_HTML, textPreviewDocument } from "./previewDocument";
+import type { ComposeFieldSpec, ComposeVariable } from "./types";
+import type { ComposeCardState } from "./useComposeCard";
 
 const props = withDefaults(
   defineProps<{
+    compose: ComposeCardState;
     title?: string;
     helpText?: string;
-    templateOptions: ComposeTemplateOption[];
-    selectedTemplateId: number | null;
     availableVariables: ComposeVariable[];
-    previewUrl: string;
-    preview: ComposePreview;
     templateSelectorDisabled?: boolean;
     showCard?: boolean;
-    // Given both (only to operators who may save templates), the card offers Restore/Save/Save as;
-    // compose-actions.ts posts to them. The Save URL has a `__template_id__` placeholder.
-    saveUrlTemplate?: string | null;
-    saveAsUrl?: string | null;
     subjectField: ComposeFieldSpec;
     htmlContentField: ComposeFieldSpec;
     textContentField: ComposeFieldSpec;
@@ -28,45 +30,64 @@ const props = withDefaults(
     helpText: "Edit the template subject and body.",
     templateSelectorDisabled: false,
     showCard: true,
-    saveUrlTemplate: undefined,
-    saveAsUrl: undefined,
   },
 );
 
-const showSaveButtons = computed(() => Boolean(props.saveUrlTemplate && props.saveAsUrl));
+// The state's refs are unwrapped in the template.
+const {
+  subject, html, text, templateOptions, selectedTemplateId, preview, previewError,
+  dirty, restorable, canSave, dialog, dialogError, busy, notice,
+} = props.compose;
+
+const templateSelectId = useId();
+const newNameId = useId();
+const newName = ref("");
+const newNameError = ref("");
+
+const htmlPreviewSrcdoc = computed(() => htmlPreviewDocument(previewError.value ? PREVIEW_UNAVAILABLE_HTML : preview.value.html));
+const textPreviewSrcdoc = computed(() => textPreviewDocument(previewError.value || preview.value.text));
 
 function formatVariableToken(name: string): string {
   return `{{ ${name} }}`;
 }
 
-const htmlPreviewSrcdoc = computed(() => {
-  return props.preview.html || '<span class="text-muted">No preview yet.</span>';
-});
+function onTemplateChange(event: Event): void {
+  const value = (event.target as HTMLSelectElement).value;
+  void props.compose.pickTemplate(value ? Number(value) : null);
+}
 
-const textPreviewSrcdoc = computed(() => {
-  if (!props.preview.text) {
-    return '<span class="text-muted">No preview yet.</span>';
+function openDialog(kind: "save" | "save-as"): void {
+  dialogError.value = "";
+  newName.value = "";
+  newNameError.value = "";
+  dialog.value = kind;
+}
+
+function closeDialog(): void {
+  dialog.value = null;
+}
+
+function submitSaveAs(): void {
+  const name = newName.value.trim();
+  newNameError.value = name ? "" : "Enter a name for the new template.";
+  if (name) {
+    void props.compose.saveAs(name);
   }
-  return `<pre style="margin:0;white-space:pre-wrap;font-family:inherit;">${escapeHtml(props.preview.text)}</pre>`;
-});
+}
+
+// Puts the cursor in the name field of the dialog that has just opened.
+const vFocus = { mounted: (element: HTMLElement) => element.focus() };
 </script>
 
 <template>
   <div class="row">
     <div class="col-lg-12">
-      <div
-        class="templated-email-compose"
-        data-templated-email-compose
-        :data-compose-preview-url="previewUrl"
-        :data-compose-save-url-template="saveUrlTemplate"
-        :data-compose-save-as-url="saveAsUrl"
-      >
-        <slot name="hidden-fields" />
+      <div class="templated-email-compose">
         <div :class="showCard ? 'card card-outline card-success' : undefined">
           <div v-if="showCard" class="card-header">
             <div class="d-flex align-items-center justify-content-between flex-wrap" style="gap: .5rem;">
               <h3 class="card-title mb-0">{{ title }}</h3>
-              <span class="badge text-bg-warning d-none" data-compose-unsaved-badge>Unsaved changes</span>
+              <span class="badge text-bg-warning" :class="{ 'd-none': !dirty }" data-compose-unsaved-badge>Unsaved changes</span>
             </div>
           </div>
           <div :class="showCard ? 'card-body' : undefined">
@@ -74,9 +95,14 @@ const textPreviewSrcdoc = computed(() => {
               <div class="col-md-6">
                 <div class="text-muted small mb-2">{{ helpText }}</div>
 
-                <div class="mb-2">
-                  <label class="form-label">Email template</label>
-                  <select class="form-select" name="email_template_id" :disabled="templateSelectorDisabled || undefined">
+                <FormField :input-id="templateSelectId" label="Email template" help-text="Selecting a template will populate subject + bodies.">
+                  <select
+                    :id="templateSelectId"
+                    class="form-select"
+                    name="email_template_id"
+                    :disabled="templateSelectorDisabled || undefined"
+                    @change="onTemplateChange"
+                  >
                     <option value="">(None)</option>
                     <option
                       v-for="option in templateOptions"
@@ -85,12 +111,25 @@ const textPreviewSrcdoc = computed(() => {
                       :selected="option.id === selectedTemplateId"
                     >{{ option.name }}</option>
                   </select>
-                  <small class="form-text text-muted">Selecting a template will populate subject + bodies.</small>
-                  <div v-if="showSaveButtons" class="mt-2">
-                    <span class="d-inline-block" title="Restore last saved content" data-ready-title="Restore last saved content"><button type="button" class="btn btn-outline-secondary btn-sm" data-compose-action="restore" disabled>Restore</button></span>
-                    <span class="d-inline-block" title="Save to selected template" data-ready-title="Save to selected template"><button type="button" class="btn btn-outline-primary btn-sm" data-compose-action="save">Save</button></span>
-                    <button type="button" class="btn btn-outline-primary btn-sm" data-compose-action="save-as" title="Save as a new template">Save as&hellip;</button>
-                  </div>
+                </FormField>
+                <div v-if="canSave" class="mb-3">
+                  <GuardedButton
+                    type="button"
+                    class="btn btn-outline-secondary btn-sm"
+                    data-compose-action="restore"
+                    :blocked-reason="restorable ? '' : 'Nothing to restore yet.'"
+                    title="Restore last saved content"
+                    @click="compose.restore()"
+                  >Restore</GuardedButton>
+                  <GuardedButton
+                    type="button"
+                    class="btn btn-outline-primary btn-sm"
+                    data-compose-action="save"
+                    :blocked-reason="selectedTemplateId === null ? 'Select a template first, or use Save as.' : ''"
+                    title="Save to selected template"
+                    @click="openDialog('save')"
+                  >Save</GuardedButton>
+                  <button type="button" class="btn btn-outline-primary btn-sm" data-compose-action="save-as" title="Save as a new template" @click="openDialog('save-as')">Save as&hellip;</button>
                 </div>
               </div>
 
@@ -122,34 +161,33 @@ const textPreviewSrcdoc = computed(() => {
 
             <div class="row">
               <div class="col-md-12">
-                <div class="mb-3">
-                  <label :for="subjectField.id" class="form-label">Subject:</label>
+                <FormField label="Subject:" :input-id="subjectField.id" :required="subjectField.required" :errors="subjectField.errors">
                   <input
                     :id="subjectField.id"
+                    v-model="subject"
                     type="text"
                     name="subject"
                     :class="subjectField.cssClass"
-                    :value="subjectField.value"
                     :disabled="subjectField.disabled || undefined"
                     :required="subjectField.required || undefined"
                     v-bind="subjectField.attrs"
                   >
-                  <div v-for="errorItem in subjectField.errors" :key="errorItem" class="invalid-feedback d-block">{{ errorItem }}</div>
-                </div>
+                </FormField>
               </div>
             </div>
 
             <div class="row">
               <div class="col-md">
-                <label :for="htmlContentField.id" class="form-label">HTML content</label>
-                <textarea
-                  :id="htmlContentField.id"
-                  name="html_content"
-                  :rows="htmlContentField.rows"
-                  :class="htmlContentField.cssClass"
-                  :disabled="htmlContentField.disabled || undefined"
-                  v-bind="htmlContentField.attrs"
-                >{{ htmlContentField.value }}</textarea>
+                <FormField label="HTML content" :input-id="htmlContentField.id" :errors="htmlContentField.errors">
+                  <CodeEditor
+                    :id="htmlContentField.id"
+                    v-model="html"
+                    label="HTML content"
+                    name="html_content"
+                    language="html"
+                    :disabled="htmlContentField.disabled"
+                  />
+                </FormField>
               </div>
 
               <div class="col-md-auto d-flex align-items-center justify-content-center px-1">
@@ -160,21 +198,23 @@ const textPreviewSrcdoc = computed(() => {
                   title="Copy HTML -> Text (strip formatting)"
                   aria-label="Copy HTML to Text"
                   style="min-width: 3rem;"
+                  @click="compose.copyHtmlToText()"
                 >
                   &gt;
                 </button>
               </div>
 
               <div class="col-md">
-                <label :for="textContentField.id" class="form-label">Text content</label>
-                <textarea
-                  :id="textContentField.id"
-                  name="text_content"
-                  :rows="textContentField.rows"
-                  :class="textContentField.cssClass"
-                  :disabled="textContentField.disabled || undefined"
-                  v-bind="textContentField.attrs"
-                >{{ textContentField.value }}</textarea>
+                <FormField label="Text content" :input-id="textContentField.id" :errors="textContentField.errors">
+                  <CodeEditor
+                    :id="textContentField.id"
+                    v-model="text"
+                    label="Text content"
+                    name="text_content"
+                    language="text"
+                    :disabled="textContentField.disabled"
+                  />
+                </FormField>
               </div>
             </div>
 
@@ -185,8 +225,8 @@ const textPreviewSrcdoc = computed(() => {
                 <h5>Rendered preview (HTML, first recipient)</h5>
                 <!-- Previews show the email as the recipient sees it, on white: they stay light in dark mode. -->
                 <div class="border rounded p-2 bg-white" data-bs-theme="light" style="min-height: 140px;" data-compose-preview="html">
+                  <!-- The rendered email is operator-authored: only a sandbox without scripts may show it. -->
                   <iframe
-                    data-compose-preview-iframe="1"
                     title="Rendered HTML preview"
                     sandbox="allow-popups"
                     referrerpolicy="no-referrer"
@@ -199,7 +239,6 @@ const textPreviewSrcdoc = computed(() => {
                 <h5>Rendered preview (text, first recipient)</h5>
                 <div class="border rounded p-2 bg-white" data-bs-theme="light" style="min-height: 140px;" data-compose-preview="text">
                   <iframe
-                    data-compose-preview-iframe="1"
                     title="Rendered text preview"
                     sandbox="allow-popups"
                     referrerpolicy="no-referrer"
@@ -212,74 +251,40 @@ const textPreviewSrcdoc = computed(() => {
           </div>
         </div>
 
-        <!-- templated_email.js opens these and reports their confirmation as compose events. -->
-        <template v-if="showSaveButtons">
-          <div data-compose-modal="save">
-            <div class="modal fade" tabindex="-1" role="dialog" aria-hidden="true">
-              <div class="modal-dialog" role="document">
-                <div class="modal-content">
-                  <div class="modal-header">
-                    <h5 class="modal-title">Save email template</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close" title="Close dialog"></button>
-                  </div>
-                  <div class="modal-body">
-                    <div class="mb-3">Overwrite the selected email template with the current subject and contents?</div>
-                    <form class="m-0">
-                      <div class="d-flex justify-content-between">
-                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" aria-label="Cancel" title="Close dialog without applying changes">Cancel</button>
-                        <button type="submit" class="btn btn-primary" title="Confirm and apply this action">Save</button>
-                      </div>
-                    </form>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
+        <!-- Outside the page's own form: a dialog's fields and submit must not reach it. -->
+        <Teleport to="body">
+          <ConfirmModal
+            v-if="dialog === 'save'"
+            title="Save email template"
+            confirm-label="Save"
+            confirm-class="btn-primary"
+            :busy="busy"
+            :error="dialogError"
+            @confirm="compose.save()"
+            @close="closeDialog"
+          >
+            Overwrite the selected email template with the current subject and contents?
+          </ConfirmModal>
 
-          <div data-compose-modal="save-as">
-            <div class="modal fade" tabindex="-1" role="dialog" aria-hidden="true">
-              <div class="modal-dialog" role="document" style="text-align: left;">
-                <div class="modal-content">
-                  <div class="modal-header">
-                    <h5 class="modal-title">Save email template as…</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close" title="Close dialog"></button>
-                  </div>
-                  <div class="modal-body">
-                    <div class="mb-3">Create a new template from the current subject and contents?</div>
-                    <form class="m-0">
-                      <div class="mb-3">
-                        <label class="form-label">New template name</label>
-                        <input type="text" class="form-control" name="name" required autocomplete="off" autofocus>
-                      </div>
-                      <div class="d-flex justify-content-between">
-                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" aria-label="Cancel" title="Close dialog without applying changes">Cancel</button>
-                        <button type="submit" class="btn btn-primary" title="Confirm and apply this action">Create</button>
-                      </div>
-                    </form>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </template>
+          <VueModal v-else-if="dialog === 'save-as'" form title="Save email template as…" :dismissible="!busy" @close="closeDialog" @submit="submitSaveAs">
+            <div v-if="dialogError" class="alert alert-danger" role="alert">{{ dialogError }}</div>
+            <div class="mb-3">Create a new template from the current subject and contents?</div>
+            <FormField label="New template name" :input-id="newNameId" required :errors="newNameError ? [newNameError] : []">
+              <input :id="newNameId" v-model="newName" v-focus type="text" class="form-control" required autocomplete="off">
+            </FormField>
+            <template #footer>
+              <button type="button" class="btn btn-secondary" title="Close dialog without applying changes" :disabled="busy" @click="closeDialog">Cancel</button>
+              <button type="submit" class="btn btn-primary" title="Create the template" :disabled="busy">Create</button>
+            </template>
+          </VueModal>
 
-        <!-- Notice modal: templated_email.js fills the title and body to report outcomes. -->
-        <div data-compose-modal="notice">
-          <div class="modal fade" tabindex="-1" role="dialog" aria-hidden="true">
-            <div class="modal-dialog" role="document" style="text-align: left;">
-              <div class="modal-content">
-                <div class="modal-header">
-                  <h5 class="modal-title"></h5>
-                  <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close" title="Close dialog"></button>
-                </div>
-                <div class="modal-body"></div>
-                <div class="modal-footer">
-                  <button type="button" class="btn btn-primary" data-bs-dismiss="modal" title="Close dialog">OK</button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
+          <VueModal v-if="notice" :title="notice.title" @close="notice = null">
+            {{ notice.message }}
+            <template #footer>
+              <button type="button" class="btn btn-primary" title="Close dialog" @click="notice = null">OK</button>
+            </template>
+          </VueModal>
+        </Teleport>
       </div>
     </div>
   </div>

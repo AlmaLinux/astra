@@ -1,6 +1,3 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -114,24 +111,13 @@ describe("EmailTemplateEditorPage", () => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     vi.useRealTimers();
-    delete (window as Window & { TemplatedEmailComposePreview?: unknown }).TemplatedEmailComposePreview;
-    delete (window as Window & { TemplatedEmailComposeRegistry?: unknown }).TemplatedEmailComposeRegistry;
   });
 
-  function loadTemplatedEmailComposeScript(): void {
-    const scriptPath = resolve(process.cwd(), "../astra_app/core/static/core/js/templated_email.js");
-    const script = readFileSync(scriptPath, "utf8");
-    window.eval(script);
-  }
-
-  it("loads the editor from the API and reuses the compose DOM contract", async () => {
-    const initAll = vi.fn();
-    (window as Window & { TemplatedEmailComposeRegistry?: { initAll: typeof initAll } }).TemplatedEmailComposeRegistry = { initAll } as never;
+  it("loads the editor from the API into the compose card", async () => {
     stubApi(lockedPayload);
 
     const wrapper = mount(EmailTemplateEditorPage, { props: { bootstrap } });
     expect(wrapper.text()).toBe("Loading email template...");
-    expect(initAll).not.toHaveBeenCalled();
     await flushPromises();
 
     expect(wrapper.find("form").attributes("action")).toBeUndefined();
@@ -143,10 +129,12 @@ describe("EmailTemplateEditorPage", () => {
     const lockedDelete = wrapper.findAll("button").find((button) => button.text() === "Delete")!;
     expect(lockedDelete.attributes("disabled")).toBeDefined();
     expect(lockedDelete.element.parentElement?.getAttribute("title")).toBe("This template is referenced by the app configuration and cannot be deleted.");
-    expect(wrapper.find("[data-templated-email-compose]").exists()).toBe(true);
-    expect(wrapper.find('iframe[data-compose-preview-iframe="1"]').exists()).toBe(true);
+    expect(wrapper.get<HTMLInputElement>("#id_subject").element.value).toBe("Hello {{ username }}");
+    expect(wrapper.get(".cm-content[aria-label='HTML content']").text()).toBe("<p>Hello {{ username }}</p>");
+    expect(wrapper.get("iframe[title='Rendered HTML preview']").attributes("srcdoc")).toContain("<p>Hello -username-</p>");
     expect(wrapper.text()).toContain("Cannot save right now.");
-    expect(initAll).toHaveBeenCalled();
+    // The editor starts from the saved template.
+    expect(wrapper.get("[data-compose-unsaved-badge]").classes()).toContain("d-none");
   });
 
   it("says so when the template cannot be loaded", async () => {
@@ -255,31 +243,34 @@ describe("EmailTemplateEditorPage", () => {
     expect(assign).toHaveBeenCalledWith("/email-tools/templates/");
   });
 
-  it("does not refresh preview on mount when the loaded payload already provides the initial preview", async () => {
+  it("previews an edit, but does not refresh the preview on mount since the payload already has one", async () => {
     vi.useFakeTimers();
-    const fetchMock = stubApi(lockedPayload, () => new Response(JSON.stringify({ html: "<p>Refreshed</p>", text: "Refreshed" })));
-    window.fetch = fetchMock as unknown as typeof window.fetch;
+    const fetchMock = stubApi(unlockedPayload, () => new Response(JSON.stringify({ subject: "", html: "<p>Refreshed</p>", text: "Refreshed" })));
 
-    loadTemplatedEmailComposeScript();
-
-    mount(EmailTemplateEditorPage, {
-      props: { bootstrap },
-      attachTo: document.body,
-    });
-
+    const wrapper = mount(EmailTemplateEditorPage, { props: { bootstrap } });
     await vi.runAllTimersAsync();
-
     expect(posts(fetchMock)).toHaveLength(0);
 
-    const registry = window as Window & {
-      TemplatedEmailComposePreview?: { refreshPreview?: (compose: unknown) => Promise<void> };
-    };
-    const compose = window.TemplatedEmailComposeRegistry!.getAll()[0];
+    await wrapper.get("#id_subject").setValue("Edited subject");
+    await vi.advanceTimersByTimeAsync(50);
 
-    expect(compose).toBeDefined();
+    const { url, body } = posts(fetchMock)[0]!;
+    expect(url).toBe(bootstrap.previewUrl);
+    expect(body.get("subject")).toBe("Edited subject");
+    expect(wrapper.get("iframe[title='Rendered HTML preview']").attributes("srcdoc")).toContain("<p>Refreshed</p>");
+    expect(wrapper.get("[data-compose-unsaved-badge]").classes()).not.toContain("d-none");
+  });
 
-    await registry.TemplatedEmailComposePreview?.refreshPreview?.(compose);
+  it("treats the saved content as the new baseline", async () => {
+    stubApi(unlockedPayload, () => new Response(JSON.stringify({ ok: true, id: 7 })));
+    const wrapper = mount(EmailTemplateEditorPage, { props: { bootstrap } });
+    await flushPromises();
 
-    expect(posts(fetchMock)).toHaveLength(1);
+    await wrapper.get("#id_subject").setValue("Edited subject");
+    expect(wrapper.get("[data-compose-unsaved-badge]").classes()).not.toContain("d-none");
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(wrapper.get("[data-compose-unsaved-badge]").classes()).toContain("d-none");
   });
 });

@@ -40,15 +40,17 @@ class BaseBrandingCssTests(SimpleTestCase):
 
     def test_debug_and_email_preview_font_stacks_follow_style_book(self) -> None:
         css = _BASE_CSS.read_text(encoding="utf-8")
-        js = (_CORE_DIR / "static" / "core" / "js" / "templated_email.js").read_text(encoding="utf-8")
+        preview_source = (Path(settings.BASE_DIR).parent / "frontend" / "src" / "email-tools" / "previewDocument.ts").read_text(
+            encoding="utf-8"
+        )
         template = (_CORE_DIR / "templates" / "core" / "debug_signals_log.html").read_text(encoding="utf-8")
 
         self.assertIn("font-family: var(--bs-font-monospace);", css)
         self.assertIn(
             'font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif',
-            js,
+            preview_source,
         )
-        self.assertNotIn("BlinkMacSystemFont", js)
+        self.assertNotIn("BlinkMacSystemFont", preview_source)
         self.assertIn('style="font-family: var(--bs-font-monospace); font-size: 0.85em;"', template)
 
     def test_membership_standard_uses_brand_token_not_bootstrap_success_green(self) -> None:

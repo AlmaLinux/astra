@@ -7,14 +7,14 @@ from typing import override
 # fresh install that runs migrations from scratch.
 
 # Normalize the standard signature block into a conventional plain-text signature.
-# Mirrors `htmlToPlainText()` in astra_app/core/static/core/js/templated_email.js.
+# Mirrors `htmlToPlainText()` in frontend/src/email-tools/htmlToPlainText.ts.
 _SIGNATURE_BLOCK_RE = re.compile(
     r"<p>\s*<em>\s*The AlmaLinux Team\s*</em>\s*</p>",
     re.IGNORECASE,
 )
 
 # Layout inheritance tags only make sense in HTML; the plain-text part has no layout.
-# Mirrors `htmlToPlainText()` in astra_app/core/static/core/js/templated_email.js.
+# Mirrors `htmlToPlainText()` in frontend/src/email-tools/htmlToPlainText.ts.
 _LAYOUT_TAG_RE = re.compile(r"{%-?\s*(?:extends|block|endblock)\b.*?-?%}")
 
 

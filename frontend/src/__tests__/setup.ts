@@ -12,6 +12,10 @@ const SITE_URL_TEMPLATES = {
   logo: "/static/core/images/almalinux-logo.svg",
 };
 
+// jsdom does no layout; CodeMirror (the compose card's editors) only needs these to answer "nothing measurable".
+Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
+Range.prototype.getBoundingClientRect = () => new DOMRect();
+
 // What base.html gives every page: Django's CSRF cookie (the logout form renders the token)
 // and the site URL templates. Re-added each time because some tests empty document.head.
 beforeEach(() => {

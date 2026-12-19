@@ -1,31 +1,224 @@
-import { mount } from "@vue/test-utils";
-import { describe, expect, it } from "vitest";
+import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { defineComponent, h } from "vue";
 
 import ComposeCard from "../ComposeCard.vue";
+import type { ComposeFieldSpec } from "../types";
+import { useComposeCard, type UseComposeCardOptions } from "../useComposeCard";
 
-function field(name: string) {
-  return { id: `id_${name}`, name, value: "", cssClass: "form-control", attrs: {}, errors: [] };
+function field(name: string): ComposeFieldSpec {
+  return { id: `id_${name}`, name, cssClass: "form-control", attrs: {}, errors: [] };
 }
 
-describe("ComposeCard", () => {
-  it("includes the notice modal that replaces browser alerts, inside the compose container", () => {
-    const wrapper = mount(ComposeCard, {
-      props: {
-        templateOptions: [],
-        selectedTemplateId: null,
-        availableVariables: [],
-        previewUrl: "/preview/",
-        preview: { subject: "", html: "", text: "" },
+// CodeMirror needs real layout; the editor has its own test.
+const CodeEditorStub = defineComponent({
+  props: { modelValue: { type: String, required: true }, id: { type: String, default: "" }, name: { type: String, required: true } },
+  emits: ["update:modelValue"],
+  setup(props, { emit }) {
+    return () => h("textarea", {
+      id: props.id,
+      name: props.name,
+      value: props.modelValue,
+      onInput: (event: Event) => emit("update:modelValue", (event.target as HTMLTextAreaElement).value),
+    });
+  },
+});
+
+function jsonResponse(payload: unknown, status = 200): Response {
+  return new Response(JSON.stringify(payload), { status });
+}
+
+const mounted: VueWrapper[] = [];
+
+function mountCard(options: Partial<UseComposeCardOptions> = {}, props: Record<string, unknown> = {}) {
+  let compose!: ReturnType<typeof useComposeCard>;
+  const host = mount(defineComponent({
+    setup() {
+      compose = useComposeCard({
+        previewUrl: () => "/preview/",
+        saveUrlTemplate: "/api/v1/templates/__template_id__/edit",
+        saveAsUrl: "/api/v1/templates/create",
+        initial: { values: { subject: "Subject", html: "<p>HTML</p>", text: "Text" }, templateOptions: [{ id: 7, name: "Election template" }] },
+        ...options,
+      });
+      // The pages render the card inside their own form.
+      return () => h("form", [h(ComposeCard, {
+        compose,
+        availableVariables: [{ name: "name", example: "Ada" }],
         subjectField: field("subject"),
         htmlContentField: field("html_content"),
         textContentField: field("text_content"),
-      },
-    });
+        ...props,
+      })]);
+    },
+  }), { attachTo: document.body, global: { stubs: { CodeEditor: CodeEditorStub } } });
+  mounted.push(host);
+  return { compose, host };
+}
 
-    // templated_email.js looks the modal up within the compose container and fills these.
-    const notice = wrapper.get('[data-templated-email-compose] [data-compose-modal="notice"] .modal');
-    expect(notice.find(".modal-title").exists()).toBe(true);
-    expect(notice.find(".modal-body").exists()).toBe(true);
-    expect(notice.findAll("button").map((button) => button.text())).toContain("OK");
+function iframe(title: string): HTMLIFrameElement {
+  return document.querySelector<HTMLIFrameElement>(`iframe[title='${title}']`)!;
+}
+
+describe("ComposeCard", () => {
+  afterEach(() => {
+    mounted.splice(0).forEach((wrapper) => wrapper.unmount());
+    document.body.innerHTML = "";
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("shows markup in the text preview literally and keeps both previews in script-less iframes", async () => {
+    const { compose } = mountCard({ initial: { preview: { subject: "", html: "<p>HTML</p>", text: "<b>x</b> & more" } } });
+    await flushPromises();
+
+    const textDoc = iframe("Rendered text preview").srcdoc;
+    expect(textDoc).toContain("&lt;b&gt;x&lt;/b&gt; &amp; more");
+    expect(textDoc).not.toContain("<b>x</b>");
+
+    compose.preview.value = { subject: "", html: "<p>New</p>", text: "<i>y</i>" };
+    await flushPromises();
+    expect(iframe("Rendered text preview").srcdoc).toContain("&lt;i&gt;y&lt;/i&gt;");
+    expect(iframe("Rendered HTML preview").srcdoc).toContain("<p>New</p>");
+    for (const frame of document.querySelectorAll("iframe")) {
+      expect(frame.getAttribute("sandbox")).toBe("allow-popups");
+    }
+  });
+
+  it("explains a rejected preview instead of showing stale output", async () => {
+    const { compose } = mountCard();
+    compose.previewError.value = "Template error: <bad>";
+    await flushPromises();
+
+    expect(iframe("Rendered HTML preview").srcdoc).toContain("Preview unavailable.");
+    expect(iframe("Rendered text preview").srcdoc).toContain("Template error: &lt;bad&gt;");
+  });
+
+  it("offers Restore, Save and Save as only when the page supplies both save URLs", async () => {
+    mountCard({ saveUrlTemplate: null, saveAsUrl: null });
+    await flushPromises();
+
+    expect(document.querySelector('[data-compose-action="save"]')).toBeNull();
+    expect(document.querySelector('[data-compose-action="save-as"]')).toBeNull();
+    expect(document.querySelector('[data-compose-action="restore"]')).toBeNull();
+  });
+
+  it("keeps Save and Restore disabled, saying why, until a template is loaded", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => (
+      url.includes("/content")
+        ? jsonResponse({ subject: "S", html_content: "<p>H</p>", text_content: "T" })
+        : jsonResponse({ subject: "", html: "", text: "" })
+    )));
+    mountCard();
+    await flushPromises();
+    const save = document.querySelector<HTMLButtonElement>('[data-compose-action="save"]')!;
+    const restore = document.querySelector<HTMLButtonElement>('[data-compose-action="restore"]')!;
+
+    expect(save.disabled).toBe(true);
+    expect(save.parentElement?.title).toBe("Select a template first, or use Save as.");
+    expect(restore.disabled).toBe(true);
+    expect(restore.parentElement?.title).toBe("Nothing to restore yet.");
+
+    const select = document.querySelector<HTMLSelectElement>('select[name="email_template_id"]')!;
+    select.value = "7";
+    select.dispatchEvent(new Event("change"));
+    await flushPromises();
+
+    expect(document.querySelector<HTMLButtonElement>('[data-compose-action="save"]')!.disabled).toBe(false);
+    expect(document.querySelector<HTMLButtonElement>('[data-compose-action="restore"]')!.disabled).toBe(false);
+    expect(document.querySelector<HTMLInputElement>("#id_subject")!.value).toBe("S");
+  });
+
+  it("flags unsaved edits and brings back the saved content on Restore", async () => {
+    const { compose } = mountCard({ initial: { values: { subject: "Subject", html: "", text: "" }, selectedTemplateId: 7, templateOptions: [{ id: 7, name: "T" }] } });
+    compose.load({ subject: "Saved", html: "", text: "" }, 7);
+    await flushPromises();
+    const badge = () => document.querySelector("[data-compose-unsaved-badge]")!;
+    expect(badge().classList.contains("d-none")).toBe(true);
+
+    const subject = document.querySelector<HTMLInputElement>("#id_subject")!;
+    subject.value = "Edited";
+    subject.dispatchEvent(new Event("input"));
+    await flushPromises();
+    expect(badge().classList.contains("d-none")).toBe(false);
+
+    document.querySelector<HTMLButtonElement>('[data-compose-action="restore"]')!.click();
+    await flushPromises();
+    expect(document.querySelector<HTMLInputElement>("#id_subject")!.value).toBe("Saved");
+    expect(badge().classList.contains("d-none")).toBe(true);
+  });
+
+  it("saves over the selected template after confirmation and reports it in a dialog", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({ ok: true, id: 7, name: "Election template" }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { compose } = mountCard({ initial: { selectedTemplateId: 7, templateOptions: [{ id: 7, name: "Election template" }] } });
+    await flushPromises();
+
+    document.querySelector<HTMLButtonElement>('[data-compose-action="save"]')!.click();
+    await flushPromises();
+    const dialog = document.querySelector<HTMLElement>(".modal")!;
+    expect(dialog.textContent).toContain("Overwrite the selected email template with the current subject and contents?");
+    // Cancel does not post.
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    [...dialog.querySelectorAll("button")].find((button) => button.textContent === "Save")!.click();
+    await flushPromises();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(compose.dialog.value).toBeNull();
+    const notice = document.querySelector<HTMLElement>(".modal")!;
+    expect(notice.textContent).toContain("Template saved");
+    [...notice.querySelectorAll("button")].find((button) => button.textContent === "OK")!.click();
+    await flushPromises();
+    expect(document.querySelector(".modal")).toBeNull();
+  });
+
+  it("asks for a name in the Save as dialog and keeps its form out of the page's form", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({ ok: true, id: 9, name: "Reminder" }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { compose } = mountCard();
+    await flushPromises();
+
+    document.querySelector<HTMLButtonElement>('[data-compose-action="save-as"]')!.click();
+    await flushPromises();
+    const dialog = document.querySelector<HTMLElement>(".modal")!;
+    expect(dialog.textContent).toContain("Create a new template from the current subject and contents?");
+    const nameInput = dialog.querySelector<HTMLInputElement>("input")!;
+    expect(document.activeElement).toBe(nameInput);
+
+    // A blank name is refused without a request.
+    nameInput.value = "   ";
+    nameInput.dispatchEvent(new Event("input"));
+    [...dialog.querySelectorAll("button")].find((button) => button.textContent === "Create")!.click();
+    await flushPromises();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(dialog.textContent).toContain("Enter a name for the new template.");
+
+    nameInput.value = " Reminder ";
+    nameInput.dispatchEvent(new Event("input"));
+    [...dialog.querySelectorAll("button")].find((button) => button.textContent === "Create")!.click();
+    await flushPromises();
+
+    const body = (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body as FormData;
+    expect(body.get("name")).toBe("Reminder");
+    expect(compose.selectedTemplateId.value).toBe(9);
+    expect(document.querySelector<HTMLSelectElement>('select[name="email_template_id"]')!.value).toBe("9");
+  });
+
+  it("disables the template selector when the page asks", async () => {
+    mountCard({}, { templateSelectorDisabled: true });
+    await flushPromises();
+
+    expect(document.querySelector<HTMLSelectElement>('select[name="email_template_id"]')!.disabled).toBe(true);
+  });
+
+  it("posts the subject and bodies with the page's form", async () => {
+    mountCard();
+    await flushPromises();
+
+    const data = new FormData(document.querySelector("form")!);
+    expect(data.get("subject")).toBe("Subject");
+    expect(data.get("html_content")).toBe("<p>HTML</p>");
+    expect(data.get("text_content")).toBe("Text");
   });
 });

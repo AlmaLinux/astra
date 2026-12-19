@@ -359,7 +359,7 @@ def email_templates_detail_api(request: HttpRequest) -> JsonResponse:
 @json_get_only
 @json_permission_required_any(_MANAGE_TEMPLATE_PERMISSIONS)
 def email_template_content_api(request: HttpRequest, template_id: int) -> JsonResponse:
-    """Content a compose card loads when the operator picks a template (templated_email.js)."""
+    """Content a compose card loads when the operator picks a template (useComposeCard.ts)."""
     template = get_object_or_404(EmailTemplate, pk=template_id)
     return JsonResponse(
         {"subject": template.subject, "html_content": template.html_content, "text_content": template.content}

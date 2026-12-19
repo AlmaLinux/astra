@@ -11,17 +11,16 @@ import { applyFieldErrors, postForm } from "../shared/http";
 import { plural } from "../shared/plural";
 import { fieldAttrs, fieldClass, type ServerFormOption } from "../shared/serverForm";
 import ComposeCard from "./ComposeCard.vue";
-import { useComposeSaveHandlers } from "./compose-actions";
 import SendMailAttachments from "./SendMailAttachments.vue";
 import {
   normalizeRecipientPreview,
   toComposeFieldSpec,
-  type ComposeTemplateOption,
   type SendMailBootstrap,
   type SendMailField,
   type SendMailPayload,
   type SendMailRecipientPreviewApiPayload,
 } from "./types";
+import { useComposeCard } from "./useComposeCard";
 
 const props = defineProps<{
   bootstrap: SendMailBootstrap;
@@ -89,8 +88,18 @@ const bcc = ref("");
 const replyTo = ref("");
 const csvFileChosen = ref(false);
 const extraOptionsOpen = ref(false);
-const templateOptions = ref<ComposeTemplateOption[]>([]);
-const selectedTemplateId = ref<number | null>(null);
+
+const compose = useComposeCard({
+  previewUrl: () => props.bootstrap.previewUrl,
+  saveUrlTemplate: props.bootstrap.templateSaveUrlTemplate,
+  saveAsUrl: props.bootstrap.templateSaveAsUrl,
+  initial: {
+    values: { subject: stringFieldValue("subject"), html: stringFieldValue("html_content"), text: stringFieldValue("text_content") },
+    preview: payload.value.compose.preview,
+    templateOptions: payload.value.templates,
+    selectedTemplateId: payload.value.compose.selectedTemplateId,
+  },
+});
 
 const recipientsLoading = ref(false);
 const recipientsWarning = ref("");
@@ -129,7 +138,6 @@ const actionNotice = computed(() => {
 const subjectField = computed(() => toComposeFieldSpec(field("subject"), "subject"));
 const htmlContentField = computed(() => toComposeFieldSpec(field("html_content"), "html_content"));
 const textContentField = computed(() => toComposeFieldSpec(field("text_content"), "text_content"));
-const composePreview = computed(() => payload.value.compose.preview);
 
 // Mirrors the server's address list parsing; the server still validates.
 function parseAddresses(raw: string): string[] {
@@ -182,35 +190,11 @@ function recipientsProblem(): { message: string; kind: string } | null {
   return message ? { message, kind: "" } : null;
 }
 
-// ComposeCard's subject and body inputs are driven by templated_email.js rather than
-// v-model, and Vue re-applies their bound values whenever the card re-renders. Copy what
-// the operator typed into the payload before any change that re-renders the card.
-function keepComposeValues(): void {
-  if (formEl.value === null) {
-    return;
-  }
-  const data = new FormData(formEl.value);
-  for (const name of ["subject", "html_content", "text_content"]) {
-    const composeField = field(name);
-    const value = data.get(name);
-    if (composeField !== null && typeof value === "string") {
-      composeField.value = value;
-    }
-  }
-}
-
 function applyErrors(errors: Record<string, string[]>): void {
   const current = payload.value;
   current.form.nonFieldErrors = applyFieldErrors(current.form.fields, errors);
   if (addressFields.some((addressField) => errors[addressField.kind])) {
     extraOptionsOpen.value = true;
-  }
-}
-
-function refreshComposePreview(): void {
-  const compose = window.TemplatedEmailComposeRegistry?.getAll()[0];
-  if (compose) {
-    window.TemplatedEmailComposePreview?.schedulePreviewRefresh(compose, 0);
   }
 }
 
@@ -249,7 +233,6 @@ async function loadRecipients(): Promise<void> {
     return;
   }
   recipientsLoading.value = false;
-  keepComposeValues();
   applyErrors(result.errors);
   const current = payload.value;
   if (!result.ok) {
@@ -263,7 +246,8 @@ async function loadRecipients(): Promise<void> {
   if (recipientMode.value === "csv") {
     current.hasSavedCsvRecipients = true;
   }
-  refreshComposePreview();
+  // The recipients' variables change what the first recipient's preview shows.
+  void compose.refreshPreview();
 }
 
 function selectRecipientMode(mode: string): void {
@@ -355,7 +339,6 @@ async function confirmSend(): Promise<void> {
   const result = await postForm<{ sent: number }>(props.bootstrap.sendUrl, body);
   sending.value = false;
   sendConfirmOpen.value = false;
-  keepComposeValues();
   applyErrors(result.errors);
   if (!result.ok) {
     successMessage.value = "";
@@ -375,8 +358,6 @@ async function confirmSend(): Promise<void> {
   }
   await adopt();
 }
-
-useComposeSaveHandlers({ templateOptions, selectedTemplateId, onAfterSave: keepComposeValues });
 
 function initUsersSelect2(): void {
   const element = usersSelectEl.value;
@@ -401,11 +382,8 @@ cc.value = stringFieldValue("cc");
 bcc.value = stringFieldValue("bcc");
 replyTo.value = stringFieldValue("reply_to");
 extraOptionsOpen.value = [cc, bcc, replyTo].some((address) => address.value.trim()) || payload.value.attachments.length > 0;
-templateOptions.value = payload.value.templates;
-selectedTemplateId.value = payload.value.compose.selectedTemplateId;
 
 onMounted(async () => {
-  window.TemplatedEmailComposeRegistry?.initAll(document);
   initUsersSelect2();
   await adopt();
 });
@@ -591,18 +569,13 @@ onBeforeUnmount(cancelScheduledLoad);
       </div>
 
       <ComposeCard
+        :compose="compose"
         title="Compose email"
         help-text="Use recipient variables to personalize the subject and content."
-        :template-options="templateOptions"
-        :selected-template-id="selectedTemplateId"
         :available-variables="availableVariables"
-        :preview-url="bootstrap.previewUrl"
-        :preview="composePreview"
         :subject-field="subjectField"
         :html-content-field="htmlContentField"
         :text-content-field="textContentField"
-        :save-url-template="bootstrap.templateSaveUrlTemplate"
-        :save-as-url="bootstrap.templateSaveAsUrl"
       />
 
       <div class="row">

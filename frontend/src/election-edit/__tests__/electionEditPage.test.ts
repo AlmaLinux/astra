@@ -100,37 +100,13 @@ function stubFetch(bootstrap: ElectionEditBootstrap, payload: ElectionEditPayloa
     if (url.startsWith(bootstrap.eligibleUsersSearchApiUrl) && url.includes("count_only=1")) {
       return json({ count: 7 });
     }
+    if (url === bootstrap.emailPreviewApiUrl) {
+      return json({ subject: "", html: "<p>Rendered</p>", text: "Rendered" });
+    }
     return json({ ok: false, error: `unexpected ${url}` }, 500);
   });
   vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
-}
-
-function makeCompose() {
-  const container = document.createElement("div");
-  return {
-    container,
-    setTemplateId: vi.fn(),
-    setValues: vi.fn(),
-    markBaseline: vi.fn(),
-    setRestoreEnabled: vi.fn(),
-  };
-}
-
-/** templated_email.js stand-in: registers one compose instance for the rendered card. */
-function stubComposeRegistry() {
-  const compose = makeCompose();
-  const schedulePreviewRefresh = vi.fn();
-  const win = window as Window & { TemplatedEmailComposeRegistry?: unknown; TemplatedEmailComposePreview?: unknown };
-  win.TemplatedEmailComposeRegistry = {
-    initAll: () => {
-      const card = document.querySelector<HTMLElement>("[data-templated-email-compose]");
-      card?.appendChild(compose.container);
-    },
-    getAll: () => [compose],
-  };
-  win.TemplatedEmailComposePreview = { schedulePreviewRefresh };
-  return { compose, schedulePreviewRefresh };
 }
 
 async function mountPage(bootstrap: ElectionEditBootstrap): Promise<VueWrapper> {
@@ -166,14 +142,10 @@ describe("ElectionEditPage", () => {
     wrapper?.unmount();
     wrapper = null;
     vi.unstubAllGlobals();
-    const win = window as Window & { TemplatedEmailComposeRegistry?: unknown; TemplatedEmailComposePreview?: unknown };
-    delete win.TemplatedEmailComposeRegistry;
-    delete win.TemplatedEmailComposePreview;
   });
 
   it("renders the saved draft, its candidates and groups, and the eligible member count", async () => {
     const fetchMock = stubFetch(editBootstrap, editPayload());
-    const { compose, schedulePreviewRefresh } = stubComposeRegistry();
     wrapper = await mountPage(editBootstrap);
 
     expect((wrapper.get("#id_name").element as HTMLInputElement).value).toBe("Board election");
@@ -195,9 +167,15 @@ describe("ElectionEditPage", () => {
     expect(countCall).toContain("start_datetime=2026-06-04T15%3A42");
     expect(countCall).toContain("eligible_group_cn=");
 
-    // The compose card shows the saved email and refreshes its preview once rendered.
-    expect(compose.setValues).toHaveBeenCalledWith({ subject: "Saved subject", html: "<p>Saved</p>", text: "Saved" });
-    expect(schedulePreviewRefresh).toHaveBeenCalledWith(compose, 0);
+    // The compose card shows the saved email, previewed with the draft's own details.
+    expect((wrapper.get("#id_subject").element as HTMLInputElement).value).toBe("Saved subject");
+    expect(wrapper.get(".cm-content[aria-label='HTML content']").text()).toBe("<p>Saved</p>");
+    expect((wrapper.get('select[name="email_template_id"]').element as HTMLSelectElement).value).toBe("1");
+    const preview = postedBody(fetchMock, editBootstrap.emailPreviewApiUrl);
+    expect(preview.get("subject")).toBe("Saved subject");
+    expect(preview.get("name")).toBe("Board election");
+    expect(preview.get("start_datetime")).toBe("2026-06-04T15:42");
+    expect(wrapper.get("iframe[title='Rendered HTML preview']").attributes("srcdoc")).toContain("<p>Rendered</p>");
     expect(wrapper.find("[data-election-start-automation-vue-root]").exists()).toBe(true);
   });
 
@@ -286,11 +264,11 @@ describe("ElectionEditPage", () => {
       }
       return undefined;
     });
-    const { compose } = stubComposeRegistry();
     wrapper = await mountPage(editBootstrap);
-    compose.markBaseline.mockClear();
 
     await wrapper.get("#id_name").setValue("Renamed");
+    await wrapper.get("#id_subject").setValue("Edited subject");
+    expect(wrapper.get("[data-compose-unsaved-badge]").classes()).not.toContain("d-none");
     await wrapper.get("form#election-edit-form").trigger("submit");
     await flushPromises();
 
@@ -298,10 +276,14 @@ describe("ElectionEditPage", () => {
     expect(body.get("name")).toBe("Renamed");
     expect(body.get("email_template_id")).toBe("1");
     expect(body.get("email_save_mode")).toBe("");
+    expect(body.get("subject")).toBe("Edited subject");
+    expect(body.get("html_content")).toBe("<p>Saved</p>");
     expect(wrapper.get(".alert-success").text()).toBe("Draft saved.");
     expect((wrapper.get("#id_name").element as HTMLInputElement).value).toBe("Renamed");
-    expect(compose.setTemplateId).toHaveBeenLastCalledWith("1");
-    expect(compose.markBaseline).toHaveBeenCalled();
+    // The reloaded editor shows the email as saved: its template selected, nothing unsaved.
+    expect((wrapper.get('select[name="email_template_id"]').element as HTMLSelectElement).value).toBe("1");
+    expect((wrapper.get("#id_subject").element as HTMLInputElement).value).toBe("Saved subject");
+    expect(wrapper.get("[data-compose-unsaved-badge]").classes()).toContain("d-none");
   });
 
   it("opens the new draft's editor after the first save", async () => {
@@ -382,14 +364,31 @@ describe("ElectionEditPage", () => {
     expect(postedBody(fetchMock, editBootstrap.saveApiUrl).get("email_save_mode")).toBe("keep_existing");
   });
 
-  it("does not ask about the email for a nested compose modal form submit", async () => {
-    const fetchMock = stubFetch(editBootstrap, editPayload());
+  it("keeps the compose card's Save as dialog out of the election form", async () => {
+    const fetchMock = stubFetch(editBootstrap, editPayload(), (url, init) => (url === editBootstrap.templateSaveAsUrl && init?.method === "POST"
+      ? { body: { ok: true, id: 9, name: "Reminder" } }
+      : undefined));
     wrapper = await mountPage(editBootstrap);
 
-    await wrapper.get('[data-compose-modal="save-as"] form').trigger("submit");
+    await wrapper.get('[data-compose-action="save-as"]').trigger("click");
+    const dialog = document.body.querySelector<HTMLElement>(".modal")!;
+    expect(wrapper.element.contains(dialog)).toBe(false);
+    const name = dialog.querySelector<HTMLInputElement>("input")!;
+    name.value = "Reminder";
+    name.dispatchEvent(new Event("input"));
+    dialog.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
     await flushPromises();
 
     expect(fetchMock.mock.calls.some(([input]) => String(input) === editBootstrap.saveApiUrl)).toBe(false);
+    expect(postedBody(fetchMock, editBootstrap.templateSaveAsUrl).get("name")).toBe("Reminder");
+    expect((wrapper.get('select[name="email_template_id"]').element as HTMLSelectElement).value).toBe("9");
+
+    // Save as is an explicit choice to keep the new template with the election.
+    document.body.querySelector<HTMLButtonElement>(".modal .btn-primary")!.click();
+    await flushPromises();
+    await wrapper.get("form#election-edit-form").trigger("submit");
+    await flushPromises();
+    expect(postedBody(fetchMock, editBootstrap.saveApiUrl).get("email_save_mode")).toBe("save");
   });
 
   it("deletes the draft from a confirmation modal and returns to the elections list", async () => {

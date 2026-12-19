@@ -65,14 +65,6 @@ interface Window {
       };
     };
   };
-  // core/js/templated_email.js, a static script, drives the ComposeCard editors and previews.
-  TemplatedEmailComposeRegistry?: {
-    initAll: (root?: ParentNode) => void;
-    getAll: () => import("./email-tools/compose-actions").ComposeInstance[];
-  };
-  TemplatedEmailComposePreview?: {
-    schedulePreviewRefresh: (compose: import("./email-tools/compose-actions").ComposeInstance, delayMs: number) => void;
-  };
   // Set by entrypoints/sentryBrowser.ts, which also runs Sentry.init.
   Sentry?: typeof import("@sentry/browser");
   __astraSentryBrowserState?: {

@@ -4,8 +4,8 @@ import { computed, nextTick, ref, watch } from "vue";
 import ComposeCard from "../email-tools/ComposeCard.vue";
 import MailProgressModal from "../mail-progress/MailProgressModal.vue";
 import { useMailProgress } from "../mail-progress/useMailProgress";
-import { findComposeInstance, useComposeSaveHandlers } from "../email-tools/compose-actions";
-import type { ComposeFieldSpec, ComposeTemplateOption, ComposeVariable } from "../email-tools/types";
+import type { ComposeFieldSpec, ComposeVariable } from "../email-tools/types";
+import { useComposeCard } from "../email-tools/useComposeCard";
 import { select2JQuery } from "../shared/browserGlobals";
 import GuardedButton from "../shared/components/GuardedButton.vue";
 import VueModal from "../shared/components/VueModal.vue";
@@ -28,7 +28,6 @@ const props = defineProps<{
 }>();
 
 const selectRef = ref<HTMLSelectElement | null>(null);
-const modalRef = ref<HTMLElement | null>(null);
 const username = ref("");
 const select2Initialized = ref(false);
 
@@ -51,47 +50,15 @@ const { progress, percent, finished, failed, track, reset: resetProgress } = use
   () => closeProgress(),
 );
 
-// ComposeCard field state
-const subjectValue = ref("");
-const htmlContentValue = ref("");
-const textContentValue = ref("");
 const availableVariables = ref<ComposeVariable[]>([]);
-const templateOptions = ref<ComposeTemplateOption[]>([]);
-const selectedTemplateId = ref<number | null>(null);
 
-const subjectField = computed<ComposeFieldSpec>(() => ({
-  id: "credential-email-subject",
-  name: "subject",
-  value: subjectValue.value,
-  cssClass: "form-control",
-  attrs: {},
-  errors: [],
-  disabled: isSubmitting.value,
-}));
+function composeField(id: string, name: string): ComposeFieldSpec {
+  return { id, name, cssClass: "form-control", attrs: {}, errors: [], disabled: isSubmitting.value };
+}
 
-const htmlContentField = computed<ComposeFieldSpec>(() => ({
-  id: "credential-email-html",
-  name: "html_content",
-  value: htmlContentValue.value,
-  cssClass: "form-control",
-  rows: 12,
-  attrs: {},
-  errors: [],
-  disabled: isSubmitting.value,
-}));
-
-const textContentField = computed<ComposeFieldSpec>(() => ({
-  id: "credential-email-text",
-  name: "text_content",
-  value: textContentValue.value,
-  cssClass: "form-control",
-  rows: 12,
-  attrs: {},
-  errors: [],
-  disabled: isSubmitting.value,
-}));
-
-const emptyPreview = { subject: "", html: "", text: "" };
+const subjectField = computed(() => composeField("credential-email-subject", "subject"));
+const htmlContentField = computed(() => composeField("credential-email-html", "html_content"));
+const textContentField = computed(() => composeField("credential-email-text", "text_content"));
 
 const isOpen = computed(() => props.bootstrap.electionStatus === "open");
 
@@ -141,6 +108,13 @@ const previewUrl = computed(() => {
   return `${base}${sep}preview_username=${encodeURIComponent(previewUsername.value)}`;
 });
 
+const compose = useComposeCard({
+  previewUrl: () => previewUrl.value,
+  saveUrlTemplate: props.bootstrap.templateSaveUrlTemplate,
+  saveAsUrl: props.bootstrap.templateSaveAsUrl,
+  extraPreviewFields: (): Record<string, string> => (previewUsername.value ? { preview_username: previewUsername.value } : {}),
+});
+
 async function openModal(mode: ModalMode): Promise<void> {
   modalMode.value = mode;
   isLoadingTemplate.value = true;
@@ -158,26 +132,14 @@ async function openModal(mode: ModalMode): Promise<void> {
     }
 
     const payload = await getJson<TemplatePayload>(apiUrl);
-    subjectValue.value = payload.subject || "";
-    htmlContentValue.value = payload.html_content || "";
-    textContentValue.value = payload.text_content || "";
     availableVariables.value = payload.variables || [];
-    templateOptions.value = (payload.template_options || []).map((t) => ({ id: t.id, name: t.name }));
-    selectedTemplateId.value = payload.selected_template_id ?? null;
-
-    // Switch from "Loading..." to the ComposeCard before nextTick so the
-    // compose container is in the DOM when initAll scans for it.
+    compose.templateOptions.value = payload.template_options || [];
+    compose.load(
+      { subject: payload.subject || "", html: payload.html_content || "", text: payload.text_content || "" },
+      payload.selected_template_id ?? null,
+    );
     isLoadingTemplate.value = false;
-
-    // Let Vue render ComposeCard, then init CodeMirror + preview refresh.
-    await nextTick();
-    window.TemplatedEmailComposeRegistry?.initAll(modalRef.value ?? document);
-
-    // Trigger an initial preview render now that CodeMirror is ready.
-    const compose = findComposeInstance(modalRef.value);
-    if (compose) {
-      window.TemplatedEmailComposePreview?.schedulePreviewRefresh(compose, 0);
-    }
+    void compose.refreshPreview();
   } catch {
     templateLoadError.value = "Unable to load the email template right now.";
     isLoadingTemplate.value = false;
@@ -202,12 +164,6 @@ function closeProgress(): void {
   resetProgress();
 }
 
-// Wire up save / save-as event handlers via the centralized composable.
-useComposeSaveHandlers({
-  templateOptions,
-  selectedTemplateId,
-});
-
 async function sendCredentials(): Promise<void> {
   if (isSubmitting.value) {
     return;
@@ -217,8 +173,7 @@ async function sendCredentials(): Promise<void> {
   submitError.value = "";
 
   const targetUsername = modalMode.value === "single" ? username.value : "";
-  // The card's inputs are uncontrolled (and may be CodeMirror editors), so ask templated_email.js.
-  const fields = findComposeInstance(modalRef.value)!.getValues();
+  const fields = compose.values();
 
   const result = await postJson<{ message: string; error?: string; mail_progress?: MailProgress | null }>(
     props.bootstrap.sendMailCredentialsApiUrl,
@@ -390,7 +345,7 @@ watch(
       footer-class="justify-content-between"
       @close="closeModal"
     >
-      <div ref="modalRef">
+      <div>
         <div v-if="isLoadingTemplate" class="text-muted">Loading template...</div>
         <div v-else-if="templateLoadError" class="alert alert-danger mb-0">{{ templateLoadError }}</div>
         <template v-else>
@@ -404,30 +359,15 @@ watch(
           </p>
 
           <ComposeCard
+            :compose="compose"
             title="Credential email"
             :help-text="isOpen ? 'Customize the credential reminder email.' : 'Customize the email content.'"
             :show-card="false"
-            :save-url-template="bootstrap.templateSaveUrlTemplate"
-            :save-as-url="bootstrap.templateSaveAsUrl"
-            :template-options="templateOptions"
-            :selected-template-id="selectedTemplateId"
             :available-variables="availableVariables"
-            :preview-url="previewUrl"
-            :preview="emptyPreview"
             :subject-field="subjectField"
             :html-content-field="htmlContentField"
             :text-content-field="textContentField"
-          >
-            <template #hidden-fields>
-              <input
-                v-if="previewUsername"
-                type="hidden"
-                name="preview_username"
-                data-compose-extra-field
-                :value="previewUsername"
-              >
-            </template>
-          </ComposeCard>
+          />
         </template>
       </div>
       <template v-if="!isLoadingTemplate && !templateLoadError" #footer>

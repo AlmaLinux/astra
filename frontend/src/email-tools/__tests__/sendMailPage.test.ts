@@ -188,14 +188,10 @@ describe("SendMailPage", () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
-    delete (window as Window & { TemplatedEmailComposeRegistry?: unknown }).TemplatedEmailComposeRegistry;
-    delete (window as Window & { TemplatedEmailComposePreview?: unknown }).TemplatedEmailComposePreview;
     document.body.innerHTML = "";
   });
 
   it("loads the form with the page's prefill query from the API and reports what could not be applied", async () => {
-    const initAll = vi.fn();
-    (window as Window & { TemplatedEmailComposeRegistry?: { initAll: typeof initAll } }).TemplatedEmailComposeRegistry = { initAll } as never;
     window.history.replaceState(null, "", "/email-tools/send-mail/?type=manual&to=jim@example.com&template=gone");
     const detailUrl = `${bootstrap.detailUrl}?type=manual&to=jim@example.com&template=gone`;
     const fetchMock = stubApi({
@@ -233,9 +229,9 @@ describe("SendMailPage", () => {
     expect(wrapper.get("#send-mail-recipient-mode").element).toHaveProperty("value", "manual");
     expect(wrapper.text()).toContain("Recipient count");
     expect(wrapper.get("#send-mail-recipient-count").text()).toBe("2");
-    expect(wrapper.find('iframe[data-compose-preview-iframe="1"]').exists()).toBe(true);
+    expect(wrapper.get("iframe[title='Rendered HTML preview']").attributes("srcdoc")).toContain("<p>Hello jim@example.com</p>");
+    expect(wrapper.get<HTMLInputElement>("#id_subject").element.value).toBe("Hello {{ email }}");
     expect(wrapper.find('form[action="#"]').exists()).toBe(false);
-    expect(initAll).toHaveBeenCalled();
   });
 
   it("says so when the form cannot be loaded", async () => {
@@ -250,11 +246,10 @@ describe("SendMailPage", () => {
 
   it("loads recipients through the API as manual addresses are typed", async () => {
     vi.useFakeTimers();
-    const schedulePreviewRefresh = vi.fn();
-    const compose = { container: document.body };
-    (window as Window & { TemplatedEmailComposeRegistry?: unknown }).TemplatedEmailComposeRegistry = { initAll: vi.fn(), getAll: () => [compose] } as never;
-    (window as Window & { TemplatedEmailComposePreview?: unknown }).TemplatedEmailComposePreview = { schedulePreviewRefresh };
-    const fetchMock = stubApi({ [bootstrap.recipientsUrl]: () => jsonResponse(loadedRecipients) });
+    const fetchMock = stubApi({
+      [bootstrap.recipientsUrl]: () => jsonResponse(loadedRecipients),
+      [bootstrap.previewUrl]: () => jsonResponse({ subject: "", html: "<p>Hi Ann</p>", text: "Hi Ann" }),
+    });
 
     const wrapper = mount(SendMailForm, { props: { bootstrap, payload: initialPayload }, attachTo: document.body });
     await wrapper.get("#id_manual_to").setValue("ann@example.com, ben@example.com, cat@example.com");
@@ -267,7 +262,25 @@ describe("SendMailPage", () => {
     expect(wrapper.get("#send-mail-recipient-count").text()).toBe("3");
     expect(wrapper.get("#send-mail-send-count").text()).toBe("3");
     expect(wrapper.text()).toContain("{{ full_name }}");
-    expect(schedulePreviewRefresh).toHaveBeenCalledWith(compose, 0);
+    // The new recipients' variables change the first recipient's preview, whatever the content.
+    const [previewBody] = callsTo(fetchMock, bootstrap.previewUrl);
+    expect(previewBody!.get("subject")).toBe("Hello {{ email }}");
+    expect(wrapper.get("iframe[title='Rendered HTML preview']").attributes("srcdoc")).toContain("<p>Hi Ann</p>");
+  });
+
+  it("sends the compose card's content with the recipients", async () => {
+    const fetchMock = stubApi({ [bootstrap.sendUrl]: () => jsonResponse({ ok: true, sent: 2 }) });
+    const wrapper = mount(SendMailForm, { props: { bootstrap, payload: initialPayload }, attachTo: document.body });
+    await wrapper.get("#id_subject").setValue("Typed subject");
+
+    await wrapper.get("#send-mail-send-btn").trigger("click");
+    await wrapper.get("#send-mail-send-confirm-btn").trigger("click");
+    await flushPromises();
+
+    const [sent] = callsTo(fetchMock, bootstrap.sendUrl);
+    expect(sent!.get("subject")).toBe("Typed subject");
+    expect(sent!.get("html_content")).toBe("<p>Hello {{ email }}</p>");
+    expect(sent!.get("text_content")).toBe("Hello {{ email }}");
   });
 
   it("warns about invalid manual addresses instead of loading them", async () => {
@@ -323,7 +336,7 @@ describe("SendMailPage", () => {
 
     const wrapper = mount(SendMailForm, { props: { bootstrap, payload: initialPayload }, attachTo: document.body });
     const subject = wrapper.get("#id_subject").element as HTMLInputElement;
-    subject.value = "Typed subject";
+    await wrapper.get("#id_subject").setValue("Typed subject");
     await wrapper.get("#send-mail-recipients-group-tab").trigger("click");
     await wrapper.get("#id_group_cn").setValue("infra");
     await flushPromises();
@@ -403,7 +416,7 @@ describe("SendMailPage", () => {
 
     const wrapper = mount(SendMailForm, { props: { bootstrap, payload: initialPayload }, attachTo: document.body });
     const subject = wrapper.get("#id_subject").element as HTMLInputElement;
-    subject.value = "Typed subject";
+    await wrapper.get("#id_subject").setValue("Typed subject");
     await wrapper.get("#send-mail-send-btn").trigger("click");
     await wrapper.get("#send-mail-send-confirm-btn").trigger("click");
     await flushPromises();

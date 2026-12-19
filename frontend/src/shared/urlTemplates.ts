@@ -51,6 +51,10 @@ export function electionDetailUrl(electionId: string | number): string {
   return fillUrlTemplate(siteUrlTemplates().election_detail, "__election_id__", electionId);
 }
 
+export function emailTemplateContentUrl(templateId: number): string {
+  return fillUrlTemplate(siteUrlTemplates().email_template_content, "__template_id__", templateId);
+}
+
 export function siteLogoUrl(): string {
   return siteUrlTemplates().logo;
 }

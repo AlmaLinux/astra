@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
+import { computed, onMounted, reactive, ref, watch } from "vue";
 
 import ElectionStartAutomation from "../election-detail/ElectionStartAutomation.vue";
 import type { ElectionStartAutomationBootstrap } from "../election-detail/types";
 import ComposeCard from "../email-tools/ComposeCard.vue";
-import { findComposeInstance, useComposeSaveHandlers } from "../email-tools/compose-actions";
-import type { ComposeFieldSpec, ComposeTemplateOption, ComposeVariable } from "../email-tools/types";
+import type { ComposeFieldSpec, ComposeVariable } from "../email-tools/types";
+import { useComposeCard } from "../email-tools/useComposeCard";
 import ConfirmModal from "../shared/components/ConfirmModal.vue";
 import FormField from "../shared/components/FormField.vue";
 import { useFormValidation } from "../shared/composables/useFormValidation";
@@ -58,7 +58,6 @@ const loaded = ref(false);
 const loadError = ref("");
 const formEl = ref<HTMLFormElement | null>(null);
 const { validateForm, onFieldBlur, onFieldInput } = useFormValidation();
-const composeRoot = ref<HTMLElement | null>(null);
 
 const electionId = ref<number | null>(null);
 const autoStartEnabled = ref(false);
@@ -88,17 +87,30 @@ const eligibleCount = ref(0);
 // Group and date edits re-count quickly; only the newest count is shown.
 const { error: eligibleCountError, run: runEligibleCount } = useLatestRequest();
 
-// The compose inputs are driven by templated_email.js, not v-model; these hold the values
-// Vue binds so a re-render of the card doesn't revert what the operator typed.
-const composeValues = reactive({ subject: "", html_content: "", text_content: "" });
-const templateOptions = ref<ComposeTemplateOption[]>([]);
-const selectedTemplateId = ref<number | null>(null);
 const availableVariables = ref<ComposeVariable[]>([]);
 // The template the election has saved: picking another one asks how to save the email.
 const originalTemplateId = ref("");
 const emailSaveMode = ref("");
-let composeInitialized = false;
-let composeLoadedTemplateId: number | null = null;
+
+const compose = useComposeCard({
+  previewUrl: () => props.bootstrap.emailPreviewApiUrl,
+  saveUrlTemplate: props.bootstrap.templateSaveUrlTemplate,
+  saveAsUrl: props.bootstrap.templateSaveAsUrl,
+  // The preview reflects the draft's details without requiring a save.
+  extraPreviewFields: () => ({
+    name: details.name,
+    description: details.description,
+    url: details.url,
+    start_datetime: details.start_datetime,
+    end_datetime: details.end_datetime,
+    number_of_seats: details.number_of_seats,
+    eligible_group_cn: details.eligible_group_cn,
+  }),
+  // Save as selects the new template: that is an explicit choice to save it with the election.
+  onTemplateCreated: () => {
+    emailSaveMode.value = "save";
+  },
+});
 
 const templateChangedOpen = ref(false);
 const deleteOpen = ref(false);
@@ -142,48 +154,13 @@ watch(groupCandidateChoices, (choices) => {
   }
 });
 
-function composeField(name: "subject" | "html_content" | "text_content", rows?: number): ComposeFieldSpec {
-  return {
-    id: `id_${name}`,
-    name,
-    value: composeValues[name],
-    cssClass: "form-control",
-    rows,
-    attrs: name === "subject" ? {} : { spellcheck: "true" },
-    errors: fieldErrors.value[name] ?? [],
-  };
+function composeField(name: "subject" | "html_content" | "text_content"): ComposeFieldSpec {
+  return { id: `id_${name}`, name, cssClass: "form-control", attrs: {}, errors: fieldErrors.value[name] ?? [] };
 }
 
 const subjectField = computed(() => composeField("subject"));
-const htmlContentField = computed(() => composeField("html_content", 10));
-const textContentField = computed(() => composeField("text_content", 10));
-const composePreview = { subject: "", html: "", text: "" };
-
-function keepComposeValues(data?: FormData): void {
-  if (formEl.value === null) {
-    return;
-  }
-  const source = data ?? new FormData(formEl.value);
-  for (const name of ["subject", "html_content", "text_content"] as const) {
-    const value = source.get(name);
-    if (typeof value === "string") {
-      composeValues[name] = value;
-    }
-  }
-}
-
-useComposeSaveHandlers({
-  templateOptions,
-  selectedTemplateId,
-  onAfterSave: () => {
-    keepComposeValues();
-    // Save as selects the new template: that is an explicit choice to save it with the election.
-    if (selectedTemplateId.value !== composeLoadedTemplateId) {
-      composeLoadedTemplateId = selectedTemplateId.value;
-      emailSaveMode.value = "save";
-    }
-  },
-});
+const htmlContentField = computed(() => composeField("html_content"));
+const textContentField = computed(() => composeField("text_content"));
 
 function errorsFor(errors: FieldErrors, name: string): string[] {
   return errors[name] ?? [];
@@ -232,12 +209,9 @@ function applyEditPayload(payload: ElectionEditPayload): void {
 }
 
 function applyEmailPayload(payload: CredentialEmailTemplatePayload): void {
-  composeValues.subject = payload.subject;
-  composeValues.html_content = payload.html_content;
-  composeValues.text_content = payload.text_content;
-  templateOptions.value = payload.template_options;
-  selectedTemplateId.value = payload.selected_template_id;
-  composeLoadedTemplateId = payload.selected_template_id;
+  // The saved email is what Restore goes back to and what "Unsaved changes" compares with.
+  compose.templateOptions.value = payload.template_options;
+  compose.load({ subject: payload.subject, html: payload.html_content, text: payload.text_content }, payload.selected_template_id);
   availableVariables.value = payload.variables;
   originalTemplateId.value = payload.selected_template_id === null ? "" : String(payload.selected_template_id);
   emailSaveMode.value = "";
@@ -257,27 +231,9 @@ async function loadEditor(): Promise<boolean> {
     return false;
   }
   loaded.value = true;
+  // The API sends no preview with the saved email.
+  void compose.refreshPreview();
   return true;
-}
-
-/** Make the compose card show the email as saved, without re-creating its editors. */
-async function syncCompose(): Promise<void> {
-  await nextTick();
-  if (!composeInitialized) {
-    composeInitialized = true;
-    window.TemplatedEmailComposeRegistry?.initAll(document);
-  }
-  const instance = findComposeInstance(composeRoot.value);
-  if (instance === null) {
-    return;
-  }
-  instance.setTemplateId(originalTemplateId.value);
-  instance.setValues({ subject: composeValues.subject, html: composeValues.html_content, text: composeValues.text_content });
-  // The saved email is what Restore goes back to and what "Unsaved changes" compares with.
-  instance.markBaseline();
-  instance.setRestoreEnabled(true);
-  // The card renders only after the editor payload loads, so nothing has rendered its preview yet.
-  window.TemplatedEmailComposePreview?.schedulePreviewRefresh(instance, 0);
 }
 
 function searchParams(params: Record<string, string>, { withGroup }: { withGroup: boolean }): Record<string, string> {
@@ -409,9 +365,8 @@ function onFormChange(event: Event): void {
   }
 }
 
-function onFormSubmit(event: Event): void {
-  // The compose card's save/save-as modals have their own forms, whose submits bubble here.
-  if (event.target === formEl.value && formEl.value !== null && validateForm(formEl.value)) {
+function onFormSubmit(): void {
+  if (formEl.value !== null && validateForm(formEl.value)) {
     void requestSave();
   }
 }
@@ -420,9 +375,7 @@ async function requestSave(): Promise<void> {
   if (formEl.value === null || saving.value) {
     return;
   }
-  const data = new FormData(formEl.value);
-  keepComposeValues(data);
-  const templateId = String(data.get("email_template_id") || "");
+  const templateId = String(new FormData(formEl.value).get("email_template_id") || "");
   if (isEdit.value && emailSaveMode.value === "" && templateId !== originalTemplateId.value) {
     templateChangedOpen.value = true;
     return;
@@ -457,7 +410,6 @@ async function save(): Promise<void> {
   saving.value = true;
   successMessage.value = "";
   const body = new FormData(formEl.value);
-  keepComposeValues(body);
   body.set("email_save_mode", emailSaveMode.value);
   const result = await postForm<ElectionSaveRejection & { election?: { id: number } }>(
     props.bootstrap.saveApiUrl,
@@ -475,7 +427,6 @@ async function save(): Promise<void> {
   applySaveErrors(null, "");
   errorMessage.value = "";
   if (await loadEditor()) {
-    await syncCompose();
     successMessage.value = "Draft saved.";
   }
   saving.value = false;
@@ -492,7 +443,6 @@ function onStarted(): void {
 
 onMounted(async () => {
   if (await loadEditor()) {
-    await syncCompose();
     void refreshEligibleCount();
   }
 });
@@ -765,22 +715,15 @@ onMounted(async () => {
         </div>
       </div>
 
-      <div ref="composeRoot">
-        <ComposeCard
-          title="Voting credential email"
-          help-text="Use election variables to personalize the subject and content."
-          :template-options="templateOptions"
-          :selected-template-id="selectedTemplateId"
-          :available-variables="availableVariables"
-          :preview-url="bootstrap.emailPreviewApiUrl"
-          :preview="composePreview"
-          :subject-field="subjectField"
-          :html-content-field="htmlContentField"
-          :text-content-field="textContentField"
-          :save-url-template="bootstrap.templateSaveUrlTemplate"
-          :save-as-url="bootstrap.templateSaveAsUrl"
-        />
-      </div>
+      <ComposeCard
+        :compose="compose"
+        title="Voting credential email"
+        help-text="Use election variables to personalize the subject and content."
+        :available-variables="availableVariables"
+        :subject-field="subjectField"
+        :html-content-field="htmlContentField"
+        :text-content-field="textContentField"
+      />
     </form>
 
     <VueModal

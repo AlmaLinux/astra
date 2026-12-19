@@ -44,9 +44,7 @@ export interface ComposeVariable {
 export interface ComposeFieldSpec {
   id: string;
   name: string;
-  value: string;
   cssClass: string;
-  rows?: number;
   attrs: Record<string, string>;
   errors: string[];
   disabled?: boolean;
@@ -63,7 +61,6 @@ export interface ComposePreview {
 interface ComposeFieldInput {
   id: string;
   name: string;
-  value: string | string[];
   required: boolean;
   disabled: boolean;
   errors: string[];
@@ -72,7 +69,7 @@ interface ComposeFieldInput {
 
 export function toComposeFieldSpec(f: ComposeFieldInput | null | undefined, fallbackName = ""): ComposeFieldSpec {
   if (!f) {
-    return { id: fallbackName ? `id_${fallbackName}` : "", name: fallbackName, value: "", cssClass: "form-control", rows: 12, attrs: {}, errors: [] };
+    return { id: fallbackName ? `id_${fallbackName}` : "", name: fallbackName, cssClass: "form-control", attrs: {}, errors: [] };
   }
   const attrs = { ...f.attrs };
   delete attrs.class;
@@ -80,9 +77,7 @@ export function toComposeFieldSpec(f: ComposeFieldInput | null | undefined, fall
   return {
     id: f.id,
     name: f.name,
-    value: Array.isArray(f.value) ? f.value.join(", ") : String(f.value || ""),
     cssClass: f.attrs.class || "form-control",
-    rows: Number.parseInt(f.attrs.rows || "12", 10),
     attrs,
     errors: f.errors,
     disabled: f.disabled,

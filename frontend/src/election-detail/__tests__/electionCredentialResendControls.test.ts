@@ -1,8 +1,5 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-
 import { flushPromises, mount } from "@vue/test-utils";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 
 import ElectionCredentialResendControls from "../ElectionCredentialResendControls.vue";
@@ -46,16 +43,10 @@ function mockTemplateFetch(): ReturnType<typeof vi.fn> {
 }
 
 describe("ElectionCredentialResendControls", () => {
-  // The page loads templated_email.js, which drives the compose card the modal sends from.
-  beforeEach(() => {
-    window.eval(readFileSync(resolve(process.cwd(), "../astra_app/core/static/core/js/templated_email.js"), "utf8"));
-  });
-
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
-    delete window.TemplatedEmailComposeRegistry;
-    delete window.TemplatedEmailComposePreview;
+    document.body.innerHTML = "";
   });
 
   it("renders the resend controls and select options", () => {
@@ -427,11 +418,6 @@ describe("ElectionCredentialResendControls", () => {
   it("asks before Save overwrites the shared template, like the other compose pages", async () => {
     const fetchMock = mockTemplateFetch();
     vi.stubGlobal("fetch", fetchMock);
-    const shownModals: Element[] = [];
-    vi.stubGlobal("jQuery", Object.assign(
-      (target: Element) => ({ modal: (action: string) => { if (action === "show") shownModals.push(target); } }),
-      { fn: { modal: vi.fn() } },
-    ));
 
     const wrapper = mount(ElectionCredentialResendControls, {
       props: { bootstrap },
@@ -445,10 +431,12 @@ describe("ElectionCredentialResendControls", () => {
     await flushPromises();
 
     const savedSelectedTemplate = () => fetchMock.mock.calls.some(([url]) => String(url) === "/api/v1/email-tools/templates/10/edit");
-    expect(shownModals).toEqual([wrapper.get('[data-compose-modal="save"] .modal').element]);
+    // The dialog opens over the compose modal.
+    const confirm = [...document.body.querySelectorAll<HTMLElement>(".modal")].at(-1)!;
+    expect(confirm.textContent).toContain("Overwrite the selected email template");
     expect(savedSelectedTemplate()).toBe(false);
 
-    await wrapper.get('[data-compose-modal="save"] form').trigger("submit");
+    [...confirm.querySelectorAll("button")].find((button) => button.textContent === "Save")!.click();
     await flushPromises();
 
     expect(savedSelectedTemplate()).toBe(true);
@@ -467,6 +455,28 @@ describe("ElectionCredentialResendControls", () => {
 
     expect(wrapper.find('select[name="email_template_id"]').exists()).toBe(true);
     expect(wrapper.find("[data-compose-action]:not([data-compose-action='copy-html-to-text'])").exists()).toBe(false);
-    expect(wrapper.find("[data-compose-modal='save']").exists()).toBe(false);
+  });
+
+  it("previews the voter being emailed and closes only the Save as dialog on Escape", async () => {
+    const fetchMock = mockTemplateFetch();
+    vi.stubGlobal("fetch", fetchMock);
+    const wrapper = mount(ElectionCredentialResendControls, { props: { bootstrap }, attachTo: document.body });
+
+    await wrapper.get("#resend-credential-username").setValue("bob");
+    await wrapper.find("[data-testid='send-reminder-single']").trigger("click");
+    await flushPromises();
+
+    const previewCall = fetchMock.mock.calls.find(([url]) => String(url).startsWith(bootstrap.credentialEmailPreviewUrl)) as [string, RequestInit];
+    expect(previewCall[0]).toBe(`${bootstrap.credentialEmailPreviewUrl}?preview_username=bob`);
+    expect((previewCall[1].body as FormData).get("preview_username")).toBe("bob");
+
+    await wrapper.get('[data-compose-action="save-as"]').trigger("click");
+    expect(document.body.querySelectorAll(".modal")).toHaveLength(2);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    await flushPromises();
+
+    expect(document.body.querySelectorAll(".modal")).toHaveLength(1);
+    expect(wrapper.text()).toContain("Send credential reminder to bob");
+    wrapper.unmount();
   });
 });

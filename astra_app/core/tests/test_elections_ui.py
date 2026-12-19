@@ -186,6 +186,4 @@ class ElectionsDetailShellTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         # Every section the election can reach once started is already wired up on the draft's page.
         self.assertContains(resp, reverse("api-election-send-mail-credentials", args=[election.id]))
-        self.assertContains(resp, "core/vendor/codemirror/codemirror.min.js")
-        self.assertContains(resp, "core/js/templated_email.js")
         self.assertNotContains(resp, "data-election-status")

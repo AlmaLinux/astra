@@ -143,18 +143,14 @@ class BulkTableAndComposeEmbedContractsTests(TestCase):
         send_mail_html = send_mail_resp.content.decode("utf-8")
         self.assertIn('data-send-mail-root=""', send_mail_html)
         self.assertIn('data-send-mail-detail-url="/api/v1/email-tools/send-mail/detail"', send_mail_html)
-        self.assertNotIn("data-templated-email-compose", send_mail_html)
-        self.assertIn("core/vendor/codemirror/codemirror.min.css", send_mail_html)
-        self.assertIn("core/js/templated_email.js", send_mail_html)
+        # The compose card is rendered by the Vue page, not the shell.
+        self.assertNotIn('name="html_content"', send_mail_html)
 
         election_edit_html = election_edit_resp.content.decode("utf-8")
         self.assertIn("data-election-edit-root", election_edit_html)
-        self.assertNotIn("data-templated-email-compose", election_edit_html)
-        self.assertIn("core/vendor/codemirror/codemirror.min.css", election_edit_html)
-        self.assertIn("core/js/templated_email.js", election_edit_html)
+        self.assertNotIn('name="html_content"', election_edit_html)
 
         template_edit_html = template_edit_resp.content.decode("utf-8")
         self.assertIn("data-email-template-editor-root", template_edit_html)
         self.assertIn("data-email-template-editor-api-url", template_edit_html)
-        self.assertIn("core/vendor/codemirror/codemirror.min.css", template_edit_html)
-        self.assertIn("core/js/templated_email.js", template_edit_html)
+        self.assertNotIn('name="html_content"', template_edit_html)

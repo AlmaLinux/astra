@@ -258,7 +258,6 @@ test("elections-email-open-reminder sends a credential reminder to one user and 
   const modal = controls.locator(".modal.d-block");
   await expect(modal).toBeVisible();
   await expect(modal.locator("> .modal-dialog .modal-title").first()).toContainText("Send credential reminder to");
-  // The dialog's own body; the compose card inside it carries its own (hidden) modals.
   await expect(modal.locator("> .modal-dialog > .modal-content > .modal-body")).toContainText("unique voting credential and link");
 
   // Intercept the send API and click confirm.

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 
 import { applyFieldErrors, postForm } from "../shared/http";
 import ConfirmModal from "../shared/components/ConfirmModal.vue";
@@ -15,10 +15,13 @@ import {
   type EmailTemplateEditorField,
   type EmailTemplateEditorPayload,
 } from "./types";
+import { useComposeCard } from "./useComposeCard";
 
 const props = defineProps<{
   bootstrap: EmailTemplateEditorBootstrap;
 }>();
+
+const compose = useComposeCard({ previewUrl: () => props.bootstrap.previewUrl });
 
 const payload = ref<EmailTemplateEditorPayload | null>(null);
 const loadError = ref("");
@@ -61,16 +64,8 @@ async function save(): Promise<void> {
   }
   saving.value = true;
   successMessage.value = "";
-  // FormData picks up the compose textareas, which templated_email.js keeps in sync with its editors.
-  const body = new FormData(formEl.value);
-  // The compose inputs aren't v-model bound; keep the payload in step so a re-render doesn't revert them.
-  for (const field of current.form.fields) {
-    const posted = body.get(field.name);
-    if (typeof posted === "string") {
-      field.value = posted;
-    }
-  }
-  const result = await postForm<{ id: number }>(props.bootstrap.submitUrl, body);
+  // The compose card's inputs (the editors post through hidden inputs) are part of the form.
+  const result = await postForm<{ id: number }>(props.bootstrap.submitUrl, new FormData(formEl.value));
   saving.value = false;
   current.form.nonFieldErrors = applyFieldErrors(current.form.fields, result.errors);
   if (!result.ok) {
@@ -86,9 +81,7 @@ async function save(): Promise<void> {
   current.template.name = templateField("name")?.value ?? current.template.name;
   successMessage.value = `Saved template: ${current.template.name}.`;
   // The saved content is the new reference point for the compose card's "Unsaved changes" badge.
-  for (const compose of window.TemplatedEmailComposeRegistry?.getAll() ?? []) {
-    compose.markBaseline();
-  }
+  compose.markSaved();
 }
 
 function onDeleted(): void {
@@ -102,9 +95,12 @@ onMounted(async () => {
     loadError.value = "Unable to load the email template right now.";
     return;
   }
-  // templated_email.js binds to the compose card, which renders once the payload is in.
-  await nextTick();
-  window.TemplatedEmailComposeRegistry?.initAll(document);
+  const { compose: composePayload } = payload.value;
+  const text = (name: string): string => String(templateField(name)?.value ?? "");
+  compose.templateOptions.value = composePayload.templateOptions;
+  compose.load({ subject: text("subject"), html: text("html_content"), text: text("text_content") }, composePayload.selectedTemplateId);
+  // The API already rendered the first preview.
+  compose.preview.value = composePayload.preview;
 });
 </script>
 
@@ -151,12 +147,9 @@ onMounted(async () => {
       </div>
 
       <ComposeCard
-        :template-options="payload.compose.templateOptions"
-        :selected-template-id="payload.compose.selectedTemplateId"
+        :compose="compose"
         :template-selector-disabled="payload.mode === 'edit'"
         :available-variables="payload.compose.availableVariables"
-        :preview-url="bootstrap.previewUrl"
-        :preview="payload.compose.preview"
         :subject-field="subjectField"
         :html-content-field="htmlContentField"
         :text-content-field="textContentField"

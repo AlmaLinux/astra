@@ -166,7 +166,6 @@ class ElectionEditShellTests(_ElectionEditTestCase):
         html = resp.content.decode("utf-8")
         self.assertIn("src/entrypoints/electionEdit.ts", html)
         self.assertIn("admin/js/vendor/select2/select2.full.js", html)
-        self.assertIn("core/js/templated_email.js", html)
         self.assertIn("data-election-edit-root", html)
         self.assertIn(f'data-election-edit-api-url="{reverse("api-election-edit", args=[0])}"', html)
         self.assertIn(f'data-election-edit-save-api-url="{reverse("api-election-save-draft", args=[0])}"', html)
@@ -180,7 +179,7 @@ class ElectionEditShellTests(_ElectionEditTestCase):
         self.assertNotIn("data-election-edit-delete-api-url", html)
         # The page is a shell: the editor itself is rendered by the Vue page.
         self.assertNotIn('name="candidates-TOTAL_FORMS"', html)
-        self.assertNotIn("data-templated-email-compose", html)
+        self.assertNotIn('name="html_content"', html)
 
     def test_draft_shell_mounts_the_start_control_with_its_api_endpoints(self) -> None:
         self._login_as_manager()

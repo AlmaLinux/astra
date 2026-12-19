@@ -7,7 +7,6 @@
 {% block extra_head %}
   {{ block.super }}
   {% vite_asset 'src/entrypoints/emailTemplateEditor.ts' %}
-  {% include 'core/_templated_email_compose_assets_head.html' %}
 {% endblock %}
 
 {% block header %}
@@ -26,9 +25,4 @@
   >
     <div class="text-muted">Loading template editor...</div>
   </div>
-{% endblock %}
-
-{% block scripts %}
-  {{ block.super }}
-  {% include 'core/_templated_email_compose_assets_scripts.html' %}
 {% endblock %}

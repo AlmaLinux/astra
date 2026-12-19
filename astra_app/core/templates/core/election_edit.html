@@ -8,7 +8,6 @@
   {% vite_asset 'src/entrypoints/electionEdit.ts' %}
   <link rel="stylesheet" href="{% static 'admin/css/vendor/select2/select2.css' %}">
   <link rel="stylesheet" href="{% static 'core/css/select2_overrides.css' %}">
-  {% include 'core/_templated_email_compose_assets_head.html' %}
 {% endblock %}
 
 {% block header %}
@@ -46,5 +45,4 @@
 {% block scripts %}
   {{ block.super }}
   <script src="{% static 'admin/js/vendor/select2/select2.full.js' %}"></script>
-  {% include 'core/_templated_email_compose_assets_scripts.html' %}
 {% endblock %}

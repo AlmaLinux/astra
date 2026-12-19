@@ -7,9 +7,6 @@
   {% vite_asset 'src/entrypoints/electionDetail.ts' %}
   <link rel="stylesheet" href="{% static 'admin/css/vendor/select2/select2.css' %}">
   <link rel="stylesheet" href="{% static 'core/css/select2_overrides.css' %}">
-  {% if can_manage_elections %}
-    {% include 'core/_templated_email_compose_assets_head.html' %}
-  {% endif %}
   <style>
     /* Keep header tools aligned across collapsed/expanded cards. */
     .election-collapsible-card > .card-header {
@@ -139,7 +136,4 @@
   {{ block.super }}
   <script src="{% static 'core/vendor/chartjs/chart.umd.min.js' %}"></script>
   <script src="{% static 'admin/js/vendor/select2/select2.full.js' %}"></script>
-  {% if can_manage_elections %}
-    {% include 'core/_templated_email_compose_assets_scripts.html' %}
-  {% endif %}
 {% endblock %}

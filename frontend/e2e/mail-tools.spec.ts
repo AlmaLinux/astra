@@ -15,7 +15,7 @@ const existingTemplateName = "password-reset-success";
 const existingTemplateSubject = "Your password has been reset";
 
 async function fillCodeMirrorEditor(page: Page, index: number, value: string): Promise<void> {
-  const editor = page.locator(".CodeMirror").nth(index);
+  const editor = page.locator(".cm-content").nth(index);
   await editor.click();
   await page.keyboard.press("Control+A");
   await page.keyboard.insertText(value);
@@ -125,9 +125,8 @@ test("mail-tools-send-mail-workflow", async ({ page }) => {
   const saveAsModal = page.getByRole("dialog").filter({ hasText: "Save email template as…" }).first();
   await expect(saveAsModal).toBeVisible();
   await expect(saveAsModal.getByText("Create a new template from the current subject and contents?")).toBeVisible();
-  // Bootstrap ignores Cancel until the opening animation ends, after which the name gets focus.
-  await expect(saveAsModal.locator('input[name="name"]')).toBeFocused();
-  await saveAsModal.locator('input[name="name"]').fill(`wave7-save-as-${Date.now()}`);
+  await expect(saveAsModal.getByLabel("New template name")).toBeFocused();
+  await saveAsModal.getByLabel("New template name").fill(`wave7-save-as-${Date.now()}`);
   await saveAsModal.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(saveAsModal).not.toBeVisible();
 
@@ -138,10 +137,11 @@ test("mail-tools-send-mail-workflow", async ({ page }) => {
 test("mail-tools-send-mail-html-editor-gutter", async ({ page }) => {
   await openSendMailWorkflow(page);
 
-  const htmlEditor = page.locator(".CodeMirror").first();
-  const gutterWidth = await htmlEditor.locator(".CodeMirror-gutters").evaluate((el) => el.getBoundingClientRect().width);
-  expect(gutterWidth).toBeGreaterThan(0);
-  await expect(htmlEditor.locator(".CodeMirror-sizer")).toHaveCSS("margin-left", `${gutterWidth}px`);
+  const htmlEditor = page.locator(".cm-editor").first();
+  const gutters = await htmlEditor.locator(".cm-gutters").boundingBox();
+  const content = await htmlEditor.locator(".cm-content").boundingBox();
+  expect(gutters!.width).toBeGreaterThan(0);
+  expect(content!.x).toBeGreaterThanOrEqual(gutters!.x + gutters!.width);
 });
 
 // As a send-mail operator, I can queue a templated message to all members of a selected group.
@@ -236,8 +236,9 @@ test("mail-tools-template-manager-and-images", async ({ page }) => {
   await expect(page.locator("[data-email-template-editor-root]")).toBeVisible();
   await page.getByLabel("Name:").fill(templateName);
   await page.getByLabel("Description:", { exact: true }).fill("Wave 7 browser-created template");
-  await page.getByLabel("Subject:", { exact: true }).fill("Wave 7 template subject");
-  await expect(page.locator(".CodeMirror")).toHaveCount(2);
+  // Subject is required, so its label also reads "Required".
+  await page.getByLabel("Subject:").fill("Wave 7 template subject");
+  await expect(page.locator(".cm-editor")).toHaveCount(2);
   await fillCodeMirrorEditor(page, 0, "<p>Template HTML body</p>");
   await fillCodeMirrorEditor(page, 1, "Template text body");
   await expect(page.locator("iframe[title='Rendered HTML preview']")).toHaveAttribute("srcdoc", /Template HTML body/);
