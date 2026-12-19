@@ -417,7 +417,11 @@ onMounted(async () => {
                 <li>If you stop ranking, your vote will no longer transfer.</li>
                 <li>All rankings are treated equally: ranking additional candidates does not disadvantage your higher preferences.</li>
               </ul>
-              <p class="mt-2 mb-0">Votes are weighted according to membership or sponsorship level. You submit one ranked ballot, and all rankings follow the same rules.</p>
+              <p class="mt-2 mb-2">Votes are weighted according to membership or sponsorship level. You submit one ranked ballot, and all rankings follow the same rules.</p>
+              <p class="mb-0 text-muted">
+                Ballots are published without names, but each one is published together with its weight so anyone can recount the result.
+                A ballot with an uncommon weight, such as one carrying a sponsorship level's votes, may therefore be traceable to the sponsor's representative.
+              </p>
             </div>
           </div>
         </div>

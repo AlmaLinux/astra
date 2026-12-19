@@ -327,7 +327,7 @@ Astra's security properties depend on who is trusted and to what degree.
 - **Tally integrity:** The Meek STV count is deterministic given the published ballot set, candidate tie-break UUIDs, and convergence parameters. Tally round artifacts in `public-audit.json` document every round.
 - **Inclusion and chain-position verifiability:** Each voter receives `ballot_hash`, `previous_chain_hash`, and `chain_hash` in their receipt email. They can independently recompute their ballot hash from their ranking and nonce, verify the chain update formula, and confirm both that their ballot appears in `public-ballots.json` and that the chain hash at their position matches. Any tampering with an intermediate ballot would conflict with that voter's receipt and cascade to all subsequent voters' `previous_chain_hash` values.
 - **Chain integrity:** The full ballot hash chain from genesis to chain head is independently verifiable using the published `verify-ballot-chain.py` script. The `election_started` payload includes the chain origin (`genesis_chain_hash`), and the `election_closed` payload includes the chain terminus (`chain_head`). If Astra is configured to use [Sigstore's Rekor](https://docs.sigstore.dev/logging/overview/) (intended default) and Rekor is working, Astra will attempt to attest those events (and other critical events) to Rekor; if Rekor is not configured or attestation fails, the events are still present in `public-audit.json` but may not have Rekor metadata.
-- **Post-election auditability:** Public artifacts (`public-ballots.json`, `public-audit.json`) are generated at tally and allow third-party review of the count, ballot set, and anonymized voter weights.
+- **Post-election auditability:** Public artifacts (`public-ballots.json`, `public-audit.json`) are generated at tally and allow third-party review of the count and ballot set. Each ballot is published with its weight so the count can be reproduced; see "Published weights" in section 12 for the privacy cost.
 - **Pseudonymization at close:** Direct username-to-ballot linkage is removed at close time.
 
 ### What Astra does NOT provide
@@ -343,6 +343,10 @@ The public ballots export (`public-ballots.json`) includes all ballot rows for t
 ### Timing-correlation risk
 
 Even when `VotingCredential.freeipa_username` has been nulled at close, an observer who knows when a specific voter was active (for example, from email delivery logs, system access logs, or direct knowledge of the voter's schedule) may be able to correlate likely submission timing to a position in the published ordering. The ballot-verify endpoint intentionally exposes only a submission date (not time) for a specific receipt.
+
+### Published weights
+
+`public-ballots.json` pairs every ranking (including superseded ones) with its ballot weight. Weights follow membership types (seed values: individual 1, mirror 1, platinum 50, gold 15, ruby 5, silver 5, summed across a voter's own and represented organizations' memberships), and sponsors are public, so a ballot with an uncommon weight such as 50 or 15 is attributable to a named sponsor's representative, including every re-vote they made. This is accepted on purpose: being able to reproduce the election result from the published ballots matters more than hiding how a sponsor's representative voted. The vote page states this to voters. Elections already published keep their `public-ballots.json` unchanged.
 
 ### Ballot ordering
 
