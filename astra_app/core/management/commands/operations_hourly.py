@@ -9,7 +9,9 @@ class Command(OperationsCommand):
     @override
     def jobs(self, *, force: bool, dry_run: bool) -> OperationJobs:
         return (
-            ("membership_mirror_validation", {"force": force, "dry_run": dry_run}),
+            # --fix recovers requests whose submit-time receiver failed to create a validation row
+            # (it only logs). The command refuses --fix together with --dry-run.
+            ("membership_mirror_validation", {"force": force, "dry_run": dry_run, "fix": not dry_run}),
             ("election_lifecycle_automation", {"dry_run": dry_run}),
             ("purge_rate_limit_counters", {}),
         )

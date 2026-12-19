@@ -13,16 +13,20 @@ from post_office.models import Email
 from core import mail_progress
 from core.freeipa.user import FreeIPAUser
 from core.mail_progress import MailRunKind
+from core.membership_notes import CUSTOS
+from core.mirror_membership_validation import ValidationOutcome
 from core.models import (
     AuditLogEntry,
     Candidate,
     Election,
     ElectionRoll,
     Membership,
+    MembershipRequest,
     MembershipType,
+    MirrorMembershipValidation,
     VotingCredential,
 )
-from core.tests.utils_test_data import FAR_FUTURE
+from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories, ensure_membership_type
 
 
 class OperationsFailureIsolationTests(TestCase):
@@ -359,7 +363,7 @@ class OperationsHourlyCommandTests(TestCase):
         self.assertEqual(
             cc.mock_calls,
             [
-                call("membership_mirror_validation", force=False, dry_run=False),
+                call("membership_mirror_validation", force=False, dry_run=False, fix=True),
                 call("election_lifecycle_automation", dry_run=False),
                 call("purge_rate_limit_counters"),
             ],
@@ -378,7 +382,7 @@ class OperationsHourlyCommandTests(TestCase):
         self.assertEqual(
             cc.mock_calls,
             [
-                call("membership_mirror_validation", force=True, dry_run=False),
+                call("membership_mirror_validation", force=True, dry_run=False, fix=True),
                 call("election_lifecycle_automation", dry_run=False),
                 call("purge_rate_limit_counters"),
             ],
@@ -393,8 +397,53 @@ class OperationsHourlyCommandTests(TestCase):
         self.assertEqual(
             cc.mock_calls,
             [
-                call("membership_mirror_validation", force=False, dry_run=True),
+                call("membership_mirror_validation", force=False, dry_run=True, fix=False),
                 call("election_lifecycle_automation", dry_run=True),
                 call("purge_rate_limit_counters"),
             ],
         )
+
+    def test_hourly_run_validates_mirror_request_whose_validation_row_was_never_created(self) -> None:
+        # The submit-time receiver can fail (it only logs), leaving no row for the validator to find.
+        ensure_core_categories()
+        ensure_membership_type("mirror")
+        membership_request = MembershipRequest.objects.create(
+            requested_username="alice",
+            membership_type_id="mirror",
+            status=MembershipRequest.Status.pending,
+            responses=[
+                {"Domain": "https://mirror.example.org"},
+                {"Pull request": "https://github.com/AlmaLinux/mirrors/pull/123"},
+            ],
+        )
+        outcome = ValidationOutcome(
+            overall_status=MirrorMembershipValidation.Status.completed,
+            result={"domain": {"status": "reachable"}},
+            should_retry=False,
+        )
+
+        with patch(
+            "core.management.commands.membership_mirror_validation.run_validation",
+            return_value=outcome,
+        ):
+            call_command("operations_hourly")
+
+        validation = MirrorMembershipValidation.objects.get(membership_request=membership_request)
+        self.assertEqual(validation.status, MirrorMembershipValidation.Status.completed)
+        self.assertTrue(
+            membership_request.notes.filter(username=CUSTOS, content__startswith="Mirror validation summary").exists()
+        )
+
+    def test_hourly_dry_run_does_not_create_missing_mirror_validation_rows(self) -> None:
+        ensure_core_categories()
+        ensure_membership_type("mirror")
+        MembershipRequest.objects.create(
+            requested_username="alice",
+            membership_type_id="mirror",
+            status=MembershipRequest.Status.pending,
+            responses=[{"Domain": "https://mirror.example.org"}],
+        )
+
+        call_command("operations_hourly", "--dry-run")
+
+        self.assertFalse(MirrorMembershipValidation.objects.exists())

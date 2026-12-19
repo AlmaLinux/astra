@@ -113,6 +113,42 @@ class MembershipRequestsFlowTests(TestCase):
         self.assertNotIn("displayname", kwargs["context"])
         self.assertEqual(kwargs["context"]["membership_type"], "Individual")
 
+    def test_mirror_request_submitted_through_api_schedules_validation(self) -> None:
+        from core.models import MirrorMembershipValidation
+
+        ensure_membership_type("mirror")
+        alice = FreeIPAUser(
+            "alice",
+            {
+                "uid": ["alice"],
+                "givenname": ["Alice"],
+                "sn": ["User"],
+                "mail": ["alice@example.com"],
+                "fasstatusnote": ["US"],
+                "memberof_group": [],
+            },
+        )
+        login_as_freeipa(self.client, "alice")
+
+        with (
+            patch_freeipa_users(alice),
+            patch("core.views_membership.user.block_action_without_coc", return_value=None),
+            patch("core.membership_request_workflow.queue_templated_email", autospec=True),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            resp = self.client.post(
+                reverse("api-membership-request-submit"),
+                data={
+                    "membership_type": "mirror",
+                    "q_domain": "https://mirror.example.org",
+                    "q_pull_request": "https://github.com/AlmaLinux/mirrors/pull/1",
+                },
+            )
+
+        self.assertEqual(resp.status_code, 200, resp.content)
+        validation = MirrorMembershipValidation.objects.get(membership_request_id=resp.json()["id"])
+        self.assertEqual(validation.status, MirrorMembershipValidation.Status.pending)
+
     def test_membership_request_submit_api_rejects_get(self) -> None:
         login_as_freeipa(self.client, "alice")
 
