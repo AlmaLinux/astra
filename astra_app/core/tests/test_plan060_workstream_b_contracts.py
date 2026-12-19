@@ -505,6 +505,11 @@ class Plan060WorkstreamBContractTests(TestCase):
 
         grant_permission("reviewer", ASTRA_VIEW_USER_DIRECTORY)
 
+        # A request builds its user afresh; the first one memoised its (empty) permissions.
+        reviewer = FreeIPAUser(
+            "reviewer",
+            {"uid": ["reviewer"], "mail": ["reviewer@example.com"], "memberof_group": []},
+        )
         with (
             patch_freeipa_users(reviewer),
             patch("core.freeipa.user.FreeIPAUser.all", return_value=[reviewer]),

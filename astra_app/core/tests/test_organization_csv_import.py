@@ -1340,7 +1340,7 @@ class OrganizationCSVImportAdminFlowTests(TestCase):
         self.assertIn(session_key, session)
 
         with (
-            patch("core.admin.cache.get", return_value=None),
+            patch("core.admin.state_cache.get", return_value=None),
             patch_freeipa_users(admin_user),
         ):
             response = self.client.get(download_url)
@@ -1349,7 +1349,7 @@ class OrganizationCSVImportAdminFlowTests(TestCase):
         self.assertNotIn(session_key, self.client.session)
 
         with (
-            patch("core.admin.cache.get", return_value=None),
+            patch("core.admin.state_cache.get", return_value=None),
             patch_freeipa_users(admin_user),
         ):
             expired_response = self.client.get(download_url)

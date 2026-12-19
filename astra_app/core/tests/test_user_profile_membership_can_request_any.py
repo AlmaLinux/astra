@@ -180,7 +180,7 @@ class UserProfileMembershipCanRequestAnyTests(TestCase):
             },
         )
 
-        agreement = type("Agreement", (), {"cn": "coc", "enabled": True, "signed": False})
+        agreement = type("Agreement", (), {"cn": "coc", "enabled": True, "signed": False, "groups": ()})
 
         login_as_freeipa(self.client, "alex")
         with (
