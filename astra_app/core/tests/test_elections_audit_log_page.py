@@ -1,5 +1,6 @@
 
 import datetime
+import json
 from unittest.mock import patch
 
 from django.test import TestCase
@@ -406,12 +407,11 @@ class ElectionAuditLogPageTests(TestCase):
         self.assertTrue(
             any(item["event_type"] == "ballots_submitted_summary" for item in payload["audit_log"]["items"])
         )
-        ballot_hashes = {
-            entry["ballot_hash"]
-            for item in payload["audit_log"]["items"]
-            for entry in item.get("ballot_entries", [])
-        }
-        self.assertEqual(ballot_hashes, {"hash-1", "hash-2", "hash-3", "hash-4"})
+        summaries = [
+            item for item in payload["audit_log"]["items"] if item["event_type"] == "ballots_submitted_summary"
+        ]
+        self.assertEqual(sorted(item["ballots_count"] for item in summaries), [1, 3])
+        self.assertNotIn("hash-", json.dumps(summaries))
 
     def test_audit_log_renders_election_closed_and_anonymized_events_prettily(self) -> None:
         login_as_freeipa(self.client, "viewer")

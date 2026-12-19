@@ -2004,14 +2004,10 @@ class ElectionsApiTests(TestCase):
         summary_events = [item for item in payload["audit_log"]["items"] if item["event_type"] == "ballots_submitted_summary"]
         self.assertEqual(len(summary_events), 2)
         self.assertEqual(summary_events[0]["ballots_count"], 1)
-        self.assertTrue(summary_events[0]["first_timestamp"])
-        self.assertTrue(summary_events[0]["last_timestamp"])
-        self.assertEqual(summary_events[0]["ballot_entries"][0]["ballot_hash"], "hash-3")
         self.assertEqual(summary_events[1]["ballots_count"], 2)
-        self.assertTrue(summary_events[1]["first_timestamp"])
-        self.assertTrue(summary_events[1]["last_timestamp"])
-        self.assertEqual(summary_events[1]["ballot_entries"][0]["ballot_hash"], "hash-1")
-        self.assertEqual(summary_events[1]["ballot_entries"][1]["ballot_hash"], "hash-2")
+        # Counts per day only: no hashes or times that could pair a ballot with a voter's activity.
+        self.assertNotIn("hash-", json.dumps(summary_events))
+        self.assertNotIn("ballot_entries", summary_events[0])
 
     def test_election_audit_log_api_returns_timeline_data_only(self) -> None:
         login_as_freeipa(self.client, "viewer")

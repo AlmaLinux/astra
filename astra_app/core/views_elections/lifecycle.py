@@ -184,7 +184,9 @@ def _send_mail_credentials_result(*, request: HttpRequest, election: Election, d
                     # A reminder to the whole electorate must not delay credentials or other mail.
                     priority="low",
                 ),
-                recipients=[{"username": target.freeipa_username} for target in credential_list],
+                recipients=elections_services.election_run_recipients(
+                    target.freeipa_username for target in credential_list
+                ),
             )
         except MailRunActive:
             return ElectionCredentialResendResult(

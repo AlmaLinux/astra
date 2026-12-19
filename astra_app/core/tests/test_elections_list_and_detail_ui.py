@@ -1311,7 +1311,7 @@ class ElectionDetailTallyElectionTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, reverse("api-election-tally", args=[election.id]))
 
-    def test_extend_api_requires_new_end_after_current_and_logs_quota_status(self) -> None:
+    def test_extend_api_requires_new_end_after_current_and_logs_the_extension(self) -> None:
         now = timezone.now()
         election = Election.objects.create(
             name="Extend election - post",
@@ -1364,8 +1364,5 @@ class ElectionDetailTallyElectionTests(TestCase):
         entries = list(AuditLogEntry.objects.filter(election=election, event_type="election_end_extended"))
         self.assertEqual(len(entries), 1)
         payload = entries[0].payload if isinstance(entries[0].payload, dict) else {}
-        self.assertIn("previous_end_datetime", payload)
-        self.assertIn("new_end_datetime", payload)
-        self.assertIn("quorum_percent", payload)
-        self.assertIn("participating_voter_count", payload)
+        self.assertEqual(set(payload) - {"actor"}, {"previous_end_datetime", "new_end_datetime"})
 

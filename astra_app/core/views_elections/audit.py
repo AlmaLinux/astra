@@ -4,7 +4,7 @@ import datetime
 from decimal import Decimal, InvalidOperation
 
 from django.core.cache import cache
-from django.db.models import Count, Max, Min, Sum
+from django.db.models import Count, Max, Sum
 from django.db.models.functions import TruncDate
 from django.http import Http404, HttpRequest, JsonResponse
 from django.shortcuts import redirect, render
@@ -25,9 +25,6 @@ from core.views_elections._helpers import (
     _tally_elected_ids,
 )
 from core.views_utils import json_get_only
-
-# Ballots listed per day in a manager's daily ballot summary.
-_BALLOT_PREVIEW_LIMIT = 50
 
 # Lets Cloudflare and browsers absorb repeated downloads of the anonymous exports.
 _PUBLIC_EXPORT_MAX_AGE_SECONDS = 60
@@ -79,16 +76,8 @@ def _serialize_audit_log_payload_for_api(
 ) -> dict[str, object]:
     match event_type:
         case "election_end_extended":
-            allowed_keys = {
-                "previous_end_datetime",
-                "new_end_datetime",
-                "quorum_percent",
-                "required_participating_voter_count",
-                "required_participating_vote_weight_total",
-                "participating_voter_count",
-                "participating_vote_weight_total",
-            }
-            return {key: payload[key] for key in allowed_keys if key in payload}
+            # Older entries also carry turnout counts, which must not be shown while they cannot be un-attested.
+            return {key: payload[key] for key in ("previous_end_datetime", "new_end_datetime") if key in payload}
         case "quorum_reached":
             allowed_keys = {
                 "quorum_percent",
@@ -245,9 +234,10 @@ def _audit_log_page(
     timeline: list[AuditLogEntry | dict[str, object]] = [*entries]
     if can_manage_elections:
         timeline.extend(
-            ballot_qs.annotate(day=TruncDate("timestamp"))
+            # Counts per day only: exact times and hashes would pair ballots with voters' activity.
+            ballot_qs.annotate(day=TruncDate("timestamp", tzinfo=datetime.UTC))
             .values("day")
-            .annotate(ballots_count=Count("id"), first_timestamp=Min("timestamp"), last_timestamp=Max("timestamp"))
+            .annotate(ballots_count=Count("id"), last_timestamp=Max("timestamp"))
             .order_by("day")
         )
     timeline.sort(
@@ -261,29 +251,13 @@ def _audit_log_page(
     for item in page_obj.object_list:
         if isinstance(item, dict):
             day: datetime.date = item["day"]
-            ballot_entries = [
-                {
-                    "timestamp": row.timestamp.isoformat(),
-                    "ballot_hash": str(_entry_payload(row).get("ballot_hash") or "").strip(),
-                    "supersedes_ballot_hash": str(_entry_payload(row).get("supersedes_ballot_hash") or "").strip()
-                    or None,
-                }
-                for row in ballot_qs.filter(timestamp__date=day)
-                .only("timestamp", "payload")
-                .order_by("timestamp", "id")[:_BALLOT_PREVIEW_LIMIT]
-            ]
             items.append(
                 {
-                    "timestamp": item["last_timestamp"].isoformat(),
+                    "timestamp": datetime.datetime.combine(day, datetime.time(), datetime.UTC).isoformat(),
                     "event_type": "ballots_submitted_summary",
                     "payload": {},
                     "ballot_date": day.isoformat(),
                     "ballots_count": item["ballots_count"],
-                    "first_timestamp": item["first_timestamp"].isoformat(),
-                    "last_timestamp": item["last_timestamp"].isoformat(),
-                    "ballot_entries": ballot_entries,
-                    "ballots_preview_truncated": item["ballots_count"] > len(ballot_entries),
-                    "ballots_preview_limit": _BALLOT_PREVIEW_LIMIT,
                 }
             )
             continue

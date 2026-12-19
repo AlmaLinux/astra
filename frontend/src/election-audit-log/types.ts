@@ -28,27 +28,16 @@ export interface ElectionAuditRoundRow {
   is_eliminated: boolean;
 }
 
-export interface ElectionAuditBallotEntry {
-  timestamp: string | null;
-  ballot_hash: string;
-  supersedes_ballot_hash: string | null;
-}
-
 export interface ElectionAuditItem {
   timestamp: string | null;
   event_type: string;
   payload: Record<string, unknown>;
   ballot_date?: string;
   ballots_count?: number;
-  first_timestamp?: string | null;
-  last_timestamp?: string | null;
-  ballots_preview_truncated?: boolean;
-  ballots_preview_limit?: number;
   summary_text?: string;
   audit_text?: string;
   round_rows?: ElectionAuditRoundRow[];
   elected_users?: UserSummary[];
-  ballot_entries?: ElectionAuditBallotEntry[];
 }
 
 export interface ElectionAuditLogResponse {

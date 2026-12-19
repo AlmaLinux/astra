@@ -19,6 +19,7 @@ from post_office.models import Attachment, Email
 
 from core.account_invitations import _send_account_invitation_email
 from core.elections_services import (
+    CLOSED_BEFORE_DELIVERY_FAILURE,
     finish_election_start,
     resolve_election_email_recipients,
     send_voting_credential_email,
@@ -227,13 +228,33 @@ def _deliver_batch(run: MailRun, handler: MailRunHandler, rows: Sequence[MailRun
         handler.after_batch(run, rows)
 
 
+_ELECTION_RUN_KINDS = {MailRunKind.election_start, MailRunKind.election_reminder}
+
+
 def _process_batch(run_id: int) -> bool:
     """Advance one run by a batch, or finish it. False when there is nothing to do right now."""
+    unlocked = MailRun.objects.filter(pk=run_id, finished_at__isnull=True).only("kind", "scope", "spec").first()
+    if unlocked is None:
+        return False
+    carries_credentials = unlocked.kind in _ELECTION_RUN_KINDS and unlocked.spec["include_credentials"]
     with transaction.atomic():
+        # The election lock comes before the run lock, as in close_election: a close that wins the
+        # lock is seen here, and one that loses waits until this batch has committed.
+        election_status = (
+            Election.objects.select_for_update().values_list("status", flat=True).get(pk=int(unlocked.scope))
+            if carries_credentials
+            else None
+        )
         # Skipping a locked run leaves it to the pass that holds it.
         run = MailRun.objects.select_for_update(skip_locked=True).filter(pk=run_id, finished_at__isnull=True).first()
         if run is None:
             return False
+        if carries_credentials and election_status != Election.Status.open:
+            # Credentials are anonymized once the election is closed: nothing may be rendered for it any more.
+            run.finished_at = timezone.now()
+            run.failure = CLOSED_BEFORE_DELIVERY_FAILURE
+            run.save(update_fields=["finished_at", "failure"])
+            return True
         handler = HANDLERS[MailRunKind(run.kind)]
         rows = list(run.recipients.filter(state=MailRunRecipient.State.pending).order_by("pk")[:MAIL_BATCH_SIZE])
         if rows:

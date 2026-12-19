@@ -5,7 +5,6 @@ import {
   auditEventIcon,
   auditEventTitle,
   auditJumpLinks,
-  type ElectionAuditBallotEntry,
   type ElectionAuditBootstrap,
   type ElectionAuditItem,
   type ElectionAuditLogResponse,
@@ -116,10 +115,6 @@ function shortHash(value: string | null | undefined): string {
     return value;
   }
   return `${value.slice(0, 16)}…`;
-}
-
-function ballotEntryKey(entry: ElectionAuditBallotEntry): string {
-  return `${entry.timestamp || ""}-${entry.ballot_hash}`;
 }
 
 async function copyText(text: string): Promise<void> {
@@ -339,30 +334,6 @@ onBeforeUnmount(() => {
 
                       <template v-else-if="item.event_type === 'ballots_submitted_summary'">
                         <p class="mb-2"><strong>{{ item.ballots_count }}</strong> {{ plural(item.ballots_count ?? 0, "ballot") }} submitted.</p>
-                        <p v-if="item.first_timestamp && item.last_timestamp" class="text-muted small mb-2">{{ formatTime(item.first_timestamp) }} → {{ formatTime(item.last_timestamp) }}</p>
-
-                        <details class="mb-2">
-                          <summary class="text-muted">Show ballot hashes</summary>
-                          <ul class="mb-2 ps-3 mt-2">
-                            <li v-for="entry in item.ballot_entries || []" :key="ballotEntryKey(entry)">
-                              <span class="text-muted">{{ formatTime(entry.timestamp) }}</span>
-                              <template v-if="entry.ballot_hash">
-                                : <code :title="entry.ballot_hash">{{ shortHash(entry.ballot_hash) }}</code>
-                                <span v-if="entry.supersedes_ballot_hash" class="text-muted small">
-                                  (supersedes <code :title="entry.supersedes_ballot_hash">{{ shortHash(entry.supersedes_ballot_hash) }}</code>)
-                                </span>
-                                <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-1 ms-2 js-copy-hash" :data-hash="entry.ballot_hash" aria-label="Copy full ballot hash" title="Copy full ballot hash" @click="copyText(entry.ballot_hash)">
-                                  <i class="fas fa-copy" aria-hidden="true"></i>
-                                </button>
-                              </template>
-                            </li>
-                            <li v-if="!item.ballot_entries || item.ballot_entries.length === 0" class="text-muted">No ballot details recorded.</li>
-                          </ul>
-
-                          <p v-if="item.ballots_preview_truncated" class="text-muted small mb-2">
-                            Showing first {{ item.ballots_preview_limit }} {{ plural(item.ballots_preview_limit ?? 0, "ballot") }}.
-                          </p>
-                        </details>
                       </template>
 
                       <template v-else-if="item.event_type === 'election_end_extended'">
@@ -370,11 +341,6 @@ onBeforeUnmount(() => {
                         <dl class="row mb-2">
                           <template v-if="payloadValue(item, 'previous_end_datetime')"><dt class="col-sm-5">Previous end</dt><dd class="col-sm-7">{{ payloadValue(item, "previous_end_datetime") }}</dd></template>
                           <template v-if="payloadValue(item, 'new_end_datetime')"><dt class="col-sm-5">New end</dt><dd class="col-sm-7">{{ payloadValue(item, "new_end_datetime") }}</dd></template>
-                          <template v-if="payloadValue(item, 'quorum_percent')"><dt class="col-sm-5">Quorum percent</dt><dd class="col-sm-7">{{ payloadValue(item, "quorum_percent") }}%</dd></template>
-                          <template v-if="payloadValue(item, 'required_participating_voter_count')"><dt class="col-sm-5">Quorum voters required</dt><dd class="col-sm-7">{{ payloadValue(item, "required_participating_voter_count") }}</dd></template>
-                          <template v-if="payloadValue(item, 'required_participating_vote_weight_total')"><dt class="col-sm-5">Quorum vote weight required</dt><dd class="col-sm-7">{{ payloadValue(item, "required_participating_vote_weight_total") }}</dd></template>
-                          <template v-if="payloadValue(item, 'participating_voter_count')"><dt class="col-sm-5">Voters participated</dt><dd class="col-sm-7">{{ payloadValue(item, "participating_voter_count") }}</dd></template>
-                          <template v-if="payloadValue(item, 'participating_vote_weight_total')"><dt class="col-sm-5">Vote weight participated</dt><dd class="col-sm-7">{{ payloadValue(item, "participating_vote_weight_total") }}</dd></template>
                         </dl>
                       </template>
 

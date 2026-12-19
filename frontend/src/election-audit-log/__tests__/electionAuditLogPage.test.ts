@@ -102,7 +102,6 @@ describe("ElectionAuditLogPage", () => {
                   event_type: "ballots_submitted_summary",
                   payload: {},
                   ballots_count: 12,
-                  ballot_entries: [{ timestamp: "2026-04-10T09:00:00+00:00", ballot_hash: "abcdef0123456789", supersedes_ballot_hash: null }],
                 },
               ],
               pagination: { count: 2, page: 1, num_pages: 1, page_size: 60 },
@@ -226,17 +225,11 @@ describe("ElectionAuditLogPage", () => {
                   payload: {},
                   ballot_date: "2026-04-10",
                   ballots_count: 2,
-                  first_timestamp: "2026-04-10T08:55:00+00:00",
-                  last_timestamp: "2026-04-10T09:00:00+00:00",
-                  ballots_preview_truncated: true,
-                  ballots_preview_limit: 1,
-                  ballot_entries: [
-                    {
-                      timestamp: "2026-04-10T09:00:00+00:00",
-                      ballot_hash: "abcdef0123456789abcdef",
-                      supersedes_ballot_hash: "fedcba9876543210fedcba",
-                    },
-                  ],
+                },
+                {
+                  timestamp: "2026-04-10T09:30:00+00:00",
+                  event_type: "election_closed",
+                  payload: { chain_head: "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff" },
                 },
               ],
               pagination: {
@@ -275,17 +268,17 @@ describe("ElectionAuditLogPage", () => {
     expect(wrapper.html()).toMatch(/Continuing count\.<br[^>]*>Audit line\./);
     expect(wrapper.html().indexOf("Alice met quota.")).toBeLessThan(wrapper.html().indexOf("Retention factor"));
     expect(wrapper.html().indexOf("Continuing count.")).toBeGreaterThan(wrapper.html().indexOf("0.7500"));
-    expect(wrapper.text()).toContain("Show ballot hashes");
-    expect(wrapper.find('button[title="Copy full ballot hash"]').exists()).toBe(true);
+    // Managers get a per-day count only: no ballot hashes or times.
+    expect(wrapper.text()).not.toContain("Show ballot hashes");
+    expect(wrapper.find('button[title="Copy final chain head"]').exists()).toBe(true);
     // Without any way to copy, the page says so instead of opening a browser prompt.
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
     Object.defineProperty(document, "execCommand", { configurable: true, value: vi.fn(() => false) });
     const prompt = vi.spyOn(window, "prompt").mockImplementation(() => null);
-    await wrapper.get('button[title="Copy full ballot hash"]').trigger("click");
+    await wrapper.get('button[title="Copy final chain head"]').trigger("click");
     await flushPromises();
     expect(prompt).not.toHaveBeenCalled();
     expect(wrapper.text()).toContain("Could not copy to the clipboard. Select the text and copy it manually.");
-    expect(wrapper.text()).toContain("Showing first 1 ballot.");
     expect(wrapper.find('a[href="#timeline-top"]').text()).toBe("Back to top");
     expect(wrapper.find("i.timeline-icon.fas.fa-clock.text-bg-secondary").exists()).toBe(true);
   });

@@ -57,7 +57,9 @@ from core.models import (
     Election,
     ExclusionGroup,
     ExclusionGroupCandidate,
+    MailRun,
     MailRunKind,
+    MailRunRecipient,
     Organization,
     VotingCredential,
 )
@@ -80,6 +82,10 @@ logger = logging.getLogger(__name__)
 START_TRANSITION_CREDENTIAL_ISSUANCE_ERROR = (
     "Voting credentials can only be issued during election start (draft -> open)."
 )
+
+
+# Why a credential mail run ends when its election is no longer open (see core.mail_runner).
+CLOSED_BEFORE_DELIVERY_FAILURE = "The election closed before every email was sent."
 
 
 class ElectionError(Exception):
@@ -128,11 +134,11 @@ def extend_election_end_datetime(
     locked.end_datetime = new_end_datetime
     locked.save(update_fields=["end_datetime", "updated_at"])
 
-    status = election_quorum_status(election=locked)
+    # Datetimes only: the entry is public and its digest lands in Rekor, so anything else in it
+    # (turnout above all, while voting is open) could be brute-forced out of the digest.
     payload = {
         "previous_end_datetime": old_end.isoformat(),
         "new_end_datetime": new_end_datetime.isoformat(),
-        **status,
     }
     if actor:
         payload["actor"] = actor
@@ -880,7 +886,23 @@ _ANONYMIZE_SCRUBBED_FIELDS: list[str] = [
     f"RateLimitCounter:{VOTE_SUBMIT_RATE_LIMIT_SCOPE}",
     # Exact submit time of every ballot, reduced to its date.
     "Ballot.created_at",
+    # The private ballot_submitted rows carry the same submit times.
+    "AuditLogEntry.timestamp:ballot_submitted",
+    # Who each start and reminder email went to, which (with the run's order or its "pending
+    # voters only" filter) would re-link voters to ballots.
+    "MailRunRecipient.recipient",
 ]
+
+
+def scrub_election_mail_run_recipients(*, election_ids: Iterable[int]) -> int:
+    """Empty the recipient rows of the elections' start and reminder runs; returns how many.
+
+    The rows stay (the run's progress counts them), only who they were for goes.
+    """
+    return MailRunRecipient.objects.filter(
+        run__kind__in=[MailRunKind.election_start, MailRunKind.election_reminder],
+        run__scope__in=[str(election_id) for election_id in election_ids],
+    ).update(recipient={})
 
 
 @transaction.atomic
@@ -929,6 +951,11 @@ def anonymize_election(*, election: Election) -> dict[str, int]:
     # match them to a ballot. Nothing reads more than the date; the append-only trigger allows
     # exactly this truncation once the election is closed.
     Ballot.objects.filter(election=election).update(created_at=TruncDay("created_at", tzinfo=datetime.UTC))
+    # The private ballot_submitted rows would give the exact time again, next to the ballot hash.
+    AuditLogEntry.objects.filter(election=election, event_type="ballot_submitted").update(
+        timestamp=TruncDay("timestamp", tzinfo=datetime.UTC)
+    )
+    scrub_election_mail_run_recipients(election_ids=[election.id])
 
     emails_scrubbed = scrub_election_emails(election=election)
 
@@ -1114,6 +1141,14 @@ def close_election(
                 election.save(update_fields=["status", "end_datetime"])
             else:
                 election.save(update_fields=["status"])
+
+            # Under the election lock the runner takes before every credential batch, so no
+            # credential email is written after the scrub below.
+            MailRun.objects.filter(
+                kind__in=[MailRunKind.election_start, MailRunKind.election_reminder],
+                scope=str(election.id),
+                finished_at__isnull=True,
+            ).update(finished_at=ended_at, failure=CLOSED_BEFORE_DELIVERY_FAILURE)
 
             anonymize = anonymize_election(election=election)
 
@@ -1367,7 +1402,7 @@ def open_election_for_start(*, election_id: int, scheduled: bool = True, actor: 
                 priority="high",
             ),
         },
-        recipients=[{"username": credential.freeipa_username} for credential in credentials],
+        recipients=election_run_recipients(credential.freeipa_username for credential in credentials),
     )
     return ElectionStartOpenResult(status="opened", credential_count=len(credentials), opened_at=now)
 
@@ -1429,6 +1464,16 @@ def resolve_election_email_recipients(
             )
         )
     return recipients, skipped
+
+
+def election_run_recipients(usernames: Iterable[str]) -> list[dict[str, str]]:
+    """Recipient rows of an election mail run, in username order.
+
+    The rows' ids would otherwise keep the (shuffled) order of the credentials or of a
+    "pending voters" query, which pairs a run's recipients with ballots wherever the run outlives
+    the anonymization. The usernames are scrubbed at close as well; this is the second barrier.
+    """
+    return [{"username": username} for username in sorted(usernames)]
 
 
 def election_email_spec(
@@ -1573,22 +1618,35 @@ def finish_election_start(*, election: Election, delivery: MailRunProgress, acto
     )
 
 
-CHAIN_HEAD_CHECKPOINT_INTERVAL = datetime.timedelta(hours=24)
+# The daily checkpoint commits to the chain head as it stood at this UTC hour.
+CHAIN_HEAD_CHECKPOINT_UTC_HOUR = 12
 
 
 def record_chain_head_checkpoints() -> int:
-    """Publish each open election's ballot chain head, at most daily and only when it has moved.
+    """Publish each open election's ballot chain head once a day, and only when it has moved.
 
-    Rekor attests these rows (via the hourly sweep, which keeps the work off the vote path),
-    so a ballot rewritten between the start and close attestations is caught by the next
-    checkpoint. Does nothing when attestation is not configured. Returns how many were written.
+    The first sweep at or after ``CHAIN_HEAD_CHECKPOINT_UTC_HOUR`` writes the day's checkpoint for the
+    head as it was at that hour. Neither the head nor the time of the sweep depends on when anyone
+    voted, so a checkpoint cannot pin a ballot to the hour it was cast (the first ballot included).
+    Rekor attests these rows (via the hourly sweep, which keeps the work off the vote path), so a
+    ballot rewritten between the start and close attestations is caught by the next checkpoint.
+    Does nothing when attestation is not configured. Returns how many were written.
     """
     if not attestation_configured():
         return 0
-    now = timezone.now()
+    now = timezone.now().astimezone(datetime.UTC)
+    slot = now.replace(hour=CHAIN_HEAD_CHECKPOINT_UTC_HOUR, minute=0, second=0, microsecond=0)
+    if slot > now:
+        slot -= datetime.timedelta(days=1)
     written = 0
     for election in Election.objects.filter(status=Election.Status.open).only("id"):
-        chain_head = Ballot.objects.latest_chain_head_hash_for_election(election=election)
+        chain_head = (
+            Ballot.objects.for_election(election=election)
+            .filter(created_at__lt=slot)
+            .order_by("-id")
+            .values_list("chain_hash", flat=True)
+            .first()
+        )
         if chain_head is None:
             continue
         last = (
@@ -1597,9 +1655,7 @@ def record_chain_head_checkpoints() -> int:
             .order_by("-id")
             .first()
         )
-        if last is not None and (
-            last.payload["chain_head"] == chain_head or now - last.timestamp < CHAIN_HEAD_CHECKPOINT_INTERVAL
-        ):
+        if last is not None and (last.payload["chain_head"] == chain_head or last.timestamp >= slot):
             continue
         AuditLogEntry.objects.create(
             election=election,

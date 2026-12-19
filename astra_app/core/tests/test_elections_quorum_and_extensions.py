@@ -196,9 +196,7 @@ class ElectionQuorumAuditTests(TestCase):
         self.assertEqual(len(entries), 1)
         self.assertTrue(entries[0].is_public)
         payload = entries[0].payload if isinstance(entries[0].payload, dict) else {}
-        self.assertIn("previous_end_datetime", payload)
-        self.assertIn("new_end_datetime", payload)
-        self.assertIn("quorum_percent", payload)
+        self.assertEqual(set(payload) - {"actor"}, {"previous_end_datetime", "new_end_datetime"})
 
     def test_submit_ballot_defers_quorum_evaluation_to_on_commit(self) -> None:
         now = timezone.now()
