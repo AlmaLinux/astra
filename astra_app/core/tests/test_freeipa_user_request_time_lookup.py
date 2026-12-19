@@ -105,11 +105,32 @@ class FreeIPAUserRequestTimeLookupTests(TestCase):
                     "o_mail": "alice@example.com",
                     "o_all": False,
                     "o_no_members": True,
-                    "o_sizelimit": 1,
+                    "o_sizelimit": 2,
                     "o_timelimit": 0,
                 }
             ],
         )
+
+    def test_find_by_email_treats_a_shared_address_as_ambiguous(self) -> None:
+        client = _ShapeLookupClient(
+            email_results={
+                "shared@example.com": {
+                    "count": 2,
+                    "result": [_lightweight_row("alice"), _lightweight_row("bob")],
+                }
+            }
+        )
+
+        with (
+            patch("core.freeipa.user.FreeIPAUser.get_client", return_value=client),
+            self.assertLogs("core.backends", level="WARNING") as logs,
+        ):
+            user = FreeIPAUser.find_by_email("shared@example.com")
+
+        self.assertIsNone(user)
+        # Asking for two rows is enough to tell one match from several.
+        self.assertEqual(client.user_find_calls[0]["o_sizelimit"], 2)
+        self.assertIn("shared@example.com", "\n".join(logs.output))
 
     def test_find_by_email_returns_none_for_blank_empty_results_and_missing_uid(self) -> None:
         missing_uid_client = _ShapeLookupClient(

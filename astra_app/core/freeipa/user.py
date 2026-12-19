@@ -415,13 +415,20 @@ class FreeIPAUser(_FreeIPAClientMixin):
                 o_mail=email,
                 o_all=False,
                 o_no_members=True,
-                o_sizelimit=1,
+                # Two rows are enough to tell a unique address from a shared one.
+                o_sizelimit=2,
                 o_timelimit=0,
             )
 
         try:
             res = with_freeipa_service_client_retry(cls.get_client, _do)
             if not isinstance(res, dict) or res.get("count", 0) <= 0:
+                return None
+
+            # FreeIPA does not enforce unique mail; picking one of two owners would let
+            # either of them sign in or reset the other's account.
+            if res["count"] > 1:
+                logger.warning("Email shared by several FreeIPA users; treating it as unknown email=%s", email)
                 return None
 
             first = (res.get("result") or [None])[0]
