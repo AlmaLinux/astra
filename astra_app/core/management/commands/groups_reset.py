@@ -1,5 +1,6 @@
 from typing import Final, override
 
+from django.conf import settings
 from django.urls import reverse
 
 from core.e2e_reset import E2EResetCommand, ensure_user_grants
@@ -57,8 +58,6 @@ GROUP_DEFINITIONS: Final[tuple[dict[str, object], ...]] = (
     {"alias": "visible_list_18", "cn": "wave5-list-18", "description": "Wave 5 visible list 18", "fas_group": True},
     {"alias": "visible_list_19", "cn": "wave5-list-19", "description": "Wave 5 visible list 19", "fas_group": True},
     {"alias": "visible_list_20", "cn": "wave5-list-20", "description": "Wave 5 visible list 20", "fas_group": True},
-    {"alias": "visible_list_21", "cn": "wave5-list-21", "description": "Wave 5 visible list 21", "fas_group": True},
-    {"alias": "visible_list_22", "cn": "wave5-list-22", "description": "Wave 5 visible list 22", "fas_group": True},
     {
         "alias": "detail_focus_group",
         "cn": "wave5-detail-focus-group",
@@ -167,11 +166,20 @@ class Command(E2EResetCommand):
     @override
     def reset(self) -> dict[str, object]:
         existing_registry = load_e2e_registry("groups")
+        # The committee groups are FAS groups wherever the app runs (the startup sync requires
+        # it), so they always count towards the list: with them the seed has exactly 60 visible
+        # groups, which puts the page-two boundary group last on page 2.
+        committee_cns = {settings.FREEIPA_ELECTION_COMMITTEE_GROUP, settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP}
         retained_registry = {
             group_cn: record
             for group_cn, record in existing_registry.items()
-            if not FreeIPAGroup(group_cn, record).fas_group
+            if group_cn in committee_cns or not FreeIPAGroup(group_cn, record).fas_group
         }
+        for committee_cn in committee_cns:
+            retained_registry.setdefault(
+                committee_cn,
+                _group_record({"cn": committee_cn, "description": "Fake E2E committee group", "fas_group": True}),
+            )
 
         groups_payload: dict[str, dict[str, object]] = {}
         seeded_registry = dict(retained_registry)

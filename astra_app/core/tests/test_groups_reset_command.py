@@ -96,7 +96,15 @@ class GroupsResetCommandTests(TestCase):
         self.assertEqual(search_response.status_code, 200)
         self.assertEqual(page_two_response.status_code, 200)
 
-        visible_group_cns = [payload["groups"][alias]["cn"] for alias in payload["visible_group_aliases"]]
+        # The reset keeps the committee groups, which are FAS groups wherever the app runs.
+        visible_group_cns = sorted(
+            [
+                *(payload["groups"][alias]["cn"] for alias in payload["visible_group_aliases"]),
+                settings.FREEIPA_ELECTION_COMMITTEE_GROUP,
+                settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
+            ],
+            key=str.lower,
+        )
         list_payload = list_response.json()
         search_payload = search_response.json()
         page_two_payload = page_two_response.json()

@@ -317,7 +317,9 @@ class Command(E2EResetCommand):
                     "description": "Wave 6 large-electorate start progress coverage.",
                     "url": "",
                     "start_datetime": _dt(year=2026, month=6, day=1, hour=10),
-                    "end_datetime": _dt(year=2026, month=6, day=10, hour=10),
+                    # The spec starts this election through the UI, and a start refuses an end date
+                    # in the past, so keep it far in the future.
+                    "end_datetime": _dt(year=2099, month=6, day=10, hour=10),
                     # One candidate for two seats, so the start confirmation also
                     # has to show its vacant seat warning.
                     "number_of_seats": 2,
