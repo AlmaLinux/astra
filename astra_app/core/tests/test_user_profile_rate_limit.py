@@ -20,7 +20,7 @@ class UserProfileDetailRateLimitTests(TestCase):
         with (
             patch_freeipa_users(_user(viewer)),
             patch(
-                "core.views_users._get_full_user",
+                "core.freeipa.user.FreeIPAUser.get",
                 side_effect=lambda username, **_kwargs: None if username == "ghost" else _user(username),
             ),
             patch("core.views_users._is_membership_committee_viewer", return_value=committee_viewer),

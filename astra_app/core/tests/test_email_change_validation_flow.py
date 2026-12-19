@@ -9,7 +9,12 @@ from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
 from core.models import RateLimitCounter
-from core.tests.utils_test_data import ensure_core_categories, ensure_email_templates, request_with_session
+from core.tests.utils_test_data import (
+    ensure_core_categories,
+    ensure_email_templates,
+    patch_freeipa_users,
+    request_with_session,
+)
 
 
 class EmailChangeValidationFlowTests(TestCase):
@@ -51,7 +56,7 @@ class EmailChangeValidationFlowTests(TestCase):
         request = self.factory.post("/api/v1/settings/emails", data={"mail": address, "fasRHBZEmail": ""})
         request_with_session(request)
         request.user = self._auth_user(username)
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
+        with patch_freeipa_users(fu):
             return views_settings.settings_emails_api(request)
 
     @override_settings(SECRET_KEY="test-secret", AUTH_RATE_LIMIT_VALIDATION_MAIL_LIMIT=2)
@@ -108,7 +113,7 @@ class EmailChangeValidationFlowTests(TestCase):
         request_with_session(request)
         request.user = self._auth_user("alice")
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
+        with patch_freeipa_users(fu):
             with patch("core.views_settings._update_user_attrs", autospec=True) as update_mock:
                 with patch("core.views_settings.user_email_context", autospec=True, return_value={
                     "username": "alice",
@@ -165,7 +170,7 @@ class EmailChangeValidationFlowTests(TestCase):
         request_with_session(request)
         request.user = self._auth_user("alice")
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
+        with patch_freeipa_users(fu):
             with patch("core.views_settings._update_user_attrs", autospec=True) as update_mock:
                 with patch("core.views_settings.user_email_context", autospec=True, return_value={
                     "username": "alice",
@@ -213,7 +218,7 @@ class EmailChangeValidationFlowTests(TestCase):
         request_with_session(request)
         request.user = self._auth_user("alice")
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
+        with patch_freeipa_users(fu):
             with patch("core.views_settings._update_user_attrs", autospec=True) as update_mock:
                 with patch("core.views_settings.user_email_context", autospec=True, return_value={
                     "username": "alice",
@@ -256,8 +261,7 @@ class EmailChangeValidationFlowTests(TestCase):
 
         # The page is a thin shell: the Vue reads the token from its URL and asks the detail API about it.
         with patch(
-            "core.views_settings._get_full_user",
-            autospec=True,
+            "core.freeipa.user.FreeIPAUser.get",
             side_effect=AssertionError("the page shell must not load the FreeIPA user"),
         ):
             resp_get = views_settings.settings_email_validate(request_get)
@@ -280,7 +284,7 @@ class EmailChangeValidationFlowTests(TestCase):
         request_detail = self.factory.get(reverse("api-settings-email-validate-detail"), data={"token": token})
         request_detail.user = self._auth_user("alice")
         with (
-            patch("core.views_settings._get_full_user", autospec=True, return_value=fu),
+            patch_freeipa_users(fu),
             patch("core.views_utils.has_enabled_agreements", autospec=True, return_value=False),
         ):
             resp_detail = views_settings.settings_email_validate_detail_api(request_detail)
@@ -307,7 +311,7 @@ class EmailChangeValidationFlowTests(TestCase):
         request_post = self.factory.post(reverse("api-settings-email-validate"), data={"token": token})
         request_post.user = self._auth_user("alice")
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
+        with patch_freeipa_users(fu):
             with patch("core.views_settings._update_user_attrs", autospec=True) as update_mock:
                 resp_post = views_settings.settings_email_validate_api(request_post)
 
@@ -335,7 +339,7 @@ class EmailChangeValidationFlowTests(TestCase):
         request.user = self._auth_user("alice")
 
         with (
-            patch("core.views_settings._get_full_user", autospec=True, return_value=fu),
+            patch_freeipa_users(fu),
             patch("core.views_settings._update_user_attrs", autospec=True) as update_mock,
         ):
             response = views_settings.settings_email_validate_api(request)
@@ -364,7 +368,7 @@ class EmailChangeValidationFlowTests(TestCase):
         second_request.user = self._auth_user("alice")
 
         with (
-            patch("core.views_settings._get_full_user", autospec=True, return_value=fu),
+            patch_freeipa_users(fu),
             patch("core.views_settings._update_user_attrs", autospec=True) as update_mock,
         ):
             first_response = views_settings.settings_email_validate_api(first_request)
@@ -434,7 +438,7 @@ class EmailChangeValidationFlowTests(TestCase):
             _user_data={"mail": ["old@example.org"], "fasstatusnote": ["US"]},
         )
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
+        with patch_freeipa_users(fu):
             response = views_settings.settings_email_validate_detail_api(request)
 
         self.assertEqual(response.status_code, 200)
@@ -455,11 +459,12 @@ class EmailChangeValidationFlowTests(TestCase):
             ({"token": f"{token}tampered"}, None, 400, "The token is invalid, please request a new validation email."),
             ({"token": token}, None, 503, "Unable to load your FreeIPA profile."),
         ]
-        for data, fu, status, error in cases:
+        for data, _fu, status, error in cases:
             with self.subTest(error=error):
                 request = self.factory.get(reverse("api-settings-email-validate-detail"), data=data)
                 request.user = self._auth_user("alice")
-                with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
+                # No FreeIPA user is found for anyone.
+                with patch_freeipa_users():
                     response = views_settings.settings_email_validate_detail_api(request)
 
                 self.assertEqual(response.status_code, status)

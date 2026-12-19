@@ -12,7 +12,7 @@ from django.utils.functional import SimpleLazyObject
 from core import views_users
 from core.avatar_providers import resolve_avatar_urls_for_users
 from core.freeipa.user import FreeIPAUser
-from core.tests.utils_test_data import request_with_session
+from core.tests.utils_test_data import patch_freeipa_users, request_with_session
 
 
 class ProfileAvatarRenderingTests(TestCase):
@@ -53,7 +53,7 @@ class ProfileAvatarRenderingTests(TestCase):
         )
 
         with (
-            patch("core.views_users._get_full_user", autospec=True) as mocked_get_full_user,
+            patch_freeipa_users(fake_user),
             patch("core.views_users._is_membership_committee_viewer", autospec=True, return_value=False),
             patch("core.views_users.FreeIPAGroup.all", autospec=True, return_value=[]),
             patch("core.views_users.has_enabled_agreements", autospec=True, return_value=False),
@@ -68,7 +68,6 @@ class ProfileAvatarRenderingTests(TestCase):
                 },
             ),
         ):
-            mocked_get_full_user.return_value = fake_user
             response = views_users.user_profile_detail_api(request, "alice")
 
         self.assertEqual(response.status_code, 200)
@@ -105,7 +104,7 @@ class ProfileAvatarRenderingTests(TestCase):
         request.user = SimpleLazyObject(lambda: fu)
 
         with (
-            patch("core.views_users._get_full_user", autospec=True) as mocked_get_full_user,
+            patch_freeipa_users(fu),
             patch("core.views_users._is_membership_committee_viewer", autospec=True, return_value=False),
             patch("core.views_users.FreeIPAGroup.all", autospec=True, return_value=[]),
             patch("core.views_users.has_enabled_agreements", autospec=True, return_value=False),
@@ -120,7 +119,6 @@ class ProfileAvatarRenderingTests(TestCase):
                 },
             ),
         ):
-            mocked_get_full_user.return_value = fu
             response = views_users.user_profile_detail_api(request, "alice")
 
         self.assertEqual(response.status_code, 200)

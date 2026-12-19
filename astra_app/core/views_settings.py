@@ -68,7 +68,6 @@ from core.images import InvalidImageError, normalized_png
 from core.ipa_user_attrs import (
     _add_change,
     _add_change_list_setattr,
-    _get_full_user,
     _split_lines,
     _update_user_attrs,
     _value_to_csv,
@@ -134,7 +133,7 @@ def _settings_user(request: HttpRequest) -> FreeIPAUser | JsonResponse:
     if isinstance(request.user, DegradedFreeIPAUser) or freeipa_breaker.is_open():
         return json_error(MSG_SERVICE_UNAVAILABLE, status=503)
     try:
-        fu = _get_full_user(get_username(request))
+        fu = FreeIPAUser.get(get_username(request), respect_privacy=False)
     except requests.exceptions.ConnectionError:
         return json_error(MSG_SERVICE_UNAVAILABLE, status=503)
     if not fu:
@@ -1324,7 +1323,7 @@ def settings_otp_add_api(request: HttpRequest) -> JsonResponse:
 
 
 def _otp_country_code_missing(request: HttpRequest) -> JsonResponse | None:
-    fu = _get_full_user(get_username(request))
+    fu = FreeIPAUser.get(get_username(request), respect_privacy=False)
     return _country_code_missing(fu._user_data if fu else None)
 
 

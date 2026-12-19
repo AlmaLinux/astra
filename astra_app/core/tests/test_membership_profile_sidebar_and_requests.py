@@ -87,10 +87,9 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
         login_as_freeipa(self.client, "alice")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=alice):
-            with patch("core.views_users._get_full_user", return_value=alice):
-                with patch("core.views_users.FreeIPAGroup.all", autospec=True, return_value=[]):
-                    with patch("core.views_users.has_enabled_agreements", autospec=True, return_value=False):
-                        resp = self.client.get(reverse("api-user-profile-detail", args=["alice"]))
+            with patch("core.views_users.FreeIPAGroup.all", autospec=True, return_value=[]):
+                with patch("core.views_users.has_enabled_agreements", autospec=True, return_value=False):
+                    resp =self.client.get(reverse("api-user-profile-detail", args=["alice"]))
 
         self.assertEqual(resp.status_code, 200)
         membership = resp.json()["membership"]
@@ -109,10 +108,9 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
         login_as_freeipa(self.client, "alice")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=alice):
-            with patch("core.views_users._get_full_user", return_value=alice):
-                with patch("core.views_users.FreeIPAGroup.all", autospec=True, return_value=[]):
-                    with patch("core.views_users.has_enabled_agreements", autospec=True, return_value=False):
-                        resp = self.client.get(reverse("api-user-profile-detail", args=["alice"]))
+            with patch("core.views_users.FreeIPAGroup.all", autospec=True, return_value=[]):
+                with patch("core.views_users.has_enabled_agreements", autospec=True, return_value=False):
+                    resp =self.client.get(reverse("api-user-profile-detail", args=["alice"]))
 
         self.assertEqual(resp.status_code, 200)
         [entry] = resp.json()["membership"]["pending_entries"]
@@ -148,10 +146,9 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
         login_as_freeipa(self.client, "alice")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=alice):
-            with patch("core.views_users._get_full_user", return_value=alice):
-                with patch("core.views_users.FreeIPAGroup.all", autospec=True, return_value=[]):
-                    with patch("core.views_users.has_enabled_agreements", autospec=True, return_value=False):
-                        resp = self.client.get(reverse("api-user-profile-detail", args=["alice"]))
+            with patch("core.views_users.FreeIPAGroup.all", autospec=True, return_value=[]):
+                with patch("core.views_users.has_enabled_agreements", autospec=True, return_value=False):
+                    resp =self.client.get(reverse("api-user-profile-detail", args=["alice"]))
 
         self.assertEqual(resp.status_code, 200)
         membership = resp.json()["membership"]
@@ -832,10 +829,9 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
 
         login_as_freeipa(self.client, "reviewer")
         with patch_freeipa_users(reviewer, alice):
-            with patch("core.views_users._get_full_user", return_value=alice):
-                with patch("core.views_users.FreeIPAGroup.all", autospec=True, return_value=[]):
-                    with patch("core.views_users.has_enabled_agreements", autospec=True, return_value=False):
-                        resp = self.client.get(reverse("api-user-profile-detail", args=["alice"]))
+            with patch("core.views_users.FreeIPAGroup.all", autospec=True, return_value=[]):
+                with patch("core.views_users.has_enabled_agreements", autospec=True, return_value=False):
+                    resp =self.client.get(reverse("api-user-profile-detail", args=["alice"]))
 
         self.assertEqual(resp.status_code, 200)
         membership = resp.json()["membership"]
@@ -869,10 +865,9 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
         login_as_freeipa(self.client, "alice")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=alice):
-            with patch("core.views_users._get_full_user", return_value=alice):
-                with patch("core.views_users.FreeIPAGroup.all", autospec=True, return_value=[]):
-                    with patch("core.views_users.has_enabled_agreements", autospec=True, return_value=False):
-                        resp = self.client.get(reverse("api-user-profile-detail", args=["alice"]))
+            with patch("core.views_users.FreeIPAGroup.all", autospec=True, return_value=[]):
+                with patch("core.views_users.has_enabled_agreements", autospec=True, return_value=False):
+                    resp =self.client.get(reverse("api-user-profile-detail", args=["alice"]))
 
         self.assertEqual(resp.status_code, 200)
         [entry] = resp.json()["membership"]["entries"]
@@ -904,10 +899,9 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
         login_as_freeipa(self.client, "alice")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=alice):
-            with patch("core.views_users._get_full_user", return_value=alice):
-                with patch("core.views_users.FreeIPAGroup.all", autospec=True, return_value=[]):
-                    with patch("core.views_users.has_enabled_agreements", autospec=True, return_value=False):
-                        resp = self.client.get(reverse("api-user-profile-detail", args=["alice"]))
+            with patch("core.views_users.FreeIPAGroup.all", autospec=True, return_value=[]):
+                with patch("core.views_users.has_enabled_agreements", autospec=True, return_value=False):
+                    resp =self.client.get(reverse("api-user-profile-detail", args=["alice"]))
 
         self.assertEqual(resp.status_code, 200)
         [entry] = resp.json()["membership"]["entries"]
@@ -941,10 +935,9 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
         login_as_freeipa(self.client, "alice")
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=alice):
-            with patch("core.views_users._get_full_user", return_value=alice):
-                with patch("core.views_users.FreeIPAGroup.all", autospec=True, return_value=[]):
-                    with patch("core.views_users.has_enabled_agreements", autospec=True, return_value=False):
-                        resp = self.client.get(reverse("api-user-profile-detail", args=["alice"]))
+            with patch("core.views_users.FreeIPAGroup.all", autospec=True, return_value=[]):
+                with patch("core.views_users.has_enabled_agreements", autospec=True, return_value=False):
+                    resp =self.client.get(reverse("api-user-profile-detail", args=["alice"]))
 
         self.assertEqual(resp.status_code, 200)
         [entry] = resp.json()["membership"]["entries"]
@@ -981,10 +974,9 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
 
         login_as_freeipa(self.client, "alice")
         with patch_freeipa_users(alice, reviewer):
-            with patch("core.views_users._get_full_user", return_value=alice):
-                with patch("core.views_users.FreeIPAGroup.all", autospec=True, return_value=[]):
-                    with patch("core.views_users.has_enabled_agreements", autospec=True, return_value=False):
-                        resp = self.client.get(reverse("api-user-profile-detail", args=["alice"]))
+            with patch("core.views_users.FreeIPAGroup.all", autospec=True, return_value=[]):
+                with patch("core.views_users.has_enabled_agreements", autospec=True, return_value=False):
+                    resp =self.client.get(reverse("api-user-profile-detail", args=["alice"]))
 
         self.assertEqual(resp.status_code, 200)
         payload = resp.json()

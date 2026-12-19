@@ -13,7 +13,7 @@ from core.freeipa.agreement import FreeIPAFASAgreement
 from core.freeipa.exceptions import FreeIPAOperationFailed
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
-from core.tests.utils_test_data import request_with_session
+from core.tests.utils_test_data import patch_freeipa_users, request_with_session
 
 
 class AgreementsSelfServiceTests(TestCase):
@@ -61,7 +61,7 @@ class AgreementsSelfServiceTests(TestCase):
         )
 
         with (
-            patch("core.views_users._get_full_user", autospec=True, return_value=fu),
+            patch_freeipa_users(fu),
             patch("core.views_users.FreeIPAGroup.all", autospec=True, return_value=[]),
             patch("core.freeipa.agreement.FreeIPAFASAgreement.all", autospec=True, return_value=agreements),
             patch("core.freeipa.agreement.FreeIPAFASAgreement.get", autospec=True, return_value=agreement_detail),
@@ -105,7 +105,7 @@ class AgreementsSelfServiceTests(TestCase):
         fas_group = FreeIPAGroup("packagers", {"objectclass": ["fasgroup"]})
 
         with (
-            patch("core.views_users._get_full_user", autospec=True, return_value=fu),
+            patch_freeipa_users(fu),
             patch("core.views_users.FreeIPAGroup.all", autospec=True, return_value=[fas_group]),
             patch("core.agreements.FreeIPAFASAgreement.all", autospec=True, return_value=[agreement_summary]),
             patch("core.agreements.FreeIPAFASAgreement.get", autospec=True, return_value=agreement_full),
@@ -141,7 +141,7 @@ class AgreementsSelfServiceTests(TestCase):
             fas_groups = [FreeIPAGroup(cn, {"objectclass": ["fasgroup"]}) for cn in group_cns]
 
             with (
-                patch("core.views_users._get_full_user", autospec=True, return_value=fu),
+                patch_freeipa_users(fu),
                 patch("core.views_users.FreeIPAGroup.all", autospec=True, return_value=fas_groups),
                 patch(
                     "core.freeipa.agreement.FreeIPAFASAgreement.all", autospec=True, return_value=[agreement]
@@ -203,7 +203,7 @@ class AgreementsSelfServiceTests(TestCase):
             },
         )
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
+        with patch_freeipa_users(fu):
             with patch("core.freeipa.agreement.FreeIPAFASAgreement.all", autospec=True, return_value=agreements):
                 with patch(
                     "core.freeipa.agreement.FreeIPAFASAgreement.get",
@@ -249,7 +249,7 @@ class AgreementsSelfServiceTests(TestCase):
             },
         )
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
+        with patch_freeipa_users(fu):
             with patch("core.views_settings.has_enabled_agreements", autospec=True, return_value=True):
                 with patch("core.freeipa.agreement.FreeIPAFASAgreement.all", autospec=True, return_value=agreements):
                     with patch(
@@ -295,7 +295,7 @@ class AgreementsSelfServiceTests(TestCase):
             groups=("packagers",),
         )
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
+        with patch_freeipa_users(fu):
             with patch("core.views_settings.has_enabled_agreements", autospec=True, return_value=True):
                 with patch(
                     "core.views_settings.list_agreements_for_user",
@@ -363,7 +363,7 @@ class AgreementsSelfServiceTests(TestCase):
         )
 
         with (
-            patch("core.views_settings._get_full_user", autospec=True, return_value=fu),
+            patch_freeipa_users(fu),
             patch("core.views_settings.has_enabled_agreements", autospec=True, return_value=True),
             patch("core.agreements.FreeIPAFASAgreement.all", autospec=True, return_value=[listed_agreement]),
             patch("core.freeipa.agreement.FreeIPAFASAgreement.get", autospec=True, return_value=stale_agreement),
@@ -405,7 +405,7 @@ class AgreementsSelfServiceTests(TestCase):
             },
         )
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
+        with patch_freeipa_users(fu):
             with patch("core.views_settings.has_enabled_agreements", autospec=True, return_value=True):
                 with patch("core.views_settings.list_agreements_for_user", autospec=True, return_value=[]):
                     with patch("core.freeipa.agreement.FreeIPAFASAgreement.get", autospec=True, return_value=agreement):
@@ -434,7 +434,7 @@ class AgreementsSelfServiceTests(TestCase):
         )
 
         with (
-            patch("core.views_settings._get_full_user", autospec=True, return_value=fu),
+            patch_freeipa_users(fu),
             patch("core.views_settings.has_enabled_agreements", autospec=True, return_value=True),
             patch("core.views_settings.get_agreement_for_user", autospec=True, return_value=None),
             patch("core.freeipa.agreement.FreeIPAFASAgreement.get", autospec=True, return_value=agreement),
@@ -471,7 +471,7 @@ class AgreementsSelfServiceTests(TestCase):
                 request = factory.post(reverse("api-settings-agreement-sign"), data={"cn": "cla"})
                 request.user = self._auth_user("alice")
                 with (
-                    patch("core.views_settings._get_full_user", autospec=True, return_value=fu),
+                    patch_freeipa_users(fu),
                     patch("core.views_settings.has_enabled_agreements", autospec=True, return_value=agreements_enabled),
                     patch("core.views_settings.get_agreement_for_user", autospec=True, return_value=None),
                     patch("core.freeipa.agreement.FreeIPAFASAgreement.get", autospec=True, return_value=fetched),
@@ -533,7 +533,7 @@ class AgreementsSelfServiceTests(TestCase):
         )
 
         with (
-            patch("core.views_settings._get_full_user", autospec=True, return_value=fu),
+            patch_freeipa_users(fu),
             patch("core.views_settings.has_enabled_agreements", autospec=True, return_value=True),
             patch("core.views_settings.get_agreement_for_user", autospec=True, return_value=shared_unsigned),
             patch(
@@ -594,7 +594,7 @@ class AgreementsSelfServiceTests(TestCase):
         )
 
         with (
-            patch("core.views_settings._get_full_user", autospec=True, return_value=fu),
+            patch_freeipa_users(fu),
             patch("core.views_settings.has_enabled_agreements", autospec=True, return_value=True),
             patch("core.views_utils.settings.COMMUNITY_CODE_OF_CONDUCT_AGREEMENT_CN", "cla"),
             patch("core.agreements.FreeIPAFASAgreement.all", autospec=True, return_value=[agreement]),
@@ -671,7 +671,7 @@ class AgreementsSelfServiceTests(TestCase):
         )
 
         with (
-            patch("core.views_settings._get_full_user", autospec=True, return_value=fu),
+            patch_freeipa_users(fu),
             patch("core.views_settings.has_enabled_agreements", autospec=True, return_value=True),
             patch("core.views_settings.get_agreement_for_user", autospec=True, return_value=shared_unsigned),
             patch(
@@ -706,7 +706,7 @@ class AgreementsSelfServiceTests(TestCase):
 
         for query in ("?tab=agreements", "?tab=agreements&agreement=cla"):
             with self.subTest(query=query):
-                with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
+                with patch_freeipa_users(fu):
                     with patch("core.freeipa.agreement.FreeIPAFASAgreement.all", autospec=True, return_value=[]):
                         resp = views_settings.settings_detail_api(self._settings_detail_request(query))
 

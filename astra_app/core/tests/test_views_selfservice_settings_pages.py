@@ -84,7 +84,7 @@ class SelfServiceSettingsPagesTests(TestCase):
     def _settings_detail(self, fake_user: SimpleNamespace, query: str = "") -> dict[str, object]:
         request = RequestFactory().get(f"{reverse('api-settings-detail')}{query}")
         request.user = self._auth_user("alice")
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user):
+        with patch_freeipa_users(fake_user):
             response = views_settings.settings_detail_api(request)
         self.assertEqual(response.status_code, 200)
         return _json(response)
@@ -98,8 +98,7 @@ class SelfServiceSettingsPagesTests(TestCase):
         request.user = self._auth_user("alice")
 
         with patch(
-            "core.views_settings._get_full_user",
-            autospec=True,
+            "core.freeipa.user.FreeIPAUser.get",
             side_effect=AssertionError("the page shell must not load the FreeIPA user"),
         ):
             response = views_settings.settings_root(request)
@@ -205,9 +204,7 @@ class SelfServiceSettingsPagesTests(TestCase):
                 request = RequestFactory().get(reverse("api-settings-detail"))
                 request.user = self._auth_user("alice")
                 side_effect = outcome if isinstance(outcome, Exception) else None
-                with patch(
-                    "core.views_settings._get_full_user", autospec=True, return_value=outcome, side_effect=side_effect
-                ):
+                with patch("core.freeipa.user.FreeIPAUser.get", return_value=outcome, side_effect=side_effect):
                     response = views_settings.settings_detail_api(request)
 
                 self.assertEqual(response.status_code, 503)
@@ -242,7 +239,7 @@ class SelfServiceSettingsPagesTests(TestCase):
         )
         request = self._api_post("/api/v1/settings/profile", _profile_data(fasLocale="en-US", fasTimezone="UTC"))
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user):
+        with patch_freeipa_users(fake_user):
             with patch("core.views_settings._update_user_attrs", autospec=True) as mocked_update:
                 response = views_settings.settings_profile_api(request)
 
@@ -273,7 +270,7 @@ class SelfServiceSettingsPagesTests(TestCase):
             _profile_data(givenname="Alicia", fasLocale="en-US", fasTimezone="UTC"),
         )
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user):
+        with patch_freeipa_users(fake_user):
             with patch("core.views_settings._update_user_attrs", autospec=True, return_value=([], True)) as mocked_update:
                 response = views_settings.settings_profile_api(request)
 
@@ -296,7 +293,7 @@ class SelfServiceSettingsPagesTests(TestCase):
             _profile_data(country_code="CA", fasGitHubUsername="alice-gh"),
         )
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user):
+        with patch_freeipa_users(fake_user):
             with patch(
                 "core.views_settings._update_user_attrs",
                 autospec=True,
@@ -334,7 +331,7 @@ class SelfServiceSettingsPagesTests(TestCase):
             _profile_data(givenname="Alicia", fasLocale="en-US", fasTimezone="UTC"),
         )
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user):
+        with patch_freeipa_users(fake_user):
             with patch(
                 "core.views_settings._update_user_attrs",
                 autospec=True,
@@ -355,11 +352,7 @@ class SelfServiceSettingsPagesTests(TestCase):
     def test_settings_profile_api_load_connection_error_returns_unavailable(self):
         request = self._api_post("/api/v1/settings/profile", _profile_data(givenname="Alicia"))
 
-        with patch(
-            "core.views_settings._get_full_user",
-            autospec=True,
-            side_effect=requests.exceptions.ConnectionError(),
-        ):
+        with patch("core.freeipa.user.FreeIPAUser.get", side_effect=requests.exceptions.ConnectionError()):
             with patch("core.views_settings._update_user_attrs", autospec=True) as mocked_update:
                 response = views_settings.settings_profile_api(request)
 
@@ -391,7 +384,7 @@ class SelfServiceSettingsPagesTests(TestCase):
             {"mail": "rhbz@example.org", "fasRHBZEmail": "rhbz@example.org"},
         )
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user):
+        with patch_freeipa_users(fake_user):
             with patch(
                 "core.views_settings._update_user_attrs",
                 autospec=True,
@@ -428,7 +421,7 @@ class SelfServiceSettingsPagesTests(TestCase):
             },
         )
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user):
+        with patch_freeipa_users(fake_user):
             with patch(
                 "core.views_settings._update_user_attrs",
                 autospec=True,
@@ -462,7 +455,7 @@ class SelfServiceSettingsPagesTests(TestCase):
             },
         )
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user):
+        with patch_freeipa_users(fake_user):
             with patch("core.views_settings._update_user_attrs", autospec=True, return_value=([], True)) as mocked_update:
                 response = views_settings.settings_keys_api(request)
 
@@ -489,7 +482,7 @@ class SelfServiceSettingsPagesTests(TestCase):
         )
         request = self._api_post("/api/v1/settings/profile", _profile_data(givenname="Alicia", country_code="US"))
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user):
+        with patch_freeipa_users(fake_user):
             with patch("core.views_settings._update_user_attrs", autospec=True, return_value=([], True)) as mocked_update:
                 response = views_settings.settings_profile_api(request)
 
@@ -511,7 +504,7 @@ class SelfServiceSettingsPagesTests(TestCase):
         fake_user = _fake_ipa_user({"givenname": ["Alice"], "sn": ["User"], "cn": ["Alice User"], "st": ["CH"]})
         request = self._api_post("/api/v1/settings/profile", _profile_data(country_code="US"))
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user):
+        with patch_freeipa_users(fake_user):
             with patch("core.views_settings._update_user_attrs", autospec=True) as mocked_update:
                 mocked_update.return_value = ([], True)
                 response = views_settings.settings_profile_api(request)
@@ -549,7 +542,7 @@ class SelfServiceSettingsPagesTests(TestCase):
             _profile_data(country_code="CH", fasLocale="en-US", fasTimezone="Australia/Brisbane"),
         )
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user):
+        with patch_freeipa_users(fake_user):
             with patch("core.views_settings._update_user_attrs", autospec=True) as mocked_update:
                 mocked_update.return_value = ([], True)
                 response = views_settings.settings_profile_api(request)
@@ -584,7 +577,7 @@ class SelfServiceSettingsPagesTests(TestCase):
             _profile_data(country_code="CA", fasTimezone="Legacy/InvalidTimezone"),
         )
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user):
+        with patch_freeipa_users(fake_user):
             with patch("core.views_settings._update_user_attrs", autospec=True, return_value=([], True)) as mocked_update:
                 response = views_settings.settings_profile_api(request)
 
@@ -610,7 +603,7 @@ class SelfServiceSettingsPagesTests(TestCase):
         fake_user = _fake_ipa_user({"givenname": ["Alice"], "sn": ["User"], "cn": ["Alice User"], "c": ["US"]})
         request = self._api_post("/api/v1/settings/profile", _profile_data(fasGitLabUsername="-bad-"))
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user):
+        with patch_freeipa_users(fake_user):
             with patch("core.views_settings._update_user_attrs", autospec=True) as mocked_update:
                 with self.assertLogs("core.views_settings", level="WARNING") as log_ctx:
                     response = views_settings.settings_profile_api(request)
@@ -644,7 +637,7 @@ class SelfServiceSettingsPagesTests(TestCase):
         )
         request = self._api_post("/api/v1/settings/emails", {"mail": "not-an-email", "fasRHBZEmail": ""})
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user):
+        with patch_freeipa_users(fake_user):
             with patch("core.views_settings._update_user_attrs", autospec=True) as mocked_update:
                 with self.assertLogs("core.views_settings", level="WARNING") as log_ctx:
                     response = views_settings.settings_emails_api(request)
@@ -680,7 +673,7 @@ class SelfServiceSettingsPagesTests(TestCase):
             {"fasGPGKeyId": "short", "ipasshpubkey": "ssh-ed25519 AAAA... alice@example"},
         )
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user):
+        with patch_freeipa_users(fake_user):
             with patch("core.views_settings._update_user_attrs", autospec=True) as mocked_update:
                 with self.assertLogs("core.views_settings", level="WARNING") as log_ctx:
                     response = views_settings.settings_keys_api(request)
@@ -715,7 +708,7 @@ class SelfServiceSettingsPagesTests(TestCase):
             _profile_data(country_code="CA", fasGitLabUsername="-bad-"),
         )
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user):
+        with patch_freeipa_users(fake_user):
             with patch("core.views_settings._update_user_attrs", autospec=True, return_value=([], True)) as mocked_update:
                 response = views_settings.settings_profile_api(request)
 
@@ -750,7 +743,7 @@ class SelfServiceSettingsPagesTests(TestCase):
         del data["country_code"]
         request = self._api_post("/api/v1/settings/profile", data)
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user):
+        with patch_freeipa_users(fake_user):
             with patch("core.views_settings._update_user_attrs", autospec=True) as mocked_update:
                 response = views_settings.settings_profile_api(request)
 
@@ -773,7 +766,7 @@ class SelfServiceSettingsPagesTests(TestCase):
             {"mail": "a@example.org", "fasRHBZEmail": "a@example.org"},
         )
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user):
+        with patch_freeipa_users(fake_user):
             with patch("core.views_settings._update_user_attrs", autospec=True) as mocked_update:
                 with patch("core.views_settings._send_email_validation_email", autospec=True) as mocked_send:
                     response = views_settings.settings_emails_api(request)
@@ -802,11 +795,7 @@ class SelfServiceSettingsPagesTests(TestCase):
             autospec=True,
             return_value={"u": "alice", "a": "mail", "v": "new@example.org"},
         ):
-            with patch(
-                "core.views_settings._get_full_user",
-                autospec=True,
-                side_effect=requests.exceptions.ConnectionError(),
-            ):
+            with patch("core.freeipa.user.FreeIPAUser.get", side_effect=requests.exceptions.ConnectionError()):
                 response = views_settings.settings_email_validate_detail_api(request)
 
         self.assertEqual(response.status_code, 503)
@@ -827,7 +816,7 @@ class SelfServiceSettingsPagesTests(TestCase):
             autospec=True,
             return_value={"u": "alice", "a": "mail", "v": "new@example.org"},
         ):
-            with patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user):
+            with patch_freeipa_users(fake_user):
                 with patch(
                     "core.views_settings._update_user_attrs",
                     autospec=True,
@@ -856,7 +845,7 @@ class SelfServiceSettingsPagesTests(TestCase):
             {"fasGPGKeyId": "0123456789ABCDEF", "ipasshpubkey": "ssh-ed25519 AAAA... alice@example"},
         )
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user):
+        with patch_freeipa_users(fake_user):
             with patch("core.views_settings._update_user_attrs", autospec=True) as mocked_update:
                 response = views_settings.settings_keys_api(request)
 
@@ -866,7 +855,7 @@ class SelfServiceSettingsPagesTests(TestCase):
 
     @override_settings(FREEIPA_HOST="ipa.test", FREEIPA_VERIFY_SSL=False)
     def test_password_change_keeps_this_session_and_ends_other_sessions(self) -> None:
-        store = {"krbLastPwdChange": ["20260101000000Z"]}
+        store = {"krbLastPwdChange": ["20260101000000Z"], "fasstatusnote": ["US"]}
         current = Client()
         other = Client()
         login_as_freeipa(current, "alice", fingerprint="20260101000000Z")
@@ -881,7 +870,6 @@ class SelfServiceSettingsPagesTests(TestCase):
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_alice),
-            patch("core.views_settings._get_full_user", return_value=_fake_ipa_user({"fasstatusnote": ["US"]})),
             patch("core.views_settings.build_freeipa_client") as mocked_build,
         ):
             mocked_build.return_value.change_password.side_effect = _change_password
@@ -905,11 +893,10 @@ class SelfServiceSettingsPagesTests(TestCase):
             "/api/v1/settings/password",
             {"current_password": "oldpw", "new_password": "newpw", "confirm_new_password": "newpw"},
         )
-        fake_user = SimpleNamespace(_user_data={"fasstatusnote": ["US"]})
+        fake_user = SimpleNamespace(username="alice", _user_data={"fasstatusnote": ["US"]})
 
         with (
-            patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user),
-            patch_freeipa_users(FreeIPAUser("alice", {"uid": ["alice"]})),
+            patch_freeipa_users(FreeIPAUser("alice", {"uid": ["alice"], **fake_user._user_data})),
         ):
             with patch("core.views_settings.build_freeipa_client", autospec=True) as mocked_build:
                 mocked_client = mocked_build.return_value
@@ -933,8 +920,7 @@ class SelfServiceSettingsPagesTests(TestCase):
                     {"current_password": "oldpw", "new_password": weak, "confirm_new_password": weak},
                 )
                 with (
-                    patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user),
-                    patch_freeipa_users(FreeIPAUser("alice", {"uid": ["alice"]})),
+                    patch_freeipa_users(FreeIPAUser("alice", {"uid": ["alice"], **fake_user._user_data})),
                     patch("core.views_settings.build_freeipa_client", autospec=True) as mocked_build,
                 ):
                     response = views_settings.settings_password_api(request)
@@ -948,11 +934,11 @@ class SelfServiceSettingsPagesTests(TestCase):
         # A stolen session must not get unlimited guesses at the current password, and the guesses
         # count against the same bucket as anonymous logins for the account.
         cache.clear()
-        fake_user = SimpleNamespace(_user_data={"fasstatusnote": ["US"]})
+        fake_user = SimpleNamespace(username="alice", _user_data={"fasstatusnote": ["US"]})
         data = {"current_password": "guess", "new_password": "newpw", "confirm_new_password": "newpw"}
 
         with (
-            patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user),
+            patch_freeipa_users(fake_user),
             patch("core.views_settings.build_freeipa_client", autospec=True) as mocked_build,
         ):
             mocked_build.return_value.change_password.side_effect = exceptions.PWChangeInvalidPassword("bad", 400)
@@ -979,11 +965,10 @@ class SelfServiceSettingsPagesTests(TestCase):
                 "confirm_new_password": "newpw",
             },
         )
-        fake_user = SimpleNamespace(_user_data={"fasstatusnote": ["US"]})
+        fake_user = SimpleNamespace(username="alice", _user_data={"fasstatusnote": ["US"]})
 
         with (
-            patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user),
-            patch_freeipa_users(FreeIPAUser("alice", {"uid": ["alice"]})),
+            patch_freeipa_users(FreeIPAUser("alice", {"uid": ["alice"], **fake_user._user_data})),
         ):
             with patch("core.views_settings.build_freeipa_client", autospec=True) as mocked_build:
                 mocked_client = mocked_build.return_value
@@ -1004,9 +989,9 @@ class SelfServiceSettingsPagesTests(TestCase):
             "/api/v1/settings/password",
             {"current_password": "oldpw", "new_password": "newpw", "confirm_new_password": "different"},
         )
-        fake_user = SimpleNamespace(_user_data={"fasstatusnote": ["US"]})
+        fake_user = SimpleNamespace(username="alice", _user_data={"fasstatusnote": ["US"]})
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user):
+        with patch_freeipa_users(fake_user):
             with patch("core.views_settings.build_freeipa_client", autospec=True) as mocked_build:
                 response = views_settings.settings_password_api(request)
 
@@ -1026,11 +1011,11 @@ class SelfServiceSettingsPagesTests(TestCase):
             "/api/v1/settings/password",
             {"current_password": "wrongpw", "new_password": "newpw", "confirm_new_password": "newpw"},
         )
-        fake_user = SimpleNamespace(_user_data={"fasstatusnote": ["US"]})
+        fake_user = SimpleNamespace(username="alice", _user_data={"fasstatusnote": ["US"]})
         invalid_password_error = exceptions.PWChangeInvalidPassword("bad")
 
         with (
-            patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user),
+            patch_freeipa_users(fake_user),
             patch("core.views_settings.build_freeipa_client", autospec=True) as mocked_build,
             patch("core.views_settings.logger.info") as info_mock,
         ):
@@ -1057,11 +1042,11 @@ class SelfServiceSettingsPagesTests(TestCase):
             "/api/v1/settings/password",
             {"current_password": "wrongpw", "new_password": "newpw", "confirm_new_password": "newpw"},
         )
-        fake_user = SimpleNamespace(_user_data={"fasstatusnote": ["US"]})
+        fake_user = SimpleNamespace(username="alice", _user_data={"fasstatusnote": ["US"]})
         auth_error = exceptions.Unauthorized("bad credentials")
 
         with (
-            patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user),
+            patch_freeipa_users(fake_user),
             patch("core.views_settings.build_freeipa_client", autospec=True) as mocked_build,
             patch("core.views_settings.logger.info") as info_mock,
         ):
@@ -1087,10 +1072,10 @@ class SelfServiceSettingsPagesTests(TestCase):
             "/api/v1/settings/password",
             {"current_password": "oldpw", "new_password": "weak", "confirm_new_password": "weak"},
         )
-        fake_user = SimpleNamespace(_user_data={"fasstatusnote": ["US"]})
+        fake_user = SimpleNamespace(username="alice", _user_data={"fasstatusnote": ["US"]})
 
         with (
-            patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user),
+            patch_freeipa_users(fake_user),
             patch("core.views_settings.build_freeipa_client", autospec=True) as mocked_build,
         ):
             mocked_build.return_value.change_password.side_effect = exceptions.PWChangePolicyError("too weak")
@@ -1115,9 +1100,9 @@ class SelfServiceSettingsPagesTests(TestCase):
         signed_by: list[str] = []
         agreement = SimpleNamespace(enabled=True, users=[], add_user=signed_by.append)
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user):
+        with patch_freeipa_users(fake_user):
             with patch("core.views_settings.has_enabled_agreements", return_value=True):
-                with patch("core.views_settings.list_agreements_for_user", autospec=True, return_value=[]):
+                with patch("core.views_settings.get_agreement_for_user", autospec=True, return_value=None):
                     with patch("core.views_settings.FreeIPAFASAgreement.get", autospec=True, return_value=agreement):
                         response = views_settings.settings_agreement_sign_api(request)
 
@@ -1135,7 +1120,7 @@ class SelfServiceSettingsPagesTests(TestCase):
         request = self._api_post("/api/v1/settings/agreements/sign", {"cn": ""})
         fake_user = _fake_ipa_user({"givenname": ["Alice"], "sn": ["User"], "cn": ["Alice User"]})
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user):
+        with patch_freeipa_users(fake_user):
             with patch("core.views_settings.has_enabled_agreements", return_value=True):
                 with patch("core.views_settings.FreeIPAFASAgreement.get", autospec=True) as mocked_get:
                     response = views_settings.settings_agreement_sign_api(request)

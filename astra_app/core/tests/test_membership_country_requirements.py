@@ -570,7 +570,7 @@ class MembershipCountryRequirementsTests(TestCase):
         )
 
         with (
-            patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user),
+            patch("core.freeipa.user.FreeIPAUser.get", return_value=fake_user),
             patch("core.views_settings._update_user_attrs", autospec=True, return_value=([], True)),
             self.captureOnCommitCallbacks(execute=True),
         ):

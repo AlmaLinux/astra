@@ -7,7 +7,7 @@ from django.urls import reverse
 from core.freeipa.user import FreeIPAUser
 from core.membership import MembershipPanelEntry
 from core.models import Membership, MembershipRequest, MembershipType, Organization
-from core.tests.utils_test_data import login_as_freeipa, login_as_live_freeipa
+from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 
 
 class UserProfileVueTests(TestCase):
@@ -83,7 +83,7 @@ class UserProfileVueTests(TestCase):
         )
 
         with (
-            patch("core.views_users._get_full_user", return_value=profile_user),
+            patch_freeipa_users(profile_user),
             patch("core.views_users._is_membership_committee_viewer", return_value=False),
             patch("core.views_users.FreeIPAGroup.all", return_value=[]),
             patch("core.views_users.has_enabled_agreements", return_value=False),
@@ -240,7 +240,7 @@ class UserProfileVueTests(TestCase):
         self.assertEqual(response.status_code, 405)
 
     def test_user_profile_detail_api_treats_mixed_case_path_as_self_when_resolved_user_matches(self) -> None:
-        login_as_live_freeipa(self.client, "alex")
+        login_as_freeipa(self.client, "alex")
 
         profile_user = FreeIPAUser(
             "alex",
@@ -254,7 +254,8 @@ class UserProfileVueTests(TestCase):
         )
 
         with (
-            patch("core.views_users._get_full_user", return_value=profile_user),
+            # The real FreeIPAUser.get canonicalises the case of the requested name; patch_freeipa_users does not.
+            patch("core.freeipa.user.FreeIPAUser.get", side_effect=lambda _username, **_kwargs: profile_user),
             patch("core.views_users._is_membership_committee_viewer", return_value=False),
             patch("core.views_users.FreeIPAGroup.all", return_value=[]),
             patch("core.views_users.has_enabled_agreements", return_value=False),

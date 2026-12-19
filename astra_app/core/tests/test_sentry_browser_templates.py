@@ -186,7 +186,13 @@ class SentryBrowserTemplateTests(TestCase):
         )
 
         with (
-            patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user),
+            patch(
+                "core.freeipa.user.FreeIPAUser.get",
+                # Only the settings view asks for the unredacted record; the middleware gets the plain user.
+                side_effect=lambda username, *, respect_privacy=True: (
+                    make_freeipa_user(username) if respect_privacy else fake_user
+                ),
+            ),
             patch("core.views_settings.has_enabled_agreements", autospec=True, return_value=False),
             patch("core.views_settings.get_freeipa_client", autospec=True, return_value=otp_client),
         ):

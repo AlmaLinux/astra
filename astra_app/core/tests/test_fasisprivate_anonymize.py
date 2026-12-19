@@ -96,7 +96,7 @@ class FASIsPrivateAnonymizeTests(TestCase):
             clear_current_viewer_username()
 
         with (
-            patch("core.views_users._get_full_user", autospec=True, return_value=bob),
+            patch_freeipa_users(bob),
             patch("core.views_users.FreeIPAGroup.all", autospec=True, return_value=[]),
             patch("core.views_users.has_enabled_agreements", autospec=True, return_value=False),
             patch(
@@ -136,7 +136,7 @@ class FASIsPrivateAnonymizeTests(TestCase):
 
         with (
             patch_freeipa_users(bob),
-            patch("core.views_users._get_full_user", autospec=True, return_value=bob),
+            patch_freeipa_users(bob),
             patch("core.views_users.FreeIPAGroup.all", autospec=True, return_value=[]),
             patch("core.views_users.has_enabled_agreements", autospec=True, return_value=False),
             patch(
@@ -174,7 +174,7 @@ class FASIsPrivateAnonymizeTests(TestCase):
                 clear_current_viewer_username()
             with (
                 patch_freeipa_users(bob),
-                patch("core.views_users._get_full_user", autospec=True, return_value=bob),
+                patch_freeipa_users(bob),
                 patch("core.views_users.FreeIPAGroup.all", autospec=True, return_value=[]),
                 patch("core.views_users.has_enabled_agreements", autospec=True, return_value=False),
             ):
@@ -206,13 +206,13 @@ class FASIsPrivateAnonymizeTests(TestCase):
             "memberof_group": ["packagers"],
         }
 
-        def load_user(username: str, *, respect_privacy: bool = False) -> FreeIPAUser:
+        def load_user(username: str, *, respect_privacy: bool = True) -> FreeIPAUser:
             return FreeIPAUser(username, full_user_data, respect_privacy=respect_privacy)
 
         set_current_viewer_username("alice")
         try:
             with (
-                patch("core.views_users._get_full_user", side_effect=load_user),
+                patch("core.freeipa.user.FreeIPAUser.get", side_effect=load_user),
                 patch("core.views_users.FreeIPAGroup.all", autospec=True, return_value=[]),
                 patch("core.views_users.has_enabled_agreements", autospec=True, return_value=False),
                 patch(
@@ -262,7 +262,7 @@ class FASIsPrivateAnonymizeTests(TestCase):
         )
 
         with (
-            patch("core.views_users._get_full_user", autospec=True, return_value=bob),
+            patch_freeipa_users(bob),
             patch("core.views_users.FreeIPAGroup.all", autospec=True, return_value=[]),
             patch("core.views_users.has_enabled_agreements", autospec=True, return_value=False),
         ):
@@ -301,7 +301,7 @@ class FASIsPrivateAnonymizeTests(TestCase):
             clear_current_viewer_username()
 
         with (
-            patch("core.views_users._get_full_user", autospec=True, return_value=bob),
+            patch_freeipa_users(bob),
             patch("core.views_users.FreeIPAGroup.all", autospec=True, return_value=[]),
             patch("core.views_users.has_enabled_agreements", autospec=True, return_value=False),
         ):
@@ -341,7 +341,7 @@ class FASIsPrivateAnonymizeTests(TestCase):
             clear_current_viewer_username()
 
         with (
-            patch("core.views_users._get_full_user", autospec=True, return_value=bob),
+            patch_freeipa_users(bob),
             patch("core.views_users.FreeIPAGroup.all", autospec=True, return_value=[]),
             patch("core.views_users.has_enabled_agreements", autospec=True, return_value=False),
             patch(
@@ -410,8 +410,11 @@ class FASIsPrivateAnonymizeTests(TestCase):
         )
 
         with (
-            patch("core.views_users._get_full_user", autospec=True, return_value=bob),
-            patch("core.views_users.FreeIPAUser.get", autospec=True, return_value=full_profile),
+            patch_freeipa_users(bob),
+            patch(
+                "core.views_users.FreeIPAUser.get",
+                side_effect=lambda username, *, respect_privacy=True: bob if respect_privacy else full_profile,
+            ),
             patch("core.views_users.FreeIPAGroup.all", autospec=True, return_value=[]),
             patch("core.views_users.has_enabled_agreements", autospec=True, return_value=False),
             patch(
@@ -469,11 +472,10 @@ class FASIsPrivateAnonymizeTests(TestCase):
         )
 
         with (
-            patch("core.views_users._get_full_user", autospec=True, return_value=bob),
+            patch_freeipa_users(bob),
             patch(
                 "core.views_users.FreeIPAUser.get",
-                autospec=True,
-                side_effect=lambda username, **_kwargs: reviewer if username == "reviewer" else None,
+                side_effect=lambda username, **_kwargs: {"reviewer": reviewer, "bob": bob}.get(username),
             ),
             patch("core.views_users.FreeIPAGroup.all", autospec=True, return_value=[]),
             patch("core.views_users.has_enabled_agreements", autospec=True, return_value=False),

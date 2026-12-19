@@ -81,7 +81,7 @@ class SelfServiceMembershipPrivacyTests(TestCase):
     def _settings_detail(self, tab: str) -> dict[str, object]:
         request = self.factory.get(reverse("api-settings-detail"), {"tab": tab})
         request.user = self._auth_user("alice")
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=self._fake_freeipa_user()):
+        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._fake_freeipa_user()):
             response = views_settings.settings_detail_api(request)
         self.assertEqual(response.status_code, 200)
         return self._json(response)
@@ -636,7 +636,7 @@ class SelfServiceMembershipPrivacyTests(TestCase):
         user_without_country._user_data.pop("fasstatusnote", None)
 
         with (
-            patch("core.views_settings._get_full_user", autospec=True, return_value=user_without_country),
+            patch("core.freeipa.user.FreeIPAUser.get", return_value=user_without_country),
             patch("core.views_settings._update_user_attrs", autospec=True, return_value=([], True)) as update_attrs,
         ):
             response = views_settings.settings_privacy_api(request)
@@ -650,7 +650,7 @@ class SelfServiceMembershipPrivacyTests(TestCase):
         request = self._api_post(reverse("api-settings-privacy"), {})
 
         with (
-            patch("core.views_settings._get_full_user", autospec=True, return_value=self._fake_freeipa_user()),
+            patch("core.freeipa.user.FreeIPAUser.get", return_value=self._fake_freeipa_user()),
             patch("core.views_settings._update_user_attrs", autospec=True) as update_attrs,
         ):
             response = views_settings.settings_privacy_api(request)
@@ -663,7 +663,7 @@ class SelfServiceMembershipPrivacyTests(TestCase):
         request = self._api_post(reverse("api-settings-privacy"), {"fasIsPrivate": "on"})
 
         with (
-            patch("core.views_settings._get_full_user", autospec=True, return_value=self._fake_freeipa_user()),
+            patch("core.freeipa.user.FreeIPAUser.get", return_value=self._fake_freeipa_user()),
             patch(
                 "core.views_settings._update_user_attrs",
                 autospec=True,

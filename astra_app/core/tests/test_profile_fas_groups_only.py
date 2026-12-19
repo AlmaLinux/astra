@@ -8,7 +8,7 @@ from django.test import RequestFactory, TestCase
 
 from core import views_users
 from core.freeipa.user import FreeIPAUser
-from core.tests.utils_test_data import request_with_session
+from core.tests.utils_test_data import patch_freeipa_users, request_with_session
 
 
 class ProfileFasGroupsOnlyTests(TestCase):
@@ -37,7 +37,7 @@ class ProfileFasGroupsOnlyTests(TestCase):
         ]
 
         with (
-            patch("core.views_users._get_full_user", autospec=True, return_value=fake_user),
+            patch_freeipa_users(fake_user),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=groups),
             patch("core.views_users.has_enabled_agreements", autospec=True, return_value=False),
             patch(

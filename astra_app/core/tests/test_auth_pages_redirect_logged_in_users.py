@@ -28,7 +28,6 @@ class AuthPagesRedirectLoggedInUsersTests(TestCase):
 
         with (
             patch_freeipa_users(freeipa_user),
-            patch("core.views_users._get_full_user", return_value=freeipa_user),
             patch("core.views_users.FreeIPAGroup.all", return_value=[]),
             patch("core.views_users.has_enabled_agreements", return_value=False),
         ):

@@ -46,7 +46,11 @@ class AgreementsHiddenWhenNoneTests(TestCase):
         )
 
         with patch_freeipa_users(middleware_user):
-            with patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user):
+            with patch(
+                "core.freeipa.user.FreeIPAUser.get",
+                # Only the settings view asks for the unredacted record; the middleware gets the plain user.
+                side_effect=lambda _username, *, respect_privacy=True: middleware_user if respect_privacy else fake_user,
+            ):
                 with patch("core.freeipa.agreement.FreeIPAFASAgreement.all", return_value=[]):
                     resp = self.client.get(reverse("settings"))
 

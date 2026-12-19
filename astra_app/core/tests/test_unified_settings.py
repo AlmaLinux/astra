@@ -32,7 +32,7 @@ class UnifiedSettingsTests(TestCase):
 
         request = RequestFactory().get(f"{reverse('api-settings-detail')}{query}")
         request.user = self._auth_user("alice")
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user):
+        with patch("core.freeipa.user.FreeIPAUser.get", return_value=fake_user):
             response = settings_detail_api(request)
         self.assertEqual(response.status_code, 200)
         return json.loads(response.content)

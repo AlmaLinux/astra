@@ -9,7 +9,12 @@ from django.core.cache import cache
 from django.test import RequestFactory, TestCase, override_settings
 
 from core.freeipa.utils import first_attr_ci
-from core.tests.utils_test_data import capture_sent_emails, ensure_membership_type, request_with_session
+from core.tests.utils_test_data import (
+    capture_sent_emails,
+    ensure_membership_type,
+    patch_freeipa_users,
+    request_with_session,
+)
 from core.views_settings import settings_emails_api, settings_keys_api, settings_profile_api
 from core.views_users import user_profile_detail_api
 
@@ -65,7 +70,7 @@ class FASAttributesTests(TestCase):
         request_with_session(req)
         req.user = self._auth_user(fu.username)
 
-        with patch("core.views_users._get_full_user", autospec=True, return_value=fu):
+        with patch_freeipa_users(fu):
             with patch("core.views_users.FreeIPAGroup.all", autospec=True, return_value=[]):
                 with patch("core.views_users.has_enabled_agreements", autospec=True, return_value=False):
                     with patch(
@@ -230,7 +235,7 @@ class FASAttributesTests(TestCase):
         )
         req.user = self._auth_user()
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
+        with patch_freeipa_users(fu):
             with patch(
                 "core.views_settings._update_user_attrs",
                 autospec=True,
@@ -280,10 +285,9 @@ class FASAttributesTests(TestCase):
         request_with_session(req)
         req.user = self._auth_user()
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
-            with patch("core.ipa_user_attrs.FreeIPAUser.get", autospec=True, return_value=fu):
-                with patch("core.ipa_user_attrs.FreeIPAUser.get_client", autospec=True, return_value=client):
-                    resp = settings_profile_api(req)
+        with patch_freeipa_users(fu):
+            with patch("core.ipa_user_attrs.FreeIPAUser.get_client", autospec=True, return_value=client):
+                resp = settings_profile_api(req)
 
         self.assertTrue(self._assert_json(resp, 200)["changed"])
         self._assert_user_mod_called_with_sets(
@@ -350,10 +354,9 @@ class FASAttributesTests(TestCase):
         request_with_session(req)
         req.user = self._auth_user("alice")
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
-            with patch("core.ipa_user_attrs.FreeIPAUser.get", autospec=True, return_value=fu):
-                with patch("core.ipa_user_attrs.FreeIPAUser.get_client", autospec=True, return_value=client):
-                    resp = settings_profile_api(req)
+        with patch_freeipa_users(fu):
+            with patch("core.ipa_user_attrs.FreeIPAUser.get_client", autospec=True, return_value=client):
+                resp = settings_profile_api(req)
 
         self.assertTrue(self._assert_json(resp, 200)["changed"])
         self._assert_user_mod_called_with_sets(
@@ -396,7 +399,7 @@ class FASAttributesTests(TestCase):
         req.user = self._auth_user("alice")
 
         with (
-            patch("core.views_settings._get_full_user", autospec=True, return_value=fu),
+            patch_freeipa_users(fu),
             patch(
                 "core.views_settings._update_user_attrs",
                 autospec=True,
@@ -455,8 +458,7 @@ class FASAttributesTests(TestCase):
         req.user = self._auth_user("alice")
 
         with (
-            patch("core.views_settings._get_full_user", autospec=True, return_value=fu),
-            patch("core.ipa_user_attrs.FreeIPAUser.get", autospec=True, return_value=fu),
+            patch_freeipa_users(fu),
             patch("core.ipa_user_attrs.FreeIPAUser.get_client", autospec=True, return_value=client),
             patch.object(signal_module.user_country_changed, "send", autospec=True) as send_mock,
             self.captureOnCommitCallbacks(execute=True),
@@ -515,8 +517,7 @@ class FASAttributesTests(TestCase):
         req.user = self._auth_user("alice")
 
         with (
-            patch("core.views_settings._get_full_user", autospec=True, return_value=fu),
-            patch("core.ipa_user_attrs.FreeIPAUser.get", autospec=True, return_value=fu),
+            patch_freeipa_users(fu),
             patch("core.ipa_user_attrs.FreeIPAUser.get_client", autospec=True, return_value=client),
             patch.object(signal_module.user_country_changed, "send", autospec=True) as send_mock,
             self.captureOnCommitCallbacks(execute=True),
@@ -588,8 +589,7 @@ class FASAttributesTests(TestCase):
         req.user = self._auth_user("alice")
 
         with (
-            patch("core.views_settings._get_full_user", autospec=True, return_value=fu),
-            patch("core.ipa_user_attrs.FreeIPAUser.get", autospec=True, return_value=fu),
+            patch_freeipa_users(fu),
             patch("core.ipa_user_attrs.FreeIPAUser.get_client", autospec=True, return_value=client),
             patch.object(signal_module.user_country_changed, "send", autospec=True) as send_mock,
             self.captureOnCommitCallbacks(execute=True),
@@ -620,7 +620,7 @@ class FASAttributesTests(TestCase):
         req.user = self._auth_user("alice")
 
         with (
-            patch("core.views_users._get_full_user", autospec=True, return_value=fu),
+            patch_freeipa_users(fu),
             patch("core.views_users.FreeIPAGroup.all", autospec=True, return_value=[]),
             patch("core.views_users.has_enabled_agreements", autospec=True, return_value=False),
             patch(
@@ -692,10 +692,9 @@ class FASAttributesTests(TestCase):
         request_with_session(req)
         req.user = self._auth_user()
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
-            with patch("core.ipa_user_attrs.FreeIPAUser.get", autospec=True, return_value=fu):
-                with patch("core.ipa_user_attrs.FreeIPAUser.get_client", autospec=True, return_value=client):
-                    resp = settings_profile_api(req)
+        with patch_freeipa_users(fu):
+            with patch("core.ipa_user_attrs.FreeIPAUser.get_client", autospec=True, return_value=client):
+                resp = settings_profile_api(req)
 
         self.assertTrue(self._assert_json(resp, 200)["changed"])
         self._assert_user_mod_called_with_sets(
@@ -768,10 +767,9 @@ class FASAttributesTests(TestCase):
         request_with_session(req)
         req.user = self._auth_user()
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
-            with patch("core.ipa_user_attrs.FreeIPAUser.get", autospec=True, return_value=fu):
-                with patch("core.ipa_user_attrs.FreeIPAUser.get_client", autospec=True, return_value=client):
-                    resp = settings_profile_api(req)
+        with patch_freeipa_users(fu):
+            with patch("core.ipa_user_attrs.FreeIPAUser.get_client", autospec=True, return_value=client):
+                resp = settings_profile_api(req)
 
         self.assertTrue(self._assert_json(resp, 200)["changed"])
         self._assert_user_mod_called_with_sets(
@@ -836,10 +834,9 @@ class FASAttributesTests(TestCase):
         request_with_session(req)
         req.user = self._auth_user()
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
-            with patch("core.ipa_user_attrs.FreeIPAUser.get", autospec=True, return_value=fu):
-                with patch("core.ipa_user_attrs.FreeIPAUser.get_client", autospec=True, return_value=client):
-                    resp = settings_profile_api(req)
+        with patch_freeipa_users(fu):
+            with patch("core.ipa_user_attrs.FreeIPAUser.get_client", autospec=True, return_value=client):
+                resp = settings_profile_api(req)
 
         self.assertTrue(self._assert_json(resp, 200)["changed"])
         self._assert_user_mod_called_with_sets(
@@ -888,18 +885,17 @@ class FASAttributesTests(TestCase):
         request_with_session(req)
         req.user = self._auth_user()
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
-            with patch("core.ipa_user_attrs.FreeIPAUser.get", autospec=True, return_value=fu):
-                with patch("core.ipa_user_attrs.FreeIPAUser.get_client", autospec=True, return_value=client):
-                    with patch("core.views_settings.user_email_context", autospec=True, return_value={
-                        "username": "alice",
-                        "first_name": "Alice",
-                        "last_name": "User",
-                        "full_name": "Alice User",
-                        "email": "alice@example.com",
-                    }):
-                        with capture_sent_emails() as send_mock:
-                            resp = settings_emails_api(req)
+        with patch_freeipa_users(fu):
+            with patch("core.ipa_user_attrs.FreeIPAUser.get_client", autospec=True, return_value=client):
+                with patch("core.views_settings.user_email_context", autospec=True, return_value={
+                    "username": "alice",
+                    "first_name": "Alice",
+                    "last_name": "User",
+                    "full_name": "Alice User",
+                    "email": "alice@example.com",
+                }):
+                    with capture_sent_emails() as send_mock:
+                        resp = settings_emails_api(req)
 
         self.assertEqual(
             self._assert_json(resp, 200),
@@ -931,18 +927,17 @@ class FASAttributesTests(TestCase):
         request_with_session(req2)
         req2.user = self._auth_user()
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
-            with patch("core.ipa_user_attrs.FreeIPAUser.get", autospec=True, return_value=fu):
-                with patch("core.ipa_user_attrs.FreeIPAUser.get_client", autospec=True, return_value=client):
-                    with patch("core.views_settings.user_email_context", autospec=True, return_value={
-                        "username": "alice",
-                        "first_name": "Alice",
-                        "last_name": "User",
-                        "full_name": "Alice User",
-                        "email": "alice@example.com",
-                    }):
-                        with capture_sent_emails() as send_mock2:
-                            resp2 = settings_emails_api(req2)
+        with patch_freeipa_users(fu):
+            with patch("core.ipa_user_attrs.FreeIPAUser.get_client", autospec=True, return_value=client):
+                with patch("core.views_settings.user_email_context", autospec=True, return_value={
+                    "username": "alice",
+                    "first_name": "Alice",
+                    "last_name": "User",
+                    "full_name": "Alice User",
+                    "email": "alice@example.com",
+                }):
+                    with capture_sent_emails() as send_mock2:
+                        resp2 = settings_emails_api(req2)
 
         self.assertTrue(self._assert_json(resp2, 200)["validation_sent"])
         client.user_mod.assert_not_called()
@@ -971,10 +966,9 @@ class FASAttributesTests(TestCase):
         request_with_session(req3)
         req3.user = self._auth_user()
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
-            with patch("core.ipa_user_attrs.FreeIPAUser.get", autospec=True, return_value=fu):
-                with patch("core.ipa_user_attrs.FreeIPAUser.get_client", autospec=True, return_value=client):
-                    resp3 = settings_emails_api(req3)
+        with patch_freeipa_users(fu):
+            with patch("core.ipa_user_attrs.FreeIPAUser.get_client", autospec=True, return_value=client):
+                resp3 = settings_emails_api(req3)
 
         self.assertEqual(
             self._assert_json(resp3, 200),
@@ -1014,10 +1008,9 @@ class FASAttributesTests(TestCase):
         request_with_session(req)
         req.user = self._auth_user()
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
-            with patch("core.ipa_user_attrs.FreeIPAUser.get", autospec=True, return_value=fu):
-                with patch("core.ipa_user_attrs.FreeIPAUser.get_client", autospec=True, return_value=client):
-                    resp = settings_keys_api(req)
+        with patch_freeipa_users(fu):
+            with patch("core.ipa_user_attrs.FreeIPAUser.get_client", autospec=True, return_value=client):
+                resp = settings_keys_api(req)
 
         self.assertTrue(self._assert_json(resp, 200)["changed"])
         self._assert_user_mod_called_with_sets(
@@ -1050,10 +1043,9 @@ class FASAttributesTests(TestCase):
         request_with_session(req2)
         req2.user = self._auth_user()
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
-            with patch("core.ipa_user_attrs.FreeIPAUser.get", autospec=True, return_value=fu):
-                with patch("core.ipa_user_attrs.FreeIPAUser.get_client", autospec=True, return_value=client):
-                    resp2 = settings_keys_api(req2)
+        with patch_freeipa_users(fu):
+            with patch("core.ipa_user_attrs.FreeIPAUser.get_client", autospec=True, return_value=client):
+                resp2 = settings_keys_api(req2)
 
         self.assertTrue(self._assert_json(resp2, 200)["changed"])
         self._assert_user_mod_called_with_sets(
@@ -1084,10 +1076,9 @@ class FASAttributesTests(TestCase):
         request_with_session(req3)
         req3.user = self._auth_user()
 
-        with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
-            with patch("core.ipa_user_attrs.FreeIPAUser.get", autospec=True, return_value=fu):
-                with patch("core.ipa_user_attrs.FreeIPAUser.get_client", autospec=True, return_value=client):
-                    resp3 = settings_keys_api(req3)
+        with patch_freeipa_users(fu):
+            with patch("core.ipa_user_attrs.FreeIPAUser.get_client", autospec=True, return_value=client):
+                resp3 = settings_keys_api(req3)
 
         self.assertEqual(self._assert_json(resp3, 200), {"ok": True, "changed": True, "skipped_fields": []})
         call_args, call_kwargs = client.user_mod.call_args

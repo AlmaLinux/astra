@@ -18,7 +18,7 @@ from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
 from core.freeipa.utils import first_attr_ci, get_attr_ci, normalize_freeipa_name
 from core.freeipa_directory import normalize_user_search_query, snapshot_freeipa_users, user_matches_search_query
-from core.ipa_user_attrs import _get_full_user, _value_to_text, split_list_field
+from core.ipa_user_attrs import _value_to_text, split_list_field
 from core.membership import MembershipPanelEntry, membership_panel
 from core.membership_payloads import (
     membership_action_url_templates,
@@ -416,7 +416,7 @@ def _profile_context_for_request(request: HttpRequest, username: str) -> dict[st
     viewer_username = get_username(request)
     logger.debug("User profile API: username=%s viewer=%s", username, viewer_username)
 
-    fu = _get_full_user(username, respect_privacy=True)
+    fu = FreeIPAUser.get(username)
     if not fu:
         raise Http404("User not found")
 

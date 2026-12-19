@@ -17,7 +17,7 @@ from core import views_settings
 from core.freeipa.user import FreeIPAUser
 from core.models import IPAUser
 from core.templated_email import configured_email_template_names
-from core.tests.test_views_selfservice_otp import FREEIPA_TEST_SETTINGS, _fake_freeipa_user, _SettingsRequestMixin
+from core.tests.test_views_selfservice_otp import FREEIPA_TEST_SETTINGS, _SettingsRequestMixin
 from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 from core.tokens import make_settings_email_validation_token
 
@@ -26,6 +26,13 @@ def _alice(mail: str = "alice@example.org") -> FreeIPAUser:
     return FreeIPAUser(
         "alice",
         {"uid": ["alice"], "givenname": ["Alice"], "sn": ["User"], "mail": [mail], "fasstatusnote": ["US"]},
+    )
+
+
+def _alice_with(user_data: dict[str, list[str]]) -> FreeIPAUser:
+    return FreeIPAUser(
+        "alice",
+        {"uid": ["alice"], "givenname": ["Alice"], "sn": ["Test"], "mail": ["alice@example.org"], **user_data},
     )
 
 
@@ -66,12 +73,11 @@ class SettingsChangeNoticeTests(_SettingsRequestMixin, TestCase):
         return self._post({"fasGPGKeyId": "", "ipasshpubkey": ssh})
 
     def test_saved_key_change_notifies_the_current_primary_address(self) -> None:
-        fu = _fake_freeipa_user()
-        fu._user_data = {"fasstatusnote": ["US"], "ipasshpubkey": []}
+        fu = _alice_with({"fasstatusnote": ["US"], "ipasshpubkey": []})
 
         with (
             _captured_notices() as queued,
-            patch("core.views_settings._get_full_user", autospec=True, return_value=fu),
+            patch_freeipa_users(fu),
             patch("core.views_settings._update_user_attrs", autospec=True, return_value=([], True)),
         ):
             response = views_settings.settings_keys_api(self._keys_request("ssh-ed25519 AAAA alice@example"))
@@ -83,26 +89,22 @@ class SettingsChangeNoticeTests(_SettingsRequestMixin, TestCase):
         self.assertIn("SSH or GPG keys", call["context"]["change"])
 
     def test_unchanged_or_failed_key_save_sends_no_notice(self) -> None:
-        fu = _fake_freeipa_user()
-        fu._user_data = {"fasstatusnote": ["US"], "ipasshpubkey": ["ssh-ed25519 AAAA alice@example"]}
+        fu = _alice_with({"fasstatusnote": ["US"], "ipasshpubkey": ["ssh-ed25519 AAAA alice@example"]})
         for name, update in (
             ("unchanged", patch("core.views_settings._update_user_attrs", autospec=True, return_value=([], False))),
             ("failed", patch("core.views_settings._update_user_attrs", autospec=True, side_effect=RuntimeError("boom"))),
         ):
-            with self.subTest(name), _captured_notices() as queued, update, patch(
-                "core.views_settings._get_full_user", autospec=True, return_value=fu
-            ):
+            with self.subTest(name), _captured_notices() as queued, update, patch_freeipa_users(fu):
                 views_settings.settings_keys_api(self._keys_request("ssh-ed25519 BBBB other@example"))
 
             queued.assert_not_called()
 
     def test_a_failing_notice_does_not_fail_the_saved_change(self) -> None:
-        fu = _fake_freeipa_user()
-        fu._user_data = {"fasstatusnote": ["US"], "ipasshpubkey": []}
+        fu = _alice_with({"fasstatusnote": ["US"], "ipasshpubkey": []})
 
         with (
             _captured_notices() as queued,
-            patch("core.views_settings._get_full_user", autospec=True, return_value=fu),
+            patch_freeipa_users(fu),
             patch("core.views_settings._update_user_attrs", autospec=True, return_value=([], True)),
         ):
             queued.side_effect = EmailTemplate.DoesNotExist("gone")
@@ -112,12 +114,12 @@ class SettingsChangeNoticeTests(_SettingsRequestMixin, TestCase):
 
     def test_password_change_notifies_only_when_it_succeeds(self) -> None:
         data = {"current_password": "old", "new_password": "Newpassw0rd!x", "confirm_new_password": "Newpassw0rd!x"}
-        fu = _fake_freeipa_user()
+        fu = _alice_with({"fasstatusnote": ["US"]})
         for error, expect_notice in ((None, True), (exceptions.PWChangeInvalidPassword("bad", 400), False)):
             with self.subTest(error=error):
                 with (
                     _captured_notices() as queued,
-                    patch("core.views_settings._get_full_user", autospec=True, return_value=fu),
+                    patch_freeipa_users(fu),
                     patch("core.views_settings.build_freeipa_client", autospec=True) as build,
                 ):
                     build.return_value.change_password.side_effect = error
@@ -129,10 +131,10 @@ class SettingsChangeNoticeTests(_SettingsRequestMixin, TestCase):
         secret = pyotp.random_base32()
         request = self._post({"confirm-code": pyotp.TOTP(secret).now()})
         request.session["_otp_pending"] = {"secret": secret, "description": "", "issued_at": time.time()}
-        fu = _fake_freeipa_user()
+        fu = _alice_with({"fasstatusnote": ["US"]})
         with (
             _captured_notices() as queued,
-            patch("core.views_settings._get_full_user", autospec=True, return_value=fu),
+            patch_freeipa_users(fu),
             patch("core.views_settings.FreeIPAUser.get_client", autospec=True),
             override_settings(OTP_ENROLMENT_MAX_AGE_SECONDS=600),
         ):
@@ -150,7 +152,7 @@ class SettingsChangeNoticeTests(_SettingsRequestMixin, TestCase):
             with self.subTest(view=view.__name__):
                 with (
                     _captured_notices() as queued,
-                    patch("core.views_settings._get_full_user", autospec=True, return_value=fu),
+                    patch_freeipa_users(fu),
                     patch("core.views_settings.FreeIPAUser.get_client", autospec=True) as get_client,
                     patch(
                         "core.views_settings.FreeIPAUser.otp_tokens",
@@ -165,10 +167,10 @@ class SettingsChangeNoticeTests(_SettingsRequestMixin, TestCase):
                 self.assertEqual(_recipients(queued), ["alice@example.org"])
 
     def test_failed_otp_token_action_sends_no_notice(self) -> None:
-        fu = _fake_freeipa_user()
+        fu = _alice_with({"fasstatusnote": ["US"]})
         with (
             _captured_notices() as queued,
-            patch("core.views_settings._get_full_user", autospec=True, return_value=fu),
+            patch_freeipa_users(fu),
             patch("core.views_settings.FreeIPAUser.otp_tokens", autospec=True, return_value=[{"ipatokenuniqueid": ["t1"]}]),
             patch("core.views_settings.get_freeipa_client", autospec=True, side_effect=exceptions.Unauthorized("no", 401)),
         ):
@@ -190,12 +192,11 @@ class EmailChangeNoticeTests(_SettingsRequestMixin, TestCase):
     def _validate(self, attr: str, value: str, *, old_mail: str = "old@example.org") -> tuple[int, MagicMock]:
         token = make_settings_email_validation_token({"u": "alice", "a": attr, "v": value})
         request = self._post({"token": token})
-        fu = _fake_freeipa_user()
-        fu.email = old_mail
+        fu = _alice_with({"mail": [old_mail], "fasstatusnote": ["US"]})
         with (
             # FreeIPA's cache may still answer with the old address right after the update.
             _captured_notices(old_mail) as queued,
-            patch("core.views_settings._get_full_user", autospec=True, return_value=fu),
+            patch_freeipa_users(fu),
             patch("core.views_settings._update_user_attrs", autospec=True, return_value=([], True)),
         ):
             response = views_settings.settings_email_validate_api(request)
@@ -218,13 +219,12 @@ class EmailChangeNoticeTests(_SettingsRequestMixin, TestCase):
         self.assertIn("bz@example.org", queued.call_args.kwargs["context"]["change"])
 
     def test_primary_email_applied_directly_from_the_verified_bugzilla_address_notifies_the_old_address(self) -> None:
-        fu = _fake_freeipa_user()
-        fu._user_data = {"mail": ["old@example.org"], "fasRHBZEmail": ["bz@example.org"], "fasstatusnote": ["US"]}
+        fu = _alice_with({"mail": ["old@example.org"], "fasRHBZEmail": ["bz@example.org"], "fasstatusnote": ["US"]})
         request = self._post({"mail": "bz@example.org", "fasRHBZEmail": "bz@example.org"})
 
         with (
             _captured_notices("old@example.org") as queued,
-            patch("core.views_settings._get_full_user", autospec=True, return_value=fu),
+            patch_freeipa_users(fu),
             patch("core.views_settings._update_user_attrs", autospec=True, return_value=([], True)),
         ):
             response = views_settings.settings_emails_api(request)
@@ -233,13 +233,12 @@ class EmailChangeNoticeTests(_SettingsRequestMixin, TestCase):
         self.assertEqual(_recipients(queued), ["bz@example.org", "old@example.org"])
 
     def test_requesting_an_email_change_sends_no_notice_until_it_is_applied(self) -> None:
-        fu = _fake_freeipa_user()
-        fu._user_data = {"mail": ["old@example.org"], "fasRHBZEmail": [""], "fasstatusnote": ["US"]}
+        fu = _alice_with({"mail": ["old@example.org"], "fasRHBZEmail": [""], "fasstatusnote": ["US"]})
         request = self._post({"mail": "new@example.org", "fasRHBZEmail": ""})
 
         with (
             _captured_notices("old@example.org") as queued,
-            patch("core.views_settings._get_full_user", autospec=True, return_value=fu),
+            patch_freeipa_users(fu),
             patch("core.views_settings._send_email_validation_email", autospec=True),
         ):
             response = views_settings.settings_emails_api(request)

@@ -5,7 +5,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
-from core.tests.utils_test_data import login_as_live_freeipa
+from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 
 
 class ProfileRenderingWithoutEmailTests(TestCase):
@@ -13,7 +13,7 @@ class ProfileRenderingWithoutEmailTests(TestCase):
         """Regression: django-avatar gravatar provider crashes on email=None."""
 
         username = "admin"
-        login_as_live_freeipa(self.client, username)
+        login_as_freeipa(self.client, username)
 
         # Simulate a FreeIPA user record missing the 'mail' attribute.
         fu = FreeIPAUser(username, {"uid": [username], "givenname": ["A"], "sn": ["Dmin"]})
@@ -21,7 +21,7 @@ class ProfileRenderingWithoutEmailTests(TestCase):
         self.assertEqual(fu.email, "")
 
         with (
-            patch("core.views_users._get_full_user", return_value=fu),
+            patch_freeipa_users(fu),
             patch("core.views_users._is_membership_committee_viewer", return_value=False),
             patch("core.views_users.FreeIPAGroup.all", return_value=[]),
             patch("core.views_users.has_enabled_agreements", return_value=False),

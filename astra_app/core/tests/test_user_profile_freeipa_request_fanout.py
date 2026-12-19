@@ -9,7 +9,12 @@ from core import views_users
 from core.freeipa.user import FreeIPAUser
 from core.models import FreeIPAPermissionGrant, MembershipRequest
 from core.permissions import ASTRA_ADD_MEMBERSHIP, ASTRA_VIEW_MEMBERSHIP
-from core.tests.utils_test_data import ensure_core_categories, ensure_membership_type, grant_permission
+from core.tests.utils_test_data import (
+    ensure_core_categories,
+    ensure_membership_type,
+    grant_permission,
+    patch_freeipa_users,
+)
 
 
 class UserProfileFreeIPARequestFanoutTests(TestCase):
@@ -92,7 +97,7 @@ class UserProfileFreeIPARequestFanoutTests(TestCase):
                 "core.membership.FreeIPAUser.all",
                 side_effect=AssertionError("cold-cache profile render must not use badge FreeIPA all lookups"),
             ),
-            patch("core.views_users._get_full_user", return_value=self._target_user("alice")),
+            patch_freeipa_users(self._target_user("alice")),
             patch("core.views_users.FreeIPAGroup.all", return_value=[]),
             patch("core.views_users.has_enabled_agreements", return_value=False),
         ):
@@ -133,7 +138,7 @@ class UserProfileFreeIPARequestFanoutTests(TestCase):
                 "core.membership.FreeIPAUser.all",
                 side_effect=AssertionError("expired-cache profile render must not use badge FreeIPA all lookups"),
             ),
-            patch("core.views_users._get_full_user", return_value=self._target_user("alice")),
+            patch_freeipa_users(self._target_user("alice")),
             patch("core.views_users.FreeIPAGroup.all", return_value=[]),
             patch("core.views_users.has_enabled_agreements", return_value=False),
         ):
@@ -167,7 +172,7 @@ class UserProfileFreeIPARequestFanoutTests(TestCase):
                 "core.membership.FreeIPAUser.all",
                 side_effect=AssertionError("cache-failure profile render must not use badge FreeIPA all lookups"),
             ),
-            patch("core.views_users._get_full_user", return_value=self._target_user("alice")),
+            patch_freeipa_users(self._target_user("alice")),
             patch("core.views_users.FreeIPAGroup.all", return_value=[]),
             patch("core.views_users.has_enabled_agreements", return_value=False),
         ):
@@ -190,7 +195,7 @@ class UserProfileFreeIPARequestFanoutTests(TestCase):
                 "core.context_processors.get_membership_review_badge_counts",
                 side_effect=AssertionError("view-only profile render must not compute reviewer badge counts"),
             ),
-            patch("core.views_users._get_full_user", return_value=self._target_user("alice")),
+            patch_freeipa_users(self._target_user("alice")),
             patch("core.views_users.FreeIPAGroup.all", return_value=[]),
             patch("core.views_users.has_enabled_agreements", return_value=False),
         ):
@@ -212,7 +217,7 @@ class UserProfileFreeIPARequestFanoutTests(TestCase):
                 "core.views_users.FreeIPAUser.get",
                 side_effect=AssertionError("groups_list should keep the committee fallback cold"),
             ),
-            patch("core.views_users._get_full_user", return_value=self._target_user("alice")),
+            patch_freeipa_users(self._target_user("alice")),
             patch("core.views_users.FreeIPAGroup.all", return_value=[]),
             patch("core.views_users.has_enabled_agreements", return_value=False),
             patch(
@@ -240,7 +245,7 @@ class UserProfileFreeIPARequestFanoutTests(TestCase):
 
         with (
             patch("core.views_users.FreeIPAUser.get", return_value=reviewer) as get_mock,
-            patch("core.views_users._get_full_user", return_value=self._target_user("alice")),
+            patch_freeipa_users(self._target_user("alice")),
             patch("core.views_users.FreeIPAGroup.all", return_value=[]),
             patch("core.views_users.has_enabled_agreements", return_value=False),
             patch(

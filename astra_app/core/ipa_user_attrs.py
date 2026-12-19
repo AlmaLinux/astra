@@ -173,17 +173,6 @@ def _form_label_for_attr(form: object, attr: str) -> str | None:
 
 
 # ---------------------------------------------------------------------------
-# User loading
-# ---------------------------------------------------------------------------
-
-
-def _get_full_user(username: str, *, respect_privacy: bool = False) -> FreeIPAUser | None:
-    # Settings/profile views patch this single seam in their tests; it also
-    # flips the privacy default, since settings always show the user their own data.
-    return FreeIPAUser.get(username, respect_privacy=respect_privacy)
-
-
-# ---------------------------------------------------------------------------
 # Attribute persistence (user_mod with retry logic)
 # ---------------------------------------------------------------------------
 

@@ -164,7 +164,6 @@ class SettingsOTPViewTests(_SettingsRequestMixin, TestCase):
         fake_user = user or _fake_freeipa_user()
         with (
             patch("core.views_settings.FreeIPAUser.get", autospec=True, return_value=fake_user),
-            patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user),
             patch("core.views_settings.FreeIPAUser.get_client", autospec=True) as service_client,
         ):
             service_client.return_value.otptoken_add.side_effect = add_error
@@ -193,7 +192,6 @@ class SettingsOTPViewTests(_SettingsRequestMixin, TestCase):
         request = self._post({"confirm-secret": secret, "confirm-code": pyotp.TOTP(secret).now()})
         with (
             patch("core.views_settings.FreeIPAUser.get", autospec=True, return_value=_fake_freeipa_user()),
-            patch("core.views_settings._get_full_user", autospec=True, return_value=_fake_freeipa_user()),
             patch("core.views_settings.FreeIPAUser.get_client", autospec=True) as service_client,
         ):
             response = views_settings.settings_otp_confirm_api(request)
@@ -319,7 +317,6 @@ class SettingsOTPTokenActionApiTests(_SettingsRequestMixin, TestCase):
         fake_user = _fake_freeipa_user(with_country=with_country)
         with (
             patch("core.views_settings.FreeIPAUser.get", autospec=True, return_value=fake_user),
-            patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user),
             patch("core.views_settings.FreeIPAUser.get_client", autospec=True) as get_client,
             patch("core.views_settings.get_freeipa_client", autospec=True, side_effect=reauth_error) as reauth_client,
         ):
