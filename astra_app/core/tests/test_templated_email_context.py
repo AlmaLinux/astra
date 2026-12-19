@@ -55,7 +55,7 @@ class ScrubEmailContextMigrationTests(TestCase):
         clean = Email.objects.create(from_email="f@example.com", to="b@example.com", context={"send_mail_actor": "bob"})
         empty = Email.objects.create(from_email="f@example.com", to="c@example.com")
 
-        migration = import_module("core.migrations.0134_scrub_email_context")
+        migration = import_module("core.migrations.0135_scrub_email_context")
         migration.scrub_email_context(apps, None)
 
         dirty.refresh_from_db()

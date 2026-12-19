@@ -33,7 +33,7 @@ def scrub_email_context(apps, schema_editor) -> None:
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("core", "0133_mail_run"),
+        ("core", "0134_auditlogentry_rekor_failure_count_and_single_quorum"),
         ("post_office", "0014_alter_email_recipient_delivery_status_and_more"),
     ]
 

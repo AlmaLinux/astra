@@ -54,7 +54,7 @@ logger = logging.getLogger(__name__)
 
 # The only Email.context keys ever read back (de-duplication and election scrubs). Everything
 # else in a render context (reset/activation links, invitation tokens, vote receipts) is
-# secret-bearing and must not outlive the send. Migration 0134 holds a frozen copy of this set.
+# secret-bearing and must not outlive the send. Migration 0135 holds a frozen copy of this set.
 PERSISTED_CONTEXT_KEYS = frozenset(
     {"membership_type_code", "organization_id", "account_deletion_request_id", "election_id", "username"}
 )
