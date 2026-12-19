@@ -1,9 +1,10 @@
 
 import datetime
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from django.test import TestCase
+import requests
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -43,7 +44,12 @@ class ElectionQuorumAuditTests(TestCase):
         self._coc_patcher.start()
         self.addCleanup(self._coc_patcher.stop)
 
-    def test_quorum_reached_logged_once_when_threshold_met(self) -> None:
+    @override_settings(
+        ELECTION_REKOR_ENDPOINT="https://rekor.example",
+        ELECTION_REKOR_SIGNING_KEY="-----BEGIN PRIVATE KEY-----fake",
+    )
+    @patch("core.elections_timestamping.requests.post", side_effect=requests.Timeout("down"))
+    def test_quorum_reached_logged_once_when_threshold_met(self, post_mock: Mock) -> None:
         now = timezone.now()
         election = Election.objects.create(
             name="Quorum test",
@@ -144,6 +150,10 @@ class ElectionQuorumAuditTests(TestCase):
                 )
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(AuditLogEntry.objects.filter(election=election, event_type="quorum_reached").count(), 1)
+
+        # The vote path never talks to Rekor, and quorum is not published through it while voting is open.
+        post_mock.assert_not_called()
+        self.assertFalse(AuditLogEntry.objects.filter(election=election, event_type="rekor_attestation_failed").exists())
 
     def test_open_election_end_extension_logs_audit_event(self) -> None:
         now = timezone.now()

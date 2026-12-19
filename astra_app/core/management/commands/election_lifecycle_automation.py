@@ -7,7 +7,13 @@ from django.core.management.base import BaseCommand
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
-from core.elections_services import close_election, election_quorum_status, start_scheduled_election
+from core.elections_services import (
+    close_election,
+    election_quorum_status,
+    record_chain_head_checkpoints,
+    start_scheduled_election,
+)
+from core.elections_timestamping import attest_pending_entries
 from core.logging_extras import current_exception_log_fields
 from core.models import AuditLogEntry, Election, ElectionAutoEndDeferral
 
@@ -23,13 +29,16 @@ class Command(BaseCommand):
 
     @override
     def handle(self, *args, **options) -> None:
+        dry_run = bool(options["dry_run"])
+        verbosity = int(options["verbosity"])
         if not settings.ELECTION_LIFECYCLE_AUTOMATION_ENABLED:
             logger.info("election_lifecycle_automation: disabled")
+            # Attestation is independent of the opt-in transitions, so it still runs.
+            if not dry_run:
+                self._attest(verbosity=verbosity)
             return
 
         now = timezone.now()
-        dry_run = bool(options["dry_run"])
-        verbosity = int(options["verbosity"])
         due_starts = list(Election.objects.active().filter(
             status=Election.Status.draft,
             auto_start_enabled=True,
@@ -95,6 +104,22 @@ class Command(BaseCommand):
 
         if not due_starts and not due_ends:
             self.stdout.write(f"No election lifecycle actions are due as of {now.isoformat()}.")
+
+        # Last, so a Rekor outage cannot delay the transitions above.
+        if not dry_run:
+            self._attest(verbosity=verbosity)
+
+    def _attest(self, *, verbosity: int) -> None:
+        """Write the daily chain head checkpoints, then retry every unattested audit entry."""
+        try:
+            checkpoints = record_chain_head_checkpoints()
+            attested = attest_pending_entries()
+        except Exception:
+            logger.exception("election_lifecycle_automation: attestation sweep failed", extra=current_exception_log_fields())
+            self.stderr.write("Attestation sweep failed; see logs.")
+            return
+        if verbosity >= 2:
+            self.stdout.write(f"Chain head checkpoints written: {checkpoints}; entries attested: {attested}")
 
     def _process_due_end(self, *, election_id: int, now: datetime.datetime, dry_run: bool) -> str:
         election = Election.objects.filter(pk=election_id).first()

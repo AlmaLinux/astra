@@ -114,6 +114,8 @@ def _serialize_audit_log_payload_for_api(
                     if isinstance(candidate, dict)
                 ]
             return serialized
+        case "chain_head_checkpoint":
+            return {"chain_head": payload["chain_head"]}
         case "election_closed":
             serialized = {"chain_head": payload["chain_head"]} if "chain_head" in payload else {}
             for key in ("automation", "scheduled_for", "transitioned_at", "actor"):

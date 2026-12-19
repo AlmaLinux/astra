@@ -107,6 +107,9 @@ class ElectionStartProgressApiTests(TestCase):
     def _started_entries(self) -> int:
         return AuditLogEntry.objects.filter(election=self.election, event_type="election_started").count()
 
+    def _delivery_records(self) -> int:
+        return AuditLogEntry.objects.filter(election=self.election, event_type="election_credentials_delivered").count()
+
     def test_start_opens_election_and_reports_completed_delivery(self) -> None:
         payload = self._start()
 
@@ -127,7 +130,7 @@ class ElectionStartProgressApiTests(TestCase):
             self.assertTrue(Email.objects.filter(to=[f"{username}@example.com"]).exists())
         # Credentials must not queue behind a newsletter.
         self.assertEqual(set(Email.objects.values_list("priority", flat=True)), {PRIORITY.high})
-        self.assertEqual(self._started_entries(), 1)
+        self.assertEqual((self._started_entries(), self._delivery_records()), (1, 1))
 
     def test_start_owes_its_emails_from_the_moment_the_election_opens(self) -> None:
         payload = self._start(deliver=False)
@@ -137,8 +140,8 @@ class ElectionStartProgressApiTests(TestCase):
         self.assertEqual(payload["mail_progress"]["state"], "running")
         self.assertEqual(payload["mail_progress"]["total"], len(VOTER_USERNAMES))
         self.assertEqual(payload["mail_progress"]["processed"], 0)
-        # Nothing is announced or audited until every voter has been handled.
-        self.assertEqual(self._started_entries(), 0)
+        # The start is on record from the moment the election opens; the delivery outcome is not known yet.
+        self.assertEqual((self._started_entries(), self._delivery_records()), (1, 0))
         self.assertFalse(Email.objects.exists())
 
     def test_a_run_cut_short_resumes_without_emailing_anyone_twice_or_recording_the_start_twice(self) -> None:
@@ -163,7 +166,7 @@ class ElectionStartProgressApiTests(TestCase):
 
             interrupted = mail_runs.read(scope=str(self.election.id), kind=MailRunKind.election_start)
             self.assertEqual((interrupted.state, interrupted.processed, interrupted.emailed), ("running", 2, 2))
-            self.assertEqual(self._started_entries(), 0)
+            self.assertEqual(self._delivery_records(), 0)
 
             process_mail_runs()
 
@@ -171,17 +174,77 @@ class ElectionStartProgressApiTests(TestCase):
         self.assertEqual((finished.state, finished.processed, finished.emailed), ("done", 5, 5))
         for username in VOTER_USERNAMES:
             self.assertEqual(Email.objects.filter(to=[f"{username}@example.com"]).count(), 1)
-        self.assertEqual(self._started_entries(), 1)
+        self.assertEqual((self._started_entries(), self._delivery_records()), (1, 1))
 
     def test_a_voter_without_an_address_is_skipped_and_counted_in_the_start_record(self) -> None:
         self.users = [user for user in self.users if user.username != "voter3"]
 
         self._start()
 
-        entry = AuditLogEntry.objects.get(election=self.election, event_type="election_started")
+        entry = AuditLogEntry.objects.get(election=self.election, event_type="election_credentials_delivered")
         self.assertEqual(
             (entry.payload["eligible_voters"], entry.payload["emailed"], entry.payload["skipped"]),
             (len(VOTER_USERNAMES), len(VOTER_USERNAMES) - 1, 1),
+        )
+
+    @override_settings(
+        ELECTION_REKOR_ENDPOINT="https://rekor.example",
+        ELECTION_REKOR_SIGNING_KEY="-----BEGIN PRIVATE KEY-----fake",
+    )
+    def test_start_is_recorded_and_attested_before_any_credential_email_is_queued(self) -> None:
+        seen_at_first_email: list[tuple[bool, int]] = []
+        attempts: list[int] = []
+
+        def _failing_attestation(entry: AuditLogEntry) -> None:
+            attempts.append(entry.id)
+            raise RuntimeError("rekor down")
+
+        real_queue = mail_runner.send_voting_credential_email
+
+        def _queue(**kwargs: object) -> object:
+            if not seen_at_first_email:
+                seen_at_first_email.append(
+                    (
+                        AuditLogEntry.objects.filter(election=self.election, event_type="election_started").exists(),
+                        len(attempts),
+                    )
+                )
+            return real_queue(**kwargs)
+
+        with (
+            patch("core.elections_timestamping._attest_entry", side_effect=_failing_attestation),
+            patch("core.mail_runner.send_voting_credential_email", side_effect=_queue),
+        ):
+            payload = self._start()
+
+        # A Rekor outage neither blocks the start nor stops the credentials.
+        self.assertEqual(payload["mail_progress"]["emailed"], len(VOTER_USERNAMES))
+        self.assertEqual(seen_at_first_email, [(True, 1)])
+        started = AuditLogEntry.objects.get(election=self.election, event_type="election_started")
+        self.assertIsNone(started.rekor_log_id)
+        self.assertEqual(started.rekor_failure_count, 1)
+        delivered = AuditLogEntry.objects.get(election=self.election, event_type="election_credentials_delivered")
+        self.assertFalse(delivered.is_public)
+        self.assertEqual(delivered.payload["emailed"], len(VOTER_USERNAMES))
+
+    @override_settings(ELECTION_REKOR_ENDPOINT="")
+    def test_start_publishes_that_attestation_is_disabled(self) -> None:
+        self._start()
+
+        disabled = AuditLogEntry.objects.get(election=self.election, event_type="rekor_attestation_disabled")
+        self.assertTrue(disabled.is_public)
+        self.assertEqual(disabled.payload, {})
+
+    @override_settings(
+        ELECTION_REKOR_ENDPOINT="https://rekor.example",
+        ELECTION_REKOR_SIGNING_KEY="-----BEGIN PRIVATE KEY-----fake",
+    )
+    def test_start_does_not_publish_attestation_disabled_when_configured(self) -> None:
+        with patch("core.elections_timestamping._attest_entry"):
+            self._start()
+
+        self.assertFalse(
+            AuditLogEntry.objects.filter(election=self.election, event_type="rekor_attestation_disabled").exists()
         )
 
     def test_starting_an_already_started_election_changes_nothing(self) -> None:
@@ -247,7 +310,7 @@ class ElectionStartProgressApiTests(TestCase):
         self.assertEqual(failed.state, "failed")
         self.election.refresh_from_db()
         self.assertEqual(self.election.status, Election.Status.open)
-        self.assertEqual(self._started_entries(), 0)
+        self.assertEqual((self._started_entries(), self._delivery_records()), (1, 0))
 
         run_id = MailRun.objects.get(kind=MailRunKind.election_start).pk
         with patch_freeipa_users(*self.users), patch("core.freeipa.user.FreeIPAUser.warm_user_cache"):
@@ -259,7 +322,7 @@ class ElectionStartProgressApiTests(TestCase):
             set(VotingCredential.objects.filter(election=self.election).values_list("public_id", flat=True)),
             credentials,
         )
-        self.assertEqual(self._started_entries(), 1)
+        self.assertEqual((self._started_entries(), self._delivery_records()), (1, 1))
 
 
 class ElectionReminderProgressApiTests(TestCase):

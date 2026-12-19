@@ -1895,6 +1895,8 @@ class AuditLogEntry(models.Model):
     rekor_integrated_time = models.DateTimeField(null=True, blank=True, default=None)
     rekor_message_digest_hex = models.CharField(max_length=64, null=True, blank=True, default=None)
     rekor_canonical_message_version = models.IntegerField(null=True, blank=True, default=1)
+    # Failed attestation attempts; the hourly sweep stops retrying after ELECTION_REKOR_SWEEP_MAX_FAILURES.
+    rekor_failure_count = models.PositiveSmallIntegerField(default=0)
 
     class Meta:
         verbose_name_plural = "Audit log entries"
@@ -1902,6 +1904,14 @@ class AuditLogEntry(models.Model):
         indexes = [
             models.Index(fields=["election", "timestamp"], name="audit_el_ts"),
             models.Index(fields=["election", "is_public"], name="audit_el_pub"),
+        ]
+        constraints = [
+            # Two concurrent ballots must not both record quorum (two notifications, ambiguous get_or_create).
+            models.UniqueConstraint(
+                fields=["election"],
+                condition=models.Q(event_type="quorum_reached"),
+                name="audit_one_quorum_reached_per_election",
+            ),
         ]
 
     def __str__(self) -> str:

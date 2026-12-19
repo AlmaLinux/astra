@@ -12,6 +12,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from django.conf import settings
 from django.db import transaction
+from django.db.models import F
 
 from core.logging_extras import current_exception_log_fields
 from core.models import AuditLogEntry
@@ -22,13 +23,15 @@ ATTESTED_EVENT_TYPES: frozenset[str] = frozenset(
     {
         "election_started",
         "election_end_extended",
-        "quorum_reached",
+        # Daily commitment to the ballot chain while voting is open; written by the hourly sweep.
+        "chain_head_checkpoint",
         "election_closed",
         "tally_completed",
     }
 )
 
-CANONICAL_MESSAGE_VERSION = 1
+# Version 2 binds the message to its election; version 1 (no election id) is still what older entries carry.
+CANONICAL_MESSAGE_VERSION = 2
 
 
 def get_public_payload(entry: AuditLogEntry) -> Any:
@@ -72,6 +75,7 @@ def get_public_payload(entry: AuditLogEntry) -> Any:
 
 def get_canonical_bytes(entry: AuditLogEntry) -> bytes:
     canonical_obj = {
+        "election_id": entry.election_id,
         "event_type": entry.event_type,
         "payload": get_public_payload(entry),
     }
@@ -219,41 +223,78 @@ def _attest_entry(entry: AuditLogEntry) -> None:
         raise last_error
 
 
-def _write_attestation_failed(entry_id: int, error_type: str) -> None:
-    try:
-        source_entry = AuditLogEntry.objects.only("election_id").get(pk=entry_id)
+def attestation_configured() -> bool:
+    return bool(settings.ELECTION_REKOR_ENDPOINT.strip() and settings.ELECTION_REKOR_SIGNING_KEY.strip())
+
+
+def _record_failure(entry: AuditLogEntry, error_type: str) -> None:
+    """Count a failed attempt and publish ``rekor_attestation_failed`` on the entry's first failure only.
+
+    Every public row carries a timestamp, so one row per attempt would publish when each retry ran. The
+    compare-and-set keeps it to one row per entry even if the on-commit attempt and the sweep race.
+    """
+    first_failure = AuditLogEntry.objects.filter(pk=entry.pk, rekor_failure_count=0).update(rekor_failure_count=1)
+    if first_failure:
         AuditLogEntry.objects.create(
-            election_id=source_entry.election_id,
+            election_id=entry.election_id,
             event_type="rekor_attestation_failed",
             is_public=True,
-            payload={"error_type": str(error_type)},
+            payload={"error_type": error_type},
         )
-    except Exception:
-        pass
+    else:
+        AuditLogEntry.objects.filter(pk=entry.pk).update(rekor_failure_count=F("rekor_failure_count") + 1)
+
+
+def attempt_attestation(entry: AuditLogEntry) -> bool:
+    """One attestation attempt that never raises; failures are logged and counted."""
+    try:
+        # A savepoint, so a database error cannot poison a caller's transaction (the election start's).
+        with transaction.atomic():
+            _attest_entry(entry)
+    except Exception as exc:
+        logger.exception(
+            "Rekor attestation failed for audit entry id=%s",
+            entry.id,
+            extra=current_exception_log_fields(),
+        )
+        try:
+            _record_failure(entry, error_type=type(exc).__name__)
+        except Exception:
+            logger.exception(
+                "Recording the Rekor attestation failure failed for audit entry id=%s",
+                entry.id,
+                extra=current_exception_log_fields(),
+            )
+        return False
+    return True
+
+
+def attest_pending_entries() -> int:
+    """Retry every unattested entry once; run hourly by ``election_lifecycle_automation``.
+
+    The vote path and the event writers make one attempt and leave the rest to this sweep, so a Rekor
+    outage never slows a request. An entry is abandoned after ``ELECTION_REKOR_SWEEP_MAX_FAILURES``
+    failed attempts. Returns how many entries were attested.
+    """
+    if not attestation_configured():
+        return 0
+    pending = AuditLogEntry.objects.filter(
+        event_type__in=ATTESTED_EVENT_TYPES,
+        rekor_log_id__isnull=True,
+        rekor_failure_count__lt=settings.ELECTION_REKOR_SWEEP_MAX_FAILURES,
+    ).order_by("id")
+    return sum(attempt_attestation(entry) for entry in pending)
 
 
 def schedule_attestation(entry: AuditLogEntry) -> None:
-    if not settings.ELECTION_REKOR_ENDPOINT.strip() or not settings.ELECTION_REKOR_SIGNING_KEY.strip():
-        return
     if entry.event_type not in ATTESTED_EVENT_TYPES:
+        return
+    if not attestation_configured():
+        logger.warning("Rekor attestation is not configured; audit entry id=%s stays unattested", entry.id)
         return
 
     def _on_commit() -> None:
-        try:
-            try:
-                _attest_entry(entry)
-            except Exception as exc:
-                logger.exception(
-                    "Rekor attestation failed for audit entry id=%s",
-                    entry.id,
-                    extra=current_exception_log_fields(),
-                )
-                try:
-                    _write_attestation_failed(entry_id=entry.id, error_type=type(exc).__name__)
-                except Exception:
-                    pass
-        except Exception:
-            pass
+        attempt_attestation(entry)
 
     try:
         if transaction.get_connection().in_atomic_block:

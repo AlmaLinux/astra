@@ -64,6 +64,7 @@ const EVENT_PRESENTATION: Record<string, { title: string; icon: string }> = {
   ballots_submitted_summary: { title: "Ballots submitted", icon: "fas fa-layer-group text-bg-primary" },
   quorum_reached: { title: "Quorum reached", icon: "fas fa-check-circle text-bg-success" },
   election_end_extended: { title: "Election end extended", icon: "fas fa-calendar-plus text-bg-warning" },
+  chain_head_checkpoint: { title: "Ballot chain checkpoint", icon: "fas fa-link text-bg-info" },
   election_closed: { title: "Election closed", icon: "fas fa-lock text-bg-warning" },
   election_anonymized: { title: "Election anonymized", icon: "fas fa-user-secret text-bg-dark" },
   tally_round: { title: "Tally round", icon: "fas fa-calculator text-bg-info" },

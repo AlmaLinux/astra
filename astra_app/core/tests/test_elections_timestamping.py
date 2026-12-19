@@ -77,7 +77,7 @@ class ElectionsTimestampingTests(TestCase):
 
         self.assertEqual(
             get_canonical_bytes(entry),
-            b'{"event_type":"election_closed","payload":{"a":1,"z":2}}',
+            f'{{"election_id":{entry.election_id},"event_type":"election_closed","payload":{{"a":1,"z":2}}}}'.encode(),
         )
 
     @override_settings(
@@ -165,7 +165,7 @@ class ElectionsTimestampingTests(TestCase):
         self.assertEqual(entry.rekor_log_index, 7)
         self.assertIsNotNone(entry.rekor_integrated_time)
         self.assertEqual(entry.rekor_endpoint, "https://rekor.example")
-        self.assertEqual(entry.rekor_canonical_message_version, 1)
+        self.assertEqual(entry.rekor_canonical_message_version, 2)
         self.assertEqual(len(str(entry.rekor_message_digest_hex or "")), 64)
 
     @override_settings(
@@ -398,6 +398,9 @@ class ElectionsTimestampingTests(TestCase):
 
         payload = build_public_audit_export(election=election)
         event = payload["audit_log"][0]
+
+        # Version 2 digests are bound to the election id, which a verifier needs to recompute them.
+        self.assertEqual(payload["election"]["id"], election.id)
 
         self.assertEqual(event["payload"], {"chain_head": "abc"})
         self.assertEqual(event["timestamping"]["version"], 1)

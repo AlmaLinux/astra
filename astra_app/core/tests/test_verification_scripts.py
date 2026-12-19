@@ -208,6 +208,44 @@ class VerificationScriptsTests(SimpleTestCase):
         urlopen.assert_not_called()
         self.assertNotIn("online:", output.getvalue().lower())
 
+    def test_verify_audit_log_script_binds_v2_digests_to_the_exported_election(self) -> None:
+        module = _load_script_module(
+            name="verify_audit_log",
+            path=Path(__file__).resolve().parents[1] / "static" / "verify-audit-log.py",
+        )
+
+        event_payload = {"chain_head": "abc"}
+        digest = hashlib.sha256(
+            module._canonical_bytes(event_type="election_closed", payload=event_payload, election_id=7)
+        ).hexdigest()
+
+        def audit_data(election_id: int) -> dict[str, object]:
+            return {
+                "election": {"id": election_id},
+                "audit_log": [
+                    {
+                        "event_type": "election_closed",
+                        "payload": event_payload,
+                        "timestamping": {
+                            "canonical_message_version": 2,
+                            "message_digest_hex": digest,
+                            "rekor_entry_url": "https://rekor.example/api/v1/log/entries/uuid-1",
+                        },
+                    }
+                ],
+            }
+
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(
+                module.verify_rekor_attestations(audit_data=audit_data(7), verify_online=False),
+                (True, True),
+            )
+            # The same attestation presented as another election's must not verify.
+            self.assertEqual(
+                module.verify_rekor_attestations(audit_data=audit_data(8), verify_online=False),
+                (True, False),
+            )
+
     def test_verify_ballot_chain_script_online_warns_for_multi_key_wrapper(self) -> None:
         module = _load_script_module(
             name="verify_audit_log",

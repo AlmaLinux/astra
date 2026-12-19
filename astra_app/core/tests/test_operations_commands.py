@@ -293,9 +293,9 @@ class OperationsHourlyCommandTests(TestCase):
             call_command("election_lifecycle_automation", verbosity=2, stdout=output)
 
             self.assertIn("start started", output.getvalue())
-            # Opening alone owes the electorate its emails but records nothing yet.
+            # Opening alone owes the electorate its emails and records the start, but delivers nothing yet.
             self.assertEqual(send_mock.call_count, 0)
-            self.assertFalse(AuditLogEntry.objects.filter(election=election, event_type="election_started").exists())
+            self.assertTrue(AuditLogEntry.objects.filter(election=election, event_type="election_started").exists())
             process_mail_runs()
 
         election.refresh_from_db()
@@ -310,8 +310,9 @@ class OperationsHourlyCommandTests(TestCase):
         audit = AuditLogEntry.objects.get(election=election, event_type="election_started")
         self.assertEqual(audit.payload["actor"], "operations_hourly")
         self.assertTrue(audit.payload["automation"])
-        self.assertEqual(audit.payload["emailed"], 4)
-        self.assertEqual(audit.payload["failures"], 0)
+        delivered = AuditLogEntry.objects.get(election=election, event_type="election_credentials_delivered")
+        self.assertEqual(delivered.payload["emailed"], 4)
+        self.assertEqual(delivered.payload["failures"], 0)
 
         self.assertEqual(mail_runs.read(scope=str(election.id), kind=MailRunKind.election_start).state, "done")
 

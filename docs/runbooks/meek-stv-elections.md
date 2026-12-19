@@ -24,8 +24,9 @@ Starting an election calls `election_start_api` (`/api/v1/elections/<id>/start`)
 - Refuses to start (listing every reason, with no credentials issued) if the definition could not be tallied: the end date is not in the future, there are more than 10,000 seats, or an exclusion group's maximum is higher than the number of seats. The editor also rejects the group maximum when saving.
 - Sets `start_datetime` to `timezone.now()`.
 - Sets `status = open`.
-- Issues and emails voting credentials.
-- Writes a public `election_started` audit event that includes `genesis_chain_hash`.[^fn7]
+- Issues voting credentials.
+- In the same transaction, writes a public `election_started` audit event that includes `genesis_chain_hash` and attests it to Rekor, and records the start mail run that owes every voter a credential email. The runner can only see that run after the commit, so the start is recorded and attested before any credential email is queued.[^fn7] The attestation is best effort: a Rekor outage never blocks the start (the attempt is bounded by `ELECTION_REKOR_TIMEOUT_SECONDS` x (`ELECTION_REKOR_RETRY_COUNT` + 1) and runs inside the start request), and the hourly sweep retries it (see "Rekor Transparency Log Attestation"). If Rekor is not configured, the start also writes a public `rekor_attestation_disabled` entry and logs a warning.
+- When the start mail run has handled every voter, the runner records the delivery counts (`eligible_voters`, `emailed`, `skipped`, `failures`) in a private `election_credentials_delivered` entry and announces the open election.
 
 #### Immutability after start
 
@@ -178,7 +179,7 @@ Required participation thresholds use integer ceil math for both voter count and
 
 and `quorum_met` is true only if both required thresholds are non-zero and both participation metrics meet/exceed thresholds.[^fn49]
 
-After each ballot commit, Astra reevaluates quorum and records a public `quorum_reached` event once conditions are met.[^fn50]
+After each ballot commit, Astra reevaluates quorum and records a `quorum_reached` event once conditions are met. A database constraint allows one such row per election. The event is hidden from the public export and from non-managers, and it is never attested to Rekor (the public log would reveal when quorum was reached); `election_closed` covers the outcome.[^fn50]
 
 If quorum is not met, closure is not blocked in `close_election`; close checks election status only. Extension is a separate explicit action (`extend_election_end_datetime`) that validates a later/future end time and emits `election_end_extended`.[^fn51][^fn76][^fn84][^fn85]
 
@@ -276,8 +277,8 @@ Audit records are stored in `AuditLogEntry` with `event_type`, JSON `payload`, t
 
 Observed election event emission in code includes:
 
-- Public: `election_started`, `quorum_reached`, `election_end_extended`, `election_closed`, `tally_round`, `tally_completed`.
-- Private: `ballot_submitted`, `election_anonymized`, `election_close_failed`, `tally_failed`.[^fn7][^fn38][^fn50][^fn66][^fn77][^fn78][^fn79][^fn80][^fn81][^fn85]
+- Public: `election_started`, `election_end_extended`, `chain_head_checkpoint`, `election_closed`, `tally_round`, `tally_completed`, plus `rekor_attestation_disabled` and `rekor_attestation_failed` (empty payloads).
+- Private (managers only): `quorum_reached`, `ballot_submitted`, `election_credentials_delivered`, `election_anonymized`, `election_close_failed`, `tally_failed`.[^fn7][^fn38][^fn50][^fn66][^fn77][^fn78][^fn79][^fn80][^fn81][^fn85]
 
 `tally_round` payload includes machine-verifiable round artifacts such as retention factors, retained totals, tie-break traces, exclusions, and generated audit/summary text.[^fn67]
 
@@ -306,6 +307,16 @@ Voters can independently verify:
 
 When configured by operators, Astra writes Rekor transparency-log attestations for critical public election events and exports their metadata in `public-audit.json`.
 
+Attested events: `election_started`, `election_end_extended`, `chain_head_checkpoint`, `election_closed` and `tally_completed`. `quorum_reached` is deliberately not attested.
+
+How attestation runs:
+- The event writers (start, extension, close, tally) make one attempt when the event is written. The start attempt runs before any credential email is queued. None of them ever blocks the action on a Rekor failure, and the vote path never calls Rekor.
+- `election_lifecycle_automation` (hourly, via `operations_hourly`) retries every unattested entry once per run (`attest_pending_entries()`). It runs even when `ELECTION_LIFECYCLE_AUTOMATION_ENABLED` is off, and after the due transitions so an outage cannot delay them.
+- Each failed attempt (on write or in the sweep) increments `AuditLogEntry.rekor_failure_count`. After `ELECTION_REKOR_SWEEP_MAX_FAILURES` failures (default 72, so about three days) the sweep gives up on that entry. Entries that were abandoned can be retried by resetting `rekor_failure_count` to 0 once Rekor is back.
+- A public `rekor_attestation_failed` row is written on an entry's first failure only, never per attempt, so the log does not publish when each retry ran. Its payload is withheld from the export. The failure log lines (`Rekor attestation failed for audit entry id=...`) carry the detail.
+- Once per day, if an open election has ballots whose chain head is not yet checkpointed, the sweep writes a public `chain_head_checkpoint` entry (payload `{"chain_head": ...}`) and attests it, which narrows the window in which stored ballots could be rewritten unnoticed between the start and close attestations. Checkpoints are skipped when attestation is not configured.
+- When attestation is not configured (empty endpoint or key), each election start writes a public `rekor_attestation_disabled` entry, so an unattested election is visible to auditors. The dev stack in `docker-compose.yml` has no Rekor configured, so development and test elections never reach the public log.
+
 What this guarantees:
 - Time-of-existence evidence in an append-only public log for each attested event message.
 
@@ -318,9 +329,10 @@ Verification approaches:
 - Strong normative check: run `rekor-cli verify --uuid <uuid>` to validate Rekor inclusion proof and signed entry timestamp.
 - Entry inspection: run `rekor-cli get --uuid=<uuid>` or open `timestamping.rekor_entry_url`.
 
-Canonical message for digest recomputation is:
-- `{"event_type": <event_type>, "payload": <exported_payload>}`
-- Serialized as JSON with `sort_keys=True`, `separators=(",", ":")`, UTF-8 encoded, then SHA-256 hashed.
+Canonical message for digest recomputation is (`timestamping.canonical_message_version` says which):
+- Version 2 (current): `{"election_id": <election.id from public-audit.json>, "event_type": <event_type>, "payload": <exported_payload>}`. The election id stops an attestation of one election being presented as another's.
+- Version 1 (entries attested before version 2): `{"event_type": <event_type>, "payload": <exported_payload>}`.
+- Serialized as JSON with `sort_keys=True`, `separators=(",", ":")`, UTF-8 encoded, then SHA-256 hashed. `verify-audit-log.py` handles both versions.
 
 ## 10. Key Settings Reference
 
@@ -328,6 +340,7 @@ Canonical message for digest recomputation is:
 |---|---|---|
 | `ELECTION_ELIGIBILITY_MIN_MEMBERSHIP_AGE_DAYS` | `0` in DEBUG, else `60` | Minimum membership age for vote eligibility cutoff. |
 | `ELECTION_FREEIPA_CIRCUIT_BREAKER_SECONDS` | `30` | Election FreeIPA circuit-breaker duration setting (seconds). |
+| `ELECTION_REKOR_SWEEP_MAX_FAILURES` | `72` | Failed attestation attempts (hourly) after which the sweep abandons an audit entry. |
 | `ELECTION_RATE_LIMIT_BALLOT_VERIFY_LIMIT` | `30` | Max ballot-verify requests per verify window. |
 | `ELECTION_RATE_LIMIT_BALLOT_VERIFY_WINDOW_SECONDS` | `60` | Window for ballot-verify rate limiting. |
 | `ELECTION_RATE_LIMIT_VOTE_SUBMIT_LIMIT` | `20` | Max vote submissions per user/election within submit window. |
@@ -401,7 +414,7 @@ Ballots in the published export appear in submission order, which is also chain 
 - The ballot-verify endpoint intentionally does not reveal ranking, voter IP addresses, or precise timestamps; it exposes only a submission date. This is a deliberate privacy guardrail.[^fn71]
 - Rate-limit scoping: vote submission is scoped per (election, username); ballot verification is scoped per client IP address.[^fn50][^fn71]
 - Empty-election chain head: if no ballots are cast, the chain head equals the election genesis hash. Independent verifiers should account for this case when no ballot rows are present.[^fn41]
-- Quorum and closure: the election model's `quorum` help text implies quorum affects whether an election can be concluded, but `close_election` does not block when quorum is unmet. Quorum is informational/tracked, and extension is a separate explicit action. Auditors should verify participation independently via the `public-audit.json` `quorum_reached` event (or its absence).[^fn49][^fn51]
+- Quorum and closure: the election model's `quorum` help text implies quorum affects whether an election can be concluded, but `close_election` does not block when quorum is unmet. Quorum is informational/tracked, and extension is a separate explicit action. `quorum_reached` is not in `public-audit.json`; auditors compute participation from the published ballots and the election's quorum setting.[^fn49][^fn51]
 
 [^fn1]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_services.py#L39
 [^fn2]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_services.py#L1033

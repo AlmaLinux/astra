@@ -27,7 +27,12 @@ from core.elections_eligibility import (
     validate_candidates_for_election,
 )
 from core.elections_meek import MEEK_MAX_SEATS
-from core.elections_timestamping import get_public_payload, schedule_attestation
+from core.elections_timestamping import (
+    attempt_attestation,
+    attestation_configured,
+    get_public_payload,
+    schedule_attestation,
+)
 from core.email_context import (
     election_committee_email_context,
     format_email_datetime,
@@ -299,6 +304,8 @@ def build_public_audit_export(*, election: Election) -> dict[str, object]:
         "algorithm": algorithm,
         # The count inputs that are not derivable from the audit log, so a third party can rerun the tally.
         "election": {
+            # Attestation digests (message version 2) are bound to this id.
+            "id": election.id,
             "number_of_seats": election.number_of_seats,
             "quorum": election.quorum,
             "exclusion_groups": election_exclusion_groups(election=election),
@@ -701,13 +708,12 @@ def submit_ballot(*, election: Election, credential_public_id: str, ranking: lis
             required_participating_vote_weight_total = int(status["required_participating_vote_weight_total"])
             quorum_met = bool(status["quorum_met"])
             if required_participating_voter_count and required_participating_vote_weight_total and quorum_met:
-                quorum_entry, created = AuditLogEntry.objects.get_or_create(
+                # Never attested: Rekor is public, and the product hides quorum until the election closes.
+                _, created = AuditLogEntry.objects.get_or_create(
                     election=committed_election,
                     event_type="quorum_reached",
                     defaults={"payload": status, "is_public": True},
                 )
-                if created or not quorum_entry.rekor_log_id:
-                    schedule_attestation(quorum_entry)
                 if created:
                     astra_signals.election_quorum_met.send(
                         sender=Election,
@@ -1176,8 +1182,9 @@ def open_election_for_start(*, election_id: int, scheduled: bool = True, actor: 
     Credential emails are deliberately *not* rendered here: that takes one
     email per voter. Instead the transaction records a mail run with every
     voter in it, so a start can never open the election without owing its
-    emails; the runner delivers them and then records the start
-    (``record_election_started``) exactly once.
+    emails; the runner delivers them and then announces the start
+    (``finish_election_start``) exactly once. The ``election_started`` entry itself
+    is written (and attested) here, before the runner can send any credential.
     """
     election = Election.objects.select_for_update().get(pk=election_id)
     now = timezone.now()
@@ -1256,6 +1263,15 @@ def open_election_for_start(*, election_id: int, scheduled: bool = True, actor: 
     election.auto_start_enabled = False
     election.save(update_fields=["status", "auto_start_enabled", "updated_at"])
 
+    # Before the run exists, so no credential email can precede the recorded (and attested) start.
+    record_election_started(
+        election=election,
+        eligible_voters=len(credentials),
+        scheduled=scheduled,
+        opened_at=now,
+        actor=actor,
+    )
+
     # The snapshot is what the election was configured with; without one the default template applies.
     use_snapshot = bool(
         election.voting_email_subject.strip()
@@ -1274,8 +1290,6 @@ def open_election_for_start(*, election_id: int, scheduled: bool = True, actor: 
                 include_credentials=True,
                 priority="high",
             ),
-            "scheduled": scheduled,
-            "opened_at": now.isoformat(),
         },
         recipients=[{"username": credential.freeipa_username} for credential in credentials],
     )
@@ -1400,22 +1414,21 @@ def resolve_election_email_template(*, election: Election) -> tuple[str, str, st
 def record_election_started(
     *,
     election: Election,
-    delivery: MailRunProgress,
+    eligible_voters: int,
     scheduled: bool,
     opened_at: datetime.datetime,
     actor: str = "",
 ) -> None:
-    """Write the public ``election_started`` entry and announce the open election.
+    """Write the public ``election_started`` entry and attest it, before any credential email goes out.
 
-    The attestation and the ``election_opened`` signal hang off this entry. The
-    mail runner calls this in the transaction that finishes the start run, so it
-    happens once, and only after every voter has been handled.
+    ``open_election_for_start`` calls this in the transaction that opens the election and queues
+    the start mail run, so the commitment to the candidate set and the chain origin is made
+    (and attested) before the runner can email a single credential. The attempt is best
+    effort: a Rekor outage never blocks the start, it is counted and the hourly sweep retries.
+    When attestation is not configured a public ``rekor_attestation_disabled`` entry says so.
     """
     payload: dict[str, object] = {
-        "eligible_voters": delivery.total,
-        "emailed": delivery.emailed,
-        "skipped": delivery.skipped,
-        "failures": delivery.failures,
+        "eligible_voters": eligible_voters,
         "genesis_chain_hash": election_genesis_chain_hash(election.id),
         "candidates": [
             {"id": candidate.id, "freeipa_username": candidate.freeipa_username, "tiebreak_uuid": str(candidate.tiebreak_uuid)}
@@ -1427,21 +1440,85 @@ def record_election_started(
         "transitioned_at": opened_at.isoformat(),
     }
 
-    with transaction.atomic():
-        audit_entry = AuditLogEntry.objects.create(
+    audit_entry = AuditLogEntry.objects.create(
+        election=election,
+        event_type="election_started",
+        payload=payload,
+        is_public=True,
+    )
+    if attestation_configured():
+        # Not on commit: the attempt must finish before the transaction makes the run visible to the runner.
+        attempt_attestation(audit_entry)
+    else:
+        logger.warning("Rekor attestation is not configured; election_id=%s starts unattested", election.id)
+        AuditLogEntry.objects.create(
+            election=election, event_type="rekor_attestation_disabled", payload={}, is_public=True
+        )
+
+
+def finish_election_start(*, election: Election, delivery: MailRunProgress, actor: str = "") -> None:
+    """Record the start run's delivery counts and announce the open election.
+
+    The mail runner calls this in the transaction that finishes the start run, so it happens
+    once, and only after every voter has been handled. The counts live in a private entry
+    because they are not part of the attested ``election_started``.
+    """
+    AuditLogEntry.objects.create(
+        election=election,
+        event_type="election_credentials_delivered",
+        payload={
+            "eligible_voters": delivery.total,
+            "emailed": delivery.emailed,
+            "skipped": delivery.skipped,
+            "failures": delivery.failures,
+        },
+        is_public=False,
+    )
+    send_on_commit(
+        astra_signals.election_opened,
+        sender=Election,
+        instance_kwarg="election",
+        pk=election.id,
+        actor=actor or None,
+    )
+
+
+CHAIN_HEAD_CHECKPOINT_INTERVAL = datetime.timedelta(hours=24)
+
+
+def record_chain_head_checkpoints() -> int:
+    """Publish each open election's ballot chain head, at most daily and only when it has moved.
+
+    Rekor attests these rows (via the hourly sweep, which keeps the work off the vote path),
+    so a ballot rewritten between the start and close attestations is caught by the next
+    checkpoint. Does nothing when attestation is not configured. Returns how many were written.
+    """
+    if not attestation_configured():
+        return 0
+    now = timezone.now()
+    written = 0
+    for election in Election.objects.filter(status=Election.Status.open).only("id"):
+        chain_head = Ballot.objects.latest_chain_head_hash_for_election(election=election)
+        if chain_head is None:
+            continue
+        last = (
+            AuditLogEntry.objects.filter(election=election, event_type="chain_head_checkpoint")
+            .only("timestamp", "payload")
+            .order_by("-id")
+            .first()
+        )
+        if last is not None and (
+            last.payload["chain_head"] == chain_head or now - last.timestamp < CHAIN_HEAD_CHECKPOINT_INTERVAL
+        ):
+            continue
+        AuditLogEntry.objects.create(
             election=election,
-            event_type="election_started",
-            payload=payload,
+            event_type="chain_head_checkpoint",
+            payload={"chain_head": chain_head},
             is_public=True,
         )
-        schedule_attestation(audit_entry)
-        send_on_commit(
-            astra_signals.election_opened,
-            sender=Election,
-            instance_kwarg="election",
-            pk=election.id,
-            actor=actor or None,
-        )
+        written += 1
+    return written
 
 
 def start_scheduled_election(*, election_id: int, scheduled: bool = True) -> dict[str, int | str]:

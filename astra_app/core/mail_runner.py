@@ -6,7 +6,6 @@ that dies at any point leaves every recipient either emailed or still pending.
 The next pass, in any process, carries on from there.
 """
 
-import datetime
 import logging
 import time
 from collections.abc import Callable, Sequence
@@ -20,7 +19,7 @@ from post_office.models import Attachment, Email
 
 from core.account_invitations import _send_account_invitation_email
 from core.elections_services import (
-    record_election_started,
+    finish_election_start,
     resolve_election_email_recipients,
     send_voting_credential_email,
 )
@@ -187,20 +186,14 @@ def _prepare_election_email(run: MailRun, rows: Sequence[MailRunRecipient]) -> P
     return prepare
 
 
-def _record_election_start(run: MailRun, progress: MailRunProgress) -> None:
-    record_election_started(
-        election=Election.objects.get(pk=int(run.scope)),
-        delivery=progress,
-        scheduled=run.spec["scheduled"],
-        opened_at=datetime.datetime.fromisoformat(run.spec["opened_at"]),
-        actor=run.actor,
-    )
+def _finish_election_start(run: MailRun, progress: MailRunProgress) -> None:
+    finish_election_start(election=Election.objects.get(pk=int(run.scope)), delivery=progress, actor=run.actor)
 
 
 HANDLERS: dict[MailRunKind, MailRunHandler] = {
     MailRunKind.send_mail: MailRunHandler(_prepare_send_mail, after_batch=_add_send_mail_notes),
     MailRunKind.invitation_resend: MailRunHandler(_prepare_invitation_resend),
-    MailRunKind.election_start: MailRunHandler(_prepare_election_email, finish=_record_election_start),
+    MailRunKind.election_start: MailRunHandler(_prepare_election_email, finish=_finish_election_start),
     MailRunKind.election_reminder: MailRunHandler(_prepare_election_email),
 }
 

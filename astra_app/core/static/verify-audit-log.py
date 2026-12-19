@@ -29,13 +29,16 @@ import json  # noqa: E402
 from urllib import request as _urllib_request  # noqa: E402
 
 
-def _canonical_bytes(*, event_type: object, payload: object) -> bytes:
-    """Canonical message bytes for digest recomputation (must match server-side logic)."""
-    return json.dumps(
-        {"event_type": event_type, "payload": payload},
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
+def _canonical_bytes(*, event_type: object, payload: object, election_id: object = None) -> bytes:
+    """Canonical message bytes for digest recomputation (must match server-side logic).
+
+    Version 2 messages carry the election id so an attestation cannot be replayed for another
+    election; version 1 (older entries) has no election id.
+    """
+    message: dict[str, object] = {"event_type": event_type, "payload": payload}
+    if election_id is not None:
+        message["election_id"] = election_id
+    return json.dumps(message, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
 
 def verify_rekor_attestations(*, audit_data: dict[str, object], verify_online: bool) -> tuple[bool, bool]:
@@ -58,8 +61,12 @@ def verify_rekor_attestations(*, audit_data: dict[str, object], verify_online: b
         timestamping = event.get("timestamping")
         if not isinstance(timestamping, dict):
             continue
-        if timestamping.get("canonical_message_version") != 1:
+        message_version = timestamping.get("canonical_message_version")
+        if message_version not in (1, 2):
             continue
+        election = audit_data.get("election")
+        # A missing id for a version 2 message yields a digest that cannot match, so it fails loudly.
+        election_id = (election.get("id") if isinstance(election, dict) else None) if message_version == 2 else None
 
         found_any = True
         event_type = str(event.get("event_type") or "unknown")
@@ -72,7 +79,11 @@ def verify_rekor_attestations(*, audit_data: dict[str, object], verify_online: b
 
         try:
             computed_digest = hashlib.sha256(
-                _canonical_bytes(event_type=event.get("event_type"), payload=event.get("payload"))
+                _canonical_bytes(
+                    event_type=event.get("event_type"),
+                    payload=event.get("payload"),
+                    election_id=election_id,
+                )
             ).hexdigest()
         except Exception as exc:
             print(f"  ✗ digest: error ({type(exc).__name__})")

@@ -1,0 +1,239 @@
+import datetime
+from io import StringIO
+from unittest.mock import Mock, patch
+
+import requests
+from django.core.management import call_command
+from django.db import IntegrityError, transaction
+from django.test import TestCase, override_settings
+from django.utils import timezone
+
+from core.elections_services import record_chain_head_checkpoints
+from core.elections_timestamping import (
+    _attest_entry,
+    attest_pending_entries,
+    get_canonical_bytes,
+    schedule_attestation,
+)
+from core.models import AuditLogEntry, Ballot, Election
+from core.tests.test_elections_timestamping import _FakePrivateKey
+
+_REKOR_ON = {
+    "ELECTION_REKOR_ENDPOINT": "https://rekor.example",
+    "ELECTION_REKOR_SIGNING_KEY": "-----BEGIN PRIVATE KEY-----fake",
+    "ELECTION_REKOR_RETRY_COUNT": 0,
+    "ELECTION_REKOR_TIMEOUT_SECONDS": 5,
+}
+
+
+def _rekor_created_response(uuid: str = "uuid-sweep") -> Mock:
+    response = Mock()
+    response.status_code = 201
+    response.json.return_value = {uuid: {"logIndex": 3, "integratedTime": 1_730_000_000}}
+    return response
+
+
+@override_settings(**_REKOR_ON)
+class RekorSweepTests(TestCase):
+    def _entry(self, *, event_type: str = "election_closed", election: Election | None = None) -> AuditLogEntry:
+        if election is None:
+            now = timezone.now()
+            election = Election.objects.create(
+                name="Sweep election",
+                description="",
+                start_datetime=now - datetime.timedelta(days=2),
+                end_datetime=now - datetime.timedelta(days=1),
+                number_of_seats=1,
+                status=Election.Status.closed,
+            )
+        return AuditLogEntry.objects.create(
+            election=election, event_type=event_type, payload={"chain_head": "abc"}, is_public=True
+        )
+
+    def _failed_rows(self) -> int:
+        return AuditLogEntry.objects.filter(event_type="rekor_attestation_failed").count()
+
+    def test_sweep_attests_an_entry_left_unattested_by_an_outage(self) -> None:
+        entry = self._entry()
+        with patch("core.elections_timestamping.requests.post", side_effect=requests.Timeout("down")):
+            with self.captureOnCommitCallbacks(execute=True):
+                schedule_attestation(entry)
+        entry.refresh_from_db()
+        self.assertIsNone(entry.rekor_log_id)
+
+        with (
+            patch("core.elections_timestamping._load_private_key", return_value=_FakePrivateKey()),
+            patch("core.elections_timestamping.requests.post", return_value=_rekor_created_response()),
+        ):
+            attested = attest_pending_entries()
+
+        entry.refresh_from_db()
+        self.assertEqual(attested, 1)
+        self.assertEqual(entry.rekor_log_id, "uuid-sweep")
+        self.assertEqual(self._failed_rows(), 1)
+
+    def test_sweep_skips_attested_entries_and_unattested_event_types(self) -> None:
+        attested = self._entry()
+        attested.rekor_log_id = "already"
+        attested.save(update_fields=["rekor_log_id"])
+        self._entry(event_type="ballot_submitted")
+        # quorum_reached is never attested while voting is open.
+        self._entry(event_type="quorum_reached")
+
+        with patch("core.elections_timestamping.requests.post") as post_mock:
+            self.assertEqual(attest_pending_entries(), 0)
+
+        post_mock.assert_not_called()
+
+    def test_failures_publish_one_row_per_entry_however_many_attempts_fail(self) -> None:
+        entry = self._entry()
+
+        with patch("core.elections_timestamping.requests.post", side_effect=requests.Timeout("down")):
+            for _ in range(4):
+                attest_pending_entries()
+
+        entry.refresh_from_db()
+        self.assertEqual(entry.rekor_failure_count, 4)
+        self.assertEqual(self._failed_rows(), 1)
+
+    @override_settings(ELECTION_REKOR_SWEEP_MAX_FAILURES=3)
+    def test_sweep_gives_up_on_an_entry_after_the_maximum_failures(self) -> None:
+        entry = self._entry()
+
+        with (
+            patch("core.elections_timestamping._load_private_key", return_value=_FakePrivateKey()),
+            patch("core.elections_timestamping.requests.post", side_effect=requests.Timeout("down")) as post_mock,
+        ):
+            for _ in range(5):
+                attest_pending_entries()
+
+        entry.refresh_from_db()
+        self.assertEqual(entry.rekor_failure_count, 3)
+        self.assertEqual(post_mock.call_count, 3)
+
+    @override_settings(ELECTION_REKOR_ENDPOINT="")
+    def test_sweep_does_nothing_when_attestation_is_not_configured(self) -> None:
+        entry = self._entry()
+
+        with patch("core.elections_timestamping.requests.post") as post_mock:
+            self.assertEqual(attest_pending_entries(), 0)
+
+        post_mock.assert_not_called()
+        entry.refresh_from_db()
+        self.assertEqual(entry.rekor_failure_count, 0)
+
+    def test_unconfigured_attestation_logs_a_warning(self) -> None:
+        entry = self._entry()
+
+        with (
+            override_settings(ELECTION_REKOR_ENDPOINT=""),
+            self.assertLogs("core.elections_timestamping", level="WARNING"),
+        ):
+            schedule_attestation(entry)
+
+    def test_a_second_quorum_reached_row_for_one_election_is_rejected(self) -> None:
+        entry = self._entry(event_type="quorum_reached")
+
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            self._entry(event_type="quorum_reached", election=entry.election)
+
+    def test_canonical_bytes_bind_the_message_to_its_election(self) -> None:
+        first = self._entry(event_type="election_end_extended")
+        second = self._entry(event_type="election_end_extended")
+
+        self.assertNotEqual(get_canonical_bytes(first), get_canonical_bytes(second))
+        self.assertIn(f'"election_id":{first.election_id}'.encode(), get_canonical_bytes(first))
+
+    def test_lifecycle_command_runs_the_sweep_and_the_daily_checkpoint(self) -> None:
+        entry = self._entry()
+        election = self._open_election_with_ballot(chain_hash="a" * 64)
+
+        with (
+            patch("core.elections_timestamping._load_private_key", return_value=_FakePrivateKey()),
+            patch("core.elections_timestamping.requests.post", return_value=_rekor_created_response()),
+        ):
+            call_command("election_lifecycle_automation", stdout=StringIO())
+
+        entry.refresh_from_db()
+        self.assertEqual(entry.rekor_log_id, "uuid-sweep")
+        checkpoint = AuditLogEntry.objects.get(election=election, event_type="chain_head_checkpoint")
+        self.assertEqual(checkpoint.rekor_log_id, "uuid-sweep")
+
+    def _open_election_with_ballot(self, *, chain_hash: str) -> Election:
+        now = timezone.now()
+        election = Election.objects.create(
+            name="Open election",
+            description="",
+            start_datetime=now - datetime.timedelta(days=2),
+            end_datetime=now + datetime.timedelta(days=1),
+            number_of_seats=1,
+            status=Election.Status.open,
+        )
+        self._add_ballot(election=election, chain_hash=chain_hash)
+        return election
+
+    def _add_ballot(self, *, election: Election, chain_hash: str) -> None:
+        Ballot.objects.create(
+            election=election,
+            credential_public_id=f"cred-{chain_hash[:4]}",
+            ranking=[],
+            weight=1,
+            ballot_hash=chain_hash,
+            previous_chain_hash=f"{chain_hash[:-1]}0",
+            chain_hash=chain_hash,
+        )
+
+    def _checkpoints(self, election: Election) -> list[AuditLogEntry]:
+        return list(AuditLogEntry.objects.filter(election=election, event_type="chain_head_checkpoint"))
+
+    def test_checkpoint_commits_to_the_current_chain_head_once_ballots_exist(self) -> None:
+        election = self._open_election_with_ballot(chain_hash="a" * 64)
+
+        self.assertEqual(record_chain_head_checkpoints(), 1)
+
+        (checkpoint,) = self._checkpoints(election)
+        self.assertTrue(checkpoint.is_public)
+        self.assertEqual(checkpoint.payload, {"chain_head": "a" * 64})
+
+    def test_checkpoint_waits_a_day_and_for_new_ballots(self) -> None:
+        election = self._open_election_with_ballot(chain_hash="a" * 64)
+        record_chain_head_checkpoints()
+
+        # No new ballot: nothing to commit to, however much time passes.
+        with patch("core.elections_services.timezone.now", return_value=timezone.now() + datetime.timedelta(days=2)):
+            self.assertEqual(record_chain_head_checkpoints(), 0)
+
+        # A new ballot within the day waits for the day to pass.
+        self._add_ballot(election=election, chain_hash="b" * 64)
+        self.assertEqual(record_chain_head_checkpoints(), 0)
+
+        with patch("core.elections_services.timezone.now", return_value=timezone.now() + datetime.timedelta(hours=25)):
+            self.assertEqual(record_chain_head_checkpoints(), 1)
+        self.assertEqual([c.payload["chain_head"] for c in self._checkpoints(election)], ["a" * 64, "b" * 64])
+
+    def test_checkpoint_skips_elections_that_are_not_open_or_have_no_ballots(self) -> None:
+        now = timezone.now()
+        Election.objects.create(
+            name="Empty open",
+            description="",
+            start_datetime=now - datetime.timedelta(days=2),
+            end_datetime=now + datetime.timedelta(days=1),
+            number_of_seats=1,
+            status=Election.Status.open,
+        )
+        closed = self._open_election_with_ballot(chain_hash="c" * 64)
+        closed.status = Election.Status.closed
+        closed.save(update_fields=["status"])
+
+        self.assertEqual(record_chain_head_checkpoints(), 0)
+
+    def test_attestation_records_canonical_message_version_2(self) -> None:
+        entry = self._entry()
+        with (
+            patch("core.elections_timestamping._load_private_key", return_value=_FakePrivateKey()),
+            patch("core.elections_timestamping.requests.post", return_value=_rekor_created_response()),
+        ):
+            _attest_entry(entry)
+
+        entry.refresh_from_db()
+        self.assertEqual(entry.rekor_canonical_message_version, 2)
