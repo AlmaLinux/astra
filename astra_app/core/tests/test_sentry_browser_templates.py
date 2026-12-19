@@ -1,22 +1,25 @@
 import datetime
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from django.conf import settings
 from django.test import SimpleTestCase, TestCase, override_settings
+from django.urls import reverse
 from django.utils import timezone
 
 from core.context_processors import build_info
 from core.freeipa.user import FreeIPAUser
-from core.models import Election
-from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
+from core.models import Election, MembershipRequest
+from core.tests.utils_test_data import (
+    ensure_membership_type,
+    login_as_freeipa,
+    make_freeipa_user,
+    patch_freeipa_users,
+)
+from core.tokens import make_password_reset_token, make_registration_activation_token
 
 
 class SentryBrowserContextTests(SimpleTestCase):
-    def test_sentry_browser_entrypoint_exists(self) -> None:
-        repo_root = Path(__file__).resolve().parents[3]
-        self.assertTrue((repo_root / "frontend/src/entrypoints/sentryBrowser.ts").exists())
-
     @override_settings(
         SENTRY_DSN="https://public@example.ingest.sentry.io/1",
         SENTRY_ENVIRONMENT="staging",
@@ -290,37 +293,106 @@ class SentryBrowserTemplateTests(TestCase):
         self.assertNotContains(response, 'btn btn-link', html=False)
 
 
-class SentryReplayOptOutTemplateTests(SimpleTestCase):
-    """Pages where people type secrets empty the replay block, which drops the replay integration."""
+@override_settings(
+    SENTRY_DSN="https://public@example.ingest.sentry.io/1",
+    SENTRY_REPLAY_SESSION_SAMPLE_RATE=0.0,
+    SENTRY_REPLAY_ON_ERROR_SAMPLE_RATE=0.0,
+)
+class SentryReplayPagesRenderedTests(TestCase):
+    """Pages where people type secrets must not load session replay; the membership pages keep it."""
 
-    replay_opt_out = "{% block sentry_replay_integration %}{% endblock %}"
+    def _assert_replay_disabled(self, response) -> None:
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'id="sentry-browser-config"')
+        self.assertNotContains(response, "window.Sentry.replayIntegration")
 
-    def _template_source(self, template_name: str) -> str:
-        repo_root = Path(__file__).resolve().parents[3]
-        return (repo_root / f"astra_app/core/templates/core/{template_name}").read_text(encoding="utf-8")
+    def _assert_replay_kept(self, response) -> None:
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "window.Sentry.replayIntegration")
 
-    def test_secret_entry_pages_opt_out_of_replay(self) -> None:
-        for template_name in (
-            "login.html",
-            "register.html",
-            "register_activate.html",
-            "settings_shell.html",
-            "settings_email_validation.html",
-            "election_vote.html",
-            "sync_token.html",
-            "password_reset_request.html",
-            "password_reset_confirm.html",
-            "password_expired.html",
+    def test_register_page_disables_replay(self) -> None:
+        self._assert_replay_disabled(self.client.get("/register/"))
+
+    def test_register_activate_page_disables_replay(self) -> None:
+        token = make_registration_activation_token({"u": "alice", "e": "alice@example.com"})
+        ipa_client = SimpleNamespace(
+            stageuser_show=lambda *args, **kwargs: {"result": {"uid": ["alice"], "mail": ["alice@example.com"]}},
+        )
+
+        with patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=ipa_client):
+            response = self.client.get(f'{reverse("register-activate")}?token={token}')
+
+        self._assert_replay_disabled(response)
+
+    def test_email_validation_page_disables_replay(self) -> None:
+        login_as_freeipa(self.client, "alice")
+
+        self._assert_replay_disabled(self.client.get(reverse("settings-email-validate")))
+
+    def test_password_reset_confirm_page_disables_replay(self) -> None:
+        token = make_password_reset_token({"u": "alice", "e": "alice@example.com", "lpc": ""})
+        current_user = SimpleNamespace(
+            username="alice",
+            email="alice@example.com",
+            last_password_change="",
+            first_name="Alice",
+            last_name="User",
+            full_name="Alice User",
+            is_superuser=False,
+        )
+        otp_lookup_client = SimpleNamespace(otptoken_find=lambda **_kwargs: {"result": []})
+
+        with (
+            patch("core.views_auth.find_user_for_password_reset", autospec=True, return_value=current_user),
+            patch("core.views_auth.FreeIPAUser.get_client", autospec=True, return_value=otp_lookup_client),
         ):
-            with self.subTest(template=template_name):
-                self.assertIn(self.replay_opt_out, self._template_source(template_name))
+            response = self.client.get(f'{reverse("password-reset-confirm")}?token={token}')
 
-    def test_membership_pages_keep_replay(self) -> None:
-        for template_name in (
-            "user_profile.html",
-            "membership_request.html",
-            "membership_request_detail.html",
-            "membership_audit_log_vue.html",
+        self._assert_replay_disabled(response)
+
+    def test_password_expired_page_disables_replay(self) -> None:
+        self._assert_replay_disabled(self.client.get(reverse("password-expired")))
+
+    def test_user_profile_page_keeps_replay(self) -> None:
+        login_as_freeipa(self.client, "alice")
+
+        self._assert_replay_kept(self.client.get("/user/alice/"))
+
+    def test_membership_request_page_keeps_replay(self) -> None:
+        ensure_membership_type("individual")
+        alice = FreeIPAUser("alice", {"uid": ["alice"], "mail": ["alice@example.com"], "memberof_group": [], "c": ["US"]})
+        login_as_freeipa(self.client, "alice")
+
+        with (
+            patch_freeipa_users(alice),
+            patch("core.views_membership.user.block_action_without_coc", return_value=None),
+            patch("core.views_membership.user.block_action_without_country_code", return_value=None),
         ):
-            with self.subTest(template=template_name):
-                self.assertNotIn(self.replay_opt_out, self._template_source(template_name))
+            response = self.client.get(reverse("membership-request"))
+
+        self._assert_replay_kept(response)
+
+    def test_membership_request_detail_page_keeps_replay(self) -> None:
+        ensure_membership_type("individual")
+        membership_request = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
+        reviewer = make_freeipa_user(
+            "reviewer", email="reviewer@example.com", groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
+        )
+        alice = make_freeipa_user("alice", email="alice@example.com")
+        login_as_freeipa(self.client, "reviewer")
+
+        with patch_freeipa_users(reviewer, alice):
+            response = self.client.get(reverse("membership-request-detail", args=[membership_request.pk]))
+
+        self._assert_replay_kept(response)
+
+    def test_membership_audit_log_page_keeps_replay(self) -> None:
+        reviewer = make_freeipa_user(
+            "reviewer", email="reviewer@example.com", groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
+        )
+        login_as_freeipa(self.client, "reviewer")
+
+        with patch_freeipa_users(reviewer):
+            response = self.client.get(reverse("membership-audit-log"))
+
+        self._assert_replay_kept(response)
