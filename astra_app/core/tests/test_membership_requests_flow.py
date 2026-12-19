@@ -2429,6 +2429,7 @@ class MembershipRequestsFlowTests(TestCase):
                 resp = self.client.post(
                     reverse("api-membership-requests-bulk"),
                     data={"bulk_action": "reject", "selected": [str(req.pk)]},
+                    content_type="application/json",
                 )
 
         self.assertEqual(resp.status_code, 200)
@@ -2503,6 +2504,7 @@ class MembershipRequestsFlowTests(TestCase):
                         resp = self.client.post(
                             reverse("api-membership-requests-bulk"),
                             data={"bulk_action": "approve", "selected": [str(req.pk)]},
+                            content_type="application/json",
                         )
 
         self.assertEqual(resp.status_code, 200)
@@ -3104,6 +3106,7 @@ class MembershipRequestsFlowTests(TestCase):
                                 "bulk_action": "approve",
                                 "selected": [str(req1.pk), str(req2.pk)],
                             },
+                            content_type="application/json",
                         )
 
         self.assertEqual(resp.status_code, 200)
@@ -3168,6 +3171,7 @@ class MembershipRequestsFlowTests(TestCase):
                         "bulk_action": "ignore",
                         "selected": [str(req1.pk), str(req2.pk)],
                     },
+                    content_type="application/json",
                 )
 
         self.assertEqual(resp.status_code, 200)
@@ -3231,6 +3235,7 @@ class MembershipRequestsFlowTests(TestCase):
                         "bulk_action": "reject",
                         "selected": [str(req1.pk), str(req2.pk)],
                     },
+                    content_type="application/json",
                 )
 
         self.assertEqual(resp.status_code, 200)

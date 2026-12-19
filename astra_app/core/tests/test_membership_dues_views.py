@@ -278,6 +278,7 @@ class MembershipDuesViewTests(MembershipDuesTestMixin, TestCase):
         response = self.client.post(
             reverse("api-membership-requests-bulk"),
             data={"bulk_action": "accept", "bulk_scope": "pending", "selected": [discounted_renewal.pk, regular.pk]},
+            content_type="application/json",
         )
 
         payload = response.json()

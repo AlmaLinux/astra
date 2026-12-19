@@ -2778,62 +2778,6 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         self.assertTrue(response.json()["ok"])
         approve_mock.assert_called_once()
 
-    def test_membership_bulk_api_processes_all_selected_ids_from_form_payload(self) -> None:
-        from core.models import MembershipType
-
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
-        first_req = MembershipRequest.objects.create(
-            requested_username="alice",
-            membership_type_id="individual",
-            status=MembershipRequest.Status.pending,
-        )
-        second_req = MembershipRequest.objects.create(
-            requested_username="bob",
-            membership_type_id="individual",
-            status=MembershipRequest.Status.pending,
-        )
-
-        committee_cn = settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP
-        self._add_freeipa_user(
-            username="reviewer",
-            email="reviewer@example.com",
-            groups=[committee_cn],
-            first_name="Reviewer",
-            last_name="User",
-        )
-        login_as_freeipa(self.client, "reviewer")
-
-        with patch(
-            "core.views_membership.committee.reject_membership_request",
-            autospec=True,
-            return_value=(None, None),
-        ) as reject_mock:
-            response = self.client.post(
-                reverse("api-membership-requests-bulk"),
-                data={
-                    "bulk_scope": "pending",
-                    "bulk_action": "reject",
-                    "selected": [str(first_req.pk), str(second_req.pk)],
-                },
-            )
-
-        self.assertEqual(response.status_code, 200)
-        self.assertTrue(response.json()["ok"])
-        self.assertEqual(reject_mock.call_count, 2)
-        called_request_ids = sorted(
-            call.kwargs["membership_request"].pk for call in reject_mock.call_args_list
-        )
-        self.assertEqual(called_request_ids, [first_req.pk, second_req.pk])
-
     def test_membership_bulk_api_malformed_json_uses_existing_selected_validation(self) -> None:
         committee_cn = settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP
         self._add_freeipa_user(

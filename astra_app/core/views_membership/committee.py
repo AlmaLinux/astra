@@ -84,9 +84,6 @@ _MEMBERSHIP_REQUEST_ALLOWED_FILTERS: frozenset[str] = frozenset(
 
 
 def _membership_request_selected_values(data: Mapping[str, object]) -> list[object]:
-    if hasattr(data, "getlist"):
-        return list(data.getlist("selected"))
-
     selected = data.get("selected")
     if isinstance(selected, list):
         return selected
