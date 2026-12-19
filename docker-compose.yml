@@ -21,8 +21,8 @@ services:
       # dev exercises post_office's retry and failure paths.
       - --chaos-triggers=Sender:451:25,Recipient:451:25,Authentication:535:25
     ports:
-      - "${MAILPIT_UI_PORT:-8025}:8025"
-      - "${MAILPIT_SMTP_PORT:-1025}:1025"
+      - "127.0.0.1:${MAILPIT_UI_PORT:-8025}:8025"
+      - "127.0.0.1:${MAILPIT_SMTP_PORT:-1025}:1025"
 
   minio:
     image: bitnamilegacy/minio:latest
@@ -34,8 +34,8 @@ services:
       - MINIO_ROOT_USER=minio
       - MINIO_ROOT_PASSWORD=minio12345
     ports:
-      - "${MINIO_API_PORT:-9000}:9000"
-      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+      - "127.0.0.1:${MINIO_API_PORT:-9000}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"
     volumes:
       - minio_data:/data
     healthcheck:
@@ -62,7 +62,7 @@ services:
       - .:/app:z
       - ./rekor-signing-key.pem:/run/secrets/rekor-signing-key.pem:ro,z
     ports:
-      - "${WEB_PORT:-8000}:8000"
+      - "127.0.0.1:${WEB_PORT:-8000}:8000"
     extra_hosts:
       - "ipa.tinystage.test:${FREEIPA_HOST_IP:-192.168.121.86}"
       - "kerberos.tinystage.test:${FREEIPA_HOST_IP:-192.168.121.86}"
@@ -130,7 +130,7 @@ services:
       - .:/app:z
       - frontend_node_modules:/app/frontend/node_modules:z
     ports:
-      - "${VITE_PORT:-5173}:5173"
+      - "127.0.0.1:${VITE_PORT:-5173}:5173"
     environment:
       - CHOKIDAR_USEPOLLING=true
       - WATCHPACK_POLLING=true
