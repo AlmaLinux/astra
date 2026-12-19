@@ -1165,6 +1165,49 @@ class ElectionCloseAndTallyTests(TestCase):
             ).exists()
         )
 
+    def test_close_failure_with_failing_audit_write_is_logged_and_original_error_raised(self) -> None:
+        now = timezone.now()
+        election = Election.objects.create(
+            name="Close audit failure election",
+            description="",
+            start_datetime=now - datetime.timedelta(days=1),
+            end_datetime=now + datetime.timedelta(days=1),
+            number_of_seats=1,
+            status=Election.Status.open,
+        )
+
+        with (
+            patch("core.elections_services.anonymize_election", side_effect=RuntimeError("scrub failed")),
+            patch.object(AuditLogEntry.objects, "create", side_effect=RuntimeError("audit write failed")),
+            self.assertLogs("core.elections_services", "ERROR") as logs,
+            self.assertRaisesMessage(ElectionError, "scrub failed"),
+        ):
+            close_election(election=election, actor="admin")
+
+        self.assertIn("election_close_failed", "\n".join(logs.output))
+
+    def test_tally_failure_with_failing_audit_write_is_logged_and_original_error_raised(self) -> None:
+        now = timezone.now()
+        election = Election.objects.create(
+            name="Tally audit failure election",
+            description="",
+            start_datetime=now - datetime.timedelta(days=10),
+            end_datetime=now - datetime.timedelta(days=1),
+            number_of_seats=1,
+            status=Election.Status.closed,
+        )
+        seed_row(Candidate, election=election, freeipa_username="alice", nominated_by="nominator")
+
+        with (
+            patch("core.elections_meek.tally_meek", side_effect=RuntimeError("meek failed")),
+            patch.object(AuditLogEntry.objects, "create", side_effect=RuntimeError("audit write failed")),
+            self.assertLogs("core.elections_services", "ERROR") as logs,
+            self.assertRaisesMessage(ElectionError, "meek failed"),
+        ):
+            tally_election(election=election, actor="admin")
+
+        self.assertIn("tally_failed", "\n".join(logs.output))
+
     def test_close_election_concurrent_double_close_safe(self) -> None:
         now = timezone.now()
         election = Election.objects.create(

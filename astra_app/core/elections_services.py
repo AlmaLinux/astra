@@ -1138,6 +1138,25 @@ def scrub_election_emails(*, election: Election) -> int:
     return count
 
 
+def _record_election_failure(*, election: Election, event_type: str, exc: Exception, actor: str | None) -> None:
+    """Write the failure audit entry outside the failed transaction.
+
+    A failing audit write is logged and swallowed so the caller can still raise the original error.
+    """
+    payload: dict[str, object] = {"error": str(exc), "error_type": type(exc).__name__}
+    if actor:
+        payload["actor"] = actor
+    try:
+        AuditLogEntry.objects.create(election=election, event_type=event_type, payload=payload, is_public=False)
+    except Exception:
+        logger.exception(
+            "Recording %s failed for election id=%s",
+            event_type,
+            election.id,
+            extra=current_exception_log_fields(),
+        )
+
+
 def close_election(
     *,
     election: Election,
@@ -1216,23 +1235,7 @@ def close_election(
     except ElectionError:
         raise
     except Exception as exc:
-        failure_payload: dict[str, object] = {
-            "error": str(exc),
-            "error_type": type(exc).__name__,
-        }
-        if actor:
-            failure_payload["actor"] = actor
-
-        try:
-            AuditLogEntry.objects.create(
-                election=election,
-                event_type="election_close_failed",
-                payload=failure_payload,
-                is_public=False,
-            )
-        except Exception:
-            pass  # Don't let audit log failure mask original error
-
+        _record_election_failure(election=election, event_type="election_close_failed", exc=exc, actor=actor)
         raise ElectionError(
             "Failed to close election. "
             "Recovery: Verify database connectivity and election state, then retry. "
@@ -1853,23 +1856,7 @@ def tally_election(*, election: Election, actor: str | None = None) -> dict[str,
     except ElectionError:
         raise
     except Exception as exc:
-        failure_payload: dict[str, object] = {
-            "error": str(exc),
-            "error_type": type(exc).__name__,
-        }
-        if actor:
-            failure_payload["actor"] = actor
-
-        try:
-            AuditLogEntry.objects.create(
-                election=election,
-                event_type="tally_failed",
-                payload=failure_payload,
-                is_public=False,
-            )
-        except Exception:
-            pass  # Don't let audit log failure mask original error
-
+        _record_election_failure(election=election, event_type="tally_failed", exc=exc, actor=actor)
         raise ElectionError(
             "Failed to tally election. "
             "Recovery: Review the ballot data integrity and candidate configuration, then retry from the election detail page. "
