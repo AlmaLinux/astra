@@ -802,6 +802,10 @@ PASSWORD_RESET_SUCCESS_EMAIL_TEMPLATE_NAME = _env_str(
     "PASSWORD_RESET_SUCCESS_EMAIL_TEMPLATE_NAME",
     default="password-reset-success",
 )
+ACCOUNT_SECURITY_CHANGE_EMAIL_TEMPLATE_NAME = _env_str(
+    "ACCOUNT_SECURITY_CHANGE_EMAIL_TEMPLATE_NAME",
+    default="account-security-change",
+)
 
 ELECTION_COMMITTEE_EMAIL = _env_str("ELECTION_COMMITTEE_EMAIL",
     default="elections@almalinux.org")

@@ -29,6 +29,7 @@ from python_freeipa import exceptions
 
 from core import signals as astra_signals
 from core.account_deletion import get_account_deletion_blockers
+from core.account_security import send_account_security_notice, send_email_change_notice
 from core.agreements import (
     AgreementForUser,
     get_agreement_for_user,
@@ -163,8 +164,12 @@ def _apply_attr_changes(
     addattrs: list[str],
     setattrs: list[str],
     delattrs: list[str],
+    security_notice: str | None = None,
 ) -> JsonResponse:
-    """Save a settings tab's attribute changes, gated on a country code unless gate_user_data is None."""
+    """Save a settings tab's attribute changes, gated on a country code unless gate_user_data is None.
+
+    `security_notice` is emailed to the owner when the save changed something.
+    """
     if not (addattrs or setattrs or delattrs):
         return JsonResponse({"ok": True, "changed": False, "skipped_fields": []})
     if gate_user_data is not None and (blocked := _country_code_missing(gate_user_data)) is not None:
@@ -173,6 +178,8 @@ def _apply_attr_changes(
         skipped, applied = _update_user_attrs(username, addattrs=addattrs, setattrs=setattrs, delattrs=delattrs)
     except Exception as error:
         return _update_failed_response(error, label=label, username=username)
+    if applied and security_notice is not None:
+        send_account_security_notice(username=username, change=security_notice)
     return JsonResponse({"ok": True, "changed": applied, "skipped_fields": _skipped_field_names(form, skipped)})
 
 
@@ -697,11 +704,13 @@ def _load_settings_email_validation_state(request: HttpRequest, *, token_string:
         return json_error("The token is invalid, please request a validation email.", status=400)
 
     # Fail early when FreeIPA can't take the change anyway.
-    if isinstance(unavailable := _settings_user(request), JsonResponse):
-        return unavailable
+    fu = _settings_user(request)
+    if isinstance(fu, JsonResponse):
+        return fu
 
     return {
         "username": username,
+        "old_email": _normalize_str(fu.email).lower(),
         "token_string": token_string,
         "attr": attr,
         "value": value,
@@ -1114,6 +1123,20 @@ def settings_emails_api(request: HttpRequest) -> JsonResponse:
     except Exception as error:
         return _update_failed_response(error, label="email settings", username=username)
 
+    # Only addresses applied right here (already verified ones); the others are announced once validated.
+    if applied:
+        old_mail = _normalize_str(emails_form.initial.get("mail")).lower()
+        old_rhbz = _normalize_str(emails_form.initial.get("fasRHBZEmail")).lower()
+        if "o_mail" in direct_updates:
+            send_email_change_notice(username=username, attr="mail", old=old_mail, new=direct_updates["o_mail"])
+        if setattrs or delattrs:
+            send_email_change_notice(
+                username=username,
+                attr="fasRHBZEmail",
+                old=old_rhbz,
+                new=_normalize_str(emails_form.cleaned_data["fasRHBZEmail"]).lower(),
+            )
+
     return JsonResponse(
         {
             "ok": True,
@@ -1146,6 +1169,7 @@ def settings_keys_api(request: HttpRequest) -> JsonResponse:
         addattrs=addattrs,
         setattrs=setattrs,
         delattrs=delattrs,
+        security_notice="The SSH or GPG keys on your account were changed.",
     )
 
 
@@ -1226,6 +1250,7 @@ def settings_password_api(request: HttpRequest) -> JsonResponse:
 
     # The new password date ends every other session; this one keeps working under the new fingerprint.
     stamp_freeipa_session(request.session, username)
+    send_account_security_notice(username=username, change="Your password was changed.")
     return JsonResponse({"ok": True})
 
 
@@ -1336,6 +1361,7 @@ def settings_otp_confirm_api(request: HttpRequest) -> JsonResponse:
             return json_error(f"Cannot create the token (debug): {error}", status=502)
         return json_error("Cannot create the token.", status=502)
 
+    send_account_security_notice(username=get_username(request), change="A new OTP token was added to your account.")
     return JsonResponse({"ok": True})
 
 
@@ -1371,6 +1397,10 @@ def _otp_toggle(request: HttpRequest, *, disable: bool) -> JsonResponse:
         )
     except exceptions.FreeIPAError as error:
         return json_error(f"Cannot {'disable' if disable else 'enable'} the token. {error}", status=502)
+    send_account_security_notice(
+        username=get_username(request),
+        change=f"An OTP token on your account was {'disabled' if disable else 'enabled'}.",
+    )
     return JsonResponse({"ok": True})
 
 
@@ -1400,6 +1430,7 @@ def settings_otp_delete_api(request: HttpRequest) -> JsonResponse:
         return json_error("Cannot delete the token.", status=502)
     except exceptions.FreeIPAError:
         return json_error("Cannot delete the token.", status=502)
+    send_account_security_notice(username=get_username(request), change="An OTP token on your account was deleted.")
     return JsonResponse({"ok": True})
 
 
@@ -1674,4 +1705,5 @@ def settings_email_validate_api(request: HttpRequest) -> JsonResponse:
             return json_error(f"Failed to validate email (debug): {error}", status=500)
         return json_error("Failed to validate email due to an internal error.", status=500)
 
+    send_email_change_notice(username=username, attr=attr, old=state["old_email"], new=value)
     return JsonResponse({"ok": True})

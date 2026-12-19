@@ -43,6 +43,7 @@ from core.account_deletion import (
     get_account_deletion_blockers,
     schedule_account_deletion_signal,
 )
+from core.account_security import send_email_change_notice
 from core.admin_import_preview_utils import apply_selected_row_numbers_initial, build_result_preview_transport
 from core.agreements import missing_required_agreements_for_user_in_group
 from core.csv_import_utils import CSVColumnImportForm, get_result_attr
@@ -1431,11 +1432,15 @@ class IPAUserAdmin(FreeIPAModelAdmin):
             freeipa = FreeIPAUser.get(username)
             if not freeipa:
                 return
+            old_email = freeipa.email
             freeipa.first_name = form.cleaned_data.get("first_name") or ""
             freeipa.last_name = form.cleaned_data.get("last_name") or ""
             freeipa.email = form.cleaned_data.get("email") or ""
             freeipa.is_active = bool(form.cleaned_data.get("is_active"))
             freeipa.save()
+            # An admin can take over an account by swapping its address, so the owner must hear of it.
+            if old_email and old_email.lower() != freeipa.email.lower():
+                send_email_change_notice(username=username, attr="mail", old=old_email, new=freeipa.email)
 
         # Persist FAS attributes via user_mod setattr/addattr/delattr.
         try:
