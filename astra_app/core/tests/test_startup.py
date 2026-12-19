@@ -3,12 +3,19 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import requests
-from django.test import SimpleTestCase
+from django.core.cache import cache
+from django.test import SimpleTestCase, override_settings
 
 import core.startup
 
 
+# The sync remembers success in the cache; keep these database-free tests off the DB cache.
+@override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}})
 class StartupFreeIPARetryTests(SimpleTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        cache.clear()
+
     def test_startup_retries_on_transient_freeipa_failure(self) -> None:
         startup_module = importlib.reload(core.startup)
 

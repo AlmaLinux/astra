@@ -130,3 +130,63 @@ class StartupMembershipGroupSyncTests(TestCase):
                 for message in log_context.output
             ),
         )
+
+
+class StartupMembershipGroupSyncCacheTests(TestCase):
+    """A worker respawn must not repeat the FreeIPA round-trips a sibling worker just did."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        core.startup._membership_groups_synced = False
+        MembershipType.objects.filter(
+            code__in=["individual", "mirror", "platinum", "gold", "silver", "ruby"],
+        ).update(group_cn="")
+        self._set_group_cn("cache-test-members")
+
+    def _set_group_cn(self, group_cn: str) -> None:
+        MembershipType.objects.update_or_create(
+            code="cache_test_type",
+            defaults={
+                "name": "Cache test",
+                "group_cn": group_cn,
+                "category_id": "individual",
+                "sort_order": 5,
+                "enabled": True,
+            },
+        )
+
+    def test_second_worker_boot_skips_freeipa_once_a_sync_succeeded(self) -> None:
+        group = type("_Group", (), {"fas_group": False})()
+        with patch("core.startup.FreeIPAGroup.get", return_value=group) as get_mock:
+            ensure_membership_type_groups_exist()
+            self.assertEqual(get_mock.call_count, 1)
+
+            core.startup._membership_groups_synced = False
+            ensure_membership_type_groups_exist()
+
+        self.assertEqual(get_mock.call_count, 1)
+        self.assertTrue(core.startup._membership_groups_synced)
+
+    def test_changed_membership_group_is_synced_even_after_a_recent_sync(self) -> None:
+        group = type("_Group", (), {"fas_group": False})()
+        with patch("core.startup.FreeIPAGroup.get", return_value=group) as get_mock:
+            ensure_membership_type_groups_exist()
+
+            core.startup._membership_groups_synced = False
+            self._set_group_cn("cache-test-members-renamed")
+            ensure_membership_type_groups_exist()
+
+        self.assertEqual(get_mock.call_count, 2)
+
+    def test_failed_sync_is_not_remembered(self) -> None:
+        with (
+            patch("core.startup.FreeIPAGroup.get", side_effect=FreeIPAUnavailableError("down")),
+            patch("core.startup.time.sleep"),
+        ):
+            ensure_membership_type_groups_exist()
+
+        group = type("_Group", (), {"fas_group": False})()
+        with patch("core.startup.FreeIPAGroup.get", return_value=group) as get_mock:
+            ensure_membership_type_groups_exist()
+
+        self.assertEqual(get_mock.call_count, 1)

@@ -1,7 +1,9 @@
+import hashlib
 import logging
 import time
 
 import requests
+from django.core.cache import cache
 
 from core.freeipa.exceptions import FreeIPAUnavailableError
 from core.freeipa.group import FreeIPAGroup
@@ -22,6 +24,10 @@ def ensure_membership_type_groups_exist() -> None:
     transient FreeIPA failures. If all attempts fail, logs at ERROR level
     (alertable) and returns — startup continues, but group sync will be
     reattempted on the first incoming request.
+
+    A successful sync is remembered in the shared cache, so a worker respawned
+    by max_requests or a timeout doesn't repeat the FreeIPA round-trips (which
+    take minutes to give up on when FreeIPA is slow) before it can serve.
     """
 
     global _membership_groups_synced
@@ -30,6 +36,12 @@ def ensure_membership_type_groups_exist() -> None:
 
     group_cns = sorted(membership_type_group_cns())
     if not group_cns:
+        _membership_groups_synced = True
+        return
+
+    # Keyed by the CNs, so a changed membership-type configuration is synced anyway.
+    cache_key = f"startup-membership-groups-synced:{hashlib.sha256(','.join(group_cns).encode()).hexdigest()}"
+    if cache.get(cache_key):
         _membership_groups_synced = True
         return
 
@@ -49,6 +61,7 @@ def ensure_membership_type_groups_exist() -> None:
                     )
 
             _membership_groups_synced = True
+            cache.set(cache_key, True)
             return
         except (requests.exceptions.ConnectionError, requests.exceptions.Timeout, FreeIPAUnavailableError) as exc:
             last_exc = exc
