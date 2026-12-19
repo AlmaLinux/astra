@@ -41,7 +41,7 @@ export function useMailProgress(progressApiUrl: string, onExpired: () => void): 
   });
 
   const finished = computed(() => progress.value !== null && progress.value.state !== "running");
-  const failed = computed(() => progress.value !== null && progress.value.state === "stalled");
+  const failed = computed(() => progress.value !== null && (progress.value.state === "failed" || progress.value.state === "stalled"));
 
   let consecutiveFailures = 0;
 

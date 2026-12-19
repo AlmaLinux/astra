@@ -2056,7 +2056,12 @@ class MailRun(models.Model):
     # Everything the runner needs besides the recipient: templates, priority, attachments...
     spec = models.JSONField(default=dict)
     created_at = models.DateTimeField(auto_now_add=True)
+    # Set when the run is over, whether it completed or was given up on (see ``failure``).
     finished_at = models.DateTimeField(null=True, blank=True)
+    # Passes in a row that raised; reset by any batch that succeeds.
+    failed_passes = models.PositiveSmallIntegerField(default=0)
+    # Why the runner gave up; empty for a run that completed.
+    failure = models.CharField(max_length=255, blank=True)
     # Set once the operator has seen the outcome, so the UI stops offering it.
     acknowledged_at = models.DateTimeField(null=True, blank=True)
 

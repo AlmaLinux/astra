@@ -57,7 +57,8 @@ Once started, the number of seats, quorum, eligible group, candidates (usernames
 1. Open the election detail page and, in the Actions card, click "Start election". (The edit page offers the same action.)
 2. Review the "Start election?" preview, then click "Start election & send credentials".
 3. Wait for the progress dialog to report "Election started" and the credential emails as queued. The election opens and records every voter to email in one step; the mail runner (`process_mail_runs`, every few seconds) then queues the emails and finally writes the `election_started` audit entry. A deploy or restart only pauses it; the next tick carries on from the voters still pending, so you never need to re-trigger a start.
-4. If the dialog reports failed emails, do not ignore it. If it stays at 0% for more than a minute, check that the `astra-process-mail-runs.timer` is running (`systemctl list-timers 'astra-*'`).
+4. If the runner fails `MAIL_RUN_MAX_FAILED_PASSES` passes in a row (default 20, about two minutes), it gives up on the run: the dialog reports the delivery as stopped and an `astra.mail_run.failed` error is logged with the `run_id`. The election stays open with its credentials issued and the start is not yet recorded. Fix the cause (usually visible in the logs just before the alert), then resume with `manage.py requeue_mail_run <run_id>` (via `astra-manage.sh` in production). Only the voters still pending are emailed, credentials are not issued again, and the start is recorded when the run completes.
+5. If the dialog reports failed emails, do not ignore it. If it stays at 0% for more than a minute, check that the `astra-process-mail-runs.timer` is running (`systemctl list-timers 'astra-*'`).
 
 ### 3) Verify the election opened
 1. Open the election detail page.

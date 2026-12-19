@@ -34,12 +34,14 @@ class MailRunActive(Exception):
 
 @dataclass(frozen=True, slots=True)
 class MailRunProgress:
-    state: Literal["running", "done"]
+    state: Literal["running", "done", "failed"]
     total: int
     processed: int
     emailed: int
     skipped: int
     failures: int
+    # Why the runner gave up on a failed run.
+    failure: str = ""
 
 
 def start(
@@ -70,8 +72,14 @@ def progress_of(run: MailRun) -> MailRunProgress:
     counts = dict(run.recipients.values_list("state").annotate(n=Count("pk")))
     pending = counts.get(MailRunRecipient.State.pending, 0)
     total = sum(counts.values())
+    state: Literal["running", "done", "failed"] = "running"
+    if run.failure:
+        state = "failed"
+    elif run.finished_at is not None:
+        state = "done"
     return MailRunProgress(
-        state="running" if run.finished_at is None else "done",
+        state=state,
+        failure=run.failure,
         total=total,
         processed=total - pending,
         emailed=counts.get(MailRunRecipient.State.queued, 0),

@@ -245,13 +245,50 @@ def _process_batch(run_id: int) -> bool:
         rows = list(run.recipients.filter(state=MailRunRecipient.State.pending).order_by("pk")[:MAIL_BATCH_SIZE])
         if rows:
             _deliver_batch(run, handler, rows)
+            if run.failed_passes:
+                run.failed_passes = 0
+                run.save(update_fields=["failed_passes"])
             return True
 
         run.finished_at = timezone.now()
-        run.save(update_fields=["finished_at"])
+        run.failed_passes = 0
+        run.save(update_fields=["finished_at", "failed_passes"])
         if handler.finish is not None:
             handler.finish(run, progress_of(run))
         return True
+
+
+def _record_failed_pass(run_id: int, exc: Exception) -> None:
+    """Count a raising pass, and give up on the run once they keep coming.
+
+    A failed run is finished, which frees its kind and scope; its pending recipients stay
+    pending, so ``requeue_mail_run`` can resume it once the cause is fixed.
+    """
+    with transaction.atomic():
+        run = MailRun.objects.select_for_update().filter(pk=run_id, finished_at__isnull=True).first()
+        if run is None:
+            return
+        run.failed_passes += 1
+        update_fields = ["failed_passes"]
+        if run.failed_passes >= settings.MAIL_RUN_MAX_FAILED_PASSES:
+            run.finished_at = timezone.now()
+            run.failure = f"{type(exc).__name__}: {exc}"[:255]
+            update_fields += ["finished_at", "failure"]
+            logger.error(
+                "Mail run failed",
+                extra={
+                    "event": "astra.mail_run.failed",
+                    "component": "mail_run",
+                    "outcome": "failed",
+                    "run_id": run.pk,
+                    "run_kind": run.kind,
+                    "run_scope": run.scope,
+                    "failed_passes": run.failed_passes,
+                    "exception_type": type(exc).__name__,
+                    "pending_recipients": run.recipients.filter(state=MailRunRecipient.State.pending).count(),
+                },
+            )
+        run.save(update_fields=update_fields)
 
 
 def deliver_one_round() -> bool:
@@ -260,9 +297,10 @@ def deliver_one_round() -> bool:
     for run_id in MailRun.objects.filter(finished_at__isnull=True).order_by("pk").values_list("pk", flat=True):
         try:
             progressed |= _process_batch(run_id)
-        except Exception:
-            # Left unfinished, so the next pass retries it.
+        except Exception as exc:
+            # Retried on the next pass until the failure limit gives up on it.
             logger.exception("mail run %s: processing failed", run_id, extra=current_exception_log_fields())
+            _record_failed_pass(run_id, exc)
     return progressed
 
 

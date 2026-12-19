@@ -3,6 +3,7 @@ import json
 from unittest.mock import patch
 
 from django.core.cache import cache
+from django.core.management import call_command
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -11,12 +12,13 @@ from post_office.models import PRIORITY, Email
 from core import mail_runner, mail_runs
 from core.elections_services import election_email_spec
 from core.freeipa.user import FreeIPAUser
-from core.mail_runner import process_mail_runs
+from core.mail_runner import deliver_one_round, process_mail_runs
 from core.mail_runs import MailRunProgress
 from core.models import (
     AuditLogEntry,
     Candidate,
     Election,
+    MailRun,
     MailRunKind,
     Membership,
     MembershipType,
@@ -225,6 +227,39 @@ class ElectionStartProgressApiTests(TestCase):
         self.assertEqual(self.election.status, Election.Status.open)
         progress = mail_runs.read(scope=str(self.election.id), kind=MailRunKind.election_start)
         self.assertEqual((progress.state, progress.processed), ("running", 0))
+
+
+    @override_settings(MAIL_RUN_MAX_FAILED_PASSES=2)
+    def test_a_failed_start_is_requeued_without_issuing_credentials_again(self) -> None:
+        self._start(deliver=False)
+        credentials = set(VotingCredential.objects.filter(election=self.election).values_list("public_id", flat=True))
+
+        with (
+            patch_freeipa_users(*self.users),
+            patch("core.mail_runner._deliver_batch", side_effect=RuntimeError("delivery exploded")),
+            self.assertLogs("core.mail_runner", level="ERROR"),
+        ):
+            # One pass per timer tick.
+            deliver_one_round()
+            deliver_one_round()
+
+        failed = mail_runs.read(scope=str(self.election.id), kind=MailRunKind.election_start)
+        self.assertEqual(failed.state, "failed")
+        self.election.refresh_from_db()
+        self.assertEqual(self.election.status, Election.Status.open)
+        self.assertEqual(self._started_entries(), 0)
+
+        run_id = MailRun.objects.get(kind=MailRunKind.election_start).pk
+        with patch_freeipa_users(*self.users), patch("core.freeipa.user.FreeIPAUser.warm_user_cache"):
+            call_command("requeue_mail_run", run_id)
+            process_mail_runs()
+
+        self.assertEqual(mail_runs.read(scope=str(self.election.id), kind=MailRunKind.election_start).state, "done")
+        self.assertEqual(
+            set(VotingCredential.objects.filter(election=self.election).values_list("public_id", flat=True)),
+            credentials,
+        )
+        self.assertEqual(self._started_entries(), 1)
 
 
 class ElectionReminderProgressApiTests(TestCase):

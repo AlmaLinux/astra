@@ -4,7 +4,8 @@ from unittest.mock import patch
 
 from django.conf import settings
 from django.core.management import call_command
-from django.test import TestCase
+from django.core.management.base import CommandError
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 from post_office.models import PRIORITY, Email
@@ -155,6 +156,82 @@ class MailRunDeliveryTests(TestCase):
 
         self.assertEqual(mail_runs.read(scope="fine", kind=MailRunKind.send_mail).state, "done")
         self.assertEqual(mail_runs.read(scope="broken", kind=MailRunKind.send_mail).state, "running")
+
+
+@override_settings(MAIL_RUN_MAX_FAILED_PASSES=3)
+class MailRunFailureTests(TestCase):
+    """A run that keeps failing ends up failed instead of retrying (and blocking its scope) forever."""
+
+    def test_a_run_that_always_fails_is_failed_after_the_limit_and_alerts_once(self) -> None:
+        run = _start_send_mail(["a@example.com"])
+
+        with (
+            patch("core.mail_runner._deliver_batch", side_effect=RuntimeError("boom")),
+            self.assertLogs("core.mail_runner", level="ERROR") as logs,
+        ):
+            for _ in range(5):
+                deliver_one_round()
+
+        alerts = [record for record in logs.records if getattr(record, "event", "") == "astra.mail_run.failed"]
+        self.assertEqual(len(alerts), 1)
+        self.assertEqual(alerts[0].run_id, run.pk)
+        progress = mail_runs.read(scope="operator", kind=MailRunKind.send_mail)
+        self.assertEqual((progress.state, progress.failure), ("failed", "RuntimeError: boom"))
+
+    def test_a_failed_run_releases_its_scope_for_a_new_run(self) -> None:
+        _start_send_mail(["a@example.com"])
+        with (
+            patch("core.mail_runner._deliver_batch", side_effect=RuntimeError("boom")),
+            self.assertLogs("core.mail_runner", level="ERROR"),
+        ):
+            for _ in range(3):
+                deliver_one_round()
+
+        _start_send_mail(["b@example.com"])
+
+        self.assertEqual(MailRun.objects.count(), 2)
+
+    def test_a_successful_batch_resets_the_failure_count(self) -> None:
+        _start_send_mail([f"user{index}@example.com" for index in range(30)])
+        real_deliver_batch = mail_runner._deliver_batch
+        calls = 0
+
+        def fail_two_of_every_three(*args: object) -> None:
+            nonlocal calls
+            calls += 1
+            if calls % 3 != 0:
+                raise RuntimeError("transient")
+            real_deliver_batch(*args)
+
+        with (
+            patch("core.mail_runner._deliver_batch", side_effect=fail_two_of_every_three),
+            self.assertLogs("core.mail_runner", level="ERROR"),
+        ):
+            for _ in range(9):
+                deliver_one_round()
+
+        self.assertEqual(mail_runs.read(scope="operator", kind=MailRunKind.send_mail).state, "running")
+
+    def test_a_failed_run_can_be_requeued_and_resumes_where_it_stopped(self) -> None:
+        run = _start_send_mail(["a@example.com", "b@example.com"])
+        with (
+            patch("core.mail_runner._deliver_batch", side_effect=RuntimeError("boom")),
+            self.assertLogs("core.mail_runner", level="ERROR"),
+        ):
+            for _ in range(3):
+                deliver_one_round()
+
+        call_command("requeue_mail_run", run.pk)
+        process_mail_runs()
+
+        progress = mail_runs.read(scope="operator", kind=MailRunKind.send_mail)
+        self.assertEqual((progress.state, progress.emailed, progress.failure), ("done", 2, ""))
+
+    def test_requeueing_is_refused_for_a_run_that_has_not_failed(self) -> None:
+        run = _start_send_mail(["a@example.com"])
+
+        with self.assertRaises(CommandError):
+            call_command("requeue_mail_run", run.pk)
 
 
 class MailRunLifecycleTests(TestCase):

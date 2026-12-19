@@ -52,6 +52,21 @@ describe("useMailProgress", () => {
     expect(progress.value?.processed).toBe(2);
   });
 
+  it("stops polling and enables Continue when the runner gave up on the run", async () => {
+    const gaveUp: MailProgress = { ...running, state: "failed", failure: "RuntimeError: boom" };
+    const fetchMock = vi.fn().mockResolvedValue(ok(gaveUp));
+    vi.stubGlobal("fetch", fetchMock);
+    const { track, finished, failed } = useMailProgress("/api/v1/mail-progress", vi.fn());
+
+    track(running);
+    await advance(1000);
+    await advance(60_000);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(finished.value).toBe(true);
+    expect(failed.value).toBe(true);
+  });
+
   it("backs off on server errors and gives up after a few minutes of failures", async () => {
     const fetchMock = vi.fn().mockResolvedValue(failure(500, "Boom"));
     vi.stubGlobal("fetch", fetchMock);

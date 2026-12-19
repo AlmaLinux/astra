@@ -3,7 +3,7 @@ import { computed } from "vue";
 
 import VueModal from "../shared/components/VueModal.vue";
 import { plural } from "../shared/plural";
-import type { MailProgress } from "./types";
+import { mailProgressWarning, type MailProgress } from "./types";
 
 const props = defineProps<{
   progress: MailProgress;
@@ -21,6 +21,7 @@ const props = defineProps<{
 defineEmits<{ continue: [] }>();
 
 const unitLabel = computed(() => plural(props.progress.total, props.unit ?? "email"));
+const warning = computed(() => mailProgressWarning(props.progress));
 </script>
 
 <template>
@@ -48,7 +49,7 @@ const unitLabel = computed(() => plural(props.progress.total, props.unit ?? "ema
       <span v-if="progress.failures > 0" class="text-danger">&middot; {{ progress.failures }} failed</span>
     </p>
 
-    <p v-if="progress.message" class="alert alert-warning mt-3 mb-0" role="alert">{{ progress.message }}</p>
+    <p v-if="warning" class="alert alert-warning mt-3 mb-0" role="alert">{{ warning }}</p>
     <template #footer>
       <button
         data-mail-progress-continue

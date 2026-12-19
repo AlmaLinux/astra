@@ -921,6 +921,10 @@ EMAIL_BACKEND = 'post_office.EmailBackend'
 # that queued it, older than this.
 MAIL_RETENTION_DAYS = _env_int("MAIL_RETENTION_DAYS", default=500)
 
+# A bulk mail run whose passes raise this many times in a row (one pass every few seconds) is
+# marked failed, which alerts and frees its kind and scope for a new run.
+MAIL_RUN_MAX_FAILED_PASSES = _env_int("MAIL_RUN_MAX_FAILED_PASSES", default=20)
+
 # Configure post_office delivery backends.
 # - DEBUG: deliver immediately via SMTP to Mailpit.
 # - non-DEBUG: default delivery backend is AWS SES (django-ses); delivery still

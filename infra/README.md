@@ -294,7 +294,10 @@ restarting or crash-looping instance doesn't stop the jobs.
 
 `process_mail_runs` renders the emails of bulk runs (Send Mail, election start and reminders, invitation
 resends) into the mail queue that `send_queued_mail` then delivers. Runs are stored in the database, so a
-deploy or crash only pauses one: the next tick carries on from the recipients still pending. Without this
+deploy or crash only pauses one: the next tick carries on from the recipients still pending. A run whose passes
+fail `MAIL_RUN_MAX_FAILED_PASSES` times in a row (default 20) is marked failed and logs an
+`astra.mail_run.failed` error with its `run_id`; after fixing the cause, resume it with
+`sudo /usr/local/bin/astra-manage.sh requeue_mail_run <run_id>`. Without this
 timer a bulk run never starts, and the progress dialog stays at 0%. On an existing host install it by hand:
 
 ```bash
