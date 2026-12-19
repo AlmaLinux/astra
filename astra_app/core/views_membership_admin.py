@@ -19,7 +19,7 @@ from django.views.decorators.http import require_safe
 
 from core.country_codes import country_code_status_from_user_data
 from core.freeipa.user import FreeIPAUser
-from core.membership import visible_committee_membership_requests
+from core.membership import expiring_soon_cutoff, visible_committee_membership_requests
 from core.membership_dues import payable_dues_usd
 from core.membership_minutes import build_minutes_data
 from core.membership_response_display import membership_request_response_items
@@ -569,9 +569,8 @@ def stats_membership_summary_api(request: HttpRequest) -> HttpResponse:
                     live_users_by_username=users_by_username,
                 )
             ),
-            "expiring_soon_90_days": active_memberships.filter(
-                expires_at__lte=now + datetime.timedelta(days=90)
-            ).count(),
+            "expiring_soon": active_memberships.filter(expires_at__lte=expiring_soon_cutoff(now=now)).count(),
+            "expiring_soon_days": settings.MEMBERSHIP_EXPIRING_SOON_DAYS,
             "active_org_sponsorships": len(active_org_ids),
         }
 

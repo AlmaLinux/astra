@@ -1,4 +1,3 @@
-import datetime
 import logging
 import math
 from typing import override
@@ -10,7 +9,7 @@ from django.utils import timezone
 from core import signals as astra_signals
 from core.freeipa.user import FreeIPAUser
 from core.logging_extras import current_exception_log_fields
-from core.membership import get_expiring_memberships, memberships_with_open_request
+from core.membership import get_expiring_memberships, memberships_with_open_request, whole_days_left
 from core.membership_notifications import (
     log_membership_notification_outcome,
     send_membership_notification,
@@ -40,7 +39,7 @@ class Command(BaseCommand):
             dry_run,
         )
 
-        today_utc = timezone.now().astimezone(datetime.UTC).date()
+        now = timezone.now()
 
         NUMBER_OF_SCHEDULED_NOTIFICATIONS = 7
         schedule_days = [
@@ -56,7 +55,7 @@ class Command(BaseCommand):
         failed = 0
         due_memberships: list[tuple[Membership, int]] = []
         for membership in expiring_memberships:
-            days_until = (membership.expires_at.astimezone(datetime.UTC).date() - today_utc).days
+            days_until = whole_days_left(membership.expires_at, now=now)
             if days_until not in schedule_days:
                 continue
             if membership.pk not in with_open_request:

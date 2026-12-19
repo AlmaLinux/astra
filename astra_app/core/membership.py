@@ -691,6 +691,18 @@ def expiring_soon_cutoff(*, now: datetime.datetime | None = None) -> datetime.da
     return datetime.datetime.combine(last_day, datetime.time.max, tzinfo=datetime.UTC)
 
 
+def whole_days_left(expires_at: datetime.datetime, *, now: datetime.datetime | None = None) -> int:
+    """UTC calendar days from today to *expires_at*, as the expiration emails count them.
+
+    Never negative: a membership held past its end by an open renewal request is
+    still in force, so it has 0 days left rather than having "expired".
+    """
+
+    reference = now if now is not None else timezone.now()
+    days = (expires_at.astimezone(datetime.UTC).date() - reference.astimezone(datetime.UTC).date()).days
+    return max(days, 0)
+
+
 def get_expiring_memberships(*, days: int = 0) -> list[Membership]:
     """Return all active memberships expiring within the specified days (default 0)."""
 

@@ -1,6 +1,5 @@
 import datetime
 
-from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.http import HttpRequest, HttpResponse, JsonResponse
@@ -10,7 +9,7 @@ from django.views.decorators.http import require_safe
 
 from core.form_payloads import form_errors_response
 from core.forms_membership import MembershipUpdateExpiryForm
-from core.membership import terminate_membership
+from core.membership import expiring_soon_cutoff, terminate_membership, whole_days_left
 from core.membership_constants import MembershipCategoryCode
 from core.membership_dues import change_membership_dues, effective_dues_usd, parse_dues_usd, payable_dues_usd
 from core.models import Membership, MembershipLog, Note
@@ -77,7 +76,7 @@ def _build_membership_sponsor_rows(*, q: str) -> tuple[int, list[dict[str, objec
     dues_reasons = _load_dues_reasons(active_sponsorships)
 
     now = timezone.now()
-    warning_days = settings.MEMBERSHIP_EXPIRING_SOON_DAYS
+    expiring_soon_by = expiring_soon_cutoff(now=now)
     normalized_query = q.strip().lower()
     total = 0
     rows: list[dict[str, object]] = []
@@ -89,8 +88,6 @@ def _build_membership_sponsor_rows(*, q: str) -> tuple[int, list[dict[str, objec
 
         rep_username = organization.representative
         rep_fullname = representative_full_names.get(rep_username.lower(), "")
-
-        days_left = (membership.expires_at - now).days
 
         row = {
             "membership_id": membership.pk,
@@ -105,8 +102,8 @@ def _build_membership_sponsor_rows(*, q: str) -> tuple[int, list[dict[str, objec
             "sponsorship_level": membership.membership_type.name,
             "dues_usd": effective_dues_usd(membership),
             "dues_reason": dues_reasons.get(membership.pk),
-            "days_left": days_left,
-            "is_expiring_soon": days_left <= warning_days,
+            "days_left": whole_days_left(membership.expires_at, now=now),
+            "is_expiring_soon": membership.expires_at <= expiring_soon_by,
             "expires_at": membership.expires_at.isoformat(),
         }
         if normalized_query:

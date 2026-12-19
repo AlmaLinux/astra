@@ -6,6 +6,7 @@ import SearchInput from "../../shared/components/SearchInput.vue";
 import TableBase from "../../shared/components/TableBase.vue";
 import { formatDateInputValue } from "../../shared/dateFormatting";
 import { formatUsd } from "../../shared/membershipPresentation";
+import { plural } from "../../shared/plural";
 import { organizationDetailUrl, userProfileUrl } from "../../shared/urlTemplates";
 import { userLabel } from "../../shared/userLabel";
 import type { SponsorRow } from "../types";
@@ -63,7 +64,7 @@ function asRow(row: unknown): SponsorRow {
 }
 
 function expiresText(row: SponsorRow): string {
-  return `${formatDateInputValue(row.expires_at)} (${row.days_left} days left)`;
+  return `${formatDateInputValue(row.expires_at)} (${row.days_left} ${plural(row.days_left, "day")} left)`;
 }
 
 function representativeHref(row: SponsorRow): string {

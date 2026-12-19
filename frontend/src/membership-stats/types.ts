@@ -66,7 +66,8 @@ export interface SummaryData {
   active_org_sponsorships: number;
   pending_requests: number;
   on_hold_requests: number;
-  expiring_soon_90_days: number;
+  expiring_soon: number;
+  expiring_soon_days: number;
   approval_time: ApprovalTimeStats;
   retention_cohort_12m: RetentionCohortSummary;
 }

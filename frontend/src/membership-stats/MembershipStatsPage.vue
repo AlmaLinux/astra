@@ -575,10 +575,10 @@ function hasRetentionCohortRows(): boolean {
         <div class="info-box">
           <span class="info-box-icon text-bg-danger"><i class="fas fa-calendar-times"></i></span>
           <div class="info-box-content">
-            <span class="info-box-text">Expiring (≤ 90 days)</span>
-            <span class="info-box-number" data-stat-key="expiring_soon_90_days">
+            <span class="info-box-text">Expiring<template v-if="stats.summary.value"> (≤ {{ stats.summary.value.expiring_soon_days }} days)</template></span>
+            <span class="info-box-number" data-stat-key="expiring_soon">
               <span v-if="!stats.summary.value" class="spinner-border spinner-border-sm" role="status" aria-hidden="true" />
-              <template v-else>{{ stats.summary.value.expiring_soon_90_days }}</template>
+              <template v-else>{{ stats.summary.value.expiring_soon }}</template>
             </span>
           </div>
         </div>

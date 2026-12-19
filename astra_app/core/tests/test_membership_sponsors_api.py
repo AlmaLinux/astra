@@ -54,6 +54,9 @@ class MembershipSponsorsApiTests(TestCase):
             },
         )
 
+    def _committee_reviewer(self) -> FreeIPAUser:
+        return self._reviewer_user(groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP])
+
     def _datatables_query(self, *, start: int = 0, length: int = 25) -> dict[str, str]:
         return {
             "draw": "3",
@@ -152,6 +155,69 @@ class MembershipSponsorsApiTests(TestCase):
         self.assertEqual(second["representative"], {"username": "repfallback", "full_name": ""})
         self.assertFalse(second["is_expiring_soon"])
         self.assertEqual(second["expires_at"], "2099-01-01T00:00:00+00:00")
+
+    @override_settings(MEMBERSHIP_EXPIRING_SOON_DAYS=90)
+    def test_sponsor_days_left_and_expiring_soon_use_whole_utc_days(self) -> None:
+        self._grant_membership_permission()
+        login_as_freeipa(self.client, "reviewer")
+        frozen_now = datetime.datetime(2026, 2, 1, 10, 0, 0, tzinfo=datetime.UTC)
+        today = frozen_now.date()
+        # Imported memberships expire at midnight UTC, not 23:59:59.
+        for name, days_ahead in (("Five", 5), ("Edge", 90), ("Beyond", 91)):
+            org = Organization.objects.create(name=name, representative=f"rep{name.lower()}")
+            Membership.objects.create(
+                target_organization=org,
+                membership_type_id="sponsor-standard",
+                expires_at=datetime.datetime.combine(
+                    today + datetime.timedelta(days=days_ahead), datetime.time.min, tzinfo=datetime.UTC
+                ),
+            )
+
+        with patch("django.utils.timezone.now", autospec=True, return_value=frozen_now):
+            with patch("core.freeipa.user.FreeIPAUser.find_lightweight_by_usernames", return_value={}):
+                with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_reviewer()):
+                    response = self.client.get(
+                        reverse("api-membership-sponsors"),
+                        data=self._datatables_query(),
+                        HTTP_ACCEPT="application/json",
+                    )
+
+        self.assertEqual(response.status_code, 200)
+        rows = {row["organization"]["name"]: row for row in response.json()["data"]}
+        self.assertEqual(rows["Five"]["days_left"], 5)
+        self.assertTrue(rows["Five"]["is_expiring_soon"])
+        self.assertTrue(rows["Edge"]["is_expiring_soon"])
+        self.assertEqual(rows["Beyond"]["days_left"], 91)
+        self.assertFalse(rows["Beyond"]["is_expiring_soon"])
+
+    def test_sponsor_held_past_its_end_by_an_open_renewal_has_zero_days_left(self) -> None:
+        from core.models import MembershipRequest
+
+        self._grant_membership_permission()
+        login_as_freeipa(self.client, "reviewer")
+        org = Organization.objects.create(name="Held", representative="repheld")
+        Membership.objects.create(
+            target_organization=org,
+            membership_type_id="sponsor-standard",
+            expires_at=timezone.now() - datetime.timedelta(days=3),
+        )
+        MembershipRequest.objects.create(
+            requested_organization=org,
+            membership_type_id="sponsor-standard",
+            status=MembershipRequest.Status.pending,
+        )
+
+        with patch("core.freeipa.user.FreeIPAUser.find_lightweight_by_usernames", return_value={}):
+            with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_reviewer()):
+                response = self.client.get(
+                    reverse("api-membership-sponsors"),
+                    data=self._datatables_query(),
+                    HTTP_ACCEPT="application/json",
+                )
+
+        row = response.json()["data"][0]
+        self.assertEqual(row["days_left"], 0)
+        self.assertTrue(row["is_expiring_soon"])
 
     def test_membership_sponsors_api_returns_dues_and_latest_adjustment_reason(self) -> None:
         from core.membership_dues import change_membership_dues

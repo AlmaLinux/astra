@@ -1195,6 +1195,42 @@ class MembershipStatsDashboardTests(TestCase):
         # Covered by MembershipStatsSplitApiTests which validates all 4 split endpoint shapes.
         pass
 
+    @override_settings(MEMBERSHIP_EXPIRING_SOON_DAYS=30)
+    def test_summary_expiring_soon_follows_the_configured_window(self) -> None:
+        cache.clear()
+        MembershipTypeCategory.objects.update_or_create(
+            name="individual",
+            defaults={"is_individual": True, "is_organization": False, "sort_order": 0},
+        )
+        MembershipType.objects.update_or_create(
+            code="individual",
+            defaults={
+                "name": "Individual",
+                "group_cn": "almalinux-individual",
+                "category_id": "individual",
+                "sort_order": 0,
+                "enabled": True,
+            },
+        )
+        now = timezone.now()
+        Membership.objects.create(
+            target_username="soon", membership_type_id="individual", expires_at=now + datetime.timedelta(days=20)
+        )
+        Membership.objects.create(
+            target_username="later", membership_type_id="individual", expires_at=now + datetime.timedelta(days=60)
+        )
+
+        self._grant_membership_stats_permission()
+        login_as_freeipa(self.client, "reviewer")
+        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer_user()):
+            with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
+                response = self.client.get(reverse("api-stats-membership-summary-detail"))
+
+        self.assertEqual(response.status_code, 200)
+        summary = response.json()["summary"]
+        self.assertEqual(summary["expiring_soon"], 1)
+        self.assertEqual(summary["expiring_soon_days"], 30)
+
     def test_membership_stats_data_ignores_profile_privacy_for_aggregated_counts(self) -> None:
         cache.clear()
 

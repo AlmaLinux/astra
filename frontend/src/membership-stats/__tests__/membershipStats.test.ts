@@ -34,7 +34,8 @@ const SUMMARY_PAYLOAD = {
     active_org_sponsorships: 12,
     pending_requests: 3,
     on_hold_requests: 1,
-    expiring_soon_90_days: 5,
+    expiring_soon: 5,
+    expiring_soon_days: 90,
     approval_time: {
       mean_hours: 48,
       median_hours: 36,
@@ -203,6 +204,8 @@ describe("MembershipStatsPage", () => {
     expect(wrapper.text()).toContain("87");
     expect(wrapper.text()).toContain("12");
     expect(wrapper.text()).toContain("3");
+    expect(wrapper.text()).toContain("Expiring (≤ 90 days)");
+    expect(wrapper.get('[data-stat-key="expiring_soon"]').text()).toBe("5");
   });
 
   it("shows the retention empty state copy instead of a blank chart shell", async () => {
