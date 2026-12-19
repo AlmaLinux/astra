@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from typing import Literal
 
 from django.core.cache import cache
@@ -125,13 +126,21 @@ class FreeIPAFASAgreement(_FreeIPAClientMixin):
         return items
 
     @classmethod
-    def get(cls, cn: str) -> FreeIPAFASAgreement | None:
+    def get(cls, cn: str, *, before_fetch: Callable[[], None] | None = None) -> FreeIPAFASAgreement | None:
+        """The agreement, or None if FreeIPA has none (or the lookup failed).
+
+        `before_fetch` runs only when FreeIPA is about to be called, so callers can charge a
+        budget for real lookups and not for cache hits. An exception it raises propagates.
+        """
         cache_key = _agreement_cache_key(cn)
         cached = cache.get(cache_key)
         if cached == _MISSING:
             return None
         if cached is not None:
             return cls(cn, cached)
+
+        if before_fetch is not None:
+            before_fetch()
 
         def show(client: ClientMeta) -> object:
             # Unknown cns are routine on the public agreement page, not an error to log or retry.

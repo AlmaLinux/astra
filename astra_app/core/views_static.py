@@ -45,16 +45,31 @@ def robots_txt(_request: HttpRequest) -> HttpResponse:
     return HttpResponse("User-agent: *\nDisallow: /\n", content_type="text/plain")
 
 
+class _LookupRefused(Exception):
+    """Raised from `FreeIPAFASAgreement.get`'s `before_fetch` hook to answer with `response` instead."""
+
+    def __init__(self, response: HttpResponse) -> None:
+        super().__init__()
+        self.response = response
+
+
 @require_GET
 def agreement_detail(request: HttpRequest, cn: str) -> HttpResponse:
-    # Public, and every unknown cn is a FreeIPA lookup.
-    cost_error = freeipa_cost_budget_error(
-        request, endpoint="agreement-detail", message="Too many requests. Please try again later.", site_wide_ceiling=True
-    )
-    if cost_error is not None:
-        return HttpResponse(cost_error[1], status=cost_error[0], content_type="text/plain")
+    def charge_lookup() -> None:
+        # Public, and every unknown cn is a FreeIPA lookup; cached ones cost nothing, so aren't charged.
+        cost_error = freeipa_cost_budget_error(
+            request,
+            endpoint="agreement-detail",
+            message="Too many requests. Please try again later.",
+            site_wide_ceiling=True,
+        )
+        if cost_error is not None:
+            raise _LookupRefused(HttpResponse(cost_error[1], status=cost_error[0], content_type="text/plain"))
 
-    agreement = FreeIPAFASAgreement.get(cn)
+    try:
+        agreement = FreeIPAFASAgreement.get(cn, before_fetch=charge_lookup)
+    except _LookupRefused as refused:
+        return refused.response
     if not agreement or not agreement.enabled:
         raise Http404("Agreement not found.")
 

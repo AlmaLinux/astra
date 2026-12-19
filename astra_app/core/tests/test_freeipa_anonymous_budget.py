@@ -1,6 +1,7 @@
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from django.core.cache import cache
 from django.test import Client, TestCase, override_settings
@@ -8,6 +9,15 @@ from django.urls import reverse
 from python_freeipa import exceptions
 
 from core.freeipa.agreement import FreeIPAFASAgreement
+
+
+def _no_such_agreement() -> AbstractContextManager[MagicMock]:
+    """FreeIPA answers every `fasagreement_show` with NotFound; the mock counts the lookups."""
+    return patch(
+        "core.freeipa.agreement.FreeIPAFASAgreement._rpc",
+        autospec=True,
+        side_effect=exceptions.NotFound("no such agreement", 404),
+    )
 
 
 @override_settings(TRUSTED_PROXY_HOPS=0, AUTH_RATE_LIMIT_FREEIPA_CLIENT_LIMIT=3)
@@ -112,7 +122,7 @@ class AnonymousFreeIPAClientBudgetTests(TestCase):
             )
 
     def test_agreement_pages_with_rotating_cns(self) -> None:
-        with patch("core.views_static.FreeIPAFASAgreement.get", autospec=True, return_value=None) as lookup:
+        with _no_such_agreement() as lookup:
             self._assert_fourth_distinct_request_is_refused(
                 lambda client, index: client.get(reverse("agreement-detail", kwargs={"cn": f"cn{index}"})).status_code,
                 lookup,
@@ -127,7 +137,7 @@ class AnonymousFreeIPAClientBudgetTests(TestCase):
                 side_effect=exceptions.InvalidSessionPassword("bad", 401),
             ),
             patch("core.views_auth.find_user_for_password_reset", autospec=True, return_value=None),
-            patch("core.views_static.FreeIPAFASAgreement.get", autospec=True, return_value=None) as agreement_get,
+            _no_such_agreement() as agreement_get,
         ):
             client.post(reverse("login"), data={"username": "alice", "password": "guess"})
             client.post(reverse("password-reset"), data={"username_or_email": "bob"})
@@ -138,7 +148,7 @@ class AnonymousFreeIPAClientBudgetTests(TestCase):
         self.assertEqual(agreement_get.call_count, 1)
 
     def test_another_client_keeps_its_own_budget(self) -> None:
-        with patch("core.views_static.FreeIPAFASAgreement.get", autospec=True, return_value=None):
+        with _no_such_agreement():
             for index in range(3):
                 Client().get(reverse("agreement-detail", kwargs={"cn": f"cn{index}"}), REMOTE_ADDR="198.51.100.1")
             refused = Client().get(reverse("agreement-detail", kwargs={"cn": "x"}), REMOTE_ADDR="198.51.100.1")
@@ -157,7 +167,7 @@ class AnonymousFreeIPAGlobalCeilingTests(TestCase):
         cache.clear()
 
     def test_agreement_pages_are_capped_across_clients(self) -> None:
-        with patch("core.views_static.FreeIPAFASAgreement.get", autospec=True, return_value=None) as lookup:
+        with _no_such_agreement() as lookup:
             statuses = [
                 Client().get(reverse("agreement-detail", kwargs={"cn": f"cn{index}"}), REMOTE_ADDR=f"198.51.100.{index}").status_code
                 for index in range(1, 4)
@@ -181,6 +191,22 @@ class AnonymousFreeIPAGlobalCeilingTests(TestCase):
 
         self.assertEqual(statuses, [302, 302, 429])
         self.assertEqual(lookup.call_count, 2)
+
+    @override_settings(AUTH_RATE_LIMIT_FREEIPA_CLIENT_LIMIT=1)
+    def test_cached_agreement_views_do_not_spend_the_budgets_but_a_lookup_does(self) -> None:
+        url = reverse("agreement-detail", kwargs={"cn": "coc"})
+        data = {"cn": ["coc"], "description": ["Be nice"], "ipaenabledflag": ["TRUE"]}
+        rpc = patch("core.freeipa.agreement.FreeIPAFASAgreement._rpc", autospec=True, return_value={"result": data})
+        with rpc as show:
+            statuses = [Client().get(url, REMOTE_ADDR="198.51.100.1").status_code for _ in range(5)]
+            # The cold lookup spent the client's only charge; the cached views did not need one.
+            other_cn = Client().get(
+                reverse("agreement-detail", kwargs={"cn": "other"}), REMOTE_ADDR="198.51.100.1"
+            ).status_code
+
+        self.assertEqual(statuses, [200] * 5)
+        self.assertEqual(other_cn, 429)
+        self.assertEqual(show.call_count, 1)
 
     def test_login_is_never_capped_globally(self) -> None:
         with patch(
