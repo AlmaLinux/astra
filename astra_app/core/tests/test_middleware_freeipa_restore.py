@@ -1,10 +1,11 @@
 
+import re
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.contrib.auth.models import AnonymousUser
 from django.contrib.sessions.middleware import SessionMiddleware
-from django.http import HttpResponse
+from django.http import HttpResponse, HttpResponseRedirect
 from django.test import RequestFactory, TestCase, override_settings
 from django.utils import timezone
 from django.utils.functional import SimpleLazyObject
@@ -316,15 +317,6 @@ class FreeIPAMiddlewareRestoreTests(TestCase):
             mocked_info.call_args.args[0] % atoms,
             '198.51.100.14 - alice [14/Mar/2026:19:30:00 +0000] "GET /organizations/?q=alma HTTP/1.1" 201 2 "https://accounts.almalinux.org/" "pytest-agent"',
         )
-        self.assertEqual(atoms["m"], "GET")
-        self.assertEqual(atoms["U"], "/organizations/")
-        self.assertEqual(atoms["q"], "q=alma")
-        self.assertEqual(atoms["s"], 201)
-        self.assertEqual(atoms["b"], "2")
-        self.assertEqual(atoms["{host}i"], "testserver")
-        self.assertEqual(atoms["{user-agent}i"], "pytest-agent")
-        self.assertEqual(atoms["{http_user_agent}e"], "pytest-agent")
-        self.assertIn("{wsgi.multiprocess}e", atoms)
         extra = mocked_info.call_args.kwargs["extra"]
         self.assertEqual(extra["event"], "astra.http.access")
         self.assertEqual(extra["component"], "http")
@@ -400,7 +392,6 @@ class FreeIPAMiddlewareRestoreTests(TestCase):
 
         atoms = mocked_info.call_args.args[1]
         extra = mocked_info.call_args.kwargs["extra"]
-        self.assertEqual(atoms["q"], "token=[redacted]&foo=bar")
         self.assertIn("token=[redacted]", atoms["r"])
         self.assertEqual(extra["request_query"], "token=[redacted]&foo=bar")
         self.assertNotIn("secret-reset-token", atoms["r"])
@@ -434,7 +425,6 @@ class FreeIPAMiddlewareRestoreTests(TestCase):
 
         atoms = mocked_info.call_args.args[1]
         extra = mocked_info.call_args.kwargs["extra"]
-        self.assertEqual(atoms["q"], "token=[redacted]&foo=bar")
         self.assertIn("token=[redacted]", atoms["r"])
         self.assertEqual(extra["request_query"], "token=[redacted]&foo=bar")
         self.assertNotIn("secret-settings-token", atoms["r"])
@@ -477,6 +467,31 @@ class FreeIPAMiddlewareRestoreTests(TestCase):
 
         logged = str(mocked_info.call_args)
         for secret in ("next-token", "next-invite"):
+            with self.subTest(secret=secret):
+                self.assertNotIn(secret, logged)
+
+    def test_structured_access_log_atoms_hold_only_what_the_template_needs(self):
+        # Sentry exports every log argument, so anything beyond the template (the WSGI environ,
+        # which under runserver includes the process environment; response headers such as a
+        # Location carrying a login `next`) is a leak waiting to happen.
+        request = RequestFactory().get(
+            "/settings/emails/validate/?token=loc-secret",
+            SECRET_KEY="env-secret",
+            HTTP_X_API_KEY="api-secret",
+            REMOTE_ADDR="198.51.100.22",
+        )
+        request.user = AnonymousUser()
+
+        def redirect_view(_req: object) -> HttpResponse:
+            return HttpResponseRedirect("/login/?next=/settings/emails/validate/?token=loc-secret")
+
+        with patch("core.middleware.access_logger.info", autospec=True) as mocked_info:
+            StructuredAccessLogMiddleware(redirect_view)(request)
+
+        template, atoms = mocked_info.call_args.args
+        self.assertEqual(set(atoms), set(re.findall(r"%\(([^)]+)\)", template)))
+        logged = str(mocked_info.call_args)
+        for secret in ("env-secret", "api-secret", "loc-secret"):
             with self.subTest(secret=secret):
                 self.assertNotIn(secret, logged)
 

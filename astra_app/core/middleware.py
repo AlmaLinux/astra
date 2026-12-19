@@ -1,5 +1,4 @@
 import logging
-import os
 import time
 from zoneinfo import ZoneInfo
 
@@ -30,9 +29,9 @@ from core.views_utils import get_username, json_error, try_get_username_from_use
 logger = logging.getLogger(__name__)
 access_logger = logging.getLogger("astra.access")
 _ACCESS_LOG_TEMPLATE = '%({x-forwarded-for}i)s %(l)s %(u)s %(t)s "%(r)s" %(s)s %(b)s "%(f)s" "%(a)s"'
-# Every access-log argument is shipped to Sentry Logs, so headers that carry sessions or
-# credentials stay out of the atoms.
-_CREDENTIAL_META_KEYS = frozenset({"HTTP_COOKIE", "HTTP_AUTHORIZATION", "HTTP_PROXY_AUTHORIZATION", "HTTP_X_CSRFTOKEN"})
+# Every access-log argument is shipped to Sentry Logs, so the atoms are an allow-list of exactly
+# what the template references. Copying the WSGI environ (which under runserver includes the process
+# environment) or response headers (a login redirect's Location) would export secrets.
 
 
 def _should_skip_access_log(request_path: str) -> bool:
@@ -73,71 +72,18 @@ def _build_access_log_atoms(
     referer = redact_url_secrets(str(request.META.get("HTTP_REFERER") or "-"))
     user_agent = str(request.META.get("HTTP_USER_AGENT") or "-")
     remote_host = client_ip or "-"
-    auth_user = user_id or "-"
-    timestamp = _format_access_log_timestamp()
-    bytes_sent = _response_body_size(response)
 
-    duration_seconds = float(request.META.get("astra.duration_seconds", 0.0) or 0.0)
-    duration_us = int(round(duration_seconds * 1_000_000))
-
-    atoms: dict[str, object] = {
-        "h": remote_host,
+    return {
         "l": "-",
-        "u": auth_user,
-        "t": timestamp,
+        "u": user_id or "-",
+        "t": _format_access_log_timestamp(),
         "r": request_line,
         "s": status_code,
-        "b": bytes_sent,
-        "B": bytes_sent,
+        "b": _response_body_size(response),
         "f": referer,
         "a": user_agent,
-        "m": request.method,
-        "U": request_path,
-        "q": query_string,
-        "H": "HTTP/1.1",
-        "M": int(round(duration_seconds * 1000)),
-        "D": duration_us,
-        "L": f"{duration_seconds:.6f}",
-        "T": int(duration_seconds),
-        "p": f"<{os.getpid()}>",
         "{x-forwarded-for}i": str(request.META.get("HTTP_X_FORWARDED_FOR") or remote_host),
     }
-
-    for key, value in request.META.items():
-        key_str = str(key)
-        if key_str in _CREDENTIAL_META_KEYS:
-            continue
-        key_lower = key_str.lower()
-        # PATH_INFO, QUERY_STRING, RAW_URI and Referer all carry the URL.
-        meta_value = redact_url_secrets(value) if isinstance(value, str) else value
-        atoms[f"{{{key_lower}}}e"] = meta_value
-
-        if key_str.startswith("HTTP_"):
-            header_name = key_str[5:].lower().replace("_", "-")
-            atoms[f"{{{header_name}}}i"] = meta_value
-
-    for meta_key, header_name in (("CONTENT_TYPE", "content-type"), ("CONTENT_LENGTH", "content-length")):
-        meta_value = request.META.get(meta_key)
-        if meta_value:
-            atoms[f"{{{header_name}}}i"] = meta_value
-
-    if "{host}i" not in atoms:
-        try:
-            host_value = request.get_host()
-        except Exception:
-            host_value = str(request.META.get("SERVER_NAME") or "")
-        if host_value:
-            atoms["{host}i"] = host_value
-            atoms.setdefault("{http_host}e", host_value)
-
-    if response is not None:
-        for header_name, header_value in response.headers.items():
-            atoms[f"{{{header_name.lower()}}}o"] = header_value
-
-    if hasattr(request, "csrf_cookie_needs_update"):
-        atoms["{csrf_cookie_needs_update}e"] = request.csrf_cookie_needs_update
-
-    return atoms
 
 
 def _wants_json_response(request) -> bool:
@@ -343,7 +289,6 @@ class StructuredAccessLogMiddleware:
         finally:
             duration_seconds = time.monotonic() - started_at
             duration_ms = int(round(duration_seconds * 1000))
-            request.META["astra.duration_seconds"] = duration_seconds
             if not _should_skip_access_log(request.path_info):
                 status_code = response.status_code if response is not None else 500
                 if status_code >= 500:
