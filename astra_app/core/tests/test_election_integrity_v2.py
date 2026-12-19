@@ -9,14 +9,18 @@ import importlib.util
 import json
 from collections.abc import Iterator
 from contextlib import contextmanager
+from decimal import Decimal
 from pathlib import Path
+from unittest.mock import patch
 
 from django.core.exceptions import ValidationError
 from django.db import DatabaseError, IntegrityError, connection, transaction
 from django.urls import reverse
 
 from core.election_chain import election_genesis_hash
+from core.elections_meek import tally_meek
 from core.elections_services import (
+    ElectionError,
     build_public_audit_export,
     build_public_ballots_export,
     close_election,
@@ -162,6 +166,36 @@ class CountComesFromTheManifestTests(_StartedElectionCase):
 
         self.assertEqual(result["elected"], [self.alice.id])
         self.assertEqual(Election.objects.get(pk=self.election.pk).config_manifest["number_of_seats"], 1)
+
+    def test_the_tally_uses_the_manifests_tally_rule_not_the_current_constants(self) -> None:
+        self._vote()
+        close_election(election=self.election)
+        attested = self.election.config_manifest["tally_rule"]
+
+        # A later release changes the parameters; a recount must still use the attested ones.
+        with (
+            patch("core.elections_services.MEEK_DEFAULT_EPSILON", Decimal("1e-3")),
+            patch("core.elections_services.MEEK_DEFAULT_MAX_ITERATIONS", 7),
+            patch("core.elections_services.MEEK_DEFAULT_TIE_TOLERANCE", Decimal("1e-2")),
+            patch("core.elections_meek.tally_meek", wraps=tally_meek) as spy,
+        ):
+            result = tally_election(election=Election.objects.get(pk=self.election.pk))
+
+        self.assertEqual(spy.call_args.kwargs["epsilon"], Decimal(attested["epsilon"]))
+        self.assertEqual(spy.call_args.kwargs["max_iterations"], attested["max_iterations"])
+        self.assertEqual(spy.call_args.kwargs["tie_tolerance"], Decimal(attested["tie_tolerance"]))
+        self.assertEqual(result["algorithm"]["tie_tolerance"], attested["tie_tolerance"])
+        self.assertEqual(result["algorithm"]["epsilon"], attested["epsilon"])
+
+    def test_an_election_attested_to_another_algorithm_version_is_not_tallied(self) -> None:
+        self._vote()
+        close_election(election=self.election)
+
+        with patch("core.elections_services.ELECTION_TALLY_ALGORITHM_VERSION", "3.0"):
+            with self.assertRaisesMessage(ElectionError, "algorithm"):
+                tally_election(election=Election.objects.get(pk=self.election.pk))
+
+        self.assertEqual(Election.objects.get(pk=self.election.pk).status, Election.Status.closed)
 
     def test_names_in_results_come_from_the_manifest_not_the_live_candidate_rows(self) -> None:
         self._vote()

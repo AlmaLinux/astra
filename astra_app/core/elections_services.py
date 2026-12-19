@@ -4,6 +4,7 @@ import logging
 import secrets
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 from hashlib import sha256
 from urllib.parse import quote
 
@@ -212,6 +213,18 @@ def candidate_username_by_id_map(*, election: Election) -> dict[int, str]:
     }
 
 
+def current_tally_rule() -> dict[str, object]:
+    """The tally rule this code implements: what a new manifest attests and what older elections count with."""
+    return {
+        "algorithm": ELECTION_TALLY_ALGORITHM_NAME,
+        "algorithm_version": ELECTION_TALLY_ALGORITHM_VERSION,
+        "specification": ELECTION_TALLY_ALGORITHM_SPEC_DOC,
+        "epsilon": str(MEEK_DEFAULT_EPSILON),
+        "max_iterations": MEEK_DEFAULT_MAX_ITERATIONS,
+        "tie_tolerance": str(MEEK_DEFAULT_TIE_TOLERANCE),
+    }
+
+
 def build_config_manifest(*, election: Election, credentials: Sequence[VotingCredential]) -> dict[str, object]:
     """The count configuration an election's chain is anchored to.
 
@@ -229,14 +242,7 @@ def build_config_manifest(*, election: Election, credentials: Sequence[VotingCre
         "quorum": election.quorum,
         "credential_count": len(credentials),
         "eligible_weight_total": sum(credential.weight for credential in credentials),
-        "tally_rule": {
-            "algorithm": ELECTION_TALLY_ALGORITHM_NAME,
-            "algorithm_version": ELECTION_TALLY_ALGORITHM_VERSION,
-            "specification": ELECTION_TALLY_ALGORITHM_SPEC_DOC,
-            "epsilon": str(MEEK_DEFAULT_EPSILON),
-            "max_iterations": MEEK_DEFAULT_MAX_ITERATIONS,
-            "tie_tolerance": str(MEEK_DEFAULT_TIE_TOLERANCE),
-        },
+        "tally_rule": current_tally_rule(),
         "candidates": [
             {"id": candidate.id, "freeipa_username": candidate.freeipa_username, "tiebreak_uuid": str(candidate.tiebreak_uuid)}
             for candidate in Candidate.objects.filter(election=election).order_by("id")
@@ -250,7 +256,8 @@ def election_count_config(*, election: Election) -> dict[str, object]:
 
     A version 2 election reads them from its stored manifest, so the count, the exports and the
     pages show what the chain was anchored to rather than whatever the rows say now (a database
-    writer could change the rows, not the attested manifest). The earlier ones read the rows.
+    writer could change the rows, not the attested manifest). The earlier ones read the rows and
+    count with the current tally rule.
     """
     if election.chain_version == CHAIN_VERSION_CONFIG_ANCHOR:
         return election.config_manifest
@@ -266,6 +273,7 @@ def election_count_config(*, election: Election) -> dict[str, object]:
             for candidate in Candidate.objects.filter(election=election).order_by("id")
         ],
         "exclusion_groups": election_exclusion_groups(election=election),
+        "tally_rule": current_tally_rule(),
     }
 
 
@@ -1817,14 +1825,26 @@ def tally_election(
             if not ballots:
                 raise ElectionError("The election has no ballots, so there is nothing to tally.")
 
+            # The attested parameters, so a later release changing the constants cannot silently change
+            # a recount. This code only implements the rules of its own algorithm and version.
+            rule = count_config["tally_rule"]
+            if (rule["algorithm"], rule["algorithm_version"]) != (
+                ELECTION_TALLY_ALGORITHM_NAME,
+                ELECTION_TALLY_ALGORITHM_VERSION,
+            ):
+                raise ElectionError(
+                    f"The election was attested to the {rule['algorithm']} algorithm version "
+                    f"{rule['algorithm_version']}, which this release does not implement; it will not be tallied."
+                )
+
             raw_result = tally_meek(
                 ballots=ballots,
                 candidates=candidates,
                 seats=int(count_config["number_of_seats"]),
                 exclusion_groups=count_config["exclusion_groups"],
-                epsilon=MEEK_DEFAULT_EPSILON,
-                max_iterations=MEEK_DEFAULT_MAX_ITERATIONS,
-                tie_tolerance=MEEK_DEFAULT_TIE_TOLERANCE,
+                epsilon=Decimal(rule["epsilon"]),
+                max_iterations=rule["max_iterations"],
+                tie_tolerance=Decimal(rule["tie_tolerance"]),
             )
             result = _json_safe(raw_result)
 
@@ -1836,9 +1856,9 @@ def tally_election(
                     "url_path": reverse("election-algorithm"),
                 },
                 # Exact convergence parameters used — persisted for reproducibility.
-                "epsilon": str(MEEK_DEFAULT_EPSILON),
-                "max_iterations": MEEK_DEFAULT_MAX_ITERATIONS,
-                "tie_tolerance": str(MEEK_DEFAULT_TIE_TOLERANCE),
+                "epsilon": rule["epsilon"],
+                "max_iterations": rule["max_iterations"],
+                "tie_tolerance": rule["tie_tolerance"],
             }
 
             election.tally_result = result
