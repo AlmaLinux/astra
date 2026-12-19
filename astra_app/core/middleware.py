@@ -7,9 +7,9 @@ import sentry_sdk
 from django.conf import settings
 from django.contrib.auth import get_user as django_get_user
 from django.contrib.auth.models import AnonymousUser
+from django.contrib.auth.views import redirect_to_login
 from django.core.exceptions import PermissionDenied
 from django.http import Http404, HttpRequest, HttpResponse
-from django.shortcuts import redirect
 from django.utils import timezone
 from django.utils.cache import patch_cache_control
 from django.utils.deprecation import MiddlewareMixin
@@ -454,7 +454,7 @@ class LoginRequiredMiddleware:
         if _wants_json_response(request):
             return json_error("Authentication required.", status=403)
 
-        return redirect(f"{settings.LOGIN_URL}?next={request.get_full_path()}")
+        return redirect_to_login(request.get_full_path())
 
 
 class ApiJsonErrorMiddleware(MiddlewareMixin):

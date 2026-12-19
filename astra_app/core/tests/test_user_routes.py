@@ -3,6 +3,7 @@ import json
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 from django.test import RequestFactory, TestCase, override_settings
 
@@ -278,6 +279,32 @@ class LoginRedirectTests(TestCase):
 
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response["Location"], "/user/alice/")
+
+    def test_anonymous_deep_link_keeps_its_whole_query_string_through_login(self) -> None:
+        deep_link = "/membership/requests/?status=pending&page=2&q=a%26b"
+
+        response = self.client.get(deep_link)
+
+        self.assertEqual(response.status_code, 302)
+        location = urlsplit(response["Location"])
+        self.assertEqual(location.path, "/login/")
+        self.assertEqual(parse_qs(location.query), {"next": [deep_link]})
+
+        with patch(
+            "core.freeipa.auth_backend._get_freeipa_client",
+            autospec=True,
+            return_value=SimpleNamespace(),
+        ), patch("core.freeipa.user.FreeIPAUser._fetch_full_user", autospec=True) as mocked_fetch_full_user:
+            mocked_fetch_full_user.return_value = {
+                "uid": ["alice"],
+                "givenname": ["Alice"],
+                "sn": ["User"],
+                "mail": ["alice@example.org"],
+            }
+            login = self.client.post(response["Location"], data={"username": "alice", "password": "pw"})
+
+        self.assertEqual(login.status_code, 302)
+        self.assertEqual(login["Location"], deep_link)
 
     def test_freeipa_login_view_redirects_to_canonical_user_profile_url(self) -> None:
         factory = RequestFactory()

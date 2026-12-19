@@ -3,14 +3,16 @@ import sys
 
 # Bearer secrets that travel in URLs (reset/activation/email-validation tokens, invitations,
 # organization claim links): whoever reads them from a log or error report can use the link.
-# The claim pattern also catches a claim link carried in `?next=` (Django leaves its slashes unescaped).
-_SECRET_QUERY_PARAM_RE = re.compile(r"(^|[?&])(token|invite)=[^&#]*")
+# The login redirect carries the original URL percent-encoded in `?next=`, so the query parameters
+# of that URL show up with `%3F`/`%26` before the name and `%3D` after it; the claim pattern
+# likewise accepts an encoded slash. The value of an encoded parameter ends at the next `%26`.
+_SECRET_QUERY_PARAM_RE = re.compile(r"(^|[?&]|%3F|%26)(token|invite)(=|%3D)(?:(?!%26)[^&#])*", re.IGNORECASE)
 _ORGANIZATION_CLAIM_TOKEN_RE = re.compile(r"(organizations(?:/|%2F)claim(?:/|%2F))[^/?&#%]+", re.IGNORECASE)
 
 
 def redact_url_secrets(url: str) -> str:
     """Return `url` (a full URL, path or bare query string) with its secret parts replaced."""
-    url = _SECRET_QUERY_PARAM_RE.sub(r"\1\2=[redacted]", url)
+    url = _SECRET_QUERY_PARAM_RE.sub(r"\1\2\3[redacted]", url)
     return _ORGANIZATION_CLAIM_TOKEN_RE.sub(r"\1[redacted]", url)
 
 

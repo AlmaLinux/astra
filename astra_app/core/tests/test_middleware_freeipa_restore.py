@@ -461,6 +461,25 @@ class FreeIPAMiddlewareRestoreTests(TestCase):
         self.assertIn("/organizations/claim/[redacted]/", mocked_info.call_args.args[1]["r"])
         self.assertEqual(mocked_info.call_args.kwargs["extra"]["request_query"], "invite=[redacted]&foo=bar")
 
+    def test_structured_access_log_middleware_redacts_secrets_in_url_encoded_next(self):
+        # The login redirect carries the original URL percent-encoded in `next`, and the follow-up
+        # request to /login/ (and its Referer) is logged like any other.
+        encoded_next = "%2Fsettings%2Femails%2Fvalidate%2F%3Fstatus%3Dx%26token%3Dnext-token%26invite%3Dnext-invite"
+        request = RequestFactory().get(
+            f"/login/?next={encoded_next}",
+            HTTP_REFERER=f"https://accounts.example/login/?next={encoded_next}",
+            REMOTE_ADDR="198.51.100.21",
+        )
+        request.user = AnonymousUser()
+
+        with patch("core.middleware.access_logger.info", autospec=True) as mocked_info:
+            StructuredAccessLogMiddleware(lambda _req: HttpResponse("ok", status=200))(request)
+
+        logged = str(mocked_info.call_args)
+        for secret in ("next-token", "next-invite"):
+            with self.subTest(secret=secret):
+                self.assertNotIn(secret, logged)
+
     def test_structured_access_log_middleware_leaves_out_credential_headers(self):
         # Sentry's logging integration ships every log argument, so a session cookie here would
         # hand live sessions to anyone who can read the Sentry project.
