@@ -2,10 +2,13 @@ import datetime
 from io import StringIO
 from unittest.mock import call, patch
 
+from django.contrib.sessions.models import Session
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import TestCase, override_settings
 from django.utils import timezone
+from post_office.models import Email
+from post_office.models import STATUS as PostOfficeStatus
 
 from core import mail_progress
 from core.freeipa.user import FreeIPAUser
@@ -68,6 +71,8 @@ class OperationsDailyCommandTests(TestCase):
                 call("stageuser_cleanup", dry_run=False),
                 call("account_invitations_refresh"),
                 call("send_mail_attachments_cleanup", dry_run=False),
+                call("clearsessions"),
+                call("cleanup_mail", days=500, delete_attachments=True),
             ],
         )
         self.assertTrue(
@@ -93,6 +98,8 @@ class OperationsDailyCommandTests(TestCase):
                 call("stageuser_cleanup", dry_run=False),
                 call("account_invitations_refresh"),
                 call("send_mail_attachments_cleanup", dry_run=False),
+                call("clearsessions"),
+                call("cleanup_mail", days=500, delete_attachments=True),
             ],
         )
 
@@ -114,8 +121,39 @@ class OperationsDailyCommandTests(TestCase):
                 call("stageuser_cleanup", dry_run=True),
                 call("account_invitations_refresh"),
                 call("send_mail_attachments_cleanup", dry_run=True),
+                # clearsessions and cleanup_mail have no dry-run mode, so they are skipped.
             ],
         )
+
+    @override_settings(MAIL_RETENTION_DAYS=700)
+    def test_mail_retention_comes_from_the_setting(self) -> None:
+        with patch("core.operations.call_command") as cc:
+            call_command("operations_daily")
+
+        self.assertIn(call("cleanup_mail", days=700, delete_attachments=True), cc.mock_calls)
+
+    def test_housekeeping_removes_expired_sessions_and_old_mail_only(self) -> None:
+        now = timezone.now()
+        Session.objects.create(session_key="expired", session_data="x", expire_date=now - datetime.timedelta(days=1))
+        Session.objects.create(session_key="live", session_data="x", expire_date=now + datetime.timedelta(days=1))
+        old_mail = Email.objects.create(from_email="a@example.com", to=["b@example.com"], status=PostOfficeStatus.sent)
+        recent_mail = Email.objects.create(
+            from_email="a@example.com", to=["b@example.com"], status=PostOfficeStatus.sent
+        )
+        Email.objects.filter(pk=old_mail.pk).update(created=now - datetime.timedelta(days=501))
+        Email.objects.filter(pk=recent_mail.pk).update(created=now - datetime.timedelta(days=499))
+
+        real_call_command = call_command
+
+        def _only_housekeeping(command_name: str, **kwargs: object) -> None:
+            if command_name in {"clearsessions", "cleanup_mail"}:
+                real_call_command(command_name, **kwargs)
+
+        with patch("core.operations.call_command", side_effect=_only_housekeeping):
+            call_command("operations_daily")
+
+        self.assertEqual(list(Session.objects.values_list("session_key", flat=True)), ["live"])
+        self.assertEqual(list(Email.objects.values_list("pk", flat=True)), [recent_mail.pk])
 
 
 class OperationsWeeklyCommandTests(TestCase):

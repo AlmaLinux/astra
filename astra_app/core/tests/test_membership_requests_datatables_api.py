@@ -656,6 +656,46 @@ class MembershipRequestsDataTablesApiTests(TestCase):
         self.assertEqual(contacted_email["text"], "Plain text body")
         self.assertEqual(contacted_email["logs"][0]["date"], log_timestamp.isoformat())
 
+    def test_note_whose_email_was_deleted_by_mail_retention_still_renders(self) -> None:
+        pending_request = MembershipRequest.objects.create(
+            requested_username="alice",
+            membership_type_id="individual",
+            status=MembershipRequest.Status.pending,
+        )
+        email = Email.objects.create(from_email="noreply@example.com", to="alice@example.com", subject="Approval")
+        Note.objects.create(
+            membership_request=pending_request,
+            username="reviewer",
+            action={"type": "contacted", "kind": "approved", "email_id": email.id},
+        )
+        email_id = email.id
+        email.delete()
+
+        reviewer = make_freeipa_user(
+            "reviewer",
+            email="reviewer@example.com",
+            groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
+        )
+        alice = make_freeipa_user("alice", email="alice@example.com")
+        login_as_freeipa(self.client, "reviewer")
+
+        with (
+            patch_freeipa_users(reviewer),
+            patch(
+                "core.freeipa.user.FreeIPAUser.find_lightweight_by_usernames",
+                return_value={user.username: user for user in [reviewer, alice] if user.username},
+            ),
+        ):
+            response = self.client.get(
+                f"/api/v1/membership/notes/{pending_request.pk}",
+                HTTP_ACCEPT="application/json",
+            )
+
+        self.assertEqual(response.status_code, 200)
+        entry = response.json()["groups"][0]["entries"][0]
+        self.assertEqual(entry["action"]["email_id"], email_id)
+        self.assertNotIn("contacted_email", entry)
+
     def test_pending_endpoint_rejects_undocumented_query_parameter(self) -> None:
         reviewer = make_freeipa_user(
             "reviewer",

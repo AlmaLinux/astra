@@ -1,16 +1,27 @@
 from typing import override
 
+from django.conf import settings
+
 from core.operations import OperationJobs, OperationsCommand
 
 
 class Command(OperationsCommand):
     help = (
         "Run the daily operations: expiration warnings, expired cleanup, "
-        "team-leads sync, lifecycle cleanup, and invitation refresh."
+        "team-leads sync, lifecycle cleanup, invitation refresh, and session/mail housekeeping."
     )
 
     @override
     def jobs(self, *, force: bool, dry_run: bool) -> OperationJobs:
+        # clearsessions and cleanup_mail have no dry-run mode, so a dry run must not call them.
+        housekeeping: OperationJobs = (
+            ()
+            if dry_run
+            else (
+                ("clearsessions", {}),
+                ("cleanup_mail", {"days": settings.MAIL_RETENTION_DAYS, "delete_attachments": True}),
+            )
+        )
         return (
             ("sponsorship_invoice_payment_details_check", {"dry_run": dry_run}),
             ("membership_expired_cleanup", {"force": force, "dry_run": dry_run}),
@@ -21,4 +32,5 @@ class Command(OperationsCommand):
             ("stageuser_cleanup", {"dry_run": dry_run}),
             ("account_invitations_refresh", {}),
             ("send_mail_attachments_cleanup", {"dry_run": dry_run}),
+            *housekeeping,
         )

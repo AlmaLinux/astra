@@ -862,6 +862,11 @@ ELECTION_VOTE_RECEIPT_EMAIL_TEMPLATE_NAME = _env_str(
 # Queue all Django mail through django-post_office.
 EMAIL_BACKEND = 'post_office.EmailBackend'
 
+# operations_daily deletes sent mail (with its logs and attachments) older than this.
+# It must stay longer than the longest election: the election start/resend de-duplication
+# counts the credential mails of an open election.
+MAIL_RETENTION_DAYS = _env_int("MAIL_RETENTION_DAYS", default=500)
+
 # Configure post_office delivery backends.
 # - DEBUG: deliver immediately via SMTP to Mailpit.
 # - non-DEBUG: default delivery backend is AWS SES (django-ses); delivery still
