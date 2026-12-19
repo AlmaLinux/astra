@@ -756,7 +756,7 @@ def _build_settings_payload(request: HttpRequest, *, fu: FreeIPAUser) -> dict[st
         raw_otp_tokens = FreeIPAUser.otp_tokens(username)
     except Exception:
         # The rest of the settings stay usable; the security tab then lists no tokens.
-        logger.debug("Settings: OTP token lookup failed username=%s", username, exc_info=True)
+        logger.warning("Settings: OTP token lookup failed username=%s", username, exc_info=True)
         raw_otp_tokens = []
     otp_tokens = sorted(
         (
@@ -776,6 +776,7 @@ def _build_settings_payload(request: HttpRequest, *, fu: FreeIPAUser) -> dict[st
     try:
         show_agreements_tab = has_enabled_agreements()
     except Exception:
+        logger.warning("Settings: agreements check failed username=%s", username, exc_info=True)
         show_agreements_tab = False
 
     if show_agreements_tab:
@@ -795,6 +796,7 @@ def _build_settings_payload(request: HttpRequest, *, fu: FreeIPAUser) -> dict[st
         except Http404:
             raise
         except Exception:
+            logger.warning("Settings: agreements lookup failed username=%s", username, exc_info=True)
             show_agreements_tab = False
             agreements = []
             agreement = None

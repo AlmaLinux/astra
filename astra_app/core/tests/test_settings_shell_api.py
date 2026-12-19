@@ -179,6 +179,7 @@ class SettingsShellApiTests(TestCase):
             patch(
                 "core.views_settings.FreeIPAUser.otp_tokens", autospec=True, side_effect=RuntimeError("otp api down")
             ),
+            self.assertLogs("core.views_settings", "WARNING"),
         ):
             response = self.client.get(f'{reverse("api-settings-detail")}?tab=security')
 
@@ -186,6 +187,20 @@ class SettingsShellApiTests(TestCase):
         security = response.json()["security"]
         self.assertFalse(security["using_otp"])
         self.assertEqual(security["otp_tokens"], [])
+
+    def test_settings_detail_survives_agreement_listing_failure_and_logs_it(self) -> None:
+        login_as_freeipa(self.client, "alice")
+
+        with (
+            patch("core.views_settings._get_full_user", autospec=True, return_value=self._fake_user()),
+            patch("core.views_settings.has_enabled_agreements", autospec=True, return_value=True),
+            patch("core.views_settings.list_agreements_for_user", autospec=True, side_effect=RuntimeError("down")),
+            self.assertLogs("core.views_settings", "WARNING"),
+        ):
+            response = self.client.get(f'{reverse("api-settings-detail")}?tab=profile')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("agreements", response.json())
 
     def test_settings_detail_unknown_agreement_returns_json_404(self) -> None:
         login_as_freeipa(self.client, "alice")
