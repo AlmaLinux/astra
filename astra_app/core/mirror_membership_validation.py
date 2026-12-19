@@ -1330,6 +1330,5 @@ def _debug_list(value: object) -> list[str]:
     return [item for item in (_debug_string(entry) for entry in value) if item]
 
 
-# Map requests exceptions onto stable categories used in results/notes.
 def _sha256_hexdigest(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()

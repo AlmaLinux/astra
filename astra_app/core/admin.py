@@ -3454,6 +3454,9 @@ class BaseCsvImportAdmin(ImportMixin, admin.ModelAdmin):
     @override
     def get_urls(self):
         urls = super().get_urls()
+        # Importers that never report unmatched rows (organizations) leave the name empty.
+        if not self.unmatched_download_url_name:
+            return urls
         custom = [
             path(
                 "download-unmatched/<str:token>/",
@@ -3616,10 +3619,6 @@ class OrganizationCSVImportLinkAdmin(BaseCsvImportAdmin):
     confirm_form_class = OrganizationCSVConfirmImportForm
     import_template_name = "admin/core/organization_csv_import.html"
     resource_classes = [OrganizationCSVImportResource]
-    unmatched_cache_key_prefix = "organization-import-unmatched"
-    unmatched_download_url_name = "core_organizationcsvimportlink_download_unmatched"
-    unmatched_download_filename = "unmatched_organizations.csv"
-    unmatched_message_label = "Unmatched organizations export"
     enriched_cache_key_prefix = ENRICHED_CACHE_KEY_PREFIX
     enriched_download_url_name = "core_organizationcsvimportlink_download_enriched"
     enriched_download_filename = "enriched_organizations.csv"

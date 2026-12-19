@@ -230,9 +230,9 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
             self._populate_preview_fields(instance, row)
             return row_result
         except Exception:
-            # import-export can swallow exceptions into RowResult without
-            # calling after_import_row()/after_save_instance(). Log here so the
-            # operator always gets a traceback for "error=N" totals.
+            # super().import_row never raises row errors (they are captured into the RowResult),
+            # so this only catches failures of the post-processing above. Log them so the
+            # operator gets a traceback.
             row_number = kwargs.get("row_number")
             email = ""
             matched_username = ""
@@ -777,12 +777,6 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
                 imported_logs = imported_logs.exclude(pk__in=existing_log_ids)
             imported_logs.update(import_batch_id=self._import_batch_id)
 
-        # `import_instance()` should have precomputed merged responses before
-        # save hooks run. Keep this defensive fallback in case a future
-        # import-export version changes call ordering.
-        if row_decision.responses and not instance.responses:
-            instance.responses = row_decision.responses
-
         if instance._csv_on_hold_request:
             if import_note_content:
                 _record_import_note()
@@ -913,56 +907,6 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
             row_decision=row_decision,
             previous_expires_at=previous_expires_at,
         )
-
-    @override
-    def after_import_row(self, row: Any, row_result: Any, **kwargs: Any) -> None:
-        super().after_import_row(row, row_result, **kwargs)
-
-        # import-export does not log row failures by default. RowResult tells us
-        # that a row failed, but in import-export 4.3.x the traceback is stored
-        # on Result.row_errors (logged in after_import()).
-        if not getattr(row_result, "is_error", lambda: False)():
-            return
-
-        row_number = kwargs.get("row_number")
-        email = self._row_email(row)
-        matched_username = self._row_username(row)
-        try:
-            row_decision = self._decision_for_row(row)
-            decision = row_decision.decision
-            reason = row_decision.reason
-        except Exception as exc:
-            # Don't let diagnostics crash the import; this hook is best-effort.
-            logger.exception(
-                "Membership CSV import: failed to compute decision for row error logging row=%s email=%r username=%r",
-                row_number,
-                email,
-                matched_username,
-                extra=current_exception_log_fields(),
-            )
-            decision = "UNKNOWN"
-            reason = f"decision exception: {exc!r}"
-
-        logger.error(
-            "Membership CSV import: row error row=%s email=%r username=%r decision=%s reason=%r",
-            row_number,
-            email,
-            matched_username,
-            decision,
-            reason,
-        )
-
-        validation_error = getattr(row_result, "validation_error", None)
-        if validation_error is not None:
-            logger.error(
-                "Membership CSV import: row validation_error row=%s email=%r username=%r error=%r",
-                row_number,
-                email,
-                matched_username,
-                validation_error,
-            )
-
-        # Detailed tracebacks are logged in after_import() from Result.row_errors.
 
     @override
     def after_import(self, dataset: Dataset, result: Any, **kwargs: Any) -> None:
