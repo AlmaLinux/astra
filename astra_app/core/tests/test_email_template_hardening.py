@@ -48,6 +48,11 @@ class EmailTemplateHardeningTests(TestCase):
         with patch_freeipa_users(user):
             return self.client.post(url, data=data or {})
 
+    def _get_as(self, user: FreeIPAUser, url: str):
+        login_as_freeipa(self.client, user.username)
+        with patch_freeipa_users(user):
+            return self.client.get(url)
+
     def _system_template(self, html_content: str) -> EmailTemplate:
         # Migrations already seed the system templates.
         template, _created = EmailTemplate.objects.update_or_create(
@@ -132,6 +137,15 @@ class EmailTemplateHardeningTests(TestCase):
         self.assertEqual([entry.action_flag for entry in entries], [ADDITION, DELETION])
         self.assertEqual({entry.user.username for entry in entries}, {"reviewer"})
         self.assertEqual({entry.object_repr.strip() for entry in entries}, {"audited"})
+
+    def test_editor_payload_says_whether_the_user_may_edit_system_templates(self) -> None:
+        url = reverse("api-email-template-editor-new")
+        reviewer_payload = self._get_as(self._reviewer(), url).json()
+        admin_payload = self._get_as(self._template_admin(), url).json()
+
+        self.assertFalse(reviewer_payload["can_edit_system_templates"])
+        self.assertTrue(admin_payload["can_edit_system_templates"])
+        self.assertIn(settings.PASSWORD_RESET_EMAIL_TEMPLATE_NAME, reviewer_payload["system_template_names"])
 
     def test_restricted_template_features_are_rejected_when_saving_and_previewing(self) -> None:
         for label, source in _RESTRICTED_SOURCES.items():

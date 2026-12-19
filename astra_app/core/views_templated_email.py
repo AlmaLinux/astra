@@ -176,6 +176,8 @@ def email_template_editor_api(request: HttpRequest, template_id: int | None = No
             "description": template.description or "",
             "is_locked": is_locked,
         },
+        "can_edit_system_templates": request.user.has_perm(ASTRA_CHANGE_SYSTEM_EMAIL_TEMPLATE),
+        "system_template_names": sorted(configured_email_template_names()),
         "form": form_payload(form),
         "compose": {
             "selected_template_id": None if template is None else template.pk,

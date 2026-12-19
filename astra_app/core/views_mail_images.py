@@ -13,8 +13,7 @@ from core.permissions import ASTRA_ADD_SEND_MAIL, json_permission_required, page
 from core.templated_email import MAIL_IMAGES_DIR
 from core.views_utils import json_error, json_get_only, json_post_only
 
-_MAIL_IMAGES_DIR = MAIL_IMAGES_DIR
-_MAIL_IMAGES_PREFIX = f"{_MAIL_IMAGES_DIR}/"
+_MAIL_IMAGES_PREFIX = f"{MAIL_IMAGES_DIR}/"
 
 
 def _normalize_relative_path(raw: str) -> str:
@@ -66,7 +65,7 @@ def _store_uploaded_image(upload: UploadedFile, *, upload_path: str, overwrite: 
         return f"{filename}: only image uploads are allowed."
 
     try:
-        key = _join_under_prefix(_MAIL_IMAGES_DIR, upload_path, filename)
+        key = _join_under_prefix(MAIL_IMAGES_DIR,upload_path, filename)
     except ValueError:
         return f"{filename}: invalid upload path."
 
@@ -147,7 +146,7 @@ def email_images(request: HttpRequest) -> HttpResponse:
 @json_permission_required(ASTRA_ADD_SEND_MAIL)
 def email_images_detail_api(request: HttpRequest) -> JsonResponse:
     images: list[dict[str, object]] = []
-    for key in _iter_image_keys(base_dir=_MAIL_IMAGES_DIR):
+    for key in _iter_image_keys(base_dir=MAIL_IMAGES_DIR):
         modified_dt = default_storage.get_modified_time(key)
         if timezone.is_naive(modified_dt):
             modified_dt = timezone.make_aware(modified_dt, timezone=timezone.utc)
@@ -164,7 +163,7 @@ def email_images_detail_api(request: HttpRequest) -> JsonResponse:
     return JsonResponse(
         {
             "mail_images_prefix": _MAIL_IMAGES_PREFIX,
-            "example_image_url": default_storage.url(f"{_MAIL_IMAGES_DIR}/path/to/image.png"),
+            "example_image_url": default_storage.url(f"{MAIL_IMAGES_DIR}/path/to/image.png"),
             "images": images,
         }
     )

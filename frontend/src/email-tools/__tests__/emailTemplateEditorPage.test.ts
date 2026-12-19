@@ -73,6 +73,8 @@ const fields = [
 const lockedPayload = {
   mode: "edit",
   template: { id: 7, name: "membership-request-rfi", description: "Locked", is_locked: true },
+  can_edit_system_templates: true,
+  system_template_names: ["membership-request-rfi"],
   form: { is_bound: true, non_field_errors: ["Cannot save right now."], fields },
   compose: {
     selected_template_id: 7,
@@ -174,6 +176,33 @@ describe("EmailTemplateEditorPage", () => {
     expect(body.get("subject")).toBe("Hello {{ username }}");
     expect(body.get("html_content")).toBe("<p>Hello {{ username }}</p>");
     expect(wrapper.get(".alert-success").text()).toBe("Saved template: custom-template.");
+  });
+
+  it("disables Save for a system template unless the user may edit system templates", async () => {
+    const withoutPermission = { ...lockedPayload, can_edit_system_templates: false };
+
+    stubApi(withoutPermission);
+    const blocked = mount(EmailTemplateEditorPage, { props: { bootstrap } });
+    await flushPromises();
+    expect(blocked.get('button[type="submit"]').attributes("disabled")).toBeDefined();
+    expect(blocked.get("[data-system-template-blocked]").text()).toContain("system email template permission");
+
+    stubApi(lockedPayload);
+    const allowed = mount(EmailTemplateEditorPage, { props: { bootstrap } });
+    await flushPromises();
+    expect(allowed.get('button[type="submit"]').attributes("disabled")).toBeUndefined();
+    expect(allowed.find("[data-system-template-blocked]").exists()).toBe(false);
+  });
+
+  it("disables Save when a Send Mail holder types a system template name", async () => {
+    stubApi({ ...unlockedPayload, can_edit_system_templates: false });
+    const wrapper = mount(EmailTemplateEditorPage, { props: { bootstrap } });
+    await flushPromises();
+    expect(wrapper.get('button[type="submit"]').attributes("disabled")).toBeUndefined();
+
+    await wrapper.get("#id_name").setValue("membership-request-rfi");
+
+    expect(wrapper.get('button[type="submit"]').attributes("disabled")).toBeDefined();
   });
 
   it("shows the API's field and form errors without leaving the editor", async () => {

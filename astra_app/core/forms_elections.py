@@ -10,6 +10,7 @@ from core.forms_base import StyledForm, StyledModelForm
 from core.freeipa.exceptions import FreeIPAMisconfiguredError, FreeIPAUnavailableError
 from core.freeipa.group import get_freeipa_group_for_elections
 from core.models import Candidate, Election, ExclusionGroup
+from core.templated_email import validate_email_template_sources
 
 _DATETIME_LOCAL_INPUT_FORMATS: list[str] = [
     "%Y-%m-%dT%H:%M",
@@ -182,6 +183,23 @@ class ElectionVotingEmailForm(StyledForm):
         required=False,
         widget=forms.Textarea(attrs={"class": "form-control", "rows": 10, "spellcheck": "true"}),
     )
+
+    @override
+    def clean(self) -> dict[str, object]:
+        # The snapshot is rendered when the election starts; reject here what the engine would refuse then.
+        cleaned_data = super().clean()
+        if self.errors:
+            return cleaned_data
+        try:
+            validate_email_template_sources(
+                name="",
+                subject=cleaned_data["subject"],
+                html_content=cleaned_data["html_content"],
+                text_content=cleaned_data["text_content"],
+            )
+        except ValueError as exc:
+            raise forms.ValidationError(str(exc)) from exc
+        return cleaned_data
 
 
 class _UniqueRowsFormSet(BaseModelFormSet):

@@ -40,6 +40,16 @@ function templateField(name: string): EmailTemplateEditorField | null {
   return fieldByName.value[name] || null;
 }
 
+// The server refuses these saves too; disabling Save just says why before the operator tries.
+const systemTemplateBlocked = computed(() => {
+  const current = payload.value;
+  if (current === null || current.canEditSystemTemplates) {
+    return false;
+  }
+  const typedName = String(templateField("name")?.value ?? "").trim();
+  return [current.template?.name, typedName].some((name) => name !== undefined && current.systemTemplateNames.includes(name));
+});
+
 const subjectField = computed(() => toComposeFieldSpec(templateField("subject")));
 const htmlContentField = computed(() => toComposeFieldSpec(templateField("html_content")));
 const textContentField = computed(() => toComposeFieldSpec(templateField("text_content")));
@@ -179,7 +189,18 @@ onMounted(async () => {
                 </GuardedButton>
               </div>
 
-              <button type="submit" class="btn btn-success ms-auto" title="Save template changes" :disabled="saving">Save</button>
+              <span v-if="systemTemplateBlocked" class="text-muted small ms-auto" data-system-template-blocked>
+                This is a system template. Changing it needs the system email template permission.
+              </span>
+              <button
+                type="submit"
+                class="btn btn-success"
+                :class="systemTemplateBlocked ? '' : 'ms-auto'"
+                title="Save template changes"
+                :disabled="saving || systemTemplateBlocked"
+              >
+                Save
+              </button>
             </div>
           </div>
         </div>

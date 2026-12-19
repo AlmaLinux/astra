@@ -102,6 +102,8 @@ export interface EmailTemplateEditorPayload {
     description: string;
     isLocked: boolean;
   } | null;
+  canEditSystemTemplates: boolean;
+  systemTemplateNames: string[];
   form: ServerForm<EmailTemplateEditorField>;
   compose: {
     selectedTemplateId: number | null;
@@ -123,6 +125,8 @@ interface EmailTemplateEditorApiPayload {
     description: string;
     is_locked: boolean;
   } | null;
+  can_edit_system_templates: boolean;
+  system_template_names: string[];
   form: ServerFormApiPayload<EmailTemplateEditorField>;
   compose: {
     selected_template_id: number | null;
@@ -297,6 +301,8 @@ function normalizeEmailTemplateEditorPayload(payload: EmailTemplateEditorApiPayl
       description: payload.template.description,
       isLocked: payload.template.is_locked,
     },
+    canEditSystemTemplates: payload.can_edit_system_templates,
+    systemTemplateNames: payload.system_template_names,
     form: normalizeServerForm(payload.form),
     compose: {
       selectedTemplateId: payload.compose.selected_template_id,

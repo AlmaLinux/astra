@@ -370,6 +370,17 @@ class ElectionEditEmailPermissionTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(Election.objects.get().voting_email_subject, "Picked subject")
 
+    def test_restricted_template_features_are_rejected_at_save_not_at_election_start(self) -> None:
+        grant_permission("elector", ASTRA_CHANGE_SYSTEM_EMAIL_TEMPLATE)
+
+        for source in ('{% include "core/base.html" %}', "{% lorem 100000000 w %}", "{% load cache %}"):
+            with self.subTest(source=source):
+                resp = self._save_new_draft(subject="Vote", html_content=source, text_content="Vote")
+
+                self.assertEqual(resp.status_code, 400)
+                self.assertIn("Template error", " ".join(resp.json()["errors"]["__all__"]))
+        self.assertFalse(Election.objects.exists())
+
     def test_system_template_permission_lets_the_committee_write_custom_content(self) -> None:
         grant_permission("elector", ASTRA_CHANGE_SYSTEM_EMAIL_TEMPLATE)
 
