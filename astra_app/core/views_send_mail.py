@@ -9,7 +9,7 @@ from typing import Any
 
 from django import forms
 from django.conf import settings
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import UploadedFile
 from django.core.validators import validate_email
@@ -39,7 +39,12 @@ from core.mail_delivery import MailDelivery, deliver_in_batches
 from core.mail_progress import MailRunKind
 from core.membership_notes import add_note
 from core.models import MembershipRequest, Organization
-from core.permissions import ASTRA_ADD_SEND_MAIL, json_permission_required, page_permission_required_any
+from core.permissions import (
+    ASTRA_ADD_SEND_MAIL,
+    has_any_membership_permission,
+    json_permission_required,
+    page_permission_required_any,
+)
 from core.rate_limit import allow_request
 from core.templated_email import (
     queue_composed_email,
@@ -447,6 +452,7 @@ class SendMailForm(StyledForm):
 
 def _send_org_claim_invitation(
     *,
+    request: HttpRequest,
     form_data: dict[str, Any],
     actor_username: str,
     has_attachments: bool,
@@ -473,9 +479,14 @@ def _send_org_claim_invitation(
     ):
         return "Too many invitation send attempts. Try again shortly."
 
+    # Same rule as the organization page's claim button: send-mail alone must not mint claim links.
+    if not has_any_membership_permission(request.user):
+        raise PermissionDenied
     organization = Organization.objects.filter(pk=int(invitation_org_id)).first()
     if organization is None:
         return "Selected organization was not found."
+    if organization.status != Organization.Status.unclaimed:
+        return "Only unclaimed organizations can be sent a claim invitation."
 
     result, _invitation = send_organization_claim_invitation(
         organization=organization,
@@ -904,6 +915,7 @@ def send_mail_send_api(request: HttpRequest) -> JsonResponse:
 
     if form_data["invitation_action"] == "org_claim":
         invitation_error = _send_org_claim_invitation(
+            request=request,
             form_data=form_data,
             actor_username=get_username(request),
             has_attachments=bool(attachments),

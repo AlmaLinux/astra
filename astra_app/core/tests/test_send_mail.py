@@ -1483,6 +1483,60 @@ class SendMailTests(TestCase):
         self.assertEqual(forwarded.get("bcc"), ["bcc1@example.com"])
         self.assertEqual(forwarded.get("reply_to"), ["reply@example.com"])
 
+    def _post_org_claim(self, organization: Organization, username: str, groups: list[str]):
+        from types import SimpleNamespace
+
+        login_as_freeipa(self.client, username)
+        user = FreeIPAUser(username, {"uid": [username], "memberof_group": groups})
+        with (
+            patch("core.freeipa.user.FreeIPAUser.get", return_value=user),
+            patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
+            patch("core.account_invitations.queue_templated_email", return_value=SimpleNamespace(id=1)) as queue_mock,
+        ):
+            response = self.client.post(
+                reverse("api-send-mail-send"),
+                data={
+                    "recipient_mode": "manual",
+                    "manual_to": "me@example.com",
+                    "subject": "Claim invitation",
+                    "text_content": "Claim",
+                    "html_content": "<p>Claim</p>",
+                    "invitation_action": "org_claim",
+                    "invitation_org_id": str(organization.pk),
+                },
+            )
+        return response, queue_mock
+
+    def test_send_mail_org_claim_action_requires_membership_access(self) -> None:
+        grant_permission(
+            "comms",
+            ASTRA_ADD_SEND_MAIL,
+            principal_type=FreeIPAPermissionGrant.PrincipalType.group,
+        )
+        organization = Organization.objects.create(name="Unclaimed Org", business_contact_email="c@example.com")
+
+        response, queue_mock = self._post_org_claim(organization, "writer", ["comms"])
+
+        self.assertEqual(response.status_code, 403)
+        queue_mock.assert_not_called()
+        self.assertFalse(AccountInvitation.objects.exists())
+
+    def test_send_mail_org_claim_action_rejects_claimed_organization(self) -> None:
+        organization = Organization.objects.create(
+            name="Claimed Org",
+            business_contact_email="c@example.com",
+            representative="someone",
+        )
+        self.assertNotEqual(organization.status, Organization.Status.unclaimed)
+
+        response, queue_mock = self._post_org_claim(
+            organization, "reviewer", [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]
+        )
+
+        self.assertEqual(response.status_code, 400)
+        queue_mock.assert_not_called()
+        self.assertFalse(AccountInvitation.objects.exists())
+
     def test_send_mail_org_claim_action_applies_rate_limit(self) -> None:
         login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
