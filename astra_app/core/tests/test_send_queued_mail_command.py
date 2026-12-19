@@ -1,13 +1,79 @@
 
-from unittest.mock import MagicMock, patch
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
 
-from django.test import SimpleTestCase, TestCase
+from django.core.management import call_command
+from django.db import DEFAULT_DB_ALIAS, connections
+from django.test import TestCase, TransactionTestCase, override_settings
+from post_office.mail import get_queued
 from post_office.models import STATUS as POST_OFFICE_STATUS
 from post_office.models import Email as PostOfficeEmail
 from post_office.models import Log as PostOfficeLog
 
+from core_commands.management.commands.send_queued_mail import _LOCK_KEY_1, _LOCK_KEY_2
 
-class TestSendQueuedMailCommand(SimpleTestCase):
+
+def _advisory_lock_is_free() -> bool:
+    """Whether another session could take the send_queued_mail lock right now."""
+    probe = connections.create_connection(DEFAULT_DB_ALIAS)
+    try:
+        with probe.cursor() as cursor:
+            cursor.execute("SELECT pg_try_advisory_lock(%s, %s)", [_LOCK_KEY_1, _LOCK_KEY_2])
+            return bool(cursor.fetchone()[0])
+    finally:
+        probe.close()
+
+
+@override_settings(POST_OFFICE={"BATCH_SIZE": 1, "DEFAULT_PRIORITY": "medium", "LOG_LEVEL": 2})
+class TestSendQueuedMailAdvisoryLock(TransactionTestCase):
+    """Advisory locks are per session, so these need real commits and a second connection."""
+
+    def _queue(self, count: int) -> None:
+        for index in range(count):
+            PostOfficeEmail.objects.create(
+                from_email="from@example.com",
+                to=f"user{index}@example.com",
+                subject="Lock test",
+                message="body",
+                status=POST_OFFICE_STATUS.queued,
+            )
+
+    def _run(self) -> None:
+        with tempfile.TemporaryDirectory() as lock_dir:
+            call_command("send_queued_mail", lockfile=str(Path(lock_dir) / "post_office"))
+
+    def test_lock_is_held_across_batches_and_released_afterwards(self) -> None:
+        self._queue(2)
+        free_during_batch: list[bool] = []
+
+        def fake_send_queued(*args: object, **kwargs: object) -> tuple[int, int, int]:
+            # post_office closes the default connection after each batch; the lock must survive that.
+            free_during_batch.append(_advisory_lock_is_free())
+            sent_ids = [email.pk for email in get_queued()]
+            PostOfficeEmail.objects.filter(pk__in=sent_ids).update(status=POST_OFFICE_STATUS.sent)
+            return len(sent_ids), 0, 0
+
+        with patch("post_office.mail.send_queued", side_effect=fake_send_queued):
+            self._run()
+
+        self.assertEqual(free_during_batch, [False, False])
+        self.assertTrue(_advisory_lock_is_free())
+
+    def test_skips_when_another_session_holds_the_lock(self) -> None:
+        self._queue(1)
+        holder = connections.create_connection(DEFAULT_DB_ALIAS)
+        self.addCleanup(holder.close)
+        with holder.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_lock(%s, %s)", [_LOCK_KEY_1, _LOCK_KEY_2])
+
+        with patch("post_office.mail.send_queued") as send_queued:
+            self._run()
+
+        send_queued.assert_not_called()
+
+
+class TestSendQueuedMailCommand(TestCase):
     def test_management_command_resolves_to_core(self) -> None:
         from django.core.management import get_commands
 
@@ -15,87 +81,10 @@ class TestSendQueuedMailCommand(SimpleTestCase):
 
         assert command_map.get("send_queued_mail") == "core_commands"
 
-    def test_skips_when_lock_not_acquired(self) -> None:
-        from core_commands.management.commands import send_queued_mail as command_module
-
-        mock_queue = MagicMock()
-        mock_queue.exists.return_value = True
-
-        mock_cursor = MagicMock()
-        mock_cursor.fetchone.return_value = (False,)
-
-        mock_connection = MagicMock()
-        mock_connection.vendor = "postgresql"
-        mock_connection.cursor.return_value.__enter__.return_value = mock_cursor
-
-        with (
-            patch.object(command_module, "connection", mock_connection),
-            patch.object(command_module, "get_queued", return_value=mock_queue),
-            patch.object(command_module.PostOfficeCommand, "handle") as delegate_handle,
-        ):
-            command_module.Command().handle()
-
-        delegate_handle.assert_not_called()
-
-    def test_runs_when_lock_acquired(self) -> None:
-        from core_commands.management.commands import send_queued_mail as command_module
-
-        mock_cursor = MagicMock()
-        mock_cursor.fetchone.return_value = (True,)
-
-        mock_connection = MagicMock()
-        mock_connection.vendor = "postgresql"
-        mock_connection.cursor.return_value.__enter__.return_value = mock_cursor
-
-        with (
-            patch.object(command_module, "connection", mock_connection),
-            patch.object(command_module, "_run_delegate_and_emit_alerts") as run_delegate,
-        ):
-            command_module.Command().handle(verbosity=2)
-
-        run_delegate.assert_called_once_with(verbosity=2, log_level=2)
-        # Ensure we attempted to unlock at the end.
-        assert any(
-            "pg_advisory_unlock" in str(call.args[0])
-            for call in mock_cursor.execute.call_args_list
-        )
-
-    def test_skips_when_queue_empty(self) -> None:
-        from core_commands.management.commands import send_queued_mail as command_module
-
-        mock_cursor = MagicMock()
-        mock_cursor.fetchone.return_value = (True,)
-
-        mock_connection = MagicMock()
-        mock_connection.vendor = "postgresql"
-        mock_connection.cursor.return_value.__enter__.return_value = mock_cursor
-
-        with (
-            patch.object(command_module, "connection", mock_connection),
-            patch.object(command_module, "_run_delegate_and_emit_alerts", return_value=0) as run_delegate,
-        ):
-            command_module.Command().handle()
-
-        run_delegate.assert_called_once_with(log_level=2)
-        assert any(
-            "pg_advisory_unlock" in str(call.args[0])
-            for call in mock_cursor.execute.call_args_list
-        )
-
     def test_defaults_log_level_to_verbose(self) -> None:
         from core_commands.management.commands import send_queued_mail as command_module
 
-        mock_cursor = MagicMock()
-        mock_cursor.fetchone.return_value = (True,)
-
-        mock_connection = MagicMock()
-        mock_connection.vendor = "postgresql"
-        mock_connection.cursor.return_value.__enter__.return_value = mock_cursor
-
-        with (
-            patch.object(command_module, "connection", mock_connection),
-            patch.object(command_module, "_run_delegate_and_emit_alerts") as run_delegate,
-        ):
+        with patch.object(command_module, "_run_delegate_and_emit_alerts") as run_delegate:
             command_module.Command().handle()
 
         run_delegate.assert_called_once_with(log_level=2)
@@ -115,13 +104,6 @@ class TestSendQueuedMailQuotaAlerts(TestCase):
             backend_alias="default",
         )
 
-        mock_cursor = MagicMock()
-        mock_cursor.fetchone.return_value = (True,)
-
-        mock_connection = MagicMock()
-        mock_connection.vendor = "postgresql"
-        mock_connection.cursor.return_value.__enter__.return_value = mock_cursor
-
         def bulk_create_failed_log(*args: object, **kwargs: object) -> int:
             PostOfficeLog.objects.bulk_create(
                 [
@@ -139,7 +121,6 @@ class TestSendQueuedMailQuotaAlerts(TestCase):
             return 0
 
         with (
-            patch.object(command_module, "connection", mock_connection),
             patch.object(
                 command_module,
                 "get_queued",
@@ -188,13 +169,6 @@ class TestSendQueuedMailQuotaAlerts(TestCase):
             backend_alias="default",
         )
 
-        mock_cursor = MagicMock()
-        mock_cursor.fetchone.return_value = (True,)
-
-        mock_connection = MagicMock()
-        mock_connection.vendor = "postgresql"
-        mock_connection.cursor.return_value.__enter__.return_value = mock_cursor
-
         def bulk_create_later_batch_failed_log(*args: object, **kwargs: object) -> int:
             later_batch_email = PostOfficeEmail.objects.create(
                 from_email="from@example.com",
@@ -221,7 +195,6 @@ class TestSendQueuedMailQuotaAlerts(TestCase):
             return 0
 
         with (
-            patch.object(command_module, "connection", mock_connection),
             patch.object(
                 command_module,
                 "get_queued",
@@ -268,13 +241,6 @@ class TestSendQueuedMailQuotaAlerts(TestCase):
             backend_alias="default",
         )
 
-        mock_cursor = MagicMock()
-        mock_cursor.fetchone.return_value = (True,)
-
-        mock_connection = MagicMock()
-        mock_connection.vendor = "postgresql"
-        mock_connection.cursor.return_value.__enter__.return_value = mock_cursor
-
         def bulk_create_failed_log(*args: object, **kwargs: object) -> int:
             PostOfficeLog.objects.bulk_create(
                 [
@@ -292,7 +258,6 @@ class TestSendQueuedMailQuotaAlerts(TestCase):
             return 0
 
         with (
-            patch.object(command_module, "connection", mock_connection),
             patch.object(
                 command_module,
                 "get_queued",
@@ -336,13 +301,6 @@ class TestSendQueuedMailQuotaAlerts(TestCase):
             backend_alias="default",
         )
 
-        mock_cursor = MagicMock()
-        mock_cursor.fetchone.return_value = (True,)
-
-        mock_connection = MagicMock()
-        mock_connection.vendor = "postgresql"
-        mock_connection.cursor.return_value.__enter__.return_value = mock_cursor
-
         def bulk_create_failed_log(*args: object, **kwargs: object) -> int:
             PostOfficeLog.objects.bulk_create(
                 [
@@ -357,7 +315,6 @@ class TestSendQueuedMailQuotaAlerts(TestCase):
             return 0
 
         with (
-            patch.object(command_module, "connection", mock_connection),
             patch.object(
                 command_module,
                 "get_queued",
