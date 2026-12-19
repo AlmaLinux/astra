@@ -75,6 +75,7 @@ interface Window {
   };
   // Set by entrypoints/sentryBrowser.ts for base.html's inline Sentry.init script.
   Sentry?: typeof import("@sentry/browser");
+  astraScrubSentryEvent?: <T>(event: T) => T;
   __astraSentryBrowserState?: {
     footerFeedbackBound: boolean;
     readyListenerInstalled: boolean;

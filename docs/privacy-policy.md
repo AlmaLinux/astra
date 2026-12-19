@@ -69,7 +69,7 @@ AlmaLinux Accounts uses a combination of (1) a directory and authentication syst
 
 AlmaLinux Accounts collects a country code (ISO 3166-1 alpha-2) when needed for embargo/sanctions compliance checks. In particular, a valid country code is required when you submit a membership request.
 
-We do not collect or store full postal address details (such as street address, city, state/province, or postal/ZIP code) through AlmaLinux Accounts.
+We do not collect or store postal address details for individual members. Organization profiles store the organization's address (street, city, state/province, postal/ZIP code and country).
 
 ### Keys and security data
 
@@ -122,6 +122,7 @@ When you use AlmaLinux Accounts, our systems necessarily process some technical 
 - Date and time of requests
 - Browser and device information (for example, user agent string)
 - Error reports and server logs (which may include your username and, in some cases, your email address if it appears in the request)
+- Performance traces and recordings of your browsing session (page content and interactions) collected by our error-tracking provider, described below
 - Session identifiers and security-related cookies
 
 ### Cookies and similar technologies
@@ -167,6 +168,7 @@ AlmaLinux Accounts relies on service providers to run the service:
 - **Email delivery status events:** we may receive email delivery status events (for example, bounces and complaints) to help us monitor deliverability. These events may include your email address and delivery status information.
 - **Email queueing (django-post-office):** email messages and related metadata are stored in the AlmaLinux Accounts database for delivery and administration.
 - **Avatar services (Gravatar/LibRAvatar):** if enabled, AlmaLinux Accounts may query avatar providers using an email-derived hash to display a profile image.
+- **Error tracking and monitoring (Sentry, sentry.io):** when something goes wrong, or to measure performance, AlmaLinux Accounts sends Sentry error reports, performance traces and recordings of browser sessions (the pages you view, their text and your interactions; text you type into form fields is masked, and pages where you enter passwords or one-time codes are not recorded). These can include your username, IP address, browser details, the addresses of the pages you visit and request data. Passwords, one-time codes and link tokens are removed before sending. If you use the feedback form, your message and any screenshot you choose to attach are sent as well. Sentry keeps this data for a limited period set in our Sentry project.
 - **File/object storage:** uploaded media (such as organization logos) may be stored in an S3-compatible object storage system.
 
 ### Other users and public outputs

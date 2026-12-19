@@ -140,6 +140,8 @@ class SentryBrowserTemplateTests(TestCase):
         self.assertContains(response, "window.Sentry.feedbackIntegration")
         self.assertContains(response, "window.Sentry.replayIntegration")
         self.assertContains(response, "window.Sentry.browserSessionIntegration")
+        self.assertContains(response, "beforeSend: window.astraScrubSentryEvent")
+        self.assertContains(response, "beforeSendTransaction: window.astraScrubSentryEvent")
         self.assertContains(response, "maskAllText: false")
         self.assertContains(response, "maskAllInputs: true")
         self.assertContains(response, "blockAllMedia: false")

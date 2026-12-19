@@ -110,3 +110,55 @@ class TestSettingsSentryInit(unittest.TestCase):
         events = json.loads(output)
         self.assertEqual(events["before_send_transaction"][0]["request"]["data"]["username"], "alice")
         self.assertEqual(events["before_send"][0]["request"]["query_string"], "token=[redacted]&x=1")
+
+    def test_receipt_query_parameter_is_redacted_from_request_urls(self) -> None:
+        # The ballot receipt links a voter to their ballot in the public export.
+        result = _run_with_sentry_settings(
+            """
+            import json
+
+            options = sentry_sdk.get_client().options
+            event = {
+                "request": {
+                    "url": "https://accounts.example/elections/ballot/verify/?receipt=RECEIPT-SECRET",
+                    "query_string": "receipt=RECEIPT-SECRET",
+                },
+            }
+            print(json.dumps(options["before_send"](event, {})))
+            """
+        )
+
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        output = result.stdout.strip().splitlines()[-1]
+        self.assertNotIn("RECEIPT-SECRET", output)
+        self.assertEqual(json.loads(output)["request"]["query_string"], "receipt=[redacted]")
+
+    def test_only_warnings_become_sentry_logs_and_access_lines_never_do(self) -> None:
+        # INFO lines carry usernames, IPs and request paths; they must stay local.
+        result = _run_with_sentry_settings(
+            """
+            import json
+            import logging
+
+            client = sentry_sdk.get_client()
+            sent_logs = []
+            client.transport.capture_envelope = lambda envelope: sent_logs.extend(
+                log["body"]
+                for item in envelope.items
+                if item.type == "log"
+                for log in item.payload.json["items"]
+            )
+            access_logger = logging.getLogger("astra.access")
+            other_logger = logging.getLogger("core.example")
+            for logger in (access_logger, other_logger):
+                logger.setLevel(logging.INFO)
+            access_logger.warning("ACCESS-WARNING")
+            other_logger.info("OTHER-INFO")
+            other_logger.warning("OTHER-WARNING")
+            client.flush()
+            print(json.dumps(sent_logs))
+            """
+        )
+
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        self.assertEqual(json.loads(result.stdout.strip().splitlines()[-1]), ["OTHER-WARNING"])

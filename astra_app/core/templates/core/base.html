@@ -89,6 +89,9 @@
             /^chrome:\/\//i,
             /^resource:\/\//i,
           ],
+          // Strips receipt/token/invite query values from every URL in the event.
+          beforeSend: window.astraScrubSentryEvent,
+          beforeSendTransaction: window.astraScrubSentryEvent,
           sendDefaultPii: config.sendDefaultPii === true,
           initialScope: {
             tags: {

@@ -4,8 +4,10 @@ import * as SentryBrowser from "@sentry/browser";
 
 import { onDomReady } from "../shared/mountPage";
 import { attachSentryFeedbackTrigger } from "../shared/sentryFeedback";
+import { scrubSentryEvent } from "../shared/sentryScrub";
 
 window.Sentry = SentryBrowser;
+window.astraScrubSentryEvent = scrubSentryEvent;
 
 const browserState = window.__astraSentryBrowserState ?? {
   footerFeedbackBound: false,
