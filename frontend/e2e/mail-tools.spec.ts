@@ -223,6 +223,9 @@ test("mail-tools-send-mail-attachments", async ({ page }) => {
 // As a template manager, I can list templates, create new ones, edit details/content, preview rendered HTML/text, and delete unlocked templates.
 // As a mail operator, I can manage uploaded images used by email templates.
 test("mail-tools-template-manager-and-images", async ({ page }) => {
+  // One long journey (edit, save-as, preview, delete, image upload and delete): about 20 s unloaded,
+  // over the 30 s default when the host is busy.
+  test.slow();
   await loginViaForm(page, "admin", "admin-password");
   await page.goto("/email-tools/templates/");
 
