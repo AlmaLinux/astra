@@ -1456,6 +1456,14 @@ class Election(models.Model):
 
     objects = ElectionQuerySet.as_manager()
 
+    # The lifecycle only moves forward; ``deleted`` (a draft's soft delete) is outside it.
+    STATUS_ORDER: ClassVar[dict[str, int]] = {
+        Status.draft: 0,
+        Status.open: 1,
+        Status.closed: 2,
+        Status.tallied: 3,
+    }
+
     # Frozen once the election leaves draft: what decides the count and the electorate, plus
     # the email snapshot voters were sent. end_datetime, the auto flags, tally_result and the
     # public artefacts are written by the lifecycle code, so the admin guards them instead.
@@ -1485,7 +1493,14 @@ class Election(models.Model):
         if persisted is None or persisted.status == Election.Status.draft:
             return
         changed = _changed_fields(self, persisted, self.STARTED_IMMUTABLE_FIELD_NAMES, update_fields)
-        if self.status == Election.Status.draft:
+        # Reopening a closed election would let ballots in after the scrub and the attested close.
+        rank = self.STATUS_ORDER
+        if (
+            (update_fields is None or "status" in update_fields)
+            and self.status in rank
+            and persisted.status in rank
+            and rank[self.status] < rank[persisted.status]
+        ):
             changed.append("status")
         if changed:
             raise ValidationError(f"Cannot change {', '.join(changed)} of an election that is {persisted.status}.")
@@ -1916,6 +1931,8 @@ class Ballot(models.Model):
                 fields=["election", "previous_chain_hash"],
                 name="uniq_ballot_election_previous_chain_hash",
             ),
+            # A receipt hash names exactly one ballot, so a verifier can count rows by it.
+            models.UniqueConstraint(fields=["election", "ballot_hash"], name="uniq_ballot_election_ballot_hash"),
         ]
         indexes = [
             models.Index(fields=["election", "created_at"], name="ballot_el_at"),

@@ -125,7 +125,6 @@ def _serialize_election_detail_page_payload(
 def _election_detail_summary_context(
     *,
     election: Election,
-    candidates: list[Candidate],
     users_by_username: dict[str, FreeIPAUser],
     can_manage_elections: bool,
 ) -> dict[str, object]:
@@ -160,7 +159,7 @@ def _election_detail_summary_context(
         )
 
     elected_ids, empty_seats = _tally_elected_ids(election)
-    candidate_username_by_id = candidate_username_by_id_map(candidates)
+    candidate_username_by_id = candidate_username_by_id_map(election=election)
     tally_winners = _elected_candidate_display(
         elected_ids,
         candidate_username_by_id=candidate_username_by_id,
@@ -298,7 +297,6 @@ def election_detail_page_api(request: HttpRequest, election_id: int) -> JsonResp
     candidates = list(Candidate.objects.filter(election=election))
     summary_context = _election_detail_summary_context(
         election=election,
-        candidates=candidates,
         users_by_username=_load_candidate_users(_candidate_usernames(candidates)),
         can_manage_elections=can_manage_elections,
     )

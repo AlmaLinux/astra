@@ -25,6 +25,7 @@ from core.election_chain import (
     config_manifest_sha256,
     election_genesis_hash,
     election_root_metadata,
+    next_chain_hash,
 )
 from core.election_nominators import parse_nominator_identifier
 from core.elections_eligibility import (
@@ -67,7 +68,6 @@ from core.public_urls import build_public_absolute_url
 from core.rate_limit import clear_rate_limit
 from core.signals import send_on_commit
 from core.templated_email import MailPriority, queue_composed_email, queue_templated_email
-from core.tokens import election_chain_next_hash
 
 ELECTION_TALLY_ALGORITHM_NAME = "Meek STV (High-Precision Variant)"
 # 2.0: exact fit and elimination respect exclusion group caps (083); reference Meek quota and
@@ -187,16 +187,26 @@ def _election_email_context(*, election: Election, tz_name: str | None = None) -
     }
 
 
-def candidate_username_by_id_map(candidates: Iterable[Candidate]) -> dict[int, str]:
-    """Build {candidate_id: username} from a candidate queryset, skipping blanks."""
-    return {int(c.id): c.freeipa_username for c in candidates if c.freeipa_username}
+def candidate_username_by_id_map(*, election: Election) -> dict[int, str]:
+    """{candidate_id: username} as the count sees it (the manifest for a version 2 election), skipping blanks.
+
+    Every page and export that names the candidates of a result uses this, so none of them can
+    show a name the attested manifest does not carry.
+    """
+    return {
+        candidate["id"]: candidate["freeipa_username"]
+        for candidate in election_count_config(election=election)["candidates"]
+        if candidate["freeipa_username"]
+    }
 
 
-def build_config_manifest(*, election: Election) -> dict[str, object]:
+def build_config_manifest(*, election: Election, credentials: Sequence[VotingCredential]) -> dict[str, object]:
     """The count configuration an election's chain is anchored to.
 
     Committed in the attested ``election_started`` entry (so the DB alone cannot change it
-    afterwards) and stored on the election; the exports read it back from there. Deliberately
+    afterwards) and stored on the election; the tally and the exports read it back from there.
+    ``credential_count`` and ``eligible_weight_total`` bound what the chain may hold: a verifier
+    rejects more counted ballots, or more counted weight, than were issued. Deliberately
     left out: the name, description and url (editable after the start, so a binding commitment to
     them would go stale) and everything that does not decide the count (dates, nominators).
     """
@@ -205,6 +215,8 @@ def build_config_manifest(*, election: Election) -> dict[str, object]:
         "election_id": election.id,
         "number_of_seats": election.number_of_seats,
         "quorum": election.quorum,
+        "credential_count": len(credentials),
+        "eligible_weight_total": sum(credential.weight for credential in credentials),
         "tally_rule": {
             "algorithm": ELECTION_TALLY_ALGORITHM_NAME,
             "algorithm_version": ELECTION_TALLY_ALGORITHM_VERSION,
@@ -221,10 +233,11 @@ def build_config_manifest(*, election: Election) -> dict[str, object]:
 
 
 def election_count_config(*, election: Election) -> dict[str, object]:
-    """The seats, quorum, candidates and exclusion groups the exports publish.
+    """The seats, quorum, candidates and exclusion groups the tally counts and the exports publish.
 
-    A version 2 election reads them from its stored manifest, so the exports show what the
-    chain was anchored to rather than whatever the rows say now. The earlier ones read the rows.
+    A version 2 election reads them from its stored manifest, so the count, the exports and the
+    pages show what the chain was anchored to rather than whatever the rows say now (a database
+    writer could change the rows, not the attested manifest). The earlier ones read the rows.
     """
     if election.chain_version == CHAIN_VERSION_CONFIG_ANCHOR:
         return election.config_manifest
@@ -232,7 +245,11 @@ def election_count_config(*, election: Election) -> dict[str, object]:
         "number_of_seats": election.number_of_seats,
         "quorum": election.quorum,
         "candidates": [
-            {"id": candidate.id, "freeipa_username": candidate.freeipa_username}
+            {
+                "id": candidate.id,
+                "freeipa_username": candidate.freeipa_username,
+                "tiebreak_uuid": str(candidate.tiebreak_uuid),
+            }
             for candidate in Candidate.objects.filter(election=election).order_by("id")
         ],
         "exclusion_groups": election_exclusion_groups(election=election),
@@ -240,11 +257,7 @@ def election_count_config(*, election: Election) -> dict[str, object]:
 
 
 def build_public_ballots_export(*, election: Election) -> dict[str, object]:
-    candidate_name_by_id = {
-        candidate["id"]: candidate["freeipa_username"]
-        for candidate in election_count_config(election=election)["candidates"]
-        if candidate["freeipa_username"]
-    }
+    candidate_name_by_id = candidate_username_by_id_map(election=election)
 
     ballots_qs = (
         Ballot.objects.filter(election=election)
@@ -274,6 +287,9 @@ def build_public_ballots_export(*, election: Election) -> dict[str, object]:
         ballots_payload.append(
             {
                 "ranking": ranking_usernames,
+                # What the version 2 chain hash commits to (with the weight); the verifier maps the
+                # ids to the usernames above through the manifest.
+                "ranking_candidate_ids": list(ballot.ranking or []),
                 "weight": int(ballot.weight or 0),
                 "ballot_hash": ballot.ballot_hash,
                 "is_counted": ballot.is_counted,
@@ -722,7 +738,13 @@ def submit_ballot(*, election: Election, credential_public_id: str, ranking: lis
 
     last_chain_hash = Ballot.objects.latest_chain_head_hash_for_election(election=election)
     previous_chain_hash = str(last_chain_hash or election_genesis_hash(election=election))
-    chain_hash = election_chain_next_hash(previous_chain_hash=previous_chain_hash, ballot_hash=ballot_hash)
+    chain_hash = next_chain_hash(
+        election=election,
+        previous_chain_hash=previous_chain_hash,
+        ballot_hash=ballot_hash,
+        ranking=sanitized_ranking,
+        weight=weight,
+    )
 
     current = (
         Ballot.objects.select_for_update()
@@ -1360,14 +1382,15 @@ def open_election_for_start(*, election_id: int, scheduled: bool = True, actor: 
         # Written while the row is still a draft: once it is open, start_datetime is frozen.
         # The queryset update keeps the in-memory (old) start for the credential issuance below.
         Election.objects.filter(pk=election.pk).update(start_datetime=now)
-    # The chain root is fixed here, under the row lock and before the row stops being a draft; both
-    # fields are frozen from then on. A queryset update, because the credential step below flips the row.
+    credentials = issue_credentials_at_start_transition_for_scheduled_election(election=election)
+    # The chain root is fixed here, under the row lock, after the electorate is known (the manifest
+    # counts it) and before any ballot; both fields are frozen from then on. A queryset update,
+    # because the model refuses changes to a started election and the credential step flipped the row.
     election.chain_version = CHAIN_VERSION_CONFIG_ANCHOR
-    election.config_manifest = build_config_manifest(election=election)
+    election.config_manifest = build_config_manifest(election=election, credentials=credentials)
     Election.objects.filter(pk=election.pk).update(
         chain_version=election.chain_version, config_manifest=election.config_manifest
     )
-    credentials = issue_credentials_at_start_transition_for_scheduled_election(election=election)
     if not scheduled:
         election.start_datetime = now
     election.status = Election.Status.open
@@ -1701,13 +1724,12 @@ def tally_election(*, election: Election, actor: str | None = None) -> dict[str,
             if election.status != Election.Status.closed:
                 raise ElectionError("Only closed elections can be tallied.")
 
-            candidates_qs = Candidate.objects.filter(election=election).only(
-                "id",
-                "freeipa_username",
-                "tiebreak_uuid",
-            )
+            # A version 2 election counts what the attested manifest says, not the live rows, which a
+            # database writer could have edited. The username order is the one the rows used to come in.
+            count_config = election_count_config(election=election)
             candidates: list[dict[str, object]] = [
-                {"id": c.id, "name": c.freeipa_username, "tiebreak_uuid": c.tiebreak_uuid} for c in candidates_qs
+                {"id": c["id"], "name": c["freeipa_username"], "tiebreak_uuid": c["tiebreak_uuid"]}
+                for c in sorted(count_config["candidates"], key=lambda c: (c["freeipa_username"], c["id"]))
             ]
 
             ballots_qs = Ballot.objects.for_election(election=election).final().only("weight", "ranking")
@@ -1716,8 +1738,8 @@ def tally_election(*, election: Election, actor: str | None = None) -> dict[str,
             raw_result = tally_meek(
                 ballots=ballots,
                 candidates=candidates,
-                seats=int(election.number_of_seats),
-                exclusion_groups=election_exclusion_groups(election=election),
+                seats=int(count_config["number_of_seats"]),
+                exclusion_groups=count_config["exclusion_groups"],
                 epsilon=MEEK_DEFAULT_EPSILON,
                 max_iterations=MEEK_DEFAULT_MAX_ITERATIONS,
             )

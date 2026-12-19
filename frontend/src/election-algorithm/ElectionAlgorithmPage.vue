@@ -64,7 +64,7 @@ defineProps<{
             <ul>
               <li>The public ballots export contains hashes for each ballot and a chain hash that links ballots together.</li>
               <li>Each ballot's chain hash depends on the previous ballot's chain hash. The chain head is attested when the election closes (and at daily checkpoints while it is open), so changing a ballot hash or removing a ballot after that point changes the head and is detectable.</li>
-              <li>The chain does not cover a ballot's stored ranking, weight or counted status. Each voter checks their own row by running verify-ballot-chain.py with their own ranking.</li>
+              <li>In elections started with a configuration manifest, each chain hash also covers the ballot's ranking (candidate ids) and weight, so a changed ranking or weight breaks the chain for everyone who checks it. Older elections' chains cover only the receipt hashes. Each voter can also check their own row by running verify-ballot-chain.py with their own ranking.</li>
               <li>Elections started with a configuration manifest begin their chain at a hash derived from that manifest (seats, quorum, candidates, exclusion groups), which is attested when the election starts. Both public files state which election and chain they belong to.</li>
             </ul>
 

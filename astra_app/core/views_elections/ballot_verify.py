@@ -7,7 +7,8 @@ from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import render
 from django.views.decorators.http import require_GET
 
-from core.models import Ballot, Candidate
+from core.elections_services import candidate_username_by_id_map
+from core.models import Ballot
 from core.rate_limit import allow_request, request_client_ip
 from core.views_utils import json_error, json_post_only, request_data, url_template
 
@@ -53,7 +54,17 @@ def ballot_verify_api(request: HttpRequest) -> JsonResponse:
 
     ballot = (
         Ballot.objects.select_related("election")
-        .only("created_at", "superseded_by_id", "election__id", "election__name", "election__status")
+        .only(
+            "created_at",
+            "superseded_by_id",
+            "election__id",
+            "election__name",
+            "election__status",
+            "election__number_of_seats",
+            "election__quorum",
+            "election__chain_version",
+            "election__config_manifest",
+        )
         .filter(ballot_hash=receipt)
         .first()
         if payload["is_valid_receipt"]
@@ -70,9 +81,8 @@ def ballot_verify_api(request: HttpRequest) -> JsonResponse:
                 "is_superseded": ballot.superseded_by_id is not None,
                 "candidates": [
                     {"id": candidate_id, "username": username}
-                    for username, candidate_id in sorted(
-                        Candidate.objects.filter(election=election).values_list("freeipa_username", "id"),
-                        key=lambda row: row[0].lower(),
+                    for candidate_id, username in sorted(
+                        candidate_username_by_id_map(election=election).items(), key=lambda row: row[1].lower()
                     )
                 ],
             }

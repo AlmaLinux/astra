@@ -7,6 +7,7 @@ import json
 import random
 from collections.abc import Callable
 from contextlib import redirect_stdout
+from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -56,7 +57,12 @@ class _Signer:
         self.fingerprint = hashlib.sha256(der).hexdigest()
 
 
-def _rekor_entry(*, digest: str, signer: _Signer) -> dict[str, Any]:
+_FIRST_INTEGRATED_TIME = 1_767_323_047
+
+
+def _rekor_entry(
+    *, digest: str, signer: _Signer, uuid: str = "uuid-1", index: int = 0, integrated_time: int = _FIRST_INTEGRATED_TIME
+) -> dict[str, Any]:
     body = {
         "kind": "hashedrekord",
         "spec": {
@@ -67,20 +73,49 @@ def _rekor_entry(*, digest: str, signer: _Signer) -> dict[str, Any]:
             },
         },
     }
-    return {"uuid-1": {"integratedTime": 1_767_323_047, "body": base64.b64encode(json.dumps(body).encode()).decode()}}
+    return {
+        uuid: {
+            "logIndex": index,
+            "integratedTime": integrated_time,
+            "body": base64.b64encode(json.dumps(body).encode()).decode(),
+        }
+    }
+
+
+_attested_count = 0
 
 
 def _attested(*, event_type: str, payload: dict[str, Any], attested: bool = True) -> dict[str, Any]:
+    """An event as exported; each attested one is logged a minute after the previous one built."""
+    global _attested_count
     event: dict[str, Any] = {"timestamp": "2026-12-19", "event_type": event_type, "payload": payload}
     if attested:
+        _attested_count += 1
+        log_id = f"uuid-{event_type}-{_attested_count}"
         event["timestamping"] = {
             "version": 1,
-            "rekor_log_id": f"uuid-{event_type}",
-            "rekor_entry_url": f"https://{_HOST}/api/v1/log/entries/uuid-{event_type}",
+            "rekor_log_id": log_id,
+            "rekor_log_index": 1000 + _attested_count,
+            "rekor_integrated_time": datetime.fromtimestamp(
+                _FIRST_INTEGRATED_TIME + 60 * _attested_count, tz=UTC
+            ).isoformat().replace("+00:00", "Z"),
+            "rekor_entry_url": f"https://{_HOST}/api/v1/log/entries/{log_id}",
             "message_digest_hex": _digest(event_type=event_type, payload=payload),
             "canonical_message_version": 2,
         }
     return event
+
+
+def _rekor_response_for(event: dict[str, Any], signer: _Signer) -> dict[str, Any]:
+    """What Rekor returns for an exported event's entry."""
+    stamp = event["timestamping"]
+    return _rekor_entry(
+        digest=stamp["message_digest_hex"],
+        signer=signer,
+        uuid=stamp["rekor_log_id"],
+        index=stamp["rekor_log_index"],
+        integrated_time=int(datetime.fromisoformat(stamp["rekor_integrated_time"]).timestamp()),
+    )
 
 
 def _manifest(*, election_id: int = ELECTION_ID, usernames: tuple[str, ...] = ("alice", "bob")) -> dict[str, Any]:
@@ -89,6 +124,8 @@ def _manifest(*, election_id: int = ELECTION_ID, usernames: tuple[str, ...] = ("
         "election_id": election_id,
         "number_of_seats": 1,
         "quorum": 10,
+        "credential_count": 3,
+        "eligible_weight_total": 6,
         "tally_rule": {"algorithm": "Meek STV"},
         "candidates": [
             {"id": index, "freeipa_username": username, "tiebreak_uuid": f"uuid-{index}"}
@@ -105,25 +142,36 @@ def _manifest_sha256(manifest: dict[str, Any]) -> str:
 class Published:
     """A consistent pair of public files for one election, plus the receipt of its first ballot."""
 
-    def __init__(self, *, version: int = 2, signer: _Signer | None = None, checkpoint_after: int | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        version: int = 2,
+        signer: _Signer | None = None,
+        checkpoint_after: int | None = None,
+        manifest: dict[str, Any] | None = None,
+    ) -> None:
         self.signer = signer
-        self.manifest = _manifest()
+        self.manifest = {**_manifest(), **(manifest or {})}
         if version == 2:
             digest = _manifest_sha256(self.manifest)
             self.genesis = election_chain_anchor_hash(election_id=ELECTION_ID, config_manifest_sha256=digest)
         else:
             self.genesis = election_genesis_chain_hash(ELECTION_ID)
 
+        self.version = version
         self.ballots: list[dict[str, Any]] = []
         previous = self.genesis
-        for index, ranking in enumerate((["bob", "alice"], ["alice"], ["bob"]), start=1):
+        for index, (ranking, ranking_ids) in enumerate(((["bob", "alice"], [2, 1]), (["alice"], [1]), (["bob"], [2])), start=1):
             ballot_hash = Ballot.compute_hash(
-                election_id=ELECTION_ID, credential_public_id=f"cred-{index}", ranking=[index], weight=index, nonce="0" * 32
+                election_id=ELECTION_ID, credential_public_id=f"cred-{index}", ranking=ranking_ids, weight=index, nonce="0" * 32
             )
-            chain_hash = election_chain_next_hash(previous_chain_hash=previous, ballot_hash=ballot_hash)
+            chain_hash = self.next_chain_hash(
+                previous=previous, ballot_hash=ballot_hash, ranking_ids=ranking_ids, weight=index
+            )
             self.ballots.append(
                 {
                     "ranking": ranking,
+                    "ranking_candidate_ids": ranking_ids,
                     "weight": index,
                     "ballot_hash": ballot_hash,
                     "is_counted": True,
@@ -167,6 +215,30 @@ class Published:
         self.audit: dict[str, Any] = {**root, "algorithm": {}, "election": election, "audit_log": events}
         self.export: dict[str, Any] = {**root, "ballots": self.ballots}
 
+    def next_chain_hash(self, *, previous: str, ballot_hash: str, ranking_ids: list[int], weight: int) -> str:
+        """The chain rule of this version, spelled out independently of the production helper."""
+        if self.version == 1:
+            return election_chain_next_hash(previous_chain_hash=previous, ballot_hash=ballot_hash)
+        content = hashlib.sha256(
+            json.dumps({"ranking": ranking_ids, "weight": weight}, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+        return hashlib.sha256(f"{previous}:{ballot_hash}:{content}".encode()).hexdigest()
+
+    def rechain(self, *, from_index: int = 0) -> None:
+        """Recompute every chain hash from a row on, as an attacker who rewrote a row would."""
+        previous = self.genesis if from_index == 0 else self.ballots[from_index - 1]["chain_hash"]
+        for row in self.ballots[from_index:]:
+            row["previous_chain_hash"] = previous
+            row["chain_hash"] = self.next_chain_hash(
+                previous=previous,
+                ballot_hash=row["ballot_hash"],
+                ranking_ids=row["ranking_candidate_ids"],
+                weight=row["weight"],
+            )
+            previous = row["chain_hash"]
+        self.head = previous
+        self.export["chain_head"] = previous
+
     def event(self, event_type: str) -> dict[str, Any]:
         return next(event for event in self.audit["audit_log"] if event["event_type"] == event_type)
 
@@ -195,12 +267,10 @@ class AuditScriptTests(SimpleTestCase):
         trusted = trusted if trusted is not None else (self.signer.fingerprint,)
 
         def _default_fetch(url: str) -> Any:
-            digest = next(
-                event["timestamping"]["message_digest_hex"]
-                for event in audit["audit_log"]
-                if event.get("timestamping", {}).get("rekor_entry_url") == url
+            event = next(
+                event for event in audit["audit_log"] if event.get("timestamping", {}).get("rekor_entry_url") == url
             )
-            return _rekor_entry(digest=digest, signer=self.signer)
+            return _rekor_response_for(event, self.signer)
 
         out = io.StringIO()
         with (
@@ -254,13 +324,13 @@ class AuditScriptTests(SimpleTestCase):
         other_trusted = _Signer()
         status, _out, _fetch = self._verify(
             trusted=(self.signer.fingerprint, other_trusted.fingerprint),
-            responses=lambda url: _rekor_entry(
-                digest=next(
-                    event["timestamping"]["message_digest_hex"]
+            responses=lambda url: _rekor_response_for(
+                next(
+                    event
                     for event in self.published.audit["audit_log"]
                     if event["timestamping"]["rekor_entry_url"] == url
                 ),
-                signer=other_trusted,
+                other_trusted,
             ),
         )
         self.assertEqual(status, "invalid")
@@ -307,6 +377,71 @@ class AuditScriptTests(SimpleTestCase):
             self.assertEqual(status, "invalid", url)
             self.assertEqual(fetch.call_count, 1, url)  # only the close entry
 
+    def test_entry_url_with_a_port_or_dot_segments_or_backslash_is_never_fetched(self) -> None:
+        for url in (
+            f"https://{_HOST}:9999/api/v1/log/entries/uuid-1",
+            f"https://{_HOST}/api/v1/log/entries/../../../x",
+            f"https://{_HOST}/api/v1/log/entries/%2e%2e/x",
+            f"https://{_HOST}/api/v1/log/entries/uuid-1?a=b",
+            f"https://{_HOST}\\@evil.example/api/v1/log/entries/uuid-1",
+        ):
+            published = Published(signer=self.signer)
+            published.event("election_started")["timestamping"]["rekor_entry_url"] = url
+            status, _out, fetch = self._verify(published.audit)
+            self.assertEqual(status, "invalid", url)
+            self.assertEqual(fetch.call_count, 1, url)
+
+    def test_entries_must_be_logged_in_event_order(self) -> None:
+        start, close = self.published.event("election_started"), self.published.event("election_closed")
+        start["timestamping"]["rekor_integrated_time"], close["timestamping"]["rekor_integrated_time"] = (
+            close["timestamping"]["rekor_integrated_time"],
+            start["timestamping"]["rekor_integrated_time"],
+        )
+
+        status, out, _fetch = self._verify()
+
+        self.assertEqual(status, "invalid")
+        self.assertIn("order", out)
+
+    def test_exported_log_id_index_and_time_must_be_what_rekor_returns(self) -> None:
+        for field, wrong in (
+            ("rekor_log_id", "uuid-someone-else"),
+            ("rekor_log_index", 7),
+            ("rekor_integrated_time", "2026-01-01T00:00:00Z"),
+        ):
+            published = Published(signer=self.signer)
+            event = published.event("election_closed")
+            honest = _rekor_response_for(event, self.signer)
+            event["timestamping"][field] = wrong
+            status, _out, _fetch = self._verify(published.audit, responses=lambda url, honest=honest: honest)
+            self.assertEqual(status, "invalid", field)
+
+    def test_version_1_messages_are_refused_for_a_version_2_election(self) -> None:
+        # Version 1 digests carry no election id, so the entry could be replayed into another election.
+        event = self.published.event("election_closed")
+        event["timestamping"]["canonical_message_version"] = 1
+        event["timestamping"]["message_digest_hex"] = hashlib.sha256(
+            json.dumps(
+                {"event_type": "election_closed", "payload": event["payload"]}, sort_keys=True, separators=(",", ":")
+            ).encode()
+        ).hexdigest()
+
+        status, out, _fetch = self._verify(online=False)
+
+        self.assertEqual(status, "invalid")
+        self.assertIn("version 1", out)
+
+    def test_unattested_checkpoint_or_tally_in_a_finished_election_is_invalid(self) -> None:
+        for event_type, payload in (
+            ("chain_head_checkpoint", {"chain_head": "a" * 64}),
+            ("tally_completed", {"elected": [1]}),
+        ):
+            published = Published(signer=self.signer)
+            published.audit["audit_log"].append(_attested(event_type=event_type, payload=payload, attested=False))
+            status, out, _fetch = self._verify(published.audit, online=False)
+            self.assertEqual(status, "invalid", event_type)
+            self.assertIn(event_type, out)
+
     def test_missing_entry_url_online_is_invalid(self) -> None:
         self.published.event("election_closed")["timestamping"]["rekor_entry_url"] = ""
         status, _out, _fetch = self._verify()
@@ -336,14 +471,14 @@ class ChainScriptTests(SimpleTestCase):
         **overrides: Any,
     ) -> tuple[int, str]:
         published = published or self.published
-        row = published.ballots[ballot]
+        row = published.ballots[ballot] if published.ballots else {}
         params: dict[str, Any] = {
             "election_id": ELECTION_ID,
-            "ballot_receipt_code": row["ballot_hash"],
-            "previous_ledger_hash": row["previous_chain_hash"],
+            "ballot_receipt_code": row.get("ballot_hash", ""),
+            "previous_ledger_hash": row.get("previous_chain_hash", ""),
             "current_ledger_hash": published.head,
-            "my_ranking": ",".join(row["ranking"]),
-            "my_weight": row["weight"],
+            "my_ranking": ",".join(row.get("ranking", [])),
+            "my_weight": row.get("weight"),
         }
         out = io.StringIO()
         with redirect_stdout(out):
@@ -357,7 +492,9 @@ class ChainScriptTests(SimpleTestCase):
     def test_reconstructs_the_chain_from_an_unordered_export(self) -> None:
         shuffled = list(self.published.ballots)
         random.shuffle(shuffled)
-        ordered = self.module.reconstruct_chain_order(ballots=shuffled, genesis_hash=self.published.genesis)
+        ordered = self.module.reconstruct_chain_order(
+            ballots=shuffled, genesis_hash=self.published.genesis, chain_version=2
+        )
         self.assertEqual([row["ballot_hash"] for row in ordered], [row["ballot_hash"] for row in self.published.ballots])
 
     def test_untampered_pair_and_receipt_verify(self) -> None:
@@ -403,14 +540,9 @@ class ChainScriptTests(SimpleTestCase):
         # A rewrite that recomputes every later chain hash is self-consistent; only the attested head exposes it.
         rewritten = Published(checkpoint_after=0)
         rewritten.ballots[1]["ranking"] = ["bob"]
-        forged_ballot_hash = "ab" * 32
-        rewritten.ballots[1]["ballot_hash"] = forged_ballot_hash
-        previous = rewritten.ballots[0]["chain_hash"]
-        for row in rewritten.ballots[1:]:
-            row["previous_chain_hash"] = previous
-            row["chain_hash"] = election_chain_next_hash(previous_chain_hash=previous, ballot_hash=row["ballot_hash"])
-            previous = row["chain_hash"]
-        rewritten.export["chain_head"] = previous
+        rewritten.ballots[1]["ranking_candidate_ids"] = [2]
+        rewritten.ballots[1]["ballot_hash"] = "ab" * 32
+        rewritten.rechain(from_index=1)
         code, out = self._verify(rewritten, audit=self.published.audit, export=rewritten.export, ballot=0)
         self.assertEqual(code, 1, out)
 
@@ -491,6 +623,112 @@ class ChainScriptTests(SimpleTestCase):
             )
         self.assertEqual(code, 4)
         self.assertNotIn("Chain integrity verified", out.getvalue())
+
+    # H3: the chain covers rankings and weights.
+
+    def test_a_rewritten_ranking_with_unchanged_hashes_fails(self) -> None:
+        self.published.ballots[1]["ranking"] = ["bob"]
+        self.published.ballots[1]["ranking_candidate_ids"] = [2]
+
+        code, out = self._verify()
+
+        self.assertEqual(code, 1, out)
+
+    def test_an_inflated_weight_with_unchanged_hashes_fails(self) -> None:
+        self.published.ballots[2]["weight"] = 50
+        self.assertEqual(self._verify(ballot=0)[0], 1)
+
+    def test_ranking_names_must_be_the_manifest_names_of_the_ranked_ids(self) -> None:
+        self.published.ballots[1]["ranking"] = ["bob"]  # the id still says alice
+        self.assertEqual(self._verify()[0], 1)
+
+    def test_a_ranking_id_outside_the_manifest_fails(self) -> None:
+        self.published.ballots[1]["ranking_candidate_ids"] = [99]
+        self.assertEqual(self._verify()[0], 1)
+
+    # M2: what the chain may hold is bounded by the manifest.
+
+    def _republished(self, published: Published) -> Published:
+        """After rows were appended: the files agree on the new head, as a forger's would."""
+        published.rechain()
+        published.audit["chain_head"] = published.head
+        published.event("election_closed")["payload"]["chain_head"] = published.head
+        published.restamp("election_closed")
+        return published
+
+    def test_more_counted_ballots_than_credentials_fail(self) -> None:
+        published = Published(manifest={"credential_count": 2})
+        self.assertEqual(self._verify(published)[0], 1)
+
+    def test_more_counted_weight_than_was_issued_fails(self) -> None:
+        published = Published(manifest={"eligible_weight_total": 5})
+        self.assertEqual(self._verify(published)[0], 1)
+
+    def test_a_duplicated_ballot_hash_fails_even_inside_the_limits(self) -> None:
+        published = Published(manifest={"credential_count": 4, "eligible_weight_total": 7})
+        duplicate = dict(published.ballots[0])
+        published.ballots.append(duplicate)
+        self._republished(published)
+
+        code, out = self._verify(published, ballot=0)
+
+        self.assertEqual(code, 1, out)
+        self.assertIn("duplicate", out)
+
+    # L1: auditor mode, exit codes, empty chains, the election summary.
+
+    def test_auditor_mode_checks_the_chain_without_a_receipt_and_says_what_it_skipped(self) -> None:
+        for receipt in ("", "your-ballot-receipt-code"):
+            code, out = self._verify(ballot_receipt_code=receipt, previous_ledger_hash="", my_ranking="", my_weight=None)
+            self.assertEqual(code, 0, out)
+            self.assertIn("Not checked", out)
+            self.assertIn("receipt", out)
+
+    def test_auditor_mode_still_fails_a_broken_chain(self) -> None:
+        self.published.ballots[1]["chain_hash"] = "9" * 64
+        code, _out = self._verify(ballot_receipt_code="", previous_ledger_hash="", my_ranking="", my_weight=None)
+        self.assertEqual(code, 1)
+
+    def test_a_missing_receipt_does_not_hide_a_missing_audit_file(self) -> None:
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = self.module.verify_chain(
+                export=self.published.export,
+                audit_data=None,
+                election_id=ELECTION_ID,
+                ballot_receipt_code="0" * 64,
+                previous_ledger_hash="",
+                current_ledger_hash="",
+                my_ranking="alice",
+                my_weight=1,
+            )
+        self.assertEqual(code, 3)
+        self.assertIn("public-audit.json", out.getvalue())
+
+    def test_attested_checkpoints_with_an_empty_chain_fail(self) -> None:
+        published = self.published
+        published.ballots.clear()
+        published.rechain()
+        published.audit["chain_head"] = published.head
+        published.event("election_closed")["payload"]["chain_head"] = published.head
+        published.restamp("election_closed")
+
+        code, out = self._verify(published, ballot_receipt_code="", my_ranking="", my_weight=None)
+
+        self.assertEqual(code, 1, out)
+        self.assertIn("checkpoint", out)
+
+    def test_election_summary_that_differs_from_the_manifest_fails(self) -> None:
+        for field, value in (
+            ("number_of_seats", 2),
+            ("quorum", 99),
+            ("exclusion_groups", [{"public_id": "g", "name": "g", "max_elected": 0, "candidate_ids": [1]}]),
+        ):
+            audit = copy.deepcopy(self.published.audit)
+            audit["election"][field] = value
+            code, out = self._verify(audit=audit)
+            self.assertEqual(code, 1, field)
+            self.assertIn(field, out)
 
     def test_broken_chain_links_fail(self) -> None:
         self.published.ballots[1]["chain_hash"] = "9" * 64

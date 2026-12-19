@@ -15,7 +15,7 @@ from core import elections_services
 from core.api_pagination import paginate
 from core.elections_sankey import build_sankey_flows
 from core.elections_services import candidate_username_by_id_map
-from core.models import AuditLogEntry, Ballot, Candidate, Election
+from core.models import AuditLogEntry, Ballot, Election
 from core.permissions import ASTRA_ADD_ELECTION
 from core.views_elections._helpers import (
     _candidate_ids,
@@ -201,9 +201,7 @@ def _audit_log_page(
 
     Managers also see the non-public events, plus one item per day of ballot submissions.
     """
-    candidate_username_by_id = candidate_username_by_id_map(
-        Candidate.objects.filter(election=election).only("id", "freeipa_username")
-    )
+    candidate_username_by_id = candidate_username_by_id_map(election=election)
 
     audit_qs = AuditLogEntry.objects.filter(election=election)
     if not can_manage_elections:
@@ -293,9 +291,7 @@ def _audit_log_page(
 
 def _audit_summary(election: Election) -> dict[str, object]:
     """Ballot totals and the tally outcome, with the vote-transfer (sankey) flows once tallied."""
-    candidate_username_by_id = candidate_username_by_id_map(
-        Candidate.objects.filter(election=election).only("id", "freeipa_username")
-    )
+    candidate_username_by_id = candidate_username_by_id_map(election=election)
 
     ballot_agg = Ballot.objects.for_election(election=election).final().aggregate(
         ballots=Count("id"),

@@ -3,15 +3,21 @@
 Verify the Rekor attestations in public-audit.json.
 
 Get this script from the repository (https://github.com/AlmaLinux/astra, astra_app/core/static/), not from
-the site whose election you are auditing, and compare its SHA-256 with the one in docs/runbooks/meek-stv-elections.md.
+the site whose election you are auditing, and compare its SHA-256 with the one in the release notes of the
+release you deploy (see "Verification scripts" in docs/runbooks/meek-stv-elections.md).
 
 What it checks, for every attested event:
   1. The canonical message recomputed from the exported event hashes to the digest in the export
-     (the message includes the election id, so an attestation cannot be moved to another election).
-  2. Online: the Rekor entry named by the export exists on an allow-listed HTTPS Rekor host, its logged hash
-     is that digest, and the public key it was signed with is the pinned signer key. That key must also be
+     (the message includes the election id, so an attestation cannot be moved to another election; a
+     version 1 message, which has none, is refused for a chain version 2 election).
+  2. Online: the Rekor entry named by the export exists on an allow-listed HTTPS Rekor host (no port, no
+     dot segments), its logged hash is that digest, its log id, index and integrated time are the exported
+     ones, and the public key it was signed with is the pinned signer key. That key must also be
      the one the attested election_started payload commits to.
-  3. election_started and election_closed are attested (an export without them proves nothing).
+  3. election_started and election_closed are attested (an export without them proves nothing), and so is
+     every chain_head_checkpoint and tally_completed entry of a finished election.
+  4. The entries were logged in the order of the events (integrated times never go backwards), which a
+     digest match alone does not show.
 
 Result:
   valid                 every check passed, online, against a pinned signer key.        exit code 0
@@ -56,8 +62,17 @@ _EXIT_CODES = {STATUS_VALID: 0, STATUS_INVALID: 1, STATUS_UNTRUSTED: 4}
 
 # The audit export is only published once an election is over, so both must be there and attested.
 _REQUIRED_ATTESTED = ("election_started", "election_closed")
-_REKOR_ENTRY_PATH = "/api/v1/log/entries/"
+# Attested whenever they exist; an unattested one in a finished election is as good as a missing entry.
+_ATTESTED_ONCE_FINISHED = ("chain_head_checkpoint", "tally_completed")
+# Exactly the entry path and a plain id: no dot segments, escapes, query or fragment can redirect the fetch.
+_REKOR_ENTRY_URL_PATH = re.compile(r"/api/v1/log/entries/[A-Za-z0-9_-]+")
 _HEX64 = re.compile(r"[0-9a-f]{64}")
+
+
+def _parse_exported_time(value: object) -> datetime:
+    if not isinstance(value, str):
+        raise ValueError(f"the exported integrated time is not a string: {value!r}")
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
 def exit_code_for(status: str) -> int:
@@ -102,19 +117,36 @@ def _entry_url_problem(url: str, allowed_hosts: tuple[str, ...]) -> str:
     parts = urlsplit(url)
     if parts.scheme != "https":
         return f"rekor_entry_url is not https: {url}"
-    if parts.username is not None or parts.password is not None or parts.hostname not in allowed_hosts:
-        return f"rekor_entry_url host is not an allowed Rekor host ({', '.join(allowed_hosts)}): {url}"
-    if not parts.path.startswith(_REKOR_ENTRY_PATH):
-        return f"rekor_entry_url is not a Rekor entry URL: {url}"
+    try:
+        port = parts.port
+    except ValueError:
+        port = -1
+    if (
+        "\\" in url
+        or port is not None
+        or parts.username is not None
+        or parts.password is not None
+        or parts.hostname not in allowed_hosts
+    ):
+        return f"rekor_entry_url host is not an allowed Rekor host ({', '.join(allowed_hosts)}), or has a port: {url}"
+    if parts.query or parts.fragment or not _REKOR_ENTRY_URL_PATH.fullmatch(parts.path):
+        return f"rekor_entry_url is not a plain Rekor entry URL: {url}"
     return ""
 
 
-def _fetch_entry_signer(*, url: str, digest: str) -> str:
-    """Fetch a Rekor entry, require it to log `digest`, and return the fingerprint of its signing key."""
+def _fetch_entry_signer(*, url: str, digest: str, stamp: dict[str, object]) -> tuple[str, datetime]:
+    """Fetch a Rekor entry, require it to log `digest` and to be the exported one; return its signer and time.
+
+    `stamp` is the exported timestamping object: Rekor's log id, index and integrated time must equal it.
+    """
     wrapper = _fetch_json(url)
     if not isinstance(wrapper, dict) or len(wrapper) != 1:
         raise ValueError("unexpected Rekor response shape")
-    entry = next(iter(wrapper.values()))
+    log_id, entry = next(iter(wrapper.items()))
+    if log_id != stamp.get("rekor_log_id"):
+        raise ValueError(f"Rekor returned entry {log_id}, the export says {stamp.get('rekor_log_id')}")
+    if entry["logIndex"] != stamp.get("rekor_log_index"):
+        raise ValueError(f"Rekor log index {entry['logIndex']} differs from the exported {stamp.get('rekor_log_index')}")
     body = json.loads(base64.b64decode(entry["body"]).decode("utf-8"))
     if body["kind"] != "hashedrekord":
         raise ValueError(f"unexpected Rekor entry kind {body['kind']!r}")
@@ -124,8 +156,10 @@ def _fetch_entry_signer(*, url: str, digest: str) -> str:
         raise ValueError(f"Rekor logged hash {logged['value']} differs from the exported digest")
     signer_pem = base64.b64decode(spec["signature"]["publicKey"]["content"]).decode("ascii")
     integrated = datetime.fromtimestamp(int(entry["integratedTime"]), tz=UTC)
+    if integrated != _parse_exported_time(stamp.get("rekor_integrated_time")):
+        raise ValueError(f"Rekor integrated time {integrated.isoformat()} differs from the exported one")
     print(f"    rekor timestamp: {integrated.isoformat()}")
-    return public_key_sha256(pem=signer_pem)
+    return public_key_sha256(pem=signer_pem), integrated
 
 
 def verify_audit_log(
@@ -170,8 +204,11 @@ def verify_audit_log(
         if trusted_signers and committed_signer not in trusted_signers:
             fail("the signer key in election_started is not one of the pinned keys")
 
+    finished = any(isinstance(e, dict) and e.get("event_type") == "election_closed" for e in audit_log)
     attested_types: set[str] = set()
     seen_signers: set[str] = set()
+    # Integrated time of the previous attested event, for the order check.
+    previous_time: tuple[str, datetime] | None = None
     for event in audit_log:
         if not isinstance(event, dict):
             fail("audit_log holds a non-object event")
@@ -181,13 +218,16 @@ def verify_audit_log(
         print()
         print(f"- event_type: {event_type}")
         if not isinstance(timestamping, dict):
-            if event_type in _REQUIRED_ATTESTED:
+            if event_type in _REQUIRED_ATTESTED or (finished and event_type in _ATTESTED_ONCE_FINISHED):
                 fail(f"{event_type} carries no attestation")
             continue
 
         message_version = timestamping.get("canonical_message_version")
         if message_version not in (1, 2):
             fail(f"unknown canonical_message_version {message_version!r}")
+            continue
+        if message_version != 2 and audit_data.get("chain_version") == 2:
+            fail(f"{event_type}: a version 1 canonical message (no election id) is not accepted for this election")
             continue
         expected_digest = str(timestamping.get("message_digest_hex") or "").strip().lower()
         computed_digest = hashlib.sha256(
@@ -209,6 +249,20 @@ def verify_audit_log(
             if not isinstance(head, str) or not _HEX64.fullmatch(head):
                 fail("chain_head_checkpoint has no valid chain_head")
 
+        try:
+            exported_time = _parse_exported_time(timestamping.get("rekor_integrated_time"))
+        except ValueError:
+            exported_time = None
+            if verify_online:
+                fail(f"{event_type}: the export has no usable rekor_integrated_time")
+        if exported_time is not None:
+            if previous_time is not None and exported_time < previous_time[1]:
+                fail(
+                    f"{event_type}: logged at {exported_time.isoformat()}, before the {previous_time[0]} "
+                    f"event ({previous_time[1].isoformat()}) that precedes it: entries are out of order"
+                )
+            previous_time = (event_type, exported_time)
+
         if not verify_online:
             continue
         url = str(timestamping.get("rekor_entry_url") or "").strip()
@@ -218,7 +272,7 @@ def verify_audit_log(
             fail(f"{event_type}: {problem}")
             continue
         try:
-            signer = _fetch_entry_signer(url=url, digest=expected_digest)
+            signer, _logged_at = _fetch_entry_signer(url=url, digest=expected_digest, stamp=timestamping)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             fail(f"{event_type}: Rekor check failed ({type(exc).__name__}: {exc})")
             continue

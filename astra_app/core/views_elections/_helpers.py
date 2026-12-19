@@ -74,7 +74,7 @@ def _tally_elected_ids(election: Election) -> tuple[list[int], int]:
     elected_ids = _candidate_ids((election.tally_result or {}).get("elected"))
     empty_seats = 0
     if election.status == Election.Status.tallied:
-        empty_seats = election.number_of_seats - len(elected_ids)
+        empty_seats = elections_services.election_count_config(election=election)["number_of_seats"] - len(elected_ids)
     return elected_ids, empty_seats
 
 
