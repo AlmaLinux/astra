@@ -91,10 +91,12 @@ def _user_find_rows(**kwargs: object) -> list[dict[str, object]]:
     The retry wrapper has already logged the failure and fed the circuit breaker.
     """
 
+    # `o_all`: the default attribute set omits the FAS `fasIsPrivate`, and without it private users
+    # would be listed unredacted (real name, email-hash avatar).
     try:
         result = with_freeipa_service_client_retry(
             FreeIPAUser.get_client,
-            lambda client: client.user_find(o_all=False, o_no_members=True, o_timelimit=0, **kwargs),
+            lambda client: client.user_find(o_all=True, o_no_members=True, o_timelimit=0, **kwargs),
         )
     except Exception:  # noqa: BLE001  the retry wrapper logged it; the directory search degrades to no rows
         return []
