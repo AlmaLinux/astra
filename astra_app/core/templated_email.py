@@ -15,7 +15,6 @@ import post_office.mail
 from django.conf import settings
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
-from django.core.mail import EmailMultiAlternatives
 from django.db.models import QuerySet
 from django.http import HttpRequest, JsonResponse
 from django.template import Context, Library, Node, Origin, Template, TemplateDoesNotExist, TemplateSyntaxError, engines
@@ -413,35 +412,17 @@ def queue_templated_email(
     return email
 
 
-def _store_inline_images(*, html_template: Template, rendered_html: str) -> None:
+def _store_inline_images(*, html_template: Template) -> None:
     """Store each `{% inline_image %}` once as a post_office Attachment.
 
     Content-IDs are hashes of the image bytes, so a stored row can be shared by
     every email that references it; bulk_save_emails links them by `cid:`.
     """
 
-    # `_attached_images` is provided by the post_office template backend when
-    # `{% inline_image %}` is used. We guard with `hasattr` because plain Django
-    # templates do not expose this attribute.
-    attached_images = html_template._attached_images if hasattr(html_template, "_attached_images") else []
-    if not attached_images and hasattr(html_template, "attach_related"):
-        probe = EmailMultiAlternatives(
-            subject="",
-            body="",
-            from_email=settings.DEFAULT_FROM_EMAIL,
-            to=[settings.DEFAULT_FROM_EMAIL],
-        )
-        probe.attach_alternative(rendered_html or " ", "text/html")
-        html_template.attach_related(probe)
-        attached_images = [
-            attachment
-            for attachment in probe.attachments
-            if hasattr(attachment, "get") and hasattr(attachment, "get_payload")
-        ]
     # headers is an unindexed JSON column, so a run checks each image once, not once per recipient.
     run = _bulk_run.get()
     known_cids = run.stored_cids if run is not None else set()
-    for image in attached_images or []:
+    for image in html_template._attached_images:
         cid = str(image.get("Content-ID") or "").strip().strip("<>")
         if not cid or cid in known_cids:
             continue
@@ -547,7 +528,7 @@ def queue_composed_email(
         )
         # Email.save() would validate (e.g. recipient addresses); bulk_create does not.
         email.full_clean()
-        _store_inline_images(html_template=html_template, rendered_html=rendered_html)
+        _store_inline_images(html_template=html_template)
 
         if commit:
             bulk_save_emails([email], attachments=create_attachments(attachments) if attachments else ())
