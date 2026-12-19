@@ -45,6 +45,14 @@ const addTokenModalOpen = ref(false);
 const otpEnrollment = ref<SettingsOtpEnrollment | null>(null);
 const otpQrVisible = ref(false);
 const openMembershipExit = ref<string | null>(null);
+type OtpTokenActionKind = "enable" | "disable" | "delete";
+// Token actions that ask for the password again, and what to say about them.
+const otpTokenActionLabels: Record<OtpTokenActionKind, { title: string; url: "otpEnableUrl" | "otpDisableUrl" | "otpDeleteUrl"; done: string }> = {
+  enable: { title: "Enable", url: "otpEnableUrl", done: "OTP token enabled." },
+  disable: { title: "Disable", url: "otpDisableUrl", done: "OTP token disabled." },
+  delete: { title: "Delete", url: "otpDeleteUrl", done: "OTP token deleted." },
+};
+const otpTokenAction = ref<{ kind: OtpTokenActionKind; token: SettingsOtpToken } | null>(null);
 const { validateForm, onFieldBlur, onFieldInput } = useFormValidation();
 
 const tabLabels: Record<string, string> = {
@@ -374,6 +382,24 @@ async function confirmOtpToken(event: Event, form: SettingsForm): Promise<void> 
   }
 }
 
+function askOtpTokenAction(kind: OtpTokenActionKind, token: SettingsOtpToken): void {
+  // Drop errors left by an earlier attempt.
+  const form = payload.value.security.otpTokenAction.form;
+  form.nonFieldErrors = applyFieldErrors(form.fields, {});
+  otpTokenAction.value = { kind, token };
+}
+
+async function submitOtpTokenAction(event: Event, form: SettingsForm): Promise<void> {
+  const action = otpTokenAction.value;
+  if (action === null) {
+    return;
+  }
+  const { url, done } = otpTokenActionLabels[action.kind];
+  if (await submitAndReload(props.bootstrap.routeConfig[url], event, form, done)) {
+    otpTokenAction.value = null;
+  }
+}
+
 async function changeAvatar(url: string, event: Event, successText: string): Promise<void> {
   if (await submitAndReload(url, event, null, successText)) {
     avatarModalOpen.value = false;
@@ -636,8 +662,6 @@ onMounted(initEnhancements);
                       <p class="mb-1 mt-4">or copy and paste the following token URL if you can't scan the QR code:</p>
                       <input id="otp-uri" class="form-control" readonly :value="otpEnrollment.otp_uri">
                       <form class="py-3" novalidate @submit.prevent="confirmOtpToken($event, payload.security.otpConfirm.form)">
-                        <input type="hidden" name="confirm-secret" :value="otpEnrollment.secret">
-                        <input type="hidden" name="confirm-description" :value="otpEnrollment.description">
                         <p class="mb-2">After enrolling the token in your application, verify it by generating your first code and entering it below:</p>
                         <FormField :field="findField(payload.security.otpConfirm.form, 'code')" :label="fieldLabels.code" help-text="Generate a code in your authenticator app and enter it here.">
                           <input :id="findField(payload.security.otpConfirm.form, 'code')?.id || 'id_confirm-code'" name="confirm-code" type="text" :class="invalidFieldClass(findField(payload.security.otpConfirm.form, 'code'))">
@@ -675,6 +699,29 @@ onMounted(initEnhancements);
                       </form>
               </VueModal>
 
+              <VueModal
+                v-if="otpTokenAction"
+                id="otp-token-action-modal"
+                :title="`${otpTokenActionLabels[otpTokenAction.kind].title} this token`"
+                @close="otpTokenAction = null"
+              >
+                <form novalidate @submit.prevent="submitOtpTokenAction($event, payload.security.otpTokenAction.form)">
+                  <input type="hidden" name="token" :value="otpTokenAction.token.uniqueId">
+                  <p>Enter your current password to {{ otpTokenActionLabels[otpTokenAction.kind].title.toLowerCase() }} the token <strong>{{ otpTokenAction.token.description || otpTokenAction.token.uniqueId }}</strong>.</p>
+                  <FormField :field="findField(payload.security.otpTokenAction.form, 'password')" label="Enter your current password">
+                    <input :id="findField(payload.security.otpTokenAction.form, 'password')?.id || 'id_password'" name="password" type="password" autocomplete="current-password" :class="invalidFieldClass(findField(payload.security.otpTokenAction.form, 'password'))">
+                  </FormField>
+                  <FormField v-if="payload.security.otpTokens.length" :field="findField(payload.security.otpTokenAction.form, 'otp')" :label="fieldLabels.otp" help-text="Enter your current OTP.">
+                    <input :id="findField(payload.security.otpTokenAction.form, 'otp')?.id || 'id_otp'" name="otp" type="text" autocomplete="one-time-code" :class="invalidFieldClass(findField(payload.security.otpTokenAction.form, 'otp'))">
+                  </FormField>
+                  <div v-if="payload.security.otpTokenAction.form.nonFieldErrors.length" class="alert alert-danger"><div v-for="errorItem in payload.security.otpTokenAction.form.nonFieldErrors" :key="errorItem">{{ errorItem }}</div></div>
+                  <div class="d-flex justify-content-between">
+                    <button type="submit" class="btn" :class="otpTokenAction.kind === 'delete' ? 'btn-danger' : 'btn-primary'" :title="`${otpTokenActionLabels[otpTokenAction.kind].title} this token`" :disabled="submitting">{{ otpTokenActionLabels[otpTokenAction.kind].title }}</button>
+                    <button type="button" class="btn btn-secondary" title="Close dialog without changing the token" @click="otpTokenAction = null">Cancel</button>
+                  </div>
+                </form>
+              </VueModal>
+
               <div class="d-flex"><button class="btn btn-primary btn-sm ms-auto" type="button" title="Add a new OTP token" @click="addTokenModalOpen = true">Add OTP Token</button></div>
               <div class="list-group list-group-flush mt-3">
                 <div v-for="token in payload.security.otpTokens" :key="token.uniqueId" class="list-group-item" :class="token.disabled ? 'text-muted bg-body-tertiary' : ''">
@@ -693,18 +740,9 @@ onMounted(initEnhancements);
                       <div class="font-monospace">{{ token.uniqueId }}</div>
                     </div>
                     <div class="col-auto">
-                      <form v-if="!token.disabled" class="d-inline" @submit.prevent="submitAndReload(bootstrap.routeConfig.otpDisableUrl, $event, null, 'OTP token disabled.')">
-                        <input type="hidden" name="token" :value="token.uniqueId">
-                        <button type="submit" class="btn btn-sm btn-outline-secondary" title="Disable this token" :disabled="submitting">Disable</button>
-                      </form>
-                      <form v-else class="d-inline" @submit.prevent="submitAndReload(bootstrap.routeConfig.otpEnableUrl, $event, null, 'OTP token enabled.')">
-                        <input type="hidden" name="token" :value="token.uniqueId">
-                        <button type="submit" class="btn btn-sm btn-outline-secondary" title="Enable this token" :disabled="submitting">Enable</button>
-                      </form>
-                      <form class="d-inline ms-1" @submit.prevent="submitAndReload(bootstrap.routeConfig.otpDeleteUrl, $event, null, 'OTP token deleted.')">
-                        <input type="hidden" name="token" :value="token.uniqueId">
-                        <button type="submit" class="btn btn-sm btn-outline-danger" title="Delete this token" :disabled="submitting"><i class="fa fa-trash"></i></button>
-                      </form>
+                      <button v-if="!token.disabled" type="button" class="btn btn-sm btn-outline-secondary" title="Disable this token" @click="askOtpTokenAction('disable', token)">Disable</button>
+                      <button v-else type="button" class="btn btn-sm btn-outline-secondary" title="Enable this token" @click="askOtpTokenAction('enable', token)">Enable</button>
+                      <button type="button" class="btn btn-sm btn-outline-danger ms-1" title="Delete this token" @click="askOtpTokenAction('delete', token)"><i class="fa fa-trash"></i></button>
                     </div>
                   </div>
                 </div>

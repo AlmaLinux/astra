@@ -3,6 +3,7 @@ import hashlib
 import io
 import logging
 import os
+import time
 from base64 import b32encode
 from functools import partial
 from types import SimpleNamespace
@@ -51,6 +52,7 @@ from core.forms_selfservice import (
     PasswordChangeFreeIPAForm,
     PrivacySettingsForm,
     ProfileForm,
+    ReauthForm,
     normalize_locale_tag,
 )
 from core.freeipa.agreement import FreeIPAFASAgreement
@@ -103,6 +105,8 @@ logger = logging.getLogger(__name__)
 # Must be the same as KEY_LENGTH in ipaserver/plugins/otptoken.py.
 # For maximum compatibility, must be a multiple of 5.
 OTP_KEY_LENGTH: Final[int] = 35
+# Session slot for the secret issued by the add step, which only the confirm step may enrol.
+_OTP_PENDING_SESSION_KEY: Final[str] = "_otp_pending"
 AVATAR_MAX_SIZE: Final[int] = 512
 
 
@@ -606,10 +610,27 @@ def _password_recheck_throttle_error(request: HttpRequest, username: str) -> Jso
     return None if error is None else json_error(error[1], status=error[0])
 
 
-def _record_if_password_rejected(request: HttpRequest, username: str, error: Exception) -> None:
-    # The re-auth sites catch every error; only a rejected password is a guess.
-    if isinstance(error, (exceptions.InvalidSessionPassword, exceptions.Unauthorized)):
-        record_password_failure(request, username)
+def _reauthenticate(request: HttpRequest, form: forms.Form, *, password_field: str = "password") -> JsonResponse | None:
+    """Re-check the session user's password (and current OTP, if the form has one) before a sensitive action.
+
+    `form` must be valid. Returns the response to send when the check is throttled or fails, else None.
+    """
+    username = get_username(request)
+    throttled = _password_recheck_throttle_error(request, username)
+    if throttled is not None:
+        return throttled
+    # FreeIPA expects the current OTP appended to the password for OTP-enabled accounts.
+    password = form.cleaned_data[password_field] + _normalize_str(form.cleaned_data.get("otp"))
+    try:
+        _get_freeipa_client(username, password)
+    except Exception as error:
+        logger.info("Reauthentication failed username=%s error=%s", username, error)
+        # Every error is reported alike, but only a rejected password counts as a guess.
+        if isinstance(error, (exceptions.InvalidSessionPassword, exceptions.Unauthorized)):
+            record_password_failure(request, username)
+        form.add_error(password_field, "Unable to verify your current password.")
+        return form_errors_response(form)
+    return None
 
 
 def _active_account_deletion_request(username: str) -> AccountDeletionRequest | None:
@@ -800,6 +821,7 @@ def _build_settings_payload(request: HttpRequest, *, fu: FreeIPAUser) -> dict[st
             "password": {"form": _serialize_settings_form(form=PasswordChangeFreeIPAForm())},
             "otp_add": {"form": _serialize_settings_form(form=OTPAddForm(prefix="add"))},
             "otp_confirm": {"form": _serialize_settings_form(form=OTPConfirmForm(prefix="confirm"))},
+            "otp_token_action": {"form": _serialize_settings_form(form=OTPTokenActionForm())},
             "otp_tokens": otp_tokens,
         },
         "privacy": {
@@ -1266,37 +1288,15 @@ def settings_otp_add_api(request: HttpRequest) -> JsonResponse:
     if not otp_add_form.is_valid():
         return form_errors_response(otp_add_form)
 
-    username = get_username(request)
-    throttled = _password_recheck_throttle_error(request, username)
-    if throttled is not None:
-        return throttled
-    # FreeIPA expects the current OTP appended to the password for OTP-enabled accounts.
-    password = otp_add_form.cleaned_data["password"] + _normalize_str(otp_add_form.cleaned_data.get("otp"))
-    try:
-        _get_freeipa_client(username, password)
-    except (exceptions.InvalidSessionPassword, exceptions.Unauthorized):
-        record_password_failure(request, username)
-        otp_add_form.add_error("password", "Incorrect password")
-        return form_errors_response(otp_add_form)
-    except Exception as error:
-        if settings.DEBUG:
-            otp_add_form.add_error(None, f"Unable to reauthenticate (debug): {error}")
-        else:
-            otp_add_form.add_error(None, "Unable to reauthenticate due to an internal error.")
-        return form_errors_response(otp_add_form)
+    if (reauth_error := _reauthenticate(request, otp_add_form)) is not None:
+        return reauth_error
 
     description = _normalize_str(otp_add_form.cleaned_data.get("description"))
     secret = b32encode(os.urandom(OTP_KEY_LENGTH)).decode("ascii")
-    otp_uri, otp_qr_png_b64 = _otp_provisioning(username=username, secret=secret, description=description)
-    return JsonResponse(
-        {
-            "ok": True,
-            "secret": secret,
-            "description": description,
-            "otp_uri": otp_uri,
-            "otp_qr_png_b64": otp_qr_png_b64,
-        }
-    )
+    # Held server-side so the confirm step can only enrol a secret issued after a successful re-authentication.
+    request.session[_OTP_PENDING_SESSION_KEY] = {"secret": secret, "description": description, "issued_at": time.time()}
+    otp_uri, otp_qr_png_b64 = _otp_provisioning(username=get_username(request), secret=secret, description=description)
+    return JsonResponse({"ok": True, "otp_uri": otp_uri, "otp_qr_png_b64": otp_qr_png_b64})
 
 
 def _otp_country_code_missing(request: HttpRequest) -> JsonResponse | None:
@@ -1306,7 +1306,12 @@ def _otp_country_code_missing(request: HttpRequest) -> JsonResponse | None:
 
 @json_post_only
 def settings_otp_confirm_api(request: HttpRequest) -> JsonResponse:
-    otp_confirm_form = OTPConfirmForm(request.POST, prefix="confirm")
+    pending = request.session.get(_OTP_PENDING_SESSION_KEY)
+    if pending is None or time.time() - pending["issued_at"] > settings.OTP_ENROLMENT_MAX_AGE_SECONDS:
+        request.session.pop(_OTP_PENDING_SESSION_KEY, None)
+        return json_error("Your token setup has expired. Please add the token again.", status=400)
+
+    otp_confirm_form = OTPConfirmForm(request.POST, prefix="confirm", secret=pending["secret"])
     if not otp_confirm_form.is_valid():
         return form_errors_response(otp_confirm_form)
 
@@ -1314,14 +1319,16 @@ def settings_otp_confirm_api(request: HttpRequest) -> JsonResponse:
     if blocked is not None:
         return blocked
 
+    # Single use: the secret is spent whether or not FreeIPA accepts the token.
+    del request.session[_OTP_PENDING_SESSION_KEY]
     try:
         _with_freeipa_service_client_retry(
             FreeIPAUser.get_client,
             lambda client: client.otptoken_add(
                 o_ipatokenowner=get_username(request),
-                o_description=_normalize_str(otp_confirm_form.cleaned_data.get("description")),
+                o_description=pending["description"],
                 o_type="totp",
-                o_ipatokenotpkey=otp_confirm_form.cleaned_data["secret"],
+                o_ipatokenotpkey=pending["secret"],
             ),
         )
     except Exception as error:
@@ -1347,6 +1354,8 @@ def _otp_token_action_form[F: forms.Form](request: HttpRequest, form_class: type
     }
     if form.cleaned_data["token"] not in owned_token_ids:
         return json_error("Token not found.", status=404)
+    if isinstance(form, ReauthForm) and (reauth_error := _reauthenticate(request, form)) is not None:
+        return reauth_error
     return form
 
 
@@ -1493,16 +1502,8 @@ def settings_membership_terminate_api(request: HttpRequest, membership_type_code
     if not form.is_valid():
         return form_errors_response(form)
 
-    throttled = _password_recheck_throttle_error(request, username)
-    if throttled is not None:
-        return throttled
-    try:
-        _get_freeipa_client(username, form.cleaned_data["current_password"])
-    except Exception as error:
-        logger.info("Membership self-termination reauthentication failed username=%s error=%s", username, error)
-        _record_if_password_rejected(request, username, error)
-        form.add_error("current_password", "Unable to verify your current password.")
-        return form_errors_response(form)
+    if (reauth_error := _reauthenticate(request, form, password_field="current_password")) is not None:
+        return reauth_error
 
     try:
         with transaction.atomic():
@@ -1565,16 +1566,8 @@ def settings_account_deletion_request_api(request: HttpRequest) -> JsonResponse:
     if not form.is_valid():
         return form_errors_response(form)
 
-    throttled = _password_recheck_throttle_error(request, username)
-    if throttled is not None:
-        return throttled
-    try:
-        _get_freeipa_client(username, form.cleaned_data["current_password"])
-    except Exception as error:
-        logger.info("Account deletion request reauthentication failed username=%s error=%s", username, error)
-        _record_if_password_rejected(request, username, error)
-        form.add_error("current_password", "Unable to verify your current password.")
-        return form_errors_response(form)
+    if (reauth_error := _reauthenticate(request, form, password_field="current_password")) is not None:
+        return reauth_error
 
     blocker_codes, _warnings = get_account_deletion_blockers(username)
     try:

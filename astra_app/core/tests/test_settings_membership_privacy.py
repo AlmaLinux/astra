@@ -288,7 +288,7 @@ class SelfServiceMembershipPrivacyTests(TestCase):
             {"ok": False, "errors": {"current_password": ["Unable to verify your current password."]}},
         )
         info_mock.assert_called_once_with(
-            "Membership self-termination reauthentication failed username=%s error=%s",
+            "Reauthentication failed username=%s error=%s",
             "alice",
             reauth_error,
         )
@@ -581,7 +581,7 @@ class SelfServiceMembershipPrivacyTests(TestCase):
             {"ok": False, "errors": {"current_password": ["Unable to verify your current password."]}},
         )
         info_mock.assert_called_once_with(
-            "Account deletion request reauthentication failed username=%s error=%s",
+            "Reauthentication failed username=%s error=%s",
             "alice",
             reauth_error,
         )

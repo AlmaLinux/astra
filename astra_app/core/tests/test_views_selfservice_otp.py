@@ -1,5 +1,6 @@
 
 import json
+import time
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
@@ -50,9 +51,12 @@ class _SettingsRequestMixin:
     def _auth_user(self, username: str = "alice") -> Any:
         return SimpleNamespace(is_authenticated=True, get_username=lambda: username)
 
-    def _post(self, data: dict[str, str]) -> Any:
+    def _post(self, data: dict[str, str], *, session_of: Any = None) -> Any:
         request = RequestFactory().post("/api/v1/settings/otp/", data=data)
         self._add_session_and_messages(request)
+        if session_of is not None:
+            # A later request of the same browser session.
+            request.session = session_of.session
         request.user = self._auth_user()
         return request
 
@@ -85,10 +89,8 @@ class SettingsOTPViewTests(_SettingsRequestMixin, TestCase):
         self.assertEqual(response.status_code, 200)
         payload = self._json(response)
         self.assertTrue(payload["ok"])
-        self.assertEqual(payload["description"], "my phone")
-        self.assertTrue(payload["secret"])
         self.assertTrue(payload["otp_uri"].startswith("otpauth://"))
-        self.assertIn(payload["secret"], payload["otp_uri"])
+        self.assertNotIn("secret", payload)
         self.assertTrue(payload["otp_qr_png_b64"])
         # The current OTP is appended to the password, as FreeIPA expects for OTP-enabled accounts.
         reauth_client.assert_called_once_with("alice", "pw123456")
@@ -105,7 +107,7 @@ class SettingsOTPViewTests(_SettingsRequestMixin, TestCase):
             response = views_settings.settings_otp_add_api(request)
 
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(self._json(response), {"ok": False, "errors": {"password": ["Incorrect password"]}})
+        self.assertEqual(self._json(response), {"ok": False, "errors": {"password": ["Unable to verify your current password."]}})
 
     @override_settings(**FREEIPA_TEST_SETTINGS, AUTH_RATE_LIMIT_LOGIN_LIMIT=2)
     def test_otp_add_api_reauthentication_counts_against_the_password_guess_budget(self):
@@ -123,7 +125,7 @@ class SettingsOTPViewTests(_SettingsRequestMixin, TestCase):
         self.assertEqual(reauth_client.call_count, 2)
 
     @override_settings(**FREEIPA_TEST_SETTINGS)
-    def test_otp_add_api_reports_reauth_internal_error_as_form_error(self):
+    def test_otp_add_api_reports_reauth_error_as_password_field_error(self):
         request = self._post({"add-description": "my phone", "add-password": "pw"})
 
         with patch("core.views_settings._get_freeipa_client", autospec=True, side_effect=RuntimeError("ipa down")):
@@ -132,7 +134,7 @@ class SettingsOTPViewTests(_SettingsRequestMixin, TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(
             self._json(response)["errors"],
-            {"__all__": ["Unable to reauthenticate due to an internal error."]},
+            {"password": ["Unable to verify your current password."]},
         )
 
     @override_settings(**FREEIPA_TEST_SETTINGS)
@@ -146,33 +148,53 @@ class SettingsOTPViewTests(_SettingsRequestMixin, TestCase):
         self.assertIn("password", self._json(response)["errors"])
         reauth_client.assert_not_called()
 
-    @override_settings(**FREEIPA_TEST_SETTINGS)
-    def test_otp_confirm_api_creates_token(self):
-        secret = pyotp.random_base32()
-        code = pyotp.TOTP(secret).now()
-        request = self._post({"confirm-secret": secret, "confirm-description": "my phone", "confirm-code": code})
+    def _enrol(self, description: str = "my phone") -> tuple[Any, str]:
+        """Run the add step; return its request (for its session) and the secret the server issued."""
+        add_request = self._post({"add-description": description, "add-password": "pw"})
+        with patch("core.views_settings._get_freeipa_client", autospec=True):
+            response = views_settings.settings_otp_add_api(add_request)
+        return add_request, pyotp.parse_uri(self._json(response)["otp_uri"]).secret
 
+    def _confirm(
+        self,
+        add_request: Any,
+        data: dict[str, str],
+        *,
+        user: SimpleNamespace | None = None,
+        add_error: Exception | None = None,
+    ) -> tuple[HttpResponse, Any]:
+        """Post the confirm step in the add step's session; return the response and the service client mock."""
+        request = self._post(data, session_of=add_request)
+        fake_user = user or _fake_freeipa_user()
         with (
-            patch("core.views_settings.FreeIPAUser.get", autospec=True, return_value=_fake_freeipa_user()),
-            patch("core.views_settings._get_full_user", autospec=True, return_value=_fake_freeipa_user()),
+            patch("core.views_settings.FreeIPAUser.get", autospec=True, return_value=fake_user),
+            patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user),
             patch("core.views_settings.FreeIPAUser.get_client", autospec=True) as service_client,
         ):
+            service_client.return_value.otptoken_add.side_effect = add_error
             response = views_settings.settings_otp_confirm_api(request)
+        return response, service_client.return_value
+
+    @override_settings(**FREEIPA_TEST_SETTINGS, OTP_ENROLMENT_MAX_AGE_SECONDS=600)
+    def test_otp_confirm_api_creates_token_from_the_server_issued_secret(self):
+        add_request, secret = self._enrol("my phone")
+
+        response, client = self._confirm(add_request, {"confirm-code": pyotp.TOTP(secret).now()})
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self._json(response), {"ok": True})
-        service_client.return_value.otptoken_add.assert_called_once_with(
+        client.otptoken_add.assert_called_once_with(
             o_ipatokenowner="alice",
             o_description="my phone",
             o_type="totp",
             o_ipatokenotpkey=secret,
         )
 
-    @override_settings(**FREEIPA_TEST_SETTINGS)
-    def test_otp_confirm_api_rejects_wrong_code_without_creating_token(self):
+    @override_settings(**FREEIPA_TEST_SETTINGS, OTP_ENROLMENT_MAX_AGE_SECONDS=600)
+    def test_otp_confirm_api_without_a_prior_add_is_rejected(self):
+        # A session holder without the password must not enrol a secret of their own choosing.
         secret = pyotp.random_base32()
-        request = self._post({"confirm-secret": secret, "confirm-description": "my phone", "confirm-code": "000000"})
-
+        request = self._post({"confirm-secret": secret, "confirm-code": pyotp.TOTP(secret).now()})
         with (
             patch("core.views_settings.FreeIPAUser.get", autospec=True, return_value=_fake_freeipa_user()),
             patch("core.views_settings._get_full_user", autospec=True, return_value=_fake_freeipa_user()),
@@ -181,43 +203,87 @@ class SettingsOTPViewTests(_SettingsRequestMixin, TestCase):
             response = views_settings.settings_otp_confirm_api(request)
 
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(self._json(response)["errors"], {"code": ["The code is wrong, please try again."]})
         service_client.return_value.otptoken_add.assert_not_called()
 
-    @override_settings(**FREEIPA_TEST_SETTINGS)
-    def test_otp_confirm_api_reports_freeipa_failure(self):
-        secret = pyotp.random_base32()
-        code = pyotp.TOTP(secret).now()
-        request = self._post({"confirm-secret": secret, "confirm-description": "my phone", "confirm-code": code})
+    @override_settings(**FREEIPA_TEST_SETTINGS, OTP_ENROLMENT_MAX_AGE_SECONDS=600)
+    def test_otp_confirm_api_ignores_a_client_chosen_secret_and_description(self):
+        add_request, secret = self._enrol("my phone")
+        own_secret = pyotp.random_base32()
 
-        with (
-            patch("core.views_settings.FreeIPAUser.get", autospec=True, return_value=_fake_freeipa_user()),
-            patch("core.views_settings._get_full_user", autospec=True, return_value=_fake_freeipa_user()),
-            patch("core.views_settings.FreeIPAUser.get_client", autospec=True) as service_client,
-        ):
-            service_client.return_value.otptoken_add.side_effect = exceptions.FreeIPAError("boom", 500)
-            response = views_settings.settings_otp_confirm_api(request)
+        response, client = self._confirm(
+            add_request,
+            {"confirm-secret": own_secret, "confirm-description": "evil", "confirm-code": pyotp.TOTP(own_secret).now()},
+        )
+
+        self.assertEqual(response.status_code, 400)
+        client.otptoken_add.assert_not_called()
+
+        response, client = self._confirm(
+            add_request,
+            {"confirm-secret": own_secret, "confirm-description": "evil", "confirm-code": pyotp.TOTP(secret).now()},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(client.otptoken_add.call_args.kwargs["o_ipatokenotpkey"], secret)
+        self.assertEqual(client.otptoken_add.call_args.kwargs["o_description"], "my phone")
+
+    @override_settings(**FREEIPA_TEST_SETTINGS, OTP_ENROLMENT_MAX_AGE_SECONDS=600)
+    def test_otp_confirm_api_cannot_be_replayed(self):
+        add_request, secret = self._enrol()
+        data = {"confirm-code": pyotp.TOTP(secret).now()}
+        self.assertEqual(self._confirm(add_request, data)[0].status_code, 200)
+
+        response, client = self._confirm(add_request, data)
+
+        self.assertEqual(response.status_code, 400)
+        client.otptoken_add.assert_not_called()
+
+    @override_settings(**FREEIPA_TEST_SETTINGS, OTP_ENROLMENT_MAX_AGE_SECONDS=600)
+    def test_otp_confirm_api_rejects_an_expired_pending_secret(self):
+        add_request, secret = self._enrol()
+
+        with patch("core.views_settings.time.time", return_value=time.time() + 601):
+            response, client = self._confirm(add_request, {"confirm-code": pyotp.TOTP(secret).now()})
+
+        self.assertEqual(response.status_code, 400)
+        client.otptoken_add.assert_not_called()
+
+    @override_settings(**FREEIPA_TEST_SETTINGS, OTP_ENROLMENT_MAX_AGE_SECONDS=600)
+    def test_otp_confirm_api_rejects_wrong_code_without_creating_token(self):
+        add_request, _secret = self._enrol()
+
+        response, client = self._confirm(add_request, {"confirm-code": "000000"})
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(self._json(response)["errors"], {"code": ["The code is wrong, please try again."]})
+        client.otptoken_add.assert_not_called()
+
+    @override_settings(**FREEIPA_TEST_SETTINGS, OTP_ENROLMENT_MAX_AGE_SECONDS=600)
+    def test_otp_confirm_api_reports_freeipa_failure(self):
+        add_request, secret = self._enrol()
+
+        response, _client = self._confirm(
+            add_request,
+            {"confirm-code": pyotp.TOTP(secret).now()},
+            add_error=exceptions.FreeIPAError("boom", 500),
+        )
 
         self.assertEqual(response.status_code, 502)
         self.assertEqual(self._json(response), {"ok": False, "error": "Cannot create the token."})
 
-    @override_settings(**FREEIPA_TEST_SETTINGS)
+    @override_settings(**FREEIPA_TEST_SETTINGS, OTP_ENROLMENT_MAX_AGE_SECONDS=600)
     def test_otp_confirm_api_requires_country_code(self):
-        secret = pyotp.random_base32()
-        code = pyotp.TOTP(secret).now()
-        request = self._post({"confirm-secret": secret, "confirm-description": "my phone", "confirm-code": code})
-        user_without_country = _fake_freeipa_user(with_country=False)
+        add_request, secret = self._enrol()
 
-        with (
-            patch("core.views_settings.FreeIPAUser.get", autospec=True, return_value=user_without_country),
-            patch("core.views_settings._get_full_user", autospec=True, return_value=user_without_country),
-            patch("core.views_settings.FreeIPAUser.get_client", autospec=True) as service_client,
-        ):
-            response = views_settings.settings_otp_confirm_api(request)
+        response, client = self._confirm(
+            add_request,
+            {"confirm-code": pyotp.TOTP(secret).now()},
+            user=_fake_freeipa_user(with_country=False),
+        )
 
         self.assertEqual(response.status_code, 400)
         self.assertEqual(self._json(response), {"ok": False, "error": COUNTRY_REQUIRED_MESSAGE})
-        service_client.return_value.otptoken_add.assert_not_called()
+        client.otptoken_add.assert_not_called()
 
     def test_otp_add_and_confirm_apis_reject_get(self):
         for view in (views_settings.settings_otp_add_api, views_settings.settings_otp_confirm_api):
@@ -235,6 +301,10 @@ class SettingsOTPViewTests(_SettingsRequestMixin, TestCase):
 class SettingsOTPTokenActionApiTests(_SettingsRequestMixin, TestCase):
     """Rename/enable/disable/delete act on an existing token via the FreeIPA client."""
 
+    def setUp(self) -> None:
+        super().setUp()
+        cache.clear()
+
     def _call(
         self,
         view,
@@ -243,14 +313,18 @@ class SettingsOTPTokenActionApiTests(_SettingsRequestMixin, TestCase):
         with_country: bool = True,
         mod_error: Exception | None = None,
         del_error: Exception | None = None,
+        password: str | None = "pw",
+        reauth_error: Exception | None = None,
     ):
-        request = self._post(data)
+        request = self._post(data if password is None else {"password": password, **data})
         fake_user = _fake_freeipa_user(with_country=with_country)
         with (
             patch("core.views_settings.FreeIPAUser.get", autospec=True, return_value=fake_user),
             patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user),
             patch("core.views_settings.FreeIPAUser.get_client", autospec=True) as get_client,
+            patch("core.views_settings._get_freeipa_client", autospec=True, side_effect=reauth_error) as reauth_client,
         ):
+            self.reauth_client = reauth_client
             self.client_mock = get_client.return_value
             self.client_mock.otptoken_find.return_value = {"result": [{"ipatokenuniqueid": ["t1"]}]}
             self.client_mock.otptoken_mod.side_effect = mod_error
@@ -343,6 +417,61 @@ class SettingsOTPTokenActionApiTests(_SettingsRequestMixin, TestCase):
 
         self.assertEqual(response.status_code, 502)
         self.assertEqual(self._json(response), {"ok": False, "error": "Cannot delete the token."})
+
+    def test_enable_disable_and_delete_require_the_password(self):
+        # The service account performs these, so without a password check a stolen session could drop 2FA.
+        for view in (
+            views_settings.settings_otp_enable_api,
+            views_settings.settings_otp_disable_api,
+            views_settings.settings_otp_delete_api,
+        ):
+            with self.subTest(view=view.__name__, case="missing"):
+                response = self._call(view, {"token": "t1"}, password=None)
+
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("password", self._json(response)["errors"])
+                self.client_mock.otptoken_mod.assert_not_called()
+                self.client_mock.otptoken_del.assert_not_called()
+
+            with self.subTest(view=view.__name__, case="wrong"):
+                response = self._call(
+                    view,
+                    {"token": "t1"},
+                    reauth_error=exceptions.InvalidSessionPassword("bad password", 401),
+                )
+
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("password", self._json(response)["errors"])
+                self.client_mock.otptoken_mod.assert_not_called()
+                self.client_mock.otptoken_del.assert_not_called()
+
+    def test_token_action_reauthentication_appends_the_current_otp_to_the_password(self):
+        response = self._call(views_settings.settings_otp_disable_api, {"token": "t1", "otp": "123456"})
+
+        self.assertEqual(response.status_code, 200)
+        self.reauth_client.assert_called_once_with("alice", "pw123456")
+
+    def test_rename_does_not_ask_for_the_password(self):
+        response = self._call(
+            views_settings.settings_otp_rename_api, {"token": "t1", "description": "laptop"}, password=None
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.reauth_client.assert_not_called()
+
+    @override_settings(AUTH_RATE_LIMIT_LOGIN_LIMIT=2)
+    def test_token_action_reauthentication_counts_against_the_password_guess_budget(self):
+        statuses = [
+            self._call(
+                views_settings.settings_otp_delete_api,
+                {"token": "t1"},
+                reauth_error=exceptions.InvalidSessionPassword("bad password", 401),
+            ).status_code
+            for _ in range(3)
+        ]
+
+        self.assertEqual(statuses, [400, 400, 429])
+        self.client_mock.otptoken_del.assert_not_called()
 
     def test_token_actions_require_token(self):
         for view in (

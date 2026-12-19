@@ -20,7 +20,7 @@ function buildPayload(): SettingsPayload {
     profile: { form: form([field("givenname", "text", { value: "Alice" })]), avatarUrl: "https://example.com/avatar.png", avatarProvider: "Libravatar", avatarIsLocal: false, avatarManageUrl: "", highlight: "", chatDefaults: { mattermostServer: "chat.almalinux.org", mattermostTeam: "almalinux", ircServer: "irc.libera.chat", matrixServer: "matrix.org" }, localeOptions: [], timezoneOptions: [] },
     emails: { form: form([field("mail", "email", { value: "alice@example.org", required: true }), field("fasRHBZEmail", "email")]), emailIsBlacklisted: true },
     keys: { form: form() },
-    security: { usingOtp: false, password: { form: form([field("current_password", "password"), field("new_password", "password"), field("confirm_new_password", "password")]) }, otpAdd: { form: form([field("description", "text", { id: "id_add-description" }), field("password", "password", { id: "id_add-password" })]) }, otpConfirm: { form: form([field("code", "text", { id: "id_confirm-code" })]) }, otpTokens: [] },
+    security: { usingOtp: false, password: { form: form([field("current_password", "password"), field("new_password", "password"), field("confirm_new_password", "password")]) }, otpAdd: { form: form([field("description", "text", { id: "id_add-description" }), field("password", "password", { id: "id_add-password" })]) }, otpConfirm: { form: form([field("code", "text", { id: "id_confirm-code" })]) }, otpTokenAction: { form: form([field("password", "password", { id: "id_password" }), field("otp", "text", { id: "id_otp" })]) }, otpTokens: [] },
     privacy: { form: form([field("fasIsPrivate", "checkbox", { attrs: { class: "form-check-input" }, checked: false })]), accountDeletionForm: null, activeDeletionRequest: null, privacyWarnings: [] },
     membership: { activeMemberships: [], history: [] },
   };
@@ -38,6 +38,7 @@ const detailApiPayload = {
     password: { form: { is_bound: false, non_field_errors: [], fields: [] } },
     otp_add: { form: { is_bound: false, non_field_errors: [], fields: [] } },
     otp_confirm: { form: { is_bound: false, non_field_errors: [], fields: [] } },
+    otp_token_action: { form: { is_bound: false, non_field_errors: [], fields: [] } },
     otp_tokens: [{ description: "Phone", unique_id: "token-9", disabled: false }],
   },
   privacy: { form: { is_bound: false, non_field_errors: [], fields: [] }, active_deletion_request: { status: "pending_review" }, privacy_warnings: [] },
@@ -284,7 +285,7 @@ describe("SettingsTabs", () => {
 
   it("adds an OTP token in two steps: the add API returns the secret and QR code, the confirm modal verifies it", async () => {
     const fetchMock = stubFetch(
-      [{ ok: true, secret: "SECRET123", description: "Phone", otp_uri: "otpauth://totp/Phone?secret=SECRET123", otp_qr_png_b64: "UVJEQVRB" }],
+      [{ ok: true, otp_uri: "otpauth://totp/Phone?secret=SECRET123", otp_qr_png_b64: "UVJEQVRB" }],
       [{ ok: true }],
     );
     const wrapper = mountWith({ activeTab: "security" });
@@ -314,8 +315,9 @@ describe("SettingsTabs", () => {
 
     expect(fetchMock.mock.calls[1][0]).toBe("/api/v1/settings/otp/confirm");
     const confirmBody = postedBody(fetchMock, 1);
-    expect(confirmBody.get("confirm-secret")).toBe("SECRET123");
-    expect(confirmBody.get("confirm-description")).toBe("Phone");
+    // The server holds the secret; the client must not be able to name one.
+    expect(confirmBody.has("confirm-secret")).toBe(false);
+    expect(confirmBody.has("confirm-description")).toBe(false);
     expect(confirmBody.get("confirm-code")).toBe("123456");
     expect(wrapper.find("#otp-modal").exists()).toBe(false);
     expect(wrapper.text()).toContain("The token has been created.");
@@ -324,7 +326,7 @@ describe("SettingsTabs", () => {
 
   it("keeps the OTP confirm modal open with the code error when verification fails", async () => {
     stubFetch(
-      [{ ok: true, secret: "SECRET123", description: "", otp_uri: "otpauth://totp/x", otp_qr_png_b64: "UVI=" }],
+      [{ ok: true, otp_uri: "otpauth://totp/x", otp_qr_png_b64: "UVI=" }],
       [{ ok: false, errors: { code: ["The code is wrong, please try again."] } }, 400],
     );
     const wrapper = mountWith({ activeTab: "security" });
@@ -357,16 +359,42 @@ describe("SettingsTabs", () => {
     expect(postedBody(fetchMock).get("description")).toBe("Work laptop");
     expect(wrapper.text()).toContain("OTP token renamed.");
 
+    // Disabling and deleting ask for the password again, in a modal that posts it with the token.
     await wrapper.get('button[title="Disable this token"]').trigger("click");
+    expect(fetchMock.mock.calls.some(([url]) => url === "/api/v1/settings/otp/disable")).toBe(false);
+    await wrapper.get("#otp-token-action-modal input[name=password]").setValue("secret-pw");
+    await wrapper.get("#otp-token-action-modal input[name=otp]").setValue("123456");
+    await wrapper.get("#otp-token-action-modal form").trigger("submit");
     await flushPromises();
     const disableCall = fetchMock.mock.calls.findIndex(([url]) => url === "/api/v1/settings/otp/disable");
     expect(postedBody(fetchMock, disableCall).get("token")).toBe("token-9");
+    expect(postedBody(fetchMock, disableCall).get("password")).toBe("secret-pw");
+    expect(postedBody(fetchMock, disableCall).get("otp")).toBe("123456");
+    expect(wrapper.find("#otp-token-action-modal").exists()).toBe(false);
     expect(wrapper.text()).toContain("OTP token disabled.");
 
     await wrapper.get('button[title="Delete this token"]').trigger("click");
+    await wrapper.get("#otp-token-action-modal input[name=password]").setValue("secret-pw");
+    await wrapper.get("#otp-token-action-modal form").trigger("submit");
     await flushPromises();
     expect(fetchMock.mock.calls.some(([url]) => url === "/api/v1/settings/otp/delete")).toBe(true);
-    expect(wrapper.text()).toContain("Sorry, you cannot delete your last active token.");
+    // A refused action stays in the modal as its error.
+    expect(wrapper.get("#otp-token-action-modal").text()).toContain("Sorry, you cannot delete your last active token.");
+  });
+
+  it("keeps the OTP token action modal open with the password error when re-authentication fails", async () => {
+    stubFetch([{ ok: false, errors: { password: ["Unable to verify your current password."] } }, 400]);
+    const wrapper = mountWith({
+      activeTab: "security",
+      security: { ...buildPayload().security, usingOtp: true, otpTokens: [{ description: "Laptop", uniqueId: "token-1", disabled: true }] },
+    });
+
+    await wrapper.get('button[title="Enable this token"]').trigger("click");
+    await wrapper.get("#otp-token-action-modal input[name=password]").setValue("wrong");
+    await wrapper.get("#otp-token-action-modal form").trigger("submit");
+    await flushPromises();
+
+    expect(wrapper.get("#otp-token-action-modal").text()).toContain("Unable to verify your current password.");
   });
 
   it("uploads an avatar from a Vue-controlled modal", async () => {

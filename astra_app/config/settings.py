@@ -789,6 +789,11 @@ ORGANIZATION_CLAIM_TOKEN_TTL_SECONDS = _env_int(
     "ORGANIZATION_CLAIM_TOKEN_TTL_SECONDS",
     default=int(datetime.timedelta(days=7).total_seconds()),
 )
+# How long a generated OTP secret waits for its first verification code before enrolment must restart.
+OTP_ENROLMENT_MAX_AGE_SECONDS = _env_int(
+    "OTP_ENROLMENT_MAX_AGE_SECONDS",
+    default=int(datetime.timedelta(minutes=10).total_seconds()),
+)
 PASSWORD_RESET_EMAIL_TEMPLATE_NAME = _env_str(
     "PASSWORD_RESET_EMAIL_TEMPLATE_NAME",
     default="password-reset",

@@ -48,10 +48,8 @@ export interface SettingsSaveResult {
   validation_sent?: boolean;
 }
 
-/** Response of the OTP add endpoint: the new token's secret, to be verified by the confirm endpoint. */
+/** Response of the OTP add endpoint: how to load the new token into an app. The server keeps the secret for the confirm endpoint. */
 export interface SettingsOtpEnrollment {
-  secret: string;
-  description: string;
   otp_uri: string;
   otp_qr_png_b64: string;
 }
@@ -82,6 +80,8 @@ export interface SettingsPayload {
     password: { form: SettingsForm };
     otpAdd: { form: SettingsForm };
     otpConfirm: { form: SettingsForm };
+    // Password (and OTP) the enable, disable and delete actions ask for again.
+    otpTokenAction: { form: SettingsForm };
     otpTokens: Array<{ description: string; uniqueId: string; disabled: boolean }>;
   };
   privacy: {
@@ -170,6 +170,7 @@ function normalizePayload(payload: any): SettingsPayload {
       password: { form: normalizeForm(payload.security.password.form) },
       otpAdd: { form: normalizeForm(payload.security.otp_add.form) },
       otpConfirm: { form: normalizeForm(payload.security.otp_confirm.form) },
+      otpTokenAction: { form: normalizeForm(payload.security.otp_token_action.form) },
       otpTokens: (payload.security.otp_tokens || []).map((token: any) => ({
         description: token.description || "",
         uniqueId: token.unique_id || "",

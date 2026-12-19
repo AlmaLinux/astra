@@ -497,12 +497,9 @@ class KeysForm(FasProfileCleanMixin, StyledForm):
     )
 
 
-class OTPAddForm(StyledForm):
-    description = forms.CharField(
-        label="Token name",
-        required=False,
-        help_text="Optional: helps you identify this token.",
-    )
+class ReauthForm(StyledForm):
+    """Fields of an action that asks for the current password (and OTP) again; see `_reauthenticate`."""
+
     password = make_password_field(
         label="Enter your current password",
         help_text="Please reauthenticate so we know it is you.",
@@ -512,28 +509,35 @@ class OTPAddForm(StyledForm):
     )
 
 
+class OTPAddForm(ReauthForm):
+    description = forms.CharField(
+        label="Token name",
+        required=False,
+        help_text="Optional: helps you identify this token.",
+    )
+    field_order = ["description"]
+
+
 class OTPConfirmForm(StyledForm):
-    secret = forms.CharField(widget=forms.HiddenInput, required=True)
-    description = forms.CharField(widget=forms.HiddenInput, required=False)
     code = forms.CharField(
         label="Verification Code",
         required=True,
         help_text="Generate a code in your authenticator app and enter it here.",
     )
 
-    def clean_code(self):
-        code = _normalize_str(self.cleaned_data.get("code"))
-        secret = _normalize_str(self.cleaned_data.get("secret"))
-        if not secret:
-            raise forms.ValidationError("Could not find the token secret")
+    def __init__(self, *args: Any, secret: str | None = None, **kwargs: Any) -> None:
+        # The secret is the server-held one from the add step, never a client value.
+        super().__init__(*args, **kwargs)
+        self._secret = secret
 
-        totp = pyotp.TOTP(secret)
-        if not totp.verify(code, valid_window=1):
+    def clean_code(self) -> str:
+        code = _normalize_str(self.cleaned_data.get("code"))
+        if self._secret is None or not pyotp.TOTP(self._secret).verify(code, valid_window=1):
             raise forms.ValidationError("The code is wrong, please try again.")
         return code
 
 
-class OTPTokenActionForm(StyledForm):
+class OTPTokenActionForm(ReauthForm):
     token = forms.CharField(widget=forms.HiddenInput, required=True)
 
 
