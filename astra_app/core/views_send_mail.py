@@ -231,13 +231,6 @@ def _apply_extra_context(
     )
 
 
-def _detect_csv_email_var(var_names: list[str]) -> str | None:
-    for v in var_names:
-        if v == "email":
-            return v
-    return None
-
-
 def _parse_csv_upload(file_obj) -> tuple[RecipientPreview, list[dict[str, str]], dict[str, str]]:
     raw = file_obj.read()
     try:
@@ -258,8 +251,7 @@ def _parse_csv_upload(file_obj) -> tuple[RecipientPreview, list[dict[str, str]],
     var_names = _unique_identifiers(headers)
     header_to_var = {h: v for h, v in zip(headers, var_names, strict=False)}
 
-    email_var = _detect_csv_email_var(var_names)
-    if email_var is None:
+    if "email" not in var_names:
         raise ValueError("CSV must contain an Email column.")
 
     recipients: list[dict[str, str]] = []
@@ -275,7 +267,7 @@ def _parse_csv_upload(file_obj) -> tuple[RecipientPreview, list[dict[str, str]],
                 continue
             ctx[var] = str(value or "").strip()
 
-        if not ctx.get(email_var, "").strip():
+        if not ctx.get("email", "").strip():
             continue
         recipients.append(ctx)
 
