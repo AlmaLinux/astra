@@ -23,7 +23,7 @@ If the election is still `open` and you are concluding it now:
 1. Use the close runbook.
 2. In the `Conclude Election` modal, do not select "Close election, but do not tally votes".
 3. Submit.
-4. Confirm the UI message "Election closed and tallied." and confirm status becomes `tallied`.
+4. Confirm the refreshed page shows status `tallied`.
 
 ### Option B: Tally later from the admin UI
 Use this when the election is already `closed` (or when you closed with "skip tally").

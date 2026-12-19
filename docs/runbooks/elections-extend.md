@@ -33,9 +33,9 @@ Extending the election changes the voting deadline. It does not alter recorded b
 3. In the modal:
    - Set the new end datetime.
    - Confirm it is later than the current end.
-   - Complete the typed confirmation requirement (type the election ID or name).
+   - Complete the typed confirmation requirement (type the election name exactly; the ID is not accepted).
 4. Submit.
-5. Confirm you see "Election end date extended.".
+5. The page refreshes. Confirm it shows the new end date.
 
 ### 3) Notify voters
 Because extension does not automatically email voters, send an announcement immediately:

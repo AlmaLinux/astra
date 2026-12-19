@@ -70,7 +70,7 @@ Once started, the number of seats, quorum, eligible group, candidates (usernames
    - Go to `View audit log` (only visible after close/tally). For start validation, rely on the start success message and admin visibility.
 
 ### 4) Spot-check credential delivery
-1. In the election detail page, use `Resend voting credential` for one or two known users.
+1. In the election detail page, use `Send reminder` (single user) for one or two known users.
 2. Confirm those users receive the email.
 3. Confirm the vote link works and the credential autofill behavior matches expectations.
 4. If resend reports missing credentials, do not attempt out-of-band issuance. Investigate why the start transition did not create credentials and resolve before continuing operations.
@@ -116,7 +116,7 @@ Actions:
 1. Review the UI message counts (emailed, skipped, failures).
 2. For high skip counts, pause and assess whether the election should remain open.
 3. Fix missing emails in FreeIPA if appropriate.
-4. Use `Resend voting credential` for affected users after fixes.
+4. Use `Send reminder` for affected users after fixes.
 
 ### B) "Election started" but many emails failed
 Likely causes:
@@ -127,7 +127,7 @@ Likely causes:
 Actions:
 1. Check email service health.
 2. If failures are widespread, consider concluding the election and restarting later with a new election.
-3. If failures are limited, retry via `Resend voting credential` once the issue is resolved.
+3. If failures are limited, retry via `Send reminder` once the issue is resolved.
 
 ### C) FreeIPA is unavailable
 Actions:
@@ -138,6 +138,6 @@ Actions:
 Actions:
 1. Confirm the voter is eligible.
 2. Ask them to check spam/junk.
-3. Use `Resend voting credential` for their username.
+3. Use `Send reminder` for their username.
 4. If the user has no email on file, fix the email in FreeIPA (if policy allows) and resend.
 5. If the user has no credential row, treat this as an incident. Credentials are only created at start and should not be created later.
