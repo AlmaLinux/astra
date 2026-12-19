@@ -1267,6 +1267,8 @@ if not _ALLOW_MISSING_RUNTIME_SECRETS:
             raise ImproperlyConfigured(
                 "FREEIPA_SERVICE_USER must be set to a dedicated least-privilege account in production, not admin."
             )
+# Every self-registered account gets this shell; HBAC rules, not the shell, gate host access.
+FREEIPA_DEFAULT_LOGIN_SHELL = _env_str("FREEIPA_DEFAULT_LOGIN_SHELL", default="/bin/bash")
 FREEIPA_ADMIN_GROUP = _env_str("FREEIPA_ADMIN_GROUP", default="admins")
 FREEIPA_MEMBERSHIP_COMMITTEE_GROUP = _env_str("FREEIPA_MEMBERSHIP_COMMITTEE_GROUP", default="membership-committee")
 FREEIPA_ELECTION_COMMITTEE_GROUP = _env_str("FREEIPA_ELECTION_COMMITTEE_GROUP", default="election-committee")

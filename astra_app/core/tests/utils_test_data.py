@@ -5,7 +5,7 @@ from collections.abc import Iterator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, NoReturn
 from unittest.mock import MagicMock, _patch, patch
 
 from django.conf import settings
@@ -17,6 +17,7 @@ from django.db.migrations.executor import MigrationExecutor
 from django.http import HttpRequest
 from django.test import Client, SimpleTestCase, override_settings
 from post_office.models import Email, EmailTemplate
+from python_freeipa import exceptions
 
 from core import mail_runs
 from core.freeipa.auth_backend import (
@@ -45,6 +46,11 @@ from core.templated_email import bulk_save_emails, configured_email_template_nam
 FAR_FUTURE = datetime.datetime(2099, 1, 1, tzinfo=datetime.UTC)
 
 _CAMEL_CASE_KEY = re.compile(r"[a-z0-9][A-Z]")
+
+
+def no_such_user(*args: object, **kwargs: object) -> NoReturn:
+    """A fake FreeIPA client's `user_show` for a uid no active user holds."""
+    raise exceptions.NotFound(message="user not found", code=4001)
 
 
 def login_as_freeipa(client: Client, username: str, *, fingerprint: str = "") -> None:

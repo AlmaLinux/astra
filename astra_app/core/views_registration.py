@@ -271,6 +271,7 @@ def register_api(request: HttpRequest) -> HttpResponse:
         stageuser_add_calls = 0
         duplicate_stageuser_result = object()
         duplicate_entry_error: exceptions.DuplicateEntry | None = None
+        username_taken = False
 
         def _get_service_client() -> ClientMeta:
             nonlocal freeipa_phase, get_client_calls, last_unauthorized_phase
@@ -284,11 +285,20 @@ def register_api(request: HttpRequest) -> HttpResponse:
                 raise
 
         def _create_stageuser(client: ClientMeta) -> object:
-            nonlocal freeipa_phase, stageuser_add_calls, last_unauthorized_phase, duplicate_entry_error
+            nonlocal freeipa_phase, stageuser_add_calls, last_unauthorized_phase, duplicate_entry_error, username_taken
 
             freeipa_phase = "stageuser_add"
             stageuser_add_calls += 1
             try:
+                # stageuser_add only collides with other stage users, so without this a stranger
+                # could register an active user's uid and fail only at activation.
+                try:
+                    client.user_show(username, o_all=False, o_no_members=True)
+                except exceptions.NotFound:
+                    pass
+                else:
+                    username_taken = True
+                    return duplicate_stageuser_result
                 return _stageuser_add(
                     client,
                     username,
@@ -296,7 +306,7 @@ def register_api(request: HttpRequest) -> HttpResponse:
                     o_sn=last_name,
                     o_cn=common_name,
                     o_mail=email,
-                    o_loginshell="/bin/bash",
+                    o_loginshell=settings.FREEIPA_DEFAULT_LOGIN_SHELL,
                     fasstatusnote="active",
                     fascreationtime=stage_creation_timestamp(),
                 )
@@ -309,6 +319,9 @@ def register_api(request: HttpRequest) -> HttpResponse:
 
         try:
             result = with_freeipa_service_client_retry(_get_service_client, _create_stageuser)
+            if result is duplicate_stageuser_result and username_taken:
+                form.add_error("username", f"The username '{username}' is already taken.")
+                return form_errors_response(form)
             if result is duplicate_stageuser_result:
                 logger.info(
                     "Registration duplicate entry username=%s email=%s error=%s",

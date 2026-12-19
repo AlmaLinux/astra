@@ -11,6 +11,7 @@ from django.urls import reverse
 from python_freeipa import exceptions
 
 from core.rate_limit import allow_request, request_client_ip
+from core.tests.utils_test_data import no_such_user
 
 
 class CacheFloodTests(TestCase):
@@ -177,6 +178,18 @@ class PasswordGuessAliasTests(TestCase):
 
         self.assertEqual(statuses[-1], 429)
         self.assertEqual(freeipa_login.call_count, 5)
+
+    def test_an_email_shared_by_two_accounts_is_rejected_without_a_freeipa_check(self) -> None:
+        rows = [{"uid": ["alice"], "mail": ["shared@example.org"]}, {"uid": ["bob"], "mail": ["shared@example.org"]}]
+        directory = SimpleNamespace(user_find=Mock(return_value={"count": 2, "result": rows}))
+        with (
+            patch("core.freeipa.user.FreeIPAUser.get_client", autospec=True, return_value=directory),
+            patch("core.freeipa.auth_backend.get_freeipa_client", autospec=True) as freeipa_login,
+        ):
+            response = Client().post(reverse("login"), data={"username": "shared@example.org", "password": "guess"})
+
+        self.assertEqual(response.status_code, 200)
+        freeipa_login.assert_not_called()
 
     def test_unresolvable_principal_is_rejected_without_a_freeipa_check(self) -> None:
         # FreeIPA would kinit "alice@REALM" as alice, outside any bucket we can name.
@@ -430,7 +443,7 @@ class AuthRateLimitEndpointTests(TestCase):
     def test_registration_is_limited_per_client_whatever_the_username(self) -> None:
         # A fresh username/email per attempt must not buy a fresh throttle bucket.
         cache.clear()
-        staging_client = SimpleNamespace(stageuser_add=Mock(return_value={"result": {}}))
+        staging_client = SimpleNamespace(user_show=no_such_user, stageuser_add=Mock(return_value={"result": {}}))
 
         with (
             patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=staging_client),
@@ -464,7 +477,7 @@ class AuthRateLimitEndpointTests(TestCase):
         client = Client()
         cache.clear()
 
-        failing_client = SimpleNamespace(stageuser_add=Mock(side_effect=exceptions.FreeIPAError("backend down")))
+        failing_client = SimpleNamespace(user_show=no_such_user, stageuser_add=Mock(side_effect=exceptions.FreeIPAError("backend down")))
 
         with patch(
             "core.views_registration.FreeIPAUser.get_client",
