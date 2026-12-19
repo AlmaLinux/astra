@@ -3,6 +3,7 @@ from unittest.mock import patch
 from django.core.cache import cache
 from django.test import TestCase
 
+from core.freeipa.utils import _invalidate_users_list_cache, _users_list_cache_key
 from core.freeipa_directory import search_freeipa_users, snapshot_freeipa_users
 
 
@@ -28,6 +29,34 @@ class _BranchingUserFindClient:
 
 
 class FreeIPADirectoryPerformanceTests(TestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        cache.clear()
+
+    def test_repeated_snapshots_share_one_user_find_until_the_users_cache_is_invalidated(self) -> None:
+        client = _DummyUserFindClient({"result": [{"uid": ["alice"], "displayname": ["Alice Example"]}]})
+
+        with patch("core.freeipa_directory.FreeIPAUser.get_client", return_value=client):
+            first = snapshot_freeipa_users()
+            second = snapshot_freeipa_users()
+            self.assertEqual(len(client.calls), 1)
+
+            _invalidate_users_list_cache()
+            snapshot_freeipa_users()
+
+        self.assertEqual([user.username for user in first], ["alice"])
+        self.assertEqual([user.username for user in second], ["alice"])
+        self.assertEqual(len(client.calls), 2)
+
+    def test_failed_directory_listing_is_not_cached(self) -> None:
+        client = _DummyUserFindClient({"result": []})
+
+        with patch("core.freeipa_directory.FreeIPAUser.get_client", return_value=client):
+            snapshot_freeipa_users()
+            snapshot_freeipa_users()
+
+        self.assertEqual(len(client.calls), 2)
+
     def test_snapshot_uses_lightweight_full_directory_shape_and_normalizes_rows(self) -> None:
         client = _DummyUserFindClient(
             {
@@ -109,16 +138,14 @@ class FreeIPADirectoryPerformanceTests(TestCase):
             }
         )
 
-        with (
-            patch("core.freeipa_directory.FreeIPAUser.get_client", return_value=client),
-            patch.object(cache, "get", side_effect=AssertionError("Shape E must not read the full-detail cache")),
-            patch.object(cache, "set", side_effect=AssertionError("Shape E must not write the full-detail cache")),
-            patch.object(cache, "get_or_set", side_effect=AssertionError("Shape E must not prime cache aliases")),
-            patch.object(cache, "delete", side_effect=AssertionError("Shape E must not invalidate the full-detail cache")),
-        ):
+        full_detail_key = _users_list_cache_key()
+        cache.set(full_detail_key, "sentinel")
+
+        with patch("core.freeipa_directory.FreeIPAUser.get_client", return_value=client):
             users = snapshot_freeipa_users()
 
         self.assertEqual([user.username for user in users], ["alice"])
+        self.assertEqual(cache.get(full_detail_key), "sentinel")
 
     def test_search_uses_server_side_user_find_not_full_directory_scan(self) -> None:
         client = _DummyUserFindClient(

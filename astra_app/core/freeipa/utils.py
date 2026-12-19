@@ -237,6 +237,10 @@ def _users_list_cache_key() -> str:
     return 'freeipa_users_all'
 
 
+def _users_snapshot_cache_key() -> str:
+    return 'freeipa_users_snapshot'
+
+
 def _groups_list_cache_key() -> str:
     return 'freeipa_groups_all'
 
@@ -253,6 +257,7 @@ def _agreement_cache_key(cn: str) -> str:
 
 def _invalidate_users_list_cache() -> None:
     cache.delete(_users_list_cache_key())
+    cache.delete(_users_snapshot_cache_key())
 
 
 def _invalidate_groups_list_cache() -> None:
@@ -302,6 +307,7 @@ __all__ = [
     "_user_cache_key",
     "_group_cache_key",
     "_users_list_cache_key",
+    "_users_snapshot_cache_key",
     "_groups_list_cache_key",
     "_agreements_list_cache_key",
     "_agreement_cache_key",

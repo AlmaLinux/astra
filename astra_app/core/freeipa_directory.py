@@ -1,11 +1,15 @@
 import re
 from collections.abc import Collection
 
+from django.core.cache import cache
+
 from core.freeipa.client import _with_freeipa_service_client_retry
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
-from core.freeipa.utils import _directory_user_rows, _get_attr_ci
+from core.freeipa.utils import _directory_user_rows, _get_attr_ci, _users_snapshot_cache_key
 
+# Short because user changes made outside Astra are only picked up on expiry.
+_SNAPSHOT_CACHE_TTL_SECONDS = 60
 _NAME_SEARCH_SEPARATOR_RE = re.compile(r"[^0-9a-z]+")
 _SNAPSHOT_USER_ATTRS = (
     "displayname",
@@ -99,13 +103,20 @@ def _user_find_rows(**kwargs: object) -> list[dict[str, object]]:
 
 
 def snapshot_freeipa_users(*, respect_privacy: bool = True) -> list[FreeIPAUser]:
+    # Raw rows are cached (not users) so privacy is still applied per call. Empty results
+    # are not cached: they may be a degraded FreeIPA, and the next request should retry.
+    rows = cache.get(_users_snapshot_cache_key())
+    if rows is None:
+        rows = _user_find_rows(o_sizelimit=0)
+        if rows:
+            cache.set(_users_snapshot_cache_key(), rows, timeout=_SNAPSHOT_CACHE_TTL_SECONDS)
     users = [
         FreeIPAUser(
             username,
             _snapshot_user_data(username=username, user_data=user_data),
             respect_privacy=respect_privacy,
         )
-        for username, user_data in _directory_user_rows(_user_find_rows(o_sizelimit=0))
+        for username, user_data in _directory_user_rows(rows)
     ]
     users.sort(key=lambda user: user.username.lower())
     return users
