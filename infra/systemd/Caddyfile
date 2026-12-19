@@ -23,6 +23,13 @@ accounts.almalinux.org {
     }
     abort @blocked_scanners
 
+    # Image uploads are capped at IMAGE_UPLOAD_MAX_BYTES (5 MB) in the app; this refuses oversized
+    # bodies before they reach a worker, with headroom for the multipart form fields.
+    @image_uploads path /api/v1/settings/avatar/upload /api/v1/organizations/create /api/v1/organizations/*/edit
+    request_body @image_uploads {
+        max_size 6MB
+    }
+
     reverse_proxy 127.0.0.1:8001 127.0.0.1:8002 {
         lb_policy least_conn
         lb_try_duration 30s

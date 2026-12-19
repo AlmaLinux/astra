@@ -57,6 +57,7 @@ from core.freeipa.circuit_breaker import freeipa_breaker
 from core.freeipa.client import _build_freeipa_client, _get_freeipa_client, _with_freeipa_service_client_retry
 from core.freeipa.user import DegradedFreeIPAUser, FreeIPAUser
 from core.freeipa.utils import _first_attr_ci, _get_attr_ci
+from core.images import InvalidImageError, normalized_png
 from core.ipa_user_attrs import (
     _add_change,
     _add_change_list_setattr,
@@ -1374,25 +1375,19 @@ def settings_avatar_upload_api(request: HttpRequest) -> JsonResponse:
     if not upload:
         return json_error("No avatar file provided.", status=400)
 
-    try:
-        from PIL import Image, ImageOps
-    except Exception:
-        return json_error("Avatar uploads are unavailable (missing image library).", status=500)
+    # Decoding is the expensive part, so throttle every attempt, not only the successful ones.
+    if not allow_request(
+        scope="settings.avatar_upload",
+        key_parts=[get_username(request)],
+        limit=settings.AVATAR_UPLOAD_RATE_LIMIT_LIMIT,
+        window_seconds=settings.AVATAR_UPLOAD_RATE_LIMIT_WINDOW_SECONDS,
+    ):
+        return json_error("Too many avatar uploads. Please try again later.", status=429)
 
     try:
-        img = Image.open(upload)
-        img = ImageOps.exif_transpose(img)
-        if img.mode not in {"RGB", "RGBA"}:
-            img = img.convert("RGBA")
-
-        if max(img.size) > AVATAR_MAX_SIZE:
-            img.thumbnail((AVATAR_MAX_SIZE, AVATAR_MAX_SIZE), Image.Resampling.LANCZOS)
-
-        out = io.BytesIO()
-        img.save(out, format="PNG")
-        png_bytes = out.getvalue()
-    except Exception:
-        return json_error("Invalid image file.", status=400)
+        png_bytes = normalized_png(upload, max_edge=AVATAR_MAX_SIZE)
+    except InvalidImageError as error:
+        return json_error(str(error), status=400)
 
     key = avatar_path_handler(instance=SimpleNamespace(user=request.user), ext="png")
 

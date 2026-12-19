@@ -356,6 +356,59 @@ class OrganizationEditApiTests(OrganizationFormApiTestCase):
         detail_page = self.client.get(reverse("api-organization-detail-page", args=[self.organization.pk]))
         self.assertTrue(detail_page.json()["organization"]["logo_url"].endswith(expected_logo_path))
 
+    def _png_with_corrupt_pixel_data(self) -> bytes:
+        """A PNG whose chunk CRCs are valid but whose IDAT is not a zlib stream, so only a full decode fails."""
+        import struct
+        import zlib
+
+        def chunk(kind: bytes, data: bytes) -> bytes:
+            return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+        header = struct.pack(">IIBBBBB", 8, 8, 8, 2, 0, 0, 0)
+        return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", b"garbage") + chunk(b"IEND", b"")
+
+    def _bad_logos(self) -> dict[str, SimpleUploadedFile]:
+        from PIL import Image
+
+        # Mode "1" keeps the file tiny while the header declares more pixels than the budget.
+        bomb = BytesIO()
+        Image.new("1", (10_000, 10_000)).save(bomb, format="PNG")
+        bmp = BytesIO()
+        Image.new("RGB", (8, 8)).save(bmp, format="BMP")
+        return {
+            "bomb": SimpleUploadedFile("logo.png", bomb.getvalue()),
+            "corrupt": SimpleUploadedFile("logo.png", self._png_with_corrupt_pixel_data()),
+            "bmp": SimpleUploadedFile("logo.bmp", bmp.getvalue()),
+        }
+
+    def test_create_with_an_unusable_logo_is_a_form_error_and_creates_nothing(self) -> None:
+        login_as_freeipa(self.client, "carol")
+        for name, logo in self._bad_logos().items():
+            with self.subTest(name):
+                payload: dict[str, object] = _valid_payload(name=f"Logo {name}")
+                payload["logo"] = logo
+
+                response = self._create(payload)
+
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("logo", response.json()["errors"])
+                self.assertFalse(Organization.objects.filter(name=f"Logo {name}").exists())
+                self.assertFalse(Organization.objects.filter(representative="carol").exists())
+
+    def test_edit_with_an_unusable_logo_keeps_the_stored_logo(self) -> None:
+        login_as_freeipa(self.client, "bob")
+        for name, logo in self._bad_logos().items():
+            with self.subTest(name):
+                payload: dict[str, object] = _valid_payload(name="AlmaLinux")
+                payload["logo"] = logo
+
+                response = self._edit(self.organization, payload)
+
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("logo", response.json()["errors"])
+                self.organization.refresh_from_db()
+                self.assertFalse(self.organization.logo)
+
     def test_users_who_cannot_edit_get_not_found(self) -> None:
         grant_permission("reviewer", ASTRA_VIEW_MEMBERSHIP)
         cases = {"viewer": "reviewer", "other user": "alice"}

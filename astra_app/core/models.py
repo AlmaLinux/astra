@@ -5,20 +5,16 @@ import logging
 import secrets
 import uuid
 import warnings
-from io import BytesIO
 from typing import ClassVar, Literal, Self, override
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.core.files.base import ContentFile
-from django.core.files.uploadedfile import UploadedFile
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import IntegrityError, models, transaction
 from django.db.models import Q
 from django.db.models.signals import post_delete, post_save, pre_delete
 from django.dispatch import receiver
 from django.utils import timezone
-from PIL import Image
 from post_office.models import Email as PostOfficeEmail
 
 from core.membership_constants import MembershipCategoryCode
@@ -399,36 +395,7 @@ class Organization(models.Model):
             super().save(*args, **kwargs)
             self.logo = pending_logo
 
-        self._convert_new_logo_upload_to_png()
         super().save(*args, **kwargs)
-
-    def _convert_new_logo_upload_to_png(self) -> None:
-        if not self.logo:
-            return
-
-        # Only convert when a new file is uploaded in this save.
-        # For existing stored files, avoid implicitly downloading/re-uploading.
-        if not hasattr(self.logo, "_file") or self.logo._file is None:
-            return
-        if not isinstance(self.logo._file, UploadedFile):
-            return
-
-        uploaded = self.logo._file
-        uploaded.seek(0)
-        img = Image.open(uploaded)
-        img.load()
-
-        # Normalize to PNG. Preserve alpha when possible.
-        if img.mode != "RGBA":
-            img = img.convert("RGBA")
-
-        buf = BytesIO()
-        img.save(buf, format="PNG", optimize=True)
-        content = ContentFile(buf.getvalue())
-
-        # The upload_to callable ignores the provided filename and always
-        # generates organizations/logos/{pk}.png.
-        self.logo.save(f"{self.pk}.png", content, save=False)
 
 
 class MembershipRequestQuerySet(models.QuerySet["MembershipRequest"]):

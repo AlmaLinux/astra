@@ -59,7 +59,7 @@ from core.form_validators import (
     clean_fas_url_value,
 )
 from core.forms_base import StyledForm
-from core.forms_organizations import clean_representative_username
+from core.forms_organizations import clean_logo_upload, clean_representative_username
 from core.forms_selfservice import FasProfileCleanMixin
 from core.freeipa.agreement import FreeIPAFASAgreement
 from core.freeipa.circuit_breaker import _is_freeipa_availability_error
@@ -3698,6 +3698,9 @@ class OrganizationAdmin(admin.ModelAdmin):
 
         def clean_representative(self) -> str:
             return clean_representative_username(self.cleaned_data.get("representative"), organization=self.instance)
+
+        def clean_logo(self) -> object:
+            return clean_logo_upload(self.cleaned_data["logo"])
 
         @override
         def clean(self) -> dict[str, Any]:

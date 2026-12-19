@@ -1,10 +1,13 @@
 from typing import override
 
 from django import forms
+from django.core.files.base import ContentFile
+from django.core.files.uploadedfile import UploadedFile
 
 from core.country_codes import is_valid_country_alpha2, normalize_country_alpha2
 from core.forms_base import StyledModelForm
 from core.freeipa.user import FreeIPAUser
+from core.images import InvalidImageError, normalized_png
 from core.models import Organization
 from core.views_utils import normalize_freeipa_name
 
@@ -28,6 +31,19 @@ def clean_representative_username(value: object, *, organization: Organization) 
             code="representative_not_unique",
         )
     return username
+
+
+def clean_logo_upload(value: object) -> object:
+    """Re-encode a newly uploaded logo as a validated PNG; an unchanged or cleared logo passes through.
+
+    The name is irrelevant: `organization_logo_upload_to` always stores organizations/logos/{pk}.png.
+    """
+    if not isinstance(value, UploadedFile):
+        return value
+    try:
+        return ContentFile(normalized_png(value), name="logo.png")
+    except InvalidImageError as error:
+        raise forms.ValidationError(str(error), code="invalid_image") from error
 
 
 class OrganizationEditForm(StyledModelForm):
@@ -116,6 +132,9 @@ class OrganizationEditForm(StyledModelForm):
             raise forms.ValidationError("Enter a valid 2-letter ISO country code.")
 
         return normalized
+
+    def clean_logo(self) -> object:
+        return clean_logo_upload(self.cleaned_data["logo"])
 
     def clean_representative(self) -> str:
         if "representative" not in self.fields:

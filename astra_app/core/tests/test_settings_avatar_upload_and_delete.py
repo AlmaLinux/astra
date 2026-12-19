@@ -15,6 +15,7 @@ from PIL import Image
 
 from core import views_settings
 from core.avatar_storage import avatar_path_handler
+from core.rate_limit import security_cache
 
 _TEST_MEDIA_ROOT = Path(mkdtemp(prefix="alx_test_media_avatars_"))
 
@@ -34,6 +35,10 @@ _LOCAL_AVATAR_SETTINGS = {
 
 
 class SettingsAvatarUploadAndDeleteTests(TestCase):
+    def setUp(self) -> None:
+        # Throttle counters would otherwise carry across tests that upload as the same user.
+        security_cache.clear()
+
     def _auth_user(self, username: str = "alice", email: str = "alice@example.org"):
         return SimpleNamespace(
             is_authenticated=True,
@@ -164,10 +169,62 @@ class SettingsAvatarUploadAndDeleteTests(TestCase):
         key = avatar_path_handler(instance=SimpleNamespace(user=user), ext="png")
         full_path = Path(default_storage.path(key))
 
-        resp = self._upload(user, {"avatar": self._make_upload(color=(10, 20, 30), size=(2400, 1600))})
+        resp = self._upload(user, {"avatar": self._make_upload(color=(10, 20, 30), size=(1000, 700))})
         self.assertEqual(resp.status_code, 200)
         self.assertTrue(full_path.exists())
 
         with Image.open(full_path) as stored:
             width, height = stored.size
         self.assertLessEqual(max(width, height), 512)
+
+    @override_settings(**_LOCAL_AVATAR_SETTINGS)
+    def test_avatar_upload_rejects_images_that_would_be_costly_to_decode(self) -> None:
+        user = self._auth_user("carol", "carol@example.org")
+
+        def upload_as(fmt: str, image: Image.Image) -> SimpleUploadedFile:
+            buf = BytesIO()
+            image.save(buf, format=fmt)
+            return SimpleUploadedFile(f"avatar.{fmt.lower()}", buf.getvalue())
+
+        # Mode "1" keeps the file tiny while the header declares far more pixels than the budget.
+        bomb = upload_as("PNG", Image.new("1", (10_000, 10_000)))
+        valid_but_over_cap = self._make_upload(color=(10, 20, 30), size=(64, 64))
+        for name, upload, max_bytes in (
+            ("pixel budget", bomb, 5 * 1024 * 1024),
+            ("byte cap", valid_but_over_cap, 16),
+            ("bmp", upload_as("BMP", Image.new("RGB", (8, 8))), 5 * 1024 * 1024),
+            ("tiff", upload_as("TIFF", Image.new("RGB", (8, 8))), 5 * 1024 * 1024),
+        ):
+            with self.subTest(name), override_settings(IMAGE_UPLOAD_MAX_BYTES=max_bytes):
+                response = self._upload(user, {"avatar": upload})
+
+                self.assertEqual(response.status_code, 400)
+
+        key = avatar_path_handler(instance=SimpleNamespace(user=user), ext="png")
+        self.assertFalse(default_storage.exists(key))
+
+    @override_settings(**_LOCAL_AVATAR_SETTINGS)
+    def test_avatar_upload_accepts_jpeg_gif_and_webp(self) -> None:
+        user = self._auth_user("dave", "dave@example.org")
+
+        for fmt in ("JPEG", "GIF", "WEBP"):
+            with self.subTest(fmt):
+                buf = BytesIO()
+                Image.new("RGB", (8, 8), color=(1, 2, 3)).save(buf, format=fmt)
+
+                response = self._upload(user, {"avatar": SimpleUploadedFile("a", buf.getvalue())})
+
+                self.assertEqual(response.status_code, 200)
+
+    @override_settings(**_LOCAL_AVATAR_SETTINGS)
+    def test_avatar_upload_is_throttled_per_user(self) -> None:
+        user = self._auth_user("erin", "erin@example.org")
+
+        for _ in range(10):
+            self.assertEqual(self._upload(user, {"avatar": self._make_upload(color=(1, 2, 3))}).status_code, 200)
+
+        response = self._upload(user, {"avatar": self._make_upload(color=(1, 2, 3))})
+        self.assertEqual(response.status_code, 429)
+
+        other = self._auth_user("frank", "frank@example.org")
+        self.assertEqual(self._upload(other, {"avatar": self._make_upload(color=(1, 2, 3))}).status_code, 200)

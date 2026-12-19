@@ -572,6 +572,14 @@ AUTH_RATE_LIMIT_REGISTRATION_WINDOW_SECONDS = _env_int(
     default=15 * 60,
 )
 
+# Bounds for user-uploaded images (avatars, organization logos), checked before Pillow decodes any
+# pixels. The pixel budget is width * height, so a small file can't declare a huge canvas.
+IMAGE_UPLOAD_MAX_BYTES = _env_int("IMAGE_UPLOAD_MAX_BYTES", default=5 * 1024 * 1024)
+IMAGE_UPLOAD_MAX_PIXELS = _env_int("IMAGE_UPLOAD_MAX_PIXELS", default=1024 * 1024)
+
+AVATAR_UPLOAD_RATE_LIMIT_LIMIT = _env_int("AVATAR_UPLOAD_RATE_LIMIT_LIMIT", default=10)
+AVATAR_UPLOAD_RATE_LIMIT_WINDOW_SECONDS = _env_int("AVATAR_UPLOAD_RATE_LIMIT_WINDOW_SECONDS", default=60 * 60)
+
 # Other users' profiles a logged-in account may open per window; slows bulk harvesting of
 # emails and keys. A person browsing profiles stays far below it.
 USER_PROFILE_RATE_LIMIT_LIMIT = _env_int(
