@@ -1234,3 +1234,36 @@ class AdminPasswordResetEmailTests(TestCase):
 
         self.assertEqual(resp.status_code, 302)
         self.assertEqual(dummy.disabled, ["token-1", "token-2"])
+
+
+class PasswordResetEmailPrivacyTests(TestCase):
+    """The reset mails go to the user themselves, from anonymous requests where no viewer is set."""
+
+    def test_private_user_keeps_their_name_in_both_reset_emails(self) -> None:
+        from django.test import RequestFactory
+
+        from core.freeipa.client import clear_current_viewer_username
+        from core.password_reset import send_password_reset_email, send_password_reset_success_email
+
+        clear_current_viewer_username()
+        private_data = {
+            "uid": ["bob"],
+            "givenname": ["Bob"],
+            "sn": ["Builder"],
+            "mail": ["bob@example.org"],
+            "fasIsPrivate": ["TRUE"],
+        }
+        request = RequestFactory().get("/password-reset/")
+        with (
+            patch("django.core.cache.cache.get", return_value=private_data),
+            patch("core.password_reset.queue_templated_email") as queue_mock,
+        ):
+            send_password_reset_email(
+                request=request, username="bob", email="bob@example.org", last_password_change="x"
+            )
+            send_password_reset_success_email(request=request, username="bob", email="bob@example.org")
+
+        self.assertEqual(queue_mock.call_count, 2)
+        for call in queue_mock.call_args_list:
+            self.assertEqual(call.kwargs["context"]["first_name"], "Bob")
+            self.assertEqual(call.kwargs["context"]["full_name"], "Bob Builder")

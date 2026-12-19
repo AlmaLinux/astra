@@ -70,7 +70,7 @@ def send_password_reset_email(
         sender=settings.DEFAULT_FROM_EMAIL,
         template_name=settings.PASSWORD_RESET_EMAIL_TEMPLATE_NAME,
         context={
-            **user_email_context(username=username),
+            **user_email_context(username=username, respect_privacy=False),
             **token_email_context(
                 request=request,
                 url_name="password-reset-confirm",
@@ -88,7 +88,7 @@ def send_password_reset_success_email(*, request: HttpRequest, username: str, em
         sender=settings.DEFAULT_FROM_EMAIL,
         template_name=settings.PASSWORD_RESET_SUCCESS_EMAIL_TEMPLATE_NAME,
         context={
-            **user_email_context(username=username),
+            **user_email_context(username=username, respect_privacy=False),
             "login_url": request.build_absolute_uri(reverse("login")),
         },
     )
