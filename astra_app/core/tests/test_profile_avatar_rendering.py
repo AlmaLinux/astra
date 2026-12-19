@@ -4,23 +4,16 @@ import json
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from django.contrib.messages.storage.fallback import FallbackStorage
-from django.contrib.sessions.middleware import SessionMiddleware
 from django.test import RequestFactory, TestCase, override_settings
 from django.utils.functional import SimpleLazyObject
 
 from core import views_users
 from core.avatar_providers import resolve_avatar_urls_for_users
 from core.freeipa.user import FreeIPAUser
+from core.tests.utils_test_data import request_with_session
 
 
 class ProfileAvatarRenderingTests(TestCase):
-    def _add_session_and_messages(self, request):
-        SessionMiddleware(lambda r: None).process_request(request)
-        request.session.save()
-        setattr(request, "_messages", FallbackStorage(request))
-        return request
-
     def _auth_user(self, username: str = "alice", email: str = "a@example.org"):
         # Minimal shape for templates + avatar providers.
         return SimpleNamespace(
@@ -43,7 +36,7 @@ class ProfileAvatarRenderingTests(TestCase):
     def test_user_profile_detail_renders_gravatar_url_when_email_present(self):
         factory = RequestFactory()
         request = factory.get("/")
-        self._add_session_and_messages(request)
+        request_with_session(request)
         request.user = self._auth_user(email="a@example.org")
 
         fake_user = FreeIPAUser(
@@ -93,7 +86,7 @@ class ProfileAvatarRenderingTests(TestCase):
     def test_user_profile_detail_avatar_flow_works_with_freeipa_lazy_user(self):
         factory = RequestFactory()
         request = factory.get("/")
-        self._add_session_and_messages(request)
+        request_with_session(request)
 
         fu = FreeIPAUser(
             "alice",

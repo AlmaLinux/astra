@@ -5,13 +5,11 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from django.conf import settings
-from django.contrib.messages.storage.fallback import FallbackStorage
-from django.contrib.sessions.middleware import SessionMiddleware
 from django.core.cache import cache
 from django.test import RequestFactory, TestCase, override_settings
 
 from core.freeipa.utils import _first_attr_ci
-from core.tests.utils_test_data import capture_sent_emails
+from core.tests.utils_test_data import capture_sent_emails, request_with_session
 from core.views_settings import settings_emails_api, settings_keys_api, settings_profile_api
 from core.views_users import user_profile_detail_api
 
@@ -59,18 +57,12 @@ class FASAttributesTests(TestCase):
         data[country_attr] = [code]
         fu._user_data = data
 
-    def _add_session_and_messages(self, request):
-        SessionMiddleware(lambda r: None).process_request(request)
-        request.session.save()
-        setattr(request, "_messages", FallbackStorage(request))
-        return request
-
     def _auth_user(self, username: str = "alice"):
         return SimpleNamespace(is_authenticated=True, get_username=lambda: username)
 
     def _load_profile(self, fu: _DummyFreeIPAUser):
         req = self.factory.get(f"/user/{fu.username}/")
-        self._add_session_and_messages(req)
+        request_with_session(req)
         req.user = self._auth_user(fu.username)
 
         with patch("core.views_users._get_full_user", autospec=True, return_value=fu):
@@ -285,7 +277,7 @@ class FASAttributesTests(TestCase):
                 "fasGitLabUsername": "alice_1",
             },
         )
-        self._add_session_and_messages(req)
+        request_with_session(req)
         req.user = self._auth_user()
 
         with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
@@ -355,7 +347,7 @@ class FASAttributesTests(TestCase):
                 "fasIsPrivate": "",
             },
         )
-        self._add_session_and_messages(req)
+        request_with_session(req)
         req.user = self._auth_user("alice")
 
         with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
@@ -459,7 +451,7 @@ class FASAttributesTests(TestCase):
                 "fasIsPrivate": "",
             },
         )
-        self._add_session_and_messages(req)
+        request_with_session(req)
         req.user = self._auth_user("alice")
 
         with (
@@ -519,7 +511,7 @@ class FASAttributesTests(TestCase):
                 "fasIsPrivate": "",
             },
         )
-        self._add_session_and_messages(req)
+        request_with_session(req)
         req.user = self._auth_user("alice")
 
         with (
@@ -601,7 +593,7 @@ class FASAttributesTests(TestCase):
                 "fasIsPrivate": "",
             },
         )
-        self._add_session_and_messages(req)
+        request_with_session(req)
         req.user = self._auth_user("alice")
 
         with (
@@ -633,7 +625,7 @@ class FASAttributesTests(TestCase):
         )
 
         req = self.factory.get("/user/alice/")
-        self._add_session_and_messages(req)
+        request_with_session(req)
         req.user = self._auth_user("alice")
 
         with (
@@ -706,7 +698,7 @@ class FASAttributesTests(TestCase):
                 "fasGitLabUsername": "alice_1",
             },
         )
-        self._add_session_and_messages(req)
+        request_with_session(req)
         req.user = self._auth_user()
 
         with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
@@ -782,7 +774,7 @@ class FASAttributesTests(TestCase):
                 "fasGitLabUsername": "",
             },
         )
-        self._add_session_and_messages(req)
+        request_with_session(req)
         req.user = self._auth_user()
 
         with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
@@ -850,7 +842,7 @@ class FASAttributesTests(TestCase):
                 "fasGitLabUsername": "",
             },
         )
-        self._add_session_and_messages(req)
+        request_with_session(req)
         req.user = self._auth_user()
 
         with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
@@ -902,7 +894,7 @@ class FASAttributesTests(TestCase):
                 "fasRHBZEmail": "alice@bugzilla.example",
             },
         )
-        self._add_session_and_messages(req)
+        request_with_session(req)
         req.user = self._auth_user()
 
         with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
@@ -945,7 +937,7 @@ class FASAttributesTests(TestCase):
                 "fasRHBZEmail": "alice2@bugzilla.example",
             },
         )
-        self._add_session_and_messages(req2)
+        request_with_session(req2)
         req2.user = self._auth_user()
 
         with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
@@ -985,7 +977,7 @@ class FASAttributesTests(TestCase):
                 "fasRHBZEmail": "",
             },
         )
-        self._add_session_and_messages(req3)
+        request_with_session(req3)
         req3.user = self._auth_user()
 
         with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
@@ -1028,7 +1020,7 @@ class FASAttributesTests(TestCase):
                 "ipasshpubkey": "ssh-ed25519 AAAA alice@laptop\nssh-rsa AAAA alice@desktop",
             },
         )
-        self._add_session_and_messages(req)
+        request_with_session(req)
         req.user = self._auth_user()
 
         with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
@@ -1064,7 +1056,7 @@ class FASAttributesTests(TestCase):
                 "ipasshpubkey": "ssh-ed25519 AAAA alice@laptop\nssh-ed25519 AAAA alice@phone",
             },
         )
-        self._add_session_and_messages(req2)
+        request_with_session(req2)
         req2.user = self._auth_user()
 
         with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
@@ -1098,7 +1090,7 @@ class FASAttributesTests(TestCase):
                 "ipasshpubkey": "",
             },
         )
-        self._add_session_and_messages(req3)
+        request_with_session(req3)
         req3.user = self._auth_user()
 
         with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):

@@ -2,14 +2,13 @@ from unittest.mock import patch
 
 from django.contrib.auth.models import AnonymousUser
 from django.contrib.messages import get_messages
-from django.contrib.messages.storage.fallback import FallbackStorage
-from django.contrib.sessions.middleware import SessionMiddleware
 from django.core.cache import cache
 from django.test import RequestFactory, TestCase
 from django.urls import reverse
 from python_freeipa import exceptions
 
 from core.freeipa.utils import _user_cache_key
+from core.tests.utils_test_data import request_with_session
 from core.views_auth import password_expired
 
 
@@ -51,13 +50,6 @@ class PasswordExpiredViewTests(TestCase):
         self.assertNotIn("submit_url", payload)
         self.assertNotIn("login_url", payload)
 
-    def _add_session_and_messages(self, request):
-        SessionMiddleware(lambda r: None).process_request(request)
-        request.session.save()
-        # Attach messages framework storage
-        setattr(request, "_messages", FallbackStorage(request))
-        return request
-
     def test_success_redirects_and_clears_session_username(self):
         factory = RequestFactory()
         request = factory.post(
@@ -69,7 +61,7 @@ class PasswordExpiredViewTests(TestCase):
                 "confirm_new_password": "newpw",
             },
         )
-        self._add_session_and_messages(request)
+        request_with_session(request)
         request.user = AnonymousUser()
         request.session["_freeipa_pwexp_username"] = "alice"
         request.session.save()
@@ -118,7 +110,7 @@ class PasswordExpiredViewTests(TestCase):
                 "confirm_new_password": "weak",
             },
         )
-        self._add_session_and_messages(request)
+        request_with_session(request)
         request.user = AnonymousUser()
 
         captured = {}
@@ -153,7 +145,7 @@ class PasswordExpiredViewTests(TestCase):
                 "confirm_new_password": "newpw",
             },
         )
-        self._add_session_and_messages(request)
+        request_with_session(request)
         request.user = AnonymousUser()
 
         captured = {}
@@ -186,7 +178,7 @@ class PasswordExpiredViewTests(TestCase):
                 "confirm_new_password": "newpw",
             },
         )
-        self._add_session_and_messages(request)
+        request_with_session(request)
         request.user = AnonymousUser()
 
         captured = {}
@@ -267,7 +259,7 @@ class PasswordExpiredViewTests(TestCase):
                 "confirm_new_password": "newpw",
             },
         )
-        self._add_session_and_messages(request)
+        request_with_session(request)
         request.user = AnonymousUser()
 
         captured = {}

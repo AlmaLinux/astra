@@ -3,8 +3,6 @@ import json
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from django.contrib.messages.storage.fallback import FallbackStorage
-from django.contrib.sessions.middleware import SessionMiddleware
 from django.core.cache import cache
 from django.core.management import call_command
 from django.db import IntegrityError
@@ -14,7 +12,7 @@ from django.utils import timezone
 
 from core import views_settings
 from core.models import Election, Membership, MembershipLog, MembershipType, Organization, VotingCredential
-from core.tests.utils_test_data import ensure_core_categories
+from core.tests.utils_test_data import ensure_core_categories, request_with_session
 
 
 class SelfServiceMembershipPrivacyTests(TestCase):
@@ -31,12 +29,6 @@ class SelfServiceMembershipPrivacyTests(TestCase):
         self._agreements_enabled_patcher.start()
         self.addCleanup(self._agreements_enabled_patcher.stop)
 
-    def _add_session_and_messages(self, request):
-        SessionMiddleware(lambda r: None).process_request(request)
-        request.session.save()
-        setattr(request, "_messages", FallbackStorage(request))
-        return request
-
     def _auth_user(self, username: str = "alice"):
         return SimpleNamespace(
             is_authenticated=True,
@@ -49,7 +41,7 @@ class SelfServiceMembershipPrivacyTests(TestCase):
 
     def _api_post(self, path: str, data: dict[str, str] | None = None, **extra):
         request = self.factory.post(path, data=data or {}, **extra)
-        self._add_session_and_messages(request)
+        request_with_session(request)
         request.user = self._auth_user("alice")
         return request
 
@@ -702,7 +694,7 @@ class SelfServiceMembershipPrivacyTests(TestCase):
         for name, view in views.items():
             with self.subTest(view=name):
                 request = self.factory.get("/api/v1/settings/")
-                self._add_session_and_messages(request)
+                request_with_session(request)
                 request.user = self._auth_user("alice")
 
                 response = view(request)

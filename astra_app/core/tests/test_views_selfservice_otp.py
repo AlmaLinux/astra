@@ -6,8 +6,6 @@ from typing import Any
 from unittest.mock import patch
 
 import pyotp
-from django.contrib.messages.storage.fallback import FallbackStorage
-from django.contrib.sessions.middleware import SessionMiddleware
 from django.core.cache import cache
 from django.http import HttpResponse
 from django.test import RequestFactory, TestCase, override_settings
@@ -16,6 +14,7 @@ from python_freeipa import exceptions
 from core import views_settings
 from core.forms_security import PasswordConfirmationMixin, make_otp_field
 from core.forms_selfservice import OTPAddForm, PasswordChangeFreeIPAForm
+from core.tests.utils_test_data import request_with_session
 from core.views_settings import OTP_KEY_LENGTH
 
 COUNTRY_REQUIRED_MESSAGE = (
@@ -42,18 +41,12 @@ def _fake_freeipa_user(*, with_country: bool = True) -> SimpleNamespace:
 
 
 class _SettingsRequestMixin:
-    def _add_session_and_messages(self, request: Any) -> Any:
-        SessionMiddleware(lambda r: None).process_request(request)
-        request.session.save()
-        setattr(request, "_messages", FallbackStorage(request))
-        return request
-
     def _auth_user(self, username: str = "alice") -> Any:
         return SimpleNamespace(is_authenticated=True, get_username=lambda: username, email=f"{username}@example.org")
 
     def _post(self, data: dict[str, str], *, session_of: Any = None) -> Any:
         request = RequestFactory().post("/api/v1/settings/otp/", data=data)
-        self._add_session_and_messages(request)
+        request_with_session(request)
         if session_of is not None:
             # A later request of the same browser session.
             request.session = session_of.session

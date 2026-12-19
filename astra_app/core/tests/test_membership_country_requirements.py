@@ -4,8 +4,6 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.contrib.messages import get_messages
-from django.contrib.messages.storage.fallback import FallbackStorage
-from django.contrib.sessions.middleware import SessionMiddleware
 from django.http import HttpResponse
 from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
@@ -14,6 +12,7 @@ from core import views_membership, views_settings
 from core.country_codes import country_code_status_from_user_data, country_name_from_code
 from core.membership_notes import CUSTOS
 from core.models import MembershipRequest, MembershipType, MembershipTypeCategory, Note, Organization
+from core.tests.utils_test_data import request_with_session
 
 
 class MembershipCountryRequirementsTests(TestCase):
@@ -59,12 +58,6 @@ class MembershipCountryRequirementsTests(TestCase):
             membership_type.save(update_fields=update_fields)
 
         return membership_type
-
-    def _add_session_and_messages(self, request):
-        SessionMiddleware(lambda r: None).process_request(request)
-        request.session.save()
-        setattr(request, "_messages", FallbackStorage(request))
-        return request
 
     def _auth_user(self, username: str = "alice"):
         return SimpleNamespace(
@@ -133,7 +126,7 @@ class MembershipCountryRequirementsTests(TestCase):
         self._ensure_membership_type()
 
         request = self.factory.get("/membership/request/")
-        self._add_session_and_messages(request)
+        request_with_session(request)
         request.user = self._auth_user("alice")
 
         fake_user = self._fake_freeipa_user(username="alice", user_data={})
@@ -152,7 +145,7 @@ class MembershipCountryRequirementsTests(TestCase):
         self._ensure_membership_type()
 
         request = self.factory.post("/api/v1/membership/request/submit", {"membership_type": "individual"})
-        self._add_session_and_messages(request)
+        request_with_session(request)
         request.user = self._auth_user("alice")
 
         fake_user = self._fake_freeipa_user(username="alice", user_data={})
@@ -175,7 +168,7 @@ class MembershipCountryRequirementsTests(TestCase):
         )
 
         request = self.factory.get(f"/organization/{org.pk}/membership/request/")
-        self._add_session_and_messages(request)
+        request_with_session(request)
         request.user = self._auth_user("bob")
 
         fake_user = self._fake_freeipa_user(username="bob", user_data={})
@@ -200,7 +193,7 @@ class MembershipCountryRequirementsTests(TestCase):
         self._ensure_membership_type()
 
         request = self.factory.get("/membership/request/")
-        self._add_session_and_messages(request)
+        request_with_session(request)
         request.user = self._auth_user("alice")
 
         fake_user = self._fake_freeipa_user(username="alice", user_data={"fasstatusnote": ["RU"]})
@@ -232,7 +225,7 @@ class MembershipCountryRequirementsTests(TestCase):
                 "q_contributions": "Did contributions",
             },
         )
-        self._add_session_and_messages(request)
+        request_with_session(request)
         request.user = self._auth_user("alice")
 
         fake_user = self._fake_freeipa_user(username="alice", user_data={"fasstatusnote": ["RU"]})
@@ -298,7 +291,7 @@ class MembershipCountryRequirementsTests(TestCase):
                 "q_sponsorship_details": "Please consider our sponsorship request.",
             },
         )
-        self._add_session_and_messages(request)
+        request_with_session(request)
         request.user = self._auth_user("bob")
 
         fake_user = self._fake_freeipa_user(username="bob", user_data={"fasstatusnote": ["RU"]})
@@ -340,7 +333,7 @@ class MembershipCountryRequirementsTests(TestCase):
                 "q_sponsorship_details": "Please consider our sponsorship request.",
             },
         )
-        self._add_session_and_messages(request)
+        request_with_session(request)
         request.user = self._auth_user("bob")
 
         fake_user = self._fake_freeipa_user(username="bob", user_data={"fasstatusnote": ["US"]})
@@ -384,7 +377,7 @@ class MembershipCountryRequirementsTests(TestCase):
                 "q_sponsorship_details": "Please consider our sponsorship request.",
             },
         )
-        self._add_session_and_messages(request)
+        request_with_session(request)
         request.user = self._auth_user("bob")
 
         fake_user = self._fake_freeipa_user(username="bob", user_data={"fasstatusnote": ["RU"]})
@@ -430,7 +423,7 @@ class MembershipCountryRequirementsTests(TestCase):
                 "q_sponsorship_details": "Please consider our sponsorship request.",
             },
         )
-        self._add_session_and_messages(request)
+        request_with_session(request)
         request.user = self._auth_user("bob")
 
         fake_user = self._fake_freeipa_user(username="bob", user_data={"fasstatusnote": ["US"]})
@@ -458,7 +451,7 @@ class MembershipCountryRequirementsTests(TestCase):
         )
 
         request = self.factory.get(f"/membership/requests/{mr.pk}/")
-        self._add_session_and_messages(request)
+        request_with_session(request)
         request.user = self._committee_user()
 
         fake_target = SimpleNamespace(
@@ -471,7 +464,7 @@ class MembershipCountryRequirementsTests(TestCase):
             response = views_membership.membership_request_detail(request, pk=mr.pk)
 
             api_request = self.factory.get(f"/api/v1/membership/requests/{mr.pk}/detail")
-            self._add_session_and_messages(api_request)
+            request_with_session(api_request)
             api_request.user = self._committee_user()
             api_response = views_membership.membership_request_detail_api(api_request, pk=mr.pk)
 
@@ -506,7 +499,7 @@ class MembershipCountryRequirementsTests(TestCase):
         )
 
         request = self.factory.get(f"/membership/requests/{mr.pk}/")
-        self._add_session_and_messages(request)
+        request_with_session(request)
         request.user = self._committee_user()
 
         fake_rep = SimpleNamespace(
@@ -520,7 +513,7 @@ class MembershipCountryRequirementsTests(TestCase):
             response = views_membership.membership_request_detail(request, pk=mr.pk)
 
             api_request = self.factory.get(f"/api/v1/membership/requests/{mr.pk}/detail")
-            self._add_session_and_messages(api_request)
+            request_with_session(api_request)
             api_request.user = self._committee_user()
             api_response = views_membership.membership_request_detail_api(api_request, pk=mr.pk)
 

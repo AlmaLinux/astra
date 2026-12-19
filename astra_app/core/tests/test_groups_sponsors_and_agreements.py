@@ -1,7 +1,6 @@
 
 from unittest.mock import patch
 
-from django.contrib.sessions.middleware import SessionMiddleware
 from django.test import TestCase
 
 from core import views_users
@@ -10,11 +9,6 @@ from core.freeipa.user import FreeIPAUser
 
 
 class GroupsSponsorsAndAgreementsTests(TestCase):
-    def _add_session_and_messages(self, request):
-        SessionMiddleware(lambda r: None).process_request(request)
-        request.session.save()
-        return request
-
     def test_profile_groups_include_role_with_sponsor_precedence(self):
         fu = FreeIPAUser(
             "alice",

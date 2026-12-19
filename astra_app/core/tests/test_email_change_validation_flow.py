@@ -3,15 +3,13 @@ import json
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from django.contrib.messages.storage.fallback import FallbackStorage
-from django.contrib.sessions.middleware import SessionMiddleware
 from django.core.cache import cache
 from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
 from core.models import RateLimitCounter
-from core.tests.utils_test_data import ensure_core_categories, ensure_email_templates
+from core.tests.utils_test_data import ensure_core_categories, ensure_email_templates, request_with_session
 
 
 class EmailChangeValidationFlowTests(TestCase):
@@ -33,12 +31,6 @@ class EmailChangeValidationFlowTests(TestCase):
         self._agreements_enabled_patcher.start()
         self.addCleanup(self._agreements_enabled_patcher.stop)
 
-    def _add_session_and_messages(self, request):
-        SessionMiddleware(lambda r: None).process_request(request)
-        request.session.save()
-        setattr(request, "_messages", FallbackStorage(request))
-        return request
-
     def _auth_user(self, username: str = "alice"):
         return SimpleNamespace(is_authenticated=True, get_username=lambda: username)
 
@@ -57,7 +49,7 @@ class EmailChangeValidationFlowTests(TestCase):
             },
         )
         request = self.factory.post("/api/v1/settings/emails", data={"mail": address, "fasRHBZEmail": ""})
-        self._add_session_and_messages(request)
+        request_with_session(request)
         request.user = self._auth_user(username)
         with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
             return views_settings.settings_emails_api(request)
@@ -113,7 +105,7 @@ class EmailChangeValidationFlowTests(TestCase):
             "/api/v1/settings/emails",
             data={"mail": "new@example.org", "fasRHBZEmail": ""},
         )
-        self._add_session_and_messages(request)
+        request_with_session(request)
         request.user = self._auth_user("alice")
 
         with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
@@ -169,7 +161,7 @@ class EmailChangeValidationFlowTests(TestCase):
             "/api/v1/settings/emails",
             data={"mail": "verified@example.org", "fasRHBZEmail": "verified@example.org"},
         )
-        self._add_session_and_messages(request)
+        request_with_session(request)
         request.user = self._auth_user("alice")
 
         with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
@@ -217,7 +209,7 @@ class EmailChangeValidationFlowTests(TestCase):
                 "fasRHBZEmail": "verified-bz@example.org",
             },
         )
-        self._add_session_and_messages(request)
+        request_with_session(request)
         request.user = self._auth_user("alice")
 
         with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
@@ -251,7 +243,7 @@ class EmailChangeValidationFlowTests(TestCase):
         )
 
         request_get = self.factory.get(f"/settings/emails/validate/?token={token}")
-        self._add_session_and_messages(request_get)
+        request_with_session(request_get)
         request_get.user = self._auth_user("alice")
 
         fu = SimpleNamespace(
@@ -304,7 +296,7 @@ class EmailChangeValidationFlowTests(TestCase):
 
         # The page is a GET-only shell; confirmation goes through the API.
         request_page_post = self.factory.post(f"/settings/emails/validate/?token={token}")
-        self._add_session_and_messages(request_page_post)
+        request_with_session(request_page_post)
         request_page_post.user = self._auth_user("alice")
         with patch("core.views_settings._update_user_attrs", autospec=True) as page_update_mock:
             resp_page_post = views_settings.settings_email_validate(request_page_post)
@@ -477,7 +469,7 @@ class EmailChangeValidationFlowTests(TestCase):
         from core import views_settings
 
         request = self.factory.get("/settings/emails/validate/?token=not-a-token")
-        self._add_session_and_messages(request)
+        request_with_session(request)
         request.user = self._auth_user("alice")
 
         response = views_settings.settings_email_validate(request)

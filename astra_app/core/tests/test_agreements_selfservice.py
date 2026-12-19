@@ -3,8 +3,6 @@ import json
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from django.contrib.messages.storage.fallback import FallbackStorage
-from django.contrib.sessions.middleware import SessionMiddleware
 from django.http import HttpRequest, HttpResponse
 from django.test import RequestFactory, TestCase
 from django.urls import reverse
@@ -15,15 +13,10 @@ from core.freeipa.agreement import FreeIPAFASAgreement
 from core.freeipa.exceptions import FreeIPAOperationFailed
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
+from core.tests.utils_test_data import request_with_session
 
 
 class AgreementsSelfServiceTests(TestCase):
-    def _add_session_and_messages(self, request):
-        SessionMiddleware(lambda r: None).process_request(request)
-        request.session.save()
-        setattr(request, "_messages", FallbackStorage(request))
-        return request
-
     def _auth_user(self, username: str = "alice"):
         return SimpleNamespace(is_authenticated=True, get_username=lambda: username)
 
@@ -529,17 +522,17 @@ class AgreementsSelfServiceTests(TestCase):
         factory = RequestFactory()
 
         detail_request = factory.get("/api/v1/settings/detail?tab=agreements&agreement=cla")
-        self._add_session_and_messages(detail_request)
+        request_with_session(detail_request)
         detail_request.session["_freeipa_username"] = "Linuxmonger"
         detail_request.user = self._auth_user("linuxmonger")
 
         post_request = factory.post(reverse("api-settings-agreement-sign"), data={"cn": "cla"})
-        self._add_session_and_messages(post_request)
+        request_with_session(post_request)
         post_request.session["_freeipa_username"] = "Linuxmonger"
         post_request.user = self._auth_user("linuxmonger")
 
         gate_request = factory.get("/membership/request/")
-        self._add_session_and_messages(gate_request)
+        request_with_session(gate_request)
         gate_request.session["_freeipa_username"] = "Linuxmonger"
         gate_request.user = self._auth_user("linuxmonger")
 
@@ -597,7 +590,7 @@ class AgreementsSelfServiceTests(TestCase):
     def test_settings_agreements_post_duplicate_add_treats_mixed_case_detail_membership_as_already_signed(self):
         factory = RequestFactory()
         request = factory.post(reverse("api-settings-agreement-sign"), data={"cn": "cla"})
-        self._add_session_and_messages(request)
+        request_with_session(request)
         request.session["_freeipa_username"] = "Linuxmonger"
         request.user = self._auth_user("linuxmonger")
 

@@ -1,11 +1,14 @@
 import datetime
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from unittest.mock import MagicMock, patch
 
+from django.contrib.messages.storage.fallback import FallbackStorage
+from django.contrib.sessions.middleware import SessionMiddleware
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
+from django.http import HttpRequest
 from django.test import Client
 from post_office.models import EmailTemplate
 
@@ -14,8 +17,10 @@ from core.freeipa.auth_backend import (
     SESSION_USERNAME_KEY,
     credential_fingerprint,
 )
+from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
-from core.models import FreeIPAPermissionGrant, MembershipTypeCategory
+from core.membership_log_side_effects import apply_membership_log_side_effects
+from core.models import FreeIPAPermissionGrant, MembershipLog, MembershipTypeCategory
 from core.templated_email import bulk_save_emails, configured_email_template_names
 
 # Expiry for fixtures that only need an active membership that never nears renewal.
@@ -50,6 +55,36 @@ def patch_freeipa_users(*users: FreeIPAUser) -> AbstractContextManager[MagicMock
         "core.freeipa.user.FreeIPAUser.get",
         side_effect=lambda username, **_kwargs: by_username.get(username),
     )
+
+
+def patch_freeipa_groups(*groups: FreeIPAGroup) -> AbstractContextManager[MagicMock]:
+    """Patch `FreeIPAGroup.get` to return these groups by cn, and None for any other group."""
+    by_cn = {group.cn: group for group in groups}
+    return patch(
+        "core.freeipa.group.FreeIPAGroup.get",
+        side_effect=lambda cn, **_kwargs: by_cn.get(cn),
+    )
+
+
+def request_with_session[R: HttpRequest](request: R, *, messages: bool = True) -> R:
+    """Attach a saved session, and the messages storage unless `messages=False`, to a RequestFactory request."""
+    SessionMiddleware(lambda _request: None).process_request(request)
+    request.session.save()
+    if messages:
+        request._messages = FallbackStorage(request)  # type: ignore[attr-defined]
+    return request
+
+
+def run_inline(target: Callable[[], None], *, name: str) -> None:
+    """Stand-in for `core.mail_progress._spawn`: run the delivery on the test connection, synchronously."""
+    target()
+
+
+def create_membership_log_with_side_effects(**kwargs: object) -> MembershipLog:
+    """Create a MembershipLog and apply its side effects, as the product code does for each log write."""
+    log = MembershipLog.objects.create(**kwargs)
+    apply_membership_log_side_effects(log=log)
+    return log
 
 
 def grant_permission(

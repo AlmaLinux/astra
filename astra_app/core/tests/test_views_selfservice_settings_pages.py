@@ -3,7 +3,6 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import requests
-from django.contrib.messages.storage.fallback import FallbackStorage
 from django.contrib.sessions.middleware import SessionMiddleware
 from django.core.cache import cache
 from django.http import HttpRequest, HttpResponse
@@ -15,7 +14,7 @@ from core import views_settings
 from core.freeipa.user import FreeIPAUser
 from core.freeipa.utils import _user_cache_key
 from core.rate_limit import allow_request
-from core.tests.utils_test_data import login_as_freeipa
+from core.tests.utils_test_data import login_as_freeipa, request_with_session
 from core.views_utils import MSG_SERVICE_UNAVAILABLE
 
 _COUNTRY_SAVED_WARNING = "Country was saved, but some profile fields are still invalid. Please fix the highlighted fields."
@@ -73,12 +72,6 @@ class SelfServiceSettingsPagesTests(TestCase):
         min_length_patcher.start()
         self.addCleanup(min_length_patcher.stop)
 
-    def _add_session_and_messages(self, request):
-        SessionMiddleware(lambda r: None).process_request(request)
-        request.session.save()
-        setattr(request, "_messages", FallbackStorage(request))
-        return request
-
     def _auth_user(self, username: str = "alice"):
         return SimpleNamespace(is_authenticated=True, get_username=lambda: username, email=f"{username}@example.org")
 
@@ -101,7 +94,7 @@ class SelfServiceSettingsPagesTests(TestCase):
 
     def test_settings_shell_is_thin_and_does_not_load_freeipa_user(self):
         request = RequestFactory().get("/settings/?tab=security")
-        self._add_session_and_messages(request)
+        request_with_session(request)
         request.user = self._auth_user("alice")
 
         with patch(
@@ -133,7 +126,7 @@ class SelfServiceSettingsPagesTests(TestCase):
 
     def test_settings_root_rejects_post(self) -> None:
         request = RequestFactory().post("/settings/", data={"tab": "profile", "givenname": "Alicia"})
-        self._add_session_and_messages(request)
+        request_with_session(request)
         request.user = self._auth_user("alice")
 
         with patch("core.views_settings._update_user_attrs", autospec=True) as mocked_update:
