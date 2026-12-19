@@ -3,6 +3,7 @@ import hashlib
 import html
 import io
 import json
+from operator import attrgetter
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -121,7 +122,7 @@ class OrganizationCSVImportResourceTests(TestCase):
         resource = OrganizationCSVImportResource(actor_username="alex")
         resource.before_import(dataset)
 
-        decision, reason = resource._decision_for_row(dataset.dict[0])
+        decision, reason = attrgetter("decision", "reason")(resource._decision_for_row(dataset.dict[0]))
 
         self.assertEqual(decision, "SKIP")
         self.assertEqual(reason, "Missing required field: name")
@@ -178,7 +179,7 @@ class OrganizationCSVImportResourceTests(TestCase):
         resource = OrganizationCSVImportResource(actor_username="alex")
         resource.before_import(dataset)
 
-        decision, reason = resource._decision_for_row(dataset.dict[0])
+        decision, reason = attrgetter("decision", "reason")(resource._decision_for_row(dataset.dict[0]))
 
         self.assertEqual(decision, "SKIP")
         self.assertEqual(reason, "Organization already exists")
@@ -240,7 +241,7 @@ class OrganizationCSVImportResourceTests(TestCase):
         resource.before_import(dataset)
 
         for row in dataset.dict:
-            decision, reason = resource._decision_for_row(row)
+            decision, reason = attrgetter("decision", "reason")(resource._decision_for_row(row))
             self.assertEqual(decision, "SKIP")
             self.assertEqual(reason, "Duplicate organization in CSV")
 
@@ -283,7 +284,7 @@ class OrganizationCSVImportResourceTests(TestCase):
         resource = OrganizationCSVImportResource(actor_username="alex")
         resource.before_import(dataset)
 
-        decision, reason = resource._decision_for_row(dataset.dict[0])
+        decision, reason = attrgetter("decision", "reason")(resource._decision_for_row(dataset.dict[0]))
 
         self.assertEqual(decision, "SKIP")
         self.assertEqual(reason, "Invalid email address: business_contact_email")
@@ -327,7 +328,7 @@ class OrganizationCSVImportResourceTests(TestCase):
         resource = OrganizationCSVImportResource(actor_username="alex")
         resource.before_import(dataset)
 
-        decision, reason = resource._decision_for_row(dataset.dict[0])
+        decision, reason = attrgetter("decision", "reason")(resource._decision_for_row(dataset.dict[0]))
 
         self.assertEqual(decision, "IMPORT")
         self.assertEqual(reason, "Ready to import")
@@ -371,7 +372,7 @@ class OrganizationCSVImportResourceTests(TestCase):
         resource = OrganizationCSVImportResource(actor_username="alex")
         resource.before_import(dataset)
 
-        decision, reason = resource._decision_for_row(dataset.dict[0])
+        decision, reason = attrgetter("decision", "reason")(resource._decision_for_row(dataset.dict[0]))
 
         self.assertEqual(decision, "IMPORT")
         self.assertEqual(reason, "Ready to import")
@@ -415,7 +416,7 @@ class OrganizationCSVImportResourceTests(TestCase):
         resource = OrganizationCSVImportResource(actor_username="alex")
         resource.before_import(dataset)
 
-        decision, reason = resource._decision_for_row(dataset.dict[0])
+        decision, reason = attrgetter("decision", "reason")(resource._decision_for_row(dataset.dict[0]))
 
         self.assertEqual(decision, "SKIP")
         self.assertEqual(reason, "Invalid country code")

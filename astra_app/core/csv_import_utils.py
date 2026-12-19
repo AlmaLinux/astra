@@ -5,6 +5,7 @@ import logging
 import secrets
 import uuid
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any, ClassVar, override
 
 from dateutil import parser
@@ -17,7 +18,7 @@ from tablib import Dataset
 
 from core.forms_membership import MembershipRequestForm
 from core.logging_extras import current_exception_log_fields
-from core.models import MembershipType
+from core.models import MembershipType, Organization
 from core.views_utils import _normalize_str
 
 logger = logging.getLogger(__name__)
@@ -152,9 +153,14 @@ def attach_unmatched_csv_to_result(
     content_attr_name: str = "unmatched_csv_content",
     url_attr_name: str = "unmatched_download_url",
 ) -> None:
+    # Headers are copied from the uploaded file, so they need neutralising like the cells do.
+    safe_dataset = Dataset(headers=[sanitize_csv_cell(str(header)) for header in dataset.headers or []])
+    for row in dataset:
+        safe_dataset.append([sanitize_csv_cell(str(cell)) for cell in row])
+
     token = secrets.token_urlsafe(16)
     cache_key = f"{cache_key_prefix}:{token}"
-    csv_content = dataset.export("csv")
+    csv_content = safe_dataset.export("csv")
     cache.set(cache_key, csv_content, timeout=60 * 60)
 
     download_url = reverse(reverse_url_name, kwargs={"token": token})
@@ -316,6 +322,32 @@ class CSVColumnConfirmImportForm(ConfirmImportForm):
             self.fields[name] = forms.CharField(required=False, widget=forms.HiddenInput)
 
 
+@dataclass(frozen=True)
+class RowDecision:
+    """What an importer decided to do with one CSV row ("IMPORT" or "SKIP") and why."""
+
+    decision: str
+    reason: str
+
+
+class OrganizationPreviewRowMixin:
+    """Shows every row of an organization-backed import, including skipped ones, in the preview.
+
+    import-export only gives a row an instance once it was loaded or created; the preview columns read
+    their values from the instance, so rows without one get a blank Organization to carry them.
+    """
+
+    def _populate_preview_fields(self, instance: Organization, row: Any) -> None:
+        raise NotImplementedError
+
+    def import_row(self, row: Any, instance_loader: Any, **kwargs: Any) -> Any:
+        row_result = super().import_row(row, instance_loader, **kwargs)
+        if row_result.instance is None:
+            row_result.instance = Organization()
+        self._populate_preview_fields(row_result.instance, row)
+        return row_result
+
+
 class CSVImportResourceMixin:
     """Header resolution and cell access shared by the CSV import resources.
 
@@ -382,7 +414,20 @@ class MembershipCSVImportMixin(CSVImportResourceMixin):
         """Identifies the CSV row of a row exception in the logs."""
         raise NotImplementedError
 
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._decision_counts = {}
+        self._skip_reason_counts = {}
+
+    def _tally_decision(self, row_decision: RowDecision) -> None:
+        """Counts a row's decision (and skip reason) for the operator summary in `_log_import_result`."""
+        self._decision_counts[row_decision.decision] = self._decision_counts.get(row_decision.decision, 0) + 1
+        if row_decision.decision != "IMPORT" and row_decision.reason:
+            self._skip_reason_counts[row_decision.reason] = self._skip_reason_counts.get(row_decision.reason, 0) + 1
+
     def import_data(self, dataset: Dataset, dry_run: bool = False, raise_errors: bool = False, **kwargs: Any) -> Any:
+        self._decision_counts = {}
+        self._skip_reason_counts = {}
         if not dry_run:
             self._import_batch_id = uuid.uuid4()
         rows_total = len(dataset)

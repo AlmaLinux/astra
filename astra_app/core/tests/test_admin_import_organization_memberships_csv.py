@@ -2,6 +2,7 @@ import csv
 import datetime
 import io
 import uuid
+from operator import attrgetter
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import patch
@@ -198,7 +199,7 @@ class OrganizationMembershipCSVImportResourceTests(TestCase):
         )
         resource.before_import(dataset)
 
-        decision, reason, _organization, _row_note, _responses, _start_at, _end_at = resource._decision_for_row(dataset.dict[0])
+        decision, reason = attrgetter("decision", "reason")(resource._decision_for_row(dataset.dict[0]))
         self.assertEqual(decision, "SKIP")
         self.assertEqual(reason, "Organization not found")
 
@@ -227,7 +228,7 @@ class OrganizationMembershipCSVImportResourceTests(TestCase):
         )
         resource.before_import(dataset)
 
-        decision, reason, _organization, _row_note, _responses, _start_at, _end_at = resource._decision_for_row(dataset.dict[0])
+        decision, reason = attrgetter("decision", "reason")(resource._decision_for_row(dataset.dict[0]))
         self.assertEqual(decision, "SKIP")
         self.assertIn("Ambiguous organization name", reason)
 
@@ -262,7 +263,7 @@ class OrganizationMembershipCSVImportResourceTests(TestCase):
         )
         resource.before_import(dataset)
 
-        decision, reason, _organization, _row_note, _responses, _start_at, _end_at = resource._decision_for_row(dataset.dict[0])
+        decision, reason = attrgetter("decision", "reason")(resource._decision_for_row(dataset.dict[0]))
 
         self.assertEqual(decision, "SKIP")
         self.assertEqual(reason, "Skipped due to active membership")

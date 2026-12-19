@@ -14,8 +14,9 @@ from core.csv_import_utils import (
     CSVColumnConfirmImportForm,
     CSVColumnImportForm,
     CSVImportResourceMixin,
+    OrganizationPreviewRowMixin,
+    RowDecision,
     attach_unmatched_csv_to_result,
-    sanitize_csv_cell,
 )
 from core.freeipa.user import FreeIPAEmailIndex, FreeIPAUser
 from core.models import Organization
@@ -84,7 +85,7 @@ class OrganizationCSVConfirmImportForm(CSVColumnConfirmImportForm):
     import_form_class = OrganizationCSVImportForm
 
 
-class OrganizationCSVImportResource(CSVImportResourceMixin, resources.ModelResource):
+class OrganizationCSVImportResource(OrganizationPreviewRowMixin, CSVImportResourceMixin, resources.ModelResource):
     name = fields.Field(attribute="csv_name", column_name="Name", readonly=True)
     country_code = fields.Field(attribute="csv_country_code", column_name="Country", readonly=True)
     business_contact_email = fields.Field(
@@ -150,7 +151,7 @@ class OrganizationCSVImportResource(CSVImportResourceMixin, resources.ModelResou
         self._row_selection_key_cache: dict[str, str] = {}
         self._suggested_usernames_cache: dict[str, list[str]] = {}
         self._selected_representative_cache: dict[str, str] = {}
-        self._decision_cache: dict[str, tuple[str, str]] = {}
+        self._decision_cache: dict[str, RowDecision] = {}
         self._imported_organization_ids: dict[str, int] = {}
 
         self._duplicate_csv_keys: set[tuple[str, str]] = set()
@@ -398,7 +399,7 @@ class OrganizationCSVImportResource(CSVImportResourceMixin, resources.ModelResou
 
         return (True, "")
 
-    def _decision_for_row(self, row: Any) -> tuple[str, str]:
+    def _decision_for_row(self, row: Any) -> RowDecision:
         cache_key = self._row_cache_key(row)
         cached = self._decision_cache.get(cache_key)
         if cached is not None:
@@ -406,34 +407,34 @@ class OrganizationCSVImportResource(CSVImportResourceMixin, resources.ModelResou
 
         ok_required, required_reason = self._validate_required_fields(row)
         if not ok_required:
-            decision = ("SKIP", required_reason)
+            decision = RowDecision("SKIP", required_reason)
             self._decision_cache[cache_key] = decision
             return decision
 
         ok_contacts, contacts_reason = self._validate_contact_fields(row)
         if not ok_contacts:
-            decision = ("SKIP", contacts_reason)
+            decision = RowDecision("SKIP", contacts_reason)
             self._decision_cache[cache_key] = decision
             return decision
 
         row_key = self._row_unique_key(row)
         if row_key in self._duplicate_csv_keys:
-            decision = ("SKIP", "Duplicate organization in CSV")
+            decision = RowDecision("SKIP", "Duplicate organization in CSV")
             self._decision_cache[cache_key] = decision
             return decision
 
         if self._is_duplicate_in_database(row):
-            decision = ("SKIP", "Organization already exists")
+            decision = RowDecision("SKIP", "Organization already exists")
             self._decision_cache[cache_key] = decision
             return decision
 
         valid_rep, rep_reason = self._validate_selected_representative(row)
         if not valid_rep:
-            decision = ("SKIP", rep_reason)
+            decision = RowDecision("SKIP", rep_reason)
             self._decision_cache[cache_key] = decision
             return decision
 
-        decision = ("IMPORT", "Ready to import")
+        decision = RowDecision("IMPORT", "Ready to import")
         self._decision_cache[cache_key] = decision
         return decision
 
@@ -477,21 +478,9 @@ class OrganizationCSVImportResource(CSVImportResourceMixin, resources.ModelResou
         instance.selected_representative = self._selected_representative_for_row(row)
         instance.row_key = self._row_key_for_selection(row)
 
-        decision, reason = self._decision_for_row(row)
-        instance.decision = decision
-        instance.decision_reason = reason
-
-    @override
-    def import_row(self, row: Any, instance_loader: Any, **kwargs: Any) -> Any:
-        row_result = super().import_row(row, instance_loader, **kwargs)
-
-        instance = getattr(row_result, "instance", None)
-        if instance is None:
-            instance = Organization()
-            row_result.instance = instance
-
-        self._populate_preview_fields(instance, row)
-        return row_result
+        row_decision = self._decision_for_row(row)
+        instance.decision = row_decision.decision
+        instance.decision_reason = row_decision.reason
 
     @override
     def before_import_row(self, row: Any, **kwargs: Any) -> None:
@@ -505,16 +494,14 @@ class OrganizationCSVImportResource(CSVImportResourceMixin, resources.ModelResou
     @override
     def skip_row(self, instance: Any, original: Any, row: Any, import_validation_errors: Any = None) -> bool:
         self._populate_preview_fields(instance, row)
-        decision, _reason = self._decision_for_row(row)
-        return decision != "IMPORT"
+        return self._decision_for_row(row).decision != "IMPORT"
 
     @override
     def import_instance(self, instance: Organization, row: Any, **kwargs: Any) -> None:
         super().import_instance(instance, row, **kwargs)
         self._populate_preview_fields(instance, row)
 
-        decision, _reason = self._decision_for_row(row)
-        if decision != "IMPORT":
+        if self._decision_for_row(row).decision != "IMPORT":
             return
 
         kwargs_by_field = self._organization_kwargs_for_row(row)
@@ -526,8 +513,7 @@ class OrganizationCSVImportResource(CSVImportResourceMixin, resources.ModelResou
         if bool(kwargs.get("dry_run")):
             return
 
-        decision, _reason = self._decision_for_row(row)
-        if decision != "IMPORT":
+        if self._decision_for_row(row).decision != "IMPORT":
             return
 
         # Keep persistence resilient even if import-export changes callback
@@ -575,9 +561,9 @@ class OrganizationCSVImportResource(CSVImportResourceMixin, resources.ModelResou
 
             enriched_dataset.append(
                 [
-                    *[sanitize_csv_cell(str(row.get(header, ""))) for header in headers],
-                    sanitize_csv_cell(representative),
-                    sanitize_csv_cell(profile_url),
+                    *[str(row.get(header, "")) for header in headers],
+                    representative,
+                    profile_url,
                 ]
             )
 

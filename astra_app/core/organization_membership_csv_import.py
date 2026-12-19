@@ -15,9 +15,10 @@ from core.csv_import_utils import (
     CSVColumnConfirmImportForm,
     CSVColumnImportForm,
     MembershipCSVImportMixin,
+    OrganizationPreviewRowMixin,
+    RowDecision,
     attach_unmatched_csv_to_result,
     parse_csv_datetime_utc,
-    sanitize_csv_cell,
 )
 from core.membership_request_workflow import grant_direct_membership
 from core.models import Membership, MembershipType, Organization
@@ -25,6 +26,15 @@ from core.models import Membership, MembershipType, Organization
 logger = logging.getLogger(__name__)
 
 UNMATCHED_CACHE_KEY_PREFIX = "organization-membership-import-unmatched"
+
+
+@dataclass(frozen=True)
+class _OrganizationRowDecision(RowDecision):
+    responses: list[dict[str, str]]
+    organization: Organization | None = None
+    row_note: str = ""
+    start_at: datetime.datetime | None = None
+    end_at: datetime.datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -119,7 +129,9 @@ class OrganizationMembershipCSVConfirmImportForm(CSVColumnConfirmImportForm):
     selected_row_numbers = forms.CharField(required=False, widget=forms.HiddenInput)
 
 
-class OrganizationMembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResource):
+class OrganizationMembershipCSVImportResource(
+    OrganizationPreviewRowMixin, MembershipCSVImportMixin, resources.ModelResource
+):
     log_label = "Organization membership CSV import"
 
     organization_id = fields.Field(attribute="csv_organization_id", column_name="Organization ID", readonly=True)
@@ -174,8 +186,6 @@ class OrganizationMembershipCSVImportResource(MembershipCSVImportMixin, resource
         self._organizations_by_id: dict[int, Organization] = {}
         self._organizations_by_name: dict[str, list[Organization]] = {}
         self._unmatched = []
-        self._decision_counts = {}
-        self._skip_reason_counts = {}
         self._import_batch_id: uuid.UUID | None = None
 
     @override
@@ -209,8 +219,6 @@ class OrganizationMembershipCSVImportResource(MembershipCSVImportMixin, resource
                 self._organizations_by_name.setdefault(key, []).append(organization)
 
         self._unmatched = []
-        self._decision_counts = {}
-        self._skip_reason_counts = {}
 
     def _match_organization(self, row: Any) -> tuple[Organization | None, str]:
         raw_id = self._row_value(row, "organization_id")
@@ -243,32 +251,32 @@ class OrganizationMembershipCSVImportResource(MembershipCSVImportMixin, resource
 
         return None, "Organization not found"
 
-    def _decision_for_row(
-        self,
-        row: Any,
-    ) -> tuple[str, str, Organization | None, str, list[dict[str, str]], datetime.datetime | None, datetime.datetime | None]:
+    def _decision_for_row(self, row: Any) -> _OrganizationRowDecision:
         membership_type = self._membership_type
         responses = self._row_responses(row)
 
+        def skip(reason: str) -> _OrganizationRowDecision:
+            return _OrganizationRowDecision("SKIP", reason, responses)
+
         if not membership_type.category.is_organization:
-            return "SKIP", "Membership type is not valid for organizations", None, "", responses, None, None
+            return skip("Membership type is not valid for organizations")
 
         organization, match_reason = self._match_organization(row)
         if organization is None:
-            return "SKIP", match_reason, None, "", responses, None, None
+            return skip(match_reason)
 
         raw_start = self._row_value(row, "membership_start_date")
         start_at = parse_csv_datetime_utc(raw_start)
         if raw_start and start_at is None:
-            return "SKIP", "Invalid membership start date", None, "", responses, None, None
+            return skip("Invalid membership start date")
 
         raw_end = self._row_value(row, "membership_end_date")
         end_at = parse_csv_datetime_utc(raw_end)
         if raw_end and end_at is None:
-            return "SKIP", "Invalid membership end date", None, "", responses, None, None
+            return skip("Invalid membership end date")
 
         if start_at is not None and end_at is not None and end_at <= start_at:
-            return "SKIP", "Membership end date must be after start date", None, "", responses, None, None
+            return skip("Membership end date must be after start date")
 
         if self._skip_existing_active_membership:
             existing_membership = (
@@ -278,21 +286,31 @@ class OrganizationMembershipCSVImportResource(MembershipCSVImportMixin, resource
                 .first()
             )
             if existing_membership is not None:
-                return "SKIP", "Skipped due to active membership", organization, "", responses, start_at, end_at
+                return _OrganizationRowDecision(
+                    "SKIP", "Skipped due to active membership", responses, organization, "", start_at, end_at
+                )
 
-        row_note = self._row_value(row, "committee_notes")
-        return "IMPORT", "Ready to import", organization, row_note, responses, start_at, end_at
+        return _OrganizationRowDecision(
+            "IMPORT",
+            "Ready to import",
+            responses,
+            organization,
+            self._row_value(row, "committee_notes"),
+            start_at,
+            end_at,
+        )
 
     def _populate_preview_fields(self, instance: Organization, row: Any) -> None:
-        decision, reason, organization, row_note, _responses, _start_at, _end_at = self._decision_for_row(row)
+        row_decision = self._decision_for_row(row)
+        organization = row_decision.organization
         setattr(instance, "csv_organization_id", self._row_value(row, "organization_id"))
         setattr(instance, "csv_organization_name", self._row_value(row, "organization_name"))
         setattr(instance, "csv_membership_start_date", self._row_value(row, "membership_start_date"))
         setattr(instance, "csv_membership_end_date", self._row_value(row, "membership_end_date"))
-        setattr(instance, "csv_committee_notes", row_note)
+        setattr(instance, "csv_committee_notes", row_decision.row_note)
         setattr(instance, "matched_organization", organization.name if organization is not None else "")
-        setattr(instance, "decision", decision)
-        setattr(instance, "decision_reason", reason)
+        setattr(instance, "decision", row_decision.decision)
+        setattr(instance, "decision_reason", row_decision.reason)
 
     def _record_unmatched(self, *, row: Any, row_number: int, reason: str) -> None:
         self._unmatched.append(
@@ -306,38 +324,27 @@ class OrganizationMembershipCSVImportResource(MembershipCSVImportMixin, resource
 
     @override
     def before_import_row(self, row: Any, **kwargs: Any) -> None:
-        decision, reason, _organization, _row_note, _responses, _start_at, _end_at = self._decision_for_row(row)
-        if decision != "IMPORT":
+        row_decision = self._decision_for_row(row)
+        if row_decision.decision != "IMPORT":
             row_number = kwargs.get("row_number")
             if isinstance(row_number, int):
-                self._record_unmatched(row=row, row_number=row_number, reason=reason)
-
-    @override
-    def import_row(self, row: Any, instance_loader: Any, **kwargs: Any) -> Any:
-        row_result = super().import_row(row, instance_loader, **kwargs)
-        instance = getattr(row_result, "instance", None)
-        if instance is None:
-            instance = Organization()
-            row_result.instance = instance
-        self._populate_preview_fields(instance, row)
-        return row_result
+                self._record_unmatched(row=row, row_number=row_number, reason=row_decision.reason)
 
     @override
     def skip_row(self, instance: Any, original: Any, row: Any, import_validation_errors: Any = None) -> bool:
         self._populate_preview_fields(instance, row)
-        decision, reason, _organization, _row_note, _responses, _start_at, _end_at = self._decision_for_row(row)
-        self._decision_counts[decision] = self._decision_counts.get(decision, 0) + 1
-        if decision != "IMPORT" and reason:
-            self._skip_reason_counts[reason] = self._skip_reason_counts.get(reason, 0) + 1
-        return decision != "IMPORT"
+        row_decision = self._decision_for_row(row)
+        self._tally_decision(row_decision)
+        return row_decision.decision != "IMPORT"
 
     @override
     def save_instance(self, instance: Any, is_create: bool, row: Any, **kwargs: Any) -> None:
         if bool(kwargs.get("dry_run")):
             return
 
-        decision, _reason, organization, row_note, responses, start_at, end_at = self._decision_for_row(row)
-        if decision != "IMPORT" or organization is None:
+        row_decision = self._decision_for_row(row)
+        organization = row_decision.organization
+        if row_decision.decision != "IMPORT" or organization is None:
             return
 
         approved_at = timezone.now()
@@ -345,8 +352,8 @@ class OrganizationMembershipCSVImportResource(MembershipCSVImportMixin, resource
             actor_username=self._actor_username,
             membership_type=self._membership_type,
             # The CSV start date only backdates the term: its default expiry runs from the import.
-            starts_at=start_at,
-            expires_at=end_at,
+            starts_at=row_decision.start_at,
+            expires_at=row_decision.end_at,
             target_organization=organization,
             approved_at=approved_at,
             # Unlike a request approval, which extends the same tier only, an import extends the
@@ -358,8 +365,8 @@ class OrganizationMembershipCSVImportResource(MembershipCSVImportMixin, resource
             )
             .values_list("expires_at", flat=True)
             .first(),
-            responses=responses,
-            note=f"[Import] {row_note}" if row_note else "",
+            responses=row_decision.responses,
+            note=f"[Import] {row_decision.row_note}" if row_decision.row_note else "",
             import_batch_id=self._import_batch_id,
             # Imports record memberships agreed elsewhere, so they don't wait on the representative's
             # agreements or FreeIPA account.
@@ -380,16 +387,10 @@ class OrganizationMembershipCSVImportResource(MembershipCSVImportMixin, resource
         if not self._unmatched:
             return
 
-        unmatched_dataset = Dataset()
-        unmatched_dataset.headers = ["row_number", "organization_id", "organization_name", "skip_reason"]
+        unmatched_dataset = Dataset(headers=["row_number", "organization_id", "organization_name", "skip_reason"])
         for item in self._unmatched:
             unmatched_dataset.append(
-                [
-                    item.get("row_number", ""),
-                    sanitize_csv_cell(item.get("organization_id", "")),
-                    sanitize_csv_cell(item.get("organization_name", "")),
-                    item.get("skip_reason", ""),
-                ]
+                [item["row_number"], item["organization_id"], item["organization_name"], item["skip_reason"]]
             )
 
         attach_unmatched_csv_to_result(

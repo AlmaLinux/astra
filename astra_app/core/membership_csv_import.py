@@ -16,13 +16,13 @@ from core.csv_import_utils import (
     CSVColumnConfirmImportForm,
     CSVColumnImportForm,
     MembershipCSVImportMixin,
+    RowDecision,
     attach_unmatched_csv_to_result,
     norm_csv_header,
     normalize_csv_email,
     normalize_csv_name,
     parse_csv_bool,
     parse_csv_datetime_utc,
-    sanitize_csv_cell,
 )
 from core.freeipa.user import FreeIPAEmailIndex
 from core.logging_extras import current_exception_log_fields
@@ -42,9 +42,7 @@ UNMATCHED_CACHE_KEY_PREFIX = "membership-import-unmatched"
 
 
 @dataclass(frozen=True)
-class _RowDecision:
-    decision: str
-    reason: str
+class _RowDecision(RowDecision):
     username: str
     match_method: str
     start_at: datetime.datetime | None
@@ -173,10 +171,6 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
         self._matched_by_email = 0
         self._matched_by_name = 0
 
-        # Operator visibility: keep counts so we can summarize why rows are skipped.
-        self._decision_counts: dict[str, int] = {}
-        self._skip_reason_counts: dict[str, int] = {}
-
         self._import_batch_id: uuid.UUID | None = None
 
     @override
@@ -264,8 +258,6 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
     @override
     def before_import(self, dataset: Dataset, **kwargs: Any) -> None:
         self._unmatched = []
-        self._decision_counts = {}
-        self._skip_reason_counts = {}
         self._cached_decision = None
 
         try:
@@ -645,9 +637,7 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
         self._populate_preview_fields(preview_instance, row)
 
         row_decision = self._decision_for_row(row)
-        self._decision_counts[row_decision.decision] = self._decision_counts.get(row_decision.decision, 0) + 1
-        if row_decision.decision != "IMPORT" and row_decision.reason:
-            self._skip_reason_counts[row_decision.reason] = self._skip_reason_counts.get(row_decision.reason, 0) + 1
+        self._tally_decision(row_decision)
 
         row_number = getattr(row, "number", None)
         # Email is PII; keep row-level decisions at DEBUG level.
@@ -976,20 +966,9 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
             # Avoid clobbering an existing input column.
             reason_header = "unmatched_reason"
 
-        export_rows: list[dict[str, str]] = []
-        export_headers = [*headers, reason_header]
+        unmatched_dataset = Dataset(headers=[*headers, reason_header])
         for item in self._unmatched:
-            export_item = {
-                header: sanitize_csv_cell(item.get(header, ""))
-                for header in headers
-            }
-            export_item[reason_header] = item.get("reason", "")
-            export_rows.append(export_item)
-
-        unmatched_dataset = Dataset()
-        unmatched_dataset.headers = export_headers
-        for row in export_rows:
-            unmatched_dataset.append([row.get(header, "") for header in export_headers])
+            unmatched_dataset.append([*[item.get(header, "") for header in headers], item.get("reason", "")])
 
         attach_unmatched_csv_to_result(
             result,

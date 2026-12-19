@@ -1,4 +1,6 @@
+import csv
 import datetime
+import io
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -182,6 +184,26 @@ class AttachUnmatchedCsvToResultTests(TestCase):
         reverse.assert_called_once_with(
             "admin:core_membershipcsvimportlink_download_unmatched",
             kwargs={"token": "token-123"},
+        )
+
+
+    def test_attach_unmatched_csv_to_result_neutralises_formulas_in_headers_and_cells(self) -> None:
+        result = SimpleNamespace()
+        dataset = Dataset()
+        dataset.headers = ["=HYPERLINK(1)", "Email"]
+        dataset.append(["+cmd", "@evil"])
+
+        with patch("core.csv_import_utils.cache.set"), patch("core.csv_import_utils.reverse", return_value="/x/"):
+            attach_unmatched_csv_to_result(
+                result=result,
+                dataset=dataset,
+                cache_key_prefix="membership-import-unmatched",
+                reverse_url_name="admin:core_membershipcsvimportlink_download_unmatched",
+            )
+
+        self.assertEqual(
+            list(csv.reader(io.StringIO(result.unmatched_csv_content))),
+            [["'=HYPERLINK(1)", "Email"], ["'+cmd", "'@evil"]],
         )
 
 
