@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from django.core.exceptions import ValidationError
 from django.core.serializers.json import DjangoJSONEncoder
+from django.db import IntegrityError, transaction
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -101,6 +102,18 @@ class ElectionChainStartTests(TestCase):
         )
         elections_services.close_election(election=election)
         election.refresh_from_db()
+
+    def test_an_election_has_exactly_one_start_entry(self) -> None:
+        election = self._start()
+
+        # A second start (a retry, a concurrent request) is refused by the service...
+        again = elections_services.open_election_for_start(election_id=election.id, scheduled=False)
+        self.assertEqual(again.status, "skipped")
+        # ...and the database refuses a second public entry that would be attested and announced twice.
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            AuditLogEntry.objects.create(election=election, event_type="election_started", payload={}, is_public=True)
+
+        self.assertEqual(AuditLogEntry.objects.filter(election=election, event_type="election_started").count(), 1)
 
     def test_start_stores_a_manifest_of_the_count_configuration_and_anchors_the_chain_to_it(self) -> None:
         election = self._start()

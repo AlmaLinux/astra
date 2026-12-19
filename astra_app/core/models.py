@@ -1997,6 +1997,12 @@ class AuditLogEntry(models.Model):
                 condition=models.Q(event_type="quorum_reached"),
                 name="audit_one_quorum_reached_per_election",
             ),
+            # The start entry is attested and announced once; a second one would fork the chain origin.
+            models.UniqueConstraint(
+                fields=["election"],
+                condition=models.Q(event_type="election_started"),
+                name="audit_one_election_started_per_election",
+            ),
         ]
 
     def __str__(self) -> str:
