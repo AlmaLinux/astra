@@ -2,17 +2,24 @@
 from unittest.mock import MagicMock, patch
 
 from django.contrib.admin.sites import AdminSite
+from django.contrib.contenttypes.models import ContentType
 from django.test import TestCase
 from django.urls import reverse
 from python_freeipa.exceptions import Denied
 
 from core.admin import IPAFASAgreementAdmin
+from core.freeipa.agreement import FreeIPAFASAgreement
 from core.freeipa.user import FreeIPAUser
 from core.models import IPAFASAgreement
 from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 
 
 class AdminFASAgreementTests(TestCase):
+    @classmethod
+    def setUpTestData(cls) -> None:
+        # Unmanaged model: successful admin saves write a LogEntry that needs its ContentType row.
+        ContentType.objects.get_for_model(IPAFASAgreement)
+
     def test_changelist_renders_agreements(self):
         username = "alice"
         freeipa_user = FreeIPAUser(username, {"uid": [username], "memberof_group": ["admins"]})
@@ -82,6 +89,7 @@ class AdminFASAgreementTests(TestCase):
         admin_obj = IPAFASAgreementAdmin(IPAFASAgreement, AdminSite())
 
         form = MagicMock()
+        form.rendered_initial.return_value = None
         form.cleaned_data = {
             "cn": "fpca",
             "description": "desc",
@@ -98,6 +106,52 @@ class AdminFASAgreementTests(TestCase):
         freeipa.remove_group.assert_any_call("g1")
         freeipa.remove_group.assert_any_call("g2")
         freeipa.set_enabled.assert_called_once_with(False)
+
+    def test_signer_added_after_render_survives_save(self):
+        username = "alice"
+        freeipa_user = FreeIPAUser(username, {"uid": [username], "memberof_group": ["admins"]})
+        login_as_freeipa(self.client, username)
+
+        agreement = FreeIPAFASAgreement("fpca", {"cn": ["fpca"], "ipaenabledflag": ["TRUE"]})
+        agreement.users = ["alice"]
+        agreement.groups = ["g1"]
+        everyone = [FreeIPAUser(n, {"uid": [n], "memberof_group": []}) for n in ("alice", "bob")]
+
+        with (
+            patch_freeipa_users(freeipa_user),
+            patch("core.admin.FreeIPAGroup.all", return_value=[MagicMock(cn="g1", fas_group=True)]),
+            patch("core.admin.FreeIPAUser.all", return_value=everyone),
+            patch("core.admin.FreeIPAFASAgreement.get", return_value=agreement),
+            patch.object(agreement, "add_user") as add_user,
+            patch.object(agreement, "remove_user") as remove_user,
+            patch.object(agreement, "add_group") as add_group,
+            patch.object(agreement, "remove_group") as remove_group,
+        ):
+            url = reverse("admin:auth_ipafasagreement_change", args=["fpca"])
+            page = self.client.get(url)
+            self.assertContains(page, 'name="initial-users"')
+            # bob signs while the page is open.
+            agreement.users = ["alice", "bob"]
+            agreement.groups = ["g1", "g2"]
+            resp = self.client.post(
+                url,
+                data={
+                    "cn": "fpca",
+                    "description": "",
+                    "enabled": "on",
+                    "users": ["alice"],
+                    "initial-users": ["alice"],
+                    "groups": ["g1"],
+                    "initial-groups": ["g1"],
+                    "_save": "Save",
+                },
+            )
+
+        self.assertEqual(resp.status_code, 302)
+        remove_user.assert_not_called()
+        remove_group.assert_not_called()
+        add_user.assert_not_called()
+        add_group.assert_not_called()
 
     def test_bulk_delete_denied_shows_error_message(self):
         username = "alice"

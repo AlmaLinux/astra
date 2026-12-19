@@ -82,6 +82,8 @@ from core.freeipa.utils import (
     _get_attr_ci,
     _invalidate_agreement_cache,
     _invalidate_agreements_list_cache,
+    _invalidate_group_cache,
+    _invalidate_user_cache,
 )
 from core.freeipa_directory import search_freeipa_users
 from core.ipa_user_attrs import (
@@ -805,6 +807,33 @@ def _duallistbox_widget(*, size: int = 14) -> forms.SelectMultiple:
     return forms.SelectMultiple(attrs={"class": "form-select alx-duallistbox", "size": size})
 
 
+class _RenderedSetHiddenInput(forms.MultipleHiddenInput):
+    """Hidden copy of the values a set field showed, which stays distinguishable when empty.
+
+    An empty set renders no inputs at all, so a bare MultipleHiddenInput cannot tell "the
+    page showed nothing" from "the page sent no baseline". The blank entry marks the baseline.
+    """
+
+    @override
+    def format_value(self, value):
+        return [*super().format_value(value), ""]
+
+    @override
+    def value_from_datadict(self, data, files, name):
+        values = super().value_from_datadict(data, files, name)
+        return [v for v in values if v] if values else None
+
+
+class RenderedSetField(forms.MultipleChoiceField):
+    """Multiple-choice field that posts back the set it rendered, so saves can apply only the admin's edits."""
+
+    hidden_widget = _RenderedSetHiddenInput
+
+    @override
+    def __init__(self, **kwargs):
+        super().__init__(show_hidden_initial=True, **kwargs)
+
+
 class FreeIPAFormMixin:
     """Mixin for FreeIPA-backed ModelForms that have no DB table.
 
@@ -818,6 +847,24 @@ class FreeIPAFormMixin:
 
     def validate_unique(self):
         return
+
+    def rendered_initial(self, name: str) -> object | None:
+        """What the page showed for `name` (a set for set fields); None if the POST carries no baseline.
+
+        On POST the form re-reads FreeIPA for `initial`, so a stale submission only looks
+        different from the live state. The hidden initial is the only record of what the admin saw.
+        """
+        field = self.fields[name]
+        raw = field.hidden_widget().value_from_datadict(self.data, self.files, self.add_initial_prefix(name))
+        if raw is None:
+            return None
+        value = field.to_python(raw)
+        return set(value) if isinstance(value, list) else value
+
+    def changed_since_render(self, name: str) -> bool:
+        """Whether the admin edited `name`; without a baseline, assume they did."""
+        rendered = self.rendered_initial(name)
+        return rendered is None or self.cleaned_data[name] != rendered
 
 
 def _merge_group_choices(
@@ -892,7 +939,7 @@ def _freeipa_user_attribute_rows(user: FreeIPAUser) -> list[tuple[str, str]]:
 
 
 class IPAUserBaseForm(FreeIPAFormMixin, FasProfileCleanMixin, forms.ModelForm):
-    groups = forms.MultipleChoiceField(
+    groups = RenderedSetField(
         required=False,
         widget=_duallistbox_widget(),
         help_text="Select the FreeIPA groups this user should be a member of.",
@@ -979,6 +1026,8 @@ class IPAUserBaseForm(FreeIPAFormMixin, FasProfileCleanMixin, forms.ModelForm):
         username = self.instance.username
         if username:
             self.fields["username"].disabled = True
+            for name in ("first_name", "last_name", "email", "is_active"):
+                self.fields[name].show_hidden_initial = True
 
             freeipa = FreeIPAUser.get(username)
             if freeipa:
@@ -1050,24 +1099,24 @@ class IPAGroupRenameForm(StyledForm):
 
 
 class IPAGroupForm(FreeIPAFormMixin, forms.ModelForm):
-    members = forms.MultipleChoiceField(
+    members = RenderedSetField(
         required=False,
         widget=_duallistbox_widget(),
         help_text="Select the users that should be members of this group.",
     )
-    sponsors = forms.MultipleChoiceField(
+    sponsors = RenderedSetField(
         required=False,
         widget=_duallistbox_widget(),
         label="Team leads",
         help_text="Select the users that should be team leads (memberManager) of this group.",
     )
-    member_groups = forms.MultipleChoiceField(
+    member_groups = RenderedSetField(
         required=False,
         widget=_duallistbox_widget(),
         help_text="Select the groups that should be nested members of this group.",
         label="Member groups",
     )
-    sponsor_groups = forms.MultipleChoiceField(
+    sponsor_groups = RenderedSetField(
         required=False,
         widget=_duallistbox_widget(),
         help_text="Select the groups that should be team leads (memberManager) of this group.",
@@ -1168,12 +1217,12 @@ class IPAGroupForm(FreeIPAFormMixin, forms.ModelForm):
 
 
 class IPAFASAgreementForm(FreeIPAFormMixin, forms.ModelForm):
-    groups = forms.MultipleChoiceField(
+    groups = RenderedSetField(
         required=False,
         widget=_duallistbox_widget(),
         help_text="Select the FreeIPA groups this agreement applies to.",
     )
-    users = forms.MultipleChoiceField(
+    users = RenderedSetField(
         required=False,
         widget=_duallistbox_widget(),
         help_text="Select the users who have consented to this agreement.",
@@ -1475,14 +1524,17 @@ class IPAUserAdmin(FreeIPAModelAdmin):
                 password=password or None,
             )
         else:
+            # Cached data may predate changes made outside Astra.
+            _invalidate_user_cache(username)
             freeipa = FreeIPAUser.get(username)
             if not freeipa:
                 return
             old_email = freeipa.email
-            freeipa.first_name = form.cleaned_data.get("first_name") or ""
-            freeipa.last_name = form.cleaned_data.get("last_name") or ""
-            freeipa.email = form.cleaned_data.get("email") or ""
-            freeipa.is_active = bool(form.cleaned_data.get("is_active"))
+            # Only fields the admin edited: the rest keep their live values (an account
+            # disabled meanwhile must not be re-enabled by a stale form).
+            for attr in ("first_name", "last_name", "email", "is_active"):
+                if form.changed_since_render(attr):
+                    setattr(freeipa, attr, form.cleaned_data[attr])
             freeipa.save()
             # An admin can take over an account by swapping its address, so the owner must hear of it.
             if old_email and old_email.lower() != freeipa.email.lower():
@@ -1611,6 +1663,7 @@ class IPAUserAdmin(FreeIPAModelAdmin):
             freeipa.add_to_group,
             freeipa.remove_from_group,
             pre_add_check=_check_agreements,
+            rendered=form.rendered_initial("groups"),
         )
 
 @admin.register(IPAGroup)
@@ -1887,6 +1940,8 @@ class IPAGroupAdmin(FreeIPAModelAdmin):
                     fas_discussion_url=fas_discussion_url,
                 )
         else:
+            # Cached data may predate changes made outside Astra.
+            _invalidate_group_cache(cn)
             freeipa = FreeIPAGroup.get(cn)
             if not freeipa:
                 return
@@ -1923,18 +1978,22 @@ class IPAGroupAdmin(FreeIPAModelAdmin):
             desired_members, set(freeipa.members),
             freeipa.add_member, freeipa.remove_member,
             pre_add_check=_check_group_agreements,
+            rendered=form.rendered_initial("members"),
         )
         sync_set_membership(
             desired_sponsors, set(freeipa.sponsors),
             freeipa.add_sponsor, freeipa.remove_sponsor,
+            rendered=form.rendered_initial("sponsors"),
         )
         sync_set_membership(
             desired_sponsor_groups, set(freeipa.sponsor_groups),
             freeipa.add_sponsor_group, freeipa.remove_sponsor_group,
+            rendered=form.rendered_initial("sponsor_groups"),
         )
         sync_set_membership(
             desired_member_groups, set(freeipa.member_groups),
             freeipa.add_member_group, freeipa.remove_member_group,
+            rendered=form.rendered_initial("member_groups"),
         )
 
     @override
@@ -1969,19 +2028,24 @@ class IPAFASAgreementAdmin(FreeIPAModelAdmin):
             if not change:
                 freeipa = FreeIPAFASAgreement.create(cn, description=description or None)
             else:
+                # Cached data may predate changes made outside Astra.
+                _invalidate_agreement_cache(cn)
                 freeipa = FreeIPAFASAgreement.get(cn)
                 if freeipa is None:
                     raise FreeIPAOperationFailed(f"Agreement not found after edit: {cn}")
                 if freeipa.description != description:
                     freeipa.set_description(description or None)
 
+            # A disabled agreement unlinks every group, so its stale baseline must not shield any.
             sync_set_membership(
                 selected_groups, set(freeipa.groups),
                 freeipa.add_group, freeipa.remove_group,
+                rendered=form.rendered_initial("groups") if enabled else None,
             )
             sync_set_membership(
                 selected_users, set(freeipa.users),
                 freeipa.add_user, freeipa.remove_user,
+                rendered=form.rendered_initial("users"),
             )
 
             if freeipa.enabled != enabled:

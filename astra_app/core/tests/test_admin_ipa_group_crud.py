@@ -8,7 +8,7 @@ from django.urls import reverse
 from core.freeipa.client import clear_current_viewer_username, set_current_viewer_username
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
-from core.tests.utils_test_data import login_as_freeipa
+from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 
 
 class AdminIPAGroupCRUDTests(TestCase):
@@ -563,3 +563,110 @@ class AdminIPAGroupEmailsCSVTests(TestCase):
             self.assertEqual(emails, ["private@example.com"])
         finally:
             clear_current_viewer_username()
+
+
+class AdminIPAGroupStaleFormTests(TestCase):
+    """Saving applies only what the admin changed, not the set the form rendered earlier."""
+
+    def _post_edit(
+        self,
+        *,
+        field: str,
+        rendered: list[str],
+        live: list[str],
+        submitted: list[str],
+        add_name: str,
+        remove_name: str,
+    ) -> tuple[int, list[str], list[str]]:
+        """Open the form, change FreeIPA behind it, save; return (status, adds, removes)."""
+        login_as_freeipa(self.client, "alice")
+        admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
+        group = FreeIPAGroup("testgroup", {"cn": ["testgroup"], "description": ["Old"]})
+        setattr(group, field, list(rendered))
+        names = sorted({*rendered, *live, *submitted})
+        all_users = [FreeIPAUser(n, {"uid": [n], "memberof_group": []}) for n in names]
+        all_groups = [FreeIPAGroup(n, {"cn": [n]}) for n in names]
+
+        with (
+            patch_freeipa_users(admin_user),
+            patch("core.admin.FreeIPAUser.all", return_value=all_users),
+            patch("core.admin.FreeIPAGroup.all", return_value=all_groups),
+            patch("core.freeipa.group.FreeIPAGroup.get", return_value=group),
+            patch.object(group, "save"),
+            patch.object(group, add_name) as add,
+            patch.object(group, remove_name) as remove,
+        ):
+            url = reverse("admin:auth_ipagroup_change", args=["testgroup"])
+            page = self.client.get(url)
+            self.assertContains(page, f'name="initial-{field}"')
+            # Something changed in FreeIPA after the admin opened the page.
+            setattr(group, field, list(live))
+            resp = self.client.post(
+                url,
+                data={
+                    "cn": "testgroup",
+                    "description": "New",
+                    field: submitted,
+                    f"initial-{field}": [*rendered, ""],
+                    "_save": "Save",
+                },
+            )
+        return resp.status_code, [c.args[0] for c in add.call_args_list], [c.args[0] for c in remove.call_args_list]
+
+    def test_member_added_after_render_survives_save(self) -> None:
+        status, adds, removes = self._post_edit(
+            field="members", rendered=["alice"], live=["alice", "bob"], submitted=["alice"],
+            add_name="add_member", remove_name="remove_member",
+        )
+        self.assertEqual(status, 302)
+        self.assertEqual(removes, [])
+
+    def test_member_added_after_render_to_empty_group_survives_save(self) -> None:
+        status, adds, removes = self._post_edit(
+            field="members", rendered=[], live=["bob"], submitted=["alice"],
+            add_name="add_member", remove_name="remove_member",
+        )
+        self.assertEqual(status, 302)
+        self.assertEqual(adds, ["alice"])
+        self.assertEqual(removes, [])
+
+    def test_member_removed_after_render_is_not_re_added(self) -> None:
+        status, adds, removes = self._post_edit(
+            field="members", rendered=["alice", "carol"], live=["alice"], submitted=["alice", "carol"],
+            add_name="add_member", remove_name="remove_member",
+        )
+        self.assertEqual(status, 302)
+        self.assertEqual(adds, [])
+
+    def test_real_member_removal_still_applies(self) -> None:
+        status, adds, removes = self._post_edit(
+            field="members", rendered=["alice", "bob"], live=["alice", "bob", "dave"], submitted=["bob"],
+            add_name="add_member", remove_name="remove_member",
+        )
+        self.assertEqual(status, 302)
+        self.assertEqual(removes, ["alice"])
+        self.assertEqual(adds, [])
+
+    def test_sponsor_added_after_render_survives_save(self) -> None:
+        status, adds, removes = self._post_edit(
+            field="sponsors", rendered=["alice"], live=["alice", "bob"], submitted=["alice"],
+            add_name="add_sponsor", remove_name="remove_sponsor",
+        )
+        self.assertEqual(status, 302)
+        self.assertEqual(removes, [])
+
+    def test_member_group_added_after_render_survives_save(self) -> None:
+        status, adds, removes = self._post_edit(
+            field="member_groups", rendered=["alpha"], live=["alpha", "beta"], submitted=["alpha"],
+            add_name="add_member_group", remove_name="remove_member_group",
+        )
+        self.assertEqual(status, 302)
+        self.assertEqual(removes, [])
+
+    def test_sponsor_group_added_after_render_survives_save(self) -> None:
+        status, adds, removes = self._post_edit(
+            field="sponsor_groups", rendered=["alpha"], live=["alpha", "beta"], submitted=["alpha"],
+            add_name="add_sponsor_group", remove_name="remove_sponsor_group",
+        )
+        self.assertEqual(status, 302)
+        self.assertEqual(removes, [])

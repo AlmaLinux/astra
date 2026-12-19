@@ -38,18 +38,27 @@ def sync_set_membership(
     remove_fn: Callable[[str], object],
     *,
     pre_add_check: Callable[[str], None] | None = None,
+    rendered: set[str] | None = None,
 ) -> None:
     """Sync a FreeIPA set attribute (members, sponsors, groups, etc.).
 
     Computes the diff between *desired* and *current*, then calls *add_fn*
     for items to add (sorted) and *remove_fn* for items to remove (sorted).
 
+    If *rendered* (the set a form showed the admin) is given, only the admin's own
+    edits are applied: changes made in FreeIPA since the form was rendered are kept.
+
     If *pre_add_check* is provided it is called before each add — it should
     raise to abort the add (e.g. missing agreement check).
     """
-    for item in sorted(desired - current):
+    to_add = desired - current
+    to_remove = current - desired
+    if rendered is not None:
+        to_add -= rendered
+        to_remove &= rendered
+    for item in sorted(to_add):
         if pre_add_check is not None:
             pre_add_check(item)
         add_fn(item)
-    for item in sorted(current - desired):
+    for item in sorted(to_remove):
         remove_fn(item)
