@@ -1045,6 +1045,7 @@ MARKDOWNIFY = {
         ],
         "WHITELIST_ATTRS": ["href", "src", "alt", "title"],
         "WHITELIST_PROTOCOLS": ["http", "https"],
+        "MARKDOWN_EXTENSIONS": ["markdown.extensions.extra", "markdown.extensions.sane_lists"],
         "STRIP": False,
         "BLEACH": True,
     },

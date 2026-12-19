@@ -812,7 +812,8 @@ onMounted(initEnhancements);
                 <h4>{{ payload.agreements.agreement.cn }}</h4>
                 <div class="mb-2"><span class="badge" :class="payload.agreements.agreement.signed ? 'text-bg-success' : 'text-bg-danger'">{{ payload.agreements.agreement.signed ? 'Signed' : 'Not signed' }}</span></div>
                 <div v-if="payload.agreements.agreement.groups.length" class="mb-3"><strong>Required for:</strong> <span v-for="(groupName, index) in payload.agreements.agreement.groups" :key="groupName"><a :href="groupDetailUrl(groupName)">{{ groupName }}</a><span v-if="index < payload.agreements.agreement.groups.length - 1">, </span></span></div>
-                <div class="mb-3" style="white-space: pre-line;">{{ payload.agreements.agreement.descriptionMarkdown }}</div>
+                <!-- eslint-disable-next-line vue/no-v-html -- sanitised server-side by render_agreement_markdown -->
+                <div class="mb-3" data-agreement-description v-html="payload.agreements.agreement.descriptionHtml"></div>
                 <form novalidate @submit.prevent="signAgreement">
                   <input type="hidden" name="cn" :value="payload.agreements.agreement.cn">
                   <button v-if="!payload.agreements.agreement.signed" type="submit" class="btn btn-primary" title="Sign this agreement" :disabled="submitting">Sign</button>

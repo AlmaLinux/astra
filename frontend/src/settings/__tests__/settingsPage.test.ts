@@ -553,7 +553,7 @@ describe("SettingsTabs", () => {
       activeTab: "agreements",
       tabs: ["profile", "emails", "keys", "security", "privacy", "membership", "agreements"],
       agreements: {
-        agreement: { cn: "cla", descriptionMarkdown: "Terms", groups: [], signed: false },
+        agreement: { cn: "cla", descriptionHtml: "Terms", groups: [], signed: false },
         agreements: [{ cn: "cla", groups: [], signed: false }],
       },
     });
@@ -566,12 +566,25 @@ describe("SettingsTabs", () => {
     expect(wrapper.text()).toContain("Agreement signed.");
   });
 
+  it("renders the agreement description as HTML, not literal text", () => {
+    const wrapper = mountWith({
+      activeTab: "agreements",
+      tabs: ["profile", "emails", "keys", "security", "privacy", "membership", "agreements"],
+      agreements: {
+        agreement: { cn: "cla", descriptionHtml: "<h2>Terms</h2>", groups: [], signed: false },
+        agreements: [{ cn: "cla", groups: [], signed: false }],
+      },
+    });
+
+    expect(wrapper.get("[data-agreement-description] h2").text()).toBe("Terms");
+  });
+
   it("explains why an already-signed agreement cannot be signed again", () => {
     const wrapper = mountWith({
       activeTab: "agreements",
       tabs: ["profile", "emails", "keys", "security", "privacy", "membership", "agreements"],
       agreements: {
-        agreement: { cn: "cla", descriptionMarkdown: "Terms", groups: [], signed: true },
+        agreement: { cn: "cla", descriptionHtml: "Terms", groups: [], signed: true },
         agreements: [{ cn: "cla", groups: [], signed: true }],
       },
     });

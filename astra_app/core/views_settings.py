@@ -36,6 +36,7 @@ from core.agreements import (
     get_agreement_for_user,
     has_enabled_agreements,
     list_agreements_for_user,
+    render_agreement_markdown,
 )
 from core.auth_throttle import password_guess_rate_limit_error, record_password_failure
 from core.avatar_storage import avatar_path_handler
@@ -875,7 +876,7 @@ def _build_settings_payload(request: HttpRequest, *, fu: FreeIPAUser) -> dict[st
             if agreement is None
             else {
                 "cn": agreement.cn,
-                "description_markdown": agreement.description,
+                "description_html": render_agreement_markdown(agreement.description),
                 "groups": list(agreement.groups),
                 "signed": bool(agreement.signed),
             },

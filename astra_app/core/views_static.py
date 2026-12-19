@@ -7,6 +7,7 @@ from django.shortcuts import redirect, render
 from django.utils.safestring import mark_safe
 from django.views.decorators.http import require_GET
 
+from core.agreements import render_agreement_markdown
 from core.freeipa.agreement import FreeIPAFASAgreement
 
 
@@ -49,13 +50,11 @@ def agreement_detail(request: HttpRequest, cn: str) -> HttpResponse:
     if not agreement or not agreement.enabled:
         raise Http404("Agreement not found.")
 
-    html = markdown.markdown(agreement.description, extensions=["extra", "sane_lists"])
-
     return render(
         request,
         "core/legal_markdown.html",
         {
             "title": agreement.cn,
-            "content_html": mark_safe(html),
+            "content_html": render_agreement_markdown(agreement.description),
         },
     )

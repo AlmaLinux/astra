@@ -91,7 +91,7 @@ export interface SettingsPayload {
     privacyWarnings: string[];
   };
   agreements?: {
-    agreement: { cn: string; descriptionMarkdown: string; groups: string[]; signed: boolean } | null;
+    agreement: { cn: string; descriptionHtml: string; groups: string[]; signed: boolean } | null;
     agreements: Array<{ cn: string; groups: string[]; signed: boolean }>;
   };
   membership: {
@@ -190,7 +190,7 @@ function normalizePayload(payload: any): SettingsPayload {
           agreement: payload.agreements.agreement
             ? {
                 cn: payload.agreements.agreement.cn,
-                descriptionMarkdown: payload.agreements.agreement.description_markdown,
+                descriptionHtml: payload.agreements.agreement.description_html,
                 groups: payload.agreements.agreement.groups || [],
                 signed: Boolean(payload.agreements.agreement.signed),
               }

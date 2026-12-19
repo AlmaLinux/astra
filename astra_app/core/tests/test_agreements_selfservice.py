@@ -272,7 +272,7 @@ class AgreementsSelfServiceTests(TestCase):
 
         agreement_detail = AgreementForUser(
             cn="cla",
-            description="CLA text",
+            description="## CLA\n\n<script>alert(1)</script>",
             signed=False,
             applicable=True,
             enabled=True,
@@ -295,7 +295,7 @@ class AgreementsSelfServiceTests(TestCase):
             {
                 "agreement": {
                     "cn": "cla",
-                    "description_markdown": "CLA text",
+                    "description_html": "<h2>CLA</h2>\n<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>",
                     "groups": ["packagers"],
                     "signed": False,
                 },

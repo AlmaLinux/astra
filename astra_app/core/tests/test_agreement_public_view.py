@@ -27,6 +27,20 @@ class AgreementPublicViewTests(TestCase):
         self.assertContains(response, "<h2>")
         self.assertContains(response, "Section Header")
 
+    def test_description_html_and_unsafe_links_are_not_live_markup(self) -> None:
+        description = (
+            "<script>alert(1)</script>\n\n<img src=x onerror=alert(1)>\n\n"
+            "[x](javascript:alert(1))\n\n## Heading"
+        )
+        agreement = _make_agreement("Evil", description=description)
+        with patch("core.views_static.FreeIPAFASAgreement.get", return_value=agreement):
+            response = self.client.get(reverse("agreement-detail", kwargs={"cn": "Evil"}))
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, "<script>alert(1)")
+        self.assertNotContains(response, "<img src=x")
+        self.assertNotContains(response, 'href="javascript:')
+        self.assertContains(response, "<h2>Heading</h2>")
+
     def test_unknown_agreement_returns_404(self) -> None:
         with patch("core.views_static.FreeIPAFASAgreement.get", return_value=None):
             response = self.client.get(reverse("agreement-detail", kwargs={"cn": "nonexistent"}))
