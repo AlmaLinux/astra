@@ -1246,12 +1246,27 @@ if ASTRA_E2E_FAKE_FREEIPA_ENABLED and not ASTRA_E2E_MODE:
     raise ImproperlyConfigured("ASTRA_E2E_FAKE_FREEIPA_ENABLED requires ASTRA_E2E_MODE=True.")
 
 # FreeIPA Configuration
-FREEIPA_HOST = _env_str("FREEIPA_HOST", default="ipa.demo1.freeipa.org")
-FREEIPA_VERIFY_SSL = _env_bool("FREEIPA_VERIFY_SSL", default=True)
-FREEIPA_SERVICE_USER = _env_str("FREEIPA_SERVICE_USER", default="admin")
+# Outside DEBUG there are no defaults for the host and the service account: a missing host would send the
+# service password to a public demo server, and "admin" would give a compromised Astra the whole domain.
+FREEIPA_HOST = _env_str("FREEIPA_HOST", default="ipa.demo1.freeipa.org" if DEBUG else "")
+FREEIPA_SERVICE_USER = _env_str("FREEIPA_SERVICE_USER", default="admin" if DEBUG else "")
 FREEIPA_SERVICE_PASSWORD = _env_str("FREEIPA_SERVICE_PASSWORD", default="")
-if not _ALLOW_MISSING_RUNTIME_SECRETS and not FREEIPA_SERVICE_PASSWORD:
-    raise ImproperlyConfigured("FREEIPA_SERVICE_PASSWORD must be set.")
+# Both call sites hand this straight to `requests`, which takes a bool or a CA bundle path, so a CA
+# bundle (FreeIPA runs its own CA) replaces the bool and keeps verification on.
+FREEIPA_CA_BUNDLE = _env_str("FREEIPA_CA_BUNDLE", default="")
+FREEIPA_VERIFY_SSL: bool | str = FREEIPA_CA_BUNDLE or _env_bool("FREEIPA_VERIFY_SSL", default=True)
+if not _ALLOW_MISSING_RUNTIME_SECRETS:
+    if not FREEIPA_SERVICE_PASSWORD:
+        raise ImproperlyConfigured("FREEIPA_SERVICE_PASSWORD must be set.")
+    if FREEIPA_CA_BUNDLE and not os.path.isfile(FREEIPA_CA_BUNDLE):
+        raise ImproperlyConfigured(f"FREEIPA_CA_BUNDLE is not a file: {FREEIPA_CA_BUNDLE}.")
+    if not DEBUG:
+        if not FREEIPA_HOST:
+            raise ImproperlyConfigured("FREEIPA_HOST must be set in production.")
+        if not FREEIPA_SERVICE_USER or FREEIPA_SERVICE_USER == "admin":
+            raise ImproperlyConfigured(
+                "FREEIPA_SERVICE_USER must be set to a dedicated least-privilege account in production, not admin."
+            )
 FREEIPA_ADMIN_GROUP = _env_str("FREEIPA_ADMIN_GROUP", default="admins")
 FREEIPA_MEMBERSHIP_COMMITTEE_GROUP = _env_str("FREEIPA_MEMBERSHIP_COMMITTEE_GROUP", default="membership-committee")
 FREEIPA_ELECTION_COMMITTEE_GROUP = _env_str("FREEIPA_ELECTION_COMMITTEE_GROUP", default="election-committee")

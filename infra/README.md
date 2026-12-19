@@ -354,6 +354,88 @@ until the secrets exist, and a host with the policy rejects every unsigned image
 
 To rotate the key, generate a new pair, update the secrets and `/etc/containers/astra-cosign.pub`, and re-sign
 the image you want to keep (`cosign sign` with the same flags as the workflow) before pulling again.
+## FreeIPA connection and service account
+
+Outside `DEBUG`, Astra stops at startup unless `FREEIPA_HOST` is set (no default) and
+`FREEIPA_SERVICE_USER` is set and is not `admin`, because a wrong value sends every login password and
+the service-account password to the wrong place. `FREEIPA_CA_BUNDLE`, if set, must point at an existing
+file. `manage.py migrate`, `collectstatic` and similar commands skip these checks, like the other
+runtime secrets.
+
+TLS verification is a choice, not a startup requirement: `FREEIPA_VERIFY_SSL=false` is accepted (and
+urllib3's `InsecureRequestWarning` stays silenced), but then anyone who can intercept traffic to FreeIPA
+reads every login password and the service-account password. Turn verification on as below.
+
+The service account belongs to the "Astra Service" role, not to `admins`. The role holds FreeIPA's
+User, Stage User, Group and FAS Agreement administrator privileges plus an "Astra Service" privilege
+with four custom permissions: write on the FAS and profile attributes Astra saves, write on the FAS
+group attributes, and read and disable (never read the secret of, never delete) OTP tokens. The stock
+permissions already exclude members of `admins`, and the custom ones do too. The account can still set
+the password of any non-admin user, because registration and password reset need it.
+
+Create the role on a FreeIPA server with `infra/ansible/freeipa_astra_service_role.yml`; the steps are
+below.
+
+### Turning on TLS verification (operator step)
+
+FreeIPA runs its own CA, so verify against it with `FREEIPA_CA_BUNDLE`; the bundle replaces
+`FREEIPA_VERIFY_SSL`. Nothing in a deploy depends on this. `astra-app@.service` always mounts the
+directory `/etc/astra/ipa` (read-only, created by the unit and by `astra_ec2.yml`), so the file can be
+added to a running host at any time. Run as root on the Astra host:
+
+1. Get FreeIPA's CA certificate onto the host and check it signs FreeIPA's web certificate:
+
+   ```bash
+   scp <ipa-host>:/etc/ipa/ca.crt ipa_ca.crt
+   scp ipa_ca.crt <astra-host>:/tmp/ipa_ca.crt
+   # on the Astra host:
+   sudo install -d -m 0755 /etc/astra/ipa
+   sudo install -m 0644 -o root -g root /tmp/ipa_ca.crt /etc/astra/ipa/ca.crt
+   # must print "Verification: OK" (use the FREEIPA_HOST value):
+   echo | openssl s_client -connect <FREEIPA_HOST>:443 -servername <FREEIPA_HOST> \
+     -CAfile /etc/astra/ipa/ca.crt -verify_return_error 2>&1 | grep -E 'Verif|error'
+   ```
+
+   If this fails, FreeIPA's web certificate is not signed by that CA (an externally issued one):
+   use the CA that did sign it instead.
+
+2. Edit `/etc/astra/astra.env`: add `FREEIPA_CA_BUNDLE=/etc/astra/ipa/ca.crt` and delete the
+   `FREEIPA_VERIFY_SSL` line (the bundle wins anyway, so the line is harmless).
+
+3. Install the current `astra-app@.service` if the host still has one without the `/etc/astra/ipa`
+   mount (rerun `astra_ec2.yml`), then restart the instances one at a time:
+   `sudo /usr/local/bin/astra-rolling-restart.sh`. A wrong path stops the app at startup with
+   "FREEIPA_CA_BUNDLE is not a file".
+
+Alternatively pass `freeipa_ca_cert_file` (a path to the CA file on the machine running Ansible) to
+`astra_ec2.yml`; it installs the file, sets `FREEIPA_CA_BUNDLE` and restarts the apps.
+
+### Moving production to the least-privilege account
+
+1. Create the role and put the existing service account (`bind-astra` in production) in it. The
+   account stays in `admins` for now, so nothing changes yet:
+
+   ```bash
+   cd infra/ansible
+   ansible-playbook -i '<ipa-host>,' -u <ssh user> freeipa_astra_service_role.yml \
+     -e ipa_domain=<ipa domain, e.g. almalinux.org> -e freeipa_service_user=bind-astra \
+     -e ipa_admin_password=<FreeIPA admin password>
+   ```
+
+2. Take the account out of `admins` (on the IPA server, with an admin ticket) and check Astra still
+   works: sign in, save a profile, create and delete an OTP token, and in the admin disable a user's
+   OTP tokens. This also drops the account's nested membership in the groups that contain `admins`
+   (`astra-admins`, `lumina-admins`); nothing in Astra needs that.
+
+   ```bash
+   ipa group-remove-member admins --users=bind-astra
+   ```
+
+   If something is denied, put it back with `ipa group-add-member admins --users=bind-astra`, then
+   find the missing permission. `journalctl -u 'astra-app@*' | grep -i 'insufficient access'` shows
+   the denied operation.
+
+`astra_ec2.yml` refuses a `freeipa_service_user` of `admin`, matching the startup check.
 
 ## Sponsorship invoice payment details
 

@@ -1,0 +1,49 @@
+---
+# Creates the least-privilege "Astra Service" role on an existing FreeIPA server (production) and
+# adds the Astra service account to it.
+#
+#   ansible-playbook -i 'ipa01.example.org,' -u <ssh user> freeipa_astra_service_role.yml \
+#     -e ipa_domain=example.org -e freeipa_service_user=bind-astra \
+#     -e ipa_admin_password=...
+#
+# Safe to rerun. It never removes the account from `admins`: do that by hand once Astra works with the
+# role (see infra/README.md, "Moving production to the least-privilege account").
+
+- name: Create the Astra Service role in FreeIPA
+  hosts: all
+  become: true
+  gather_facts: false
+
+  vars:
+    ipa_admin_ccache: "FILE:/tmp/krb5cc_astra_service_role"
+
+  environment:
+    KRB5CCNAME: "{{ ipa_admin_ccache }}"
+
+  tasks:
+    - name: Validate required inputs
+      ansible.builtin.assert:
+        that:
+          - ipa_domain | default('') | length > 0
+          - freeipa_service_user | default('') | length > 0
+          - ipa_admin_password | default('') | length > 0
+        fail_msg: "Pass -e ipa_domain=... -e freeipa_service_user=... -e ipa_admin_password=..."
+      no_log: true
+
+    - name: Get an admin Kerberos ticket
+      ansible.builtin.command: kinit admin
+      args:
+        stdin: "{{ ipa_admin_password }}"
+      no_log: true
+      changed_when: false
+
+    - name: Check that the service account exists
+      ansible.builtin.command: ipa user-show {{ freeipa_service_user }}
+      changed_when: false
+
+    - name: Create the role and add the service account
+      ansible.builtin.include_tasks: tasks/astra_service_role.yml
+
+    - name: Drop the admin Kerberos ticket
+      ansible.builtin.command: kdestroy
+      changed_when: false

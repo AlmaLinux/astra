@@ -57,6 +57,10 @@ database_user: astra
 
 freeipa_host: ipa.example.org
 freeipa_verify_ssl: true
+# Optional: path (on the Ansible machine) to FreeIPA's CA certificate, /etc/ipa/ca.crt on the IPA server.
+# When set it is installed as /etc/astra/ipa/ca.crt, FREEIPA_CA_BUNDLE points at it, and it replaces
+# freeipa_verify_ssl (see infra/README.md, "Turning on TLS verification").
+# freeipa_ca_cert_file: /path/to/ipa_ca.crt
 freeipa_service_user: bind-astra
 
 s3_bucket_name: astra-prod-media

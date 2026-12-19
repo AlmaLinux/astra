@@ -1,0 +1,127 @@
+---
+# Creates the least-privilege "Astra Service" role and puts the Astra service account in it.
+# Included by freeipa_astra_service_role.yml.
+# Needs: an admin Kerberos ticket in KRB5CCNAME, `ipa_domain` and `freeipa_service_user`.
+#
+# What each part of the role is for (every call was checked against a FreeIPA with freeipa-fas):
+# - User Administrators: user_add/del, password set/reset. Its permissions exclude members of `admins`.
+# - Stage User Administrators: stageuser_add/show/find/activate/del for registration and cleanup.
+# - Group Administrators: group_add/mod/del and member and member-manager changes. Excludes the `admins` group.
+# - FAS Agreement Administrators: fasagreement_add/mod/del/enable/disable and add/remove user/group.
+# - The custom permissions below cover what the stock ones do not: FAS and profile attributes written
+#   through user_mod, FAS group attributes, and OTP tokens (the service lists them and can only disable
+#   them, never read the secret or delete them).
+
+- name: Compute the directory base DN
+  ansible.builtin.set_fact:
+    astra_basedn: "dc={{ ipa_domain.split('.') | join(',dc=') }}"
+
+- name: Define the Astra service permissions
+  ansible.builtin.set_fact:
+    astra_service_permissions:
+      - name: Astra Modify user profile attributes
+        subtree: "cn=users,cn=accounts,{{ astra_basedn }}"
+        # Same exclusion as the stock "System: Modify Users": accounts in admins stay untouchable.
+        filter: "(&(objectclass=posixaccount)(!(memberOf=cn=admins,cn=groups,cn=accounts,{{ astra_basedn }})))"
+        rights: [write]
+        attrs: >-
+          cn gecos displayname initials givenname sn mail st l postalcode c nsaccountlock
+          fascreationtime fasgithubusername fasgitlabusername fasgpgkeyid fasircnick fasisprivate faslocale
+          faspronoun fasrhbzemail fasrssurl fasstatusnote fastimezone faswebsiteurl
+      - name: Astra Modify FAS group attributes
+        subtree: "cn=groups,cn=accounts,{{ astra_basedn }}"
+        filter: "(&(objectclass=fasgroup)(!(cn=admins)))"
+        rights: [write]
+        attrs: fasurl fasmailinglist fasdiscussionurl fasircchannel
+      - name: Astra Read OTP tokens
+        subtree: "cn=otp,{{ astra_basedn }}"
+        filter: "(objectclass=ipatoken)"
+        rights: [read, search, compare]
+        # Everything except ipatokenotpkey, the token secret.
+        attrs: >-
+          objectclass ipatokenuniqueid description ipatokenowner managedby ipatokendisabled
+          ipatokennotbefore ipatokennotafter ipatokenvendor ipatokenmodel ipatokenserial
+          ipatokenotpalgorithm ipatokenotpdigits ipatokentotptimestep ipatokentotpclockoffset
+          ipatokenhotpcounter
+      - name: Astra Disable OTP tokens
+        subtree: "cn=otp,{{ astra_basedn }}"
+        filter: "(objectclass=ipatoken)"
+        rights: [write]
+        attrs: ipatokendisabled
+    astra_service_stock_privileges:
+      - User Administrators
+      - Stage User Administrators
+      - Group Administrators
+      - FAS Agreement Administrators
+
+- name: Create the Astra service permissions
+  ansible.builtin.command:
+    argv: >-
+      {{ ['ipa', 'permission-add', item.name, '--subtree=' ~ item.subtree, '--filter=' ~ item.filter]
+         + (item.rights | map('regex_replace', '^', '--right=') | list)
+         + (item.attrs.split() | map('regex_replace', '^', '--attrs=') | list) }}
+  loop: "{{ astra_service_permissions }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: astra_permission_add
+  failed_when: astra_permission_add.rc != 0 and 'already exists' not in astra_permission_add.stderr
+  changed_when: astra_permission_add.rc == 0
+
+# permission-add skips existing permissions, so converge their definition here (re-runs pick up edits).
+- name: Converge the Astra service permissions
+  ansible.builtin.command:
+    argv: >-
+      {{ ['ipa', 'permission-mod', item.name, '--subtree=' ~ item.subtree, '--filter=' ~ item.filter]
+         + (item.rights | map('regex_replace', '^', '--right=') | list)
+         + (item.attrs.split() | map('regex_replace', '^', '--attrs=') | list) }}
+  loop: "{{ astra_service_permissions }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: astra_permission_mod
+  failed_when: >-
+    astra_permission_mod.rc != 0
+    and 'no modifications to be performed' not in (astra_permission_mod.stderr | lower)
+  changed_when: astra_permission_mod.rc == 0
+
+- name: Create the Astra Service privilege
+  ansible.builtin.command: ipa privilege-add "Astra Service" --desc="Custom permissions for the Astra service account"
+  register: astra_privilege_add
+  failed_when: astra_privilege_add.rc != 0 and 'already exists' not in astra_privilege_add.stderr
+  changed_when: astra_privilege_add.rc == 0
+
+- name: Add the custom permissions to the Astra Service privilege
+  ansible.builtin.command: ipa privilege-add-permission "Astra Service" --permissions="{{ item.name }}"
+  loop: "{{ astra_service_permissions }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: astra_privilege_perm
+  failed_when: >-
+    astra_privilege_perm.rc != 0
+    and 'already a member' not in (astra_privilege_perm.stdout | lower)
+    and 'already a member' not in (astra_privilege_perm.stderr | lower)
+  changed_when: "'already a member' not in (astra_privilege_perm.stdout | lower)"
+
+- name: Create the Astra Service role
+  ansible.builtin.command: ipa role-add "Astra Service" --desc="Least-privilege role for the Astra service account"
+  register: astra_role_add
+  failed_when: astra_role_add.rc != 0 and 'already exists' not in astra_role_add.stderr
+  changed_when: astra_role_add.rc == 0
+
+- name: Add the privileges to the Astra Service role
+  ansible.builtin.command: ipa role-add-privilege "Astra Service" --privileges="{{ item }}"
+  loop: "{{ ['Astra Service'] + astra_service_stock_privileges }}"
+  register: astra_role_priv
+  failed_when: >-
+    astra_role_priv.rc != 0
+    and 'already a member' not in (astra_role_priv.stdout | lower)
+    and 'already a member' not in (astra_role_priv.stderr | lower)
+  changed_when: "'already a member' not in (astra_role_priv.stdout | lower)"
+
+- name: Put the service account in the Astra Service role
+  ansible.builtin.command: ipa role-add-member "Astra Service" --users={{ freeipa_service_user }}
+  register: astra_role_member
+  failed_when: >-
+    astra_role_member.rc != 0
+    and 'already a member' not in (astra_role_member.stdout | lower)
+    and 'already a member' not in (astra_role_member.stderr | lower)
+  changed_when: "'already a member' not in (astra_role_member.stdout | lower)"

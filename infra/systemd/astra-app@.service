@@ -14,12 +14,15 @@ EnvironmentFile=/etc/astra/astra.env
 EnvironmentFile=-/etc/astra/app-image.env
 TimeoutStartSec=600
 ExecStartPre=-/usr/bin/podman rm -f astra-app-%i
+# Podman refuses to start when a bind-mount source is missing. /etc/astra/ipa holds the optional
+# FREEIPA_CA_BUNDLE file (ca.crt), so an empty directory must always exist.
+ExecStartPre=/usr/bin/mkdir -p /etc/astra/ipa
 # /tmp is a host directory shared by both instances (not podman's per-container tmpfs): the CSV importers
 # keep an upload there between the preview and the confirm, and Caddy may send those two requests to
 # different instances. Ansible creates it (uid 10001, mode 0700) and ages out abandoned uploads.
 # Hardening: the image runs as uid 10001 on a read-only root, with no capabilities and no way to gain any. Limits sit well above the observed use (about 650 MB
 # peak per instance, two instances on an 8 GB host); --memory-swap equal to --memory disables swap.
-ExecStart=/usr/bin/podman run --rm --log-driver=journald --sdnotify=container --name astra-app-%i --read-only --cap-drop=ALL --security-opt=no-new-privileges --pids-limit=512 --memory=2g --memory-swap=2g --cpus=2 --env-file /etc/astra/astra.env -v /etc/astra/rekor-signing-key.pem:/etc/astra/rekor-signing-key.pem:ro -v /etc/astra/invoices:/etc/astra/invoices:ro -v /var/lib/astra-tmp:/tmp:z -p 127.0.0.1:800%i:8000 ${APP_IMAGE}
+ExecStart=/usr/bin/podman run --rm --log-driver=journald --sdnotify=container --name astra-app-%i --read-only --cap-drop=ALL --security-opt=no-new-privileges --pids-limit=512 --memory=2g --memory-swap=2g --cpus=2 --env-file /etc/astra/astra.env -v /etc/astra/rekor-signing-key.pem:/etc/astra/rekor-signing-key.pem:ro -v /etc/astra/invoices:/etc/astra/invoices:ro -v /etc/astra/ipa:/etc/astra/ipa:ro -v /var/lib/astra-tmp:/tmp:z -p 127.0.0.1:800%i:8000 ${APP_IMAGE}
 # Match gunicorn's default graceful_timeout so in-flight requests can finish.
 ExecStop=/usr/bin/podman stop -t 30 astra-app-%i
 Restart=always

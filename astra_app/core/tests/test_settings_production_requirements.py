@@ -11,6 +11,8 @@ _PRODUCTION_ENV = {
     "SECRET_KEY": "test-secret-key-not-insecure-37-chars",
     "ALLOWED_HOSTS": "example.com",
     "PUBLIC_BASE_URL": "https://example.com",
+    "FREEIPA_HOST": "ipa.example.org",
+    "FREEIPA_SERVICE_USER": "svc_astra",
     "FREEIPA_SERVICE_PASSWORD": "password",
     "AWS_STORAGE_BUCKET_NAME": "astra-media",
     "AWS_SNS_EVENT_TRUSTED_TOPIC_ARNS": "arn:aws:sns:us-east-1:111111111111:astra",

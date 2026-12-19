@@ -9,6 +9,8 @@ _BASE_ENV = {
     "SECRET_KEY": "test-secret-key-not-insecure-37-chars",
     "ALLOWED_HOSTS": "example.com",
     "PUBLIC_BASE_URL": "https://example.com",
+    "FREEIPA_HOST": "ipa.example.org",
+    "FREEIPA_SERVICE_USER": "svc_astra",
     "FREEIPA_SERVICE_PASSWORD": "password",
     "AWS_STORAGE_BUCKET_NAME": "astra-media",
     "AWS_SNS_EVENT_TRUSTED_TOPIC_ARNS": "arn:aws:sns:us-east-1:111111111111:astra",
@@ -21,16 +23,34 @@ _BASE_ENV = {
 }
 
 
-def _import_settings(extra_env: dict[str, str]) -> subprocess.CompletedProcess[str]:
-    """Import config.settings in a fresh interpreter and print the embargo list."""
+def _import_settings(
+    extra_env: dict[str, str | None],
+    *,
+    print_expr: str = '",".join(settings.MEMBERSHIP_EMBARGOED_COUNTRY_CODES)',
+) -> subprocess.CompletedProcess[str]:
+    """Import config.settings in a fresh interpreter and print `print_expr`.
+
+    A None value in `extra_env` removes the variable.
+    """
     env = os.environ.copy()
-    env.pop("DATABASE_URL", None)
-    env.pop("MEMBERSHIP_EMBARGOED_COUNTRY_CODES", None)
-    env.pop("FREEIPA_FILTERED_USERNAMES", None)
+    for name in (
+        "DATABASE_URL",
+        "MEMBERSHIP_EMBARGOED_COUNTRY_CODES",
+        "FREEIPA_FILTERED_USERNAMES",
+        "FREEIPA_HOST",
+        "FREEIPA_VERIFY_SSL",
+        "FREEIPA_CA_BUNDLE",
+        "FREEIPA_SERVICE_USER",
+    ):
+        env.pop(name, None)
     env.update(_BASE_ENV)
-    env.update(extra_env)
+    for name, value in extra_env.items():
+        if value is None:
+            env.pop(name, None)
+        else:
+            env[name] = value
     code = textwrap.dedent(
-        """
+        f"""
         import os
         import sys
 
@@ -38,7 +58,7 @@ def _import_settings(extra_env: dict[str, str]) -> subprocess.CompletedProcess[s
 
         import config.settings as settings
 
-        print(",".join(settings.MEMBERSHIP_EMBARGOED_COUNTRY_CODES))
+        print({print_expr})
         """
     ).strip()
     return subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, check=False)

@@ -32,6 +32,9 @@
     freeipa_host_value: "{{ freeipa_host | default('') }}"
     freeipa_private_ip_value: "{{ freeipa_private_ip | default('') }}"
     freeipa_verify_ssl_value: "{{ freeipa_verify_ssl | default(false) | bool }}"
+    # Optional controller-side path of FreeIPA's CA certificate; installed as /etc/astra/ipa/ca.crt, which
+    # astra-app@.service mounts. When set it replaces freeipa_verify_ssl.
+    freeipa_ca_cert_file_value: "{{ freeipa_ca_cert_file | default('') }}"
     freeipa_service_user_value: "{{ freeipa_service_user | default('') }}"
     freeipa_service_password_value: "{{ freeipa_service_password | default('') }}"
     secret_key_value: "{{ secret_key | default('') }}"
@@ -119,6 +122,8 @@
         # Holds payment-details.txt for sponsorship invoices; created by hand so
         # bank details never pass through the repo or the app.
         - /etc/astra/invoices
+        # Holds FreeIPA's CA certificate (ca.crt); a directory so the unit can always mount it.
+        - /etc/astra/ipa
         - /etc/astra/caddy-tls
         # Caddy runs as root without DAC_OVERRIDE (see astra-caddy.service), so root must own it.
         - /var/lib/caddy
@@ -405,7 +410,8 @@
         that:
           - freeipa_service_password_value | length > 0
           - freeipa_service_user_value | length > 0
-        fail_msg: "FreeIPA is configured but FREEIPA_SERVICE_USER or FREEIPA_SERVICE_PASSWORD is missing."
+          - freeipa_service_user_value != 'admin'
+        fail_msg: "FreeIPA is configured but FREEIPA_SERVICE_USER (not admin) or FREEIPA_SERVICE_PASSWORD is missing."
       no_log: true
       when: freeipa_host_value | length > 0
 
@@ -424,6 +430,25 @@
         line: "FREEIPA_VERIFY_SSL={{ '1' if freeipa_verify_ssl_value else '0' }}"
       notify: Restart astra apps
       when: freeipa_host_value | length > 0
+
+    # Optional: with FreeIPA's own CA installed, Astra verifies against it (it overrides FREEIPA_VERIFY_SSL).
+    - name: Ensure FreeIPA's CA certificate is installed
+      ansible.builtin.copy:
+        src: "{{ freeipa_ca_cert_file_value }}"
+        dest: /etc/astra/ipa/ca.crt
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart astra apps
+      when: freeipa_ca_cert_file_value | length > 0
+
+    - name: Ensure FREEIPA_CA_BUNDLE is set
+      ansible.builtin.lineinfile:
+        path: /etc/astra/astra.env
+        regexp: '^FREEIPA_CA_BUNDLE='
+        line: "FREEIPA_CA_BUNDLE=/etc/astra/ipa/ca.crt"
+      notify: Restart astra apps
+      when: freeipa_ca_cert_file_value | length > 0
 
     - name: Ensure FREEIPA_SERVICE_USER is set
       ansible.builtin.lineinfile:
