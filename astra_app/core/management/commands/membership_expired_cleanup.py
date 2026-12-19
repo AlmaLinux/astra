@@ -1,4 +1,3 @@
-import datetime
 import logging
 from typing import override
 
@@ -8,11 +7,7 @@ from django.utils import timezone
 
 from core import signals as astra_signals
 from core.freeipa.user import FreeIPAUser
-from core.membership import (
-    FreeIPAMissingUserPolicy,
-    memberships_with_open_request,
-    revoke_membership_group_access,
-)
+from core.membership import FreeIPAMissingUserPolicy, revoke_membership_group_access
 from core.membership_notifications import (
     log_membership_notification_outcome,
     send_membership_notification,
@@ -48,16 +43,15 @@ class Command(BaseCommand):
             dry_run,
         )
 
-        expired = Membership.objects.select_related("target_organization", "membership_type").filter(expires_at__lte=now)
+        # A membership with an open request is not lapsed: it is left untouched (its expires_at
+        # stays the real term end) until the request is decided.
+        expired = Membership.objects.with_renewal_pending().filter(renewal_pending=False, expires_at__lte=now).select_related("target_organization", "membership_type")
         expired_membership_rows = list(
             expired.filter(target_organization__isnull=True).order_by("target_username", "membership_type_id")
         )
         expired_sponsorship_rows = list(
             expired.filter(target_organization__isnull=False).order_by("target_organization_id", "membership_type_id")
         )
-        with_open_request = memberships_with_open_request([*expired_membership_rows, *expired_sponsorship_rows])
-        # Memberships with an open request get a day's grace so the request can still be decided.
-        preserved_expires_at = now + datetime.timedelta(days=1)
 
         removed = 0
         emailed = 0
@@ -69,18 +63,6 @@ class Command(BaseCommand):
         sponsorship_failed = 0
 
         for membership in expired_membership_rows:
-            if membership.pk in with_open_request:
-                logger.info(
-                    "membership_expired_cleanup: skipped expired membership user=%s membership_category=%s due to open membership request; preserving through %s",
-                    membership.target_username,
-                    membership.membership_type.category_id,
-                    preserved_expires_at,
-                )
-                if not dry_run:
-                    membership.expires_at = preserved_expires_at
-                    membership.save(update_fields=["expires_at"])
-                continue
-
             fu = FreeIPAUser.get(membership.target_username, respect_privacy=False)
             logger.info(
                 "membership_expired_cleanup: processing expired membership user=%s membership_type=%s",
@@ -172,18 +154,6 @@ class Command(BaseCommand):
             if org is None:
                 continue
             membership_type = sponsorship.membership_type
-            if sponsorship.pk in with_open_request:
-                logger.info(
-                    "membership_expired_cleanup: skipped expired sponsorship org_id=%s membership_category=%s due to open membership request; preserving through %s",
-                    org.pk,
-                    membership_type.category_id,
-                    preserved_expires_at,
-                )
-                if not dry_run:
-                    sponsorship.expires_at = preserved_expires_at
-                    sponsorship.save(update_fields=["expires_at"])
-                continue
-
             group_cn = membership_type.group_cn
             rep_username = org.representative
 

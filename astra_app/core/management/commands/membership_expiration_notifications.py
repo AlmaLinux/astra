@@ -61,23 +61,9 @@ class Command(BaseCommand):
                 due_memberships.append((membership, days_until))
                 continue
 
+            # The open request holds the membership in force past its term end by itself.
             target = membership.target_username or f"org={membership.target_organization_id}"
             category_id = membership.membership_type.category_id
-            if days_until == 1:
-                if dry_run:
-                    logger.info(
-                        "[dry-run] Would extend expiration for %s/%s by 1 day due to open membership request.",
-                        target,
-                        category_id,
-                    )
-                else:
-                    membership.expires_at = membership.expires_at + datetime.timedelta(days=1)
-                    membership.save(update_fields=["expires_at"])
-                    logger.info(
-                        "Extended expiration for %s/%s by 1 day due to open membership request.",
-                        target,
-                        category_id,
-                    )
             logger.info("Skipped expiring-soon email for %s; open membership request exists for %s.", target, category_id)
 
         for membership, days_until in due_memberships:

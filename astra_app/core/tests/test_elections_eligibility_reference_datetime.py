@@ -5,7 +5,7 @@ from unittest.mock import patch
 from django.test import TestCase, override_settings
 
 from core.elections_eligibility import eligible_voters_from_memberships
-from core.models import Election, Membership, MembershipLog, MembershipType
+from core.models import Election, Membership, MembershipLog, MembershipRequest, MembershipType
 from core.tests.utils_test_data import ensure_core_categories
 
 
@@ -113,6 +113,47 @@ class ElectionEligibilityReferenceDatetimeTests(TestCase):
         eligible = eligible_voters_from_memberships(election=election)
 
         self.assertEqual([v.username for v in eligible], [])
+
+    def test_member_past_term_end_votes_only_while_a_renewal_request_is_open(self) -> None:
+        now = datetime.datetime(2026, 1, 20, 12, 0, 0, tzinfo=datetime.UTC)
+        election = Election.objects.create(
+            name="Held eligibility election",
+            description="",
+            start_datetime=now,
+            end_datetime=now + datetime.timedelta(days=10),
+            number_of_seats=1,
+            status=Election.Status.open,
+        )
+        voter_type = MembershipType.objects.create(
+            code="voter-held",
+            name="Voter Held",
+            votes=1,
+            category_id="individual",
+            enabled=True,
+        )
+        # Term ended long ago and the cleanup left the row alone: nothing extended it.
+        Membership.objects.create(
+            target_username="alice",
+            membership_type=voter_type,
+            created_at=now - datetime.timedelta(days=400),
+            expires_at=now - datetime.timedelta(days=200),
+        )
+
+        def voters() -> list[str]:
+            return [v.username for v in eligible_voters_from_memberships(election=election, require_fresh=True)]
+
+        self.assertEqual(voters(), [])
+
+        renewal = MembershipRequest.objects.create(
+            requested_username="alice",
+            membership_type=voter_type,
+            status=MembershipRequest.Status.on_hold,
+        )
+        self.assertEqual(voters(), ["alice"])
+
+        renewal.status = MembershipRequest.Status.rejected
+        renewal.save(update_fields=["status"])
+        self.assertEqual(voters(), [])
 
 
 @override_settings(ELECTION_ELIGIBILITY_MIN_MEMBERSHIP_AGE_DAYS=1)

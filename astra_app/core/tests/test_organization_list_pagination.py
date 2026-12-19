@@ -752,6 +752,8 @@ class OrganizationListPaginationTests(TestCase):
             large_counts,
             "Membership review query families should remain constant across small and large organization sets.",
         )
-        self.assertLessEqual(small_counts[0], 2)
+        # Counts statements that mention the table: each active-membership query also embeds the
+        # open-request subquery, on top of the two request queries proper.
+        self.assertLessEqual(small_counts[0], 5)
         self.assertLessEqual(small_counts[1], 1)
         self.assertLessEqual(small_counts[2], 3)

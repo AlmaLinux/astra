@@ -99,9 +99,17 @@ def _membership_is_old_enough(*, created_at: datetime.datetime | None, cutoff: d
     return created_at_utc_day <= cutoff
 
 
+def _in_force_at(membership: Membership, *, reference_datetime: datetime.datetime) -> bool:
+    """Unexpired at the reference time, or lapsed with a renewal request still undecided.
+
+    A first-ever request has no membership row, so it never makes anyone eligible.
+    """
+    return membership.expires_at > reference_datetime or membership.renewal_pending
+
+
 def _counts_at(membership: Membership, *, reference_datetime: datetime.datetime, cutoff: datetime.datetime) -> bool:
     """Whether a vote-bearing membership contributes its votes to an election at this reference time."""
-    return membership.expires_at > reference_datetime and _membership_is_old_enough(
+    return _in_force_at(membership, reference_datetime=reference_datetime) and _membership_is_old_enough(
         created_at=membership.created_at,
         cutoff=cutoff,
     )
@@ -116,7 +124,8 @@ def _vote_bearing_memberships(*, username: str | None = None) -> Iterator[tuple[
     the result to one voter.
     """
     memberships = (
-        Membership.objects.select_related("membership_type", "target_organization")
+        Membership.objects.with_renewal_pending()
+        .select_related("membership_type", "target_organization")
         .filter(membership_type__enabled=True, membership_type__votes__gt=0)
         .order_by(
             "membership_type__category__sort_order",
@@ -164,7 +173,7 @@ def _compute_eligibility_facts_by_username(*, election: Election) -> dict[str, E
         if username not in term_start_by_username or start_at < term_start_by_username[username]:
             term_start_by_username[username] = start_at
 
-        if membership.expires_at > reference_datetime:
+        if _in_force_at(membership, reference_datetime=reference_datetime):
             has_active_vote_eligible_at_reference.add(username)
 
         if _counts_at(membership, reference_datetime=reference_datetime, cutoff=cutoff):

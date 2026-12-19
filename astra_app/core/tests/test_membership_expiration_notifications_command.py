@@ -179,7 +179,7 @@ class MembershipExpirationNotificationsCommandTests(TestCase):
             ).exists()
         )
 
-    def test_command_extends_membership_by_one_day_when_expiring_tomorrow_and_active_request_exists_for_same_type(
+    def test_command_leaves_expiry_alone_when_expiring_tomorrow_and_active_request_exists_for_same_type(
         self,
     ) -> None:
         MembershipType.objects.update_or_create(
@@ -230,7 +230,7 @@ class MembershipExpirationNotificationsCommandTests(TestCase):
                 call_command("membership_expiration_notifications")
 
         membership = Membership.objects.get(target_username="alice", membership_type_id="individual")
-        self.assertEqual(membership.expires_at, expires_at_utc + datetime.timedelta(days=1))
+        self.assertEqual(membership.expires_at, expires_at_utc)
 
         from post_office.models import Email
 
@@ -300,7 +300,7 @@ class MembershipExpirationNotificationsCommandTests(TestCase):
             ).exists()
         )
 
-    def test_command_extends_membership_by_one_day_when_expiring_tomorrow_and_active_request_exists_for_different_type_in_same_category(
+    def test_command_leaves_expiry_alone_when_expiring_tomorrow_and_active_request_exists_for_different_type_in_same_category(
         self,
     ) -> None:
         MembershipType.objects.update_or_create(
@@ -361,7 +361,7 @@ class MembershipExpirationNotificationsCommandTests(TestCase):
                 call_command("membership_expiration_notifications")
 
         membership = Membership.objects.get(target_username="alice", membership_type_id="individual")
-        self.assertEqual(membership.expires_at, expires_at_utc + datetime.timedelta(days=1))
+        self.assertEqual(membership.expires_at, expires_at_utc)
 
         from post_office.models import Email
 
@@ -664,7 +664,7 @@ class MembershipExpirationNotificationsCommandTests(TestCase):
         self.assertEqual((email.headers or {}).get("Reply-To"), settings.MEMBERSHIP_COMMITTEE_EMAIL)
         self.assertIn("/organization/", ctx.get("extend_url", ""))
 
-    def test_command_extends_org_sponsorship_by_one_day_when_expiring_tomorrow_and_active_request_exists_for_same_type(
+    def test_command_leaves_org_sponsorship_expiry_alone_when_expiring_tomorrow_and_active_request_exists_for_same_type(
         self,
     ) -> None:
         membership_type, _ = MembershipType.objects.update_or_create(
@@ -721,7 +721,7 @@ class MembershipExpirationNotificationsCommandTests(TestCase):
             target_organization=organization,
             membership_type=membership_type,
         )
-        self.assertEqual(sponsorship.expires_at, expires_at_utc + datetime.timedelta(days=1))
+        self.assertEqual(sponsorship.expires_at, expires_at_utc)
 
         from post_office.models import Email
 
@@ -799,7 +799,7 @@ class MembershipExpirationNotificationsCommandTests(TestCase):
             ).exists()
         )
 
-    def test_command_extends_org_sponsorship_by_one_day_when_expiring_tomorrow_and_active_request_exists_for_different_type_in_same_category(
+    def test_command_leaves_org_sponsorship_expiry_alone_when_expiring_tomorrow_and_active_request_exists_for_different_type_in_same_category(
         self,
     ) -> None:
         membership_type, _ = MembershipType.objects.update_or_create(
@@ -866,7 +866,7 @@ class MembershipExpirationNotificationsCommandTests(TestCase):
             target_organization=organization,
             membership_type=membership_type,
         )
-        self.assertEqual(sponsorship.expires_at, expires_at_utc + datetime.timedelta(days=1))
+        self.assertEqual(sponsorship.expires_at, expires_at_utc)
 
         from post_office.models import Email
 

@@ -287,12 +287,14 @@ class MembershipExpiredCleanupCommandTests(TestCase):
                 patch("core.signals.membership_expired.send", autospec=True) as membership_expired_send_mock,
             ):
                 call_command("membership_expired_cleanup")
+                call_command("membership_expired_cleanup")
 
         self.assertTrue(
             Membership.objects.filter(target_username="alice", membership_type_id="individual").exists()
         )
         membership = Membership.objects.get(target_username="alice", membership_type_id="individual")
-        self.assertGreater(membership.expires_at, frozen_now)
+        # The hold is computed, so repeated runs never move the real term end.
+        self.assertEqual(membership.expires_at, expired_at)
         self.assertTrue(
             Membership.objects.active(at=frozen_now).filter(
                 target_username="alice",
@@ -514,7 +516,7 @@ class MembershipExpiredCleanupCommandTests(TestCase):
 
         self.assertTrue(Membership.objects.filter(target_organization=org, membership_type=membership_type).exists())
         sponsorship = Membership.objects.get(target_organization=org, membership_type=membership_type)
-        self.assertGreater(sponsorship.expires_at, frozen_now)
+        self.assertEqual(sponsorship.expires_at, frozen_now - datetime.timedelta(days=1))
         self.assertTrue(
             Membership.objects.active(at=frozen_now).filter(
                 target_organization=org,
@@ -834,3 +836,82 @@ class SponsorshipExpiredMattermostTests(TestCase):
         )
 
         self._run().assert_not_called()
+
+
+class MembershipExpiredCleanupHoldAndRaceTests(TestCase):
+    """An open request holds a lapsed membership for as long as it is undecided; rows renewed mid-run survive."""
+
+    frozen_now = datetime.datetime(2026, 1, 1, 12, tzinfo=datetime.UTC)
+
+    def setUp(self) -> None:
+        MembershipTypeCategory.objects.update_or_create(
+            pk="individual", defaults={"is_individual": True, "is_organization": False, "sort_order": 0}
+        )
+        self.individual, _ = MembershipType.objects.update_or_create(
+            code="individual",
+            defaults={"name": "Individual", "group_cn": "almalinux-individual", "category_id": "individual", "enabled": True},
+        )
+        self.associate, _ = MembershipType.objects.update_or_create(
+            code="associate",
+            defaults={"name": "Associate", "group_cn": "almalinux-associate", "category_id": "individual", "enabled": True},
+        )
+        EmailTemplate.objects.update_or_create(
+            name=settings.MEMBERSHIP_EXPIRED_EMAIL_TEMPLATE_NAME,
+            defaults={"subject": "Expired", "content": "Expired", "html_content": "Expired"},
+        )
+        self.expired_at = self.frozen_now - datetime.timedelta(days=1)
+
+    @staticmethod
+    def _freeipa_user(username: str) -> FreeIPAUser:
+        return FreeIPAUser(
+            username,
+            {"uid": [username], "mail": [f"{username}@example.com"], "fasTimezone": ["UTC"], "memberof_group": []},
+        )
+
+    def _run(self, *, while_handling_alice=None) -> tuple[Mock, Mock]:
+        """Run the command; *while_handling_alice* runs when the FreeIPA lookup reaches alice, mid-run."""
+
+        def get_user(username: str, **kwargs) -> FreeIPAUser:
+            if username == "alice" and while_handling_alice is not None:
+                while_handling_alice()
+            return self._freeipa_user(username)
+
+        with (
+            patch("django.utils.timezone.now", return_value=self.frozen_now),
+            patch("core.freeipa.user.FreeIPAUser.get", side_effect=get_user),
+            patch(
+                "core.management.commands.membership_expired_cleanup.revoke_membership_group_access",
+                return_value=True,
+            ) as revoke_mock,
+            patch(
+                "core.management.commands.membership_expired_cleanup.send_membership_notification",
+                return_value=True,
+            ) as email_mock,
+        ):
+            call_command("membership_expired_cleanup")
+        return revoke_mock, email_mock
+
+    def _revoked_usernames(self, revoke_mock: Mock) -> list[str]:
+        return [call.args[0].target_username for call in revoke_mock.call_args_list]
+
+    def test_open_request_holds_membership_with_no_time_limit_until_decided(self) -> None:
+        long_ago = self.frozen_now - datetime.timedelta(days=400)
+        membership = Membership.objects.create(
+            target_username="alice", membership_type=self.individual, expires_at=long_ago
+        )
+        request = MembershipRequest.objects.create(
+            requested_username="alice", membership_type=self.associate, status=MembershipRequest.Status.on_hold
+        )
+
+        revoke_mock, _ = self._run()
+
+        revoke_mock.assert_not_called()
+        membership.refresh_from_db()
+        self.assertEqual(membership.expires_at, long_ago)
+
+        request.status = MembershipRequest.Status.rejected
+        request.save(update_fields=["status"])
+        self._run()
+
+        self.assertFalse(Membership.objects.filter(pk=membership.pk).exists())
+

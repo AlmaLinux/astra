@@ -729,8 +729,8 @@ class PendingRenewal:
 def last_term_log(*, organization: Organization, category_id: str) -> MembershipLog | None:
     """The organization's latest log entry setting a term in the category.
 
-    Its expiry is the real term end: the grace hold for an open request moves only
-    Membership.expires_at, and an expired membership's row is deleted.
+    Its expiry is the real term end, also for a lapsed membership an open request keeps
+    in force, and for one whose row the cleanup has already deleted.
     """
     return (
         MembershipLog.objects.filter(

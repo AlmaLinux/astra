@@ -531,14 +531,35 @@ class MirrorMembershipValidation(models.Model):
 
 
 
+def _has_open_renewal_request() -> models.Exists:
+    """Whether the membership's target has an undecided request (any state) in the membership's category.
+
+    A member must never lose a membership while the committee has not decided their
+    request, however long that takes, so such a membership stays in force past its
+    real term end (``expires_at``, which is never moved for this).
+    """
+    return models.Exists(
+        MembershipRequest.objects.open().filter(
+            Q(requested_organization__isnull=True, requested_username=models.OuterRef("target_username"))
+            | Q(requested_organization_id=models.OuterRef("target_organization_id")),
+            membership_type__category_id=models.OuterRef("membership_type__category_id"),
+        )
+    )
+
+
 class MembershipQuerySet(models.QuerySet["Membership"]):
     def active(
         self,
         *,
         at: datetime.datetime | None = None,
     ) -> MembershipQuerySet:
+        """Memberships in force: unexpired at *at* (default now), or held by an open request."""
         reference = timezone.now() if at is None else at
-        return self.filter(expires_at__gt=reference)
+        return self.filter(Q(expires_at__gt=reference) | _has_open_renewal_request())
+
+    def with_renewal_pending(self) -> MembershipQuerySet:
+        """Annotate ``renewal_pending``: the same open-request test that keeps a lapsed membership in :meth:`active`."""
+        return self.annotate(renewal_pending=_has_open_renewal_request())
 
     def ordered_for_display(self) -> MembershipQuerySet:
         """Sponsorships first, then mirrors, then the rest in their category and tier order."""
