@@ -38,6 +38,7 @@ from tablib import Dataset
 
 from core.account_deletion import (
     ACCOUNT_DELETION_STATUS_EVENT_KEYS,
+    delete_account,
     execute_account_deletion_request,
     get_account_deletion_blockers,
     schedule_account_deletion_signal,
@@ -1182,6 +1183,11 @@ class IPAUserAdmin(FreeIPAModelAdmin):
     change_form_template = "admin/core/ipauser/change_form.html"
     change_list_template = "admin/core/ipauser/change_list.html"
     freeipa_directory_search_cache_ttl_seconds = 30
+
+    @override
+    def delete_model(self, request, obj) -> None:
+        # Same path as self-service deletion so memberships and grants never outlive the account.
+        delete_account(self._object_key(obj), actor_username=get_username(request))
 
     @override
     def get_queryset(self, request):

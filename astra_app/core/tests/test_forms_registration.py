@@ -1,13 +1,15 @@
 
 from unittest.mock import patch
 
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, TestCase
 
 from core.forms_registration import PasswordSetForm, RegistrationForm
 from core.forms_security import PasswordConfirmationMixin, make_password_confirmation_field, make_password_field
+from core.models import AccountDeletionRequest, MembershipLog, MembershipRequest, MembershipType
+from core.tests.utils_test_data import ensure_core_categories
 
 
-class RegistrationFormValidationTests(SimpleTestCase):
+class RegistrationFormValidationTests(TestCase):
     def test_names_reject_characters_that_make_lures(self):
         # Names are echoed in the validation mail sent to the address the registrant picks.
         for field in ("first_name", "last_name"):
@@ -142,6 +144,61 @@ class RegistrationFormValidationTests(SimpleTestCase):
             self.assertTrue(form.is_valid(), form.errors)
 
         detect_hate_speech.assert_not_called()
+
+    def _unavailable_errors(self, username: str) -> list[str]:
+        form = RegistrationForm(
+            data={
+                "username": username,
+                "first_name": "Alice",
+                "last_name": "User",
+                "email": "alice@example.com",
+                "over_16": "on",
+            }
+        )
+        self.assertFalse(form.is_valid())
+        return form.errors["username"]
+
+    def test_username_with_completed_deletion_is_unavailable(self):
+        AccountDeletionRequest.objects.create(
+            username="oldalice",
+            status=AccountDeletionRequest.Status.completed,
+            reason_category=AccountDeletionRequest.ReasonCategory.privacy,
+        )
+
+        self.assertEqual(self._unavailable_errors("oldalice"), ["This username is not available."])
+
+    def test_username_with_membership_log_is_unavailable(self):
+        ensure_core_categories()
+        membership_type = MembershipType.objects.get(code="individual")
+        MembershipLog.create_for_approval(
+            actor_username="reviewer", membership_type=membership_type, target_username="oldalice"
+        )
+
+        self.assertEqual(self._unavailable_errors("oldalice"), ["This username is not available."])
+
+    def test_username_with_membership_request_is_unavailable(self):
+        ensure_core_categories()
+        MembershipRequest.objects.create(requested_username="oldalice", membership_type_id="individual")
+
+        self.assertEqual(self._unavailable_errors("oldalice"), ["This username is not available."])
+
+    def test_username_with_only_a_pending_deletion_is_still_available(self):
+        AccountDeletionRequest.objects.create(
+            username="oldalice",
+            status=AccountDeletionRequest.Status.pending_review,
+            reason_category=AccountDeletionRequest.ReasonCategory.privacy,
+        )
+        form = RegistrationForm(
+            data={
+                "username": "oldalice",
+                "first_name": "Alice",
+                "last_name": "User",
+                "email": "alice@example.com",
+                "over_16": "on",
+            }
+        )
+
+        self.assertTrue(form.is_valid(), form.errors)
 
 
 class PasswordSetFormConsolidationTests(SimpleTestCase):

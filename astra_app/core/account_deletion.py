@@ -5,8 +5,17 @@ from django.utils import timezone
 from python_freeipa import exceptions
 
 from core.freeipa.user import FreeIPAUser
+from core.membership import terminate_membership
+from core.membership_notes import CUSTOS
 from core.membership_request_workflow import ignore_open_membership_requests_for_target
-from core.models import AccountDeletionRequest, Election, Organization, VotingCredential
+from core.models import (
+    AccountDeletionRequest,
+    Election,
+    FreeIPAPermissionGrant,
+    Membership,
+    Organization,
+    VotingCredential,
+)
 from core.signals import CANONICAL_SIGNALS, send_on_commit
 
 logger = logging.getLogger(__name__)
@@ -65,12 +74,13 @@ def invalidate_sessions_for_freeipa_username(username: str) -> int:
     return invalidated
 
 
-def execute_account_deletion_request(
-    account_deletion_request: AccountDeletionRequest,
-    *,
-    actor_username: str | None = None,
-) -> int:
-    username = account_deletion_request.username
+def delete_account(username: str, *, actor_username: str | None = None) -> int:
+    """Delete a FreeIPA account and end everything Astra keyed to its username.
+
+    The single deletion path (self-service requests and the user admin). Memberships and
+    user-level permission grants are keyed by the username string, so they must not outlive
+    the account. Returns the number of sessions invalidated.
+    """
     blocker_codes, warnings = get_account_deletion_blockers(username)
     if blocker_codes:
         raise RuntimeError(" ".join(warnings) or f"Manual review required: {', '.join(blocker_codes)}")
@@ -79,14 +89,21 @@ def execute_account_deletion_request(
     # directory error cannot leave a deleted account with an active session.
     invalidated_sessions = invalidate_sessions_for_freeipa_username(username)
 
+    # Terminate before deleting the account: a failed FreeIPA revoke must leave the account
+    # (and the retryable request) in place rather than a membership with no owner.
+    for membership in Membership.objects.filter(target_username=username):
+        if terminate_membership(membership=membership, actor_username=actor_username or CUSTOS) is None:
+            raise RuntimeError(f"Could not revoke the {membership.membership_type.code} membership of {username}.")
+
+    FreeIPAPermissionGrant.objects.filter(
+        principal_type=FreeIPAPermissionGrant.PrincipalType.user,
+        principal_name=username,
+    ).delete()
+
     try:
         FreeIPAUser(username, {"uid": [username]}).delete()
     except exceptions.NotFound:
-        logger.info(
-            "Account deletion target already absent username=%s request_id=%s",
-            username,
-            account_deletion_request.pk,
-        )
+        logger.info("Account deletion target already absent username=%s", username)
 
     ignore_open_membership_requests_for_target(
         username=username,
@@ -94,6 +111,14 @@ def execute_account_deletion_request(
     )
 
     return invalidated_sessions
+
+
+def execute_account_deletion_request(
+    account_deletion_request: AccountDeletionRequest,
+    *,
+    actor_username: str | None = None,
+) -> int:
+    return delete_account(account_deletion_request.username, actor_username=actor_username)
 
 
 def schedule_account_deletion_signal(

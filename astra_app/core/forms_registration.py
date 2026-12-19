@@ -4,6 +4,7 @@ from django.utils.safestring import mark_safe
 
 from core.forms_base import StyledForm, validate_person_name
 from core.forms_security import PasswordConfirmationMixin, make_password_confirmation_field, make_password_field
+from core.models import AccountDeletionRequest, MembershipLog, MembershipRequest
 from core.profanity import validate_no_profanity_or_hate_speech
 from core.views_utils import _normalize_str
 
@@ -58,6 +59,15 @@ class RegistrationForm(StyledForm):
             raise forms.ValidationError("Mixed case is not allowed; use lowercase.")
         if username in _RESERVED_USERNAMES:
             raise forms.ValidationError("This username is reserved.")
+        # Memberships, grants and request history are keyed by username, so a name that
+        # ever held any must not be re-registered. Deliberately generic: it must not reveal
+        # that an account used to exist.
+        if (
+            AccountDeletionRequest.objects.filter(username=username, status=AccountDeletionRequest.Status.completed).exists()
+            or MembershipLog.objects.filter(target_username=username).exists()
+            or MembershipRequest.objects.filter(requested_username=username).exists()
+        ):
+            raise forms.ValidationError("This username is not available.")
         return validate_no_profanity_or_hate_speech(username, field_label="Username")
 
     def clean_email(self) -> str:

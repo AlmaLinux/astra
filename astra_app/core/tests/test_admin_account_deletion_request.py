@@ -3,10 +3,11 @@ import re
 from unittest.mock import call, patch
 
 from django.conf import settings
+from django.contrib import admin
 from django.contrib.admin.models import CHANGE, LogEntry
 from django.contrib.sessions.backends.db import SessionStore
 from django.contrib.sessions.models import Session
-from django.test import TestCase
+from django.test import RequestFactory, TestCase
 from django.urls import reverse
 from django.utils import timezone
 from python_freeipa import exceptions
@@ -17,7 +18,18 @@ from core.account_deletion import (
     invalidate_sessions_for_freeipa_username,
 )
 from core.freeipa.user import FreeIPAUser
-from core.models import AccountDeletionRequest, Election, Organization, VotingCredential
+from core.membership import FreeIPAGroupRemovalOutcome
+from core.models import (
+    AccountDeletionRequest,
+    Election,
+    FreeIPAPermissionGrant,
+    IPAUser,
+    Membership,
+    MembershipLog,
+    MembershipType,
+    Organization,
+    VotingCredential,
+)
 from core.tests.utils_test_data import ensure_core_categories, login_as_freeipa, patch_freeipa_users
 
 
@@ -1159,3 +1171,108 @@ class AdminAccountDeletionRequestTests(TestCase):
         self.assertTrue(any("Pending review -> Approved" in message for message in change_messages))
         self.assertTrue(any("Deletion execution failed after FreeIPA delete" in message for message in change_messages))
         self.assertTrue(any("Approved -> Completed" in message for message in change_messages))
+
+
+class AccountDeletionEndsHeldAccessTests(TestCase):
+    """Deleting an account must end what the username held, so a later holder of the name inherits nothing."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        ensure_core_categories()
+        membership_type = MembershipType.objects.get(code="individual")
+        MembershipLog.create_for_approval(
+            actor_username="reviewer",
+            membership_type=membership_type,
+            target_username="bob",
+        )
+        self.assertTrue(Membership.objects.filter(target_username="bob").exists())
+        for principal_type in FreeIPAPermissionGrant.PrincipalType:
+            FreeIPAPermissionGrant.objects.create(
+                permission="astra.add_membership",
+                principal_type=principal_type,
+                principal_name="bob",
+            )
+
+    def _admin_request(self):
+        request = RequestFactory().post("/")
+        request.session = {"_freeipa_username": "alice"}
+        return request
+
+    def _approved_request(self) -> AccountDeletionRequest:
+        return AccountDeletionRequest.objects.create(
+            username="bob",
+            status=AccountDeletionRequest.Status.approved,
+            reason_category=AccountDeletionRequest.ReasonCategory.privacy,
+            manual_review_required=False,
+            blocker_codes=[],
+        )
+
+    def _assert_access_ended(self) -> None:
+        self.assertFalse(Membership.objects.filter(target_username="bob").exists())
+        self.assertTrue(
+            MembershipLog.objects.filter(target_username="bob", action=MembershipLog.Action.terminated).exists()
+        )
+        user_type = FreeIPAPermissionGrant.PrincipalType.user
+        self.assertFalse(
+            FreeIPAPermissionGrant.objects.filter(principal_type=user_type, principal_name="bob").exists()
+        )
+        # A group that happens to share the name is a different principal.
+        self.assertTrue(
+            FreeIPAPermissionGrant.objects.filter(
+                principal_type=FreeIPAPermissionGrant.PrincipalType.group, principal_name="bob"
+            ).exists()
+        )
+
+    def test_execute_account_deletion_request_ends_memberships_and_user_grants(self) -> None:
+        with (
+            patch("core.account_deletion.FreeIPAUser.delete", autospec=True, return_value=None),
+            patch(
+                "core.membership.remove_user_from_group_if_present",
+                return_value=FreeIPAGroupRemovalOutcome.removed,
+            ),
+        ):
+            execute_account_deletion_request(self._approved_request())
+
+        self._assert_access_ended()
+
+    def test_execute_account_deletion_request_keeps_account_when_membership_revoke_fails(self) -> None:
+        with (
+            patch("core.account_deletion.FreeIPAUser.delete", autospec=True) as delete_mock,
+            patch(
+                "core.membership.remove_user_from_group_if_present",
+                return_value=FreeIPAGroupRemovalOutcome.failed,
+            ),
+            self.assertRaises(RuntimeError),
+        ):
+            execute_account_deletion_request(self._approved_request())
+
+        delete_mock.assert_not_called()
+        self.assertTrue(Membership.objects.filter(target_username="bob").exists())
+
+    def test_ipa_user_admin_delete_model_ends_memberships_and_user_grants(self) -> None:
+        model_admin = admin.site._registry[IPAUser]
+
+        with (
+            patch("core.account_deletion.FreeIPAUser.delete", autospec=True, return_value=None) as delete_mock,
+            patch(
+                "core.membership.remove_user_from_group_if_present",
+                return_value=FreeIPAGroupRemovalOutcome.removed,
+            ),
+        ):
+            model_admin.delete_model(self._admin_request(), IPAUser(username="bob"))
+
+        delete_mock.assert_called_once()
+        self._assert_access_ended()
+
+    def test_ipa_user_admin_delete_model_refuses_blocked_account(self) -> None:
+        Organization.objects.create(name="Example Org", representative="bob")
+        model_admin = admin.site._registry[IPAUser]
+
+        with (
+            patch("core.account_deletion.FreeIPAUser.delete", autospec=True) as delete_mock,
+            self.assertRaisesRegex(RuntimeError, "organization representative"),
+        ):
+            model_admin.delete_model(self._admin_request(), IPAUser(username="bob"))
+
+        delete_mock.assert_not_called()
+        self.assertTrue(Membership.objects.filter(target_username="bob").exists())
