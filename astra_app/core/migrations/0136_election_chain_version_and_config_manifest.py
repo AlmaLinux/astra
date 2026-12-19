@@ -3,7 +3,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("core", "0134_auditlogentry_rekor_failure_count_and_single_quorum"),
+        ("core", "0135_scrub_email_context"),
     ]
 
     operations = [
