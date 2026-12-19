@@ -51,4 +51,12 @@ describe("MembershipMinutesPage", () => {
     const today = new Date().toISOString().slice(0, 10);
     expect(wrapper.get<HTMLInputElement>("#minutes-end").element.value).toBe(today);
   });
+
+  it("labels the date range controls", () => {
+    vi.stubGlobal("fetch", vi.fn());
+    const wrapper = mount(MembershipMinutesPage, { props: { bootstrap } });
+
+    expect(wrapper.get("label[for='minutes-start']").text()).toBe("Start date");
+    expect(wrapper.get("label[for='minutes-end']").text()).toBe("End date");
+  });
 });

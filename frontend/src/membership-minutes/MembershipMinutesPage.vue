@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 
+import FormField from "../shared/components/FormField.vue";
 import { formatDateInputValue, shiftIsoDay } from "../shared/dateFormatting";
 import { errorMessage, getJson } from "../shared/http";
 import { buildRouteUrl, readRouteParams, syncHistory } from "../shared/routeQuery";
@@ -107,14 +108,12 @@ async function copyMinutes(): Promise<void> {
           and can be copied straight into the minutes document.
         </p>
         <div class="row gx-2 align-items-end">
-          <div class="mb-3 col-sm-4 col-md-3">
-            <label for="minutes-start" class="form-label">Start date</label>
+          <FormField class="col-sm-4 col-md-3" label="Start date" input-id="minutes-start">
             <input id="minutes-start" v-model="startDate" type="date" class="form-control" :max="endDate" />
-          </div>
-          <div class="mb-3 col-sm-4 col-md-3">
-            <label for="minutes-end" class="form-label">End date</label>
+          </FormField>
+          <FormField class="col-sm-4 col-md-3" label="End date" input-id="minutes-end">
             <input id="minutes-end" v-model="endDate" type="date" class="form-control" :min="startDate" :max="today" />
-          </div>
+          </FormField>
           <div class="mb-3 col-sm-4 col-md-3">
             <button type="button" class="btn btn-primary" :disabled="!canSubmit" @click="generate">
               <span v-if="isLoading">Generating…</span>
