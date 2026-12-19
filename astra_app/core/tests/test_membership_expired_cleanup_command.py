@@ -915,3 +915,52 @@ class MembershipExpiredCleanupHoldAndRaceTests(TestCase):
 
         self.assertFalse(Membership.objects.filter(pk=membership.pk).exists())
 
+    def _two_lapsed_members(self) -> Membership:
+        """alice is processed first; returns bob's row, which the tests change while alice is handled."""
+        Membership.objects.create(target_username="alice", membership_type=self.individual, expires_at=self.expired_at)
+        return Membership.objects.create(target_username="bob", membership_type=self.individual, expires_at=self.expired_at)
+
+    def test_member_renewed_after_the_snapshot_is_not_removed(self) -> None:
+        bob = self._two_lapsed_members()
+        renewed_until = self.frozen_now + datetime.timedelta(days=365)
+
+        revoke_mock, email_mock = self._run(
+            while_handling_alice=lambda: Membership.objects.filter(pk=bob.pk).update(expires_at=renewed_until)
+        )
+
+        bob.refresh_from_db()
+        self.assertEqual(bob.expires_at, renewed_until)
+        self.assertEqual(self._revoked_usernames(revoke_mock), ["alice"])
+        self.assertEqual(email_mock.call_count, 1)
+
+    def test_request_opened_after_the_snapshot_holds_the_member(self) -> None:
+        bob = self._two_lapsed_members()
+
+        revoke_mock, _ = self._run(
+            while_handling_alice=lambda: MembershipRequest.objects.create(
+                requested_username="bob", membership_type=self.individual, status=MembershipRequest.Status.pending
+            )
+        )
+
+        self.assertTrue(Membership.objects.filter(pk=bob.pk, expires_at=self.expired_at).exists())
+        self.assertEqual(self._revoked_usernames(revoke_mock), ["alice"])
+
+    def test_tier_change_approved_after_the_snapshot_does_not_abort_the_run(self) -> None:
+        bob = self._two_lapsed_members()
+        Membership.objects.create(target_username="carol", membership_type=self.individual, expires_at=self.expired_at)
+
+        def change_bobs_tier() -> None:
+            # What approving a tier change does: the old row goes and a new one takes its place.
+            bob.delete()
+            Membership.objects.create(
+                target_username="bob",
+                membership_type=self.associate,
+                expires_at=self.frozen_now + datetime.timedelta(days=365),
+            )
+
+        revoke_mock, _ = self._run(while_handling_alice=change_bobs_tier)
+
+        self.assertEqual(
+            list(Membership.objects.values_list("target_username", "membership_type_id")), [("bob", "associate")]
+        )
+        self.assertEqual(self._revoked_usernames(revoke_mock), ["alice", "carol"])

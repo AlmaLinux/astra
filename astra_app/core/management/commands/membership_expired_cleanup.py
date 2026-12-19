@@ -3,6 +3,7 @@ from typing import override
 
 from django.conf import settings
 from django.core.management.base import BaseCommand
+from django.db.models import QuerySet
 from django.utils import timezone
 
 from core import signals as astra_signals
@@ -17,6 +18,17 @@ from core.models import Membership
 from core.operations import add_force_and_dry_run_arguments
 
 logger = logging.getLogger(__name__)
+
+
+def _as_snapshotted(lapsed: QuerySet[Membership], membership: Membership) -> QuerySet[Membership]:
+    """The row if it is still lapsed with the expiry the run loaded.
+
+    The run loads its rows once but works through them slowly (FreeIPA, email), so an
+    approval, a manager's expiry change or a new request can land in between. Checking
+    before the revoke and deleting through this same filter keeps a renewed row alive;
+    nothing is locked across the FreeIPA calls.
+    """
+    return lapsed.filter(pk=membership.pk, expires_at=membership.expires_at)
 
 
 class Command(BaseCommand):
@@ -45,7 +57,8 @@ class Command(BaseCommand):
 
         # A membership with an open request is not lapsed: it is left untouched (its expires_at
         # stays the real term end) until the request is decided.
-        expired = Membership.objects.with_renewal_pending().filter(renewal_pending=False, expires_at__lte=now).select_related("target_organization", "membership_type")
+        lapsed = Membership.objects.with_renewal_pending().filter(renewal_pending=False, expires_at__lte=now)
+        expired = lapsed.select_related("target_organization", "membership_type")
         expired_membership_rows = list(
             expired.filter(target_organization__isnull=True).order_by("target_username", "membership_type_id")
         )
@@ -63,6 +76,14 @@ class Command(BaseCommand):
         sponsorship_failed = 0
 
         for membership in expired_membership_rows:
+            if not _as_snapshotted(lapsed, membership).exists():
+                logger.info(
+                    "membership_expired_cleanup: skipped membership user=%s membership_type=%s changed since the run started",
+                    membership.target_username,
+                    membership.membership_type_id,
+                )
+                continue
+
             fu = FreeIPAUser.get(membership.target_username, respect_privacy=False)
             logger.info(
                 "membership_expired_cleanup: processing expired membership user=%s membership_type=%s",
@@ -88,7 +109,7 @@ class Command(BaseCommand):
                         membership.membership_type_id,
                     )
                 else:
-                    membership.delete()
+                    _as_snapshotted(lapsed, membership).delete()
                 removed += 1
                 continue
 
@@ -141,7 +162,7 @@ class Command(BaseCommand):
                 )
                 removed += 1
             else:
-                membership.delete()
+                _as_snapshotted(lapsed, membership).delete()
                 removed += 1
                 logger.info(
                     "membership_expired_cleanup: deleted membership %s:%s",
@@ -154,6 +175,14 @@ class Command(BaseCommand):
             if org is None:
                 continue
             membership_type = sponsorship.membership_type
+            if not _as_snapshotted(lapsed, sponsorship).exists():
+                logger.info(
+                    "membership_expired_cleanup: skipped sponsorship org_id=%s membership_type=%s changed since the run started",
+                    org.pk,
+                    membership_type.code,
+                )
+                continue
+
             group_cn = membership_type.group_cn
             rep_username = org.representative
 
@@ -214,7 +243,7 @@ class Command(BaseCommand):
                 )
                 sponsorship_removed += 1
             else:
-                sponsorship.delete()
+                _as_snapshotted(lapsed, sponsorship).delete()
                 sponsorship_removed += 1
                 logger.info(
                     "membership_expired_cleanup: deleted sponsorship org=%s membership_type=%s",
