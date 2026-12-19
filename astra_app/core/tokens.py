@@ -110,10 +110,6 @@ def read_mail_attachment_token(token: str) -> dict[str, Any]:
     )
 
 
-def _make_signed_token_legacy(payload: Mapping[str, Any]) -> str:
-    return signing.dumps(dict(payload), salt=settings.SECRET_KEY)
-
-
 def election_genesis_chain_hash(election_id: int) -> str:
     """
     Generate a unique genesis chain hash for an election.

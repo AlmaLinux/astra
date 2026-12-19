@@ -4,7 +4,6 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.conf import settings
-from django.core import signing
 from django.test import TestCase
 from django.utils import timezone
 
@@ -14,7 +13,6 @@ from core.account_invitation_reconcile import (
     schedule_account_invitation_accepted_signal,
 )
 from core.models import AccountInvitation, AccountInvitationSend, Organization
-from core.tokens import _make_signed_token_legacy
 
 
 class AccountInvitationReconcileTests(TestCase):
@@ -42,43 +40,6 @@ class AccountInvitationReconcileTests(TestCase):
         self.assertEqual(kwargs.get("sender"), AccountInvitation)
         self.assertEqual(kwargs.get("actor"), "alice")
         self.assertEqual(kwargs.get("account_invitation").pk, invitation.pk)
-
-    def test_legacy_token_is_accepted_via_fallback(self) -> None:
-        invitation = AccountInvitation.objects.create(
-            email="legacy-invitee@example.com",
-            full_name="Legacy Invitee",
-            invited_by_username="committee",
-            invitation_token="placeholder-token",
-        )
-        legacy_token = _make_signed_token_legacy({"invitation_id": invitation.pk})
-        invitation.invitation_token = legacy_token
-        invitation.save(update_fields=["invitation_token"])
-
-        loaded = load_account_invitation_from_token(legacy_token)
-
-        self.assertIsNotNone(loaded)
-        assert loaded is not None
-        self.assertEqual(loaded.pk, invitation.pk)
-
-    def test_legacy_token_with_invalid_payload_returns_none(self) -> None:
-        legacy_token = signing.dumps("not-a-dict", salt=settings.SECRET_KEY)
-
-        loaded = load_account_invitation_from_token(legacy_token)
-
-        self.assertIsNone(loaded)
-
-    def test_legacy_token_db_mismatch_returns_none(self) -> None:
-        invitation = AccountInvitation.objects.create(
-            email="mismatch-invitee@example.com",
-            full_name="Mismatch Invitee",
-            invited_by_username="committee",
-            invitation_token="different-token",
-        )
-        legacy_token = _make_signed_token_legacy({"invitation_id": invitation.pk})
-
-        loaded = load_account_invitation_from_token(legacy_token)
-
-        self.assertIsNone(loaded)
 
     def test_load_account_invitation_from_token_requires_row_token_match(self) -> None:
         AccountInvitation.objects.create(

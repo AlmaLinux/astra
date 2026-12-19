@@ -2,9 +2,13 @@ from __future__ import annotations
 
 import uuid
 
+from django.conf import settings
+from django.core import signing
 from django.db import migrations, models
 
-from core.tokens import _make_signed_token_legacy
+
+def _make_signed_token_legacy(payload) -> str:
+    return signing.dumps(dict(payload), salt=settings.SECRET_KEY)
 
 
 def _backfill_invitation_tokens(apps, schema_editor) -> None:
