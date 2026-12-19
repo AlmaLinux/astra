@@ -39,6 +39,9 @@ TIME_BOUND_EVENT_TYPES: frozenset[str] = frozenset({"election_started", "electio
 # (neither) is still what older entries carry.
 CANONICAL_MESSAGE_VERSION = 2
 
+# Entries completed per sweep run, so a Rekor outage cannot stretch the hourly run.
+_BACKFILL_BATCH_SIZE = 20
+
 
 def get_public_payload(entry: AuditLogEntry) -> Any:
     if entry.event_type == "rekor_attestation_failed":
@@ -179,6 +182,55 @@ def _extract_conflict_uuid(response: requests.Response) -> str:
     raise ValueError("Unable to determine Rekor UUID from 409 response")
 
 
+def _parse_log_entry(body: object) -> tuple[str, int, datetime]:
+    """The id, log index and integrated time from Rekor's ``{uuid: entry}`` answer (201 and GET alike)."""
+    if not isinstance(body, dict) or len(body) != 1:
+        raise ValueError("Unexpected Rekor entry response shape")
+    log_id, wrapper = next(iter(body.items()))
+    if not isinstance(wrapper, dict):
+        raise ValueError("Unexpected Rekor entry wrapper shape")
+    return (
+        str(log_id),
+        int(wrapper["logIndex"]),
+        datetime.fromtimestamp(int(wrapper["integratedTime"]), tz=UTC),
+    )
+
+
+def _fetch_log_position(*, endpoint: str, log_id: str) -> tuple[int, datetime]:
+    """The log index and integrated time Rekor holds for an existing entry; raises if it cannot say."""
+    response = requests.get(
+        f"{endpoint}/api/v1/log/entries/{log_id}",
+        timeout=int(settings.ELECTION_REKOR_TIMEOUT_SECONDS),
+    )
+    response.raise_for_status()
+    fetched_id, log_index, integrated_time = _parse_log_entry(response.json())
+    if fetched_id != log_id:
+        raise ValueError(f"Rekor returned entry {fetched_id}, not {log_id}")
+    return log_index, integrated_time
+
+
+def _backfill_log_positions() -> None:
+    """Fill the index and time of entries stored without them (the old 409 path), a few per run.
+
+    Only the two metadata columns are written: the attested id, digest and message stay as signed.
+    """
+    incomplete = AuditLogEntry.objects.filter(
+        event_type__in=ATTESTED_EVENT_TYPES, rekor_log_id__isnull=False, rekor_log_index__isnull=True
+    ).order_by("id")[:_BACKFILL_BATCH_SIZE]
+    for entry in incomplete:
+        try:
+            log_index, integrated_time = _fetch_log_position(
+                endpoint=entry.rekor_endpoint or settings.ELECTION_REKOR_ENDPOINT.strip().rstrip("/"),
+                log_id=entry.rekor_log_id,
+            )
+        except Exception:
+            logger.exception("Fetching the Rekor entry of audit entry id=%s failed", entry.id)
+            continue
+        AuditLogEntry.objects.filter(pk=entry.pk).update(
+            rekor_log_index=log_index, rekor_integrated_time=integrated_time
+        )
+
+
 def _attest_entry(entry: AuditLogEntry) -> None:
     if entry.rekor_log_id:
         return
@@ -223,29 +275,13 @@ def _attest_entry(entry: AuditLogEntry) -> None:
                 timeout=timeout_seconds,
             )
 
-            rekor_log_id: str
-            rekor_log_index: int | None = None
-            rekor_integrated_time: datetime | None = None
-
             if response.status_code == 201:
-                response_body = response.json()
-                if not isinstance(response_body, dict) or not response_body:
-                    raise ValueError("Unexpected Rekor 201 response shape")
-
-                rekor_log_id = str(next(iter(response_body.keys())))
-                wrapper = response_body[rekor_log_id]
-                if not isinstance(wrapper, dict):
-                    raise ValueError("Unexpected Rekor 201 wrapper shape")
-
-                log_index_raw = wrapper.get("logIndex")
-                if log_index_raw is not None:
-                    rekor_log_index = int(log_index_raw)
-
-                integrated_time_raw = wrapper.get("integratedTime")
-                if integrated_time_raw is not None:
-                    rekor_integrated_time = datetime.fromtimestamp(int(integrated_time_raw), tz=UTC)
+                rekor_log_id, rekor_log_index, rekor_integrated_time = _parse_log_entry(response.json())
             elif response.status_code == 409:
+                # The entry already exists (for example a retry after a lost response). The verifier compares
+                # Rekor's index and time of that entry with the stored ones, so fetch them.
                 rekor_log_id = _extract_conflict_uuid(response)
+                rekor_log_index, rekor_integrated_time = _fetch_log_position(endpoint=endpoint, log_id=rekor_log_id)
             else:
                 response.raise_for_status()
                 raise ValueError(f"Unexpected Rekor response status: {response.status_code}")
@@ -348,6 +384,7 @@ def attest_pending_entries() -> int:
             )
             continue
         attested += attempt_attestation(entry)
+    _backfill_log_positions()
     return attested
 
 

@@ -1,13 +1,22 @@
 import datetime
+import importlib.util
+import io
+import json
+from contextlib import redirect_stdout
 from io import StringIO
+from pathlib import Path
 
+from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.core.management import CommandError, call_command
 from django.test import TestCase
 from django.utils import timezone
 
 from core.elections_services import persist_public_ballots_file
-from core.models import Election
+from core.models import Ballot, Candidate, Election
+from core.tests.ballot_chain import compute_chain_hash
+from core.tests.utils_test_data import seed_row
+from core.tokens import election_genesis_chain_hash
 
 
 class RegenerateElectionArtifactsCommandTests(TestCase):
@@ -60,6 +69,66 @@ class RegenerateElectionArtifactsCommandTests(TestCase):
 
         election.refresh_from_db()
         self.assertTrue(default_storage.exists(election.public_ballots_file.name))
+
+    def test_rebuilt_file_of_a_version_1_election_passes_the_chain_verifier(self) -> None:
+        """The two 1.0 production elections: their stored files predate the root fields and are rebuilt once."""
+        now = timezone.now()
+        election = Election.objects.create(
+            name="Version 1 election",
+            description="",
+            start_datetime=now - datetime.timedelta(days=2),
+            end_datetime=now - datetime.timedelta(days=1),
+            number_of_seats=1,
+            status=Election.Status.closed,
+        )
+        candidate = seed_row(Candidate, election=election, freeipa_username="alice", nominated_by="nominator")
+        previous = election_genesis_chain_hash(election.id)
+        for credential in ("cred-1", "cred-2"):
+            ballot_hash = Ballot.compute_hash(
+                election_id=election.id, credential_public_id=credential, ranking=[candidate.id], weight=1, nonce="1" * 32
+            )
+            ballot = Ballot.objects.create(
+                election=election,
+                credential_public_id=credential,
+                ranking=[candidate.id],
+                weight=1,
+                ballot_hash=ballot_hash,
+                previous_chain_hash=previous,
+                chain_hash=compute_chain_hash(previous_chain_hash=previous, ballot_hash=ballot_hash),
+            )
+            previous = ballot.chain_hash
+        election.public_ballots_file.save(
+            "public-ballots.json",
+            ContentFile(json.dumps({"ballots": [], "chain_head": previous}).encode()),
+            save=True,
+        )
+
+        self._run(str(election.pk))
+
+        election.refresh_from_db()
+        with default_storage.open(election.public_ballots_file.name) as stored:
+            export = json.load(stored)
+        spec = importlib.util.spec_from_file_location(
+            "verify_ballot_chain_script", Path(__file__).resolve().parents[1] / "static" / "verify-ballot-chain.py"
+        )
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        output = io.StringIO()
+        with redirect_stdout(output):
+            code = module.verify_chain(
+                export=export,
+                audit_data=None,
+                election_id=election.id,
+                ballot_receipt_code="",
+                previous_ledger_hash="",
+                current_ledger_hash="",
+                my_ranking="",
+                my_weight=None,
+            )
+
+        # Exit 4 is "nothing failed, but not everything could be checked" (no audit file given).
+        self.assertNotIn("✗", output.getvalue())
+        self.assertEqual(code, module.EXIT_INCOMPLETE)
 
     def test_refuses_elections_that_are_not_closed_or_tallied(self) -> None:
         now = timezone.now()

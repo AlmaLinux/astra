@@ -32,6 +32,14 @@ class _FakePrivateKey:
         return b"fake-signature-der"
 
 
+def _rekor_entry_response(uuid: str) -> Mock:
+    """Rekor's answer to GET /api/v1/log/entries/<uuid>: the same shape as the 201 of a new entry."""
+    response = Mock()
+    response.status_code = 200
+    response.json.return_value = {uuid: {"logIndex": 3055606157, "integratedTime": 1_759_400_000}}
+    return response
+
+
 class ElectionsTimestampingTests(TestCase):
     def _create_election(self) -> Election:
         now = timezone.now()
@@ -193,12 +201,41 @@ class ElectionsTimestampingTests(TestCase):
         with (
             patch("core.elections_timestamping._load_private_key", return_value=_FakePrivateKey()),
             patch("core.elections_timestamping.requests.post", return_value=conflict_response),
+            patch("core.elections_timestamping.requests.get", return_value=_rekor_entry_response("uuid-conflict")) as get,
         ):
             _attest_entry(entry)
 
         entry.refresh_from_db()
         self.assertEqual(entry.rekor_log_id, "uuid-conflict")
         self.assertEqual(entry.rekor_endpoint, "https://rekor.example")
+        # The verifier compares both with Rekor's own entry, so the original entry's values are stored.
+        self.assertEqual(get.call_args.args[0], "https://rekor.example/api/v1/log/entries/uuid-conflict")
+        self.assertEqual(entry.rekor_log_index, 3055606157)
+        self.assertEqual(entry.rekor_integrated_time, datetime.datetime.fromtimestamp(1_759_400_000, tz=datetime.UTC))
+
+    @override_settings(
+        ELECTION_REKOR_ENDPOINT="https://rekor.example",
+        ELECTION_REKOR_SIGNING_KEY="-----BEGIN PRIVATE KEY-----fake",
+        ELECTION_REKOR_RETRY_COUNT=0,
+        ELECTION_REKOR_TIMEOUT_SECONDS=5,
+    )
+    def test_attest_entry_stores_nothing_when_the_409_entry_cannot_be_fetched(self) -> None:
+        entry = self._create_public_entry(event_type="election_closed", payload={"chain_head": "abc"})
+        conflict_response = Mock()
+        conflict_response.status_code = 409
+        conflict_response.headers = {"Location": "https://rekor.example/api/v1/log/entries/uuid-conflict"}
+
+        with (
+            patch("core.elections_timestamping._load_private_key", return_value=_FakePrivateKey()),
+            patch("core.elections_timestamping.requests.post", return_value=conflict_response),
+            patch("core.elections_timestamping.requests.get", side_effect=requests.Timeout("down")),
+        ):
+            with self.assertRaises(requests.Timeout):
+                _attest_entry(entry)
+
+        entry.refresh_from_db()
+        self.assertIsNone(entry.rekor_log_id)
+        self.assertIsNone(entry.rekor_log_index)
 
     @override_settings(
         ELECTION_REKOR_ENDPOINT="https://rekor.example",
@@ -328,6 +365,7 @@ class ElectionsTimestampingTests(TestCase):
         with (
             patch("core.elections_timestamping._load_private_key", return_value=_FakePrivateKey()),
             patch("core.elections_timestamping.requests.post", return_value=conflict_response),
+            patch("core.elections_timestamping.requests.get", return_value=_rekor_entry_response("uuid-from-body")),
         ):
             _attest_entry(entry)
 

@@ -133,6 +133,54 @@ class RekorSweepTests(TestCase):
 
         post_mock.assert_not_called()
 
+    def _half_recorded(self, **kwargs: object) -> AuditLogEntry:
+        """An entry stored by the old 409 path: it has its Rekor id but neither index nor time."""
+        entry = self._entry(**kwargs)
+        AuditLogEntry.objects.filter(pk=entry.pk).update(
+            rekor_log_id="uuid-409", rekor_endpoint="https://rekor.example"
+        )
+        entry.refresh_from_db()
+        return entry
+
+    def test_sweep_completes_an_entry_recorded_without_index_and_time(self) -> None:
+        entry = self._half_recorded()
+
+        with (
+            patch("core.elections_timestamping.requests.post") as post_mock,
+            patch("core.elections_timestamping.requests.get", return_value=_rekor_created_response("uuid-409")) as get,
+        ):
+            attest_pending_entries()
+
+        post_mock.assert_not_called()
+        get.assert_called_once()
+        self.assertEqual(get.call_args.args[0], "https://rekor.example/api/v1/log/entries/uuid-409")
+        entry.refresh_from_db()
+        self.assertEqual(entry.rekor_log_index, 3)
+        self.assertEqual(entry.rekor_integrated_time, datetime.datetime.fromtimestamp(1_730_000_000, tz=datetime.UTC))
+        # Nothing that the attestation covers changes.
+        self.assertEqual(entry.rekor_log_id, "uuid-409")
+
+    def test_sweep_does_not_fetch_an_entry_that_already_has_its_index(self) -> None:
+        complete = self._half_recorded()
+        AuditLogEntry.objects.filter(pk=complete.pk).update(
+            rekor_log_index=5, rekor_integrated_time=timezone.now()
+        )
+
+        with patch("core.elections_timestamping.requests.get") as get:
+            attest_pending_entries()
+
+        get.assert_not_called()
+
+    def test_a_failed_backfill_fetch_leaves_the_entry_for_the_next_run(self) -> None:
+        entry = self._half_recorded()
+
+        with patch("core.elections_timestamping.requests.get", side_effect=requests.Timeout("down")):
+            attest_pending_entries()
+
+        entry.refresh_from_db()
+        self.assertIsNone(entry.rekor_log_index)
+        self.assertEqual(self._failed_rows(), 0)
+
     def test_failures_publish_one_row_per_entry_however_many_attempts_fail(self) -> None:
         entry = self._entry()
 
