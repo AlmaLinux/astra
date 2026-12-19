@@ -33,6 +33,7 @@ describe("mountBallotVerifyPage", () => {
       "data-ballot-verify-hash-script-url": "/static/verify-ballot-hash.py",
       "data-ballot-verify-chain-script-url": "/static/verify-ballot-chain.py",
       "data-ballot-verify-audit-script-url": "/static/verify-audit-log.py",
+      "data-ballot-verify-algorithm-url": "/elections/algorithm/",
       "data-ballot-verify-audit-log-url-template": "/elections/__election_id__/audit/",
       "data-ballot-verify-public-ballots-url-template": "/elections/__election_id__/public/ballots.json",
     });

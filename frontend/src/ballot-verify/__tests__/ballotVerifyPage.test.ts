@@ -10,6 +10,7 @@ const bootstrap: BallotVerifyBootstrap = {
   verifyBallotHashUrl: "/static/verify-ballot-hash.py",
   verifyBallotChainUrl: "/static/verify-ballot-chain.py",
   verifyAuditLogUrl: "/static/verify-audit-log.py",
+  algorithmUrl: "/elections/algorithm/",
   auditLogUrlTemplate: "/elections/__election_id__/audit/",
   publicBallotsUrlTemplate: "/elections/__election_id__/public/ballots.json",
 };
@@ -17,7 +18,7 @@ const bootstrap: BallotVerifyBootstrap = {
 const foundBallot: BallotVerifyResponse = {
   is_valid_receipt: true,
   found: true,
-  election: { id: 1, name: "Board election" },
+  election: { id: 1, name: "Board election", algorithm_version: "1.0" },
   election_status: "tallied",
   submitted_date: "2026-04-10",
   is_superseded: false,
@@ -87,9 +88,30 @@ describe("BallotVerifyPage", () => {
     );
   });
 
+  it("links the rules page of the ballot's election by version, and the current rules before any lookup", async () => {
+    stubApi(foundBallot);
+
+    const wrapper = await verify("a".repeat(64));
+
+    expect(wrapper.find('a[href="/elections/algorithm/1.0/"]').text()).toBe("version 1.0");
+    expect(wrapper.find('a[href="/elections/algorithm/"]').exists()).toBe(true);
+    expect(wrapper.text()).not.toContain("80-digit");
+  });
+
+  it("does not say whether a ballot was replaced while the election is open", async () => {
+    stubApi({ ...foundBallot, election_status: "open", is_superseded: null });
+
+    const wrapper = await verify("e".repeat(64));
+
+    expect(wrapper.text()).toContain("We will not report whether any ballot is included in the final tally");
+    expect(wrapper.text()).not.toContain("Ballot status:");
+    expect(wrapper.text()).not.toContain("Superseded");
+    expect(wrapper.text()).not.toContain("replaced by a later submission");
+  });
+
   it("links no public verification pages while the election is still open", async () => {
     // The ballots ledger and the audit log only exist (non-404) once voting has ended.
-    stubApi({ ...foundBallot, election_status: "open" });
+    stubApi({ ...foundBallot, election_status: "open", is_superseded: null });
 
     const wrapper = await verify("d".repeat(64));
 

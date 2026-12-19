@@ -244,6 +244,72 @@ class BallotVerificationPageTests(TestCase):
         # Must not leak the replacement receipt.
         self.assertNotIn(ballot2.ballot_hash, str(payload))
 
+    def test_open_election_does_not_reveal_that_a_ballot_was_replaced(self) -> None:
+        """Whoever holds the first receipt must not learn during voting that the voter voted again."""
+        now = timezone.now()
+        election = Election.objects.create(
+            name="Open election with a re-vote",
+            description="",
+            start_datetime=now - datetime.timedelta(days=1),
+            end_datetime=now + datetime.timedelta(days=1),
+            number_of_seats=1,
+            status=Election.Status.open,
+        )
+        candidate = seed_row(Candidate, election=election, freeipa_username="alice", nominated_by="n")
+        created_at = timezone.make_aware(datetime.datetime(2026, 1, 2, 12, 34, 56))
+        first = self._create_ballot(
+            election=election,
+            credential_public_id="cred-1",
+            ranking=[candidate.id],
+            weight=1,
+            previous_chain_hash=election_genesis_chain_hash(election.id),
+            created_at=created_at,
+        )
+        second = self._create_ballot(
+            election=election,
+            credential_public_id="cred-1",
+            ranking=[candidate.id],
+            weight=1,
+            previous_chain_hash=first.chain_hash,
+            created_at=created_at,
+            nonce="1" * 32,
+            superseded_by=first,
+        )
+        first.superseded_by = second
+        first.save(update_fields=["superseded_by"])
+        second.superseded_by = None
+        second.save(update_fields=["superseded_by"])
+
+        replaced_payload = self._verify(first.ballot_hash).json()
+        final_payload = self._verify(second.ballot_hash).json()
+
+        self.assertTrue(replaced_payload["found"])
+        self.assertIsNone(replaced_payload["is_superseded"])
+        self.assertEqual(replaced_payload["is_superseded"], final_payload["is_superseded"])
+
+    def test_found_ballot_names_the_version_of_the_rules_that_count_its_election(self) -> None:
+        now = timezone.now()
+        election = Election.objects.create(
+            name="Counted with 1.0",
+            description="",
+            start_datetime=now - datetime.timedelta(days=10),
+            end_datetime=now - datetime.timedelta(days=1),
+            number_of_seats=1,
+            status=Election.Status.tallied,
+            tally_result={"elected": [], "algorithm": {"name": "Meek STV", "version": "1.0"}},
+        )
+        candidate = seed_row(Candidate, election=election, freeipa_username="alice", nominated_by="n")
+        ballot = self._create_ballot(
+            election=election,
+            credential_public_id="cred-1",
+            ranking=[candidate.id],
+            weight=1,
+            previous_chain_hash=election_genesis_chain_hash(election.id),
+            created_at=timezone.now(),
+        )
+
+        self.assertEqual(self._verify(ballot.ballot_hash).json()["election"]["algorithm_version"], "1.0")
+
     def test_ballot_verify_does_not_expose_credential_to_unauthenticated(self) -> None:
         now = timezone.now()
         election = Election.objects.create(

@@ -7,7 +7,7 @@ from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import render
 from django.views.decorators.http import require_GET
 
-from core.elections_services import candidate_username_by_id_map
+from core.elections_services import candidate_username_by_id_map, election_algorithm
 from core.models import Ballot, Election
 from core.rate_limit import allow_request, request_client_ip
 from core.views_utils import json_error, json_post_only, request_data, url_template
@@ -62,6 +62,7 @@ def ballot_verify_api(request: HttpRequest) -> JsonResponse:
             "election__status",
             "election__number_of_seats",
             "election__quorum",
+            "election__tally_result",
             "election__chain_version",
             "election__config_manifest",
         )
@@ -77,10 +78,20 @@ def ballot_verify_api(request: HttpRequest) -> JsonResponse:
         payload.update(
             {
                 "found": True,
-                "election": {"id": election.id, "name": election.name},
+                "election": {
+                    "id": election.id,
+                    "name": election.name,
+                    "algorithm_version": election_algorithm(election=election)["version"],
+                },
                 "election_status": election.status,
                 "submitted_date": ballot.created_at.date().isoformat(),
-                "is_superseded": ballot.superseded_by_id is not None,
+                # Voting again is a voter's protection against pressure, which only works if the holder
+                # of the first receipt cannot see the replacement while voting is open.
+                "is_superseded": (
+                    ballot.superseded_by_id is not None
+                    if election.status in {Election.Status.closed, Election.Status.tallied}
+                    else None
+                ),
                 "candidates": [
                     {"id": candidate_id, "username": username}
                     for candidate_id, username in sorted(

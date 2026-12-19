@@ -6,7 +6,7 @@ import FormField from "../shared/components/FormField.vue";
 import { useLatestRequest } from "../shared/composables/useLatestRequest";
 import { postJson } from "../shared/http";
 import { readRouteParams } from "../shared/routeQuery";
-import { electionDetailUrl, fillUrlTemplate } from "../shared/urlTemplates";
+import { electionAlgorithmUrl, electionDetailUrl, fillUrlTemplate } from "../shared/urlTemplates";
 
 const props = defineProps<{
   bootstrap: BallotVerifyBootstrap;
@@ -92,15 +92,15 @@ function hasPublicVerification(electionStatus: string): boolean {
             </p>
 
             <p class="text-muted">
-              After the election closes, we will publish an anonymized ballots ledger and a public audit log so the final result can be independently verified. The winner calculation uses <strong>Meek STV (High-Precision Variant)</strong>, implemented with <strong>80-digit precision</strong> to eliminate rounding ambiguity and ensure deterministic recounts.
+              After the election closes, we will publish an anonymized ballots ledger and a public audit log so the final result can be independently verified. The result is counted with <strong>Meek STV (High-Precision Variant)</strong>; see <a :href="bootstrap.algorithmUrl">Election algorithm</a> for the rules and how to check them.
             </p>
 
             <div class="alert alert-info" role="alert">
               <strong>Local verification scripts</strong>
               <ul>
-                <li>Recompute your ballot hash locally: <a :href="bootstrap.verifyBallotHashUrl" download>Download verify-ballot-hash.py</a></li>
-                <li>Verify the public ballot chain after the election closes: <a :href="bootstrap.verifyBallotChainUrl" download>Download verify-ballot-chain.py</a></li>
-                <li>Verify Rekor audit-log attestations after the election closes: <a :href="bootstrap.verifyAuditLogUrl" download>Download verify-audit-log.py</a></li>
+                <li><a :href="bootstrap.verifyBallotHashUrl" download>Download verify-ballot-hash.py</a>: your receipt details produce the receipt code you were given. It says nothing about what the server stored.</li>
+                <li><a :href="bootstrap.verifyBallotChainUrl" download>Download verify-ballot-chain.py</a>: after the election closes, the published ballots form one unbroken chain that matches the recorded start and close, and your own ballot is in it with the ranking and weight you cast. Only this script checks the stored ranking.</li>
+                <li><a :href="bootstrap.verifyAuditLogUrl" download>Download verify-audit-log.py</a>: after the election closes, the published audit log matches what was recorded in Rekor under Astra's key.</li>
               </ul>
             </div>
 
@@ -170,9 +170,13 @@ function hasPublicVerification(electionStatus: string): boolean {
                     <li><strong>Election:</strong> <a v-if="result.election" :href="electionDetailUrl(result.election.id)">{{ result.election.name }}</a></li>
                     <li><strong>Election status:</strong> {{ result.election_status }}</li>
                     <li><strong>Submission date:</strong> {{ result.submitted_date }}</li>
-                    <li>
+                    <li v-if="result.is_superseded !== null">
                       <strong>Ballot status:</strong>
                       {{ result.is_superseded ? 'Superseded (replaced by a later submission)' : 'Final ballot submission' }}
+                    </li>
+                    <li v-if="result.election">
+                      <strong>Counting rules:</strong>
+                      <a :href="electionAlgorithmUrl(result.election.algorithm_version)">version {{ result.election.algorithm_version }}</a>
                     </li>
                   </ul>
 
@@ -182,6 +186,9 @@ function hasPublicVerification(electionStatus: string): boolean {
                       Copy/paste the block below into <strong><a :href="bootstrap.verifyBallotHashUrl" download>verify-ballot-hash.py</a></strong>. It includes the election ID, candidate username-to-ID mapping, and where to find your voting credential. You still need to enter your own vote choices in the script (vote choices are secret and are not shown on this page).
                     </p>
                     <pre class="bg-body-tertiary text-body p-3"><code>{{ buildVerificationSnippet(result.election, result.candidates) }}</code></pre>
+                    <p class="text-muted">
+                      For <strong>verify-ballot-chain.py</strong>, set <code>election_id</code> to the same value and enter your own ranking and the weight from your receipt email.
+                    </p>
                   </template>
                 </div>
               </div>
