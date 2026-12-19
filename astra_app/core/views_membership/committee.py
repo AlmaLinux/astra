@@ -100,6 +100,12 @@ def _normalized_membership_bulk_action(raw_action: str, bulk_scope: str) -> str:
     return raw_action
 
 
+GROUP_SYNC_FAILED_WARNING = (
+    "Request was approved, but FreeIPA could not be updated with the group access. "
+    "The failure is noted on the request; the daily FreeIPA reconcile report will flag it."
+)
+
+
 def _custom_email_recipient_for_request(membership_request: MembershipRequest) -> tuple[str, str] | None:
     """Return (Send Mail type, to) for a membership-request custom email.
 
@@ -164,7 +170,9 @@ def _action_response_with_custom_email(
     recipient = _custom_email_recipient_for_request(membership_request)
     if recipient is None:
         # The action is done either way, so the committee only needs to know no email can follow.
-        payload["warning"] = "No recipient is available for a custom email."
+        payload["warning"] = " ".join(
+            filter(None, (str(payload.get("warning", "")), "No recipient is available for a custom email."))
+        )
         return JsonResponse(payload)
 
     membership_type = membership_request.membership_type
@@ -533,12 +541,14 @@ def membership_request_approve_api(request: HttpRequest, pk: int) -> JsonRespons
     membership_type = req.membership_type
     # Read before approving, which extends the membership this compares against.
     previous_expires_at = previous_expires_at_for_extension(membership_request=req, membership_type=membership_type)
+    group_sync_failures: list[bool] = []
     try:
         dues_usd, dues_reason = _approval_dues_input(request, data)
         approve_membership_request(
             membership_request=req,
             actor_username=get_username(request),
             send_approved_email=not custom_email,
+            on_group_sync_failed=lambda: group_sync_failures.append(True),
             dues_usd=dues_usd,
             dues_reason=dues_reason,
         )
@@ -553,6 +563,8 @@ def membership_request_approve_api(request: HttpRequest, pk: int) -> JsonRespons
         return json_error("Failed to approve the request.", status=500)
 
     payload: dict[str, object] = {"ok": True, "message": f"Approved request for {_membership_action_target_label(req)}."}
+    if group_sync_failures:
+        payload["warning"] = GROUP_SYNC_FAILED_WARNING
     if not custom_email:
         return JsonResponse(payload)
 
@@ -609,11 +621,13 @@ def membership_request_approve_on_hold_api(request: HttpRequest, pk: int) -> Jso
     if not justification:
         return json_error("Override justification is required.", status=400)
 
+    group_sync_failures: list[bool] = []
     try:
         approve_on_hold_membership_request(
             request_id=req.pk,
             actor_username=get_username(request),
             justification=justification,
+            on_group_sync_failed=lambda: group_sync_failures.append(True),
         )
     except ValidationError as exc:
         return json_error(exc.messages[0], status=400)
@@ -625,7 +639,13 @@ def membership_request_approve_on_hold_api(request: HttpRequest, pk: int) -> Jso
         )
         return json_error("Failed to approve the on-hold request.", status=500)
 
-    return JsonResponse({"ok": True, "message": f"Approved on-hold request for {_membership_action_target_label(req)}."})
+    payload: dict[str, object] = {
+        "ok": True,
+        "message": f"Approved on-hold request for {_membership_action_target_label(req)}.",
+    }
+    if group_sync_failures:
+        payload["warning"] = GROUP_SYNC_FAILED_WARNING
+    return JsonResponse(payload)
 
 
 @json_post_only

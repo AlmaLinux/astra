@@ -25,12 +25,14 @@ from core.logging_extras import current_exception_log_fields
 from core.membership import (
     membership_request_queryset,
     membership_target_identity,
+    remove_previous_tier_group,
     sync_organization_representative_membership_groups,
 )
 from core.membership_dues import dues_waiver_review_message, record_dues_change, resolve_approval_dues
 from core.membership_notes import CUSTOS, add_note
 from core.membership_notifications import organization_notification_recipient
 from core.membership_response_normalization import normalize_membership_request_responses
+from core.membership_targets import MembershipTargetIdentity
 from core.mirror_membership_validation import (
     mirror_answers_fingerprint,
     mirror_request_answers_from_responses,
@@ -406,15 +408,49 @@ def _execute_membership_grant(
     target_organization: Organization | None = None,
     membership_request: MembershipRequest | None = None,
     on_group_add_success: Callable[[], None] | None = None,
+    on_group_sync_failed: Callable[[], None] | None = None,
     import_batch_id: uuid.UUID | None = None,
     verify_representative: bool = True,
 ) -> MembershipLog:
+    """Record the approval and, after commit, grant the FreeIPA group access.
+
+    The approval stands even if FreeIPA fails after commit (the committee decision is recorded
+    first by design): the failure is noted on the request and reported to *on_group_sync_failed*.
+    """
     if (not target_username) == (target_organization is None):
         raise ValueError("Provide exactly one of target_username or target_organization")
 
     request_id = membership_request.pk if membership_request is not None else None
     group_add_payload: tuple[str, str] | None = None
     representative_sync_payload: tuple[str, tuple[str, ...], str | None] | None = None
+
+    # Read before the approval replaces the membership; a tier change leaves the old tier's group behind.
+    old_membership = (
+        Membership.objects.select_related("membership_type")
+        .filter(
+            **MembershipTargetIdentity.from_target_fields(
+                username=target_username, organization=target_organization
+            ).for_membership_filter(),
+            membership_type__category=membership_type.category,
+        )
+        .first()
+    )
+    old_group_cn_for_cleanup: str | None = None
+    if old_membership is not None:
+        old_group_cn = old_membership.membership_type.group_cn
+        if old_group_cn and old_group_cn != membership_type.group_cn:
+            old_group_cn_for_cleanup = old_group_cn
+
+    def report_group_sync_failure(group_cn: str) -> None:
+        if membership_request is not None:
+            _try_add_note(
+                membership_request=membership_request,
+                username=actor_username,
+                action={"type": "freeipa_group_add_failed", "group_cn": group_cn},
+                log_prefix=log_prefix,
+            )
+        if on_group_sync_failed is not None:
+            on_group_sync_failed()
 
     if target_organization is not None:
         new_group_cn = membership_type.group_cn
@@ -448,20 +484,6 @@ def _execute_membership_grant(
                 if representative is None:
                     raise ValidationError("Unable to load the organization representative from FreeIPA")
                 representative_username = representative.username
-
-            old_membership = (
-                Membership.objects.select_related("membership_type")
-                .filter(
-                    target_organization=target_organization,
-                    membership_type__category=membership_type.category,
-                )
-                .first()
-            )
-            old_group_cn_for_cleanup: str | None = None
-            if old_membership is not None and old_membership.membership_type.group_cn:
-                old_group_cn = old_membership.membership_type.group_cn
-                if old_group_cn != new_group_cn:
-                    old_group_cn_for_cleanup = old_group_cn
 
             representative_sync_payload = (
                 representative_username,
@@ -525,6 +547,7 @@ def _execute_membership_grant(
                     username_to_add,
                     extra=current_exception_log_fields(),
                 )
+                report_group_sync_failure(group_cn_to_add)
                 return
 
             if user_for_group_add is None:
@@ -534,6 +557,7 @@ def _execute_membership_grant(
                     request_id,
                     username_to_add,
                 )
+                report_group_sync_failure(group_cn_to_add)
                 return
 
             # FreeIPA's "already a member" reply is not raised (see _raise_if_freeipa_failed),
@@ -549,7 +573,16 @@ def _execute_membership_grant(
                     group_cn_to_add,
                     extra=current_exception_log_fields(),
                 )
+                report_group_sync_failure(group_cn_to_add)
                 return
+
+            if old_group_cn_for_cleanup:
+                remove_previous_tier_group(
+                    username=username_to_add,
+                    group_cn=old_group_cn_for_cleanup,
+                    membership_request_id=request_id,
+                    log_prefix=log_prefix,
+                )
 
             if on_group_add_success is not None:
                 try:
@@ -572,13 +605,14 @@ def _execute_membership_grant(
         representative_username, group_cns, old_group_cn_to_remove = representative_sync_payload
 
         def _on_commit_sync_representative_groups() -> None:
-            sync_organization_representative_membership_groups(
+            if not sync_organization_representative_membership_groups(
                 representative_username=representative_username,
                 group_cns=group_cns,
                 old_group_cn_to_remove=old_group_cn_to_remove,
                 membership_request_id=request_id,
                 log_prefix=log_prefix,
-            )
+            ):
+                report_group_sync_failure(",".join(group_cns))
 
         transaction.on_commit(_on_commit_sync_representative_groups)
 
@@ -813,6 +847,7 @@ def approve_membership_request(
     approved_email_template_name: str | None = None,
     decided_at: datetime.datetime | None = None,
     on_group_add_success: Callable[[], None] | None = None,
+    on_group_sync_failed: Callable[[], None] | None = None,
     dues_usd: int | None = None,
     dues_reason: str = "",
 ) -> MembershipLog:
@@ -870,6 +905,7 @@ def approve_membership_request(
         target_organization=membership_request.requested_organization,
         membership_request=membership_request,
         on_group_add_success=on_group_add_success,
+        on_group_sync_failed=on_group_sync_failed,
         dues_usd=log_dues_usd,
     )
     if dues_change is not None:
@@ -959,6 +995,7 @@ def approve_on_hold_membership_request(
     actor_username: str,
     justification: str,
     send_approved_email: bool = True,
+    on_group_sync_failed: Callable[[], None] | None = None,
 ) -> MembershipLog:
     membership_request = MembershipRequest.objects.select_related("membership_type", "requested_organization").get(pk=request_id)
 
@@ -974,6 +1011,7 @@ def approve_on_hold_membership_request(
         send_approved_email=send_approved_email,
         allow_on_hold_override=True,
         on_hold_override_justification=justification,
+        on_group_sync_failed=on_group_sync_failed,
     )
 
 

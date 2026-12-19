@@ -1,3 +1,4 @@
+import datetime
 from unittest.mock import patch
 
 from django.core.exceptions import ValidationError
@@ -21,6 +22,7 @@ from core.models import (
     MembershipRequest,
     MembershipType,
     MembershipTypeCategory,
+    Note,
     Organization,
 )
 
@@ -294,6 +296,93 @@ class MembershipRequestWorkflowRaceConditionTests(TestCase):
                 callback()
 
             add_mock.assert_called_once_with(alice, group_name="almalinux-individual")
+
+    def _failed_group_add_notes(self, membership_request: MembershipRequest) -> list[Note]:
+        return list(Note.objects.filter(membership_request=membership_request, action__type="freeipa_group_add_failed"))
+
+    def test_failed_user_group_add_is_noted_and_reported_to_the_caller(self) -> None:
+        membership_request = MembershipRequest.objects.create(
+            requested_username="alice", membership_type_id="individual", status=MembershipRequest.Status.pending
+        )
+        alice = FreeIPAUser("alice", {"uid": ["alice"], "mail": ["alice@example.com"], "memberof_group": []})
+        failed = []
+
+        with (
+            patch("core.membership_request_workflow.missing_required_agreements_for_user_in_group", return_value=[]),
+            patch("core.membership_request_workflow.FreeIPAUser.get", return_value=alice),
+            patch.object(FreeIPAUser, "add_to_group", autospec=True, side_effect=RuntimeError("FreeIPA is down")),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            approve_membership_request(
+                membership_request=membership_request,
+                actor_username="reviewer",
+                send_approved_email=False,
+                on_group_sync_failed=lambda: failed.append(True),
+            )
+
+        [note] = self._failed_group_add_notes(membership_request)
+        self.assertEqual(note.action["group_cn"], "almalinux-individual")
+        self.assertEqual(failed, [True])
+        membership_request.refresh_from_db()
+        self.assertEqual(membership_request.status, MembershipRequest.Status.approved)
+
+    def test_failed_organization_group_sync_is_noted_and_reported_to_the_caller(self) -> None:
+        organization = Organization.objects.create(name="Acme", representative="bob")
+        membership_request = MembershipRequest.objects.create(
+            requested_organization=organization,
+            requested_username="",
+            membership_type_id="gold",
+            status=MembershipRequest.Status.pending,
+        )
+        representative = FreeIPAUser("bob", {"uid": ["bob"], "mail": ["bob@example.com"], "memberof_group": []})
+        failed = []
+
+        with (
+            patch("core.membership_request_workflow.missing_required_agreements_for_user_in_group", return_value=[]),
+            patch("core.membership_request_workflow.FreeIPAUser.get", return_value=representative),
+            patch("core.membership.sync_organization_representative_groups", side_effect=RuntimeError("FreeIPA is down")),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            approve_membership_request(
+                membership_request=membership_request,
+                actor_username="reviewer",
+                send_approved_email=False,
+                on_group_sync_failed=lambda: failed.append(True),
+            )
+
+        [note] = self._failed_group_add_notes(membership_request)
+        self.assertEqual(note.action["group_cn"], "almalinux-gold")
+        self.assertEqual(failed, [True])
+
+    def test_user_tier_change_removes_the_previous_tiers_group(self) -> None:
+        MembershipType.objects.update_or_create(
+            code="individual_plus",
+            defaults={"name": "Individual Plus", "group_cn": "almalinux-individual-plus", "category_id": "individual", "enabled": True},
+        )
+        Membership.objects.create(
+            target_username="alice", membership_type_id="individual", expires_at=timezone.now() + datetime.timedelta(days=30)
+        )
+        membership_request = MembershipRequest.objects.create(
+            requested_username="alice", membership_type_id="individual_plus", status=MembershipRequest.Status.pending
+        )
+        alice = FreeIPAUser(
+            "alice", {"uid": ["alice"], "mail": ["alice@example.com"], "memberof_group": ["almalinux-individual"]}
+        )
+
+        with (
+            patch("core.membership_request_workflow.missing_required_agreements_for_user_in_group", return_value=[]),
+            patch("core.membership_request_workflow.FreeIPAUser.get", return_value=alice),
+            patch("core.membership.FreeIPAUser.get", return_value=alice),
+            patch.object(FreeIPAUser, "add_to_group", autospec=True) as add_mock,
+            patch.object(FreeIPAUser, "remove_from_group", autospec=True) as remove_mock,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            approve_membership_request(
+                membership_request=membership_request, actor_username="reviewer", send_approved_email=False
+            )
+
+        add_mock.assert_called_once_with(alice, group_name="almalinux-individual-plus")
+        remove_mock.assert_called_once_with(alice, group_name="almalinux-individual")
 
     def test_approve_user_does_not_mutate_group_when_db_write_fails(self) -> None:
         membership_request = MembershipRequest.objects.create(

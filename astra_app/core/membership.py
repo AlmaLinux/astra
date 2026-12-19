@@ -283,6 +283,28 @@ def sync_organization_representative_groups(
     return journal
 
 
+def remove_previous_tier_group(
+    *,
+    username: str,
+    group_cn: str,
+    membership_request_id: int | None,
+    log_prefix: str,
+) -> bool:
+    """Remove the group of the tier a membership was moved away from; False (logged) on failure."""
+    outcome = remove_user_from_group_if_present(username=username, group_cn=group_cn)
+    if outcome in {FreeIPAGroupRemovalOutcome.failed, FreeIPAGroupRemovalOutcome.user_not_found}:
+        logger.error(
+            "%s: on_commit old-group cleanup failed request_id=%s username=%r group_cn=%r outcome=%s",
+            log_prefix,
+            membership_request_id,
+            username,
+            group_cn,
+            outcome,
+        )
+        return False
+    return True
+
+
 def sync_organization_representative_membership_groups(
     *,
     representative_username: str,
@@ -290,27 +312,21 @@ def sync_organization_representative_membership_groups(
     old_group_cn_to_remove: str | None,
     membership_request_id: int | None,
     log_prefix: str,
-) -> None:
+) -> bool:
     """Apply representative-group side effects for an org membership transition.
 
     Runs after commit, so failures are logged for the reconcile command to repair
-    rather than raised.
+    rather than raised. Returns False if the representative could not be put in the
+    new groups, so the caller can tell the committee.
     """
 
     if old_group_cn_to_remove:
-        old_outcome = remove_user_from_group_if_present(
+        remove_previous_tier_group(
             username=representative_username,
             group_cn=old_group_cn_to_remove,
+            membership_request_id=membership_request_id,
+            log_prefix=log_prefix,
         )
-        if old_outcome in {FreeIPAGroupRemovalOutcome.failed, FreeIPAGroupRemovalOutcome.user_not_found}:
-            logger.error(
-                "%s: on_commit old-group cleanup failed request_id=%s org_rep=%r group_cn=%r outcome=%s",
-                log_prefix,
-                membership_request_id,
-                representative_username,
-                old_group_cn_to_remove,
-                old_outcome,
-            )
 
     try:
         sync_organization_representative_groups(
@@ -327,6 +343,8 @@ def sync_organization_representative_membership_groups(
             ",".join(group_cns),
             extra=current_exception_log_fields(),
         )
+        return False
+    return True
 
 
 def rollback_organization_representative_groups(

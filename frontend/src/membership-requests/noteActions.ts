@@ -18,6 +18,8 @@ export interface NoteAction {
   // terminated.
   expires_at?: string | null;
   reason_category?: string;
+  // freeipa_group_add_failed.
+  group_cn?: string;
   // representative_changed.
   old?: string;
   new?: string;
@@ -44,6 +46,7 @@ const WORDED_ACTION_ICONS: Record<string, string> = {
   dues_changed: "fa-hand-holding-dollar",
   expiry_changed: "fa-calendar-days",
   terminated: "fa-user-slash",
+  freeipa_group_add_failed: "fa-triangle-exclamation",
 };
 
 const VOTE_DISPLAY: Record<string, [string, string]> = {
@@ -83,6 +86,8 @@ export function noteActionLabel(action: NoteAction): string {
       const previous = formatUtcDate(action.old_expires_at);
       return previous ? `Expiration changed from ${previous} to ${expiresOn}` : `Expiration set to ${expiresOn}`;
     }
+    case "freeipa_group_add_failed":
+      return `FreeIPA group access could not be granted (${action.group_cn})`;
     case "terminated": {
       if (action.reason_category) {
         return `Membership terminated by member (${terminationReasonLabel(action.reason_category)})`;

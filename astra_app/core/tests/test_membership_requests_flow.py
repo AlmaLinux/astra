@@ -897,6 +897,34 @@ class MembershipRequestsFlowTests(TestCase):
         self.assertEqual(kwargs["recipients"], ["alice@example.com"])
         self.assertEqual(kwargs["template_name"], "membership-request-approved-individual")
 
+    def test_approval_warns_the_approver_when_the_freeipa_group_add_fails(self) -> None:
+        MembershipType.objects.update_or_create(
+            code="individual",
+            defaults={"name": "Individual", "group_cn": "almalinux-individual", "category_id": "individual", "enabled": True},
+        )
+        req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
+        grant_permission("reviewer", ASTRA_ADD_MEMBERSHIP)
+        grant_permission("reviewer", ASTRA_VIEW_MEMBERSHIP)
+        reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "mail": ["reviewer@example.com"], "memberof_group": []})
+        alice = FreeIPAUser("alice", {"uid": ["alice"], "mail": ["alice@example.com"], "memberof_group": []})
+        login_as_freeipa(self.client, "reviewer")
+
+        # The view runs outside a transaction in production, so its on-commit callbacks have
+        # already run when it answers; TestCase would defer them past the response.
+        with (
+            patch_freeipa_users(reviewer, alice),
+            patch("django.db.transaction.on_commit", side_effect=lambda callback, **kwargs: callback()),
+            patch.object(FreeIPAUser, "add_to_group", autospec=True, side_effect=RuntimeError("FreeIPA is down")),
+            patch("core.membership_request_workflow.queue_templated_email", autospec=True),
+        ):
+            resp = self.client.post(reverse("api-membership-request-approve", args=[req.pk]))
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertTrue(resp.json()["ok"])
+        self.assertIn("FreeIPA", resp.json()["warning"])
+        req.refresh_from_db()
+        self.assertEqual(req.status, MembershipRequest.Status.approved)
+
     @override_settings(MEMBERSHIP_REQUEST_RENEWAL_APPROVED_EMAIL_TEMPLATE_NAME="membership-renewal-approved")
     def test_committee_approve_user_renewal_sends_renewal_template(self) -> None:
         from core.models import Membership, MembershipRequest
