@@ -323,6 +323,7 @@ class OperationsHourlyCommandTests(TestCase):
             [
                 call("membership_mirror_validation", force=False, dry_run=False),
                 call("election_lifecycle_automation", dry_run=False),
+                call("purge_rate_limit_counters"),
             ],
         )
         self.assertTrue(
@@ -341,6 +342,7 @@ class OperationsHourlyCommandTests(TestCase):
             [
                 call("membership_mirror_validation", force=True, dry_run=False),
                 call("election_lifecycle_automation", dry_run=False),
+                call("purge_rate_limit_counters"),
             ],
         )
 
@@ -355,5 +357,6 @@ class OperationsHourlyCommandTests(TestCase):
             [
                 call("membership_mirror_validation", force=False, dry_run=True),
                 call("election_lifecycle_automation", dry_run=True),
+                call("purge_rate_limit_counters"),
             ],
         )

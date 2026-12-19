@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -11,119 +10,7 @@ from django.test.utils import override_settings
 from django.urls import reverse
 from python_freeipa import exceptions
 
-from core.rate_limit import _rate_limit_cache_key, allow_request, request_client_ip
-
-
-@dataclass
-class _Entry:
-    # Counters are ints; the per-subject key index is a list of counter keys.
-    value: int | list[str]
-    expires_at: float | None
-
-
-class _RaceyCache:
-    def __init__(self) -> None:
-        self._now = 1000.0
-        self._entries: dict[str, _Entry] = {}
-
-    def _is_expired(self, key: str) -> bool:
-        entry = self._entries.get(key)
-        if entry is None:
-            return True
-        if entry.expires_at is None:
-            return False
-        return entry.expires_at <= self._now
-
-    def add(self, key: str, value: int, timeout: int) -> bool:
-        if key in self._entries and not self._is_expired(key):
-            return False
-        self._entries[key] = _Entry(value=value, expires_at=self._now + float(timeout))
-        return True
-
-    def get(self, key: str) -> int | list[str] | None:
-        if self._is_expired(key):
-            return None
-        return self._entries[key].value
-
-    def incr(self, key: str) -> int:
-        if self._is_expired(key):
-            raise ValueError("Key does not exist")
-        entry = self._entries[key]
-        assert isinstance(entry.value, int)
-        entry.value += 1
-        entry.expires_at = None
-        return entry.value
-
-    def touch(self, key: str, timeout: int) -> bool:
-        if self._is_expired(key):
-            return False
-        self._entries[key].expires_at = self._now + float(timeout)
-        return True
-
-    def set(self, key: str, value: int | list[str], timeout: int) -> None:
-        self._entries[key] = _Entry(value=value, expires_at=self._now + float(timeout))
-
-    def get_expiry(self, key: str) -> float | None:
-        entry = self._entries.get(key)
-        if entry is None:
-            return None
-        return entry.expires_at
-
-    def advance(self, seconds: int) -> None:
-        self._now += float(seconds)
-
-
-class RateLimitTtlBehaviorTests(TestCase):
-    def test_allow_request_reapplies_ttl_after_increment_when_backend_drops_expiry(self) -> None:
-        cache_backend = _RaceyCache()
-        with patch("core.rate_limit.security_cache", cache_backend):
-            first_allowed = allow_request(
-                scope="auth.login",
-                key_parts=["198.51.100.10", "alice"],
-                limit=3,
-                window_seconds=60,
-            )
-            second_allowed = allow_request(
-                scope="auth.login",
-                key_parts=["198.51.100.10", "alice"],
-                limit=3,
-                window_seconds=60,
-            )
-
-        self.assertTrue(first_allowed)
-        self.assertTrue(second_allowed)
-
-        cache_key = _rate_limit_cache_key("auth.login", ["198.51.100.10", "alice"])
-        self.assertIsNotNone(cache_backend.get_expiry(cache_key))
-
-    def test_allow_request_allows_again_after_window_expires(self) -> None:
-        cache_backend = _RaceyCache()
-        with patch("core.rate_limit.security_cache", cache_backend):
-            self.assertTrue(
-                allow_request(
-                    scope="auth.password_reset",
-                    key_parts=["198.51.100.11", "alice@example.com"],
-                    limit=1,
-                    window_seconds=5,
-                )
-            )
-            self.assertFalse(
-                allow_request(
-                    scope="auth.password_reset",
-                    key_parts=["198.51.100.11", "alice@example.com"],
-                    limit=1,
-                    window_seconds=5,
-                )
-            )
-            cache_backend.advance(6)
-            self.assertTrue(
-                allow_request(
-                    scope="auth.password_reset",
-                    key_parts=["198.51.100.11", "alice@example.com"],
-                    limit=1,
-                    window_seconds=5,
-                )
-            )
+from core.rate_limit import allow_request, request_client_ip
 
 
 class CacheFloodTests(TestCase):

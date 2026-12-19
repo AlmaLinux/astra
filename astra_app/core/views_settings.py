@@ -79,7 +79,7 @@ from core.models import (
     MembershipTerminationFeedback,
     MembershipType,
 )
-from core.rate_limit import allow_request, allow_validation_mail_to, request_client_ip, security_cache
+from core.rate_limit import allow_request, allow_validation_mail_to, claim_once, request_client_ip
 from core.settings_tabs import is_settings_tab
 from core.signals import membership_self_terminated, send_on_commit
 from core.templated_email import queue_templated_email
@@ -1641,7 +1641,7 @@ def settings_email_validate_api(request: HttpRequest) -> JsonResponse:
 
     token_digest = hashlib.sha256(state["token_string"].encode("utf-8")).hexdigest()
     token_claim_key = f"astra:settings:email-validation-token-used:{token_digest}"
-    if not security_cache.add(token_claim_key, True, timeout=settings.EMAIL_VALIDATION_TOKEN_TTL_SECONDS):
+    if not claim_once(token_claim_key, ttl_seconds=settings.EMAIL_VALIDATION_TOKEN_TTL_SECONDS):
         logger.warning(
             "Email validation rejected: token already used username=%s attr=%s",
             username,

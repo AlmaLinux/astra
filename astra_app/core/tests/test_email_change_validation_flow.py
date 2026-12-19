@@ -10,7 +10,7 @@ from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
-from core.rate_limit import security_cache
+from core.models import RateLimitCounter
 from core.tests.utils_test_data import ensure_core_categories, ensure_email_templates
 
 
@@ -67,7 +67,7 @@ class EmailChangeValidationFlowTests(TestCase):
         # Re-posting the same address, or a fresh one each time, must not keep sending mail.
         for addresses in (["new@example.org"] * 3, [f"new{i}@example.org" for i in range(3)]):
             with self.subTest(addresses=addresses):
-                security_cache.clear()
+                RateLimitCounter.objects.all().delete()
                 with patch("core.views_settings.queue_templated_email", autospec=True) as send_mock:
                     statuses = [self._post_new_email(username="alice", address=a).status_code for a in addresses]
                 self.assertEqual(statuses, [200, 200, 429])

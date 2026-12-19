@@ -1822,6 +1822,18 @@ class SESEmailCorrelationAttempt(models.Model):
         return f"SES attempt {self.ses_provider_message_id} -> email {self.post_office_email_id}"
 
 
+class RateLimitCounter(models.Model):
+    """Fixed-window counter behind core.rate_limit; also holds single-use markers.
+
+    Written only through the single-statement upserts in core.rate_limit, never the ORM,
+    so concurrent requests cannot read the same count.
+    """
+
+    key = models.CharField(max_length=255, primary_key=True)
+    count = models.PositiveBigIntegerField()
+    window_ends = models.DateTimeField(db_index=True)
+
+
 class MembershipCSVImportLink(MembershipType):
     """Admin sidebar link for the one-time membership CSV importer.
 

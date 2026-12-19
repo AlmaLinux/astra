@@ -11,9 +11,9 @@ from post_office.models import Email, EmailTemplate
 from core.account_invitations import find_account_invitation_matches
 from core.freeipa.e2e_registry import E2E_FREEIPA_REGULAR_USERNAMES, get_e2e_service_client
 from core.management.commands.account_invitations_reset import INVITATION_OPERATOR_USERNAME
-from core.models import AccountInvitation, AccountInvitationSend, FreeIPAPermissionGrant, Organization
+from core.models import AccountInvitation, AccountInvitationSend, FreeIPAPermissionGrant, Organization, RateLimitCounter
 from core.permissions import ASTRA_ADD_MEMBERSHIP
-from core.rate_limit import _rate_limit_cache_key, allow_request, security_cache
+from core.rate_limit import _rate_limit_cache_key, allow_request
 from core.tests.utils_test_data import ensure_core_categories, grant_permission
 
 
@@ -306,8 +306,7 @@ class AccountInvitationsResetCommandTests(TestCase):
 
         row_cache_key = _rate_limit_cache_key("account_invitation_resend", ["regular01", str(resend_invitation.pk)])
         bulk_cache_key = _rate_limit_cache_key("account_invitation_bulk_resend", ["regular01"])
-        self.assertIsNotNone(security_cache.get(row_cache_key))
-        self.assertIsNotNone(security_cache.get(bulk_cache_key))
+        self.assertEqual(RateLimitCounter.objects.filter(key__in=[row_cache_key, bulk_cache_key]).count(), 2)
 
         call_command("account_invitations_reset")
 
@@ -318,8 +317,7 @@ class AccountInvitationsResetCommandTests(TestCase):
         self.assertEqual(resend_invitation.email_template_name, settings.ACCOUNT_INVITE_EMAIL_TEMPLATE_NAME)
         self.assertFalse(AccountInvitationSend.objects.filter(invitation=resend_invitation).exists())
         self.assertFalse(Email.objects.filter(pk=queued_email.pk).exists())
-        self.assertIsNone(security_cache.get(row_cache_key))
-        self.assertIsNone(security_cache.get(bulk_cache_key))
+        self.assertFalse(RateLimitCounter.objects.filter(key__in=[row_cache_key, bulk_cache_key]).exists())
         self.assertTrue(
             allow_request(
                 scope="account_invitation_resend",

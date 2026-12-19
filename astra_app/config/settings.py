@@ -1128,14 +1128,8 @@ CACHES = {
         # progress records while the run they describe is still going.
         'OPTIONS': {'MAX_ENTRIES': _env_int('CACHE_MAX_ENTRIES', default=2000)},
     },
-    # Rate-limit counters and single-use token markers. Kept apart from 'default' because anyone can
-    # fill that one up, and culling it would reset limits and make used links valid again. Every
-    # entry here expires within its own window, so the cap is only a backstop.
-    'security': {
-        'BACKEND': 'django.core.cache.backends.db.DatabaseCache',
-        'LOCATION': 'astra_security_cache',
-        'OPTIONS': {'MAX_ENTRIES': 1_000_000},
-    },
+    # Rate-limit counters and single-use token markers live in core.RateLimitCounter, not here:
+    # anyone can fill this cache up, and culling it would reset limits and revive used links.
 }
 
 # Logging

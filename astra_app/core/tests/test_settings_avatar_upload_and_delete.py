@@ -15,7 +15,7 @@ from PIL import Image
 
 from core import views_settings
 from core.avatar_storage import avatar_path_handler
-from core.rate_limit import security_cache
+from core.models import RateLimitCounter
 
 _TEST_MEDIA_ROOT = Path(mkdtemp(prefix="alx_test_media_avatars_"))
 
@@ -37,7 +37,7 @@ _LOCAL_AVATAR_SETTINGS = {
 class SettingsAvatarUploadAndDeleteTests(TestCase):
     def setUp(self) -> None:
         # Throttle counters would otherwise carry across tests that upload as the same user.
-        security_cache.clear()
+        RateLimitCounter.objects.all().delete()
 
     def _auth_user(self, username: str = "alice", email: str = "alice@example.org"):
         return SimpleNamespace(

@@ -31,7 +31,7 @@ from core.form_payloads import TEXT_INPUT_ATTRS, form_field_payload, form_payloa
 from core.freeipa.client import _build_freeipa_client, _with_freeipa_service_client_retry
 from core.freeipa.user import FreeIPAUser
 from core.logging_extras import exception_log_fields
-from core.rate_limit import allow_request, request_client_ip, security_cache
+from core.rate_limit import allow_request, claim_once, request_client_ip
 from core.tokens import make_password_reset_token, read_password_reset_token
 from core.views_utils import _normalize_str, get_username
 
@@ -560,7 +560,7 @@ def password_reset_confirm(request: HttpRequest) -> HttpResponse:
         temp_password = secrets.token_urlsafe(32)
         claim_material = f"{username}\0{token_lpc}".encode()
         token_claim_key = f"astra:auth:password-reset-state-used:{hashlib.sha256(claim_material).hexdigest()}"
-        if not security_cache.add(token_claim_key, True, timeout=settings.PASSWORD_RESET_TOKEN_TTL_SECONDS):
+        if not claim_once(token_claim_key, ttl_seconds=settings.PASSWORD_RESET_TOKEN_TTL_SECONDS):
             logger.warning(
                 "Password reset confirm rejected: token already used username=%s",
                 username,

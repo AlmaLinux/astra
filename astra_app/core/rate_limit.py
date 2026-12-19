@@ -1,13 +1,15 @@
 import hashlib
 import ipaddress
+from datetime import timedelta
 
 from django.conf import settings
-from django.core.cache import caches
+from django.db import connection
 from django.http import HttpRequest
-from django.utils.connection import ConnectionProxy
+from django.utils import timezone
 
-# Throttle counters and single-use markers, safe from culls of the general cache (see settings.CACHES).
-security_cache = ConnectionProxy(caches, "security")
+from core.models import RateLimitCounter
+
+_TABLE = connection.ops.quote_name(RateLimitCounter._meta.db_table)
 
 
 def request_client_ip(request: HttpRequest) -> str:
@@ -50,7 +52,7 @@ def _rate_limit_cache_key(scope: str, key_parts: list[str]) -> str:
 
 def clear_rate_limit(*, scope: str, key_parts: list[str]) -> None:
     """Reset the `allow_request` counter for exactly these `scope` and `key_parts`."""
-    security_cache.delete(_rate_limit_cache_key(scope, key_parts))
+    RateLimitCounter.objects.filter(key=_rate_limit_cache_key(scope, key_parts)).delete()
 
 
 def allow_validation_mail_to(address: str) -> bool:
@@ -76,8 +78,9 @@ def allow_request(
 ) -> bool:
     """Return True if the request is allowed under the configured rate limit.
 
-    This uses Django's cache as a shared counter. Keys are hashed to avoid
-    cache backend key-length limitations.
+    Fixed window: the first hit opens it and rejected hits do not extend it. The counter is
+    bumped by one atomic upsert, so parallel requests cannot all read the same count. Database
+    errors propagate (fail closed), since these limits guard credentials.
 
     - `scope` identifies the endpoint/operation.
     - `key_parts` should include stable identity elements (e.g. election id, username, IP).
@@ -86,23 +89,34 @@ def allow_request(
     if limit <= 0 or window_seconds <= 0:
         return True
 
-    cache_key = _rate_limit_cache_key(scope, key_parts)
-    if security_cache.add(cache_key, 1, timeout=window_seconds):
-        return True
-
-    try:
-        count = int(security_cache.incr(cache_key))
-    except ValueError:
-        security_cache.set(cache_key, 1, timeout=window_seconds)
-        return True
-
-    ttl_updated = False
-    try:
-        ttl_updated = bool(security_cache.touch(cache_key, timeout=window_seconds))
-    except Exception:
-        ttl_updated = False
-
-    if not ttl_updated:
-        security_cache.set(cache_key, count, timeout=window_seconds)
-
+    now = timezone.now()
+    with connection.cursor() as cursor:
+        cursor.execute(
+            f"""
+            INSERT INTO {_TABLE} (key, count, window_ends) VALUES (%s, 1, %s)
+            ON CONFLICT (key) DO UPDATE SET
+                count = CASE WHEN {_TABLE}.window_ends <= %s THEN 1 ELSE {_TABLE}.count + 1 END,
+                window_ends = CASE WHEN {_TABLE}.window_ends <= %s THEN EXCLUDED.window_ends
+                                   ELSE {_TABLE}.window_ends END
+            RETURNING count
+            """,  # noqa: S608 - table name is not user input
+            [_rate_limit_cache_key(scope, key_parts), now + timedelta(seconds=window_seconds), now, now],
+        )
+        (count,) = cursor.fetchone()
     return count <= limit
+
+
+def claim_once(key: str, *, ttl_seconds: int) -> bool:
+    """Atomically claim a single-use marker; False if it is already claimed and still live."""
+    now = timezone.now()
+    with connection.cursor() as cursor:
+        cursor.execute(
+            f"""
+            INSERT INTO {_TABLE} (key, count, window_ends) VALUES (%s, 1, %s)
+            ON CONFLICT (key) DO UPDATE SET count = 1, window_ends = EXCLUDED.window_ends
+            WHERE {_TABLE}.window_ends <= %s
+            RETURNING 1
+            """,  # noqa: S608 - table name is not user input
+            [key, now + timedelta(seconds=ttl_seconds), now],
+        )
+        return cursor.fetchone() is not None
