@@ -2075,6 +2075,54 @@ class MembershipRequestsFlowTests(TestCase):
         current = Membership.objects.get(target_username="alice", membership_type=membership_type)
         self.assertEqual(current.created_at, after_expiry_at)
 
+    def test_approving_a_renewal_that_held_a_lapsed_membership_keeps_created_at(self) -> None:
+        import datetime
+
+        from core.models import Membership, MembershipLog, MembershipRequest
+
+        membership_type, _ = MembershipType.objects.update_or_create(
+            code="individual",
+            defaults={
+                "name": "Individual",
+                "group_cn": "almalinux-individual",
+                "category_id": "individual",
+                "sort_order": 0,
+                "enabled": True,
+            },
+        )
+        start_at = datetime.datetime(2024, 1, 1, 12, 0, 0, tzinfo=datetime.UTC)
+        term_end = datetime.datetime(2025, 1, 1, 12, 0, 0, tzinfo=datetime.UTC)
+        approved_at = datetime.datetime(2025, 3, 1, 12, 0, 0, tzinfo=datetime.UTC)
+
+        with patch("django.utils.timezone.now", autospec=True, return_value=start_at):
+            MembershipLog.create_for_approval(
+                actor_username="reviewer",
+                target_username="alice",
+                membership_type=membership_type,
+                membership_request=None,
+            )
+        Membership.objects.filter(target_username="alice").update(expires_at=term_end)
+        # The committee took two months past the term end; the open request kept the member in force.
+        renewal = MembershipRequest.objects.create(
+            requested_username="alice", membership_type=membership_type, status=MembershipRequest.Status.pending
+        )
+
+        with patch("django.utils.timezone.now", autospec=True, return_value=approved_at):
+            # The workflow closes the request before the approval is logged.
+            renewal.status = MembershipRequest.Status.approved
+            renewal.save(update_fields=["status"])
+            MembershipLog.create_for_approval(
+                actor_username="reviewer",
+                target_username="alice",
+                membership_type=membership_type,
+                previous_expires_at=None,
+                membership_request=renewal,
+            )
+
+        current = Membership.objects.get(target_username="alice", membership_type=membership_type)
+        self.assertEqual(current.created_at, start_at)
+        self.assertGreater(current.expires_at, approved_at)
+
     def test_committee_can_reject_request_logs_and_emails_with_reason(self) -> None:
         from core.models import MembershipLog, MembershipRequest
 

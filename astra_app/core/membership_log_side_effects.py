@@ -17,9 +17,14 @@ def resolve_term_start_at(
     log_filter: dict[str, object],
 ) -> datetime.datetime:
     """Compute the start of the current uninterrupted term from membership logs."""
-    from core.models import MembershipLog
+    from core.models import Membership, MembershipLog
 
-    if existing is not None and existing.expires_at > log.created_at:
+    # A lapsed row is uninterrupted while an open request holds it (Membership.active). The
+    # approval has already closed its own request by now, so a request-linked log counts as held.
+    if existing is not None and (
+        log.membership_request_id is not None
+        or Membership.objects.active(at=log.created_at).filter(pk=existing.pk).exists()
+    ):
         return existing.created_at
 
     start_at = log.created_at
