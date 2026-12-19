@@ -5,6 +5,7 @@ from decimal import Decimal, InvalidOperation
 
 from django.core.cache import cache
 from django.db.models import Count, Max, Sum
+from django.db.models.fields.json import KeyTransform
 from django.db.models.functions import TruncDate
 from django.http import Http404, HttpRequest, JsonResponse
 from django.shortcuts import redirect, render
@@ -132,10 +133,6 @@ def _serialize_audit_log_payload_for_api(
             return {}
 
 
-def _entry_payload(entry: AuditLogEntry) -> dict[str, object]:
-    return entry.payload if isinstance(entry.payload, dict) else {}
-
-
 def _by_candidate_id(value: object) -> dict[int, str]:
     """A tally payload's ``{candidate id: decimal string}`` mapping, skipping malformed keys."""
     result: dict[int, str] = {}
@@ -208,25 +205,31 @@ def _audit_log_page(
         audit_qs = audit_qs.filter(is_public=True).exclude(event_type="quorum_reached")
     ballot_qs = audit_qs.filter(event_type="ballot_submitted")
 
+    # Payloads are large (every tally round carries its totals) and only the entries on the page
+    # need them, so the timeline is built from the few payload keys that order and mark the rounds.
     entries = list(
         audit_qs.exclude(event_type="ballot_submitted")
-        .only("id", "timestamp", "event_type", "payload", "is_public")
+        .only("id", "timestamp", "event_type")
+        .annotate(
+            round_number=KeyTransform("round", "payload"),
+            iteration_number=KeyTransform("iteration", "payload"),
+            elected_value=KeyTransform("elected", "payload"),
+        )
         .order_by("timestamp", "id")
     )
 
     def round_order_key(entry: AuditLogEntry) -> tuple[int, int, datetime.datetime, int]:
-        payload = _entry_payload(entry)
-        if isinstance(payload.get("round"), int):
-            return (0, payload["round"], entry.timestamp, entry.id)
-        if isinstance(payload.get("iteration"), int):
-            return (1, payload["iteration"], entry.timestamp, entry.id)
+        if isinstance(entry.round_number, int):
+            return (0, entry.round_number, entry.timestamp, entry.id)
+        if isinstance(entry.iteration_number, int):
+            return (1, entry.iteration_number, entry.timestamp, entry.id)
         return (2, 0, entry.timestamp, entry.id)
 
     # Each tally round marks everyone elected up to and including that round.
     elected_by_round_id: dict[int, set[int]] = {}
     elected_so_far: set[int] = set()
     for entry in sorted((e for e in entries if e.event_type == "tally_round"), key=round_order_key):
-        elected_so_far.update(_candidate_ids(_entry_payload(entry).get("elected")))
+        elected_so_far.update(_candidate_ids(entry.elected_value))
         elected_by_round_id[entry.id] = set(elected_so_far)
 
     timeline: list[AuditLogEntry | dict[str, object]] = [*entries]
@@ -245,6 +248,11 @@ def _audit_log_page(
 
     page_obj, pagination = paginate(timeline, request.GET.get("page"), 60)
 
+    payload_by_id = dict(
+        AuditLogEntry.objects.filter(
+            pk__in=[item.id for item in page_obj.object_list if isinstance(item, AuditLogEntry)]
+        ).values_list("pk", "payload")
+    )
     items: list[dict[str, object]] = []
     for item in page_obj.object_list:
         if isinstance(item, dict):
@@ -260,7 +268,8 @@ def _audit_log_page(
             )
             continue
 
-        payload = _entry_payload(item)
+        stored_payload = payload_by_id[item.id]
+        payload = stored_payload if isinstance(stored_payload, dict) else {}
         event_type = item.event_type or "unknown"
         event: dict[str, object] = {
             "timestamp": item.timestamp.isoformat(),

@@ -199,6 +199,41 @@ class ElectionVoteWeightsTests(TestCase):
         )
         self.assertFalse(Ballot.objects.filter(election=election, credential_public_id=str(cred.public_id)).exists())
 
+    def test_vote_submit_rejects_a_voter_whose_only_membership_is_in_the_wrong_category(self) -> None:
+        now = timezone.now()
+        election = Election.objects.create(
+            name="Wrong category election",
+            description="",
+            start_datetime=now - datetime.timedelta(days=1),
+            end_datetime=now + datetime.timedelta(days=1),
+            number_of_seats=1,
+            status=Election.Status.open,
+        )
+        c1 = seed_row(Candidate, election=election, freeipa_username="alice", nominated_by="nominator")
+        VotingCredential.objects.create(election=election, public_id="cred-v", freeipa_username="voter1", weight=1)
+        # A sponsorship category is organization-only: it never votes through an individual's username.
+        sponsorship = MembershipType.objects.create(
+            code="sponsor_only", name="Sponsor", votes=1, category_id="sponsorship", enabled=True
+        )
+        Membership.objects.create(
+            target_username="voter1",
+            membership_type=sponsorship,
+            created_at=election.start_datetime - datetime.timedelta(days=10),
+            expires_at=now + datetime.timedelta(days=365),
+        )
+
+        login_as_freeipa(self.client, "voter1")
+        voter1 = FreeIPAUser("voter1", {"uid": ["voter1"], "memberof_group": []})
+        with patch_freeipa_users(voter1):
+            resp = self.client.post(
+                reverse("api-election-vote-submit", args=[election.id]),
+                data=json.dumps({"credential_public_id": "cred-v", "ranking": [c1.id]}),
+                content_type="application/json",
+            )
+
+        self.assertEqual(resp.status_code, 403)
+        self.assertFalse(Ballot.objects.filter(election=election).exists())
+
     def test_vote_submit_returns_nonce_and_chain_hashes(self) -> None:
         now = timezone.now()
         election = Election.objects.create(

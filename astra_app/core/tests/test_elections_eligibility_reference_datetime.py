@@ -173,6 +173,53 @@ class ElectionEligibilityReferenceDatetimeTests(TestCase):
         renewal.save(update_fields=["status"])
         self.assertEqual(voters(), [])
 
+    def test_previews_with_different_start_dates_do_not_share_cached_facts(self) -> None:
+        now = timezone.now()
+        voter_type = MembershipType.objects.create(
+            code="voter-preview", name="Voter Preview", votes=1, category_id="individual", enabled=True
+        )
+        Membership.objects.create(
+            target_username="alice",
+            membership_type=voter_type,
+            created_at=now - datetime.timedelta(days=400),
+            expires_at=now + datetime.timedelta(days=20),
+        )
+
+        def preview(start_in_days: int) -> list[str]:
+            # Unsaved, as the new-election editor builds it: id None for every preview.
+            election = Election(
+                start_datetime=now + datetime.timedelta(days=start_in_days),
+                end_datetime=now + datetime.timedelta(days=start_in_days + 5),
+                status=Election.Status.draft,
+            )
+            return [v.username for v in eligible_voters_from_memberships(election=election)]
+
+        self.assertEqual(preview(10), ["alice"])
+        self.assertEqual(preview(40), [])
+
+    def test_editing_a_drafts_start_date_is_not_judged_on_facts_cached_for_the_old_one(self) -> None:
+        now = timezone.now()
+        voter_type = MembershipType.objects.create(
+            code="voter-edit", name="Voter Edit", votes=1, category_id="individual", enabled=True
+        )
+        Membership.objects.create(
+            target_username="alice",
+            membership_type=voter_type,
+            created_at=now - datetime.timedelta(days=400),
+            expires_at=now + datetime.timedelta(days=20),
+        )
+        election = Election.objects.create(
+            name="Draft being edited",
+            start_datetime=now + datetime.timedelta(days=10),
+            end_datetime=now + datetime.timedelta(days=15),
+            status=Election.Status.draft,
+        )
+        self.assertEqual([v.username for v in eligible_voters_from_memberships(election=election)], ["alice"])
+
+        election.start_datetime = now + datetime.timedelta(days=40)
+
+        self.assertEqual([v.username for v in eligible_voters_from_memberships(election=election)], [])
+
 
 @override_settings(ELECTION_ELIGIBILITY_MIN_MEMBERSHIP_AGE_DAYS=1)
 class ElectionEligibilityMembershipAgeCutoffTests(TestCase):

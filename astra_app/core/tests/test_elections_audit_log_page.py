@@ -1,9 +1,12 @@
 
 import datetime
 import json
+import re
 from unittest.mock import patch
 
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
@@ -270,6 +273,54 @@ class ElectionAuditLogPageTests(TestCase):
         self.assertTrue(candidate_row["is_elected"])
         self.assertFalse(candidate_row["is_eliminated"])
         self.assertNotIn("candidate_profile_url", candidate_row)
+
+    def test_audit_log_page_loads_payloads_only_for_the_entries_on_the_page(self) -> None:
+        login_as_freeipa(self.client, "viewer")
+
+        now = timezone.now()
+        election = Election.objects.create(
+            name="Audit log many rounds",
+            description="",
+            start_datetime=now - datetime.timedelta(days=2),
+            end_datetime=now - datetime.timedelta(days=1),
+            number_of_seats=1,
+            status=Election.Status.tallied,
+            tally_result={"quota": "1", "elected": [], "eliminated": [], "forced_excluded": [], "rounds": []},
+        )
+        candidate = seed_row(Candidate, election=election, freeipa_username="alice", nominated_by="nominator")
+        for round_number in range(1, 91):
+            AuditLogEntry.objects.create(
+                election=election,
+                event_type="tally_round",
+                payload={
+                    "round": round_number,
+                    "iteration": round_number,
+                    "retained_totals": {str(candidate.id): "1.0000"},
+                    "retention_factors": {str(candidate.id): "1.0000"},
+                    "elected": [candidate.id] if round_number == 1 else [],
+                    "eliminated": None,
+                },
+                is_public=True,
+            )
+
+        viewer = FreeIPAUser("viewer", {"uid": ["viewer"], "memberof_group": []})
+        with (
+            patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer),
+            CaptureQueriesContext(connection) as queries,
+        ):
+            resp = self.client.get(reverse("api-election-audit-log", args=[election.id]), HTTP_ACCEPT="application/json")
+
+        self.assertEqual(resp.status_code, 200)
+        items = resp.json()["audit_log"]["items"]
+        self.assertEqual(len(items), 60)
+        # The elected mark of a round depends on earlier rounds, including ones off this page.
+        oldest_on_page = min(items, key=lambda item: item["payload"]["round"])
+        self.assertTrue(all(row["is_elected"] for row in oldest_on_page["round_rows"]))
+        # Whole payloads (retained totals of every round) are fetched for the page's entries only.
+        for query in queries.captured_queries:
+            select_list = query["sql"].split(" FROM ")[0]
+            if re.search(r'"core_auditlogentry"\."payload"(?! ->)', select_list):
+                self.assertIn('"core_auditlogentry"."id" IN', query["sql"])
 
     def test_elected_candidate_display_returns_only_identity_fields(self) -> None:
         users_by_username = {

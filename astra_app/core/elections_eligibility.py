@@ -149,6 +149,15 @@ def _vote_bearing_memberships(*, username: str | None = None) -> Iterator[tuple[
         yield membership.target_organization.representative, membership
 
 
+def has_vote_bearing_membership_in_force(*, username: str) -> bool:
+    """Whether the user holds a vote-bearing membership now, as the election rolls count them."""
+    now = timezone.now()
+    return any(
+        _in_force_at(membership, reference_datetime=now)
+        for _voter, membership in _vote_bearing_memberships(username=username)
+    )
+
+
 def _eligibility_facts_cache_key(*, election_id: int, election_state: str) -> str:
     return f"election_eligibility_facts:v1:election:{election_id}:state:{election_state}"
 
@@ -213,18 +222,14 @@ def _eligibility_facts_by_username(
         election_id=election.id,
         election_state=election_state,
     )
-    if require_fresh:
-        facts = _compute_eligibility_facts_by_username(election=election)
-        cache.set(cache_key, facts, timeout=_ELIGIBILITY_FACTS_CACHE_TTL_SECONDS)
-        cache.set(state_marker_key, election_state, timeout=_ELIGIBILITY_FACTS_CACHE_TTL_SECONDS)
-        return facts
-
-    cached = cache.get(cache_key)
-    if isinstance(cached, dict):
-        return cached
+    # The facts depend on the start date, which an unsaved preview (id None, shared key) or an edited
+    # draft changes without changing the key; an entry only serves the start date it was built for.
+    cached = None if require_fresh else cache.get(cache_key)
+    if isinstance(cached, tuple) and cached[0] == election.start_datetime:
+        return cached[1]
 
     facts = _compute_eligibility_facts_by_username(election=election)
-    cache.set(cache_key, facts, timeout=_ELIGIBILITY_FACTS_CACHE_TTL_SECONDS)
+    cache.set(cache_key, (election.start_datetime, facts), timeout=_ELIGIBILITY_FACTS_CACHE_TTL_SECONDS)
     cache.set(state_marker_key, election_state, timeout=_ELIGIBILITY_FACTS_CACHE_TTL_SECONDS)
     return facts
 

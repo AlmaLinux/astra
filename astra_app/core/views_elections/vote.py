@@ -11,7 +11,7 @@ from django.urls import reverse
 from django.views.decorators.http import require_GET
 
 from core import elections_services
-from core.elections_eligibility import vote_weight_breakdown_for_username
+from core.elections_eligibility import has_vote_bearing_membership_in_force, vote_weight_breakdown_for_username
 from core.elections_services import (
     ElectionNotOpenError,
     InvalidBallotError,
@@ -20,7 +20,7 @@ from core.elections_services import (
 )
 from core.freeipa.user import DegradedFreeIPAUser, FreeIPAUser
 from core.logging_extras import current_exception_log_fields
-from core.models import Election, Membership, VotingCredential
+from core.models import Election, VotingCredential
 from core.rate_limit import allow_request
 from core.views_elections._helpers import (
     _get_active_election,
@@ -137,17 +137,7 @@ def election_vote_submit(request, election_id: int):
     if not hmac.compare_digest(str(user_credential.public_id), str(credential_public_id)):
         return json_error("Invalid credential.", status=400)
 
-    has_individual = Membership.objects.filter(
-        target_username=username,
-        membership_type__votes__gt=0,
-        membership_type__enabled=True,
-    ).active().exists()
-    has_org = Membership.objects.filter(
-        target_organization__representative=username,
-        membership_type__votes__gt=0,
-        membership_type__enabled=True,
-    ).active().exists()
-    if not has_individual and not has_org:
+    if not has_vote_bearing_membership_in_force(username=username):
         return json_error("Your membership is no longer active. You are not eligible to vote.", status=403)
 
     try:
