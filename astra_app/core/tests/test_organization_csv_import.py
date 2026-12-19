@@ -1206,9 +1206,6 @@ class OrganizationCSVImportAdminFlowTests(TestCase):
                 ]
             ).encode("utf-8")
         ).hexdigest()[:16]
-        unsafe_row_key = hashlib.sha256(
-            "|".join(["=SUM(1,2)", "US", "unsafe@example.com", "unsafe-tech@example.com"]).encode("utf-8")
-        ).hexdigest()[:16]
         download_url = reverse(
             "admin:core_organizationcsvimportlink_download_enriched",
             kwargs={"token": "sanitized-token"},
@@ -1217,7 +1214,10 @@ class OrganizationCSVImportAdminFlowTests(TestCase):
         with (
             patch_freeipa_users(admin_user, representative),
             patch("core.organization_csv_import.FreeIPAUser.all", return_value=[admin_user, representative]),
-            patch("core.organization_csv_import.FreeIPAUser.find_usernames_by_email", return_value=["bob"]),
+            patch(
+                "core.organization_csv_import.FreeIPAUser.find_usernames_by_email",
+                side_effect=lambda email: ["bob"] if email == "rep@example.com" else [],
+            ),
             patch("core.csv_import_utils.secrets.token_urlsafe", return_value="sanitized-token"),
         ):
             preview = self.client.post(
@@ -1235,8 +1235,6 @@ class OrganizationCSVImportAdminFlowTests(TestCase):
 
             confirm_data = dict(confirm_form.initial)
             confirm_data[f"representative_for_{row_key}"] = "bob"
-            # A representative can only represent one organization.
-            confirm_data[f"representative_for_{unsafe_row_key}"] = ""
             self.client.post(
                 reverse("admin:core_organizationcsvimportlink_process_import"),
                 data=confirm_data,

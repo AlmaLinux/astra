@@ -58,6 +58,8 @@ REQUIRED_CSV_COLUMNS = (
 )
 OPTIONAL_CSV_COLUMNS = tuple(name for name in COLUMN_FALLBACK_NORMS if name not in REQUIRED_CSV_COLUMNS)
 
+_CONTACT_EMAIL_FIELDS = ("business_contact_email", "technical_contact_email", "pr_marketing_contact_email")
+
 _EMAIL_FIELD = forms.EmailField(required=True)
 _URL_FIELD = forms.URLField(required=True)
 
@@ -308,11 +310,7 @@ class OrganizationCSVImportResource(OrganizationPreviewRowMixin, CSVImportResour
         # No explicit representative hints provided; fall back to organization
         # contact emails to propose possible representatives.
         candidates: set[str] = set()
-        for field_name in (
-            "business_contact_email",
-            "technical_contact_email",
-            "pr_marketing_contact_email",
-        ):
+        for field_name in _CONTACT_EMAIL_FIELDS:
             value = self._row_value(row, field_name)
             candidates.update(self._email_index.usernames_for(value))
 
@@ -326,9 +324,10 @@ class OrganizationCSVImportResource(OrganizationPreviewRowMixin, CSVImportResour
         if cached is not None:
             return cached
 
+        # A blank choice is the admin's explicit "Unclaimed" and wins over any suggestion.
         row_key = self._row_key_for_selection(row)
-        explicit = _normalize_str(self._representative_selections.get(row_key, "")).lower()
-        if explicit:
+        if row_key in self._representative_selections:
+            explicit = _normalize_str(self._representative_selections[row_key]).lower()
             self._selected_representative_cache[cache_key] = explicit
             return explicit
 
@@ -340,6 +339,23 @@ class OrganizationCSVImportResource(OrganizationPreviewRowMixin, CSVImportResour
 
         self._selected_representative_cache[cache_key] = ""
         return ""
+
+    def _representative_source(self, row: Any, selected: str) -> str:
+        """Why the preview proposes `selected`, so the admin can judge a contact-email guess."""
+        if not selected:
+            return ""
+        if selected not in self._suggested_usernames_for_row(row):
+            return "admin's choice"
+        if self._row_value(row, "representative_username"):
+            return "representative username hint"
+        if self._row_value(row, "representative_email"):
+            return "representative email hint"
+        matching_fields = [
+            field_name.replace("_", " ")
+            for field_name in _CONTACT_EMAIL_FIELDS
+            if selected in self._email_index.usernames_for(self._row_value(row, field_name))
+        ]
+        return ", ".join(matching_fields)
 
     def _validate_selected_representative(self, row: Any) -> tuple[bool, str]:
         selected = self._selected_representative_for_row(row)
@@ -434,6 +450,10 @@ class OrganizationCSVImportResource(OrganizationPreviewRowMixin, CSVImportResour
             self._decision_cache[cache_key] = decision
             return decision
 
+        # Claimed here rather than on save, so the preview already skips a later row that would
+        # reuse this representative, exactly as the confirm will.
+        if selected := self._selected_representative_for_row(row):
+            self._existing_representatives.add(selected)
         decision = RowDecision("IMPORT", "Ready to import")
         self._decision_cache[cache_key] = decision
         return decision
@@ -476,6 +496,7 @@ class OrganizationCSVImportResource(OrganizationPreviewRowMixin, CSVImportResour
         instance.csv_representative_hint = ", ".join(representative_hints)
         instance.representative_options = suggestions
         instance.selected_representative = self._selected_representative_for_row(row)
+        instance.representative_source = self._representative_source(row, instance.selected_representative)
         instance.row_key = self._row_key_for_selection(row)
 
         row_decision = self._decision_for_row(row)
@@ -528,10 +549,6 @@ class OrganizationCSVImportResource(OrganizationPreviewRowMixin, CSVImportResour
         if instance.pk is not None:
             self._imported_organization_ids[self._row_cache_key(row)] = instance.pk
 
-        selected = _normalize_str(kwargs_by_field.get("representative", "")).lower()
-        if selected:
-            self._existing_representatives.add(selected)
-
     @override
     def after_import(self, dataset: Dataset, result: Any, **kwargs: Any) -> None:
         super().after_import(dataset, result, **kwargs)
@@ -583,7 +600,7 @@ def iter_representative_selection_items(post_items: Iterable[tuple[str, str]]) -
         if not key.startswith("representative_for_"):
             continue
         row_key = key.removeprefix("representative_for_").strip()
-        username = _normalize_str(value).lower()
-        if row_key and username:
-            mapping[row_key] = username
+        if row_key:
+            # Blank is kept: it is the admin's explicit "Unclaimed".
+            mapping[row_key] = _normalize_str(value).lower()
     return mapping

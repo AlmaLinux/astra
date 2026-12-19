@@ -298,6 +298,9 @@
                             {% endfor %}
                             <option value="" {% if not row.instance.selected_representative %}selected{% endif %}>Unclaimed</option>
                           </select>
+                          {% if row.instance.representative_source %}
+                            <small class="text-muted">Matched by: {{ row.instance.representative_source }}</small>
+                          {% endif %}
                         </td>
                         <td>{{ row.instance.decision }}</td>
                         <td>{{ row.instance.decision_reason }}</td>
