@@ -224,7 +224,11 @@ def _backfill_log_positions() -> None:
                 log_id=entry.rekor_log_id,
             )
         except Exception:
-            logger.exception("Fetching the Rekor entry of audit entry id=%s failed", entry.id)
+            logger.exception(
+                "Fetching the Rekor entry of audit entry id=%s failed",
+                entry.id,
+                extra=current_exception_log_fields(),
+            )
             continue
         AuditLogEntry.objects.filter(pk=entry.pk).update(
             rekor_log_index=log_index, rekor_integrated_time=integrated_time

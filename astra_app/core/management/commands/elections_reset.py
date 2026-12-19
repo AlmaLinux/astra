@@ -8,6 +8,7 @@ from django.urls import reverse
 
 from core.e2e_reset import E2EResetCommand, ensure_user_grants
 from core.elections_services import (
+    ELECTION_TALLY_ALGORITHM_VERSION,
     BallotReceipt,
     close_election,
     election_quorum_status,
@@ -800,7 +801,7 @@ class Command(E2EResetCommand):
                 },
             },
             "routes": {
-                "algorithm": reverse("election-algorithm"),
+                "algorithm": reverse("election-algorithm-version", args=[ELECTION_TALLY_ALGORITHM_VERSION]),
                 "audit_tallied": reverse("election-audit-log", args=[tallied_election.id]),
                 "ballot_verify": reverse("ballot-verify"),
                 "closed_detail": elections_payload[PAST_LIST_ALIAS]["route"],
@@ -871,7 +872,7 @@ class Command(E2EResetCommand):
                     "actor": VIEWER_USERNAME,
                     "aliases": [],
                     "destructive": False,
-                    "route_target": reverse("election-algorithm"),
+                    "route_target": reverse("election-algorithm-version", args=[ELECTION_TALLY_ALGORITHM_VERSION]),
                 },
                 "elections-start-large-electorate-progress": {
                     "actor": MANAGER_USERNAME,
