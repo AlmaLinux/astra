@@ -21,4 +21,6 @@ settings listed. Run the `ipa` commands as a FreeIPA admin after `kinit admin`.
 | The FreeIPA host's certificate is issued by a CA that Astra is given, and its name matches `FREEIPA_HOST`. | With verification off, anyone who can intercept traffic sees every login password, OTP secrets and the service account's password. | From the Astra host, `openssl s_client -connect <FREEIPA_HOST>:443 -CAfile <ca file> </dev/null \| grep -i "verify return"` reports `0 (ok)`. |
 
 Stage users that were never activated keep their uid reserved, and registration refuses a uid held by an active user.
-Clean stale stage users up with `ipa stageuser-find` and `ipa stageuser-del`.
+Astra removes stale stage users itself: the daily `stageuser_cleanup` job (run by `operations_daily`) deletes those
+older than `REGISTRATION_STAGE_USER_MAX_AGE_SECONDS`, and dates any stage user without a creation time so a later run
+can remove it. The service account therefore needs to find, modify and delete stage users.
