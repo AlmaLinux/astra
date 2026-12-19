@@ -40,6 +40,45 @@
     }
 }
 
+{% if caddy_origin_pull_required_value %}
+# Authenticated Origin Pulls: the TLS handshake fails unless the client presents a certificate signed
+# by this CA (the one Cloudflare presents when it connects to the origin). Imported into every site
+# that serves TLS, the redirect-only hostnames included. It does not touch port 80, so ACME HTTP-01
+# and the HTTP-to-HTTPS redirect keep working; only TLS on 443 needs the certificate. Caddy's
+# Caddyfile has no server-wide client_auth, hence one `tls` block per site.
+(origin_pull_auth) {
+    client_auth {
+        mode require_and_verify
+        trust_pool file /etc/caddy/tls/origin-pull-ca.pem
+    }
+}
+
+{% endif %}
+
+{% set secret_re = '(?i)(?:(^|[?&#]|%3F|%26|%23)(token|invite|receipt|credential)(=|%3D)(?:[^&#%]|%[^&#%2]|%2[^&#%6]|%2$|%$)*|(organizations(?:/|%2F)claim(?:/|%2F))[^/?&#%]+)' %}
+# Access log, to journald through the container's log driver. The URI, the Referer and the Location of
+# a redirect (Caddy's own port-80 redirect echoes the request URI) carry the same
+# secrets the app's own log redacts (token/invite/receipt/credential parameters, also percent-encoded
+# inside ?next=, and the organization claim path), so both go through the same rules as
+# core.logging_extras.redact_url_secrets; astra_app/core/tests/data/url_secret_redaction.json has
+# the shared cases. RE2 has no lookahead, so a secret value is spelled out as "anything but & # or
+# %26" (an encoded &). One alternation covers both rules, because a field takes a single regexp:
+# groups 1-3 are the parameter case, group 4 the claim path case; the unused groups expand to nothing.
+# Cookie, Authorization and Set-Cookie are already redacted by Caddy's defaults.
+(access_log) {
+    log {
+        output stdout
+        format filter {
+            wrap json
+            fields {
+                request>uri regexp "{{ secret_re }}" "${1}${2}${3}${4}[redacted]"
+                request>headers>Referer regexp "{{ secret_re }}" "${1}${2}${3}${4}[redacted]"
+                resp_headers>Location regexp "{{ secret_re }}" "${1}${2}${3}${4}[redacted]"
+            }
+        }
+    }
+}
+
 # One definition of the app upstream, shared by the routes that differ only in how much body they buffer.
 # Arguments: the request matcher, then the request_buffers size.
 (astra_upstream) {
@@ -71,6 +110,8 @@
 
 {% if caddy_tls_internal_value %}
 {{ http_addrs | join(", ") }} {
+    import access_log
+
     @blocked_scanners {
         path /.env /.git/config /phpinfo.php /vendor/phpunit* /wp-admin /wp-admin/* /wp-login.php /xmlrpc.php
     }
@@ -82,16 +123,31 @@
 {% endif %}
 {% for redirect_hostname in caddy_redirect_hostnames_value %}
 {{ redirect_hostname }} {
+{% if caddy_origin_pull_required_value %}
+    tls {
+        import origin_pull_auth
+    }
+{% endif %}
+    import access_log
     redir https://{{ public_hostname }}{uri} permanent
 }
 
 {% endfor %}
 {{ site_addrs | join(", ") }} {
+{% if caddy_tls_internal_value or caddy_origin_pull_required_value %}
+    tls {
 {% if caddy_tls_internal_value %}
-    # Clients must trust Caddy's internal CA (or use curl -k).
-    tls internal
+        # Clients must trust Caddy's internal CA (or use curl -k).
+        issuer internal
+{% endif %}
+{% if caddy_origin_pull_required_value %}
+        import origin_pull_auth
+{% endif %}
+    }
 
 {% endif %}
+    import access_log
+
     # Health endpoints are for the host's own probes; they would leak DB errors and let anyone open DB connections.
     @blocked_health {
         path /healthz /readyz
@@ -110,6 +166,8 @@
     # inside the envelope itself; session cookies, credentials and visitor addresses must not leave
     # for a third party.
     handle /_ci/envelope/ {
+        # Every page view posts here: it would dominate the log and says nothing about Astra's own traffic.
+        log_skip
         request_body {
             max_size 5MB
         }

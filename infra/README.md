@@ -94,14 +94,125 @@ host and project id come from the `sentry_dsn` Ansible variable (the same value 
 
 ## Origin exposure
 
-Ports 80 and 443 stay open to the internet (a deliberate choice: no Cloudflare-only security group,
-no Authenticated Origin Pulls, no tunnel), so the origin can be reached around Cloudflare. The Caddy
-limits above are the protection at the origin. Port 80 stays open for the ACME HTTP-01 challenge.
+Ports 80 and 443 stay open to the internet (the security group is not restricted to Cloudflare), so
+without the next section the origin can be reached around Cloudflare. The Caddy limits above are the
+protection at the origin. Port 80 stays open for the ACME HTTP-01 challenge.
 `caddy_trusted_proxies` makes Caddy believe `CF-Connecting-IP` only from Cloudflare's published ranges
 (https://www.cloudflare.com/ips-v4 and /ips-v6), so a direct connection cannot choose the client
 address that per-IP throttles use. Cloudflare changes the ranges rarely: compare the lists when
 touching this file, update `caddy_trusted_proxies` in `infra/ansible/vars.example.yml` and your real vars file, and rerun
 Ansible (the Caddyfile reloads without dropping connections).
+
+### Closing the origin (Authenticated Origin Pulls)
+
+With `caddy_origin_pull_required: true`, Caddy completes a TLS handshake on 443 only with a client that
+presents a certificate signed by the origin-pull CA (`require_and_verify`); Cloudflare presents it when
+AOP is on. Anything else, including a direct request to the origin's IP, fails the handshake before any
+HTTP happens, so Caddy's body caps and the app never see it.
+
+- Port 80 is not affected: ACME HTTP-01 and the HTTP-to-HTTPS redirect keep working. TLS-ALPN-01 would
+  not (it needs 443 without a client certificate), but Caddy falls back to HTTP-01, and Cloudflare in
+  front of the hostname makes it unusable anyway. Port 80 still answers direct requests with a redirect
+  or an ACME response; neither reaches the app.
+- With client auth on, Caddy also insists that the TLS server name matches the `Host` header (421
+  otherwise). Cloudflare sends the zone hostname as SNI unless an Origin Rule overrides it.
+- Staging (`caddy_tls_internal: true`) leaves `caddy_origin_pull_required` false; it is not behind Cloudflare.
+- The CA lives at `/etc/astra/caddy-tls/origin-pull-ca.pem` (Ansible installs it from
+  `caddy_origin_pull_ca_file`; default `infra/systemd/cloudflare-origin-pull-ca.pem`, Cloudflare's shared
+  CA from https://developers.cloudflare.com/ssl/static/authenticated_origin_pull_ca.pem, SHA-256
+  `9A:1A:C2:B4:BE:15:F9:F2:7E:EE:20:A7:34:CB:A4:E9:89:8F:61:00:1B:3B:D7:C8:4B:69:B5:6A:3E:25:A2:B9`,
+  expires 2029-11-01) and the unit mounts `/etc/astra/caddy-tls` read-only at `/etc/caddy/tls`.
+
+**Shared versus per-zone certificate.** Cloudflare's shared certificate is the same for every Cloudflare
+customer, so anyone with a Cloudflare account can point their own zone at this origin and pass the check;
+it only keeps out everyone who does not use Cloudflare. A per-zone certificate (you generate it, Cloudflare
+presents only yours) closes that too, and is the recommended end state. It needs Cloudflare API access,
+which the repo cannot assume, so the shared CA is the default and the per-zone setup is an operator step
+(below). Until then the residual risk is "another Cloudflare customer who learns the origin address".
+
+**Order of operations** (each step is safe on its own; the site goes down only if step 5 happens before 3):
+
+1. Cloudflare SSL/TLS mode must be "Full (strict)" (AOP needs Cloudflare to connect over TLS). Check it.
+2. Deploy the repo Caddyfile and unit with `caddy_origin_pull_required` unset or false (the prod hand-written
+   Caddyfile: `agent-output/prod-Caddyfile-stopgap`; its AOP lines stay commented). This installs the CA,
+   mounts it, and restarts Caddy once because the unit changed. Check that the site still works and that
+   `journalctl -u astra-caddy` shows JSON access lines.
+3. Turn AOP on in the Cloudflare zone (SSL/TLS > Origin Server > Authenticated Origin Pulls). Cloudflare now
+   presents its certificate; the origin does not ask for it yet, so nothing changes. Verify the site.
+   *Per-zone variant, instead of the shared certificate* (do this before 5; verify the Cloudflare API calls
+   against their current docs, they were not run from the repo):
+   ```
+   openssl req -x509 -newkey rsa:4096 -nodes -keyout origin-pull-ca.key -out origin-pull-ca.pem -days 3650 -subj "/CN=astra origin-pull CA"
+   openssl req -newkey rsa:2048 -nodes -keyout origin-pull.key -out origin-pull.csr -subj "/CN=astra origin-pull"
+   printf 'extendedKeyUsage=clientAuth\n' > ext.cnf
+   openssl x509 -req -in origin-pull.csr -CA origin-pull-ca.pem -CAkey origin-pull-ca.key -CAcreateserial -out origin-pull.pem -days 825 -extfile ext.cnf
+   # upload the leaf and its key to the zone, then enable zone-level AOP (token needs "SSL and Certificates: Edit")
+   curl -X POST https://api.cloudflare.com/client/v4/zones/$ZONE_ID/origin_tls_client_auth -H "Authorization: Bearer $CF_TOKEN" -H 'Content-Type: application/json' --data "$(jq -n --rawfile c origin-pull.pem --rawfile k origin-pull.key '{certificate:$c, private_key:$k}')"
+   curl -X PUT  https://api.cloudflare.com/client/v4/zones/$ZONE_ID/origin_tls_client_auth/settings -H "Authorization: Bearer $CF_TOKEN" -H 'Content-Type: application/json' --data '{"enabled":true}'
+   ```
+   Keep `origin-pull-ca.key` offline and put `origin-pull-ca.pem` on the Ansible machine as
+   `caddy_origin_pull_ca_file`; rerun Ansible with `caddy_origin_pull_required` still false (installs the CA).
+   Leaf certificates expire (825 days above): issue a new one from the same CA and upload it before then;
+   Caddy needs no change.
+4. Check through Cloudflare (browser or `curl https://accounts.almalinux.org/`) that the site works, and that
+   the app log still shows real client IPs.
+5. Set `caddy_origin_pull_required: true` and rerun Ansible. The Caddyfile reloads in place, no restart.
+6. Verify from a machine outside Cloudflare: `curl -vk --resolve accounts.almalinux.org:443:<origin-ip>
+   https://accounts.almalinux.org/` must fail the TLS handshake (curl exits non-zero without an HTTP status; locally it was exit 55/56), and the site still
+   works through Cloudflare. Port 80 still redirects.
+
+**Rollback:** set `caddy_origin_pull_required: false` and rerun Ansible (reload), before touching Cloudflare.
+If the site is down because Cloudflare's AOP was switched off first, the same fix applies.
+
+**Residual risks.** The security group still allows 80/443 from anywhere, and the origin IP can leak, so
+an attacker can still open a TCP connection and fail a handshake (cheap for Caddy; no app thread involved).
+Restricting the security group to Cloudflare's ranges would add a network-layer layer; it was not chosen.
+
+## Caddy access log
+
+Every site block imports the `access_log` snippet: one JSON line per request on stdout, which the
+container's journald log driver delivers to `journalctl -u astra-caddy` (or `podman logs astra-caddy`).
+It exists so requests that Django never sees (413 body caps, scanner aborts, timeouts, 502s) leave a trace;
+abused requests show `status 0` (aborted) or `499` (client went away). Fields include `client_ip` (the
+Cloudflare-resolved address), method, host, URI, status, duration and size.
+
+- Redaction matches the app's log (`core/logging_extras.py`): `token`, `invite`, `receipt` and `credential`
+  values (also percent-encoded inside `?next=`) and the organization claim path become `[redacted]`, in the
+  request URI, the `Referer` header and the response `Location` (Caddy's own port-80 redirect echoes the
+  query). Cookie and Authorization are redacted by Caddy itself. The pattern is tested against the shared
+  fixture `astra_app/core/tests/data/url_secret_redaction.json`
+  (`core.tests.test_caddyfile_policy`); change it only together with `redact_url_secrets`.
+- `/_ci/envelope/` (the Sentry browser tunnel, one POST per page view) is left out: it would dominate the log
+  and carries no Astra request. Failures of the tunnel still appear in Caddy's runtime log.
+- Nothing ships the journal off the host yet (see brief 040); journald keeps only the current boot.
+
+## Database TLS
+
+Outside `DEBUG`, Astra connects with `sslmode=verify-full` and `sslrootcert=/etc/ssl/rds/global-bundle.pem`.
+The runtime image carries AWS's global RDS CA bundle there (read-only, root-owned; the app runs as uid
+10001). Dev and E2E run with `DEBUG` on, so they keep `sslmode=prefer` against the compose Postgres without
+TLS. `DATABASE_SSLMODE` / `DATABASE_SSLROOTCERT` in `astra.env`, or `?sslmode=` in `DATABASE_URL`, override
+the defaults (`DATABASE_SSLMODE=require` is the emergency rollback).
+
+`verify-full` also checks that the host name in `DATABASE_URL`/`DATABASE_HOST` is one of the certificate's
+names: use the RDS/Aurora endpoint, not an IP address or an unrelated CNAME, and make sure the instance
+uses a CA from the bundle (`rds-ca-rsa2048-g1` or newer; the retired `rds-ca-2019` is not in it).
+`deploy-prod.sh` runs `migrate.sh` with the new image before restarting anything, so a TLS failure stops
+the deploy with the old containers still serving.
+
+**Refreshing the bundle.** The Dockerfile's `rds-ca` stage downloads
+https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem at build time and fails unless its
+SHA-256 equals `RDS_CA_SHA256`. AWS adds CAs ahead of rotations and republishes the file under the same URL,
+so a failing build means the bundle changed:
+
+1. `curl -fsS https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem -o /tmp/b.pem && sha256sum /tmp/b.pem`
+2. Review what changed (`grep -c BEGIN /tmp/b.pem`; `openssl crl2pkcs7 -nocrl -certfile /tmp/b.pem | openssl pkcs7 -print_certs -noout`).
+3. Put the new digest in `ARG RDS_CA_SHA256` in the `Dockerfile`, build and deploy.
+4. Do this well before AWS rotates the CA of your instance (RDS announces rotations in the console and by
+   email) and keep both the old and the new CA in the bundle until the instance has moved.
+
+Last pinned: 2026-12-19, SHA-256 `90a6f1a7978a1b1b096dca6c57511ca48d3b8cf052f8e704baf358f34ea2f21b`
+(114 certificates).
 
 ## Ansible provisioning
 

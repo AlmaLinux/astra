@@ -40,6 +40,12 @@ caddy_trusted_proxies:
   - 2405:8100::/32
   - 2a06:98c0::/29
   - 2c0f:f248::/32
+# Authenticated Origin Pulls (production behind Cloudflare). Turn this on only after AOP is enabled in the
+# Cloudflare zone, in the order given in infra/README.md ("Closing the origin"); otherwise the site goes down.
+caddy_origin_pull_required: false
+# Optional: the CA of a per-zone origin-pull certificate (path on the Ansible machine). Defaults to
+# Cloudflare's shared CA, infra/systemd/cloudflare-origin-pull-ca.pem.
+# caddy_origin_pull_ca_file: /path/to/origin-pull-ca.pem
 caddy_redirect_hostnames:
   - astra.almalinux.org
 # Same value as SENTRY_DSN in astra.env; Caddy forwards browser events to it. Empty disables the tunnel.

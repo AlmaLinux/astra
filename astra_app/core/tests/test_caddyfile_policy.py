@@ -1,7 +1,12 @@
+import json
 import re
 from pathlib import Path
 
 from django.test import SimpleTestCase
+
+from core.logging_extras import redact_url_secrets
+
+_FIXTURE = Path(__file__).resolve().parent / "data" / "url_secret_redaction.json"
 
 # Repo-wide policy lint (not a name pin): scanner probes must be dropped before anything reaches the app
 # or a redirect. Wording, comments and upstream addresses in the template are free to change.
@@ -54,3 +59,34 @@ class CaddyfileScannerBlockPolicyTests(SimpleTestCase):
         self.assertGreaterEqual(len(matchers), 2)
         for paths in matchers:
             self.assertEqual(paths.strip(), _SCANNER_PATHS)
+
+
+class CaddyAccessLogRedactionTests(SimpleTestCase):
+    """The Caddy access log must redact exactly what the app's log does (core.logging_extras)."""
+
+    @staticmethod
+    def _caddy_redact(url: str) -> str:
+        match = re.search(r"\{% set secret_re = '([^']+)' %\}", _CADDYFILE.read_text(encoding="utf-8"))
+        assert match is not None
+        # Caddy expands Go-style ${n} in the replacement; Python expands unmatched groups to "" the same way.
+        return re.sub(match.group(1), r"\g<1>\g<2>\g<3>\g<4>[redacted]", url)
+
+    def test_matches_the_shared_redaction_fixture(self) -> None:
+        for case in json.loads(_FIXTURE.read_text(encoding="utf-8"))["cases"]:
+            with self.subTest(case=case["name"]):
+                self.assertEqual(self._caddy_redact(case["input"]), case["expected"])
+
+    def test_matches_the_app_on_chained_and_malformed_secrets(self) -> None:
+        # RE2 has no lookahead, so Caddy spells out "not %26"; these are the inputs where that could diverge.
+        for url in (
+            "/x?a=1&token=S1&token=S2&z=ok",
+            "/x?receipt=S1%26credential=S2&z=1",
+            "/x?next=%2Fa%3Ftoken%3DS1%26invite%3DS2%26k%3D1",
+            "/x?token=S1%",
+            "/x?token=S1%2",
+            "/x?token=a%zzb&x=1",
+            "/x?TOKEN=S1&x=1",
+            "/organizations/claim/S1/?x=1",
+        ):
+            with self.subTest(url=url):
+                self.assertEqual(self._caddy_redact(url), redact_url_secrets(url))

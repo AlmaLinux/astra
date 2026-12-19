@@ -9,6 +9,12 @@
     caddy_tls_internal_value: "{{ caddy_tls_internal | default(false) | bool }}"
     # CIDRs allowed to name the client IP (the CDN in front of production); empty when Caddy faces clients directly.
     caddy_trusted_proxies_value: "{{ caddy_trusted_proxies | default([]) }}"
+    # Authenticated Origin Pulls: when true, Caddy refuses TLS clients without the origin-pull certificate
+    # (production behind Cloudflare, once AOP is on in the zone; see infra/README.md). Leave false on staging.
+    caddy_origin_pull_required_value: "{{ caddy_origin_pull_required | default(false) | bool }}"
+    # CA that signs the origin-pull client certificate: Cloudflare's shared CA by default, or your
+    # own per-zone CA (a path on the machine running Ansible).
+    caddy_origin_pull_ca_file_value: "{{ caddy_origin_pull_ca_file | default(playbook_dir ~ '/../systemd/cloudflare-origin-pull-ca.pem') }}"
     # The same DSN as SENTRY_DSN in astra.env; Caddy forwards the browser's /_ci/envelope/ requests to it.
     # Empty leaves the tunnel unconfigured.
     sentry_dsn_value: "{{ sentry_dsn | default('') }}"
@@ -113,8 +119,20 @@
         # Holds payment-details.txt for sponsorship invoices; created by hand so
         # bank details never pass through the repo or the app.
         - /etc/astra/invoices
+        - /etc/astra/caddy-tls
         # Caddy runs as root without DAC_OVERRIDE (see astra-caddy.service), so root must own it.
         - /var/lib/caddy
+
+    # Always installed (the unit mounts the directory); only used once caddy_origin_pull_required is true.
+    # A directory mount, not a file mount: replacing a bind-mounted file leaves the container on the old inode.
+    - name: Install the origin-pull CA for Caddy
+      ansible.builtin.copy:
+        src: "{{ caddy_origin_pull_ca_file_value }}"
+        dest: /etc/astra/caddy-tls/origin-pull-ca.pem
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Reload Caddy
 
     - name: Install systemd unit for app
       ansible.builtin.copy:
