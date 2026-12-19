@@ -75,11 +75,6 @@ export interface ElectionSaveRejection {
   group_errors?: FieldErrors[];
 }
 
-export interface UserSearchResult {
-  username: string;
-  full_name: string;
-}
-
 export interface OrganizationSearchResult {
   id: string;
   name: string;

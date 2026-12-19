@@ -2,21 +2,12 @@ import type { MailProgressResponse } from "../mail-progress/types";
 import { readDatasetString } from "../shared/dataset";
 import { dateTimeParts, parseDate, partValue, safeTimeZone } from "../shared/dateFormatting";
 import type { PaginationPayload } from "../shared/pagination";
-
-export interface ElectionWinnerItem {
-  username: string;
-  full_name: string;
-}
-
-export interface ElectionExclusionGroupCandidate {
-  username: string;
-  full_name: string;
-}
+import type { UserSummary, UserSummaryWithAvatar } from "../shared/types";
 
 export interface ElectionExclusionGroup {
   name: string;
   max_elected: number;
-  candidates: ElectionExclusionGroupCandidate[];
+  candidates: UserSummary[];
 }
 
 export interface ElectionTurnoutStats {
@@ -60,7 +51,7 @@ export interface ElectionInfoPayload {
   turnout_rows: ElectionTurnoutRow[];
   exclusion_groups: ElectionExclusionGroup[];
   election_is_finished: boolean;
-  tally_winners: ElectionWinnerItem[];
+  tally_winners: UserSummary[];
   empty_seats: number;
   // Sent to election managers only.
   auto_start_enabled?: boolean;
@@ -86,11 +77,8 @@ export interface ElectionNominator {
   nominator_name: string;
 }
 
-export interface ElectionCandidateItem extends ElectionNominator {
+export interface ElectionCandidateItem extends ElectionNominator, UserSummaryWithAvatar {
   id: number;
-  username: string;
-  full_name: string;
-  avatar_url: string;
   description: string;
   url: string;
 }
@@ -100,12 +88,6 @@ export interface ElectionCandidatesResponse {
     items: ElectionCandidateItem[];
     pagination: PaginationPayload;
   };
-}
-
-export interface EligibleVoterItem {
-  username: string;
-  full_name: string;
-  avatar_url: string;
 }
 
 export interface IneligibleVoterDetails {
@@ -118,7 +100,7 @@ export interface IneligibleVoterDetails {
 
 export interface EligibleVotersResponse {
   eligible_voters: {
-    items: EligibleVoterItem[];
+    items: UserSummaryWithAvatar[];
     usernames: string[];
     pagination: PaginationPayload;
     // Null once voting has ended: participation can no longer be told apart.
@@ -128,7 +110,7 @@ export interface EligibleVotersResponse {
 
 export interface IneligibleVotersResponse {
   ineligible_voters: {
-    items: EligibleVoterItem[];
+    items: UserSummaryWithAvatar[];
     details_by_username: Record<string, IneligibleVoterDetails>;
     pagination: PaginationPayload;
   };

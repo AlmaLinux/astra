@@ -1,11 +1,9 @@
 import type { ChatLinkConfig } from "../shared/chatLinks";
 import { readDatasetString } from "../shared/dataset";
 import type { PaginationPayload } from "../shared/pagination";
+import type { UserSummaryWithAvatar } from "../shared/types";
 
-export interface GroupMemberItem {
-  username: string;
-  full_name: string;
-  avatar_url: string;
+export interface GroupMemberItem extends UserSummaryWithAvatar {
   is_leader?: boolean;
 }
 
@@ -13,11 +11,8 @@ export interface GroupMemberGroupItem {
   cn: string;
 }
 
-export interface GroupLeaderUserItem {
+export interface GroupLeaderUserItem extends UserSummaryWithAvatar {
   kind: "user";
-  username: string;
-  full_name: string;
-  avatar_url: string;
 }
 
 export interface GroupLeaderGroupItem {

@@ -13,11 +13,11 @@ import type { PaginationPayload } from "../shared/pagination";
 import type {
   ElectionCredentialResendBootstrap,
   ElectionManageUrls,
-  EligibleVoterItem,
   EligibleVotersResponse,
   IneligibleVotersResponse,
   IneligibleVoterDetails,
 } from "./types";
+import type { UserSummaryWithAvatar } from "../shared/types";
 
 const props = defineProps<{
   urls: ElectionManageUrls;
@@ -25,11 +25,11 @@ const props = defineProps<{
   electionStatus: string;
 }>();
 
-const eligibleItems = ref<EligibleVoterItem[]>([]);
+const eligibleItems = ref<UserSummaryWithAvatar[]>([]);
 const eligiblePagination = ref<PaginationPayload | null>(null);
 const eligibleUsernames = ref<string[]>([]);
 const pendingVoterCount = ref<number | null>(null);
-const ineligibleItems = ref<EligibleVoterItem[]>([]);
+const ineligibleItems = ref<UserSummaryWithAvatar[]>([]);
 const ineligiblePagination = ref<PaginationPayload | null>(null);
 const ineligibleDetailsByUsername = ref<Record<string, IneligibleVoterDetails>>({});
 const { isLoading: isEligibleLoading, error: eligibleError, run: runEligible } = useLatestRequest();
@@ -98,8 +98,8 @@ function buildIneligiblePageHref(pageNumber: number): string {
   return pageUrl({ ineligible_q: ineligibleQuery.value.trim(), ineligible_page: pageNumber });
 }
 
-function eligibleVoterItem(item: unknown): EligibleVoterItem {
-  return item as EligibleVoterItem;
+function eligibleVoterItem(item: unknown): UserSummaryWithAvatar {
+  return item as UserSummaryWithAvatar;
 }
 
 async function loadEligible(nextPage = eligiblePage.value): Promise<void> {
@@ -188,7 +188,7 @@ function hideIneligibleDetails(): void {
   isIneligibleModalVisible.value = false;
 }
 
-function handleIneligibleUserClick(event: Event, item: EligibleVoterItem): void {
+function handleIneligibleUserClick(event: Event, item: UserSummaryWithAvatar): void {
   const target = event.target as HTMLElement | null;
   const link = target?.closest("a[href]");
   if (!link) {

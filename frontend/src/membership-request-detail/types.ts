@@ -1,4 +1,4 @@
-import type { MembershipRequestDues, MembershipRequestSendMail } from "../membership-requests/types";
+import type { MembershipRequestActor, MembershipRequestDues, MembershipRequestSendMail } from "../membership-requests/types";
 import type { MembershipResponse } from "../shared/components/MembershipResponseAnswer.vue";
 import { readDatasetBoolean, readDatasetString } from "../shared/dataset";
 
@@ -18,13 +18,6 @@ export interface MembershipRequestDetailBootstrap {
   sendMailUrl: string;
   rescindUrl: string;
   resubmitUrl: string;
-}
-
-export interface MembershipRequestDetailActor {
-  show: boolean;
-  username: string;
-  full_name: string;
-  deleted: boolean;
 }
 
 export interface MembershipRequestDetailTarget {
@@ -65,7 +58,7 @@ export interface MembershipRequestDetailPayload {
     on_hold_at?: string | null;
     decided_at?: string | null;
     decided_by_username?: string;
-    requested_by: MembershipRequestDetailActor;
+    requested_by: MembershipRequestActor;
     requested_for: MembershipRequestDetailTarget;
     membership_type: {
       code?: string;

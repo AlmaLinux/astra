@@ -1,14 +1,9 @@
 import { readDatasetString } from "../shared/dataset";
 import type { PaginationPayload } from "../shared/pagination";
-
-export interface UsersGridItem {
-  username: string;
-  full_name: string;
-  avatar_url: string;
-}
+import type { UserSummaryWithAvatar } from "../shared/types";
 
 export interface UsersGridResponse {
-  users: UsersGridItem[];
+  users: UserSummaryWithAvatar[];
   pagination: PaginationPayload;
 }
 

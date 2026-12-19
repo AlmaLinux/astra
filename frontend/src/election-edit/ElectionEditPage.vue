@@ -25,8 +25,8 @@ import {
   type ElectionSaveRejection,
   type FieldErrors,
   type OrganizationSearchResult,
-  type UserSearchResult,
 } from "./types";
+import type { UserSummary } from "../shared/types";
 
 interface CandidateRow {
   key: number;
@@ -308,7 +308,7 @@ async function refreshEligibleCount(): Promise<void> {
 async function isEligibleCandidate(username: string): Promise<boolean> {
   const url = searchUrl(props.bootstrap.eligibleUsersSearchApiUrl, searchParams({ q: username }, { withGroup: true }));
   try {
-    const result = await getJson<{ users: UserSearchResult[] }>(url);
+    const result = await getJson<{ users: UserSummary[] }>(url);
     return result.users.some((user) => user.username === username);
   } catch {
     return true;

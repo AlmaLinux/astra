@@ -1,6 +1,7 @@
 import type { MembershipEntryData } from "../shared/components/MembershipEntryItem.vue";
 import type { MembershipPendingEntry } from "../shared/components/MembershipPendingItem.vue";
 import { readDatasetBoolean, readDatasetString } from "../shared/dataset";
+import type { UserSummary } from "../shared/types";
 
 // Present only when the viewer may (re)generate it; available is false until a PDF is stored.
 // organization_id is null in the audit log once the organization is deleted.
@@ -14,11 +15,6 @@ export interface OrganizationDetailMembership extends MembershipEntryData {
   invoice: OrganizationDetailInvoice | null;
   // What the sponsor pays per year after any in-kind discount.
   dues_usd: number | null;
-}
-
-export interface OrganizationDetailRepresentative {
-  username: string;
-  full_name: string;
 }
 
 export interface OrganizationDetailContactGroup {
@@ -55,7 +51,7 @@ export interface OrganizationDetailOrganization {
   can_request_membership?: boolean;
   memberships: OrganizationDetailMembership[];
   pending_memberships: MembershipPendingEntry[];
-  representative: OrganizationDetailRepresentative;
+  representative: UserSummary;
   contact_groups: OrganizationDetailContactGroup[];
   address: OrganizationDetailAddress;
   billing_notes: string;

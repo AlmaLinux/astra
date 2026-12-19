@@ -1,6 +1,7 @@
 import type { MembershipResponse } from "../shared/components/MembershipResponseAnswer.vue";
 import { readDatasetBoolean, readDatasetPositiveInt } from "../shared/dataset";
 import { formatUsd } from "../shared/membershipPresentation";
+import type { UserSummary } from "../shared/types";
 import { userLabel } from "../shared/userLabel";
 import type { NoteAction } from "./noteActions";
 
@@ -33,10 +34,8 @@ export interface MembershipRequestTarget {
   deleted: boolean;
 }
 
-export interface MembershipRequestActor {
+export interface MembershipRequestActor extends UserSummary {
   show: boolean;
-  username: string;
-  full_name: string;
   deleted: boolean;
 }
 

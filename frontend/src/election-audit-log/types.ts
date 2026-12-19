@@ -1,5 +1,6 @@
 import { readDatasetString } from "../shared/dataset";
 import type { PaginationPayload } from "../shared/pagination";
+import type { UserSummary } from "../shared/types";
 
 export interface ElectionAuditBootstrap {
   apiUrl: string;
@@ -15,11 +16,6 @@ export interface ElectionAuditBootstrap {
   numberOfSeats: number;
   algorithmName: string;
   algorithmVersion: string;
-}
-
-export interface ElectionAuditWinnerItem {
-  username: string;
-  full_name: string;
 }
 
 export interface ElectionAuditRoundRow {
@@ -51,7 +47,7 @@ export interface ElectionAuditItem {
   summary_text?: string;
   audit_text?: string;
   round_rows?: ElectionAuditRoundRow[];
-  elected_users?: ElectionAuditWinnerItem[];
+  elected_users?: UserSummary[];
   ballot_entries?: ElectionAuditBallotEntry[];
 }
 
@@ -126,7 +122,7 @@ export interface ElectionAuditSummaryResponse {
     votes_cast: number;
     quota: number | null;
     empty_seats: number;
-    tally_elected_users: ElectionAuditWinnerItem[];
+    tally_elected_users: UserSummary[];
     sankey_flows: unknown[];
     sankey_elected_nodes: string[];
     sankey_eliminated_nodes: string[];

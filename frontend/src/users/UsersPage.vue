@@ -7,13 +7,14 @@ import WidgetUser from "../shared/components/WidgetUser.vue";
 import { useRoutedList } from "../shared/composables/useRoutedList";
 import type { PaginationPayload } from "../shared/pagination";
 import { readPageParam } from "../shared/routeQuery";
-import type { UsersBootstrap, UsersGridItem, UsersGridResponse } from "./types";
+import type { UserSummaryWithAvatar } from "../shared/types";
+import type { UsersBootstrap, UsersGridResponse } from "./types";
 
 const props = defineProps<{
   bootstrap: UsersBootstrap;
 }>();
 
-const items = ref<UsersGridItem[]>([]);
+const items = ref<UserSummaryWithAvatar[]>([]);
 const pagination = ref<PaginationPayload | null>(null);
 const q = ref("");
 const currentPage = ref(1);
@@ -36,8 +37,8 @@ function pageHref(page: number): string {
   return routeUrl({ page });
 }
 
-function asItem(item: unknown): UsersGridItem {
-  return item as UsersGridItem;
+function asItem(item: unknown): UserSummaryWithAvatar {
+  return item as UserSummaryWithAvatar;
 }
 
 async function onPageChange(pageNumber: number): Promise<void> {
