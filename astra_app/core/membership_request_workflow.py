@@ -47,6 +47,7 @@ from core.models import (
 from core.signals import send_on_commit
 from core.sponsorship_invoices import InvoiceTerm, invoice_eligible, invoice_email_parts
 from core.templated_email import queue_templated_email
+from core.user_helpers import try_get_user
 
 logger = logging.getLogger(__name__)
 
@@ -68,7 +69,9 @@ class MembershipTarget:
 def _build_membership_target(membership_request: MembershipRequest) -> MembershipTarget:
     """Resolve the notification target from a membership request."""
     if membership_request.is_user_target:
-        user = FreeIPAUser.get(membership_request.requested_username, respect_privacy=False)
+        # A failed lookup reads as a missing recipient: the decision is already made and must not be undone
+        # or turned into a 500 by the email that follows it.
+        user = try_get_user(membership_request.requested_username, respect_privacy=False)
         return MembershipTarget(
             email=user.email if user is not None else "",
             email_context=(

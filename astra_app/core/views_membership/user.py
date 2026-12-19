@@ -37,6 +37,7 @@ from core.models import (
 )
 from core.permissions import ASTRA_ADD_MEMBERSHIP, has_any_membership_permission, membership_review_permissions
 from core.rate_limit import allow_request
+from core.user_helpers import try_get_user
 from core.views_membership.committee import membership_request_detail_committee_payload
 from core.views_utils import (
     BlockedAction,
@@ -567,8 +568,8 @@ def _self_service_detail_payload(
     membership_request: MembershipRequest,
     username: str,
 ) -> dict[str, object]:
-    freeipa_user = FreeIPAUser.get(username)
-    user_email = freeipa_user.email if freeipa_user is not None else ""
+    freeipa_user = try_get_user(username)
+    user_email =freeipa_user.email if freeipa_user is not None else ""
     can_resubmit = membership_request.status == MembershipRequest.Status.on_hold
     update_form: dict[str, object] | None = None
     if can_resubmit:

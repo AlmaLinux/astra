@@ -658,7 +658,11 @@ class FreeIPAUser(_FreeIPAClientMixin):
 
             _invalidate_user_cache(self.username)
             _invalidate_users_list_cache()
-            FreeIPAUser.get(self.username)
+            try:
+                FreeIPAUser.get(self.username)
+            except Exception:
+                # Only re-warms the cache (the retry wrapper has logged it); the save itself succeeded.
+                pass
         except Exception as e:
             logger.exception(
                 "Failed to update user username=%s: %s",

@@ -50,7 +50,7 @@ def ensure_membership_type_groups_exist() -> None:
 
             _membership_groups_synced = True
             return
-        except (requests.exceptions.ConnectionError, FreeIPAUnavailableError) as exc:
+        except (requests.exceptions.ConnectionError, requests.exceptions.Timeout, FreeIPAUnavailableError) as exc:
             last_exc = exc
             if attempt < _STARTUP_MAX_ATTEMPTS:
                 delay = _STARTUP_RETRY_BASE_DELAY_SECONDS * (2 ** (attempt - 1))

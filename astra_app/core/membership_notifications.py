@@ -22,6 +22,7 @@ from core.permissions import ASTRA_ADD_MEMBERSHIP
 from core.public_urls import build_public_absolute_url
 from core.sponsorship_invoices import InvoiceTerm, invoice_eligible, invoice_email_parts
 from core.templated_email import queue_templated_email
+from core.user_helpers import try_get_user
 
 logger = logging.getLogger(__name__)
 
@@ -157,12 +158,22 @@ def admin_group_emails() -> list[str]:
     Logs an error and returns an empty list when nobody can be reached.
     """
     admin_group_cn = settings.FREEIPA_ADMIN_GROUP
-    admin_group = FreeIPAGroup.get(admin_group_cn) if admin_group_cn else None
-    if admin_group is None:
+    admin_usernames: list[str] | None = None
+    if admin_group_cn:
+        try:
+            admin_group = FreeIPAGroup.get(admin_group_cn)
+            admin_usernames = sorted(admin_group.member_usernames_recursive()) if admin_group is not None else None
+        except Exception:
+            logger.exception(
+                "admin_group_emails: group lookup failed group=%s",
+                admin_group_cn,
+                extra=current_exception_log_fields(),
+            )
+    if admin_usernames is None:
         logger.error("admin_group_emails: admin_group_missing group=%s", admin_group_cn)
         return []
 
-    emails = _active_user_emails(sorted(admin_group.member_usernames_recursive()))
+    emails = _active_user_emails(admin_usernames)
     if not emails:
         logger.error("admin_group_emails: no_admin_recipients group=%s", admin_group_cn)
     return sorted(emails, key=str.lower)
@@ -175,7 +186,7 @@ def _active_user_emails(usernames: Sequence[str]) -> list[str]:
     """
     emails: dict[str, None] = {}
     for username in usernames:
-        user = FreeIPAUser.get(username, respect_privacy=False)
+        user = try_get_user(username, respect_privacy=False)
         if user is not None and user.is_active and user.email:
             emails[user.email] = None
     return list(emails)
@@ -196,14 +207,23 @@ def committee_recipient_emails_for_permission_graceful(*, permission: str) -> tu
         g.principal_name for g in grants if g.principal_type == FreeIPAPermissionGrant.PrincipalType.user
     ]
     for group_name in group_names:
-        group = FreeIPAGroup.get(group_name)
-        if group is None:
+        try:
+            group = FreeIPAGroup.get(group_name)
+            # Nested groups grant the permission too (get_group_permissions reads indirect groups).
+            group_usernames = sorted(group.member_usernames_recursive()) if group is not None else None
+        except Exception:
+            logger.exception(
+                "committee recipients: group lookup failed group=%s",
+                group_name,
+                extra=current_exception_log_fields(),
+            )
+            group_usernames = None
+        if group_usernames is None:
             warnings.append(
                 f"Unable to load FreeIPA group referenced by permission grant: {group_name}"
             )
             continue
-        # Nested groups grant the permission too (get_group_permissions reads indirect groups).
-        expanded_usernames.extend(sorted(group.member_usernames_recursive()))
+        expanded_usernames.extend(group_usernames)
 
     recipients = _active_user_emails(expanded_usernames)
 

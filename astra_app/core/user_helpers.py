@@ -1,7 +1,28 @@
+import logging
 from collections.abc import Collection, Sequence
 
 from core.avatar_providers import resolve_avatar_urls_for_users
 from core.freeipa.user import FreeIPAUser
+from core.logging_extras import current_exception_log_fields
+
+logger = logging.getLogger(__name__)
+
+
+def try_get_user(username: str, **get_options: bool) -> FreeIPAUser | None:
+    """`FreeIPAUser.get` for display and recipient gathering, where one failed lookup must not abort a page or batch.
+
+    A failure is logged and returned as None. Don't use it where None means "this user does not exist"
+    and that decides access or changes data; there `FreeIPAUser.get` should raise.
+    """
+    try:
+        return FreeIPAUser.get(username, **get_options)
+    except Exception:
+        logger.exception(
+            "FreeIPA user lookup failed username=%s",
+            username,
+            extra=current_exception_log_fields(),
+        )
+        return None
 
 
 def full_names_by_username(usernames: Collection[str]) -> dict[str, str]:
@@ -32,7 +53,7 @@ def user_list_items(users: Sequence[FreeIPAUser]) -> list[dict[str, str]]:
 def user_list_items_for_usernames(usernames: Sequence[str]) -> list[dict[str, str]]:
     """`user_list_items` in `usernames` order; users FreeIPA no longer knows keep a blank name and avatar."""
     FreeIPAUser.warm_user_cache(usernames)
-    users_by_username = {username: FreeIPAUser.get(username) for username in usernames}
+    users_by_username = {username: try_get_user(username) for username in usernames}
     items_by_username = {
         item["username"]: item
         for item in user_list_items([user for user in users_by_username.values() if user is not None])

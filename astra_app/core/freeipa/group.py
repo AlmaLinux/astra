@@ -341,7 +341,11 @@ class FreeIPAGroup(_FreeIPAClientMixin):
 
         _invalidate_group_cache(self.cn)
         _invalidate_groups_list_cache()
-        FreeIPAGroup.get(self.cn)
+        try:
+            FreeIPAGroup.get(self.cn)
+        except Exception:
+            # Only re-warms the cache (the retry wrapper has logged it); the change itself succeeded.
+            pass
 
     def rename(self, new_cn: str) -> None:
         """Rename the group in FreeIPA.
@@ -440,10 +444,19 @@ class FreeIPAGroup(_FreeIPAClientMixin):
         else:
             # Nesting changes the parent's indirect membership of the child group
             # and of every user below it (memberofindirect_group).
-            child = FreeIPAGroup.get(name)
-            if child is not None:
-                for username in child.member_usernames_recursive():
-                    _invalidate_user_cache(username)
+            try:
+                child = FreeIPAGroup.get(name)
+                if child is not None:
+                    for username in child.member_usernames_recursive():
+                        _invalidate_user_cache(username)
+            except Exception:
+                # Cache hygiene after a change FreeIPA already accepted; it must not report that change as failed.
+                logger.exception(
+                    "Failed to invalidate member caches after nesting change group=%s child=%s",
+                    self.cn,
+                    name,
+                    extra=current_exception_log_fields(),
+                )
             _invalidate_group_cache(name)
         return result
 

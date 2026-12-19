@@ -52,6 +52,7 @@ from core.templated_email import (
     render_templated_email_preview_response,
     sendable_email_templates,
 )
+from core.user_helpers import try_get_user
 from core.user_labels import user_choice
 from core.views_utils import get_username, json_error, json_get_only, json_post_only, url_template
 
@@ -521,7 +522,7 @@ def _preview_for_users(
     recipients: list[dict[str, str]] = []
     skipped_usernames: list[str] = []
     for username in usernames:
-        user = FreeIPAUser.get(username, respect_privacy=False)
+        user = try_get_user(username, respect_privacy=False)
         ctx = user_email_context(username=username, user=user) if user is not None else None
         if ctx is None or not ctx["email"].strip():
             skipped_usernames.append(username)

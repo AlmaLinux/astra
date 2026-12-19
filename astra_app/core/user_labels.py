@@ -1,6 +1,7 @@
 from collections.abc import Mapping
 
 from core.freeipa.user import FreeIPAUser
+from core.user_helpers import try_get_user
 
 
 def user_label(username: str, *, user: FreeIPAUser | None = None) -> str:
@@ -30,12 +31,7 @@ def user_choice_from_freeipa(username: str) -> tuple[str, str]:
     if not u:
         return ("", "")
 
-    try:
-        user = FreeIPAUser.get(u)
-    except Exception:
-        user = None
-
-    return user_choice(u, user=user)
+    return user_choice(u, user=try_get_user(u))
 
 
 def user_choice_with_fallback(username: str, users_by_username: Mapping[str, FreeIPAUser]) -> tuple[str, str]:

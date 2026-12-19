@@ -71,6 +71,7 @@ from core.sponsorship_invoices import (
     invoice_number,
     invoice_storage_key,
 )
+from core.user_helpers import try_get_user
 from core.views_membership.committee import membership_notes_bootstrap
 from core.views_utils import (
     BlockedAction,
@@ -591,7 +592,7 @@ def organization_detail_page_api(request: HttpRequest, organization_id: int) -> 
     representative_username = _normalize_str(organization.representative)
     representative_full_name = ""
     if representative_username:
-        representative_user = FreeIPAUser.get(representative_username)
+        representative_user = try_get_user(representative_username)
         if representative_user is not None:
             representative_full_name = representative_user.full_name
 
@@ -691,7 +692,7 @@ def organization_form_detail_api(request: HttpRequest, organization_id: int | No
     form = _organization_form(request, organization)
     representative_full_name = ""
     if "representative" in form.fields and organization is not None and organization.representative:
-        representative_user = FreeIPAUser.get(organization.representative)
+        representative_user = try_get_user(organization.representative)
         if representative_user is not None:
             representative_full_name = representative_user.full_name
 

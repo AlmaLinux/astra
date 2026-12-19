@@ -20,6 +20,7 @@ from core.membership_notes_timeline import (
 )
 from core.membership_response_display import membership_request_response_items
 from core.models import Membership, MembershipLog, MembershipRequest, Note, Organization
+from core.user_helpers import try_get_user
 from core.views_utils import _normalize_str
 
 
@@ -437,7 +438,7 @@ def build_note_details(
     if membership_request_id is None:
         authors = list(FreeIPAUser.find_lightweight_by_usernames(author_usernames).values())
     else:
-        authors = [user for username in author_usernames if (user := FreeIPAUser.get(username)) is not None]
+        authors = [user for username in author_usernames if (user := try_get_user(username)) is not None]
     avatar_url_by_username, _avatar_resolution_count, _avatar_fallback_count = resolve_avatar_urls_for_users(
         authors,
         width=40,
