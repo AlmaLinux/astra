@@ -1,3 +1,4 @@
+import json
 import threading
 from unittest.mock import Mock, patch
 
@@ -42,12 +43,38 @@ class FreeIPAClientTests(SimpleTestCase):
             {
                 "freeipa.rpc_method": "user_show",
                 "freeipa.rpc_arg_count": 1,
-                "freeipa.rpc_args": ["alice"],
                 "freeipa.rpc_option_keys": ["all", "raw"],
-                "freeipa.rpc_options": {"all": True, "raw": False},
                 "freeipa.rpc_response_bytes": 321,
             }
         )
+
+    def test_response_hook_never_puts_secret_values_in_span_data(self) -> None:
+        cases = (
+            ("user_mod", b'{"method": "user_mod", "params": [["alice"], {"userpassword": "S3cret-pass"}], "id": 0}',
+             "S3cret-pass", ["userpassword"]),
+            ("otptoken_add", b'{"method": "otptoken_add", "params": [[], {"ipatokenotpkey": "JBSWY3DPEHPK3PXP"}], "id": 0}',
+             "JBSWY3DPEHPK3PXP", ["ipatokenotpkey"]),
+        )
+        for method, body, secret, option_keys in cases:
+            with self.subTest(method=method):
+                span = Mock()
+                span.description = "POST https://ipa.example/ipa/session/json"
+                span.update_data = Mock()
+                connection = Mock()
+                connection._sentrysdk_span = span
+                response = Mock()
+                response.raw.connection = connection
+                response.headers = {"Content-Length": "10"}
+                response.request.body = body
+
+                _annotate_freeipa_response_span(response)
+
+                span_data = span.update_data.call_args.args[0]
+                self.assertNotIn(secret, json.dumps(span_data))
+                self.assertNotIn("alice", json.dumps(span_data))
+                self.assertEqual(span_data["freeipa.rpc_method"], method)
+                self.assertEqual(span_data["freeipa.rpc_option_keys"], option_keys)
+                self.assertIn("freeipa.rpc_arg_count", span_data)
 
     def test_response_hook_falls_back_to_buffered_response_size_when_content_length_is_invalid(self) -> None:
         span = Mock()
@@ -68,9 +95,7 @@ class FreeIPAClientTests(SimpleTestCase):
             {
                 "freeipa.rpc_method": "user_find",
                 "freeipa.rpc_arg_count": 0,
-                "freeipa.rpc_args": [],
                 "freeipa.rpc_option_keys": ["uid"],
-                "freeipa.rpc_options": {"uid": "alice"},
                 "freeipa.rpc_response_bytes": len(response._content),
             }
         )
