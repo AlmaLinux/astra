@@ -251,6 +251,96 @@ class RegistrationFlowTests(TestCase):
         self.assertEqual(queue_email_mock.call_count, 2)
         self.assertContains(responses[2], "Too many resend attempts. Please try again later.", status_code=429)
 
+    @override_settings(
+        REGISTRATION_OPEN=True,
+        DEFAULT_FROM_EMAIL="noreply@example.com",
+        AUTH_RATE_LIMIT_REGISTRATION_LIMIT=100,
+        AUTH_RATE_LIMIT_REGISTRATION_RESEND_LIMIT=3,
+        AUTH_RATE_LIMIT_VALIDATION_MAIL_LIMIT=100,
+    )
+    def test_confirm_resend_is_capped_over_the_long_window(self) -> None:
+        """Short windows renew all day; the long cap bounds the mail one stage user can generate."""
+        cache.clear()
+        ipa_client = SimpleNamespace(
+            stageuser_show=lambda *args, **kwargs: {"result": {"uid": ["alice"], "mail": ["alice@example.com"]}}
+        )
+
+        with (
+            patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=ipa_client),
+            patch("core.views_registration.queue_templated_email", autospec=True) as queue_email_mock,
+        ):
+            statuses = [
+                self.client.post(f'{reverse("register-confirm")}?username=alice', data={"username": "alice"}).status_code
+                for _ in range(4)
+            ]
+
+        self.assertEqual(statuses, [302, 302, 302, 429])
+        self.assertEqual(queue_email_mock.call_count, 3)
+
+    @override_settings(
+        REGISTRATION_OPEN=True,
+        DEFAULT_FROM_EMAIL="noreply@example.com",
+        AUTH_RATE_LIMIT_REGISTRATION_LIMIT=100,
+        AUTH_RATE_LIMIT_VALIDATION_MAIL_LIMIT=2,
+    )
+    def test_one_address_is_limited_across_usernames_on_register_and_resend(self) -> None:
+        cache.clear()
+        stage_users = {"alice": "victim@example.com", "bobby": "victim@example.com"}
+        ipa_client = SimpleNamespace(
+            stageuser_add=Mock(return_value={"result": {}}),
+            stageuser_show=lambda username, **kwargs: {"result": {"uid": [username], "mail": [stage_users[username]]}},
+        )
+
+        with (
+            patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=ipa_client),
+            patch("core.views_registration.queue_templated_email", autospec=True) as queue_email_mock,
+        ):
+            register_statuses = [
+                self.client.post(
+                    reverse("register"),
+                    data={
+                        "username": f"user-{index}-abc",
+                        "first_name": "Alice",
+                        "last_name": "User",
+                        "email": "victim@example.com",
+                        "over_16": "on",
+                    },
+                ).status_code
+                for index in range(3)
+            ]
+            # The two sends above used the address budget up, so resends are skipped as well, and
+            # answer like any other resend so nothing reveals the registration is pending.
+            resend_response = self.client.post(
+                f'{reverse("register-confirm")}?username=alice', data={"username": "alice"}
+            )
+
+        self.assertEqual(register_statuses, [302, 302, 429])
+        self.assertEqual(ipa_client.stageuser_add.call_count, 2)
+        self.assertEqual(resend_response.status_code, 302)
+        self.assertEqual(queue_email_mock.call_count, 2)
+
+    @override_settings(REGISTRATION_OPEN=True, DEFAULT_FROM_EMAIL="noreply@example.com")
+    def test_register_post_dates_the_stage_user_for_cleanup(self) -> None:
+        cache.clear()
+        ipa_client = SimpleNamespace(stageuser_add=Mock(return_value={"result": {}}))
+
+        with (
+            patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=ipa_client),
+            patch("core.views_registration.queue_templated_email", autospec=True),
+        ):
+            self.client.post(
+                reverse("register"),
+                data={
+                    "username": "alice",
+                    "first_name": "Alice",
+                    "last_name": "User",
+                    "email": "alice@example.com",
+                    "over_16": "on",
+                },
+            )
+
+        self.assertRegex(ipa_client.stageuser_add.call_args.kwargs["fascreationtime"], r"^\d{4}-\d\d-\d\dT[\d:.]+Z$")
+
     def test_load_registration_stage_data_retries_service_login_unauthorized(self) -> None:
         recovered_client = SimpleNamespace()
         recovered_client.stageuser_show = Mock(

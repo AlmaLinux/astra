@@ -78,7 +78,7 @@ from core.models import (
     MembershipTerminationFeedback,
     MembershipType,
 )
-from core.rate_limit import allow_request, request_client_ip, security_cache
+from core.rate_limit import allow_request, allow_validation_mail_to, request_client_ip, security_cache
 from core.settings_tabs import is_settings_tab
 from core.signals import membership_self_terminated, send_on_commit
 from core.templated_email import queue_templated_email
@@ -1039,6 +1039,21 @@ def settings_emails_api(request: HttpRequest) -> JsonResponse:
     blocked = _country_code_missing(fu._user_data)
     if blocked is not None:
         return blocked
+
+    # Checked before anything is applied so a refused request changes nothing. Each address
+    # costs a mail, so each draws on the user's budget and on the address's own.
+    for _attr, address in pending_validations:
+        if not (
+            allow_request(
+                scope="settings.email_validation",
+                key_parts=[username],
+                limit=settings.AUTH_RATE_LIMIT_VALIDATION_MAIL_LIMIT,
+                window_seconds=settings.AUTH_RATE_LIMIT_VALIDATION_MAIL_WINDOW_SECONDS,
+            )
+            and allow_validation_mail_to(address)
+        ):
+            logger.warning("Email validation mail throttled username=%s", username)
+            return json_error("Too many validation emails requested. Please try again later.", status=429)
 
     skipped: list[str] = []
     applied = False

@@ -53,6 +53,20 @@ def clear_rate_limit(*, scope: str, key_parts: list[str]) -> None:
     security_cache.delete(_rate_limit_cache_key(scope, key_parts))
 
 
+def allow_validation_mail_to(address: str) -> bool:
+    """Count one address-validation mail to `address` against its shared budget.
+
+    Registration, resends and profile email changes all draw on the same budget, so
+    neither many stage users nor many accounts can aim mail at one inbox.
+    """
+    return allow_request(
+        scope="mail.validation_to",
+        key_parts=[address],
+        limit=settings.AUTH_RATE_LIMIT_VALIDATION_MAIL_LIMIT,
+        window_seconds=settings.AUTH_RATE_LIMIT_VALIDATION_MAIL_WINDOW_SECONDS,
+    )
+
+
 def allow_request(
     *,
     scope: str,

@@ -575,6 +575,28 @@ AUTH_RATE_LIMIT_REGISTRATION_WINDOW_SECONDS = _env_int(
     "AUTH_RATE_LIMIT_REGISTRATION_WINDOW_SECONDS",
     default=15 * 60,
 )
+# A pending registration's resend page is open to anyone and the short window above renews all
+# day, so this long cap is what bounds the mail one stage user can generate.
+AUTH_RATE_LIMIT_REGISTRATION_RESEND_LIMIT = _env_int(
+    "AUTH_RATE_LIMIT_REGISTRATION_RESEND_LIMIT",
+    default=10,
+)
+AUTH_RATE_LIMIT_REGISTRATION_RESEND_WINDOW_SECONDS = _env_int(
+    "AUTH_RATE_LIMIT_REGISTRATION_RESEND_WINDOW_SECONDS",
+    default=7 * 24 * 60 * 60,
+)
+
+# Address-validation mails (registration, resend, profile email change) per target address, and
+# per user for email changes. The target is the sender's choice, so without this the site mails
+# arbitrary inboxes in bulk.
+AUTH_RATE_LIMIT_VALIDATION_MAIL_LIMIT = _env_int(
+    "AUTH_RATE_LIMIT_VALIDATION_MAIL_LIMIT",
+    default=5,
+)
+AUTH_RATE_LIMIT_VALIDATION_MAIL_WINDOW_SECONDS = _env_int(
+    "AUTH_RATE_LIMIT_VALIDATION_MAIL_WINDOW_SECONDS",
+    default=60 * 60,
+)
 
 # Bounds for user-uploaded images (avatars, organization logos), checked before Pillow decodes any
 # pixels. The pixel budget is width * height, so a small file can't declare a huge canvas.
@@ -1070,6 +1092,9 @@ EMAIL_VALIDATION_TOKEN_TTL_SECONDS = _env_int(
     "EMAIL_VALIDATION_TOKEN_TTL_SECONDS",
     default=60 * 60 * 24,
 )
+# Stage users are deleted once their activation link has long expired; the extra day keeps
+# anyone who clicks near the deadline from finding their registration gone.
+REGISTRATION_STAGE_USER_MAX_AGE_SECONDS = EMAIL_VALIDATION_TOKEN_TTL_SECONDS + 24 * 60 * 60
 REGISTRATION_EMAIL_TEMPLATE_NAME = "registration-email-validation"
 EMAIL_VALIDATION_EMAIL_TEMPLATE_NAME = "settings-email-validation"
 ACCOUNT_INVITE_EMAIL_TEMPLATE_NAME = _env_str(

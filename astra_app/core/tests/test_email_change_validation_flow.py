@@ -10,6 +10,7 @@ from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
+from core.rate_limit import security_cache
 from core.tests.utils_test_data import ensure_core_categories, ensure_email_templates
 
 
@@ -40,6 +41,47 @@ class EmailChangeValidationFlowTests(TestCase):
 
     def _auth_user(self, username: str = "alice"):
         return SimpleNamespace(is_authenticated=True, get_username=lambda: username)
+
+    def _post_new_email(self, *, username: str, address: str):
+        from core import views_settings
+
+        fu = FreeIPAUser(
+            username,
+            {
+                "uid": [username],
+                "givenname": ["Alice"],
+                "sn": ["User"],
+                "mail": ["old@example.org"],
+                "fasRHBZEmail": [""],
+                "fasstatusnote": ["US"],
+            },
+        )
+        request = self.factory.post("/api/v1/settings/emails", data={"mail": address, "fasRHBZEmail": ""})
+        self._add_session_and_messages(request)
+        request.user = self._auth_user(username)
+        with patch("core.views_settings._get_full_user", autospec=True, return_value=fu):
+            return views_settings.settings_emails_api(request)
+
+    @override_settings(SECRET_KEY="test-secret", AUTH_RATE_LIMIT_VALIDATION_MAIL_LIMIT=2)
+    def test_repeated_email_change_requests_are_limited_per_user(self):
+        # Re-posting the same address, or a fresh one each time, must not keep sending mail.
+        for addresses in (["new@example.org"] * 3, [f"new{i}@example.org" for i in range(3)]):
+            with self.subTest(addresses=addresses):
+                security_cache.clear()
+                with patch("core.views_settings.queue_templated_email", autospec=True) as send_mock:
+                    statuses = [self._post_new_email(username="alice", address=a).status_code for a in addresses]
+                self.assertEqual(statuses, [200, 200, 429])
+                self.assertEqual(send_mock.call_count, 2)
+
+    @override_settings(SECRET_KEY="test-secret", AUTH_RATE_LIMIT_VALIDATION_MAIL_LIMIT=2)
+    def test_one_address_is_limited_across_users(self):
+        with patch("core.views_settings.queue_templated_email", autospec=True) as send_mock:
+            statuses = [
+                self._post_new_email(username=username, address="victim@example.org").status_code
+                for username in ("alice", "bob", "carol")
+            ]
+        self.assertEqual(statuses, [200, 200, 429])
+        self.assertEqual(send_mock.call_count, 2)
 
     def test_settings_email_validation_template_exists(self):
         from post_office.models import EmailTemplate

@@ -20,10 +20,11 @@ from core.email_context import token_email_context
 from core.form_payloads import TEXT_INPUT_ATTRS, form_field_payload, form_payload
 from core.freeipa.circuit_breaker import _is_freeipa_availability_error
 from core.freeipa.client import _build_freeipa_client, _with_freeipa_service_client_retry
+from core.freeipa.stageuser import stage_creation_timestamp
 from core.freeipa.user import FreeIPAUser
 from core.freeipa.utils import _invalidate_users_list_cache
 from core.logging_extras import exception_log_fields
-from core.rate_limit import allow_request, request_client_ip
+from core.rate_limit import allow_request, allow_validation_mail_to, request_client_ip
 from core.templated_email import queue_templated_email
 from core.views_auth import (
     PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY,
@@ -355,6 +356,18 @@ def register(request: HttpRequest) -> HttpResponse:
 
         common_name = f"{first_name} {last_name}".strip() or username
 
+        # Refused before the stage user exists, so a denied attempt also reserves nothing.
+        if not allow_validation_mail_to(email):
+            form.add_error(None, "Too many registration attempts. Please try again later.")
+            _emit_rate_limit_denial_log(
+                request,
+                endpoint="register",
+                limit=settings.AUTH_RATE_LIMIT_VALIDATION_MAIL_LIMIT,
+                window_seconds=settings.AUTH_RATE_LIMIT_VALIDATION_MAIL_WINDOW_SECONDS,
+                subject=username,
+            )
+            return _render_register_page(request, form=form, registration_open=settings.REGISTRATION_OPEN, status=429)
+
         freeipa_phase = "service_login"
         last_unauthorized_phase: str | None = None
         get_client_calls = 0
@@ -388,6 +401,7 @@ def register(request: HttpRequest) -> HttpResponse:
                     o_mail=email,
                     o_loginshell="/bin/bash",
                     fasstatusnote="active",
+                    fascreationtime=stage_creation_timestamp(),
                 )
             except exceptions.Unauthorized:
                 last_unauthorized_phase = freeipa_phase
@@ -505,23 +519,29 @@ def confirm(request: HttpRequest) -> HttpResponse:
     if request.method == "POST" and form.is_valid():
         # Keyed on the username alone: each resend mails the registrant, so rotating client IPs
         # must not buy more emails to the same inbox.
-        limit = settings.AUTH_RATE_LIMIT_REGISTRATION_LIMIT
-        window_seconds = settings.AUTH_RATE_LIMIT_REGISTRATION_WINDOW_SECONDS
-        if not allow_request(
-            scope="auth.registration_resend",
-            key_parts=[username],
-            limit=limit,
-            window_seconds=window_seconds,
+        # Short windows renew all day, so a second, long window caps the total per stage user.
+        for scope, limit, window_seconds in (
+            (
+                "auth.registration_resend",
+                settings.AUTH_RATE_LIMIT_REGISTRATION_LIMIT,
+                settings.AUTH_RATE_LIMIT_REGISTRATION_WINDOW_SECONDS,
+            ),
+            (
+                "auth.registration_resend_long",
+                settings.AUTH_RATE_LIMIT_REGISTRATION_RESEND_LIMIT,
+                settings.AUTH_RATE_LIMIT_REGISTRATION_RESEND_WINDOW_SECONDS,
+            ),
         ):
-            _emit_rate_limit_denial_log(
-                request,
-                endpoint="register-confirm",
-                limit=limit,
-                window_seconds=window_seconds,
-                subject=username,
-            )
-            messages.error(request, "Too many resend attempts. Please try again later.")
-            return _render_register_confirm_page(request, username=username, form=form, status=429)
+            if not allow_request(scope=scope, key_parts=[username], limit=limit, window_seconds=window_seconds):
+                _emit_rate_limit_denial_log(
+                    request,
+                    endpoint="register-confirm",
+                    limit=limit,
+                    window_seconds=window_seconds,
+                    subject=username,
+                )
+                messages.error(request, "Too many resend attempts. Please try again later.")
+                return _render_register_confirm_page(request, username=username, form=form, status=429)
 
         # The stage user is only looked up to resend: anyone can open this page for any username,
         # so the GET must not reveal whether (or with which email) a registration is pending.
@@ -555,6 +575,13 @@ def confirm(request: HttpRequest) -> HttpResponse:
         email = (stage_data.get("mail") or [None])[0] if isinstance(stage_data.get("mail"), list) else stage_data.get("mail")
         first_name = (stage_data.get("givenname") or [None])[0] if isinstance(stage_data.get("givenname"), list) else stage_data.get("givenname")
         last_name = (stage_data.get("sn") or [None])[0] if isinstance(stage_data.get("sn"), list) else stage_data.get("sn")
+
+        # Other stage users may target the same inbox. Answering differently would reveal that
+        # a registration is pending, so the send is skipped silently.
+        if not email or not allow_validation_mail_to(email):
+            logger.warning("Registration resend skipped by the per-address mail limit username=%s", username)
+            messages.success(request, REGISTRATION_CONFIRM_RESENT_MESSAGE)
+            return redirect(request.get_full_path())
 
         invitation_token = None
         pending_invitation_token = _normalize_str(request.session.get(PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY))
