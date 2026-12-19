@@ -429,38 +429,24 @@ class GlobalSearchTests(TestCase):
         self.assertEqual([g["cn"] for g in resp.json()["groups"]], [f"team-{i:02d}" for i in range(7)])
 
 
-class GlobalSearchTemplateCopyTests(TestCase):
-    def test_placeholder_and_aria_without_directory_access(self) -> None:
-        login_as_freeipa(self.client, "alice")
+class GlobalSearchShellTests(TestCase):
+    """The navbar renders the search root; the Vue widget reads whether the viewer may search the directory."""
 
-        alice = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": []})
-        with patch_freeipa_users(alice):
+    def _directory_access_attribute(self, username: str, *, granted: bool) -> str:
+        login_as_freeipa(self.client, username)
+        if granted:
+            grant_permission(username, ASTRA_VIEW_USER_DIRECTORY)
+
+        viewer = FreeIPAUser(username, {"uid": [username], "memberof_group": []})
+        with patch_freeipa_users(viewer):
             resp = self.client.get("/groups/")
         self.assertEqual(resp.status_code, 200)
-        html = resp.content.decode("utf-8")
+        match = re.search(r'data-global-search-directory-access="(\w+)"', resp.content.decode("utf-8"))
+        self.assertIsNotNone(match)
+        return match.group(1)
 
-        self.assertRegex(
-            html,
-            re.compile(
-                r"id=\"global-search-input\".*?placeholder=\"Search groups\.\.\.\".*?aria-label=\"Search groups\"",
-                re.S,
-            ),
-        )
+    def test_shell_without_directory_access_searches_groups_only(self) -> None:
+        self.assertEqual(self._directory_access_attribute("alice", granted=False), "false")
 
-    def test_placeholder_and_aria_with_directory_access(self) -> None:
-        login_as_freeipa(self.client, "admin")
-        grant_permission("admin", ASTRA_VIEW_USER_DIRECTORY)
-
-        admin = FreeIPAUser("admin", {"uid": ["admin"], "memberof_group": []})
-        with patch_freeipa_users(admin):
-            resp = self.client.get("/groups/")
-        self.assertEqual(resp.status_code, 200)
-        html = resp.content.decode("utf-8")
-
-        self.assertRegex(
-            html,
-            re.compile(
-                r"id=\"global-search-input\".*?placeholder=\"Search users, groups and organizations\.\.\.\".*?aria-label=\"Search users, groups and organizations\"",
-                re.S,
-            ),
-        )
+    def test_shell_with_directory_access_searches_users_and_organizations_too(self) -> None:
+        self.assertEqual(self._directory_access_attribute("admin", granted=True), "true")

@@ -43,8 +43,9 @@ class BaseBrandingShellTests(TestCase):
             response = self.client.get(f"/user/{username}/")
 
         self._assert_supports_colour_modes(response)
-        # Dropdowns hanging off the always-dark header follow the page mode instead of pinning light.
-        self.assertContains(response, 'id="global-search-menu"\n            class="dropdown-menu dropdown-menu-lg"\n            data-alx-follow-theme')
+        self.assertContains(response, "data-global-search-root")
+        self.assertContains(response, f'data-global-search-api-url="{reverse("api-search")}"')
+        self.assertContains(response, 'data-global-search-directory-access="false"')
         self.assertNotContains(response, 'data-bs-theme="light"')
 
     def test_authenticated_shell_uses_icon_logo_and_account_services_label(self) -> None:

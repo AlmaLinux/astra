@@ -23,6 +23,7 @@
   {% endif %}
   {{ site_url_templates|json_script:"site-url-templates" }}
   {% vite_hmr_client %}
+  {% if request.user.is_authenticated %}{% vite_asset 'src/entrypoints/globalSearch.ts' %}{% endif %}
   {% block extra_head %}{% endblock %}
   {% if sentry_browser_bundle_src and sentry_browser_config %}
     {% if sentry_trace %}<meta name="sentry-trace" content="{{ sentry_trace }}">{% endif %}
@@ -49,31 +50,13 @@
           </li>
         </ul>
 
-        <form class="d-flex mx-auto auth-nav-search position-relative" action="{% url 'users' %}" method="get" role="search" aria-label="Search">
-          <div class="input-group input-group-sm">
-            <input
-              id="global-search-input"
-              class="form-control alx-navbar-search-input"
-              type="search"
-              name="q"
-              placeholder="{% if perms.astra.view_user_directory %}Search users, groups and organizations...{% else %}Search groups...{% endif %}"
-              aria-label="{% if perms.astra.view_user_directory %}Search users, groups and organizations{% else %}Search groups{% endif %}"
-              autocomplete="off"
-              spellcheck="false"
-            >
-            <button class="btn alx-navbar-search-btn" type="submit" aria-label="Search" title="Search the directory">
-              <i class="fas fa-search"></i>
-            </button>
-          </div>
-
-          <div
-            id="global-search-menu"
-            class="dropdown-menu dropdown-menu-lg"
-            data-alx-follow-theme
-            style="top: 100%;"
-            aria-label="Search results"
-          ></div>
-        </form>
+        <div
+          class="d-flex mx-auto auth-nav-search"
+          data-global-search-root
+          data-global-search-api-url="{% url 'api-search' %}"
+          data-global-search-users-url="{% url 'users' %}"
+          data-global-search-directory-access="{% if perms.astra.view_user_directory %}true{% else %}false{% endif %}"
+        ></div>
 
         <ul class="navbar-nav ms-auto align-items-center">
           {% if membership_can_add %}
@@ -452,11 +435,11 @@
       }
     };
     sync();
+    // Vue mounts widgets such as the search results after this script ran, but before DOMContentLoaded.
+    document.addEventListener("DOMContentLoaded", sync);
     new MutationObserver(sync).observe(root, { attributes: true, attributeFilter: ["data-bs-theme"] });
   })();
 </script>
-<script type="application/json" id="global-search-config">{"hasDirectoryAccess": {% if perms.astra.view_user_directory %}true{% else %}false{% endif %}}</script>
-<script src="{% static 'core/js/global_search.js' %}"></script>
 {% endblock %}
 </body>
 </html>
