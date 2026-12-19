@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+// The config is ours; Playwright's heavy module graph isn't under test, and loading it per test timed out under load.
+vi.mock("@playwright/test", () => ({
+  defineConfig: (config: unknown) => config,
+  devices: { "Desktop Chrome": {} },
+}));
+
 async function loadPlaywrightConfig() {
   vi.resetModules();
   return (await import("../../../playwright.config.ts")).default;

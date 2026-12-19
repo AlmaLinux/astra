@@ -51,7 +51,7 @@ function mountCard(options: Partial<UseComposeCardOptions> = {}, props: Record<s
         ...props,
       })]);
     },
-  }), { attachTo: document.body, global: { stubs: { CodeEditor: CodeEditorStub } } });
+  }), { attachTo: document.body, global: { stubs: { CodeEditorField: CodeEditorStub } } });
   mounted.push(host);
   return { compose, host };
 }

@@ -26,8 +26,18 @@ export default defineConfig(({ command }) => ({
     manifest: "manifest.json",
     outDir: "dist",
     emptyOutDir: true,
-    rollupOptions: {
+    rolldownOptions: {
       input: buildEntrypointInputs(new URL("./", import.meta.url)),
+      output: {
+        // The lazily loaded editor is too big for one chunk: the language parsers (HTML with its
+        // embedded JS and CSS) and the linter go apart from the editor core.
+        codeSplitting: {
+          groups: [
+            { name: "editor-languages", test: /node_modules[\\/](?:@codemirror[\\/]lang-|@lezer[\\/](?:html|css|javascript))/ },
+            { name: "editor-lint", test: /node_modules[\\/](?:htmlhint|@codemirror[\\/]lint)/ },
+          ],
+        },
+      },
     },
   },
 }));

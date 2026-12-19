@@ -8,7 +8,7 @@ import CodeEditor from "../CodeEditor.vue";
 
 function mountEditor(props: Partial<InstanceType<typeof CodeEditor>["$props"]> = {}) {
   return mount(CodeEditor, {
-    props: { modelValue: "<p>Hi</p>", id: "id_html_content", label: "HTML content", name: "html_content", language: "html", ...props },
+    props: { modelValue: "<p>Hi</p>", id: "id_html_content", label: "HTML content", language: "html", ...props },
     attachTo: document.body,
   });
 }
@@ -22,11 +22,10 @@ describe("CodeEditor", () => {
     document.body.innerHTML = "";
   });
 
-  it("is named for assistive technology and posts its content with the form", () => {
+  it("is named for assistive technology", () => {
     const wrapper = mountEditor();
 
     expect(wrapper.get(".cm-content").attributes("aria-label")).toBe("HTML content");
-    expect(wrapper.get<HTMLInputElement>('input[type="hidden"][name="html_content"]').element.value).toBe("<p>Hi</p>");
     wrapper.unmount();
   });
 
@@ -38,7 +37,6 @@ describe("CodeEditor", () => {
 
     await wrapper.setProps({ modelValue: "Replaced" });
     expect(view(wrapper).state.doc.toString()).toBe("Replaced");
-    expect(wrapper.get<HTMLInputElement>('input[type="hidden"]').element.value).toBe("Replaced");
     // Following an outside change is not an edit.
     expect(wrapper.emitted("update:modelValue")).toHaveLength(1);
     wrapper.unmount();
@@ -61,7 +59,7 @@ describe("CodeEditor", () => {
     expect(diagnosticCount(view(html).state)).toBeGreaterThan(0);
     html.unmount();
 
-    const text = mountEditor({ modelValue: "<div><p>Unclosed", language: "text", name: "text_content" });
+    const text = mountEditor({ modelValue: "<div><p>Unclosed", language: "text" });
     expect(text.find(".cm-gutters").exists()).toBe(false);
     text.unmount();
   });

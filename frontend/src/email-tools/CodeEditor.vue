@@ -1,7 +1,6 @@
 <script setup lang="ts">
 // A CodeMirror editor for email template sources (v-model). `html` adds HTML syntax highlighting
 // and linting; both highlight Django template syntax ({{ variables }}, {% tags %}, {# comments #}).
-// The content also goes into a hidden input, so the page's form posts it like a textarea.
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { html } from "@codemirror/lang-html";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
@@ -26,7 +25,6 @@ const props = withDefaults(
     id: string;
     // Names the editable element: a <label for> can't reach a contenteditable.
     label: string;
-    name: string;
     language: "html" | "text";
     disabled?: boolean;
   }>(),
@@ -147,7 +145,6 @@ watch(() => props.disabled, (disabled) => {
 <template>
   <div class="alx-code-editor">
     <div ref="container"></div>
-    <input type="hidden" :name="name" :value="modelValue">
   </div>
 </template>
 

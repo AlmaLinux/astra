@@ -8,7 +8,7 @@ import ConfirmModal from "../shared/components/ConfirmModal.vue";
 import FormField from "../shared/components/FormField.vue";
 import GuardedButton from "../shared/components/GuardedButton.vue";
 import VueModal from "../shared/components/VueModal.vue";
-import CodeEditor from "./CodeEditor.vue";
+import CodeEditorField from "./CodeEditorField.vue";
 import { htmlPreviewDocument, PREVIEW_UNAVAILABLE_HTML, textPreviewDocument } from "./previewDocument";
 import type { ComposeFieldSpec, ComposeVariable } from "./types";
 import type { ComposeCardState } from "./useComposeCard";
@@ -179,7 +179,7 @@ const vFocus = { mounted: (element: HTMLElement) => element.focus() };
             <div class="row">
               <div class="col-md">
                 <FormField label="HTML content" :input-id="htmlContentField.id" :errors="htmlContentField.errors">
-                  <CodeEditor
+                  <CodeEditorField
                     :id="htmlContentField.id"
                     v-model="html"
                     label="HTML content"
@@ -206,7 +206,7 @@ const vFocus = { mounted: (element: HTMLElement) => element.focus() };
 
               <div class="col-md">
                 <FormField label="Text content" :input-id="textContentField.id" :errors="textContentField.errors">
-                  <CodeEditor
+                  <CodeEditorField
                     :id="textContentField.id"
                     v-model="text"
                     label="Text content"

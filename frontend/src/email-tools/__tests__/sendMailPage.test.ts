@@ -521,9 +521,12 @@ describe("SendMailPage", () => {
       state: "running" as const,
       total: 1200, processed: 300, emailed: 298, skipped: 2, failures: 0, message: "",
     };
+    // Plain response objects: reading a real Response body takes event-loop turns that fake timers
+    // and flushPromises don't wait for, which made this test depend on machine load.
+    const answer = (status: number, body: unknown) => ({ ok: status < 400, status, json: async () => body }) as Response;
     vi.stubGlobal("fetch", vi.fn()
-      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, mail_progress: running })))
-      .mockResolvedValue(new Response(JSON.stringify({ ok: false, error: "Permission denied." }), { status: 403 })));
+      .mockResolvedValueOnce(answer(200, { ok: true, mail_progress: running }))
+      .mockResolvedValue(answer(403, { ok: false, error: "Permission denied." })));
 
     try {
       const wrapper = mount(SendMailForm, { props: { bootstrap, payload: initialPayload } });
