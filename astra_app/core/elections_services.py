@@ -4,6 +4,7 @@ import logging
 import secrets
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from hashlib import sha256
 from urllib.parse import quote
 
 from django.conf import settings
@@ -38,6 +39,7 @@ from core.elections_meek import MEEK_DEFAULT_EPSILON, MEEK_DEFAULT_MAX_ITERATION
 from core.elections_timestamping import (
     attempt_attestation,
     attestation_configured,
+    get_canonical_bytes,
     get_public_payload,
     schedule_attestation,
     signer_public_key_pem,
@@ -272,9 +274,14 @@ def build_public_ballots_export(*, election: Election) -> dict[str, object]:
         )
         .order_by("id")
     )
+    ballots = list(ballots_qs)
+    # The inverse of superseded_by, so it publishes nothing new; the version 2 chain commits to it.
+    replaced_receipt_by_replacer_id = {
+        ballot.superseded_by_id: ballot.ballot_hash for ballot in ballots if ballot.superseded_by_id is not None
+    }
 
     ballots_payload: list[dict[str, object]] = []
-    for ballot in ballots_qs:
+    for ballot in ballots:
         ranking_usernames: list[str] = []
         for cid in ballot.ranking or []:
             try:
@@ -284,24 +291,25 @@ def build_public_ballots_export(*, election: Election) -> dict[str, object]:
             name = candidate_name_by_id.get(candidate_id)
             ranking_usernames.append(name if name else str(candidate_id))
 
-        ballots_payload.append(
-            {
-                "ranking": ranking_usernames,
-                # What the version 2 chain hash commits to (with the weight); the verifier maps the
-                # ids to the usernames above through the manifest.
-                "ranking_candidate_ids": list(ballot.ranking or []),
-                "weight": int(ballot.weight or 0),
-                "ballot_hash": ballot.ballot_hash,
-                "is_counted": ballot.is_counted,
-                "chain_hash": ballot.chain_hash,
-                "previous_chain_hash": ballot.previous_chain_hash,
-                "superseded_by": (
-                    str(ballot.superseded_by.ballot_hash)
-                    if ballot.superseded_by and ballot.superseded_by.ballot_hash
-                    else None
-                ),
-            }
-        )
+        row: dict[str, object] = {
+            "ranking": ranking_usernames,
+            # What the version 2 chain hash commits to (with the weight); the verifier maps the
+            # ids to the usernames above through the manifest.
+            "ranking_candidate_ids": list(ballot.ranking or []),
+            "weight": int(ballot.weight or 0),
+            "ballot_hash": ballot.ballot_hash,
+            "is_counted": ballot.is_counted,
+            "chain_hash": ballot.chain_hash,
+            "previous_chain_hash": ballot.previous_chain_hash,
+            "superseded_by": (
+                str(ballot.superseded_by.ballot_hash)
+                if ballot.superseded_by and ballot.superseded_by.ballot_hash
+                else None
+            ),
+        }
+        if election.chain_version == CHAIN_VERSION_CONFIG_ANCHOR:
+            row["supersedes"] = replaced_receipt_by_replacer_id.get(ballot.id, "")
+        ballots_payload.append(row)
 
     return {
         **election_root_metadata(
@@ -453,12 +461,8 @@ def _sanitize_ranking(*, election: Election, ranking: list[int]) -> list[int]:
     if len(ranking) > _MAX_RANKING_SIZE:
         raise InvalidBallotError(f"Ranking too long ({len(ranking)} entries; max {_MAX_RANKING_SIZE}).")
 
-    allowed = set(
-        Candidate.objects.filter(election=election).values_list(
-            "id",
-            flat=True,
-        )
-    )
+    # The slate the election started with: a candidate row added since is not on the ballot.
+    allowed = set(candidate_username_by_id_map(election=election))
 
     seen: set[int] = set()
     duplicates: set[int] = set()
@@ -629,7 +633,7 @@ def election_quorum_status(*, election: Election) -> dict[str, int | bool]:
     election's frozen eligibility snapshot.
     """
 
-    quorum_percent = int(election.quorum or 0)
+    quorum_percent = int(election_count_config(election=election)["quorum"] or 0)
 
     credentials_qs = VotingCredential.objects.filter(election=election, weight__gt=0)
     if election.status != Election.Status.draft:
@@ -736,16 +740,6 @@ def submit_ballot(*, election: Election, credential_public_id: str, ranking: lis
         nonce=nonce,
     )
 
-    last_chain_hash = Ballot.objects.latest_chain_head_hash_for_election(election=election)
-    previous_chain_hash = str(last_chain_hash or election_genesis_hash(election=election))
-    chain_hash = next_chain_hash(
-        election=election,
-        previous_chain_hash=previous_chain_hash,
-        ballot_hash=ballot_hash,
-        ranking=sanitized_ranking,
-        weight=weight,
-    )
-
     current = (
         Ballot.objects.select_for_update()
         .for_election(election=election)
@@ -754,8 +748,20 @@ def submit_ballot(*, election: Election, credential_public_id: str, ranking: lis
         .order_by("-id")
         .first()
     )
+    # The replaced receipt goes into the chain hash, so the counted set is fixed by the chain.
+    supersedes_ballot_hash = current.ballot_hash if current is not None else ""
 
-    supersedes_ballot_hash = ""
+    last_chain_hash = Ballot.objects.latest_chain_head_hash_for_election(election=election)
+    previous_chain_hash = str(last_chain_hash or election_genesis_hash(election=election))
+    chain_hash = next_chain_hash(
+        election=election,
+        previous_chain_hash=previous_chain_hash,
+        ballot_hash=ballot_hash,
+        ranking=sanitized_ranking,
+        weight=weight,
+        supersedes=supersedes_ballot_hash,
+    )
+
     if current is None:
         ballot = Ballot.objects.create(
             election=election,
@@ -767,8 +773,6 @@ def submit_ballot(*, election: Election, credential_public_id: str, ranking: lis
             chain_hash=chain_hash,
         )
     else:
-        supersedes_ballot_hash = current.ballot_hash
-
         # We need to avoid violating the partial unique constraint on
         # (election, credential_public_id) where superseded_by IS NULL.
         # Create the new ballot in a temporary state, then flip the pointers.
@@ -800,7 +804,9 @@ def submit_ballot(*, election: Election, credential_public_id: str, ranking: lis
 
     def _evaluate_quorum_after_commit() -> None:
         try:
-            committed_election = Election.objects.only("id", "status", "quorum").get(pk=election.id)
+            committed_election = Election.objects.only(
+                "id", "status", "quorum", "number_of_seats", "chain_version", "config_manifest"
+            ).get(pk=election.id)
             status = election_quorum_status(election=committed_election)
             required_participating_voter_count = int(status["required_participating_voter_count"])
             required_participating_vote_weight_total = int(status["required_participating_vote_weight_total"])
@@ -910,6 +916,7 @@ _ANONYMIZE_SCRUBBED_FIELDS: list[str] = [
     "Ballot.created_at",
     # The private ballot_submitted rows carry the same submit times.
     "AuditLogEntry.timestamp:ballot_submitted",
+    "AuditLogEntry.timestamp:quorum_reached",
     # Who each start and reminder email went to, which (with the run's order or its "pending
     # voters only" filter) would re-link voters to ballots.
     "MailRunRecipient.recipient",
@@ -973,8 +980,9 @@ def anonymize_election(*, election: Election) -> dict[str, int]:
     # match them to a ballot. Nothing reads more than the date; the append-only trigger allows
     # exactly this truncation once the election is closed.
     Ballot.objects.filter(election=election).update(created_at=TruncDay("created_at", tzinfo=datetime.UTC))
-    # The private ballot_submitted rows would give the exact time again, next to the ballot hash.
-    AuditLogEntry.objects.filter(election=election, event_type="ballot_submitted").update(
+    # The private ballot_submitted rows would give the exact time again, next to the ballot hash, and
+    # quorum_reached the exact time of the ballot that tipped it.
+    AuditLogEntry.objects.filter(election=election, event_type__in=["ballot_submitted", "quorum_reached"]).update(
         timestamp=TruncDay("timestamp", tzinfo=datetime.UTC)
     )
     scrub_election_mail_run_recipients(election_ids=[election.id])
@@ -1643,6 +1651,7 @@ def finish_election_start(*, election: Election, delivery: MailRunProgress, acto
 
 # The daily checkpoint commits to the chain head as it stood at this UTC hour.
 CHAIN_HEAD_CHECKPOINT_UTC_HOUR = 12
+CHAIN_HEAD_CHECKPOINT_EDGE_MARGIN = datetime.timedelta(hours=24)
 
 
 def record_chain_head_checkpoints() -> int:
@@ -1653,6 +1662,8 @@ def record_chain_head_checkpoints() -> int:
     voted, so a checkpoint cannot pin a ballot to the hour it was cast (the first ballot included).
     Rekor attests these rows (via the hourly sweep, which keeps the work off the vote path), so a
     ballot rewritten between the start and close attestations is caught by the next checkpoint.
+    A slot less than ``CHAIN_HEAD_CHECKPOINT_EDGE_MARGIN`` after the start or before the end writes
+    nothing: it would pin the ballots of the first or last window of voting to a time of day.
     Does nothing when attestation is not configured. Returns how many were written.
     """
     if not attestation_configured():
@@ -1662,7 +1673,12 @@ def record_chain_head_checkpoints() -> int:
     if slot > now:
         slot -= datetime.timedelta(days=1)
     written = 0
-    for election in Election.objects.filter(status=Election.Status.open).only("id"):
+    elections = Election.objects.filter(
+        status=Election.Status.open,
+        start_datetime__lte=slot - CHAIN_HEAD_CHECKPOINT_EDGE_MARGIN,
+        end_datetime__gte=slot + CHAIN_HEAD_CHECKPOINT_EDGE_MARGIN,
+    ).only("id")
+    for election in elections:
         chain_head = (
             Ballot.objects.for_election(election=election)
             .filter(created_at__lt=slot)
@@ -1715,6 +1731,28 @@ def issue_credentials_at_start_transition_for_scheduled_election(*, election: El
         election.status = Election.Status.draft
 
 
+def _require_attested_manifest(*, election: Election) -> None:
+    """Refuse to count an election whose stored manifest is not the one its start committed to.
+
+    The count reads the manifest from the election row, which a database writer could have edited.
+    The ``election_started`` entry carries the manifest's digest and genesis hash, and Rekor holds the
+    digest of that entry as it was attested, so all three must still agree.
+    """
+    started = AuditLogEntry.objects.filter(election=election, event_type="election_started").order_by("id").first()
+    if started is None:
+        raise ElectionError("The election has no recorded start, so its manifest cannot be checked.")
+    payload = started.payload
+    committed_digest = payload.get("config_manifest_sha256")
+    if (
+        config_manifest_sha256(election.config_manifest) != committed_digest
+        or config_manifest_sha256(payload.get("config_manifest") or {}) != committed_digest
+        or payload.get("genesis_chain_hash") != election_genesis_hash(election=election)
+    ):
+        raise ElectionError("The election's manifest is not the one its start committed to; it will not be tallied.")
+    if started.rekor_message_digest_hex and sha256(get_canonical_bytes(started)).hexdigest() != started.rekor_message_digest_hex:
+        raise ElectionError("The election's start entry differs from what was attested; it will not be tallied.")
+
+
 def tally_election(*, election: Election, actor: str | None = None) -> dict[str, object]:
     from core.elections_meek import tally_meek
 
@@ -1723,6 +1761,8 @@ def tally_election(*, election: Election, actor: str | None = None) -> dict[str,
             election = Election.objects.select_for_update().get(pk=election.pk)
             if election.status != Election.Status.closed:
                 raise ElectionError("Only closed elections can be tallied.")
+            if election.chain_version == CHAIN_VERSION_CONFIG_ANCHOR:
+                _require_attested_manifest(election=election)
 
             # A version 2 election counts what the attested manifest says, not the live rows, which a
             # database writer could have edited. The username order is the one the rows used to come in.

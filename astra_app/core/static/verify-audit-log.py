@@ -9,7 +9,7 @@ release you deploy (see "Verification scripts" in docs/runbooks/meek-stv-electio
 What it checks, for every attested event:
   1. The canonical message recomputed from the exported event hashes to the digest in the export
      (the message includes the election id, so an attestation cannot be moved to another election; a
-     version 1 message, which has none, is refused for a chain version 2 election).
+     version 1 message, which has none, is refused for an election whose attested start says chain version 2).
   2. Online: the Rekor entry named by the export exists on an allow-listed HTTPS Rekor host (no port, no
      dot segments), its logged hash is that digest, its log id, index and integrated time are the exported
      ones, and the public key it was signed with is the pinned signer key. That key must also be
@@ -190,9 +190,14 @@ def verify_audit_log(
 
     # The signer the attested election_started commits to; every entry must be signed by it.
     committed_signer = ""
+    # From the election_started payload, which the attestation covers: the file's top-level
+    # chain_version is not attested, so it must not decide which messages are accepted.
+    attested_chain_version: object = None
     for event in audit_log:
         if isinstance(event, dict) and event.get("event_type") == "election_started":
             payload = event.get("payload")
+            if isinstance(payload, dict):
+                attested_chain_version = payload.get("chain_version")
             pem = payload.get("rekor_signer_public_key") if isinstance(payload, dict) else None
             if isinstance(pem, str):
                 try:
@@ -226,7 +231,7 @@ def verify_audit_log(
         if message_version not in (1, 2):
             fail(f"unknown canonical_message_version {message_version!r}")
             continue
-        if message_version != 2 and audit_data.get("chain_version") == 2:
+        if message_version != 2 and attested_chain_version == 2:
             fail(f"{event_type}: a version 1 canonical message (no election id) is not accepted for this election")
             continue
         expected_digest = str(timestamping.get("message_digest_hex") or "").strip().lower()

@@ -2453,7 +2453,7 @@ class ElectionPublicPagesTests(TestCase):
         shuffle_mock.assert_called_once()
 
         arg0 = shuffle_mock.call_args[0][0]
-        self.assertEqual({int(c.id) for c in arg0}, {int(c1.id), int(c2.id)})
+        self.assertEqual(set(arg0), {c1.id, c2.id})
 
     def test_election_detail_actions_shows_not_eligible_message(self) -> None:
         login_as_freeipa(self.client, "viewer")

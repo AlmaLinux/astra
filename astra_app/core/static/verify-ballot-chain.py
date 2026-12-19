@@ -11,15 +11,21 @@ It does not contact any server.
 
 What it checks:
   - The ballots form one unbroken SHA-256 chain from the election's genesis hash to the published head.
-    From chain version 2 on, every chain hash also commits to the ballot's ranking (candidate ids) and weight,
-    so a stored ranking or weight cannot be changed without breaking the chain; the ranking names in the
-    export must be the manifest names of those ids. No ballot receipt appears twice.
+    From chain version 2 on, every chain hash also commits to the ballot's ranking (candidate ids), its weight
+    and the receipt it replaces (`supersedes`), so none of them can be changed without breaking the chain; the
+    ranking names in the export must be the manifest names of those ids. No ballot receipt appears twice.
+  - Version 2 only: the counted ballots are derived from the chain. A receipt is replaced at most once, by a
+    later row, and each row's superseded_by and is_counted must be what those `supersedes` fields imply.
+    (That the replacing row is the same voter's cannot be checked here, the credentials are not public; the
+    server's database refuses to record it otherwise.)
   - The genesis hash is the one the attested election_started event commits to. For elections started with the
     config manifest (chain version 2) it is derived from the manifest digest, and the manifest in the audit
     file must hash to the digest in that event. Older elections use the original genesis rule.
   - Version 2 only: the election summary (seats, quorum, exclusion groups) is the manifest's, the ranked
     candidates are the manifest's, and the chain holds no more counted ballots, nor more counted weight,
     than the manifest says were issued.
+  - Version 2 only: the winners in the attested tally_completed event are candidates of the manifest, each
+    once, and no more than its seats. (The count itself is not rerun here.)
   - The chain head equals the head in the attested election_closed event, and every attested
     chain_head_checkpoint head is a point on the chain, in order (so attested checkpoints with an empty chain
     fail). Rewriting a stored ballot and recomputing the hashes after it changes the head, so it shows up here.
@@ -89,27 +95,31 @@ def compute_anchor_genesis_hash(*, election_id: int, manifest_digest: str) -> st
     return hashlib.sha256(f"election-v2:{election_id}:{manifest_digest}".encode()).hexdigest()
 
 
-def compute_content_digest(*, ranking_ids: list[int], weight: int) -> str:
+def compute_content_digest(*, ranking_ids: list[int], weight: int, supersedes: str) -> str:
     """Digest of what a ballot counts as (core.election_chain.ballot_content_sha256)."""
-    canonical = json.dumps({"ranking": ranking_ids, "weight": weight}, sort_keys=True, separators=(",", ":"))
+    canonical = json.dumps(
+        {"ranking": ranking_ids, "supersedes": supersedes, "weight": weight}, sort_keys=True, separators=(",", ":")
+    )
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def compute_chain_hash(*, previous_chain_hash: str, ballot_hash: str, content_digest: str | None = None) -> str:
     """Next chain hash (must match core.election_chain.next_chain_hash).
 
-    Version 1 chains the receipt hash only; version 2 also chains the ranking/weight digest.
+    Version 1 chains the receipt hash only; version 2 also chains the ranking/weight/supersedes digest.
     """
     suffix = "" if content_digest is None else f":{content_digest}"
     return hashlib.sha256(f"{previous_chain_hash}:{ballot_hash}{suffix}".encode()).hexdigest()
 
 
 def _row_content_digest(row: dict[str, object]) -> str:
-    """The version 2 digest of a row's own ranking ids and weight."""
-    ids, weight = row.get("ranking_candidate_ids"), row.get("weight")
+    """The version 2 digest of a row's own ranking ids, weight and replaced receipt."""
+    ids, weight, supersedes = row.get("ranking_candidate_ids"), row.get("weight"), row.get("supersedes")
     if not isinstance(ids, list) or not all(type(i) is int for i in ids) or type(weight) is not int:
         raise ValueError("a ballot row has no integer ranking_candidate_ids and weight")
-    return compute_content_digest(ranking_ids=ids, weight=weight)
+    if not isinstance(supersedes, str):
+        raise ValueError("a ballot row has no supersedes (the receipt it replaces, or an empty string)")
+    return compute_content_digest(ranking_ids=ids, weight=weight, supersedes=supersedes)
 
 
 def reconstruct_chain_order(
@@ -119,7 +129,7 @@ def reconstruct_chain_order(
 
     Raises ValueError if the export is inconsistent (forks, cycles, disconnected sets, duplicate
     receipts, or per-row chain hash mismatches). From chain version 2 the hash covers each row's
-    ranking ids and weight.
+    ranking ids, weight and the receipt it replaces.
     """
 
     by_previous: dict[str, dict[str, object]] = {}
@@ -266,7 +276,23 @@ def _check_rows_against_manifest(
     name_by_id = {
         c.get("id"): c.get("freeipa_username") for c in (candidates if isinstance(candidates, list) else []) if isinstance(c, dict)
     }
-    receipts = {row.get("ballot_hash") for row in ordered}
+    position_by_receipt = {row.get("ballot_hash"): position for position, row in enumerate(ordered, start=1)}
+    # Who replaced each receipt, derived from the chained `supersedes` fields alone. The credential
+    # behind a receipt is not public, so "the same voter" can only be checked by the server's insert
+    # trigger; here a receipt may be replaced once, by a later row.
+    replacer_by_receipt: dict[object, object] = {}
+    for position, row in enumerate(ordered, start=1):
+        replaced = row.get("supersedes")
+        if not replaced:
+            continue
+        if replaced not in position_by_receipt:
+            fail(f"ballot {position} replaces a receipt that is not in the export")
+        elif position_by_receipt[replaced] >= position:
+            fail(f"ballot {position} replaces a ballot that is not earlier in the chain")
+        elif replaced in replacer_by_receipt:
+            fail(f"ballot {position} replaces a receipt that was already replaced: a receipt is superseded at most once")
+        else:
+            replacer_by_receipt[replaced] = row.get("ballot_hash")
     counted = 0
     counted_weight = 0
     for position, row in enumerate(ordered, start=1):
@@ -278,12 +304,13 @@ def _check_rows_against_manifest(
         elif row.get("ranking") != [name_by_id[i] for i in ids]:
             fail(f"ballot {position}: the ranking names are not the manifest names of its candidate ids")
 
-        superseded_by = row.get("superseded_by")
-        if row.get("is_counted") != (superseded_by is None):
-            fail(f"ballot {position}: is_counted contradicts superseded_by")
-        if superseded_by is not None and superseded_by not in receipts:
-            fail(f"ballot {position} was superseded by a ballot that is not in the export")
-        if superseded_by is None:
+        # The counted set is the one the chain implies, whatever the export's own flags say.
+        replacer = replacer_by_receipt.get(row.get("ballot_hash"))
+        if row.get("superseded_by") != replacer:
+            fail(f"ballot {position}: superseded_by is {row.get('superseded_by')!r}, but the chain says {replacer!r}")
+        if row.get("is_counted") != (replacer is None):
+            fail(f"ballot {position}: is_counted contradicts the supersession the chain implies")
+        if replacer is None:
             counted += 1
             counted_weight += row["weight"] if type(row.get("weight")) is int else 0
 
@@ -293,6 +320,30 @@ def _check_rows_against_manifest(
         fail(f"the chain counts {counted} ballots, but the manifest says only {credential_count} credentials were issued")
     if type(weight_total) is int and counted_weight > weight_total:
         fail(f"the counted ballots weigh {counted_weight}, but the manifest says the credentials carry only {weight_total}")
+
+
+def _check_winners(*, audit_data: dict[str, object], manifest: dict[str, object], fail: Callable[[str], None]) -> None:
+    """The winners the attested tally_completed names are manifest candidates, each once, and no more than the seats.
+
+    This does not rerun the count; it rules out a result that names someone who was never on the slate
+    or fills more seats than the election had.
+    """
+    candidates = manifest.get("candidates")
+    candidate_ids = {c.get("id") for c in (candidates if isinstance(candidates, list) else []) if isinstance(c, dict)}
+    seats = manifest.get("number_of_seats")
+    for payload in _audit_event_payloads(audit_data, "tally_completed"):
+        elected = payload.get("elected")
+        if not isinstance(elected, list):
+            fail("tally_completed has no list of winners")
+            continue
+        outsiders = [winner for winner in elected if type(winner) is not int or winner not in candidate_ids]
+        if outsiders:
+            fail(f"tally_completed names winners that are not candidates in the attested manifest: {outsiders}")
+        valid = [winner for winner in elected if winner not in outsiders]
+        if len(set(valid)) != len(valid):
+            fail("tally_completed names the same winner twice")
+        if type(seats) is int and len(elected) > seats:
+            fail(f"tally_completed names {len(elected)} winners, but the manifest has only {seats} seats")
 
 
 def verify_chain(
@@ -339,6 +390,8 @@ def verify_chain(
         )
     else:
         manifest = _check_anchor(export=export, audit_data=audit_data, election_id=election_id, fail=fail)
+        if manifest is not None:
+            _check_winners(audit_data=audit_data, manifest=manifest, fail=fail)
 
     ballots = export.get("ballots")
     ordered: list[dict[str, object]] = []

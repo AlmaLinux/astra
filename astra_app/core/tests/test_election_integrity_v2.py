@@ -5,12 +5,14 @@ database-level insert checks and the one-way status add.
 """
 
 import hashlib
+import importlib.util
 import json
 from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
 
 from django.core.exceptions import ValidationError
-from django.db import DatabaseError, IntegrityError, transaction
+from django.db import DatabaseError, IntegrityError, connection, transaction
 from django.urls import reverse
 
 from core.election_chain import election_genesis_hash
@@ -21,10 +23,39 @@ from core.elections_services import (
     submit_ballot,
     tally_election,
 )
-from core.models import AuditLogEntry, Ballot, Candidate, Election, VotingCredential
+from core.models import (
+    AuditLogEntry,
+    Ballot,
+    Candidate,
+    Election,
+    VotingCredential,
+)
 from core.tests.test_election_close_privacy import _DraftElectionCase
 from core.tests.utils_test_data import patch_freeipa_users, seed_row
 from core.tokens import election_chain_next_hash
+
+
+@contextmanager
+def election_freeze_trigger_disabled() -> Iterator[None]:
+    """Play the writer the freeze trigger stops (a database owner could drop it), to test what comes next."""
+    # ALTER TABLE refuses while the test's own transaction has deferred foreign key checks pending.
+    with connection.cursor() as cursor:
+        cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+        cursor.execute("ALTER TABLE core_election DISABLE TRIGGER core_election_freeze_started_trg")
+    try:
+        yield
+    finally:
+        with connection.cursor() as cursor:
+            cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+            cursor.execute("ALTER TABLE core_election ENABLE TRIGGER core_election_freeze_started_trg")
+
+
+def _load_chain_verifier():
+    path = Path(__file__).resolve().parents[1] / "static" / "verify-ballot-chain.py"
+    spec = importlib.util.spec_from_file_location("verify_ballot_chain_script", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 class _StartedElectionCase(_DraftElectionCase):
@@ -72,7 +103,11 @@ class ChainCommitsToRankingTests(_StartedElectionCase):
         ballot = self._vote()
 
         content = hashlib.sha256(
-            json.dumps({"ranking": [self.alice.id], "weight": ballot.weight}, sort_keys=True, separators=(",", ":")).encode()
+            json.dumps(
+                {"ranking": [self.alice.id], "supersedes": "", "weight": ballot.weight},
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode()
         ).hexdigest()
         self.assertEqual(
             ballot.chain_hash,
@@ -120,7 +155,8 @@ class CountComesFromTheManifestTests(_StartedElectionCase):
     def test_the_tally_uses_the_manifest_seats_not_the_live_row(self) -> None:
         self._vote()
         close_election(election=self.election)
-        Election.objects.filter(pk=self.election.pk).update(number_of_seats=2)
+        with election_freeze_trigger_disabled():
+            Election.objects.filter(pk=self.election.pk).update(number_of_seats=2)
 
         result = tally_election(election=Election.objects.get(pk=self.election.pk))
 
@@ -143,7 +179,8 @@ class CountComesFromTheManifestTests(_StartedElectionCase):
         self.assertEqual(row["ranking"], ["alice"])
 
     def test_the_audit_export_summary_matches_the_manifest(self) -> None:
-        Election.objects.filter(pk=self.election.pk).update(number_of_seats=3)
+        with election_freeze_trigger_disabled():
+            Election.objects.filter(pk=self.election.pk).update(number_of_seats=3)
         export = build_public_audit_export(election=Election.objects.get(pk=self.election.pk))["election"]
 
         self.assertEqual(export["number_of_seats"], export["config_manifest"]["number_of_seats"])

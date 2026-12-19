@@ -1456,7 +1456,7 @@ class Election(models.Model):
 
     objects = ElectionQuerySet.as_manager()
 
-    # The lifecycle only moves forward; ``deleted`` (a draft's soft delete) is outside it.
+    # The lifecycle only moves forward; ``deleted`` (a soft delete) is outside it and terminal.
     STATUS_ORDER: ClassVar[dict[str, int]] = {
         Status.draft: 0,
         Status.open: 1,
@@ -1493,14 +1493,12 @@ class Election(models.Model):
         if persisted is None or persisted.status == Election.Status.draft:
             return
         changed = _changed_fields(self, persisted, self.STARTED_IMMUTABLE_FIELD_NAMES, update_fields)
-        # Reopening a closed election would let ballots in after the scrub and the attested close.
+        # Reopening a closed election would let ballots in after the scrub and the attested close;
+        # leaving ``deleted`` would be the same reopening by way of a detour.
         rank = self.STATUS_ORDER
-        if (
-            (update_fields is None or "status" in update_fields)
-            and self.status in rank
-            and persisted.status in rank
-            and rank[self.status] < rank[persisted.status]
-        ):
+        moves_back = self.status in rank and persisted.status in rank and rank[self.status] < rank[persisted.status]
+        leaves_deleted = persisted.status == Election.Status.deleted and self.status != persisted.status
+        if (update_fields is None or "status" in update_fields) and (moves_back or leaves_deleted):
             changed.append("status")
         if changed:
             raise ValidationError(f"Cannot change {', '.join(changed)} of an election that is {persisted.status}.")
@@ -2223,21 +2221,6 @@ class OrganizationMembershipCSVImportLink(Organization):
         proxy = True
         verbose_name = "Organization membership import (CSV)"
         verbose_name_plural = "Organization membership import (CSV)"
-
-
-@receiver(post_save, sender=Election)
-def _cleanup_credentials_on_election_soft_delete(
-    sender: type[Election],
-    instance: Election,
-    update_fields: set[str] | None,
-    **kwargs: object,
-) -> None:
-    """Delete voting credentials when an election is soft-deleted."""
-    if instance.status != Election.Status.deleted:
-        return
-    if update_fields is not None and "status" not in update_fields:
-        return
-    VotingCredential.objects.filter(election=instance).delete()
 
 
 @receiver(post_save, sender=MembershipRequest)

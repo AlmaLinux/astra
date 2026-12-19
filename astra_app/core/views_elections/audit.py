@@ -332,7 +332,14 @@ def election_audit_log(request, election_id: int):
     events as well) in a chronological timeline.
     """
     election = _finished_election(election_id)
-    return render(request, "core/election_audit_log.html", {"election": election})
+    return render(
+        request,
+        "core/election_audit_log.html",
+        {
+            "election": election,
+            "number_of_seats": elections_services.election_count_config(election=election)["number_of_seats"],
+        },
+    )
 
 
 @json_get_only

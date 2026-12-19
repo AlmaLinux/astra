@@ -199,12 +199,13 @@ HANDLERS: dict[MailRunKind, MailRunHandler] = {
 }
 
 
-def _deliver_batch(run: MailRun, handler: MailRunHandler, rows: Sequence[MailRunRecipient]) -> None:
+def _deliver_batch(
+    run: MailRun, handler: MailRunHandler, rows: Sequence[MailRunRecipient], prepare: PrepareRecipient
+) -> None:
     attachments = Attachment.objects.filter(pk__in=run.spec.get("attachment_ids", []))
     queued: list[tuple[MailRunRecipient, Email]] = []
     # The memo reads each inline image and layout once per batch instead of once per recipient.
     with bulk_run():
-        prepare = handler.prepare_batch(run, rows)
         for row in rows:
             try:
                 # A savepoint, so a database error in one recipient doesn't poison the batch.
@@ -233,10 +234,17 @@ _ELECTION_RUN_KINDS = {MailRunKind.election_start, MailRunKind.election_reminder
 
 def _process_batch(run_id: int) -> bool:
     """Advance one run by a batch, or finish it. False when there is nothing to do right now."""
-    unlocked = MailRun.objects.filter(pk=run_id, finished_at__isnull=True).only("kind", "scope", "spec").first()
+    unlocked = MailRun.objects.filter(pk=run_id, finished_at__isnull=True).first()
     if unlocked is None:
         return False
     carries_credentials = unlocked.kind in _ELECTION_RUN_KINDS and unlocked.spec["include_credentials"]
+    handler = HANDLERS[MailRunKind(unlocked.kind)]
+
+    # The per-batch setup (for an election run, the FreeIPA lookups) goes before any lock: the election
+    # row lock stalls every ballot submission. Only the rendering needs the lock, to see a close.
+    preview_rows = list(unlocked.recipients.filter(state=MailRunRecipient.State.pending).order_by("pk")[:MAIL_BATCH_SIZE])
+    prepare: PrepareRecipient | None = handler.prepare_batch(unlocked, preview_rows) if preview_rows else None
+
     with transaction.atomic():
         # The election lock comes before the run lock, as in close_election: a close that wins the
         # lock is seen here, and one that loses waits until this batch has committed.
@@ -255,10 +263,12 @@ def _process_batch(run_id: int) -> bool:
             run.failure = CLOSED_BEFORE_DELIVERY_FAILURE
             run.save(update_fields=["finished_at", "failure"])
             return True
-        handler = HANDLERS[MailRunKind(run.kind)]
         rows = list(run.recipients.filter(state=MailRunRecipient.State.pending).order_by("pk")[:MAIL_BATCH_SIZE])
         if rows:
-            _deliver_batch(run, handler, rows)
+            if [row.pk for row in rows] != [row.pk for row in preview_rows]:
+                # Another pass delivered some of them in between: prepare again, under the lock.
+                prepare = handler.prepare_batch(run, rows)
+            _deliver_batch(run, handler, rows, prepare)
             if run.failed_passes:
                 run.failed_passes = 0
                 run.save(update_fields=["failed_passes"])

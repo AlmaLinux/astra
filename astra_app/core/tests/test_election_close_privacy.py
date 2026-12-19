@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from django.db import connection
 from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from post_office.models import Email
 
@@ -18,6 +19,7 @@ from core.elections_services import (
     close_election,
     extend_election_end_datetime,
     record_chain_head_checkpoints,
+    resolve_election_email_recipients,
     submit_ballot,
 )
 from core.mail_runner import process_mail_runs
@@ -130,6 +132,18 @@ class ElectionClosePrivacyTests(_DraftElectionCase):
         for timestamp in timestamps:
             self.assertEqual(timestamp, timestamp.astimezone(datetime.UTC).replace(hour=0, minute=0, second=0, microsecond=0))
 
+    def test_closing_truncates_the_quorum_reached_timestamp_to_the_date(self) -> None:
+        self._open_and_vote(voters=["voter1"])
+        entry = AuditLogEntry.objects.create(
+            election=self.election, event_type="quorum_reached", payload={}, is_public=True
+        )
+        self.assertNotEqual(entry.timestamp, entry.timestamp.replace(hour=0, minute=0, second=0, microsecond=0))
+
+        close_election(election=self.election)
+
+        entry.refresh_from_db()
+        self.assertEqual(entry.timestamp, entry.timestamp.astimezone(datetime.UTC).replace(hour=0, minute=0, second=0, microsecond=0))
+
     def test_managers_see_ballot_counts_per_day_without_hashes_or_times(self) -> None:
         self._open_and_vote(voters=["voter1", "voter2"])
         close_election(election=self.election)
@@ -180,6 +194,48 @@ class ElectionClosePrivacyTests(_DraftElectionCase):
         self.assertFalse(
             AuditLogEntry.objects.filter(election=self.election, event_type="election_credentials_delivered").exists()
         )
+
+    def test_recipients_are_resolved_before_the_election_row_is_locked(self) -> None:
+        # The lock stalls every ballot submission, so it must not be held across the FreeIPA lookups.
+        self._start(deliver=False)
+        real_resolve = resolve_election_email_recipients
+        locked_when_resolving: list[bool] = []
+
+        def spy(**kwargs: object):
+            locked_when_resolving.append(
+                any("FOR UPDATE" in q["sql"] and "core_election" in q["sql"] for q in queries.captured_queries)
+            )
+            return real_resolve(**kwargs)
+
+        with (
+            patch_freeipa_users(*self.users),
+            patch("core.freeipa.user.FreeIPAUser.warm_user_cache"),
+            patch("core.mail_runner.MAIL_BATCH_SIZE", 100),
+            patch("core.mail_runner.resolve_election_email_recipients", side_effect=spy),
+            CaptureQueriesContext(connection) as queries,
+        ):
+            process_mail_runs()
+
+        self.assertEqual(locked_when_resolving, [False])
+        self.assertEqual(self._credential_emails(), len(VOTER_USERNAMES))
+
+    def test_a_close_that_lands_during_the_lookups_stops_the_batch_before_any_credential_is_rendered(self) -> None:
+        self._start(deliver=False)
+        real_resolve = resolve_election_email_recipients
+
+        def close_while_resolving(**kwargs: object):
+            close_election(election=self.election)
+            return real_resolve(**kwargs)
+
+        with (
+            patch_freeipa_users(*self.users),
+            patch("core.freeipa.user.FreeIPAUser.warm_user_cache"),
+            patch("core.mail_runner.resolve_election_email_recipients", side_effect=close_while_resolving),
+        ):
+            process_mail_runs()
+
+        self.assertEqual(self._credential_emails(), 0)
+        self.assertIsNotNone(MailRun.objects.get(kind=MailRunKind.election_start).finished_at)
 
     def test_a_closed_election_still_gets_its_credential_free_announcement(self) -> None:
         self._open_and_vote(voters=["voter1"])
@@ -235,9 +291,14 @@ class ChainHeadCheckpointScheduleTests(_DraftElectionCase):
 
     def setUp(self) -> None:
         super().setUp()
-        Election.objects.filter(pk=self.election.pk).update(status=Election.Status.open)
-        self.election.refresh_from_db()
         self.day = datetime.datetime(2026, 12, 1, tzinfo=datetime.UTC)
+        # Far from every sweep below, so only the tests about the edges of the voting window meet them.
+        Election.objects.filter(pk=self.election.pk).update(
+            status=Election.Status.open,
+            start_datetime=self.day - datetime.timedelta(days=3),
+            end_datetime=self.day + datetime.timedelta(days=30),
+        )
+        self.election.refresh_from_db()
         self.rekor = override_settings(
             ELECTION_REKOR_ENDPOINT="https://rekor.example", ELECTION_REKOR_SIGNING_KEY="-----BEGIN PRIVATE KEY-----x"
         )
@@ -270,6 +331,31 @@ class ChainHeadCheckpointScheduleTests(_DraftElectionCase):
         self.assertEqual(self._checkpoints()[-1], second.chain_hash)
 
 
+    def _set_window(self, *, start: datetime.datetime | None = None, end: datetime.datetime | None = None) -> None:
+        window = {"start_datetime": start or self.election.start_datetime, "end_datetime": end or self.election.end_datetime}
+        Election.objects.filter(pk=self.election.pk).update(**window)
+        self.election.refresh_from_db()
+
+    def test_a_slot_less_than_a_day_after_the_start_writes_no_checkpoint(self) -> None:
+        # Ballot at 11:30, slot at 12:00: the checkpoint would pin the first ballot of the election.
+        self._set_window(start=self.day.replace(hour=11))
+        self._ballot_at(self.day.replace(hour=11, minute=30), public_id="v1")
+
+        self.assertEqual(self._sweep_at(self.day.replace(hour=13)), 0)
+
+        # The next day's slot is 25 hours after the start.
+        self.assertEqual(self._sweep_at(self.day.replace(hour=13) + datetime.timedelta(days=1)), 1)
+
+    def test_a_slot_less_than_a_day_before_the_end_writes_no_checkpoint(self) -> None:
+        self._set_window(end=self.day.replace(hour=12) + datetime.timedelta(hours=20))
+        self._ballot_at(self.day.replace(hour=9), public_id="v1")
+
+        self.assertEqual(self._sweep_at(self.day.replace(hour=13)), 0)
+
+        self._set_window(end=self.day.replace(hour=12) + datetime.timedelta(hours=30))
+        self.assertEqual(self._sweep_at(self.day.replace(hour=14)), 1)
+
+
 class AnonymizedElectionsMigrationTests(_DraftElectionCase):
     def test_the_data_migration_scrubs_runs_of_elections_that_closed_before_it(self) -> None:
         from importlib import import_module
@@ -296,4 +382,30 @@ class AnonymizedElectionsMigrationTests(_DraftElectionCase):
         self.assertTrue(closed_rows.exists())
         self.assertEqual(list(closed_rows.values_list("recipient", flat=True).distinct()), [{}])
         self.assertEqual(MailRunRecipient.objects.get(run=kept_run).recipient, {"username": "voter1"})
+
+    def test_the_data_migration_truncates_quorum_reached_times_of_closed_elections_only(self) -> None:
+        from importlib import import_module
+
+        from django.apps import apps
+
+        migration = import_module("core.migrations.0143_truncate_quorum_reached_timestamps")
+        open_election = Election.objects.create(
+            name="Still open",
+            start_datetime=self.election.start_datetime,
+            end_datetime=self.election.end_datetime,
+            status=Election.Status.open,
+        )
+        Election.objects.filter(pk=self.election.pk).update(status=Election.Status.closed)
+        closed_entry, open_entry = (
+            AuditLogEntry.objects.create(election=election, event_type="quorum_reached", payload={}, is_public=True)
+            for election in (self.election, open_election)
+        )
+        exact = open_entry.timestamp
+
+        migration.truncate_closed_election_quorum_reached(apps, connection.schema_editor())
+
+        closed_entry.refresh_from_db()
+        open_entry.refresh_from_db()
+        self.assertEqual(closed_entry.timestamp, exact.astimezone(datetime.UTC).replace(hour=0, minute=0, second=0, microsecond=0))
+        self.assertEqual(open_entry.timestamp, exact)
 

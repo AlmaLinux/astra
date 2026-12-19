@@ -4,7 +4,7 @@ import datetime
 from typing import cast
 
 from django.conf import settings
-from django.db.models import Count, Prefetch
+from django.db.models import Count
 from django.db.models.functions import TruncDate
 from django.http import Http404, HttpRequest, JsonResponse
 from django.shortcuts import render
@@ -16,19 +16,17 @@ from core.api_pagination import paginate
 from core.avatar_providers import resolve_avatar_urls_for_users
 from core.election_nominators import nominator_payloads
 from core.elections_eligibility import ElectionEligibilityError
-from core.elections_services import candidate_username_by_id_map, election_quorum_status
+from core.elections_services import candidate_username_by_id_map, election_count_config, election_quorum_status
 from core.freeipa.user import FreeIPAUser
 from core.models import (
     AuditLogEntry,
     Candidate,
     Election,
     ElectionRoll,
-    ExclusionGroup,
 )
 from core.permissions import ASTRA_ADD_ELECTION
 from core.user_helpers import user_list_items_for_usernames
 from core.views_elections._helpers import (
-    _candidate_usernames,
     _elected_candidate_display,
     _get_active_election,
     _load_candidate_users,
@@ -95,8 +93,8 @@ def _serialize_election_detail_page_payload(
         "start_datetime": election.start_datetime.isoformat(),
         "end_datetime": election.end_datetime.isoformat(),
         "viewer_timezone": timezone.get_current_timezone_name(),
-        "number_of_seats": election.number_of_seats,
-        "quorum": election.quorum,
+        "number_of_seats": summary_context["number_of_seats"],
+        "quorum": summary_context["quorum"],
         "eligible_group_cn": election.eligible_group_cn,
         "can_vote": can_vote,
         "viewer_email": request.user.email or None,
@@ -126,40 +124,32 @@ def _election_detail_summary_context(
     *,
     election: Election,
     users_by_username: dict[str, FreeIPAUser],
+    candidate_username_by_id: dict[int, str],
     can_manage_elections: bool,
 ) -> dict[str, object]:
+    # Seats, quorum and groups come from the same source as the names: the attested manifest once
+    # the election has started, not the rows a database writer could have changed since.
+    count_config = election_count_config(election=election)
     exclusion_groups_payload: list[dict[str, object]] = []
-    exclusion_groups = list(
-        ExclusionGroup.objects.filter(election=election)
-        .prefetch_related(
-            Prefetch(
-                "candidates",
-                queryset=Candidate.objects.only("id", "freeipa_username").order_by("freeipa_username", "id"),
-            )
+    for group in sorted(count_config["exclusion_groups"], key=lambda group: group["name"]):
+        usernames = sorted(
+            candidate_username_by_id[candidate_id]
+            for candidate_id in group["candidate_ids"]
+            if candidate_id in candidate_username_by_id
         )
-        .order_by("name", "id")
-    )
-    for group in exclusion_groups:
-        group_candidates = [candidate for candidate in group.candidates.all() if candidate.freeipa_username]
-        candidates_payload = [
-            {
-                "username": candidate.freeipa_username,
-                "full_name": users_by_username[candidate.freeipa_username].full_name,
-            }
-            for candidate in group_candidates
-        ]
-        if not candidates_payload:
+        if not usernames:
             continue
         exclusion_groups_payload.append(
             {
-                "name": group.name,
-                "max_elected": group.max_elected,
-                "candidates": candidates_payload,
+                "name": group["name"],
+                "max_elected": group["max_elected"],
+                "candidates": [
+                    {"username": username, "full_name": users_by_username[username].full_name} for username in usernames
+                ],
             }
         )
 
     elected_ids, empty_seats = _tally_elected_ids(election)
-    candidate_username_by_id = candidate_username_by_id_map(election=election)
     tally_winners = _elected_candidate_display(
         elected_ids,
         candidate_username_by_id=candidate_username_by_id,
@@ -242,6 +232,8 @@ def _election_detail_summary_context(
         "show_turnout_chart": show_turnout_chart,
         "turnout_stats": turnout_stats,
         "turnout_rows": turnout_rows,
+        "number_of_seats": count_config["number_of_seats"],
+        "quorum": count_config["quorum"],
         "exclusion_groups": exclusion_groups_payload,
         "election_is_finished": election.status in {Election.Status.closed, Election.Status.tallied},
         "tally_winners": tally_winners,
@@ -294,10 +286,11 @@ def election_detail(request, election_id: int):
 def election_detail_page_api(request: HttpRequest, election_id: int) -> JsonResponse:
     election, can_manage_elections = _visible_election(request, election_id)
     vote_access = _vote_access(election=election, username=get_username(request))
-    candidates = list(Candidate.objects.filter(election=election))
+    candidate_username_by_id = candidate_username_by_id_map(election=election)
     summary_context = _election_detail_summary_context(
         election=election,
-        users_by_username=_load_candidate_users(_candidate_usernames(candidates)),
+        users_by_username=_load_candidate_users(set(candidate_username_by_id.values())),
+        candidate_username_by_id=candidate_username_by_id,
         can_manage_elections=can_manage_elections,
     )
 
@@ -318,10 +311,15 @@ def election_detail_page_api(request: HttpRequest, election_id: int) -> JsonResp
 @json_get_only
 def election_detail_candidates_api(request: HttpRequest, election_id: int) -> JsonResponse:
     election, _ = _visible_election(request, election_id)
-    candidates = list(Candidate.objects.filter(election=election).order_by("freeipa_username", "id"))
+    # Only the slate the election started with, under the names it started with (the manifest's, once started).
+    username_by_id = candidate_username_by_id_map(election=election)
+    candidates = sorted(
+        Candidate.objects.filter(election=election, id__in=username_by_id),
+        key=lambda candidate: (username_by_id[candidate.id], candidate.id),
+    )
     page_obj, pagination = paginate(candidates, request.GET.get("page"), 30)
     page_candidates = cast(list[Candidate], page_obj.object_list)
-    users_by_username = _load_candidate_users(_candidate_usernames(page_candidates))
+    users_by_username = _load_candidate_users({username_by_id[candidate.id] for candidate in page_candidates})
     nominators = nominator_payloads(candidate.nominated_by for candidate in page_candidates)
     avatar_url_by_username, _avatar_resolution_count, _avatar_fallback_count = resolve_avatar_urls_for_users(
         list(users_by_username.values()),
@@ -335,9 +333,9 @@ def election_detail_candidates_api(request: HttpRequest, election_id: int) -> Js
                 "items": [
                     {
                         "id": candidate.id,
-                        "username": candidate.freeipa_username,
-                        "full_name": users_by_username[candidate.freeipa_username].full_name,
-                        "avatar_url": avatar_url_by_username.get(candidate.freeipa_username, ""),
+                        "username": username_by_id[candidate.id],
+                        "full_name": users_by_username[username_by_id[candidate.id]].full_name,
+                        "avatar_url": avatar_url_by_username.get(username_by_id[candidate.id], ""),
                         "description": candidate.description,
                         "url": candidate.url,
                         **nominators[candidate.nominated_by],

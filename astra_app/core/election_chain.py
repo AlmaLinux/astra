@@ -27,28 +27,38 @@ def config_manifest_sha256(manifest: dict[str, object]) -> str:
     return sha256(canonical).hexdigest()
 
 
-def ballot_content_sha256(*, ranking: list[int], weight: int) -> str:
-    """Digest of what a ballot counts as: its ranking (candidate ids, in order) and its weight.
+def ballot_content_sha256(*, ranking: list[int], weight: int, supersedes: str) -> str:
+    """Digest of what a ballot counts as: its ranking (candidate ids, in order), its weight and the
+    receipt it replaces ("" for a voter's first ballot), which fixes the counted set.
 
     ``verify-ballot-chain.py`` recomputes it from the ballots export (``compute_content_digest``).
     """
-    canonical = json.dumps({"ranking": ranking, "weight": weight}, sort_keys=True, separators=(",", ":"))
+    canonical = json.dumps(
+        {"ranking": ranking, "supersedes": supersedes, "weight": weight}, sort_keys=True, separators=(",", ":")
+    )
     return sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def next_chain_hash(
-    *, election: Election, previous_chain_hash: str, ballot_hash: str, ranking: list[int], weight: int
+    *,
+    election: Election,
+    previous_chain_hash: str,
+    ballot_hash: str,
+    ranking: list[int],
+    weight: int,
+    supersedes: str,
 ) -> str:
     """The chain hash of the election's next ballot.
 
     Version 1 chains only the receipt hash, which needs the secret nonce and credential id to
-    check, so rankings and weights were not covered. Version 2 also chains ``ballot_content_sha256``,
-    so changing a stored ranking or weight breaks every hash after it. Must match
+    check, so rankings, weights and supersession were not covered. Version 2 also chains
+    ``ballot_content_sha256``, so changing a stored ranking, weight or replaced receipt breaks every
+    hash after it. Must match
     ``compute_chain_hash`` in ``static/verify-ballot-chain.py``.
     """
     if election.chain_version != CHAIN_VERSION_CONFIG_ANCHOR:
         return election_chain_next_hash(previous_chain_hash=previous_chain_hash, ballot_hash=ballot_hash)
-    content = ballot_content_sha256(ranking=ranking, weight=weight)
+    content = ballot_content_sha256(ranking=ranking, weight=weight, supersedes=supersedes)
     return sha256(f"{previous_chain_hash}:{ballot_hash}:{content}".encode()).hexdigest()
 
 

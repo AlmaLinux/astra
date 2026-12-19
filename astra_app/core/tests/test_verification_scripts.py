@@ -166,20 +166,21 @@ class Published:
                 election_id=ELECTION_ID, credential_public_id=f"cred-{index}", ranking=ranking_ids, weight=index, nonce="0" * 32
             )
             chain_hash = self.next_chain_hash(
-                previous=previous, ballot_hash=ballot_hash, ranking_ids=ranking_ids, weight=index
+                previous=previous, ballot_hash=ballot_hash, ranking_ids=ranking_ids, weight=index, supersedes=""
             )
-            self.ballots.append(
-                {
-                    "ranking": ranking,
-                    "ranking_candidate_ids": ranking_ids,
-                    "weight": index,
-                    "ballot_hash": ballot_hash,
-                    "is_counted": True,
-                    "chain_hash": chain_hash,
-                    "previous_chain_hash": previous,
-                    "superseded_by": None,
-                }
-            )
+            row: dict[str, Any] = {
+                "ranking": ranking,
+                "ranking_candidate_ids": ranking_ids,
+                "weight": index,
+                "ballot_hash": ballot_hash,
+                "is_counted": True,
+                "chain_hash": chain_hash,
+                "previous_chain_hash": previous,
+                "superseded_by": None,
+            }
+            if version == 2:
+                row["supersedes"] = ""
+            self.ballots.append(row)
             previous = chain_hash
         self.head = previous
 
@@ -215,12 +216,18 @@ class Published:
         self.audit: dict[str, Any] = {**root, "algorithm": {}, "election": election, "audit_log": events}
         self.export: dict[str, Any] = {**root, "ballots": self.ballots}
 
-    def next_chain_hash(self, *, previous: str, ballot_hash: str, ranking_ids: list[int], weight: int) -> str:
+    def next_chain_hash(
+        self, *, previous: str, ballot_hash: str, ranking_ids: list[int], weight: int, supersedes: str
+    ) -> str:
         """The chain rule of this version, spelled out independently of the production helper."""
         if self.version == 1:
             return election_chain_next_hash(previous_chain_hash=previous, ballot_hash=ballot_hash)
         content = hashlib.sha256(
-            json.dumps({"ranking": ranking_ids, "weight": weight}, sort_keys=True, separators=(",", ":")).encode()
+            json.dumps(
+                {"ranking": ranking_ids, "supersedes": supersedes, "weight": weight},
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode()
         ).hexdigest()
         return hashlib.sha256(f"{previous}:{ballot_hash}:{content}".encode()).hexdigest()
 
@@ -234,10 +241,19 @@ class Published:
                 ballot_hash=row["ballot_hash"],
                 ranking_ids=row["ranking_candidate_ids"],
                 weight=row["weight"],
+                supersedes=row.get("supersedes", ""),
             )
             previous = row["chain_hash"]
         self.head = previous
         self.export["chain_head"] = previous
+
+    def revote(self, *, replaced: int, by: int) -> None:
+        """Ballot ``by`` replaces ballot ``replaced`` (an earlier one), the way submit_ballot records it."""
+        old, new = self.ballots[replaced], self.ballots[by]
+        new["supersedes"] = old["ballot_hash"]
+        old["superseded_by"] = new["ballot_hash"]
+        old["is_counted"] = False
+        self.rechain()
 
     def event(self, event_type: str) -> dict[str, Any]:
         return next(event for event in self.audit["audit_log"] if event["event_type"] == event_type)
@@ -430,6 +446,35 @@ class AuditScriptTests(SimpleTestCase):
 
         self.assertEqual(status, "invalid")
         self.assertIn("version 1", out)
+
+    def test_the_refusal_of_version_1_messages_follows_the_attested_start_not_the_unattested_header(self) -> None:
+        event = self.published.event("election_closed")
+        event["timestamping"]["canonical_message_version"] = 1
+        event["timestamping"]["message_digest_hex"] = hashlib.sha256(
+            json.dumps(
+                {"event_type": "election_closed", "payload": event["payload"]}, sort_keys=True, separators=(",", ":")
+            ).encode()
+        ).hexdigest()
+        self.published.audit["chain_version"] = 1
+
+        status, out, _fetch = self._verify(online=False)
+
+        self.assertEqual(status, "invalid")
+        self.assertIn("version 1", out)
+
+    def test_a_version_1_election_still_verifies_with_version_1_messages(self) -> None:
+        legacy = Published(version=1, signer=self.signer)
+        for event in legacy.audit["audit_log"]:
+            event["timestamping"]["canonical_message_version"] = 1
+            event["timestamping"]["message_digest_hex"] = hashlib.sha256(
+                json.dumps(
+                    {"event_type": event["event_type"], "payload": event["payload"]}, sort_keys=True, separators=(",", ":")
+                ).encode()
+            ).hexdigest()
+
+        status, out, _fetch = self._verify(legacy.audit, online=False)
+
+        self.assertEqual(status, "untrusted_local_only", out)
 
     def test_unattested_checkpoint_or_tally_in_a_finished_election_is_invalid(self) -> None:
         for event_type, payload in (
@@ -674,6 +719,95 @@ class ChainScriptTests(SimpleTestCase):
 
         self.assertEqual(code, 1, out)
         self.assertIn("duplicate", out)
+
+    # Supersession is chained: the counted set is what the chain implies.
+
+    def test_a_revote_verifies_and_the_replaced_ballot_stays_out_of_the_count(self) -> None:
+        published = Published(checkpoint_after=0)
+        published.revote(replaced=0, by=2)
+        self._republished(published)
+
+        code, out = self._verify(published, ballot=2)
+
+        self.assertEqual(code, 0, out)
+
+    def test_a_counted_ballot_marked_superseded_by_an_unrelated_later_receipt_fails(self) -> None:
+        self.published.ballots[1]["superseded_by"] = self.published.ballots[2]["ballot_hash"]
+        self.published.ballots[1]["is_counted"] = False
+
+        code, out = self._verify(ballot=0)
+
+        self.assertEqual(code, 1, out)
+        self.assertIn("superseded", out)
+
+    def test_a_ballot_marked_superseded_by_an_earlier_receipt_fails(self) -> None:
+        self.published.ballots[2]["superseded_by"] = self.published.ballots[0]["ballot_hash"]
+        self.published.ballots[2]["is_counted"] = False
+        self.assertEqual(self._verify(ballot=0)[0], 1)
+
+    def test_two_ballots_superseded_by_the_same_receipt_fail(self) -> None:
+        for row in self.published.ballots[:2]:
+            row["superseded_by"] = self.published.ballots[2]["ballot_hash"]
+            row["is_counted"] = False
+        self.assertEqual(self._verify(ballot=2)[0], 1)
+
+    def test_a_receipt_replaced_by_two_chained_rows_fails(self) -> None:
+        published = Published(checkpoint_after=0)
+        published.revote(replaced=0, by=1)
+        published.ballots[2]["supersedes"] = published.ballots[0]["ballot_hash"]
+        self._republished(published)
+
+        code, out = self._verify(published, ballot=1)
+
+        self.assertEqual(code, 1, out)
+        self.assertIn("at most once", out)
+
+    def test_a_row_replacing_a_later_receipt_fails(self) -> None:
+        published = Published(checkpoint_after=0)
+        published.revote(replaced=2, by=0)
+        self._republished(published)
+
+        self.assertEqual(self._verify(published, ballot=0)[0], 1)
+
+    def test_a_chained_revote_whose_flags_say_the_old_ballot_still_counts_fails(self) -> None:
+        published = Published(checkpoint_after=0)
+        published.revote(replaced=0, by=2)
+        published.ballots[0]["superseded_by"] = None
+        published.ballots[0]["is_counted"] = True
+        self._republished(published)
+
+        self.assertEqual(self._verify(published, ballot=2)[0], 1)
+
+    def test_a_version_2_row_without_supersedes_fails(self) -> None:
+        del self.published.ballots[1]["supersedes"]
+        self.assertEqual(self._verify(ballot=0)[0], 1)
+
+    # The winners of the tally are manifest candidates, and no more than the seats.
+
+    def _tallied(self, elected: list[int]) -> Published:
+        published = Published(checkpoint_after=0, manifest={"number_of_seats": 2})
+        published.audit["audit_log"].append(_attested(event_type="tally_completed", payload={"elected": elected}))
+        return published
+
+    def test_winners_that_are_manifest_candidates_within_the_seats_verify(self) -> None:
+        published = self._tallied([1, 2])
+        published.audit["election"]["number_of_seats"] = 2
+        code, out = self._verify(published)
+        self.assertEqual(code, 0, out)
+
+    def test_a_winner_that_is_not_a_manifest_candidate_fails(self) -> None:
+        published = self._tallied([1, 99])
+        published.audit["election"]["number_of_seats"] = 2
+        code, out = self._verify(published)
+        self.assertEqual(code, 1, out)
+        self.assertIn("winner", out)
+
+    def test_more_winners_than_seats_or_a_repeated_winner_fail(self) -> None:
+        for elected in ([1, 2, 1], [1, 1]):
+            published = self._tallied(elected)
+            published.audit["election"]["number_of_seats"] = 2
+            with self.subTest(elected=elected):
+                self.assertEqual(self._verify(published)[0], 1)
 
     # L1: auditor mode, exit codes, empty chains, the election summary.
 

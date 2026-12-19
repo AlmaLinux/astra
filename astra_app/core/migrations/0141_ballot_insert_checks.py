@@ -2,7 +2,9 @@ from django.db import migrations, models
 
 # Defence in depth for elections on chain version 2 (the only ones with an attested genesis to
 # check against). The application user owns the table and can drop a trigger, so this stops
-# mistakes and a stolen application session's raw INSERTs, not an attacker with DDL rights.
+# mistakes and malformed rows. It does not stop a writer who can read the credential public ids
+# (the application session can) from inserting a row that satisfies every check, nor an attacker
+# with DDL rights.
 # submit_ballot holds the election row lock, so "current head" is stable for the insert.
 _BALLOT_INSERT_CHECKS_SQL = """
 CREATE OR REPLACE FUNCTION core_ballot_check_insert() RETURNS trigger AS $$

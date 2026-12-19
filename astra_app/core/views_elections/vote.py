@@ -20,10 +20,9 @@ from core.elections_services import (
 )
 from core.freeipa.user import DegradedFreeIPAUser, FreeIPAUser
 from core.logging_extras import current_exception_log_fields
-from core.models import Candidate, Election, Membership, VotingCredential
+from core.models import Election, Membership, VotingCredential
 from core.rate_limit import allow_request
 from core.views_elections._helpers import (
-    _candidate_usernames,
     _get_active_election,
     _load_candidate_users,
     _vote_access,
@@ -78,13 +77,10 @@ def _parse_vote_payload(request, *, election: Election) -> tuple[str, list[int]]
                 # Resolve them to candidate IDs at submit-time.
                 ranking = []
                 usernames = [p.lower() for p in parts]
-                candidates = list(
-                    Candidate.objects.filter(election=election, freeipa_username__in=usernames).values_list(
-                        "freeipa_username",
-                        "id",
-                    )
-                )
-                by_username = {u.lower(): int(cid) for u, cid in candidates}
+                by_username = {
+                    username.lower(): candidate_id
+                    for candidate_id, username in elections_services.candidate_username_by_id_map(election=election).items()
+                }
                 unknown = sorted({u for u in usernames if u not in by_username})
                 if unknown:
                     raise ValueError("Invalid ranking: contains usernames that are not candidates")
@@ -247,10 +243,12 @@ def election_vote_api(request, election_id: int):
     vote_access = _vote_access(election=election, username=username)
     breakdown = vote_weight_breakdown_for_username(election=election, username=username) if vote_access.can_vote else []
 
-    # Shuffled so the ballot shows no candidate in a privileged position.
-    candidates = list(Candidate.objects.filter(election=election))
-    random.shuffle(candidates)
-    users_by_username = _load_candidate_users(_candidate_usernames(candidates))
+    # The slate and names the election started with (the manifest's, once started), shuffled so the
+    # ballot shows no candidate in a privileged position.
+    username_by_id = elections_services.candidate_username_by_id_map(election=election)
+    candidate_ids = list(username_by_id)
+    random.shuffle(candidate_ids)
+    users_by_username = _load_candidate_users(set(username_by_id.values()))
 
     return JsonResponse(
         {
@@ -272,11 +270,11 @@ def election_vote_api(request, election_id: int):
             ],
             "candidates": [
                 {
-                    "id": candidate.id,
-                    "username": candidate.freeipa_username,
-                    "full_name": users_by_username[candidate.freeipa_username].full_name,
+                    "id": candidate_id,
+                    "username": username_by_id[candidate_id],
+                    "full_name": users_by_username[username_by_id[candidate_id]].full_name,
                 }
-                for candidate in candidates
+                for candidate_id in candidate_ids
             ],
         }
     )

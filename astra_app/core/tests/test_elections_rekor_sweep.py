@@ -3,6 +3,7 @@ from io import StringIO
 from unittest.mock import Mock, patch
 
 import requests
+from django.conf import settings
 from django.core.management import call_command
 from django.db import IntegrityError, transaction
 from django.test import TestCase, override_settings
@@ -71,6 +72,51 @@ class RekorSweepTests(TestCase):
         self.assertEqual(attested, 1)
         self.assertEqual(entry.rekor_log_id, "uuid-sweep")
         self.assertEqual(self._failed_rows(), 1)
+
+    def test_a_later_entry_is_left_to_the_sweep_while_an_earlier_one_of_its_election_waits(self) -> None:
+        # Rekor integration times must follow the order of the events, and the sweep goes in id order.
+        earlier = self._entry(event_type="election_end_extended")
+        with patch("core.elections_timestamping.requests.post", side_effect=requests.Timeout("down")):
+            with self.captureOnCommitCallbacks(execute=True):
+                schedule_attestation(earlier)
+        later = self._entry(election=earlier.election)
+
+        with (
+            patch("core.elections_timestamping._load_private_key", return_value=_FakePrivateKey()),
+            patch(
+                "core.elections_timestamping.requests.post",
+                side_effect=[_rekor_created_response("uuid-first"), _rekor_created_response("uuid-second")],
+            ) as post_mock,
+        ):
+            with self.captureOnCommitCallbacks(execute=True):
+                schedule_attestation(later)
+            post_mock.assert_not_called()
+            attest_pending_entries()
+
+        earlier.refresh_from_db()
+        later.refresh_from_db()
+        self.assertEqual((earlier.rekor_log_id, later.rekor_log_id), ("uuid-first", "uuid-second"))
+
+    def test_an_entry_does_not_wait_for_another_election_or_for_an_abandoned_entry(self) -> None:
+        waiting = self._entry(event_type="election_end_extended")
+        abandoned = self._entry(event_type="election_end_extended")
+        AuditLogEntry.objects.filter(pk=abandoned.pk).update(rekor_failure_count=settings.ELECTION_REKOR_SWEEP_MAX_FAILURES)
+        after_abandoned = self._entry(election=abandoned.election)
+        elsewhere = self._entry()
+
+        with (
+            patch("core.elections_timestamping._load_private_key", return_value=_FakePrivateKey()),
+            patch("core.elections_timestamping.requests.post", return_value=_rekor_created_response()),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            schedule_attestation(after_abandoned)
+            schedule_attestation(elsewhere)
+
+        for entry in (after_abandoned, elsewhere):
+            entry.refresh_from_db()
+            self.assertIsNotNone(entry.rekor_log_id)
+        waiting.refresh_from_db()
+        self.assertIsNone(waiting.rekor_log_id)
 
     def test_sweep_skips_attested_entries_and_unattested_event_types(self) -> None:
         attested = self._entry()
@@ -166,7 +212,8 @@ class RekorSweepTests(TestCase):
             name="Open election",
             description="",
             start_datetime=now - datetime.timedelta(days=2),
-            end_datetime=now + datetime.timedelta(days=1),
+            # Ends long after every checkpoint slot below: a slot near the end writes no checkpoint.
+            end_datetime=now + datetime.timedelta(days=10),
             number_of_seats=1,
             status=Election.Status.open,
         )

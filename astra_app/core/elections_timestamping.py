@@ -12,7 +12,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from django.conf import settings
 from django.db import transaction
-from django.db.models import F
+from django.db.models import F, QuerySet
 
 from core.logging_extras import current_exception_log_fields
 from core.models import AuditLogEntry
@@ -298,12 +298,16 @@ def attest_pending_entries() -> int:
     """
     if not attestation_configured():
         return 0
-    pending = AuditLogEntry.objects.filter(
+    return sum(attempt_attestation(entry) for entry in _pending_entries().order_by("id"))
+
+
+def _pending_entries() -> QuerySet[AuditLogEntry]:
+    """Entries that still await attestation and that the sweep will still retry."""
+    return AuditLogEntry.objects.filter(
         event_type__in=ATTESTED_EVENT_TYPES,
         rekor_log_id__isnull=True,
         rekor_failure_count__lt=settings.ELECTION_REKOR_SWEEP_MAX_FAILURES,
-    ).order_by("id")
-    return sum(attempt_attestation(entry) for entry in pending)
+    )
 
 
 def schedule_attestation(entry: AuditLogEntry) -> None:
@@ -314,6 +318,10 @@ def schedule_attestation(entry: AuditLogEntry) -> None:
         return
 
     def _on_commit() -> None:
+        # The sweep goes in id order; attesting this entry first would log it in Rekor ahead of an
+        # earlier event of the election, which the audit verifier reports as out of order.
+        if _pending_entries().filter(election_id=entry.election_id, id__lt=entry.id).exists():
+            return
         attempt_attestation(entry)
 
     try:

@@ -5,7 +5,7 @@ from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import render
 from django.views.decorators.http import require_GET
 
-from core.elections_services import election_quorum_status
+from core.elections_services import election_count_config, election_quorum_status
 from core.models import Election
 from core.permissions import ASTRA_ADD_ELECTION, json_permission_required, page_permission_required_any
 from core.views_utils import json_get_only
@@ -21,7 +21,7 @@ def _build_elections_turnout_report_rows() -> list[dict[str, object]]:
     elections = list(
         Election.objects.active()
         .filter(status__in=[Election.Status.open, Election.Status.closed, Election.Status.tallied])
-        .annotate(candidates_count=Count("candidates", distinct=True), credentials_count=Count("credentials", distinct=True))
+        .annotate(credentials_count=Count("credentials", distinct=True))
         .order_by("-start_datetime", "id")
     )
 
@@ -34,8 +34,10 @@ def _build_elections_turnout_report_rows() -> list[dict[str, object]]:
         participating_count = int(status.get("participating_voter_count") or 0)
         participating_weight = int(status.get("participating_vote_weight_total") or 0)
 
-        candidates_count = int(election.candidates_count or 0)
-        seats = int(election.number_of_seats or 0)
+        # The attested manifest's slate and seats once started, like every other page.
+        count_config = election_count_config(election=election)
+        candidates_count = len(count_config["candidates"])
+        seats = int(count_config["number_of_seats"] or 0)
 
         report_rows.append(
             {

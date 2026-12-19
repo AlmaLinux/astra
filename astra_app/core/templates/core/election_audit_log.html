@@ -45,7 +45,7 @@
     data-election-audit-election-status="{{ election.status }}"
     data-election-audit-start-datetime="{{ election.start_datetime|date:'c' }}"
     data-election-audit-end-datetime="{{ election.end_datetime|date:'c' }}"
-    data-election-audit-number-of-seats="{{ election.number_of_seats }}"
+    data-election-audit-number-of-seats="{{ number_of_seats }}"
     data-election-audit-algorithm-name="{{ election.tally_result.algorithm.name|default:'Unknown' }}"
     data-election-audit-algorithm-version="{{ election.tally_result.algorithm.version|default:'1.0' }}"
   ></div>
