@@ -17,7 +17,7 @@ class Command(BaseCommand):
         parser.add_argument(
             "--dry-run",
             action="store_true",
-            help="Show which stage users would be deleted or stamped without changing them.",
+            help="Show which stage users would be deleted without deleting them.",
         )
 
     @override
@@ -25,9 +25,9 @@ class Command(BaseCommand):
         dry_run = bool(options["dry_run"])
         result = sweep_stage_users(dry_run=dry_run)
         logger.info(
-            "stageuser_cleanup: %s %s stage user(s) and %s undated stage user(s) (dry_run=%s).",
+            "stageuser_cleanup: %s %s stage user(s); left %s undated stage user(s) alone (dry_run=%s).",
             "would delete" if dry_run else "deleted",
             len(result.deleted),
-            len(result.stamped),
+            len(result.undated),
             dry_run,
         )

@@ -77,8 +77,12 @@ class EmailChangeValidationFlowTests(TestCase):
     def test_one_address_is_limited_across_users(self):
         with patch("core.views_settings.queue_templated_email", autospec=True) as send_mock:
             statuses = [
-                self._post_new_email(username=username, address="victim@example.org").status_code
-                for username in ("alice", "bob", "carol")
+                self._post_new_email(username=username, address=address).status_code
+                for username, address in (
+                    ("alice", "victim@example.org"),
+                    ("bob", "Victim@Example.org"),
+                    ("carol", " victim@example.org"),
+                )
             ]
         self.assertEqual(statuses, [200, 200, 429])
         self.assertEqual(send_mock.call_count, 2)

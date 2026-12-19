@@ -50,20 +50,19 @@ def _uid(entry: dict[str, object]) -> str:
 @dataclass(frozen=True, slots=True)
 class StageSweepResult:
     deleted: list[str]
-    stamped: list[str]
+    undated: list[str]
 
 
 def sweep_stage_users(*, dry_run: bool) -> StageSweepResult:
     """Delete stage users older than REGISTRATION_STAGE_USER_MAX_AGE_SECONDS.
 
     Deleting also releases the username and email an abandoned (or squatting) registration held.
-    Stage users without a readable creation time cannot be aged, so they are stamped with the
-    current time and become eligible on a later sweep rather than being deleted blind.
+    Stage users without a readable creation time cannot be aged, so they are left untouched
+    and reported.
     """
-    now = timezone.now()
-    cutoff = now - datetime.timedelta(seconds=settings.REGISTRATION_STAGE_USER_MAX_AGE_SECONDS)
+    cutoff = timezone.now() - datetime.timedelta(seconds=settings.REGISTRATION_STAGE_USER_MAX_AGE_SECONDS)
     deleted: list[str] = []
-    stamped: list[str] = []
+    undated: list[str] = []
 
     def _sweep(client: ClientMeta) -> None:
         entries = client.stageuser_find(o_all=True, o_sizelimit=0, o_timelimit=0)["result"]
@@ -72,9 +71,7 @@ def sweep_stage_users(*, dry_run: bool) -> StageSweepResult:
             created_at = _created_at(entry)
             try:
                 if created_at is None:
-                    stamped.append(username)
-                    if not dry_run:
-                        client.stageuser_mod(username, **{CREATION_TIME_ATTR: stage_creation_timestamp(now)})
+                    undated.append(username)
                 elif created_at < cutoff:
                     deleted.append(username)
                     if not dry_run:
@@ -84,4 +81,4 @@ def sweep_stage_users(*, dry_run: bool) -> StageSweepResult:
                 logger.info("Stage user %s vanished during the sweep", username)
 
     _with_freeipa_service_client_retry(FreeIPAUser.get_client, _sweep)
-    return StageSweepResult(deleted=deleted, stamped=stamped)
+    return StageSweepResult(deleted=deleted, undated=undated)

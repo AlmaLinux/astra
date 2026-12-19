@@ -35,12 +35,11 @@ class StageUserCleanupCommandTests(TestCase):
         client.stageuser_del.assert_called_once_with("stale")
         client.stageuser_mod.assert_not_called()
 
-    def test_undated_stage_users_are_stamped_and_kept(self) -> None:
+    def test_undated_stage_users_are_left_alone(self) -> None:
         client = self._run([{"uid": ["legacy"]}, {"uid": ["garbled"], "fascreationtime": ["last tuesday"]}])
 
         client.stageuser_del.assert_not_called()
-        self.assertEqual([c.args[0] for c in client.stageuser_mod.call_args_list], ["legacy", "garbled"])
-        self.assertRegex(client.stageuser_mod.call_args.kwargs["fascreationtime"], r"^\d{4}-\d\d-\d\dT[\d:.]+Z$")
+        client.stageuser_mod.assert_not_called()
 
     def test_dry_run_changes_nothing(self) -> None:
         client = self._run(
