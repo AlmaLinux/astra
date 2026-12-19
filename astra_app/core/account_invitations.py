@@ -9,6 +9,7 @@ from urllib.parse import urlencode
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
+from django.db import transaction
 from django.urls import reverse
 from post_office.models import EmailTemplate
 
@@ -433,30 +434,18 @@ def send_account_invitation_rows(
     )
 
 
-def confirm_existing_usernames(usernames: Iterable[str]) -> tuple[list[str], bool]:
-    try:
-        existing = FreeIPAUser.get_many(list(usernames), respect_privacy=False)
-    except Exception:
-        logger.exception("Account invitation FreeIPA user lookup failed", extra=current_exception_log_fields())
-        return [], False
-    return sorted(existing), True
+def confirm_existing_usernames(usernames: Iterable[str]) -> list[str]:
+    """The given usernames that exist in FreeIPA; raises on a FreeIPA failure."""
+    return sorted(FreeIPAUser.get_many(list(usernames), respect_privacy=False))
 
 
 def find_account_invitation_matches(email: str) -> list[str]:
+    """Existing FreeIPA usernames for the email; raises on a FreeIPA failure so an outage never reads as "no match"."""
     normalized = normalize_invitation_email(email)
     if not normalized:
         return []
 
-    try:
-        matches = FreeIPAUser.find_usernames_by_email(normalized)
-    except Exception:
-        logger.exception("Account invitation FreeIPA email lookup failed", extra=current_exception_log_fields())
-        return []
-
-    confirmed, ok = confirm_existing_usernames(matches)
-    if not ok:
-        return []
-    return confirmed
+    return confirm_existing_usernames(FreeIPAUser.find_usernames_by_email(normalized))
 
 
 @dataclass(frozen=True)
@@ -465,6 +454,7 @@ class AccountInvitationRefreshSummary:
     pending_updated: int
     accepted_checked: int
     accepted_updated: int
+    failed: int
 
 
 def refresh_pending_invitations(
@@ -472,12 +462,19 @@ def refresh_pending_invitations(
     pending: Iterable[AccountInvitation],
     actor_username: str,
     now: datetime,
-) -> tuple[int, int]:
+) -> tuple[int, int, int]:
+    """Returns (updated, checked, failed); a failed lookup leaves the invitation as it was."""
     updated = 0
     checked = 0
+    failed = 0
     for invitation in pending:
         checked += 1
-        matches = find_account_invitation_matches(invitation.email)
+        try:
+            matches = find_account_invitation_matches(invitation.email)
+        except Exception:
+            failed += 1
+            logger.exception("Account invitation FreeIPA lookup failed", extra=current_exception_log_fields())
+            continue
         if matches:
             if persist_non_org_invitation_acceptance(
                 invitation=invitation,
@@ -490,22 +487,25 @@ def refresh_pending_invitations(
             invitation.freeipa_matched_usernames = []
             invitation.freeipa_last_checked_at = now
             invitation.save(update_fields=["freeipa_matched_usernames", "freeipa_last_checked_at"])
-    return updated, checked
+    return updated, checked, failed
 
 
 def refresh_accepted_invitations(
     *,
     accepted: Iterable[AccountInvitation],
     now: datetime,
-) -> tuple[int, int]:
+) -> tuple[int, int, int]:
+    """Returns (updated, checked, failed); a failed lookup leaves every invitation as it was."""
     updated = 0
     invitations = list(accepted)
     # One batched lookup for the whole run instead of one FreeIPA call per invitation.
-    existing, ok = confirm_existing_usernames(
-        username for invitation in invitations for username in invitation.freeipa_matched_usernames
-    )
-    if not ok:
-        return updated, len(invitations)
+    try:
+        existing = confirm_existing_usernames(
+            username for invitation in invitations for username in invitation.freeipa_matched_usernames
+        )
+    except Exception:
+        logger.exception("Account invitation FreeIPA user lookup failed", extra=current_exception_log_fields())
+        return updated, len(invitations), len(invitations)
     for invitation in invitations:
         if not invitation.freeipa_matched_usernames:
             continue
@@ -522,7 +522,7 @@ def refresh_accepted_invitations(
             invitation.freeipa_last_checked_at = now
             invitation.save(update_fields=["freeipa_matched_usernames", "freeipa_last_checked_at"])
             updated += 1
-    return updated, len(invitations)
+    return updated, len(invitations), 0
 
 
 def refresh_account_invitations(
@@ -531,7 +531,21 @@ def refresh_account_invitations(
     now: datetime,
     pending: Iterable[AccountInvitation] | None = None,
     accepted: Iterable[AccountInvitation] | None = None,
+    dry_run: bool = False,
 ) -> AccountInvitationRefreshSummary:
+    """Refresh invitations against FreeIPA; with *dry_run*, report what would change and keep nothing.
+
+    The dry run does the real work inside a transaction it rolls back, which also discards the
+    on-commit acceptance signals, so the counts are exactly what a real run would produce.
+    """
+    if dry_run:
+        with transaction.atomic():
+            summary = refresh_account_invitations(
+                actor_username=actor_username, now=now, pending=pending, accepted=accepted
+            )
+            transaction.set_rollback(True)
+        return summary
+
     pending_source = pending
     if pending_source is None:
         pending_source = AccountInvitation.objects.filter(
@@ -546,12 +560,12 @@ def refresh_account_invitations(
             accepted_at__isnull=False,
         ).order_by("pk")
 
-    pending_updated, pending_checked = refresh_pending_invitations(
+    pending_updated, pending_checked, pending_failed = refresh_pending_invitations(
         pending=pending_source,
         actor_username=actor_username,
         now=now,
     )
-    accepted_updated, accepted_checked = refresh_accepted_invitations(
+    accepted_updated, accepted_checked, accepted_failed = refresh_accepted_invitations(
         accepted=accepted_source,
         now=now,
     )
@@ -560,4 +574,5 @@ def refresh_account_invitations(
         pending_updated=pending_updated,
         accepted_checked=accepted_checked,
         accepted_updated=accepted_updated,
+        failed=pending_failed + accepted_failed,
     )

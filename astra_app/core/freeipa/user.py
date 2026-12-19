@@ -475,6 +475,7 @@ class FreeIPAUser(_FreeIPAClientMixin):
 
     @classmethod
     def find_usernames_by_email(cls, email: str) -> list[str]:
+        """Usernames whose mail matches; raises on a FreeIPA failure so an outage never reads as "no match"."""
         normalized = email.strip().lower()
         if not normalized:
             return []
@@ -482,14 +483,7 @@ class FreeIPAUser(_FreeIPAClientMixin):
         def _do(client: ClientMeta):
             return client.user_find(o_mail=normalized, o_all=True, o_no_members=False)
 
-        try:
-            res = with_freeipa_service_client_retry(cls.get_client, _do)
-        except Exception:
-            logger.exception(
-                "Failed to find users by email",
-                extra=current_exception_log_fields(),
-            )
-            return []
+        res = with_freeipa_service_client_retry(cls.get_client, _do)
 
         if not isinstance(res, dict) or res.get("count", 0) <= 0:
             return []
@@ -752,7 +746,12 @@ class FreeIPAEmailIndex:
             return []
         usernames = self._usernames_by_email.get(normalized)
         if usernames is None:
-            usernames = FreeIPAUser.find_usernames_by_email(normalized)
+            # Only suggestions for a CSV import, so an outage degrades to "no match" (and is not cached).
+            try:
+                usernames = FreeIPAUser.find_usernames_by_email(normalized)
+            except Exception:
+                logger.exception("Failed to find users by email", extra=current_exception_log_fields())
+                return []
             self._usernames_by_email[normalized] = usernames
         return usernames
 
