@@ -30,7 +30,6 @@ from core.permissions import (
     page_permission_required_any,
 )
 from core.public_urls import build_public_absolute_url
-from core.sponsorship_invoices import invoice_download_path
 from core.views_utils import (
     DataTablesOrder,
     _normalize_str,
@@ -348,16 +347,13 @@ def _serialize_membership_audit_log_row(log: MembershipLog) -> dict[str, object]
     # The term end matters where a term is set; elsewhere expires_at is unchanged or the action time.
     term_expires_at = log.expires_at if log.action in _AUDIT_LOG_ACTIONS_WITH_EXPIRY else None
 
-    invoice: dict[str, str | None] | None = None
+    invoice: dict[str, str | int | bool | None] | None = None
     if log.invoice_number:
         invoice = {
             "number": log.invoice_number,
+            "organization_id": log.target_organization_id,
             # The PDF lives under the organization's token, so it's unreachable once the org is deleted.
-            "url": (
-                invoice_download_path(log.target_organization, log.invoice_number)
-                if log.target_organization is not None
-                else None
-            ),
+            "available": log.target_organization_id is not None,
         }
 
     row: dict[str, object] = {

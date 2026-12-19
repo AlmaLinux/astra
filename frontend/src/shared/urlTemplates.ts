@@ -6,6 +6,7 @@ export function fillUrlTemplate(template: string, placeholder: string, value: st
 interface SiteUrlTemplates {
   user_profile: string;
   organization_detail: string;
+  organization_invoice: string;
   membership_request_detail: string;
   group_detail: string;
   election_detail: string;
@@ -28,6 +29,14 @@ export function userProfileUrl(username: string): string {
 
 export function organizationDetailUrl(organizationId: string | number): string {
   return fillUrlTemplate(siteUrlTemplates().organization_detail, "__organization_id__", organizationId);
+}
+
+export function organizationInvoiceUrl(organizationId: string | number, invoiceNumber: string): string {
+  return fillUrlTemplate(
+    fillUrlTemplate(siteUrlTemplates().organization_invoice, "__organization_id__", organizationId),
+    "__invoice_number__",
+    invoiceNumber,
+  );
 }
 
 export function membershipRequestDetailUrl(requestId: string | number): string {

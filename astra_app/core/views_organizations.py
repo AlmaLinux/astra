@@ -67,7 +67,6 @@ from core.signals import send_on_commit
 from core.sponsorship_invoices import (
     InvoiceTerm,
     get_or_create_invoice_pdf,
-    invoice_download_path,
     invoice_eligible,
     invoice_filename,
     invoice_number,
@@ -302,18 +301,15 @@ def _serialize_sponsorship_invoice(
     request: HttpRequest,
     organization: Organization,
     membership: Membership,
-) -> dict[str, str | None] | None:
+) -> dict[str, str | int | bool] | None:
     term = _organization_page_invoice_term(request, organization, membership)
     if term is None:
         return None
     number = invoice_number(membership, term)
     return {
         "number": number,
-        "url": (
-            invoice_download_path(organization, number)
-            if default_storage.exists(invoice_storage_key(organization, number))
-            else None
-        ),
+        "organization_id": organization.pk,
+        "available": default_storage.exists(invoice_storage_key(organization, number)),
     }
 
 

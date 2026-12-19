@@ -58,15 +58,16 @@ class SponsorshipInvoiceViewTests(SponsorshipInvoiceTestMixin, TestCase):
 
         self.assertEqual(
             self._api_invoice(),
-            {"number": invoice_number(membership, InvoiceTerm.renewal), "url": None},
+            {
+                "number": invoice_number(membership, InvoiceTerm.renewal),
+                "organization_id": self.organization.pk,
+                "available": False,
+            },
         )
 
         key = self._invoice_key(membership, InvoiceTerm.renewal)
         default_storage.save(key, ContentFile(b"%PDF-stored"))
-        self.assertEqual(
-            self._api_invoice()["url"],
-            reverse("organization-sponsorship-invoice", args=[self.organization.pk, invoice_number(membership, InvoiceTerm.renewal)]),
-        )
+        self.assertTrue(self._api_invoice()["available"])
 
     def _download(self, membership: Membership):
         return self.client.get(self._invoice_path(membership, InvoiceTerm.renewal))
@@ -122,7 +123,11 @@ class SponsorshipInvoiceViewTests(SponsorshipInvoiceTestMixin, TestCase):
 
         self.assertEqual(
             self._api_invoice(),
-            {"number": invoice_number(membership, InvoiceTerm.current), "url": None},
+            {
+                "number": invoice_number(membership, InvoiceTerm.current),
+                "organization_id": self.organization.pk,
+                "available": False,
+            },
         )
 
         with patch("core.sponsorship_invoices.render_invoice_pdf", return_value=b"%PDF-current") as render_mock:

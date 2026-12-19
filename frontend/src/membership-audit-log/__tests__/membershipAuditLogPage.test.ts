@@ -183,7 +183,7 @@ describe("MembershipAuditLogPage", () => {
           action: "invoice_regenerated",
           expires_at: null,
           request: { request_id: 194, responses: [] },
-          invoice: { number: "0003-2027-370275", url: "https://files.example/invoices/tok/inv.pdf" },
+          invoice: { number: "0003-2027-370275", organization_id: 3, available: true },
         },
         {
           log_id: 12,
@@ -195,7 +195,7 @@ describe("MembershipAuditLogPage", () => {
           expires_at: null,
           request: null,
           // The organization was deleted, so its PDF can no longer be reached.
-          invoice: { number: "0004-2026-111111", url: null },
+          invoice: { number: "0004-2026-111111", organization_id: null, available: false },
         },
       ],
     }))));
@@ -206,7 +206,7 @@ describe("MembershipAuditLogPage", () => {
 
     expect(wrapper.text()).toContain("Invoice regenerated");
     expect(wrapper.text()).toContain("Invoice generated");
-    const link = wrapper.find('a[href="https://files.example/invoices/tok/inv.pdf"]');
+    const link = wrapper.find('a[href="/organization/3/invoice/0003-2027-370275/"]');
     expect(link.exists()).toBe(true);
     expect(link.text()).toContain("0003-2027-370275");
     expect(wrapper.text()).toContain("0004-2026-111111");

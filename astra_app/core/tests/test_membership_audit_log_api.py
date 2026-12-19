@@ -449,8 +449,8 @@ class MembershipAuditLogApiTests(TestCase):
             {
                 MembershipLog.Action.invoice_regenerated: {
                     "number": "0001-2026-123456",
-                    # The authenticated download route, never a bucket URL.
-                    "url": reverse("organization-sponsorship-invoice", args=[org.pk, "0001-2026-123456"]),
+                    "organization_id": org.pk,
+                    "available": True,
                 },
                 MembershipLog.Action.requested: None,
             },

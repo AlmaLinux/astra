@@ -12,7 +12,7 @@ import { useLatestRequest } from "../shared/composables/useLatestRequest";
 import { getJson } from "../shared/http";
 import { formatUtcDate } from "../shared/dateFormatting";
 import { formatUsd, membershipRequestActionUrl } from "../shared/membershipPresentation";
-import { fillUrlTemplate, membershipRequestDetailUrl, userProfileUrl } from "../shared/urlTemplates";
+import { fillUrlTemplate, membershipRequestDetailUrl, organizationInvoiceUrl, userProfileUrl } from "../shared/urlTemplates";
 import type {
   OrganizationDetailBootstrap,
   OrganizationDetailContactGroup,
@@ -139,7 +139,7 @@ function invoiceModalId(membership: OrganizationDetailMembership): string {
 }
 
 function invoiceActionLabel(membership: OrganizationDetailMembership): string {
-  return membership.invoice?.url ? "Regenerate invoice" : "Generate invoice";
+  return membership.invoice?.available ? "Regenerate invoice" : "Generate invoice";
 }
 
 function invoiceRegenerateActionUrl(membership: OrganizationDetailMembership): string {
@@ -344,9 +344,9 @@ onMounted(async () => {
                 <div v-if="duesLabel(membership.membership_type, membership.dues_usd)" class="small" :data-membership-dues="membershipTypeCode(membership)">
                   <i class="fas fa-hand-holding-dollar me-1" />{{ duesLabel(membership.membership_type, membership.dues_usd) }}
                 </div>
-                <div v-if="membership.invoice?.url" class="small">
+                <div v-if="membership.invoice?.available && membership.invoice.organization_id !== null" class="small">
                   <a
-                    :href="membership.invoice.url"
+                    :href="organizationInvoiceUrl(membership.invoice.organization_id, membership.invoice.number)"
                     target="_blank"
                     rel="noopener"
                     title="Download the invoice (PDF)"

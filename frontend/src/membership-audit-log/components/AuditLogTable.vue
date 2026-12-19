@@ -7,7 +7,7 @@ import SearchInput from "../../shared/components/SearchInput.vue";
 import TableBase from "../../shared/components/TableBase.vue";
 import { formatMembershipTimestamp, formatUtcDate } from "../../shared/dateFormatting";
 import { formatUsd, membershipLogActionLabel, terminationReasonLabel } from "../../shared/membershipPresentation";
-import { membershipRequestDetailUrl, organizationDetailUrl, userProfileUrl } from "../../shared/urlTemplates";
+import { membershipRequestDetailUrl, organizationDetailUrl, organizationInvoiceUrl, userProfileUrl } from "../../shared/urlTemplates";
 import type { AuditLogRow } from "../types";
 
 const props = defineProps<{
@@ -50,6 +50,14 @@ function submitSearch(): void {
 
 // Actors that are the system, not a person with a profile: CUSTOS ("-"), and "system" on older rows.
 const SYSTEM_ACTORS = new Set(["-", "system"]);
+
+function invoiceHref(row: AuditLogRow): string {
+  const invoice = row.invoice;
+  if (!invoice?.available || invoice.organization_id === null) {
+    return "";
+  }
+  return organizationInvoiceUrl(invoice.organization_id, invoice.number);
+}
 
 function targetHref(row: AuditLogRow): string {
   if (row.target.deleted) {
@@ -127,8 +135,8 @@ function requestHref(row: AuditLogRow): string {
         {{ membershipLogActionLabel(asRow(row).action) }}
         <div v-if="asRow(row).invoice" class="small">
           <a
-            v-if="asRow(row).invoice?.url"
-            :href="asRow(row).invoice?.url ?? undefined"
+            v-if="invoiceHref(asRow(row))"
+            :href="invoiceHref(asRow(row))"
             target="_blank"
             rel="noopener"
             title="Download the invoice (PDF)"

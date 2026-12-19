@@ -2,10 +2,12 @@ import type { MembershipEntryData } from "../shared/components/MembershipEntryIt
 import type { MembershipPendingEntry } from "../shared/components/MembershipPendingItem.vue";
 import { readDatasetBoolean, readDatasetString } from "../shared/dataset";
 
-// Present only when the viewer may (re)generate it; url is null until a PDF is stored.
+// Present only when the viewer may (re)generate it; available is false until a PDF is stored.
+// organization_id is null in the audit log once the organization is deleted.
 export interface OrganizationDetailInvoice {
   number: string;
-  url: string | null;
+  organization_id: number | null;
+  available: boolean;
 }
 
 export interface OrganizationDetailMembership extends MembershipEntryData {

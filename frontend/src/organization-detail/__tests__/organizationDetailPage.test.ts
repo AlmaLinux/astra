@@ -654,7 +654,7 @@ describe("OrganizationDetailPage", () => {
     expect(emailLink?.attributes("href")).toBe("mailto:biz@example.com");
   });
 
-  function goldMembership(invoice: { number: string; url: string | null } | null) {
+  function goldMembership(invoice: { number: string; organization_id: number | null; available: boolean } | null) {
     return {
       request_id: null,
       kind: "membership" as const,
@@ -797,13 +797,13 @@ describe("OrganizationDetailPage", () => {
 
   it("renders the invoice download link and a confirmed regenerate dialog", async () => {
     const wrapper = mountWithOrganization({
-      memberships: [goldMembership({ number: "0001-2026-318305", url: "https://static.example.com/invoices/tok/AlmaLinux_OS_Foundation_Invoice_0001-2026-318305.pdf" })],
+      memberships: [goldMembership({ number: "0001-2026-318305", organization_id: 1, available: true })],
     });
 
     await flushPromises();
     await flushPromises();
 
-    const download = wrapper.find('a[href="https://static.example.com/invoices/tok/AlmaLinux_OS_Foundation_Invoice_0001-2026-318305.pdf"]');
+    const download = wrapper.find('a[href="/organization/1/invoice/0001-2026-318305/"]');
     expect(download.exists()).toBe(true);
     expect(download.text()).toBe("Download invoice 0001-2026-318305");
 
@@ -820,7 +820,7 @@ describe("OrganizationDetailPage", () => {
   });
 
   it("regenerates the invoice through the API, then reloads and confirms", async () => {
-    const wrapper = mountWithOrganization({ memberships: [goldMembership({ number: "0001-2026-318305", url: null })] });
+    const wrapper = mountWithOrganization({ memberships: [goldMembership({ number: "0001-2026-318305", organization_id: 1, available: false })] });
     await flushPromises();
     await flushPromises();
     const fetchMock = vi.mocked(fetch);
@@ -842,7 +842,7 @@ describe("OrganizationDetailPage", () => {
   });
 
   it("shows why an invoice regeneration failed", async () => {
-    const wrapper = mountWithOrganization({ memberships: [goldMembership({ number: "0001-2026-318305", url: null })] });
+    const wrapper = mountWithOrganization({ memberships: [goldMembership({ number: "0001-2026-318305", organization_id: 1, available: false })] });
     await flushPromises();
     await flushPromises();
 
@@ -859,7 +859,7 @@ describe("OrganizationDetailPage", () => {
   });
 
   it("offers to generate the invoice when none is stored yet", async () => {
-    const wrapper = mountWithOrganization({ memberships: [goldMembership({ number: "0001-2026-318305", url: null })] });
+    const wrapper = mountWithOrganization({ memberships: [goldMembership({ number: "0001-2026-318305", organization_id: 1, available: false })] });
 
     await flushPromises();
     await flushPromises();
