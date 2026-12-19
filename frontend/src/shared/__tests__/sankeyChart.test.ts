@@ -18,15 +18,18 @@ describe("buildSankeyChart", () => {
     vi.spyOn(canvas, "getContext").mockReturnValue({} as CanvasRenderingContext2D);
     const removeEventListener = vi.spyOn(canvas, "removeEventListener");
     const chartDestroy = vi.fn();
-    const chartFactory = vi.fn(() => ({
-      canvas,
-      destroy: chartDestroy,
-      getDatasetMeta: () => ({ controller: { _nodes: new Map(), options: { nodeWidth: 10 } } }),
-      scales: {
-        x: { getPixelForValue: (value: number) => value },
-        y: { getPixelForValue: (value: number) => value },
-      },
-    }));
+    // A `function`, not an arrow: the chart builder calls it with `new`.
+    const chartFactory = vi.fn(function () {
+      return {
+        canvas,
+        destroy: chartDestroy,
+        getDatasetMeta: () => ({ controller: { _nodes: new Map(), options: { nodeWidth: 10 } } }),
+        scales: {
+          x: { getPixelForValue: (value: number) => value },
+          y: { getPixelForValue: (value: number) => value },
+        },
+      };
+    });
 
     const chart = buildSankeyChart(
       chartFactory,
@@ -57,7 +60,10 @@ describe("buildSankeyChart", () => {
     function build() {
       const canvas = makeCanvas();
       vi.spyOn(canvas, "getContext").mockReturnValue({} as CanvasRenderingContext2D);
-      const chartFactory = vi.fn((_context: unknown, _config: unknown) => ({ canvas, destroy: vi.fn(), update: vi.fn() }));
+      // A `function`, not an arrow: the chart builder calls it with `new`.
+      const chartFactory = vi.fn(function (_context: unknown, _config: unknown) {
+        return { canvas, destroy: vi.fn(), update: vi.fn() };
+      });
       installChartTheme(chartFactory as never);
       buildSankeyChart(
         chartFactory as never,

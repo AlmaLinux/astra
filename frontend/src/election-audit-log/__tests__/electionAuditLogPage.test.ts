@@ -285,7 +285,7 @@ describe("ElectionAuditLogPage", () => {
 
   it("renders the legacy tally-completed Sankey chart container when flow data exists", async () => {
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({} as CanvasRenderingContext2D);
-    const chartMock = vi.fn(() => ({ destroy: vi.fn() }));
+    const chartMock = vi.fn(function () { return { destroy: vi.fn() }; });
     chartWindow.Chart = chartMock;
     vi.stubGlobal(
       "fetch",
@@ -362,7 +362,7 @@ describe("ElectionAuditLogPage", () => {
 
   it("renders the Sankey chart after the audit log finishes when summary data resolves first", async () => {
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({} as CanvasRenderingContext2D);
-    const chartMock = vi.fn(() => ({ destroy: vi.fn() }));
+    const chartMock = vi.fn(function () { return { destroy: vi.fn() }; });
     chartWindow.Chart = chartMock;
     const auditLogResponse = deferredResponse();
     vi.stubGlobal(
@@ -429,7 +429,7 @@ describe("ElectionAuditLogPage", () => {
   it("retries Sankey rendering when Chart.js becomes available after the canvas is mounted", async () => {
     vi.useFakeTimers();
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({} as CanvasRenderingContext2D);
-    const chartMock = vi.fn(() => ({ destroy: vi.fn() }));
+    const chartMock = vi.fn(function () { return { destroy: vi.fn() }; });
     delete chartWindow.Chart;
     vi.stubGlobal(
       "fetch",
@@ -552,7 +552,7 @@ describe("ElectionAuditLogPage", () => {
     const removeEventListener = vi.spyOn(window, "removeEventListener");
     const clearTimeout = vi.spyOn(window, "clearTimeout");
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({} as CanvasRenderingContext2D);
-    const chartMock = vi.fn(() => ({ destroy: vi.fn() }));
+    const chartMock = vi.fn(function () { return { destroy: vi.fn() }; });
     chartWindow.Chart = chartMock;
     vi.stubGlobal(
       "fetch",

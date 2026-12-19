@@ -65,7 +65,8 @@ describe("ElectionsTurnoutReportPage", () => {
         ),
       ),
     );
-    const chartMock = vi.fn(() => ({ destroy: vi.fn() }));
+    // A `function`, not an arrow: the page calls it with `new`.
+    const chartMock = vi.fn(function () { return { destroy: vi.fn() }; });
     (window as Window & { Chart?: new (...args: unknown[]) => object }).Chart = chartMock as never;
 
     const wrapper = mount(ElectionsTurnoutReportPage, {
@@ -117,7 +118,8 @@ describe("ElectionsTurnoutReportPage", () => {
       ),
     );
     vi.stubGlobal("fetch", fetchMock);
-    const chartMock = vi.fn(() => ({ destroy: vi.fn() }));
+    // A `function`, not an arrow: the page calls it with `new`.
+    const chartMock = vi.fn(function () { return { destroy: vi.fn() }; });
     (window as Window & { Chart?: new (...args: unknown[]) => object }).Chart = chartMock as never;
 
     const wrapper = mount(ElectionsTurnoutReportPage, {

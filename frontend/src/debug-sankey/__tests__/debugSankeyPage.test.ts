@@ -31,7 +31,8 @@ describe("DebugSankeyPage", () => {
     addJsonScript("debug-sankey-elected", ["Round 1 · Pear"]);
     addJsonScript("debug-sankey-eliminated", []);
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({} as CanvasRenderingContext2D);
-    const chartMock = vi.fn(() => ({ destroy: vi.fn() }));
+    // A `function`, not an arrow: the page calls it with `new`.
+    const chartMock = vi.fn(function () { return { destroy: vi.fn() }; });
     (window as Window & { Chart?: new (...args: unknown[]) => object }).Chart = chartMock as never;
 
     const wrapper = mount(DebugSankeyPage, {

@@ -21,7 +21,7 @@ describe("mountElectionsTurnoutReportPage", () => {
         ),
       ),
     );
-    (window as Window & { Chart?: new (...args: unknown[]) => object }).Chart = vi.fn(() => ({ destroy: vi.fn() })) as never;
+    (window as Window & { Chart?: new (...args: unknown[]) => object }).Chart = vi.fn(function () { return { destroy: vi.fn() }; }) as never;
 
     const root = buildRoot("data-elections-turnout-report-root", {
       "data-elections-turnout-report-api-url": "/api/v1/elections/reports/turnout/detail",

@@ -276,7 +276,8 @@ describe("ElectionDetailSummaryPage", () => {
 
   it("loads and renders summary, winners, and candidates", async () => {
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({} as CanvasRenderingContext2D);
-    const chartMock = vi.fn(() => ({ destroy: vi.fn() }));
+    // A `function`, not an arrow: the page calls it with `new`.
+    const chartMock = vi.fn(function () { return { destroy: vi.fn() }; });
     (window as Window & { Chart?: new (...args: unknown[]) => object }).Chart = chartMock as never;
 
     const fetchMock = vi.fn(async (input) => {
@@ -449,7 +450,8 @@ describe("ElectionDetailSummaryPage", () => {
 
   it("renders a zero-filled turnout chart across the election range when turnout rows are empty", async () => {
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({} as CanvasRenderingContext2D);
-    const chartMock = vi.fn(() => ({ destroy: vi.fn() }));
+    // A `function`, not an arrow: the page calls it with `new`.
+    const chartMock = vi.fn(function () { return { destroy: vi.fn() }; });
     (window as Window & { Chart?: new (...args: unknown[]) => object }).Chart = chartMock as never;
 
     const fetchMock = vi.fn(async (input) => {
@@ -539,7 +541,8 @@ describe("ElectionDetailSummaryPage", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-04-05T01:30:00Z"));
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({} as CanvasRenderingContext2D);
-    const chartMock = vi.fn(() => ({ destroy: vi.fn() }));
+    // A `function`, not an arrow: the page calls it with `new`.
+    const chartMock = vi.fn(function () { return { destroy: vi.fn() }; });
     (window as Window & { Chart?: new (...args: unknown[]) => object }).Chart = chartMock as never;
 
     const fetchMock = vi.fn(async (input) => {
