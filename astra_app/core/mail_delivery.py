@@ -14,7 +14,7 @@ from itertools import batched
 from post_office.models import Attachment, Email
 
 from core.logging_extras import current_exception_log_fields
-from core.templated_email import bulk_save_emails
+from core.templated_email import bulk_run, bulk_save_emails
 
 logger = logging.getLogger(__name__)
 
@@ -78,22 +78,23 @@ def deliver_in_batches[T](
                 )
             )
 
-    for batch in batched(items, MAIL_BATCH_SIZE):
-        pending_emails: list[Email] = []
-        for item in batch:
-            processed += 1
-            try:
-                prepared = prepare(item)
-            except Exception:
-                logger.exception("mail delivery: preparing an email failed", extra=current_exception_log_fields())
-                failures += 1
-                continue
-            if prepared is not None:
-                pending_emails.append(prepared)
-            emailed += 1
+    with bulk_run():
+        for batch in batched(items, MAIL_BATCH_SIZE):
+            pending_emails: list[Email] = []
+            for item in batch:
+                processed += 1
+                try:
+                    prepared = prepare(item)
+                except Exception:
+                    logger.exception("mail delivery: preparing an email failed", extra=current_exception_log_fields())
+                    failures += 1
+                    continue
+                if prepared is not None:
+                    pending_emails.append(prepared)
+                emailed += 1
 
-        bulk_save_emails(pending_emails, attachments=attachments)
-        report()
+            bulk_save_emails(pending_emails, attachments=attachments)
+            report()
 
     if not items:
         report()

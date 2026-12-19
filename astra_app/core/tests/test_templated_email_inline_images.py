@@ -206,3 +206,57 @@ class TemplatedEmailInlineImagesTests(TestCase):
                             strict_inline_images=True,
                         )
                     open_mock.assert_not_called()
+
+    @override_settings(AWS_STORAGE_BUCKET_NAME="astra-media")
+    def test_bulk_run_reads_each_image_and_the_layout_once(self) -> None:
+        """A run of many recipients must not download the same image or reload the layout per recipient."""
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        from post_office.models import Attachment, EmailTemplate
+
+        from core.mail_delivery import deliver_in_batches
+        from core.templated_email import EMAIL_LAYOUT_TEMPLATE_NAME, queue_composed_email
+
+        # A migration seeds the layout; replace its HTML with one that has a single logo image.
+        EmailTemplate.objects.filter(name=EMAIL_LAYOUT_TEMPLATE_NAME).update(
+            html_content="<img src=\"{% inline_image 'mail-images/logo.png' %}\" />{% block content %}{% endblock %}"
+        )
+        child = (
+            "{% extends 'email-layout' %}{% block content %}"
+            "<img src=\"{% inline_image 'mail-images/banner.png' %}\" />{% endblock %}"
+        )
+
+        def _prepare(address: str):
+            return queue_composed_email(
+                recipients=[address],
+                sender="noreply@example.com",
+                subject_source="Hello",
+                text_source="Hi",
+                html_source=child,
+                context={},
+                commit=False,
+            )
+
+        with (
+            patch(
+                "core.templated_email.default_storage.open",
+                side_effect=lambda key, *_args: io.BytesIO(_PNG_BYTES + key.encode()),
+            ) as open_mock,
+            patch("post_office.models.Email.dispatch"),
+            CaptureQueriesContext(connection) as queries,
+        ):
+            delivery = deliver_in_batches(
+                items=["a@example.com", "b@example.com", "c@example.com"], prepare=_prepare
+            )
+
+        self.assertEqual(delivery.emailed, 3)
+        self.assertEqual(
+            sorted(call.args[0] for call in open_mock.call_args_list),
+            ["mail-images/banner.png", "mail-images/logo.png"],
+        )
+        self.assertEqual(Attachment.objects.count(), 2)
+        sql = [query["sql"] for query in queries]
+        self.assertEqual(sum('FROM "post_office_emailtemplate"' in statement for statement in sql), 1)
+        # Scans of the unindexed JSON column: per image, one existence check while rendering and one
+        # lookup to link the batch; never one per recipient.
+        self.assertEqual(sum('FROM "post_office_attachment"' in statement and "@>" in statement for statement in sql), 4)

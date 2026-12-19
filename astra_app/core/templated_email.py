@@ -2,8 +2,9 @@ import hashlib
 import logging
 import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from email.mime.image import MIMEImage
 from typing import override
 from urllib.parse import urlsplit
@@ -250,12 +251,35 @@ class _InlineImageNode(Node):
             return ""
 
 
-def _attach_inline_image(context: Context, key: str) -> str:
-    """Attach the stored image to the message being rendered and return its `cid:` reference."""
-    # post_office's Template.render sets this list on the context; a plain Context (the subject
-    # render) has none, and there is nothing to attach to.
-    if not hasattr(context, "_post_office_attached_images"):
-        raise ValueError("inline_image can only be used in the HTML body.")
+@dataclass
+class _BulkRun:
+    """What one bulk send reads or checks again for every recipient, kept for the whole run."""
+
+    images: dict[str, bytes] = field(default_factory=dict)
+    layouts: dict[str, str] = field(default_factory=dict)
+    stored_cids: set[str] = field(default_factory=set)
+
+
+_bulk_run: ContextVar[_BulkRun | None] = ContextVar("bulk_run", default=None)
+
+
+@contextmanager
+def bulk_run() -> Iterator[None]:
+    """Render a run of emails reading each image and layout from storage once, not once per recipient.
+
+    Nothing outlives the block, so edits made after a run starts apply to the next run.
+    """
+    token = _bulk_run.set(_BulkRun())
+    try:
+        yield
+    finally:
+        _bulk_run.reset(token)
+
+
+def _read_inline_image(key: str) -> bytes:
+    run = _bulk_run.get()
+    if run is not None and key in run.images:
+        return run.images[key]
     try:
         file_obj = default_storage.open(key, "rb")
     except Exception as exc:
@@ -264,6 +288,18 @@ def _attach_inline_image(context: Context, key: str) -> str:
         data = file_obj.read(_MAX_INLINE_IMAGE_BYTES + 1)
     if len(data) > _MAX_INLINE_IMAGE_BYTES:
         raise ValueError(f"Inline image is too large (> {_MAX_INLINE_IMAGE_BYTES} bytes): {key}")
+    if run is not None:
+        run.images[key] = data
+    return data
+
+
+def _attach_inline_image(context: Context, key: str) -> str:
+    """Attach the stored image to the message being rendered and return its `cid:` reference."""
+    # post_office's Template.render sets this list on the context; a plain Context (the subject
+    # render) has none, and there is nothing to attach to.
+    if not hasattr(context, "_post_office_attached_images"):
+        raise ValueError("inline_image can only be used in the HTML body.")
+    data = _read_inline_image(key)
 
     image = MIMEImage(data)
     md5sum = hashlib.md5(data, usedforsecurity=False).hexdigest()
@@ -385,9 +421,15 @@ def _store_inline_images(*, html_template: Template, rendered_html: str) -> None
             for attachment in probe.attachments
             if hasattr(attachment, "get") and hasattr(attachment, "get_payload")
         ]
+    # headers is an unindexed JSON column, so a run checks each image once, not once per recipient.
+    run = _bulk_run.get()
+    known_cids = run.stored_cids if run is not None else set()
     for image in attached_images or []:
         cid = str(image.get("Content-ID") or "").strip().strip("<>")
-        if not cid or Attachment.objects.filter(headers__contains={"Content-ID": f"<{cid}>"}).exists():
+        if not cid or cid in known_cids:
+            continue
+        if Attachment.objects.filter(headers__contains={"Content-ID": f"<{cid}>"}).exists():
+            known_cids.add(cid)
             continue
         content_type = str(image.get_content_type() or "application/octet-stream")
 
@@ -408,6 +450,7 @@ def _store_inline_images(*, html_template: Template, rendered_html: str) -> None
                 }
             }
         )
+        known_cids.add(cid)
 
 
 def queue_composed_email(
@@ -633,9 +676,14 @@ class EmailTemplateLoader(Loader):
 
     @override
     def get_contents(self, origin: Origin) -> str:
+        run = _bulk_run.get()
+        if run is not None and origin.name in run.layouts:
+            return run.layouts[origin.name]
         template = EmailTemplate.objects.filter(name=origin.name, default_template__isnull=True).first()
         if template is None:
             raise TemplateDoesNotExist(origin)
+        if run is not None:
+            run.layouts[origin.name] = template.html_content
         return template.html_content
 
 
