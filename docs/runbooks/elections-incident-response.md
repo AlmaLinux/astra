@@ -108,6 +108,41 @@ Actions:
 4. Retry tally once from the election admin UI.
 5. If it continues to fail, escalate to maintainers.
 
+### 7) DDoS or abusive traffic
+Signals:
+- The site is slow or unreachable, or `astra-app@N` workers are saturated.
+- Many requests from a few addresses or to a single path in the logs.
+
+Actions:
+1. Treat as High severity while an election is open.
+2. Turn on Cloudflare "Under Attack" mode (Security > Settings) for the site, or add a rate-limit or block rule for the abusive path or address range.
+3. Check that the origin only answers through Cloudflare (a direct request to the origin IP must time out). If it answers, the per-IP throttles can be bypassed: fix the firewall first.
+4. If voters could not reach the site, extend the election (see `elections-extend.md`) and communicate the new deadline.
+5. Keep the logs from the incident window (see "Where to find logs").
+
+### 8) Database loss or corruption (restore from backup)
+The production database is on Amazon RDS/Aurora, which keeps automated backups and supports point-in-time restore.
+
+Actions:
+1. Stop writes: `sudo systemctl stop astra-app@1 astra-app@2` (Caddy then serves errors rather than losing votes).
+2. In the AWS console (RDS > the cluster > Actions > Restore to point in time), restore to a new cluster at the last known-good time. Never restore over the original.
+3. Point `DATABASE_URL` in `/etc/astra/astra.env` at the restored cluster, then `sudo systemctl start astra-app@1 astra-app@2`.
+4. Anything written after the restore time is lost: ballots, receipts and audit-log rows. For each open election, compare the ballot count with the audit log and Sentry or mail logs, decide with the governance stakeholders whether voters must re-vote, and extend the election to allow that.
+5. Keep the damaged cluster until the review is finished.
+
+## Where to find logs
+- App: `journalctl -u astra-app@1 -u astra-app@2 --since "1 hour ago"` on the host (journald only keeps the current boot unless persistent journaling is configured; rsyslog may keep older lines in `/var/log/messages*`).
+- Caddy: `journalctl -u astra-caddy`.
+- Errors and traces: Sentry.
+- Outgoing mail: the post_office Email and Log tables in the Django admin.
+- Election history: the election audit log in the UI.
+
+## Emergency levers
+- Stop new sign-ups: set `REGISTRATION_OPEN=False` in `/etc/astra/astra.env` and restart `astra-app@1` and `astra-app@2` one after the other.
+- Give voters more time, or end voting: extend or close the election (`elections-extend.md`, `elections-close.md`). Closing is irreversible.
+- Absorb abusive traffic: Cloudflare "Under Attack" mode or a rate-limit rule.
+- Take the app offline: `sudo systemctl stop astra-app@1 astra-app@2`.
+
 ## Communications templates (short)
 
 ### Voter notice: extension
