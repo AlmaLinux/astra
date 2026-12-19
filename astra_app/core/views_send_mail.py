@@ -984,13 +984,6 @@ def send_mail_send_api(request: HttpRequest) -> JsonResponse:
             commit=False,
         )
 
-        raw_election_id = recipient.get("election_id")
-        if raw_election_id is not None:
-            try:
-                queued_email.context = {"election_id": int(raw_election_id)}
-            except (TypeError, ValueError):
-                pass
-
         if membership_request is not None:
             deferred_note_emails.append(queued_email)
         return queued_email if isinstance(queued_email, Email) else None

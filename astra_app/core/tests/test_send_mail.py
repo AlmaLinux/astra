@@ -1029,7 +1029,9 @@ class SendMailTests(TestCase):
         self.assertNotIn(_CSV_SESSION_KEY, updated_session)
         self.assertNotIn(_PREVIEW_CONTEXT_SESSION_KEY, updated_session)
 
-    def test_send_mail_election_credential_resend_tags_email_context(self) -> None:
+    def test_send_mail_never_tags_email_with_election_id(self) -> None:
+        # election_id is the marker election code uses to find (and scrub) credential mail;
+        # a Send Mail run must not be able to forge it.
         from post_office.models import Email
 
         login_as_freeipa(self.client, "reviewer")
@@ -1085,8 +1087,7 @@ class SendMailTests(TestCase):
         if isinstance(ctx, str):
             ctx = json.loads(ctx)
 
-        self.assertEqual(ctx.get("election_id"), 5)
-        self.assertIsInstance(ctx.get("election_id"), int)
+        self.assertNotIn("election_id", ctx)
 
     def test_send_emails_renders_per_recipient(self) -> None:
         from django.conf import settings
