@@ -42,6 +42,14 @@ class AdminIPAUserChangelistTests(TestCase):
         self.assertContains(response, "user042")
         self.assertNotContains(response, "user041")
 
+    def test_url_lookup_filters_are_rejected_instead_of_silently_ignored(self) -> None:
+        for query in ("is_active=False", "username=user001"):
+            with self.subTest(query=query):
+                response = self._get(f"{reverse('admin:auth_ipauser_changelist')}?{query}", users=self._users(3))
+
+                self.assertEqual(response.status_code, 302)
+                self.assertIn("e=1", response["Location"])
+
     def test_out_of_range_page_does_not_crash(self) -> None:
         response = self._get(f"{reverse('admin:auth_ipauser_changelist')}?p=100000", users=self._users(150))
 

@@ -1,6 +1,8 @@
 from collections.abc import Iterable, Iterator
 from typing import Any, Self
 
+from django.contrib.admin.options import IncorrectLookupParameters
+
 
 def _item_matches_all(item: Any, lookups: dict[str, Any]) -> bool:
     """Whether `item` satisfies every `field` / `field__in` equality lookup."""
@@ -60,13 +62,21 @@ class _ListBackedQuerySet:
         clone.query.select_related = True
         return clone
 
+    @staticmethod
+    def _reject_q_objects(args: tuple[object, ...]) -> None:
+        # Django's ChangeList turns URL lookups (`?is_active=False`) into a positional Q.
+        # Ignoring it would silently show the unfiltered list; an empty Q() is a no-op.
+        if any(args):
+            raise IncorrectLookupParameters("List-backed querysets only support keyword equality lookups.")
+
     def filter(self, *args: object, **kwargs: Any) -> Self:
-        # Positional Q objects are ignored: only simple kwarg equality is supported.
+        self._reject_q_objects(args)
         if not kwargs:
             return self
         return self._clone(i for i in self._items if _item_matches_all(i, kwargs))
 
     def exclude(self, *args: object, **kwargs: Any) -> Self:
+        self._reject_q_objects(args)
         # Like Django, exclude(a=1, b=2) drops only items matching all lookups.
         if not kwargs:
             return self
