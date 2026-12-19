@@ -1,4 +1,4 @@
-import { flushPromises, mount } from "@vue/test-utils";
+import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import InvitationsTable from "../components/InvitationsTable.vue";
@@ -46,9 +46,14 @@ const acceptedRow: AccountInvitationRow = {
   freeipa_matched_usernames: ["accepteduser"],
 };
 
+// The bulk-resend test leaves a mail-progress poll running; unmounting stops its timer, which
+// would otherwise fire during a later test and call that test's fetch stub.
+enableAutoUnmount(afterEach);
+
 describe("InvitationsTable", () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it("renders pending invitations with tbody-based loading/error states", async () => {
