@@ -3424,34 +3424,11 @@ class BaseCsvImportAdmin(ImportMixin, admin.ModelAdmin):
 
     @override
     def process_dataset(self, dataset: Any, confirm_form: forms.Form, request: HttpRequest, **kwargs: Any) -> Any:
-        selected_raw: str = confirm_form.cleaned_data.get("selected_row_numbers") or ""
-        selected_numbers: list[int] = []
-        for part in selected_raw.split(","):
-            part = part.strip()
-            if not part:
-                continue
-            try:
-                selected_numbers.append(int(part))
-            except ValueError:
-                continue
-
-        if not selected_numbers:
-            return super().process_dataset(dataset, confirm_form, request, **kwargs)
-
-        try:
-            headers = list(dataset.headers or [])
-        except (TypeError, ValueError):
-            headers = []
-
-        filtered = Dataset(headers=headers)
-        for n in sorted(set(selected_numbers)):
-            if n <= 0:
-                continue
-            idx = n - 1
-            try:
-                filtered.append(dataset[idx])
-            except IndexError:
-                continue
+        # Row numbers are 1-based positions in the dataset the preview was built from.
+        filtered = Dataset(headers=dataset.headers)
+        for number in confirm_form.cleaned_data["selected_row_numbers"]:
+            if number <= len(dataset):
+                filtered.append(dataset[number - 1])
 
         return super().process_dataset(filtered, confirm_form, request, **kwargs)
 
@@ -3614,17 +3591,14 @@ class BaseCsvImportAdmin(ImportMixin, admin.ModelAdmin):
 
         preview_transport = build_result_preview_transport(
             result=result,
-            request_get=request.GET,
             instance_decision_attr="decision",
-            current_selected_row_numbers=str(confirm_form.initial.get("selected_row_numbers") or ""),
             fallback_attr_name="rows",
         )
         context["preview_summary"] = preview_transport["preview_summary"]
-        context["matches_page_obj"] = preview_transport["matches_page_obj"]
-        context["skipped_page_obj"] = preview_transport["skipped_page_obj"]
-        if preview_transport["all_match_row_numbers_csv"]:
-            context["all_match_row_numbers_csv"] = preview_transport["all_match_row_numbers_csv"]
-        apply_selected_row_numbers_initial(confirm_form, preview_transport["selected_row_numbers"])
+        context["matches"] = preview_transport["matches"]
+        context["skipped"] = preview_transport["skipped"]
+        context["all_match_row_numbers_csv"] = preview_transport["all_match_row_numbers_csv"]
+        apply_selected_row_numbers_initial(confirm_form, preview_transport["all_match_row_numbers_csv"])
         return response
 
     @override

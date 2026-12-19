@@ -554,8 +554,8 @@ class AdminImportMembershipsCSVTests(TestCase):
             self.assertEqual(preview_resp.status_code, 200)
             confirm_form = preview_resp.context.get("confirm_form")
             self.assertIsNotNone(confirm_form)
-            self.assertIsNotNone(preview_resp.context.get("matches_page_obj"))
-            self.assertIsNotNone(preview_resp.context.get("skipped_page_obj"))
+            self.assertIsNotNone(preview_resp.context.get("matches"))
+            self.assertIsNotNone(preview_resp.context.get("skipped"))
 
             # Unmatched export should be available already during the preview step.
             download_url = preview_resp.context.get("unmatched_download_url")
@@ -612,7 +612,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         rows = list(reader)
         self.assertEqual(len(rows), 1)
 
-    def test_preview_includes_stats_and_grouped_paginated_rows(self) -> None:
+    def test_preview_includes_stats_and_grouped_rows(self) -> None:
         ensure_membership_type("individual")
 
         login_as_freeipa(self.client, "alex")
@@ -667,12 +667,8 @@ class AdminImportMembershipsCSVTests(TestCase):
         self.assertEqual(csv_stats.get("matched_total"), 1)
         self.assertEqual(csv_stats.get("matched_total_percent"), 50.0)
 
-        matches_page_obj = resp.context.get("matches_page_obj")
-        skipped_page_obj = resp.context.get("skipped_page_obj")
-        self.assertIsNotNone(matches_page_obj)
-        self.assertIsNotNone(skipped_page_obj)
-        self.assertGreaterEqual(matches_page_obj.paginator.per_page, 50)
-        self.assertGreaterEqual(skipped_page_obj.paginator.per_page, 50)
+        self.assertEqual(len(resp.context["matches"]), 1)
+        self.assertEqual(len(resp.context["skipped"]), 1)
 
     def test_unmatched_download_falls_back_to_session_cache(self) -> None:
         ensure_membership_type("individual")
@@ -889,12 +885,8 @@ class AdminImportMembershipsCSVTests(TestCase):
         self.assertEqual(csv_stats.get("matched_by_name"), 1)
         self.assertEqual(csv_stats.get("matched_total"), 1)
 
-        matches_page_obj = resp.context.get("matches_page_obj")
-        skipped_page_obj = resp.context.get("skipped_page_obj")
-        self.assertIsNotNone(matches_page_obj)
-        self.assertIsNotNone(skipped_page_obj)
-        self.assertEqual(matches_page_obj.paginator.count, 1)
-        self.assertEqual(skipped_page_obj.paginator.count, 0)
+        self.assertEqual(len(resp.context["matches"]), 1)
+        self.assertEqual(len(resp.context["skipped"]), 0)
 
         confirm_form = resp.context.get("confirm_form")
         self.assertIsNotNone(confirm_form)
@@ -1020,12 +1012,8 @@ class AdminImportMembershipsCSVTests(TestCase):
 
         self.assertEqual(resp.status_code, 200)
 
-        matches_page_obj = resp.context.get("matches_page_obj")
-        skipped_page_obj = resp.context.get("skipped_page_obj")
-        self.assertIsNotNone(matches_page_obj)
-        self.assertIsNotNone(skipped_page_obj)
-        self.assertEqual(matches_page_obj.paginator.count, 1)
-        self.assertEqual(skipped_page_obj.paginator.count, 0)
+        self.assertEqual(len(resp.context["matches"]), 1)
+        self.assertEqual(len(resp.context["skipped"]), 0)
 
     def test_preview_grouping_uses_import_type_when_decision_missing(self) -> None:
         site = AdminSite()
@@ -1049,12 +1037,8 @@ class AdminImportMembershipsCSVTests(TestCase):
             resp = admin_instance.import_action(request)
 
         self.assertEqual(resp.status_code, 200)
-        matches_page_obj = resp.context_data.get("matches_page_obj")
-        skipped_page_obj = resp.context_data.get("skipped_page_obj")
-        self.assertIsNotNone(matches_page_obj)
-        self.assertIsNotNone(skipped_page_obj)
-        self.assertEqual(matches_page_obj.paginator.count, 1)
-        self.assertEqual(skipped_page_obj.paginator.count, 0)
+        self.assertEqual(len(resp.context_data["matches"]), 1)
+        self.assertEqual(len(resp.context_data["skipped"]), 0)
 
     def test_preview_grouping_accepts_list_like_valid_rows_without_optional_download_attrs(self) -> None:
         site = AdminSite()
@@ -2262,7 +2246,8 @@ class AdminImportMembershipsCSVTests(TestCase):
             confirm_data["membership_type"] = "individual"
             resp = self.client.post(process_url, data=confirm_data, follow=False)
 
-        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("selected_row_numbers", resp.context["confirm_form"].errors)
         self.assertFalse(Membership.objects.filter(target_username="alice", membership_type_id="individual").exists())
 
     def test_live_import_on_hold_request_adds_note_without_updating_membership(self) -> None:

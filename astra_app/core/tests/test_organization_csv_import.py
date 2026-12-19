@@ -1148,11 +1148,6 @@ class OrganizationCSVImportAdminFlowTests(TestCase):
                     "bob",
                     f"https://astra.example.org/organization/{organization.pk}/",
                 ],
-                [
-                    *[sanitize_csv_cell(value) for value in uploaded_rows[1]],
-                    "",
-                    "",
-                ],
             ],
         )
 
@@ -1192,7 +1187,7 @@ class OrganizationCSVImportAdminFlowTests(TestCase):
                 "Tech",
                 "unsafe-tech@example.com",
                 "+1 555 213",
-                "",
+                "https://unsafe.example.com",
                 "https://unsafe.example.com/logo.png",
                 "US",
                 "",
@@ -1210,6 +1205,9 @@ class OrganizationCSVImportAdminFlowTests(TestCase):
                     "tech@example.com",
                 ]
             ).encode("utf-8")
+        ).hexdigest()[:16]
+        unsafe_row_key = hashlib.sha256(
+            "|".join(["=SUM(1,2)", "US", "unsafe@example.com", "unsafe-tech@example.com"]).encode("utf-8")
         ).hexdigest()[:16]
         download_url = reverse(
             "admin:core_organizationcsvimportlink_download_enriched",
@@ -1237,6 +1235,8 @@ class OrganizationCSVImportAdminFlowTests(TestCase):
 
             confirm_data = dict(confirm_form.initial)
             confirm_data[f"representative_for_{row_key}"] = "bob"
+            # A representative can only represent one organization.
+            confirm_data[f"representative_for_{unsafe_row_key}"] = ""
             self.client.post(
                 reverse("admin:core_organizationcsvimportlink_process_import"),
                 data=confirm_data,
@@ -1460,7 +1460,8 @@ class OrganizationCSVImportAdminFlowTests(TestCase):
             confirm_data = dict(confirm_form.initial)
             result = self.client.post(process_url, data=confirm_data, follow=False)
 
-        self.assertEqual(result.status_code, 302)
+        self.assertEqual(result.status_code, 200)
+        self.assertIn("selected_row_numbers", result.context["confirm_form"].errors)
         self.assertFalse(Organization.objects.filter(name="Umbrella").exists())
 
 

@@ -50,25 +50,21 @@ class CsvHeaderChoiceHelpersTests(TestCase):
 
 
 class ImportPreviewContextHelpersTests(TestCase):
-    def test_build_import_preview_context_groups_and_paginates_rows(self) -> None:
+    def test_build_import_preview_context_groups_rows(self) -> None:
         rows = [
             SimpleNamespace(import_type="new", instance=SimpleNamespace()),
             SimpleNamespace(import_type="", instance=SimpleNamespace(decision="IMPORT"), number="7"),
             SimpleNamespace(import_type="skip", instance=SimpleNamespace(decision="SKIP")),
         ]
 
-        context = build_import_preview_context(
-            valid_rows=rows,
-            request_get={"matches_page": "1", "skipped_page": "1", "per_page": "100"},
-            instance_decision_attr="decision",
-        )
+        context = build_import_preview_context(valid_rows=rows, instance_decision_attr="decision")
 
         self.assertEqual(context["preview_summary"], {"total": 3, "to_import": 2, "skipped": 1})
         self.assertEqual(context["match_row_numbers"], [1, 7])
-        self.assertEqual(context["matches_page_obj"].paginator.count, 2)
-        self.assertEqual(context["skipped_page_obj"].paginator.count, 1)
+        self.assertEqual(len(context["matches"]), 2)
+        self.assertEqual(len(context["skipped"]), 1)
 
-    def test_build_result_preview_transport_uses_result_rows_fallback_and_query_selection(self) -> None:
+    def test_build_result_preview_transport_uses_result_rows_fallback(self) -> None:
         class DummyRowResult:
             def __init__(self, import_type: str, number: int) -> None:
                 self.import_type = import_type
@@ -77,21 +73,18 @@ class ImportPreviewContextHelpersTests(TestCase):
 
         transport = build_result_preview_transport(
             result=SimpleNamespace(rows=[DummyRowResult("new", 2), DummyRowResult("skip", 5)]),
-            request_get={"selected_row_numbers": "5", "per_page": "100"},
             instance_decision_attr="decision",
             fallback_attr_name="rows",
         )
 
         self.assertEqual(transport["preview_summary"], {"total": 2, "to_import": 1, "skipped": 1})
         self.assertEqual(transport["all_match_row_numbers_csv"], "2")
-        self.assertEqual(transport["selected_row_numbers"], "5")
 
     def test_build_result_preview_transport_accepts_callable_valid_rows(self) -> None:
         row = SimpleNamespace(import_type="new", number=8, instance=SimpleNamespace())
 
         transport = build_result_preview_transport(
             result=SimpleNamespace(valid_rows=lambda: [row]),
-            request_get={},
             instance_decision_attr="decision",
         )
 

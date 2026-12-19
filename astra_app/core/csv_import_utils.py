@@ -307,6 +307,22 @@ class CSVColumnConfirmImportForm(ConfirmImportForm):
 
     import_form_class: ClassVar[type[CSVColumnImportForm]]
 
+    # Comma-separated CSV row numbers, ticked in the preview. Never defaults to "all": an empty
+    # selection must import nothing, so it is rejected instead.
+    selected_row_numbers = forms.CharField(
+        widget=forms.HiddenInput,
+        error_messages={"required": "Select at least one row to import (upload the file again to review it)."},
+    )
+
+    def clean_selected_row_numbers(self) -> list[int]:
+        try:
+            numbers = {int(part) for part in self.cleaned_data["selected_row_numbers"].split(",")}
+        except ValueError:
+            raise forms.ValidationError("The selected rows are not valid row numbers.") from None
+        if min(numbers) < 1:
+            raise forms.ValidationError("The selected rows are not valid row numbers.")
+        return sorted(numbers)
+
     @override
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)

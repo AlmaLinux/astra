@@ -126,8 +126,6 @@ class OrganizationMembershipCSVImportForm(CSVColumnImportForm):
 class OrganizationMembershipCSVConfirmImportForm(CSVColumnConfirmImportForm):
     import_form_class = OrganizationMembershipCSVImportForm
 
-    selected_row_numbers = forms.CharField(required=False, widget=forms.HiddenInput)
-
 
 class OrganizationMembershipCSVImportResource(
     OrganizationPreviewRowMixin, MembershipCSVImportMixin, resources.ModelResource

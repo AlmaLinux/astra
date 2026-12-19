@@ -1050,8 +1050,8 @@ class OrganizationMembershipCSVImportAdminFlowTests(TestCase):
         self.assertIsNotNone(confirm_form)
         assert confirm_form is not None
         self.assertIn("unmatched_download_url", preview.context)
-        self.assertIsNotNone(preview.context.get("matches_page_obj"))
-        self.assertIsNotNone(preview.context.get("skipped_page_obj"))
+        self.assertIsNotNone(preview.context.get("matches"))
+        self.assertIsNotNone(preview.context.get("skipped"))
         unmatched_download_url = preview.context.get("unmatched_download_url")
         self.assertTrue(unmatched_download_url)
         assert isinstance(unmatched_download_url, str)

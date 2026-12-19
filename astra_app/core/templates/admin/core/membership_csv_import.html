@@ -351,111 +351,7 @@
   </script>
 
   {% if confirm_form %}
-    <script>
-      (function () {
-        function parseSelected(raw) {
-          const out = new Set();
-          if (!raw) {
-            return out;
-          }
-          for (const part of raw.split(",")) {
-            const trimmed = (part || "").toString().trim();
-            if (!trimmed) {
-              continue;
-            }
-            const n = Number.parseInt(trimmed, 10);
-            if (Number.isFinite(n) && n > 0) {
-              out.add(n);
-            }
-          }
-          return out;
-        }
-
-        function setToCsv(set) {
-          return Array.from(set).sort((a, b) => a - b).join(",");
-        }
-
-        function bootSelection() {
-          const selectedInput = document.querySelector("input[name='selected_row_numbers']");
-          if (!selectedInput) {
-            return;
-          }
-
-          const allMatchInput = document.getElementById("id_all_match_row_numbers");
-          const allMatchCsv = allMatchInput ? (allMatchInput.value || "") : "";
-          const selectAll = document.getElementById("id_select_all_matches");
-          const checkboxes = Array.from(document.querySelectorAll("input.js-match-select[data-row-number]"));
-
-          function applySelectedToCheckboxes(selected) {
-            for (const cb of checkboxes) {
-              const n = Number.parseInt(cb.dataset.rowNumber || "", 10);
-              cb.checked = Number.isFinite(n) ? selected.has(n) : false;
-            }
-          }
-
-          function updateSelectAllState(selected) {
-            if (!selectAll) {
-              return;
-            }
-            const allSet = parseSelected(allMatchCsv);
-            selectAll.checked = allSet.size > 0 && allSet.size === selected.size;
-          }
-
-          function saveSelected(selected) {
-            selectedInput.value = setToCsv(selected);
-            updateSelectAllState(selected);
-          }
-
-          let selected = parseSelected(selectedInput.value);
-          applySelectedToCheckboxes(selected);
-          updateSelectAllState(selected);
-
-          for (const cb of checkboxes) {
-            cb.addEventListener("change", function () {
-              const n = Number.parseInt(cb.dataset.rowNumber || "", 10);
-              if (!Number.isFinite(n) || n <= 0) {
-                return;
-              }
-              if (cb.checked) {
-                selected.add(n);
-              } else {
-                selected.delete(n);
-              }
-              saveSelected(selected);
-            });
-          }
-
-          if (selectAll) {
-            selectAll.addEventListener("change", function () {
-              selected = selectAll.checked ? parseSelected(allMatchCsv) : new Set();
-              applySelectedToCheckboxes(selected);
-              saveSelected(selected);
-            });
-          }
-
-          for (const link of Array.from(document.querySelectorAll("a.js-preview-page-link"))) {
-            link.addEventListener("click", function () {
-              if (!selectedInput.value) {
-                return;
-              }
-              try {
-                const url = new URL(link.href, window.location.href);
-                url.searchParams.set("selected_row_numbers", selectedInput.value);
-                link.href = url.toString();
-              } catch (err) {
-                // If URL manipulation fails, fall back to the original link.
-              }
-            });
-          }
-        }
-
-        if (document.readyState === "loading") {
-          document.addEventListener("DOMContentLoaded", bootSelection);
-        } else {
-          bootSelection();
-        }
-      })();
-    </script>
+    <script src="{% static 'core/js/csv_import_selection.js' %}"></script>
   {% endif %}
 {% endblock %}
 
@@ -583,7 +479,7 @@
                         </tr>
                       </thead>
                       <tbody>
-                        {% for row in matches_page_obj %}
+                        {% for row in matches %}
                           <tr class="{{ row.import_type }}">
                             <td>
                               <input class="js-match-select" type="checkbox" data-row-number="{{ row.astra_row_number }}">
@@ -612,17 +508,6 @@
                       </tbody>
                     </table>
 
-                    {% if matches_page_obj and matches_page_obj.paginator.num_pages|default:0 > 1 %}
-                      <div class="paginator">
-                        {% if matches_page_obj.has_previous %}
-                          <a class="js-preview-page-link" href="?matches_page={{ matches_page_obj.previous_page_number }}&skipped_page={{ skipped_page_obj.number|default:1 }}">Previous</a>
-                        {% endif %}
-                        <span>Page {{ matches_page_obj.number }} of {{ matches_page_obj.paginator.num_pages }}</span>
-                        {% if matches_page_obj.has_next %}
-                          <a class="js-preview-page-link" href="?matches_page={{ matches_page_obj.next_page_number }}&skipped_page={{ skipped_page_obj.number|default:1 }}">Next</a>
-                        {% endif %}
-                      </div>
-                    {% endif %}
                   </div>
                 </div>
               </div>
@@ -646,7 +531,7 @@
                         </tr>
                       </thead>
                       <tbody>
-                        {% for row in skipped_page_obj %}
+                        {% for row in skipped %}
                           <tr class="{{ row.import_type }}">
                             <td>{{ row.astra_row_number }}</td>
                             <td class="import-type">
@@ -672,17 +557,6 @@
                       </tbody>
                     </table>
 
-                    {% if skipped_page_obj and skipped_page_obj.paginator.num_pages|default:0 > 1 %}
-                      <div class="paginator">
-                        {% if skipped_page_obj.has_previous %}
-                          <a class="js-preview-page-link" href="?matches_page={{ matches_page_obj.number|default:1 }}&skipped_page={{ skipped_page_obj.previous_page_number }}">Previous</a>
-                        {% endif %}
-                        <span>Page {{ skipped_page_obj.number }} of {{ skipped_page_obj.paginator.num_pages }}</span>
-                        {% if skipped_page_obj.has_next %}
-                          <a class="js-preview-page-link" href="?matches_page={{ matches_page_obj.number|default:1 }}&skipped_page={{ skipped_page_obj.next_page_number }}">Next</a>
-                        {% endif %}
-                      </div>
-                    {% endif %}
                   </div>
                 </div>
               </div>

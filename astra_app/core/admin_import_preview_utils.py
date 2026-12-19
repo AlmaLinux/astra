@@ -1,8 +1,7 @@
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from typing import Any
 
 from django import forms
-from django.core.paginator import Paginator
 
 from core.csv_import_utils import get_result_rows
 
@@ -10,10 +9,7 @@ from core.csv_import_utils import get_result_rows
 def build_import_preview_context(
     *,
     valid_rows: Sequence[Any],
-    request_get: Mapping[str, Any],
     instance_decision_attr: str,
-    per_page_default: int = 50,
-    per_page_min: int = 50,
 ) -> dict[str, Any]:
     matches: list[Any] = []
     skipped: list[Any] = []
@@ -49,18 +45,9 @@ def build_import_preview_context(
         else:
             skipped.append(row_result)
 
-    try:
-        per_page = int(str(request_get.get("per_page", str(per_page_default))))
-    except ValueError:
-        per_page = per_page_default
-    per_page = max(per_page, per_page_min)
-
-    matches_page_obj = Paginator(matches, per_page).get_page(request_get.get("matches_page") or "1")
-    skipped_page_obj = Paginator(skipped, per_page).get_page(request_get.get("skipped_page") or "1")
-
     return {
-        "matches_page_obj": matches_page_obj,
-        "skipped_page_obj": skipped_page_obj,
+        "matches": matches,
+        "skipped": skipped,
         "match_row_numbers": sorted(set(match_row_numbers)),
         "preview_summary": {
             "total": len(valid_rows),
@@ -73,32 +60,17 @@ def build_import_preview_context(
 def build_result_preview_transport(
     *,
     result: Any,
-    request_get: Mapping[str, Any],
     instance_decision_attr: str,
-    current_selected_row_numbers: str = "",
     fallback_attr_name: str | None = None,
-    per_page_default: int = 50,
-    per_page_min: int = 50,
 ) -> dict[str, Any]:
-    preview_rows = get_result_rows(result, "valid_rows", fallback_attr_name=fallback_attr_name)
     preview_context = build_import_preview_context(
-        valid_rows=preview_rows,
-        request_get=request_get,
+        valid_rows=get_result_rows(result, "valid_rows", fallback_attr_name=fallback_attr_name),
         instance_decision_attr=instance_decision_attr,
-        per_page_default=per_page_default,
-        per_page_min=per_page_min,
     )
-
-    match_row_numbers = preview_context["match_row_numbers"]
-    all_match_row_numbers_csv = ",".join(str(n) for n in match_row_numbers)
-    selected_from_query = str(request_get.get("selected_row_numbers", "") or "").strip()
-    current_selected = str(current_selected_row_numbers or "").strip()
 
     return {
         **preview_context,
-        "preview_rows": preview_rows,
-        "all_match_row_numbers_csv": all_match_row_numbers_csv,
-        "selected_row_numbers": selected_from_query or current_selected or all_match_row_numbers_csv,
+        "all_match_row_numbers_csv": ",".join(str(n) for n in preview_context["match_row_numbers"]),
     }
 
 

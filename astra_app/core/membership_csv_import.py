@@ -108,8 +108,6 @@ class MembershipCSVImportForm(CSVColumnImportForm):
 class MembershipCSVConfirmImportForm(CSVColumnConfirmImportForm):
     import_form_class = MembershipCSVImportForm
 
-    selected_row_numbers = forms.CharField(required=False, widget=forms.HiddenInput)
-
 
 class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResource):
     """Import memberships from a CSV using django-import-export's preview/confirm flow.
