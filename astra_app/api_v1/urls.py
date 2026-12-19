@@ -1,6 +1,12 @@
 from django.urls import path
 
 from core import views_membership
+from core.views_auth import (
+    otp_sync_api,
+    password_expired_api,
+    password_reset_confirm_api,
+    password_reset_request_api,
+)
 from core.views_elections.audit import election_audit_log_api, election_audit_summary_api
 from core.views_elections.ballot_verify import ballot_verify_api
 from core.views_elections.detail import (
@@ -73,6 +79,7 @@ from core.views_organizations import (
     organization_sponsorship_invoice_regenerate_api,
     organizations_api,
 )
+from core.views_registration import activate_api, confirm_api, register_api
 from core.views_search import global_search_api
 from core.views_send_mail import (
     send_mail_attachments_upload,
@@ -114,6 +121,14 @@ from core.views_templated_email import (
 from core.views_users import user_profile_detail_api, users_api
 
 urlpatterns = [
+    # Anonymous flows (LoginRequiredMiddleware exempts the "auth/" prefix); they refuse signed-in users.
+    path("auth/password-reset", password_reset_request_api, name="api-password-reset-request"),
+    path("auth/password-reset/confirm", password_reset_confirm_api, name="api-password-reset-confirm"),
+    path("auth/password-expired", password_expired_api, name="api-password-expired"),
+    path("auth/otp-sync", otp_sync_api, name="api-otp-sync"),
+    path("auth/register", register_api, name="api-register"),
+    path("auth/register/confirm", confirm_api, name="api-register-confirm"),
+    path("auth/register/activate", activate_api, name="api-register-activate"),
     path("search", global_search_api, name="api-search"),
     path(
         "users",

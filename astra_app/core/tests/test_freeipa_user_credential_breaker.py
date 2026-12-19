@@ -103,19 +103,19 @@ class PasswordExpiredBreakerTests(_BreakerTestCase):
         freeipa_breaker.open()
 
         with patch("core.views_auth._build_freeipa_client", autospec=True) as build_client:
-            response = self.client.post(reverse("password-expired"), data=_PASSWORD_EXPIRED_POST)
+            response = self.client.post(reverse("api-password-expired"), data=_PASSWORD_EXPIRED_POST)
 
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 400)
         build_client.return_value.change_password.assert_not_called()
-        self.assertContains(response, "temporarily unavailable")
+        self.assertContains(response, "temporarily unavailable", status_code=400)
 
     def test_timeout_feeds_the_breaker_and_is_not_logged_as_an_error(self) -> None:
         with patch("core.views_auth._build_freeipa_client", autospec=True) as build_client:
             build_client.return_value.change_password.side_effect = requests.exceptions.ReadTimeout("slow")
             with self.assertNoLogs("core.views_auth", level="ERROR"):
-                response = self.client.post(reverse("password-expired"), data=_PASSWORD_EXPIRED_POST)
+                response = self.client.post(reverse("api-password-expired"), data=_PASSWORD_EXPIRED_POST)
 
-        self.assertContains(response, "temporarily unavailable")
+        self.assertContains(response, "temporarily unavailable", status_code=400)
         self.assertEqual(self._failures(), 1)
 
 
@@ -125,19 +125,19 @@ class OtpSyncBreakerTests(_BreakerTestCase):
         freeipa_breaker.open()
 
         with patch("core.views_auth.requests.Session", autospec=True) as session_class:
-            response = self.client.post(reverse("otp-sync"), data=_OTP_SYNC_POST)
+            response = self.client.post(reverse("api-otp-sync"), data=_OTP_SYNC_POST)
 
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 400)
         session_class.return_value.post.assert_not_called()
-        self.assertContains(response, "temporarily unavailable")
+        self.assertContains(response, "temporarily unavailable", status_code=400)
 
     def test_timeout_feeds_the_breaker_and_is_not_logged_as_an_error(self) -> None:
         with patch("core.views_auth.requests.Session", autospec=True) as session_class:
             session_class.return_value.post.side_effect = requests.exceptions.ReadTimeout("slow")
             with self.assertNoLogs("core.views_auth", level="ERROR"):
-                response = self.client.post(reverse("otp-sync"), data=_OTP_SYNC_POST)
+                response = self.client.post(reverse("api-otp-sync"), data=_OTP_SYNC_POST)
 
-        self.assertContains(response, "temporarily unavailable")
+        self.assertContains(response, "temporarily unavailable", status_code=400)
         self.assertEqual(self._failures(), 1)
 
     def test_post_uses_a_connect_and_read_timeout(self) -> None:
@@ -146,6 +146,6 @@ class OtpSyncBreakerTests(_BreakerTestCase):
             patch("core.views_auth.requests.Session", autospec=True) as session_class,
         ):
             session_class.return_value.post.return_value = SimpleNamespace(ok=False, text="Token sync rejected")
-            self.client.post(reverse("otp-sync"), data=_OTP_SYNC_POST)
+            self.client.post(reverse("api-otp-sync"), data=_OTP_SYNC_POST)
 
         self.assertEqual(session_class.return_value.post.call_args.kwargs["timeout"], (2, 7))

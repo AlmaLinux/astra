@@ -1,5 +1,5 @@
-import { mount } from "@vue/test-utils";
-import { describe, expect, it } from "vitest";
+import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import OtpSyncPage from "../OtpSyncPage.vue";
 import PasswordExpiredPage from "../PasswordExpiredPage.vue";
@@ -7,147 +7,198 @@ import PasswordResetConfirmPage from "../PasswordResetConfirmPage.vue";
 import PasswordResetRequestPage from "../PasswordResetRequestPage.vue";
 import type { AuthRecoveryFormPageBootstrap, PasswordResetConfirmBootstrap } from "../types";
 
-describe("auth recovery pages", () => {
-  it("renders the password reset request page from a data-only payload", () => {
-    const bootstrap: AuthRecoveryFormPageBootstrap = {
-      submitUrl: "/password-reset/",
-      loginUrl: "/login/",
-      payload: {
-        form: {
-          isBound: false,
-          nonFieldErrors: [],
-          fields: [
-            {
-              name: "username_or_email",
-              id: "id_username_or_email",
-              widget: "text",
-              value: "",
-              required: true,
-              disabled: false,
-              errors: [],
-              attrs: { autocomplete: "username" },
-            },
-          ],
-        },
-      },
-    };
+function field(name: string, widget: string, value = "", attrs: Record<string, string> = {}) {
+  return { name, id: `id_${name}`, widget, value, required: true, disabled: false, errors: [], attrs };
+}
 
-    const wrapper = mount(PasswordResetRequestPage, { props: { bootstrap } });
+function apiForm(...fields: ReturnType<typeof field>[]) {
+  return { is_bound: false, non_field_errors: [], fields };
+}
+
+type Reply = { body: object; status?: number };
+
+/** Answers each fetch with the next reply and records the calls. */
+function stubApi(...replies: Reply[]): ReturnType<typeof vi.fn> {
+  const queue = [...replies];
+  const fetchMock = vi.fn(async () => {
+    const reply = queue.shift()!;
+    return new Response(JSON.stringify(reply.body), { status: reply.status ?? 200 });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+function stubLocation(search = ""): ReturnType<typeof vi.fn> {
+  const assign = vi.fn();
+  vi.stubGlobal("location", { ...window.location, search, assign });
+  return assign;
+}
+
+function postedBody(fetchMock: ReturnType<typeof vi.fn>, call: number): Record<string, unknown> {
+  return JSON.parse((fetchMock.mock.calls[call][1] as RequestInit).body as string);
+}
+
+const formBootstrap: AuthRecoveryFormPageBootstrap = {
+  apiUrl: "/api/v1/auth/password-reset",
+  loginUrl: "/login/",
+  csrfToken: "page-csrf",
+};
+
+const confirmBootstrap: PasswordResetConfirmBootstrap = {
+  apiUrl: "/api/v1/auth/password-reset/confirm",
+  loginUrl: "/login/",
+  resetUrl: "/password-reset/",
+  csrfToken: "page-csrf",
+};
+
+describe("auth recovery pages", () => {
+  enableAutoUnmount(afterEach);
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("loads the password reset request form, posts it, and goes to login", async () => {
+    const fetchMock = stubApi(
+      { body: { form: apiForm(field("username_or_email", "text", "", { autocomplete: "username" })) } },
+      { body: { ok: true } },
+    );
+    const assign = stubLocation();
+    const wrapper = mount(PasswordResetRequestPage, { props: { bootstrap: formBootstrap } });
+    await wrapper.vm.$nextTick();
+    expect(wrapper.text()).toContain("Loading password reset form");
+    await flushPromises();
 
     expect(wrapper.text()).toContain("Reset password");
-    expect(wrapper.find('form[action="/password-reset/"]').exists()).toBe(true);
-    expect(wrapper.find('a[href="/login/"]').text()).toContain("Back to login");
     expect(wrapper.get("#id_username_or_email").attributes("autocomplete")).toBe("username");
+    expect(wrapper.get('a[href="/login/"]').text()).toContain("Back to login");
+
+    await wrapper.get("#id_username_or_email").setValue("alice");
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(fetchMock.mock.calls[1][0]).toBe("/api/v1/auth/password-reset");
+    expect(postedBody(fetchMock, 1)).toEqual({ username_or_email: "alice" });
+    expect((fetchMock.mock.calls[1][1] as RequestInit).headers).toMatchObject({ "X-CSRFToken": "page-csrf" });
+    expect(assign).toHaveBeenCalledWith("/login/");
   });
 
-  it("renders the password reset confirm page from a data-only payload", () => {
-    const bootstrap: PasswordResetConfirmBootstrap = {
-      submitUrl: "/password-reset/confirm/?token=abc",
-      loginUrl: "/login/",
-      token: "abc",
-      payload: {
-        username: "alice",
-        hasOtp: false,
-        form: {
-          isBound: false,
-          nonFieldErrors: [],
-          fields: [
-            { name: "password", id: "id_password", widget: "password", value: "", required: true, disabled: false, errors: [], attrs: { autocomplete: "new-password" } },
-            { name: "password_confirm", id: "id_password_confirm", widget: "password", value: "", required: true, disabled: false, errors: [], attrs: { autocomplete: "new-password" } },
-            { name: "otp", id: "id_otp", widget: "text", value: "", required: false, disabled: false, errors: [], attrs: { autocomplete: "off" } },
-          ],
-        },
-      },
-    };
+  it("keeps an incomplete form on the page without calling the API", async () => {
+    const fetchMock = stubApi({ body: { form: apiForm(field("username_or_email", "text")) } });
+    const assign = stubLocation();
+    const wrapper = mount(PasswordResetRequestPage, { props: { bootstrap: formBootstrap }, attachTo: document.body });
+    await flushPromises();
 
-    const wrapper = mount(PasswordResetConfirmPage, { props: { bootstrap } });
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
 
-    expect(wrapper.text()).toContain("Choose a new password for alice.");
-    expect(wrapper.find('form[action="/password-reset/confirm/?token=abc"]').exists()).toBe(true);
-    expect(wrapper.find('input[name="token"]').attributes("value")).toBe("abc");
-    expect(wrapper.find('a[href="/login/"]').text()).toContain("Back to login");
-    expect(wrapper.get("#id_password").attributes("autocomplete")).toBe("new-password");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(wrapper.get("form").classes()).toContain("was-validated");
+    expect(assign).not.toHaveBeenCalled();
   });
 
-  it("renders the password expired page from a data-only payload", () => {
-    const bootstrap: AuthRecoveryFormPageBootstrap = {
-      submitUrl: "/password-expired/",
-      loginUrl: "/login/",
-      payload: {
-        form: {
-          isBound: false,
-          nonFieldErrors: [],
-          fields: [
-            { name: "username", id: "id_username", widget: "text", value: "alice", required: true, disabled: false, errors: [], attrs: {} },
-            { name: "current_password", id: "id_current_password", widget: "password", value: "", required: true, disabled: false, errors: [], attrs: {} },
-            { name: "otp", id: "id_otp", widget: "text", value: "", required: false, disabled: false, errors: [], attrs: {} },
-            { name: "new_password", id: "id_new_password", widget: "password", value: "", required: true, disabled: false, errors: [], attrs: {} },
-            { name: "confirm_new_password", id: "id_confirm_new_password", widget: "password", value: "", required: true, disabled: false, errors: [], attrs: {} },
-          ],
-        },
-      },
-    };
+  it("shows field and form-wide rejections and stays on the page", async () => {
+    stubApi(
+      { body: { form: apiForm(field("username_or_email", "text")) } },
+      { body: { ok: false, errors: { username_or_email: ["Enter a valid value."], __all__: ["Too many attempts."] } }, status: 429 },
+    );
+    const assign = stubLocation();
+    const wrapper = mount(PasswordResetRequestPage, { props: { bootstrap: formBootstrap } });
+    await flushPromises();
 
-    const wrapper = mount(PasswordExpiredPage, { props: { bootstrap } });
+    await wrapper.get("#id_username_or_email").setValue("alice");
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("Enter a valid value.");
+    expect(wrapper.text()).toContain("Too many attempts.");
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it("shows why the form could not be loaded", async () => {
+    stubApi({ body: { ok: false, error: "Not available." }, status: 500 });
+    const wrapper = mount(PasswordResetRequestPage, { props: { bootstrap: formBootstrap } });
+    await flushPromises();
+
+    expect(wrapper.get('[role="alert"]').text()).toBe("Not available.");
+    expect(wrapper.find("form").exists()).toBe(false);
+  });
+
+  it("prefills the password expired form and posts it", async () => {
+    const fetchMock = stubApi(
+      { body: { form: apiForm(field("username", "text", "alice"), field("current_password", "password"), field("otp", "text"), field("new_password", "password"), field("confirm_new_password", "password")) } },
+      { body: { ok: true } },
+    );
+    const assign = stubLocation();
+    const wrapper = mount(PasswordExpiredPage, { props: { bootstrap: { ...formBootstrap, apiUrl: "/api/v1/auth/password-expired" } } });
+    await flushPromises();
 
     expect(wrapper.text()).toContain("You must change your password");
-    expect(wrapper.find('form[action="/password-expired/"]').exists()).toBe(true);
-    expect(wrapper.text()).toContain("Current password");
-    expect(wrapper.find('a[href="/login/"]').text()).toContain("Back to login");
+    expect((wrapper.get("#id_username").element as HTMLInputElement).value).toBe("alice");
+
+    await wrapper.get("#id_current_password").setValue("old");
+    await wrapper.get("#id_new_password").setValue("new-secret");
+    await wrapper.get("#id_confirm_new_password").setValue("new-secret");
+    await wrapper.get("#id_otp").setValue("123456");
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(postedBody(fetchMock, 1)).toEqual({
+      username: "alice",
+      current_password: "old",
+      otp: "123456",
+      new_password: "new-secret",
+      confirm_new_password: "new-secret",
+    });
+    expect(assign).toHaveBeenCalledWith("/login/");
   });
 
-  it("renders the otp sync page from a data-only payload", () => {
-    const bootstrap: AuthRecoveryFormPageBootstrap = {
-      submitUrl: "/otp/sync/",
-      loginUrl: "/login/",
-      payload: {
-        form: {
-          isBound: false,
-          nonFieldErrors: [],
-          fields: [
-            { name: "username", id: "id_username", widget: "text", value: "", required: true, disabled: false, errors: [], attrs: {} },
-            { name: "password", id: "id_password", widget: "password", value: "", required: true, disabled: false, errors: [], attrs: {} },
-            { name: "first_code", id: "id_first_code", widget: "text", value: "", required: true, disabled: false, errors: [], attrs: { autocomplete: "off" } },
-            { name: "second_code", id: "id_second_code", widget: "text", value: "", required: true, disabled: false, errors: [], attrs: { autocomplete: "off" } },
-            { name: "token", id: "id_token", widget: "text", value: "", required: false, disabled: false, errors: [], attrs: {} },
-          ],
-        },
-      },
-    };
-
-    const wrapper = mount(OtpSyncPage, { props: { bootstrap } });
+  it("renders the OTP sync form", async () => {
+    stubApi({ body: { form: apiForm(field("username", "text"), field("first_code", "text")) } });
+    const wrapper = mount(OtpSyncPage, { props: { bootstrap: { ...formBootstrap, apiUrl: "/api/v1/auth/otp-sync" } } });
+    await flushPromises();
 
     expect(wrapper.text()).toContain("Synchronize OTP Token");
-    expect(wrapper.text()).toContain("Enter two consecutive OTP codes");
-    expect(wrapper.find('form[action="/otp/sync/"]').exists()).toBe(true);
-    expect(wrapper.find('a[href="/login/"]').text()).toContain("Back to login");
-    expect(wrapper.get("#id_first_code").attributes("autocomplete")).toBe("off");
+    expect(wrapper.find("#id_first_code").exists()).toBe(true);
   });
 
-  it.each([
-    ["password reset request", PasswordResetRequestPage, ["username_or_email"]],
-    ["otp sync", OtpSyncPage, ["username", "password"]],
-  ])("blocks a native submit of the %s form while a required field is empty", (_name, page, names) => {
-    const bootstrap: AuthRecoveryFormPageBootstrap = {
-      submitUrl: "/post/",
-      loginUrl: "/login/",
-      payload: {
-        form: {
-          isBound: false,
-          nonFieldErrors: [],
-          fields: names.map((name) => ({
-            name, id: `id_${name}`, widget: "text" as const, value: "", required: true, disabled: false, errors: [], attrs: {},
-          })),
-        },
-      },
-    };
-    const wrapper = mount(page, { props: { bootstrap } });
-    const submit = new Event("submit", { cancelable: true });
+  it("loads the confirm form for the link's token and reissues the token after a failed attempt", async () => {
+    const fetchMock = stubApi(
+      { body: { username: "alice", has_otp: true, form: apiForm(field("password", "password"), field("password_confirm", "password"), field("otp", "text")) } },
+      { body: { ok: false, errors: { otp: ["Incorrect value."] }, token: "fresh-token" }, status: 400 },
+      { body: { ok: true } },
+    );
+    const assign = stubLocation("?token=first-token");
+    const wrapper = mount(PasswordResetConfirmPage, { props: { bootstrap: confirmBootstrap } });
+    await flushPromises();
 
-    wrapper.get("form").element.dispatchEvent(submit);
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/v1/auth/password-reset/confirm?token=first-token");
+    expect(wrapper.text()).toContain("Choose a new password for alice.");
+    expect(wrapper.text()).toContain("Required because two-factor authentication is enabled");
 
-    expect(submit.defaultPrevented).toBe(true);
-    expect(wrapper.get("form").classes()).toContain("was-validated");
-    expect(wrapper.get("label[for='id_username_or_email'], label[for='id_username']").text()).toContain("Required");
+    await wrapper.get("#id_password").setValue("pw");
+    await wrapper.get("#id_password_confirm").setValue("pw");
+    await wrapper.get("#id_otp").setValue("000000");
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(fetchMock.mock.calls[1][0]).toBe("/api/v1/auth/password-reset/confirm?token=first-token");
+    expect(wrapper.text()).toContain("Incorrect value.");
+
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(fetchMock.mock.calls[2][0]).toBe("/api/v1/auth/password-reset/confirm?token=fresh-token");
+    expect(assign).toHaveBeenCalledWith("/login/");
+  });
+
+  it("explains a refused link and offers a new one", async () => {
+    stubApi({ body: { ok: false, error: "This password reset link has expired. Please request a new one." }, status: 400 });
+    stubLocation("?token=old");
+    const wrapper = mount(PasswordResetConfirmPage, { props: { bootstrap: confirmBootstrap } });
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("This password reset link has expired.");
+    expect(wrapper.find('a[href="/password-reset/"]').exists()).toBe(true);
+    expect(wrapper.find('a[href="/login/"]').exists()).toBe(true);
   });
 });

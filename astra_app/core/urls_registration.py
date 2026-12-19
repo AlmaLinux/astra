@@ -1,9 +1,9 @@
 from django.urls import path
 
-from . import views_registration
+from core.views_utils import anonymous_shell_view
 
 urlpatterns = [
-    path("", views_registration.register, name="register"),
-    path("confirm/", views_registration.confirm, name="register-confirm"),
-    path("activate/", views_registration.activate, name="register-activate"),
+    path("", anonymous_shell_view("core/register.html"), name="register"),
+    path("confirm/", anonymous_shell_view("core/register_confirm.html"), name="register-confirm"),
+    path("activate/", anonymous_shell_view("core/register_activate.html"), name="register-activate"),
 ]

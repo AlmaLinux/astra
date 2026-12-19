@@ -110,6 +110,9 @@ def _render_membership_note_markdown(content: str) -> SafeString:
 
 
 def _render_note_content(note: Note) -> SafeString | str:
+    # The API sends this as `rendered_html`, a sanctioned exception to "data only" (AGENTS.md "APIs"):
+    # every path here escapes user text first, so the Vue may show it with `v-html` and the markdown
+    # renderer stays server-side only.
     content = "" if note.content is None else str(note.content)
     if note.username != CUSTOS or not content.startswith(_MIRROR_VALIDATION_NOTE_HEADER):
         return _render_membership_note_markdown(content)

@@ -285,12 +285,9 @@ class SentryReplayPagesRenderedTests(TestCase):
 
     def test_register_activate_page_disables_replay(self) -> None:
         token = make_registration_activation_token({"u": "alice", "e": "alice@example.com"})
-        ipa_client = SimpleNamespace(
-            stageuser_show=lambda *args, **kwargs: {"result": {"uid": ["alice"], "mail": ["alice@example.com"]}},
-        )
 
-        with patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=ipa_client):
-            response = self.client.get(f'{reverse("register-activate")}?token={token}')
+        # The page is a shell; the token is only checked by the API.
+        response = self.client.get(f'{reverse("register-activate")}?token={token}')
 
         self._assert_replay_disabled(response)
 
@@ -301,22 +298,9 @@ class SentryReplayPagesRenderedTests(TestCase):
 
     def test_password_reset_confirm_page_disables_replay(self) -> None:
         token = make_password_reset_token({"u": "alice", "e": "alice@example.com", "lpc": ""})
-        current_user = SimpleNamespace(
-            username="alice",
-            email="alice@example.com",
-            last_password_change="",
-            first_name="Alice",
-            last_name="User",
-            full_name="Alice User",
-            is_superuser=False,
-        )
-        otp_lookup_client = SimpleNamespace(otptoken_find=lambda **_kwargs: {"result": []})
 
-        with (
-            patch("core.views_auth.find_user_for_password_reset", autospec=True, return_value=current_user),
-            patch("core.views_auth.FreeIPAUser.get_client", autospec=True, return_value=otp_lookup_client),
-        ):
-            response = self.client.get(f'{reverse("password-reset-confirm")}?token={token}')
+        # The page is a shell; the token is only checked by the API.
+        response = self.client.get(f'{reverse("password-reset-confirm")}?token={token}')
 
         self._assert_replay_disabled(response)
 

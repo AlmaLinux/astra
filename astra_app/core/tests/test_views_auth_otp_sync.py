@@ -1,4 +1,3 @@
-
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -7,122 +6,83 @@ from django.contrib.messages import get_messages
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 
+_SYNC_DATA = {
+    "username": "alice",
+    "password": "pw",
+    "first_code": "123456",
+    "second_code": "234567",
+}
+
 
 class OTPSyncViewTests(TestCase):
-    @override_settings(FREEIPA_HOST="ipa.test", FREEIPA_VERIFY_SSL=False)
-    def test_get_renders(self):
-        client = Client()
-        resp = client.get("/otp/sync/")
+    def test_page_is_a_data_free_vue_shell(self) -> None:
+        resp = Client().get("/otp/sync/")
+
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, 'data-auth-recovery-otp-sync-root=""')
-        self.assertContains(resp, 'data-auth-recovery-otp-sync-submit-url="/otp/sync/"')
+        self.assertContains(resp, f'data-auth-recovery-otp-sync-api-url="{reverse("api-otp-sync")}"')
         self.assertContains(resp, f'data-auth-recovery-otp-sync-login-url="{reverse("login")}"')
         self.assertNotContains(resp, 'id="id_username"')
 
-        payload = resp.context["auth_recovery_otp_sync_initial_payload"]
-        self.assertFalse(payload["form"]["is_bound"])
-        self.assertEqual(payload["form"]["fields"][0]["name"], "username")
-        self.assertEqual(payload["form"]["fields"][-1]["name"], "token")
-        self.assertNotIn("submit_url", payload)
-        self.assertNotIn("login_url", payload)
+    def test_get_api_returns_unbound_form(self) -> None:
+        resp = Client().get(reverse("api-otp-sync"))
+
+        self.assertEqual(resp.status_code, 200)
+        form = resp.json()["form"]
+        self.assertFalse(form["is_bound"])
+        self.assertEqual(form["fields"][0]["name"], "username")
+        self.assertEqual(form["fields"][-1]["name"], "token")
 
     @override_settings(FREEIPA_HOST="ipa.test", FREEIPA_VERIFY_SSL=False)
-    def test_post_success_redirects_to_login(self):
+    def test_post_success_flashes_and_returns_ok(self):
         django_client = Client()
 
         response = SimpleNamespace(ok=True, text="All good!")
 
         with patch("core.views_auth.requests.Session", autospec=True) as session_cls:
-            session = session_cls.return_value
-            session.post.return_value = response
+            session_cls.return_value.post.return_value = response
 
-            resp = django_client.post(
-                "/otp/sync/",
-                data={
-                    "username": "alice",
-                    "password": "pw",
-                    "first_code": "123456",
-                    "second_code": "234567",
-                    "token": "",
-                },
-                follow=False,
-            )
+            resp = django_client.post(reverse("api-otp-sync"), data={**_SYNC_DATA, "token": ""})
 
-        self.assertEqual(resp.status_code, 302)
-        self.assertEqual(resp["Location"], "/login/")
-
-        # Messages are stored in the session of django_client
-        follow = django_client.get(resp["Location"])
-        msgs = [m.message for m in get_messages(follow.wsgi_request)]
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json(), {"ok": True})
+        msgs = [m.message for m in get_messages(resp.wsgi_request)]
         self.assertTrue(any("successfully" in m.lower() for m in msgs))
 
     @override_settings(FREEIPA_HOST="ipa.test", FREEIPA_VERIFY_SSL=False)
     def test_post_rejected_shows_form_error(self):
-        django_client = Client()
-
         response = SimpleNamespace(ok=True, text="Token sync rejected")
 
         with patch("core.views_auth.requests.Session", autospec=True) as session_cls:
-            session = session_cls.return_value
-            session.post.return_value = response
+            session_cls.return_value.post.return_value = response
 
-            resp = django_client.post(
-                "/otp/sync/",
-                data={
-                    "username": "alice",
-                    "password": "pw",
-                    "first_code": "123456",
-                    "second_code": "234567",
-                },
-            )
+            resp = Client().post(reverse("api-otp-sync"), data=_SYNC_DATA)
 
-        self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, "not correct")
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("not correct", resp.json()["errors"]["__all__"][0])
 
     @override_settings(FREEIPA_HOST="ipa.test", FREEIPA_VERIFY_SSL=False)
     def test_post_no_server_shows_form_error(self):
-        django_client = Client()
-
         with patch("core.views_auth.requests.Session", autospec=True) as session_cls:
-            session = session_cls.return_value
-            session.post.side_effect = requests.exceptions.RequestException("boom")
+            session_cls.return_value.post.side_effect = requests.exceptions.RequestException("boom")
 
-            resp = django_client.post(
-                "/otp/sync/",
-                data={
-                    "username": "alice",
-                    "password": "pw",
-                    "first_code": "123456",
-                    "second_code": "234567",
-                },
-            )
+            resp = Client().post(reverse("api-otp-sync"), data=_SYNC_DATA)
 
-        self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, "No IPA server available")
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("No IPA server available", resp.json()["errors"]["__all__"])
 
     @override_settings(FREEIPA_HOST="ipa.test", FREEIPA_VERIFY_SSL=False)
     def test_post_unexpected_error_logs_structured_extra(self):
-        django_client = Client()
-
         with (
             patch("core.views_auth.requests.Session", autospec=True) as session_cls,
             patch("core.views_auth.logger.exception", autospec=True) as mocked_log,
         ):
-            session = session_cls.return_value
-            session.post.side_effect = RuntimeError("boom")
+            session_cls.return_value.post.side_effect = RuntimeError("boom")
 
-            resp = django_client.post(
-                "/otp/sync/",
-                data={
-                    "username": "alice",
-                    "password": "pw",
-                    "first_code": "123456",
-                    "second_code": "234567",
-                },
-            )
+            resp = Client().post(reverse("api-otp-sync"), data=_SYNC_DATA)
 
-        self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, "Something went wrong")
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("Something went wrong", resp.json()["errors"]["__all__"])
         mocked_log.assert_called_once()
 
         log_kwargs = mocked_log.call_args.kwargs
@@ -137,27 +97,16 @@ class OTPSyncViewTests(TestCase):
 
     @override_settings(FREEIPA_HOST="ipa.test", FREEIPA_VERIFY_SSL=False)
     def test_post_rate_limit_denial_returns_429_and_skips_sync_request(self) -> None:
-        django_client = Client()
-
         with (
             # Only the password-guess budget is spent; the shared FreeIPA cost budget still has room.
             patch("core.auth_throttle.allow_request", side_effect=lambda **kw: kw["scope"] != "auth.login") as allow_mock,
             patch("core.views_auth.requests.Session", autospec=True) as session_cls,
             patch("core.auth_throttle.logger.warning", autospec=True) as warning_mock,
         ):
-            response = django_client.post(
-                reverse("otp-sync"),
-                data={
-                    "username": "alice",
-                    "password": "pw",
-                    "first_code": "123456",
-                    "second_code": "234567",
-                },
-                REMOTE_ADDR="198.51.100.42",
-            )
+            response = Client().post(reverse("api-otp-sync"), data=_SYNC_DATA, REMOTE_ADDR="198.51.100.42")
 
         self.assertEqual(response.status_code, 429)
-        self.assertContains(response, "Too many OTP sync attempts", status_code=429)
+        self.assertIn("Too many OTP sync attempts", response.json()["errors"]["__all__"][0])
         session_cls.assert_not_called()
         self.assertEqual([call.kwargs["scope"] for call in allow_mock.call_args_list], ["freeipa.anonymous", "auth.login"])
         warning_mock.assert_called_once()

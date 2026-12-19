@@ -374,6 +374,7 @@ class LoginRequiredMiddleware:
             "/password-reset",
             "/admin/",
             "/api/v1/elections/ballot/verify",
+            "/api/v1/auth/",
             "/elections/ballot/verify",
             "/elections/algorithm/",
             "/ses/event-webhook/",

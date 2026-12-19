@@ -7,8 +7,7 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.models import User
 from django.core import signing
-from django.http import HttpRequest, HttpResponse
-from django.shortcuts import redirect, render
+from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.urls import reverse
 from django.utils import timezone
 from python_freeipa import ClientMeta, exceptions
@@ -19,7 +18,7 @@ from core.account_invitation_reconcile import (
 )
 from core.auth_throttle import emit_rate_limit_denial_log, freeipa_cost_budget_error
 from core.email_context import token_email_context
-from core.form_payloads import TEXT_INPUT_ATTRS, form_field_payload, form_payload
+from core.form_payloads import TEXT_INPUT_ATTRS, form_errors_response, form_field_payload, form_payload
 from core.freeipa.circuit_breaker import _is_freeipa_availability_error
 from core.freeipa.client import _build_freeipa_client, _with_freeipa_service_client_retry
 from core.freeipa.stageuser import stage_creation_timestamp
@@ -30,7 +29,7 @@ from core.public_urls import build_public_absolute_url
 from core.rate_limit import allow_request, allow_validation_mail_to, request_client_ip
 from core.templated_email import queue_templated_email
 from core.views_auth import PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY
-from core.views_utils import _normalize_str
+from core.views_utils import _normalize_str, json_anonymous_only, json_error, json_methods_only, request_data
 
 from .forms_registration import PasswordSetForm, RegistrationForm, ResendRegistrationEmailForm
 from .tokens import make_registration_activation_token, read_registration_activation_token
@@ -191,19 +190,8 @@ def _send_registration_email(
     )
 
 
-def _register_query_invite_token(request: HttpRequest) -> str:
-    return _normalize_str(request.GET.get("invite"))
-
-
-def _build_register_tab_url(*, route_name: str, invite_token: str) -> str:
-    base_url = reverse(route_name)
-    if not invite_token:
-        return base_url
-    return f"{base_url}?invite={quote(invite_token)}"
-
-
 def _load_registration_invitation_token(request: HttpRequest) -> str:
-    invite_token = _register_query_invite_token(request)
+    invite_token = _normalize_str(request.GET.get("invite"))
     invitation_token = ""
     if invite_token:
         invitation = load_account_invitation_from_token(invite_token)
@@ -221,132 +209,42 @@ def _serialize_registration_form(*, form: RegistrationForm | ResendRegistrationE
     return form_payload(form, partial(form_field_payload, allowed_attrs=TEXT_INPUT_ATTRS))
 
 
-def _build_register_payload(*, form: RegistrationForm, registration_open: bool) -> dict[str, object]:
-    return {
-        "registration_open": registration_open,
-        "form": _serialize_registration_form(form=form),
-    }
+@json_methods_only("GET", "POST")
+@json_anonymous_only
+def register_api(request: HttpRequest) -> HttpResponse:
+    if request.method == "GET":
+        form = RegistrationForm(initial={"invitation_token": _load_registration_invitation_token(request)})
+        return JsonResponse(
+            {"registration_open": settings.REGISTRATION_OPEN, "form": _serialize_registration_form(form=form)}
+        )
 
+    if not settings.REGISTRATION_OPEN:
+        return json_error("Registration is closed at the moment.", status=403)
 
-def _build_register_confirm_payload(*, username: str, form: ResendRegistrationEmailForm) -> dict[str, object]:
-    return {
-        "username": username,
-        "form": _serialize_registration_form(form=form),
-    }
+    data = request_data(request)
+    form = RegistrationForm(data)
 
-
-def _build_register_activate_payload(*, username: str, form: PasswordSetForm) -> dict[str, object]:
-    return {
-        "username": username,
-        "form": _serialize_registration_form(form=form),
-    }
-
-
-def _render_register_page(
-    request: HttpRequest,
-    *,
-    form: RegistrationForm,
-    registration_open: bool,
-    status: int = 200,
-) -> HttpResponse:
-    invite_token = _register_query_invite_token(request)
-    return render(
-        request,
-        "core/register.html",
-        {
-            "form": form,
-            "registration_open": registration_open,
-            "register_login_url": _build_register_tab_url(route_name="login", invite_token=invite_token),
-            "register_register_url": _build_register_tab_url(route_name="register", invite_token=invite_token),
-            "register_submit_url": reverse("register"),
-            "register_initial_payload": _build_register_payload(form=form, registration_open=registration_open),
-        },
-        status=status,
-    )
-
-
-def _render_register_confirm_page(
-    request: HttpRequest,
-    *,
-    username: str,
-    form: ResendRegistrationEmailForm,
-    status: int = 200,
-) -> HttpResponse:
-    return render(
-        request,
-        "core/register_confirm.html",
-        {
-            "username": username,
-            "form": form,
-            "register_confirm_submit_url": request.get_full_path(),
-            "register_confirm_login_url": reverse("login"),
-            "register_confirm_initial_payload": _build_register_confirm_payload(username=username, form=form),
-        },
-        status=status,
-    )
-
-
-def _render_register_activate_page(
-    request: HttpRequest,
-    *,
-    username: str,
-    form: PasswordSetForm,
-) -> HttpResponse:
-    return render(
-        request,
-        "core/register_activate.html",
-        {
-            "form": form,
-            "username": username,
-            "register_activate_submit_url": request.get_full_path(),
-            "register_activate_start_over_url": reverse("register"),
-            "register_activate_initial_payload": _build_register_activate_payload(username=username, form=form),
-        },
-    )
-
-
-def register(request: HttpRequest) -> HttpResponse:
-    if request.user.is_authenticated:
-        return redirect("home")
-
-    if request.method == "POST" and not settings.REGISTRATION_OPEN:
-        messages.warning(request, "Registration is closed at the moment.")
-        return redirect("login")
-
-    invitation_token = _load_registration_invitation_token(request)
-
-    form = RegistrationForm(request.POST or None, initial={"invitation_token": invitation_token})
-
-    if request.method == "POST":
-        client_ip = request_client_ip(request)
-        submitted_username = _normalize_str(request.POST.get("username")).lower()
-        submitted_email = _normalize_str(request.POST.get("email")).lower()
-
-        limit = settings.AUTH_RATE_LIMIT_REGISTRATION_LIMIT
-        window_seconds = settings.AUTH_RATE_LIMIT_REGISTRATION_WINDOW_SECONDS
-        # Keyed on the client alone: the username and email are the attacker's choice, so keying
-        # on them would give every made-up account its own budget.
-        if not allow_request(
-            scope="auth.registration_initiation",
-            key_parts=[client_ip],
+    limit = settings.AUTH_RATE_LIMIT_REGISTRATION_LIMIT
+    window_seconds = settings.AUTH_RATE_LIMIT_REGISTRATION_WINDOW_SECONDS
+    # Keyed on the client alone: the username and email are the attacker's choice, so keying
+    # on them would give every made-up account its own budget.
+    if not allow_request(
+        scope="auth.registration_initiation",
+        key_parts=[request_client_ip(request)],
+        limit=limit,
+        window_seconds=window_seconds,
+    ):
+        form.add_error(None, "Too many registration attempts. Please try again later.")
+        emit_rate_limit_denial_log(
+            request,
+            endpoint="register",
             limit=limit,
             window_seconds=window_seconds,
-        ):
-            form.add_error(None, "Too many registration attempts. Please try again later.")
+            subject=_normalize_str(data.get("username")).lower() or _normalize_str(data.get("email")).lower(),
+        )
+        return form_errors_response(form, status=429)
 
-            endpoint = request.resolver_match.view_name if request.resolver_match is not None else "register"
-            subject = submitted_username or submitted_email
-            emit_rate_limit_denial_log(
-                request,
-                endpoint=endpoint,
-                limit=limit,
-                window_seconds=window_seconds,
-                subject=subject,
-            )
-
-            return _render_register_page(request, form=form, registration_open=settings.REGISTRATION_OPEN, status=429)
-
-    if request.method == "POST" and form.is_valid():
+    if form.is_valid():
         username = form.cleaned_data["username"]
         first_name = form.cleaned_data["first_name"].strip()
         last_name = form.cleaned_data["last_name"].strip()
@@ -365,7 +263,7 @@ def register(request: HttpRequest) -> HttpResponse:
                 window_seconds=settings.AUTH_RATE_LIMIT_VALIDATION_MAIL_WINDOW_SECONDS,
                 subject=username,
             )
-            return _render_register_page(request, form=form, registration_open=settings.REGISTRATION_OPEN, status=429)
+            return form_errors_response(form, status=429)
 
         freeipa_phase = "service_login"
         last_unauthorized_phase: str | None = None
@@ -419,15 +317,15 @@ def register(request: HttpRequest) -> HttpResponse:
                     duplicate_entry_error,
                 )
                 form.add_error(None, f"The username '{username}' or the email address '{email}' are already taken.")
-                return _render_register_page(request, form=form, registration_open=settings.REGISTRATION_OPEN)
+                return form_errors_response(form)
         except exceptions.DuplicateEntry:
             form.add_error(None, f"The username '{username}' or the email address '{email}' are already taken.")
-            return _render_register_page(request, form=form, registration_open=settings.REGISTRATION_OPEN)
+            return form_errors_response(form)
         except exceptions.ValidationError as e:
             # FreeIPA often encodes field name inside the message; keep it generic.
             logger.info("Registration validation error username=%s error=%s", username, e)
             form.add_error(None, str(e))
-            return _render_register_page(request, form=form, registration_open=settings.REGISTRATION_OPEN)
+            return form_errors_response(form)
         except exceptions.Unauthorized as e:
             retry_attempted = get_client_calls > 1 or stageuser_add_calls > 1
             logged_freeipa_phase = last_unauthorized_phase or freeipa_phase
@@ -443,14 +341,14 @@ def register(request: HttpRequest) -> HttpResponse:
                 | exception_log_fields(e),
             )
             form.add_error(None, REGISTRATION_TEMPORARILY_UNAVAILABLE_MESSAGE)
-            return _render_register_page(request, form=form, registration_open=settings.REGISTRATION_OPEN)
+            return form_errors_response(form)
         except exceptions.FreeIPAError as e:
             logger.warning("Registration FreeIPA error username=%s error=%s", username, e)
             if settings.DEBUG:
                 form.add_error(None, f"An error occurred while creating the account (debug): {e}")
             else:
                 form.add_error(None, "An error occurred while creating the account, please try again.")
-            return _render_register_page(request, form=form, registration_open=settings.REGISTRATION_OPEN)
+            return form_errors_response(form)
         except Exception as e:
             logger.exception(
                 "Registration unexpected error username=%s",
@@ -461,7 +359,7 @@ def register(request: HttpRequest) -> HttpResponse:
                 form.add_error(None, f"Unable to create account (debug): {e}")
             else:
                 form.add_error(None, "Unable to create account due to an internal error.")
-            return _render_register_page(request, form=form, registration_open=settings.REGISTRATION_OPEN)
+            return form_errors_response(form)
 
         retry_attempted = get_client_calls > 1 or stageuser_add_calls > 1
         if retry_attempted:
@@ -500,21 +398,24 @@ def register(request: HttpRequest) -> HttpResponse:
             else:
                 messages.error(request, "We could not send you the address validation email, please retry later")
 
-        return redirect(f"{reverse('register-confirm')}?username={username}")
+        return JsonResponse({"ok": True, "username": username})
 
-    return _render_register_page(request, form=form, registration_open=settings.REGISTRATION_OPEN)
+    return form_errors_response(form)
 
 
-def confirm(request: HttpRequest) -> HttpResponse:
-    if request.user.is_authenticated:
-        return redirect("home")
-
+@json_methods_only("GET", "POST")
+@json_anonymous_only
+def confirm_api(request: HttpRequest) -> HttpResponse:
     username = _normalize_str(request.GET.get("username"))
     if not username:
-        return HttpResponse("No username provided", status=400)
+        return json_error("No username provided", status=400)
 
-    form = ResendRegistrationEmailForm(request.POST or None, initial={"username": username})
-    if request.method == "POST" and form.is_valid():
+    if request.method == "GET":
+        form = ResendRegistrationEmailForm(initial={"username": username})
+        return JsonResponse({"username": username, "form": _serialize_registration_form(form=form)})
+
+    form = ResendRegistrationEmailForm(request_data(request), initial={"username": username})
+    if form.is_valid():
         # Keyed on the username alone: each resend mails the registrant, so rotating client IPs
         # must not buy more emails to the same inbox.
         # Short windows renew all day, so a second, long window caps the total per stage user.
@@ -538,15 +439,13 @@ def confirm(request: HttpRequest) -> HttpResponse:
                     window_seconds=window_seconds,
                     subject=username,
                 )
-                messages.error(request, "Too many resend attempts. Please try again later.")
-                return _render_register_confirm_page(request, username=username, form=form, status=429)
+                return json_error("Too many resend attempts. Please try again later.", status=429)
 
         cost_error = freeipa_cost_budget_error(
             request, endpoint="register-confirm", message="Too many resend attempts. Please try again later.", site_wide_ceiling=True
         )
         if cost_error is not None:
-            messages.error(request, cost_error[1])
-            return _render_register_confirm_page(request, username=username, form=form, status=cost_error[0])
+            return json_error(cost_error[1], status=cost_error[0])
 
         # The stage user is only looked up to resend: anyone can open this page for any username,
         # so the GET must not reveal whether (or with which email) a registration is pending.
@@ -568,14 +467,13 @@ def confirm(request: HttpRequest) -> HttpResponse:
                     error=exc,
                 ),
             )
-            messages.error(request, REGISTRATION_CONFIRM_TEMPORARY_VERIFICATION_FAILURE_MESSAGE)
-            return redirect("register")
+            return json_error(REGISTRATION_CONFIRM_TEMPORARY_VERIFICATION_FAILURE_MESSAGE, status=503)
 
         # No stage user (e.g. a stale page after activation): nothing to send to, but answering
         # differently would tell anyone posting here whether a registration is pending.
         if not isinstance(stage_data, dict):
             messages.success(request, REGISTRATION_CONFIRM_RESENT_MESSAGE)
-            return redirect(request.get_full_path())
+            return JsonResponse({"ok": True})
 
         email = (stage_data.get("mail") or [None])[0] if isinstance(stage_data.get("mail"), list) else stage_data.get("mail")
         first_name = (stage_data.get("givenname") or [None])[0] if isinstance(stage_data.get("givenname"), list) else stage_data.get("givenname")
@@ -586,7 +484,7 @@ def confirm(request: HttpRequest) -> HttpResponse:
         if not email or not allow_validation_mail_to(email):
             logger.warning("Registration resend skipped by the per-address mail limit username=%s", username)
             messages.success(request, REGISTRATION_CONFIRM_RESENT_MESSAGE)
-            return redirect(request.get_full_path())
+            return JsonResponse({"ok": True})
 
         invitation_token = None
         pending_invitation_token = _normalize_str(request.session.get(PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY))
@@ -606,31 +504,26 @@ def confirm(request: HttpRequest) -> HttpResponse:
                 username,
                 extra=exception_log_fields(e),
             )
-            messages.error(request, "We could not send you the address validation email, please retry later")
-        else:
-            messages.success(request, REGISTRATION_CONFIRM_RESENT_MESSAGE)
-        return redirect(request.get_full_path())
+            return json_error("We could not send you the address validation email, please retry later", status=502)
+        messages.success(request, REGISTRATION_CONFIRM_RESENT_MESSAGE)
+        return JsonResponse({"ok": True})
 
-    return _render_register_confirm_page(request, username=username, form=form)
+    return form_errors_response(form)
 
 
-def activate(request: HttpRequest) -> HttpResponse:
-    if request.user.is_authenticated:
-        return redirect("home")
-
+@json_methods_only("GET", "POST")
+@json_anonymous_only
+def activate_api(request: HttpRequest) -> HttpResponse:
     token_string = _normalize_str(request.GET.get("token"))
     if not token_string:
-        messages.warning(request, "No token provided, please check your email validation link.")
-        return redirect("register")
+        return json_error("No token provided, please check your email validation link.", status=400)
 
     try:
         token = read_registration_activation_token(token_string)
     except signing.SignatureExpired:
-        messages.warning(request, "This token is no longer valid, please register again.")
-        return redirect("register")
+        return json_error("This token is no longer valid, please register again.", status=400)
     except signing.BadSignature:
-        messages.warning(request, "The token is invalid, please register again.")
-        return redirect("register")
+        return json_error("The token is invalid, please register again.", status=400)
 
     username = _normalize_str(token.get("u"))
     token_email = _normalize_str(token.get("e")).lower()
@@ -641,7 +534,7 @@ def activate(request: HttpRequest) -> HttpResponse:
         request, endpoint="register-activate", message="Too many requests. Please try again later."
     )
     if cost_error is not None:
-        return HttpResponse(cost_error[1], status=cost_error[0], content_type="text/plain")
+        return json_error(cost_error[1], status=cost_error[0])
 
     try:
         client, stage_data = _load_registration_stage_data(username, include_client=True)
@@ -661,12 +554,10 @@ def activate(request: HttpRequest) -> HttpResponse:
                 error=exc,
             ),
         )
-        messages.warning(request, REGISTRATION_ACTIVATION_TEMPORARY_VERIFICATION_FAILURE_MESSAGE)
-        return redirect("register")
+        return json_error(REGISTRATION_ACTIVATION_TEMPORARY_VERIFICATION_FAILURE_MESSAGE, status=503)
 
     if stage_data is None:
-        messages.warning(request, "This user cannot be found, please register again.")
-        return redirect("register")
+        return json_error("This user cannot be found, please register again.", status=404)
 
     user_email = None
     if isinstance(stage_data, dict):
@@ -682,14 +573,16 @@ def activate(request: HttpRequest) -> HttpResponse:
             token_email,
             user_email,
         )
-        messages.warning(request, "The username and the email address don't match the token you used, please register again.")
-        return redirect("register")
+        return json_error("The username and the email address don't match the token you used, please register again.", status=400)
 
     form = PasswordSetForm(
-        request.POST or None, password_user=User(username=username, email=_normalize_str(user_email))
+        request_data(request) if request.method == "POST" else None,
+        password_user=User(username=username, email=_normalize_str(user_email)),
     )
+    if request.method == "GET":
+        return JsonResponse({"username": username, "form": _serialize_registration_form(form=form)})
 
-    if request.method == "POST" and form.is_valid():
+    if form.is_valid():
         password = form.cleaned_data["password"]
         try:
             _stageuser_activate(client, username)
@@ -712,14 +605,14 @@ def activate(request: HttpRequest) -> HttpResponse:
                     request,
                     "Your account has been created, but the password you chose does not comply with policy and has been set as expired. Please log in and change it.",
                 )
-                return redirect("login")
+                return JsonResponse({"ok": True})
             except Exception as e:  # noqa: BLE001  logged; the account exists, so the user is told to change the password after login
                 logger.warning("Activation password unexpire step failed username=%s error=%s", username, e)
                 messages.warning(
                     request,
                     "Your account has been created, but an error occurred while setting your password. You may need to change it after logging in.",
                 )
-                return redirect("login")
+                return JsonResponse({"ok": True})
 
         except exceptions.FreeIPAError as e:
             logger.error("Activation failed username=%s error=%s", username, e)
@@ -768,6 +661,6 @@ def activate(request: HttpRequest) -> HttpResponse:
             messages.success(request, "Congratulations, your account has been created! Go ahead and sign in to proceed.")
             if follow_up_warning is not None:
                 messages.warning(request, follow_up_warning)
-            return redirect("login")
+            return JsonResponse({"ok": True})
 
-    return _render_register_activate_page(request, username=username, form=form)
+    return form_errors_response(form)

@@ -1,5 +1,8 @@
 <script setup lang="ts">
+import { onMounted } from "vue";
+
 import ServerFormFields from "../shared/components/ServerFormFields.vue";
+import { useAnonymousForm } from "../shared/composables/useAnonymousForm";
 import { useFormValidation } from "../shared/composables/useFormValidation";
 import type { AuthRecoveryFormPageBootstrap } from "./types";
 
@@ -7,8 +10,8 @@ const props = defineProps<{
   bootstrap: AuthRecoveryFormPageBootstrap;
 }>();
 
-const { onNativeSubmit, onFieldBlur, onFieldInput } = useFormValidation();
-const payload = props.bootstrap.payload;
+const { validateForm, onFieldBlur, onFieldInput } = useFormValidation();
+const { page, isLoading, loadError, isSubmitting, load, submit } = useAnonymousForm(props.bootstrap.apiUrl, props.bootstrap.csrfToken);
 
 const fieldLabels: Record<string, string> = {
   username: "Username",
@@ -17,6 +20,18 @@ const fieldLabels: Record<string, string> = {
   new_password: "New password",
   confirm_new_password: "Confirm new password",
 };
+
+onMounted(() => load());
+
+async function onSubmit(event: Event): Promise<void> {
+  if (!validateForm(event.target as HTMLFormElement)) {
+    return;
+  }
+  const result = await submit();
+  if (result.ok) {
+    window.location.assign(props.bootstrap.loginUrl);
+  }
+}
 </script>
 
 <template>
@@ -24,18 +39,20 @@ const fieldLabels: Record<string, string> = {
     <div class="row justify-content-center">
       <div class="col-md-8 col-lg-7">
         <div class="card card-primary">
-          <form :action="bootstrap.submitUrl" method="post" novalidate @submit="onNativeSubmit" @focusout="onFieldBlur" @input="onFieldInput" @change="onFieldInput">
-            <input type="hidden" name="csrfmiddlewaretoken" :value="bootstrap.csrfToken || ''">
-
+          <div v-if="isLoading" class="card-body text-muted">Loading password expiry form...</div>
+          <div v-else-if="loadError" class="card-body">
+            <div class="alert alert-danger mb-0" role="alert">{{ loadError }}</div>
+          </div>
+          <form v-else-if="page" novalidate @submit.prevent="onSubmit" @focusout="onFieldBlur" @input="onFieldInput" @change="onFieldInput">
             <div class="card-body">
               <h2 class="h4 mb-3">You must change your password</h2>
 
-              <ServerFormFields :form="payload.form" :labels="fieldLabels" />
+              <ServerFormFields :form="page.form" :labels="fieldLabels" />
             </div>
 
             <div class="card-footer d-flex justify-content-between align-items-center">
               <a :href="bootstrap.loginUrl" class="btn btn-link" title="Return to login">Back to login</a>
-              <button type="submit" class="btn btn-primary" title="Change password">Change password</button>
+              <button type="submit" class="btn btn-primary" title="Change password" :disabled="isSubmitting">Change password</button>
             </div>
           </form>
         </div>

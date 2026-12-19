@@ -1,18 +1,30 @@
 <script setup lang="ts">
+import { computed, onMounted } from "vue";
+
 import FormField from "../shared/components/FormField.vue";
+import { useAnonymousForm } from "../shared/composables/useAnonymousForm";
 import { useFormValidation } from "../shared/composables/useFormValidation";
-import type { RegisterPageBootstrap, RegistrationFormField } from "./types";
+import type { ServerFormField } from "../shared/serverForm";
+import type { RegisterPageBootstrap } from "./types";
 
 const props = defineProps<{
   bootstrap: RegisterPageBootstrap;
 }>();
 
-const { onNativeSubmit, onFieldBlur, onFieldInput } = useFormValidation();
+const { validateForm, onFieldBlur, onFieldInput } = useFormValidation();
+const { page, isLoading, loadError, isSubmitting, load, submit } = useAnonymousForm<{ registration_open: boolean }>(
+  props.bootstrap.apiUrl,
+  props.bootstrap.csrfToken,
+);
 
-const payload = props.bootstrap.payload;
-const hiddenFields = payload.form.fields.filter((field) => field.widget === "hidden");
-const visibleFields = payload.form.fields.filter((field) => field.widget !== "hidden");
-const nameFields = visibleFields.filter((field) => field.name === "first_name" || field.name === "last_name");
+// An account invitation link lands here with ?invite=; it must survive the trip through the login tab.
+const inviteQuery = new URLSearchParams(window.location.search).get("invite");
+const query = inviteQuery ? `?${new URLSearchParams({ invite: inviteQuery })}` : "";
+const loginUrl = `${props.bootstrap.loginUrl}${query}`;
+const registerUrl = `${props.bootstrap.registerUrl}${query}`;
+
+const visibleFields = computed(() => page.value?.form.fields.filter((field) => field.widget !== "hidden") ?? []);
+const nameFields = computed(() => visibleFields.value.filter((field) => field.name === "first_name" || field.name === "last_name"));
 
 const fieldLabels: Record<string, string> = {
   username: "Username",
@@ -22,8 +34,20 @@ const fieldLabels: Record<string, string> = {
   over_16: "I am over 16 years old",
 };
 
-function fieldLabel(field: RegistrationFormField): string {
+function fieldLabel(field: ServerFormField): string {
   return fieldLabels[field.name] || field.name;
+}
+
+onMounted(() => load(query));
+
+async function onSubmit(event: Event): Promise<void> {
+  if (!validateForm(event.target as HTMLFormElement)) {
+    return;
+  }
+  const result = await submit<{ username: string }>();
+  if (result.ok) {
+    window.location.assign(`${props.bootstrap.confirmUrl}?${new URLSearchParams({ username: result.data!.username })}`);
+  }
 }
 </script>
 
@@ -42,45 +66,33 @@ function fieldLabel(field: RegistrationFormField): string {
           <div class="card-header p-0 pt-1">
             <ul class="nav nav-tabs" role="tablist">
               <li class="nav-item">
-                <a class="nav-link" :href="bootstrap.loginUrl">Login</a>
+                <a class="nav-link" :href="loginUrl">Login</a>
               </li>
               <li class="nav-item">
-                <a class="nav-link active" :href="bootstrap.registerUrl">Register</a>
+                <a class="nav-link active" :href="registerUrl">Register</a>
               </li>
             </ul>
           </div>
 
-          <template v-if="!payload.registrationOpen">
+          <div v-if="isLoading" class="card-body text-muted">Loading registration form...</div>
+
+          <div v-else-if="loadError" class="card-body">
+            <div class="alert alert-danger mb-0" role="alert">{{ loadError }}</div>
+          </div>
+
+          <template v-else-if="page && !page.registration_open">
             <div class="card-body">
               <div class="alert alert-info">Registration is closed at the moment.</div>
               <a class="btn btn-outline-primary" :href="bootstrap.loginUrl" title="Return to login">Back to login</a>
             </div>
           </template>
 
-          <template v-else>
+          <template v-else-if="page">
             <small class="text-muted d-block px-3 pt-2 pb-1">Step 1 of 3: Account details</small>
-            <form
-              :action="bootstrap.submitUrl"
-              method="post"
-              novalidate
-              @submit="onNativeSubmit"
-              @focusout="onFieldBlur"
-              @input="onFieldInput"
-              @change="onFieldInput"
-            >
-              <input type="hidden" name="csrfmiddlewaretoken" :value="bootstrap.csrfToken || ''">
-              <input
-                v-for="field in hiddenFields"
-                :key="field.name"
-                type="hidden"
-                :name="field.name"
-                :id="field.id"
-                :value="field.value"
-              >
-
+            <form novalidate @submit.prevent="onSubmit" @focusout="onFieldBlur" @input="onFieldInput" @change="onFieldInput">
               <div class="card-body">
-                <div v-if="payload.form.nonFieldErrors.length" class="alert alert-danger" role="alert">
-                  <div v-for="errorItem in payload.form.nonFieldErrors" :key="errorItem">{{ errorItem }}</div>
+                <div v-if="page.form.nonFieldErrors.length" class="alert alert-danger" role="alert">
+                  <div v-for="errorItem in page.form.nonFieldErrors" :key="errorItem">{{ errorItem }}</div>
                 </div>
 
                 <template v-for="field in visibleFields" :key="field.name">
@@ -133,7 +145,7 @@ function fieldLabel(field: RegistrationFormField): string {
               </div>
 
               <div class="card-footer d-flex justify-content-end">
-                <button type="submit" class="btn btn-primary" title="Create your account">Register</button>
+                <button type="submit" class="btn btn-primary" title="Create your account" :disabled="isSubmitting">Register</button>
               </div>
             </form>
           </template>

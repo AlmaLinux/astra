@@ -27,10 +27,11 @@ class PasswordResetFlowTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'data-auth-recovery-password-reset-root=""')
         self.assertContains(response, "src/entrypoints/authRecovery.ts")
-        self.assertContains(response, 'id="auth-recovery-initial-payload"')
+        self.assertNotContains(response, "json_script")
+        self.assertNotContains(response, 'id="auth-recovery-initial-payload"')
         self.assertContains(
             response,
-            f'data-auth-recovery-password-reset-submit-url="{reverse("password-reset")}"',
+            f'data-auth-recovery-password-reset-api-url="{reverse("api-password-reset-request")}"',
         )
         self.assertContains(
             response,
@@ -38,12 +39,16 @@ class PasswordResetFlowTests(TestCase):
         )
         self.assertNotContains(response, 'id="id_username_or_email"')
 
-        payload = response.context["auth_recovery_password_reset_initial_payload"]
-        self.assertFalse(payload["form"]["is_bound"])
-        self.assertEqual(payload["form"]["fields"][0]["name"], "username_or_email")
-        self.assertNotIn("submit_url", payload)
-        self.assertNotIn("login_url", payload)
-        self.assertNotIn("title", payload)
+        api_response = self.client.get(reverse("api-password-reset-request"))
+        self.assertEqual(api_response.status_code, 200)
+        form = api_response.json()["form"]
+        self.assertFalse(form["is_bound"])
+        self.assertEqual(form["fields"][0]["name"], "username_or_email")
+
+    def test_password_reset_page_is_a_get_only_shell(self) -> None:
+        response = self.client.post(reverse("password-reset"), data={"username_or_email": "alice"})
+
+        self.assertEqual(response.status_code, 405)
 
     def test_password_reset_api_paths_require_auth(self) -> None:
         # The public "/password-reset" prefix must not leak onto API paths.
@@ -85,13 +90,13 @@ class PasswordResetFlowTests(TestCase):
             patch("core.password_reset.queue_templated_email", autospec=True) as queue_email_mock,
         ):
             resp = client.post(
-                reverse("password-reset"),
+                reverse("api-password-reset-request"),
                 data={"username_or_email": "alice"},
                 follow=False,
             )
 
-        self.assertEqual(resp.status_code, 302)
-        self.assertEqual(resp["Location"], "/login/")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json(), {"ok": True})
         self.assertEqual(queue_email_mock.call_count, 1)
 
         self.assertEqual(queue_email_mock.call_args.kwargs.get("template_name"), "password-reset")
@@ -109,8 +114,7 @@ class PasswordResetFlowTests(TestCase):
         # The request came in on "testserver"; links always use the configured public origin.
         self.assertTrue(reset_url.startswith(f"{settings.PUBLIC_BASE_URL}/"))
         self.assertIn("/password-reset/confirm/?token=", reset_url)
-        follow = client.get(resp["Location"])
-        msgs = [m.message for m in get_messages(follow.wsgi_request)]
+        msgs = [m.message for m in get_messages(resp.wsgi_request)]
         self.assertTrue(any("email" in m.lower() and "password" in m.lower() for m in msgs))
 
     @override_settings(DEFAULT_FROM_EMAIL="noreply@example.com")
@@ -132,12 +136,12 @@ class PasswordResetFlowTests(TestCase):
             patch("core.password_reset.queue_templated_email", autospec=True) as queue_email_mock,
         ):
             resp = client.post(
-                reverse("password-reset"),
+                reverse("api-password-reset-request"),
                 data={"username_or_email": "alice"},
                 follow=False,
             )
 
-        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp.status_code, 200)
         context = queue_email_mock.call_args.kwargs["context"]
         self.assertRegex(context["valid_until_utc"], r"^[A-Z][a-z]{2} \d{2}, \d{4} \d{2}:\d{2} \(UTC\)$")
 
@@ -149,13 +153,13 @@ class PasswordResetFlowTests(TestCase):
             patch("core.password_reset.queue_templated_email", autospec=True) as queue_email_mock,
         ):
             resp = client.post(
-                reverse("password-reset"),
+                reverse("api-password-reset-request"),
                 data={"username_or_email": "does-not-exist"},
                 follow=False,
             )
 
-        self.assertEqual(resp.status_code, 302)
-        self.assertEqual(resp["Location"], "/login/")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json(), {"ok": True})
         queue_email_mock.assert_not_called()
 
     def test_password_reset_request_logs_structured_extra_when_email_send_fails(self) -> None:
@@ -177,13 +181,13 @@ class PasswordResetFlowTests(TestCase):
             patch("core.views_auth.logger.exception", autospec=True) as mocked_log,
         ):
             resp = client.post(
-                reverse("password-reset"),
+                reverse("api-password-reset-request"),
                 data={"username_or_email": "alice"},
                 follow=False,
             )
 
-        self.assertEqual(resp.status_code, 302)
-        self.assertEqual(resp["Location"], "/login/")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json(), {"ok": True})
         mocked_log.assert_called_once()
 
         log_kwargs = mocked_log.call_args.kwargs
@@ -224,12 +228,12 @@ class PasswordResetFlowTests(TestCase):
             patch("core.password_reset.queue_templated_email", autospec=True) as queue_email_mock,
         ):
             resp = client.post(
-                reverse("password-reset"),
+                reverse("api-password-reset-request"),
                 data={"username_or_email": "alice"},
                 follow=False,
             )
 
-        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp.status_code, 200)
         reset_url = queue_email_mock.call_args.kwargs.get("context", {}).get("reset_url", "")
         token_match = re.search(r"token=([^\s&]+)", reset_url)
         self.assertIsNotNone(token_match)
@@ -262,12 +266,12 @@ class PasswordResetFlowTests(TestCase):
             patch("core.password_reset.queue_templated_email", autospec=True) as queue_email_mock,
         ):
             resp = client.post(
-                reverse("password-reset"),
+                reverse("api-password-reset-request"),
                 data={"username_or_email": "alice"},
                 follow=False,
             )
 
-        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp.status_code, 200)
         reset_url = queue_email_mock.call_args.kwargs.get("context", {}).get("reset_url", "")
         token_match = re.search(r"token=([^\s&]+)", reset_url)
         self.assertIsNotNone(token_match)
@@ -307,13 +311,12 @@ class PasswordResetFlowTests(TestCase):
             patch("core.views_auth.FreeIPAUser.get_client", autospec=True, return_value=otp_lookup_client),
         ):
             request_resp = client.post(
-                reverse("password-reset"),
+                reverse("api-password-reset-request"),
                 data={"username_or_email": "alice@example.com"},
                 follow=False,
             )
 
-            self.assertEqual(request_resp.status_code, 302)
-            self.assertEqual(request_resp["Location"], "/login/")
+            self.assertEqual(request_resp.status_code, 200)
 
             reset_url = queue_email_mock.call_args.kwargs.get("context", {}).get("reset_url", "")
             token_match = re.search(r"token=([^\s&]+)", reset_url)
@@ -321,10 +324,10 @@ class PasswordResetFlowTests(TestCase):
             assert token_match is not None
             token = unquote(token_match.group(1))
 
-            confirm_resp = client.get(reverse("password-reset-confirm") + f"?token={token}", follow=False)
+            confirm_resp = client.get(reverse("api-password-reset-confirm") + f"?token={token}", follow=False)
 
         self.assertEqual(confirm_resp.status_code, 200)
-        self.assertContains(confirm_resp, "Set a new password")
+        self.assertEqual(confirm_resp.json()["username"], "alice")
         self.assertEqual(find_by_email.call_count, 1)
         self.assertEqual(find_by_email.call_args.args[-1], "alice@example.com")
         self.assertGreaterEqual(get_user.call_count, 1)
@@ -349,13 +352,13 @@ class PasswordResetFlowTests(TestCase):
             patch("core.password_reset.queue_templated_email", autospec=True) as queue_email_mock,
         ):
             resp = client.post(
-                reverse("password-reset"),
+                reverse("api-password-reset-request"),
                 data={"username_or_email": "alice@example.com"},
                 follow=False,
             )
 
-        self.assertEqual(resp.status_code, 302)
-        self.assertEqual(resp["Location"], "/login/")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json(), {"ok": True})
         queue_email_mock.assert_not_called()
 
     def test_password_reset_request_by_email_does_not_send_when_canonical_user_lookup_raises(self) -> None:
@@ -377,13 +380,13 @@ class PasswordResetFlowTests(TestCase):
             patch("core.password_reset.queue_templated_email", autospec=True) as queue_email_mock,
         ):
             resp = client.post(
-                reverse("password-reset"),
+                reverse("api-password-reset-request"),
                 data={"username_or_email": "alice@example.com"},
                 follow=False,
             )
 
-        self.assertEqual(resp.status_code, 302)
-        self.assertEqual(resp["Location"], "/login/")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json(), {"ok": True})
         queue_email_mock.assert_not_called()
 
     @override_settings(PASSWORD_RESET_TOKEN_TTL_SECONDS=60 * 60)
@@ -418,12 +421,11 @@ class PasswordResetFlowTests(TestCase):
         ):
             for _ in range(2):
                 request_resp = client.post(
-                    reverse("password-reset"),
+                    reverse("api-password-reset-request"),
                     data={"username_or_email": "alice@example.com"},
                     follow=False,
                 )
-                self.assertEqual(request_resp.status_code, 302)
-                self.assertEqual(request_resp["Location"], "/login/")
+                self.assertEqual(request_resp.status_code, 200)
 
                 reset_url = queue_email_mock.call_args.kwargs.get("context", {}).get("reset_url", "")
                 token_match = re.search(r"token=([^\s&]+)", reset_url)
@@ -431,9 +433,9 @@ class PasswordResetFlowTests(TestCase):
                 assert token_match is not None
                 token = unquote(token_match.group(1))
 
-                confirm_resp = client.get(reverse("password-reset-confirm") + f"?token={token}", follow=False)
+                confirm_resp = client.get(reverse("api-password-reset-confirm") + f"?token={token}", follow=False)
                 self.assertEqual(confirm_resp.status_code, 200)
-                self.assertContains(confirm_resp, "Set a new password")
+                self.assertEqual(confirm_resp.json()["username"], "alice")
 
         self.assertEqual(queue_email_mock.call_count, 2)
 
@@ -461,10 +463,9 @@ class PasswordResetFlowTests(TestCase):
             patch("core.views_auth.find_user_for_password_reset", autospec=True, return_value=current_user),
             self.assertLogs("core.views_auth", level="WARNING") as log_capture,
         ):
-            resp = client.get(reverse("password-reset-confirm") + f"?token={token}", follow=False)
+            resp = client.get(reverse("api-password-reset-confirm") + f"?token={token}", follow=False)
 
-        self.assertEqual(resp.status_code, 302)
-        self.assertEqual(resp["Location"], "/password-reset/")
+        self.assertEqual(resp.status_code, 400)
 
         combined_logs = "\n".join(log_capture.output)
         self.assertIn("Password reset confirm rejected: token/user lpc mismatch", combined_logs)
@@ -499,10 +500,10 @@ class PasswordResetFlowTests(TestCase):
             patch("core.views_auth.find_user_for_password_reset", autospec=True, return_value=current_user),
             patch("core.views_auth.FreeIPAUser.get_client", autospec=True, return_value=otp_lookup_client),
         ):
-            resp = client.get(reverse("password-reset-confirm") + f"?token={token}", follow=False)
+            resp = client.get(reverse("api-password-reset-confirm") + f"?token={token}", follow=False)
 
         self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, "Set a new password")
+        self.assertEqual(resp.json()["username"], "alice")
 
     @override_settings(PASSWORD_RESET_TOKEN_TTL_SECONDS=60 * 60)
     def test_password_reset_confirm_logs_info_for_token_parse_accept_and_completion(self) -> None:
@@ -537,9 +538,8 @@ class PasswordResetFlowTests(TestCase):
             self.assertLogs("core.views_auth", level="INFO") as log_capture,
         ):
             post_resp = client.post(
-                reverse("password-reset-confirm"),
+                reverse("api-password-reset-confirm") + f"?token={token}",
                 data={
-                    "token": token,
                     "password": "S3curePassword!",
                     "password_confirm": "S3curePassword!",
                     "otp": "",
@@ -547,8 +547,8 @@ class PasswordResetFlowTests(TestCase):
                 follow=False,
             )
 
-        self.assertEqual(post_resp.status_code, 302)
-        self.assertEqual(post_resp["Location"], "/login/")
+        self.assertEqual(post_resp.status_code, 200)
+        self.assertEqual(post_resp.json(), {"ok": True})
 
         combined_logs = "\n".join(log_capture.output)
         self.assertIn("Password reset confirm token parsed", combined_logs)
@@ -576,13 +576,13 @@ class PasswordResetFlowTests(TestCase):
             self.assertLogs("core.password_reset", level="WARNING") as log_capture,
         ):
             resp = client.post(
-                reverse("password-reset"),
+                reverse("api-password-reset-request"),
                 data={"username_or_email": "alice@example.com"},
                 follow=False,
             )
 
-        self.assertEqual(resp.status_code, 302)
-        self.assertEqual(resp["Location"], "/login/")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json(), {"ok": True})
         queue_email_mock.assert_not_called()
 
         combined_logs = "\n".join(log_capture.output)
@@ -612,16 +612,12 @@ class PasswordResetFlowTests(TestCase):
         )
 
         with patch("core.views_auth.find_user_for_password_reset", autospec=True, return_value=current_user):
-            resp = client.get(reverse("password-reset-confirm") + f"?token={token}", follow=False)
+            resp = client.get(reverse("api-password-reset-confirm") + f"?token={token}", follow=False)
 
-        self.assertEqual(resp.status_code, 302)
-        self.assertEqual(resp["Location"], "/password-reset/")
-
-        follow = client.get(resp["Location"])
-        msgs = [message.message for message in get_messages(follow.wsgi_request)]
-        self.assertIn(
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(
+            resp.json()["error"],
             "Your password has changed since you requested this link. Please request a new password reset email.",
-            msgs,
         )
 
     @override_settings(PASSWORD_RESET_TOKEN_TTL_SECONDS=60 * 60)
@@ -648,21 +644,24 @@ class PasswordResetFlowTests(TestCase):
             patch("core.views_auth.find_user_for_password_reset", autospec=True, return_value=current_user),
             patch("core.views_auth.FreeIPAUser.get_client", autospec=True, return_value=otp_lookup_client),
         ):
-            response = self.client.get(f'{reverse("password-reset-confirm")}?token={token}', follow=False)
+            page = self.client.get(f'{reverse("password-reset-confirm")}?token={token}', follow=False)
+            response = self.client.get(f'{reverse("api-password-reset-confirm")}?token={token}', follow=False)
 
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'data-auth-recovery-password-reset-confirm-root=""')
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, 'data-auth-recovery-password-reset-confirm-root=""')
         self.assertContains(
-            response,
-                f'data-auth-recovery-password-reset-confirm-submit-url="{reverse("password-reset-confirm")}?token={quote(token)}"',
+            page,
+            f'data-auth-recovery-password-reset-confirm-api-url="{reverse("api-password-reset-confirm")}"',
         )
         self.assertContains(
-            response,
+            page,
             f'data-auth-recovery-password-reset-confirm-login-url="{reverse("login")}"',
         )
-        self.assertNotContains(response, 'id="id_password"')
+        self.assertNotContains(page, 'id="id_password"')
+        self.assertNotContains(page, token)
 
-        payload = response.context["auth_recovery_password_reset_confirm_initial_payload"]
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
         self.assertEqual(payload["username"], "alice")
         self.assertFalse(payload["has_otp"])
         self.assertFalse(payload["form"]["is_bound"])
@@ -670,8 +669,6 @@ class PasswordResetFlowTests(TestCase):
             [field["name"] for field in payload["form"]["fields"]],
             ["password", "password_confirm", "otp"],
         )
-        self.assertNotIn("submit_url", payload)
-        self.assertNotIn("login_url", payload)
 
     @override_settings(
         PASSWORD_RESET_TOKEN_TTL_SECONDS=60 * 60,
@@ -703,25 +700,21 @@ class PasswordResetFlowTests(TestCase):
             patch("core.views_auth.FreeIPAUser.get_client", autospec=True, return_value=otp_lookup_client),
         ):
             first_response = self.client.get(
-                f'{reverse("password-reset-confirm")}?token={token}',
+                f'{reverse("api-password-reset-confirm")}?token={token}',
                 REMOTE_ADDR="198.51.100.32",
                 follow=False,
             )
             second_response = self.client.get(
-                f'{reverse("password-reset-confirm")}?token={token}',
+                f'{reverse("api-password-reset-confirm")}?token={token}',
                 REMOTE_ADDR="198.51.100.32",
                 follow=False,
             )
 
         self.assertEqual(first_response.status_code, 200)
-        self.assertEqual(second_response.status_code, 302)
-        self.assertEqual(second_response["Location"], reverse("password-reset"))
+        self.assertEqual(second_response.status_code, 429)
+        self.assertEqual(second_response.json()["error"], "Too many password reset attempts. Please try again later.")
         self.assertEqual(find_user_mock.call_count, 1)
         self.assertEqual(otp_lookup_client.otptoken_find.call_count, 1)
-
-        follow_response = self.client.get(second_response["Location"])
-        messages = [message.message for message in get_messages(follow_response.wsgi_request)]
-        self.assertIn("Too many password reset attempts. Please try again later.", messages)
 
     @override_settings(
         PASSWORD_RESET_TOKEN_TTL_SECONDS=60 * 60,
@@ -753,9 +746,8 @@ class PasswordResetFlowTests(TestCase):
             patch("core.views_auth.FreeIPAUser.get_client", autospec=True, return_value=otp_lookup_client),
         ):
             first_response = self.client.post(
-                reverse("password-reset-confirm"),
+                reverse("api-password-reset-confirm") + f"?token={token}",
                 data={
-                    "token": token,
                     "password": "S3curePassword!",
                     "password_confirm": "MismatchPassword!",
                     "otp": "",
@@ -764,9 +756,8 @@ class PasswordResetFlowTests(TestCase):
                 follow=False,
             )
             second_response = self.client.post(
-                reverse("password-reset-confirm"),
+                reverse("api-password-reset-confirm") + f"?token={token}",
                 data={
-                    "token": token,
                     "password": "S3curePassword!",
                     "password_confirm": "MismatchPassword!",
                     "otp": "",
@@ -775,15 +766,11 @@ class PasswordResetFlowTests(TestCase):
                 follow=False,
             )
 
-        self.assertEqual(first_response.status_code, 200)
-        self.assertEqual(second_response.status_code, 302)
-        self.assertEqual(second_response["Location"], reverse("password-reset"))
+        self.assertEqual(first_response.status_code, 400)
+        self.assertEqual(second_response.status_code, 429)
+        self.assertEqual(second_response.json()["error"], "Too many password reset attempts. Please try again later.")
         self.assertEqual(find_user_mock.call_count, 1)
         self.assertEqual(otp_lookup_client.otptoken_find.call_count, 1)
-
-        follow_response = self.client.get(second_response["Location"])
-        messages = [message.message for message in get_messages(follow_response.wsgi_request)]
-        self.assertIn("Too many password reset attempts. Please try again later.", messages)
 
     @override_settings(PASSWORD_RESET_TOKEN_TTL_SECONDS=60 * 60)
     def test_password_reset_confirm_sets_new_password(self):
@@ -805,23 +792,23 @@ class PasswordResetFlowTests(TestCase):
             patch("core.password_reset.queue_templated_email", autospec=True) as queue_email_mock,
         ):
             resp = client.post(
-                reverse("password-reset"),
+                reverse("api-password-reset-request"),
                 data={"username_or_email": "alice"},
                 follow=False,
             )
 
-        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp.status_code, 200)
         reset_url = queue_email_mock.call_args.kwargs.get("context", {}).get("reset_url", "")
         token_match = re.search(r"token=([^\s&]+)", reset_url)
         self.assertIsNotNone(token_match)
         assert token_match is not None
         token = unquote(token_match.group(1))
 
-        # GET renders the password form.
+        # GET describes the password form.
         with patch("core.password_reset.FreeIPAUser.get", autospec=True, return_value=user):
-            get_resp = client.get(reverse("password-reset-confirm") + f"?token={token}")
+            get_resp = client.get(reverse("api-password-reset-confirm") + f"?token={token}")
         self.assertEqual(get_resp.status_code, 200)
-        self.assertContains(get_resp, "Set a new password")
+        self.assertEqual(get_resp.json()["username"], "alice")
 
         svc_client = SimpleNamespace()
         svc_client.user_mod = lambda *_args, **_kwargs: {"result": {"uid": ["alice"]}}
@@ -839,13 +826,13 @@ class PasswordResetFlowTests(TestCase):
             patch("core.password_reset.queue_templated_email", autospec=True) as queue_email_mock,
         ):
             post_resp = client.post(
-                reverse("password-reset-confirm"),
-                data={"token": token, "password": "S3curePassword!", "password_confirm": "S3curePassword!", "otp": ""},
+                reverse("api-password-reset-confirm") + f"?token={token}",
+                data={"password": "S3curePassword!", "password_confirm": "S3curePassword!", "otp": ""},
                 follow=False,
             )
 
-        self.assertEqual(post_resp.status_code, 302)
-        self.assertEqual(post_resp["Location"], "/login/")
+        self.assertEqual(post_resp.status_code, 200)
+        self.assertEqual(post_resp.json(), {"ok": True})
         self.assertIsNone(cache.get(_user_cache_key("alice")))
 
         # Success email should be queued.
@@ -884,9 +871,8 @@ class PasswordResetFlowTests(TestCase):
             patch("core.views_auth.send_password_reset_success_email", autospec=True) as send_success_email_mock,
         ):
             first_post = client.post(
-                reverse("password-reset-confirm"),
+                reverse("api-password-reset-confirm") + f"?token={token}",
                 data={
-                    "token": token,
                     "password": "S3curePassword!",
                     "password_confirm": "S3curePassword!",
                     "otp": "",
@@ -894,9 +880,8 @@ class PasswordResetFlowTests(TestCase):
                 follow=False,
             )
             second_post = client.post(
-                reverse("password-reset-confirm"),
+                reverse("api-password-reset-confirm") + f"?token={token}",
                 data={
-                    "token": token,
                     "password": "DifferentS3curePassword!",
                     "password_confirm": "DifferentS3curePassword!",
                     "otp": "",
@@ -904,10 +889,8 @@ class PasswordResetFlowTests(TestCase):
                 follow=False,
             )
 
-        self.assertEqual(first_post.status_code, 302)
-        self.assertEqual(first_post["Location"], "/login/")
-        self.assertEqual(second_post.status_code, 302)
-        self.assertEqual(second_post["Location"], reverse("password-reset"))
+        self.assertEqual(first_post.status_code, 200)
+        self.assertEqual(second_post.status_code, 400)
         self.assertEqual(svc_client.user_mod.call_count, 1)
         self.assertEqual(pw_client.change_password.call_count, 1)
         send_success_email_mock.assert_called_once_with(username="alice", email="alice@example.com")
@@ -948,22 +931,20 @@ class PasswordResetFlowTests(TestCase):
             patch("core.views_auth._build_freeipa_client", autospec=True, return_value=pw_client),
             patch("core.views_auth.send_password_reset_success_email", autospec=True),
         ):
-            client.get(f'{reverse("password-reset-confirm")}?token={token}', follow=False)
+            client.get(f'{reverse("api-password-reset-confirm")}?token={token}', follow=False)
             first_post = client.post(
-                reverse("password-reset-confirm"),
+                reverse("api-password-reset-confirm") + f"?token={token}",
                 data={
-                    "token": token,
                     "password": "S3curePassword!",
                     "password_confirm": "S3curePassword!",
                     "otp": "",
                 },
                 follow=False,
             )
-            client.get(f'{reverse("password-reset-confirm")}?token={token}', follow=False)
+            client.get(f'{reverse("api-password-reset-confirm")}?token={token}', follow=False)
             second_post = client.post(
-                reverse("password-reset-confirm"),
+                reverse("api-password-reset-confirm") + f"?token={token}",
                 data={
-                    "token": token,
                     "password": "DifferentS3curePassword!",
                     "password_confirm": "DifferentS3curePassword!",
                     "otp": "",
@@ -971,14 +952,11 @@ class PasswordResetFlowTests(TestCase):
                 follow=False,
             )
 
-        self.assertEqual(first_post.status_code, 302)
-        self.assertEqual(first_post["Location"], reverse("login"))
-        self.assertEqual(second_post.status_code, 302)
-        self.assertEqual(second_post["Location"], reverse("password-reset"))
-        follow_response = client.get(second_post["Location"])
-        messages = [message.message for message in get_messages(follow_response.wsgi_request)]
-        self.assertIn("This password reset link is no longer valid. Please request a new one.", messages)
-        self.assertNotIn("Too many password reset attempts. Please try again later.", messages)
+        self.assertEqual(first_post.status_code, 200)
+        self.assertEqual(second_post.status_code, 400)
+        self.assertEqual(
+            second_post.json()["error"], "This password reset link is no longer valid. Please request a new one."
+        )
         self.assertEqual(svc_client.user_mod.call_count, 1)
         self.assertEqual(pw_client.change_password.call_count, 1)
 
@@ -1027,13 +1005,12 @@ class PasswordResetFlowTests(TestCase):
             patch("core.password_reset.queue_templated_email", autospec=True),
         ):
             post_resp = client.post(
-                reverse("password-reset-confirm"),
-                data={"token": token, "password": "S3curePassword!", "password_confirm": "S3curePassword!", "otp": ""},
+                reverse("api-password-reset-confirm") + f"?token={token}",
+                data={"password": "S3curePassword!", "password_confirm": "S3curePassword!", "otp": ""},
                 follow=False,
             )
 
-        self.assertEqual(post_resp.status_code, 302)
-        self.assertEqual(post_resp["Location"], "/login/")
+        self.assertEqual(post_resp.status_code, 200)
         invitation.refresh_from_db()
         self.assertIsNotNone(invitation.accepted_at)
         self.assertEqual(invitation.accepted_username, "alice")
@@ -1099,9 +1076,8 @@ class PasswordResetFlowTests(TestCase):
             patch("core.views_auth.send_password_reset_success_email", autospec=True),
         ):
             first_post = client.post(
-                reverse("password-reset-confirm"),
+                reverse("api-password-reset-confirm") + f"?token={token}",
                 data={
-                    "token": token,
                     "password": "S3curePassword!",
                     "password_confirm": "S3curePassword!",
                     "otp": "000000",
@@ -1109,17 +1085,16 @@ class PasswordResetFlowTests(TestCase):
                 follow=False,
             )
 
-            self.assertEqual(first_post.status_code, 200)
-            retry_token = first_post.context["token"]
+            self.assertEqual(first_post.status_code, 400)
+            retry_token = first_post.json()["token"]
             self.assertNotEqual(retry_token, token)
             retry_payload = read_password_reset_token(retry_token)
             self.assertEqual(retry_payload.get("i"), str(invitation.invitation_token))
             self.assertEqual(retry_payload.get("lpc"), refreshed_user.last_password_change)
 
             second_post = client.post(
-                reverse("password-reset-confirm"),
+                reverse("api-password-reset-confirm") + f"?token={retry_token}",
                 data={
-                    "token": retry_token,
                     "password": "S3curePassword!",
                     "password_confirm": "S3curePassword!",
                     "otp": "000000",
@@ -1127,8 +1102,7 @@ class PasswordResetFlowTests(TestCase):
                 follow=False,
             )
 
-        self.assertEqual(second_post.status_code, 302)
-        self.assertEqual(second_post["Location"], "/login/")
+        self.assertEqual(second_post.status_code, 200)
         invitation.refresh_from_db()
         self.assertIsNotNone(invitation.accepted_at)
         self.assertEqual(invitation.accepted_username, "alice")
@@ -1354,8 +1328,8 @@ class _ResetBackend:
 
 def _post_confirm(client: Client, token: str, *, otp: str = "", password: str = "S3curePassword!", ip: str = "198.51.100.50"):
     return client.post(
-        reverse("password-reset-confirm"),
-        data={"token": token, "password": password, "password_confirm": password, "otp": otp},
+        reverse("api-password-reset-confirm") + f"?token={quote(token)}",
+        data={"password": password, "password_confirm": password, "otp": otp},
         REMOTE_ADDR=ip,
         follow=False,
     )
@@ -1379,9 +1353,9 @@ class PasswordResetConfirmThrottleTests(TestCase):
                 # A new address each time: only the username can tie these together.
                 response = _post_confirm(client, token, otp="000000", ip=f"198.51.100.{60 + index}")
                 statuses.append(response.status_code)
-                token = response.context["token"]
+                token = response.json()["token"]
 
-        self.assertEqual(statuses, [200, 200, 429])
+        self.assertEqual(statuses, [400, 400, 429])
         self.assertEqual(backend.user_mod.call_count, 2)
         self.assertEqual(backend.change_password.call_count, 2)
 
@@ -1392,7 +1366,7 @@ class PasswordResetConfirmThrottleTests(TestCase):
         with find_patch, svc_patch, pw_patch:
             statuses = [_post_confirm(client, backend.token(name)).status_code for name in ("alice", "bob", "carol")]
 
-        self.assertEqual(statuses, [200, 200, 429])
+        self.assertEqual(statuses, [400, 400, 429])
         self.assertEqual(backend.user_mod.call_count, 2)
 
     @override_settings(AUTH_RATE_LIMIT_ACCOUNT_FAILURE_LIMIT=2, AUTH_RATE_LIMIT_PASSWORD_RESET_LIMIT=50)
@@ -1406,9 +1380,9 @@ class PasswordResetConfirmThrottleTests(TestCase):
             for index in range(3):
                 response = _post_confirm(client, token, otp="000000", ip=f"198.51.100.{70 + index}")
                 statuses.append(response.status_code)
-                token = response.context["token"]
+                token = response.json()["token"]
 
-        self.assertEqual(statuses, [200, 200, 429])
+        self.assertEqual(statuses, [400, 400, 429])
         self.assertEqual(backend.change_password.call_count, 2)
 
 
@@ -1423,16 +1397,15 @@ class PasswordResetConfirmFailureRecoveryTests(TestCase):
         find_patch, svc_patch, pw_patch = backend.patches()
         with find_patch, svc_patch, pw_patch, patch("core.views_auth.send_password_reset_success_email"):
             first = _post_confirm(client, token)
-            self.assertEqual(first.status_code, 200)
-            retry_token = first.context["token"]
+            self.assertEqual(first.status_code, 400)
+            retry_token = first.json()["token"]
             self.assertNotEqual(retry_token, token)
             if invitation:
                 self.assertEqual(read_password_reset_token(retry_token).get("i"), str(invitation.invitation_token))
 
             second = _post_confirm(client, retry_token)
 
-        self.assertEqual(second.status_code, 302)
-        self.assertEqual(second["Location"], "/login/")
+        self.assertEqual(second.status_code, 200)
         self.assertEqual(backend.change_password.call_count, 2)
 
     def test_policy_rejection_hands_back_a_usable_token(self) -> None:
@@ -1459,11 +1432,10 @@ class PasswordResetConfirmFailureRecoveryTests(TestCase):
         find_patch, svc_patch, pw_patch = backend.patches()
         with find_patch, svc_patch, pw_patch, patch("core.views_auth.send_password_reset_success_email"):
             first = _post_confirm(client, token)
-            second = _post_confirm(client, first.context["token"])
+            second = _post_confirm(client, first.json()["token"])
 
-        self.assertEqual(first.status_code, 200)
-        self.assertEqual(second.status_code, 302)
-        self.assertEqual(second["Location"], "/login/")
+        self.assertEqual(first.status_code, 400)
+        self.assertEqual(second.status_code, 200)
         self.assertEqual(backend.user_mod.call_count, 2)
 
     def test_password_below_the_freeipa_minimum_is_rejected_before_any_password_write(self) -> None:
@@ -1473,8 +1445,8 @@ class PasswordResetConfirmFailureRecoveryTests(TestCase):
         with find_patch, svc_patch, pw_patch:
             response = _post_confirm(client, backend.token("alice"), password="Sh0rt!7")
 
-        self.assertEqual(response.status_code, 200)
-        self.assertIn("password", response.context["form"].errors)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("password", response.json()["errors"])
         backend.user_mod.assert_not_called()
         backend.change_password.assert_not_called()
 
@@ -1487,8 +1459,8 @@ class PasswordResetConfirmFailureRecoveryTests(TestCase):
                 with find_patch, svc_patch, pw_patch:
                     response = _post_confirm(client, backend.token("alice"), password=weak)
 
-                self.assertEqual(response.status_code, 200)
-                self.assertIn("password", response.context["form"].errors)
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("password", response.json()["errors"])
                 backend.user_mod.assert_not_called()
                 backend.change_password.assert_not_called()
 
@@ -1504,8 +1476,9 @@ class PasswordResetIneligibleAccountTests(TestCase):
             patch("core.password_reset.FreeIPAUser.get", autospec=True, return_value=user),
             patch("core.password_reset.queue_templated_email", autospec=True) as queue_email_mock,
         ):
-            response = self.client.post(reverse("password-reset"), data={"username_or_email": identifier})
-        messages = [m.message for m in get_messages(self.client.get(response["Location"]).wsgi_request)]
+            # A fresh client per call: the flashed messages stay in its session until a page renders them.
+            response = Client().post(reverse("api-password-reset-request"), data={"username_or_email": identifier})
+        messages = [m.message for m in get_messages(response.wsgi_request)]
         return response, messages, queue_email_mock
 
     def test_admin_and_service_accounts_get_the_same_answer_as_unknown_ones_and_no_email(self) -> None:
@@ -1520,15 +1493,15 @@ class PasswordResetIneligibleAccountTests(TestCase):
                 with self.subTest(account=label, identifier=identifier):
                     response, messages, queue_email_mock = self._request_reset(identifier, user, by_email=by_email)
 
-                    self.assertEqual(response.status_code, 302)
-                    self.assertEqual(response["Location"], "/login/")
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(response.json(), {"ok": True})
                     self.assertEqual(messages, unknown_messages)
                     queue_email_mock.assert_not_called()
 
     def test_regular_accounts_still_get_the_email(self) -> None:
         response, _messages, queue_email_mock = self._request_reset("alice", _user("alice"))
 
-        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.status_code, 200)
         queue_email_mock.assert_called_once()
 
     def test_token_issued_before_the_account_became_ineligible_is_rejected(self) -> None:
@@ -1543,8 +1516,7 @@ class PasswordResetIneligibleAccountTests(TestCase):
         ):
             response = _post_confirm(Client(), token)
 
-        self.assertEqual(response.status_code, 302)
-        self.assertEqual(response["Location"], reverse("password-reset"))
+        self.assertEqual(response.status_code, 400)
         svc.user_mod.assert_not_called()
 
 
@@ -1555,7 +1527,7 @@ class PasswordResetIneligibleAccountTests(TestCase):
 )
 class PasswordResetRequestThrottleTests(TestCase):
     def _post(self, identifier: str, ip: str):
-        return self.client.post(reverse("password-reset"), data={"username_or_email": identifier}, REMOTE_ADDR=ip)
+        return self.client.post(reverse("api-password-reset-request"), data={"username_or_email": identifier}, REMOTE_ADDR=ip)
 
     def test_one_client_cannot_mail_many_accounts(self) -> None:
         users = {f"user{n}": _user(f"user{n}") for n in range(6)}
@@ -1565,7 +1537,7 @@ class PasswordResetRequestThrottleTests(TestCase):
         ):
             statuses = [self._post(name, "198.51.100.80").status_code for name in users]
 
-        self.assertEqual(statuses, [302] * 5 + [429])
+        self.assertEqual(statuses, [200] * 5 + [429])
         self.assertEqual(send_mock.call_count, 5)
 
     def test_one_account_cannot_be_mailed_without_limit_from_many_clients(self) -> None:
@@ -1587,6 +1559,6 @@ class PasswordResetRequestThrottleTests(TestCase):
         ):
             unknown = self._post("nobody", "198.51.100.99")
         self.assertEqual(responses[-1].status_code, unknown.status_code)
-        self.assertEqual(responses[-1]["Location"], unknown["Location"])
-        last_messages = [m.message for m in get_messages(self.client.get(responses[-1]["Location"]).wsgi_request)]
+        self.assertEqual(responses[-1].json(), unknown.json())
+        last_messages = [m.message for m in get_messages(responses[-1].wsgi_request)]
         self.assertIn("If an account exists for that username/email, a password reset email has been sent.", last_messages)

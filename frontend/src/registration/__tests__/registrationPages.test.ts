@@ -1,119 +1,227 @@
-import { mount } from "@vue/test-utils";
-import { describe, expect, it } from "vitest";
+import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import RegistrationActivatePage from "../RegistrationActivatePage.vue";
 import RegistrationConfirmPage from "../RegistrationConfirmPage.vue";
 import RegistrationPage from "../RegistrationPage.vue";
 import type { RegisterActivateBootstrap, RegisterConfirmBootstrap, RegisterPageBootstrap } from "../types";
 
+function field(name: string, widget: string, value = "", extra: Record<string, unknown> = {}) {
+  return { name, id: `id_${name}`, widget, value, required: true, disabled: false, errors: [], attrs: {}, ...extra };
+}
+
+function apiForm(...fields: ReturnType<typeof field>[]) {
+  return { is_bound: false, non_field_errors: [], fields };
+}
+
+type Reply = { body: object; status?: number };
+
+function stubApi(...replies: Reply[]): ReturnType<typeof vi.fn> {
+  const queue = [...replies];
+  const fetchMock = vi.fn(async () => {
+    const reply = queue.shift()!;
+    return new Response(JSON.stringify(reply.body), { status: reply.status ?? 200 });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+function stubLocation(search = ""): { assign: ReturnType<typeof vi.fn>; reload: ReturnType<typeof vi.fn> } {
+  const assign = vi.fn();
+  const reload = vi.fn();
+  vi.stubGlobal("location", { ...window.location, search, assign, reload });
+  return { assign, reload };
+}
+
+function postedBody(fetchMock: ReturnType<typeof vi.fn>, call: number): Record<string, unknown> {
+  return JSON.parse((fetchMock.mock.calls[call][1] as RequestInit).body as string);
+}
+
+const registerBootstrap: RegisterPageBootstrap = {
+  apiUrl: "/api/v1/auth/register",
+  loginUrl: "/login/",
+  registerUrl: "/register/",
+  confirmUrl: "/register/confirm/",
+  csrfToken: "page-csrf",
+};
+
+const registerForm = apiForm(
+  field("username", "text", "", { attrs: { autocomplete: "username" } }),
+  field("first_name", "text"),
+  field("last_name", "text"),
+  field("email", "email", "", { attrs: { autocomplete: "email" } }),
+  field("over_16", "checkbox", "on", { checked: false }),
+  field("invitation_token", "hidden", "invite-token", { required: false }),
+);
+
 describe("registration pages", () => {
-  it("renders the register page from a data-only payload", () => {
-    const bootstrap: RegisterPageBootstrap = {
-      loginUrl: "/login/",
-      registerUrl: "/register/?invite=invite-token",
-      submitUrl: "/register/",
-      payload: {
-        registrationOpen: true,
-        form: {
-          isBound: false,
-          nonFieldErrors: [],
-          fields: [
-            { name: "username", id: "id_username", widget: "text", value: "", required: true, disabled: false, errors: [], attrs: { autocomplete: "username" } },
-            { name: "first_name", id: "id_first_name", widget: "text", value: "", required: true, disabled: false, errors: [], attrs: { autocomplete: "given-name" } },
-            { name: "last_name", id: "id_last_name", widget: "text", value: "", required: true, disabled: false, errors: [], attrs: { autocomplete: "family-name" } },
-            { name: "email", id: "id_email", widget: "email", value: "", required: true, disabled: false, errors: [], attrs: { autocomplete: "email" } },
-            { name: "over_16", id: "id_over_16", widget: "checkbox", value: "on", checked: false, required: true, disabled: false, errors: [], attrs: {} },
-            { name: "invitation_token", id: "id_invitation_token", widget: "hidden", value: "invite-token", required: false, disabled: false, errors: [], attrs: {} },
-          ],
-        },
-      },
-    };
+  enableAutoUnmount(afterEach);
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
 
-    const wrapper = mount(RegistrationPage, { props: { bootstrap } });
+  it("loads the register form with the invitation and keeps it on the tab links", async () => {
+    const fetchMock = stubApi({ body: { registration_open: true, form: registerForm } });
+    stubLocation("?invite=invite-token");
+    const wrapper = mount(RegistrationPage, { props: { bootstrap: registerBootstrap } });
+    await flushPromises();
 
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/v1/auth/register?invite=invite-token");
     expect(wrapper.text()).toContain("Step 1 of 3: Account details");
-    expect(wrapper.find('form[action="/register/"]').exists()).toBe(true);
-    expect(wrapper.find('a[href="/login/"]').text()).toContain("Login");
-    expect(wrapper.find('a[href="/register/?invite=invite-token"]').text()).toContain("Register");
+    expect(wrapper.get('a[href="/login/?invite=invite-token"]').text()).toContain("Login");
+    expect(wrapper.get('a[href="/register/?invite=invite-token"]').text()).toContain("Register");
     expect(wrapper.get("#id_email").attributes("autocomplete")).toBe("email");
   });
 
-  it("keeps an incomplete registration on the page and shows what is missing", () => {
-    const bootstrap: RegisterPageBootstrap = {
-      loginUrl: "/login/",
-      registerUrl: "/register/",
-      submitUrl: "/register/",
-      payload: {
-        registrationOpen: true,
-        form: {
-          isBound: false,
-          nonFieldErrors: [],
-          fields: [{ name: "username", id: "id_username", widget: "text", value: "", required: true, disabled: false, errors: [], attrs: {} }],
-        },
-      },
-    };
-    const wrapper = mount(RegistrationPage, { props: { bootstrap }, attachTo: document.body });
-    const formElement = wrapper.get("form").element;
+  it("posts the registration, with the checkbox as a boolean, and goes to the confirm page", async () => {
+    const fetchMock = stubApi(
+      { body: { registration_open: true, form: registerForm } },
+      { body: { ok: true, username: "alice" } },
+    );
+    const { assign } = stubLocation();
+    const wrapper = mount(RegistrationPage, { props: { bootstrap: registerBootstrap } });
+    await flushPromises();
 
-    const submit = new Event("submit", { cancelable: true });
-    formElement.dispatchEvent(submit);
+    await wrapper.get("#id_username").setValue("alice");
+    await wrapper.get("#id_first_name").setValue("Alice");
+    await wrapper.get("#id_last_name").setValue("Smith");
+    await wrapper.get("#id_email").setValue("alice@example.test");
+    await wrapper.get("#id_over_16").setValue(true);
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
 
-    expect(submit.defaultPrevented).toBe(true);
-    expect(formElement.classList).toContain("was-validated");
-    wrapper.unmount();
+    expect(postedBody(fetchMock, 1)).toEqual({
+      username: "alice",
+      first_name: "Alice",
+      last_name: "Smith",
+      email: "alice@example.test",
+      over_16: true,
+      invitation_token: "invite-token",
+    });
+    expect(assign).toHaveBeenCalledWith("/register/confirm/?username=alice");
   });
 
-  it("renders the confirm page from a data-only payload", () => {
-    const bootstrap: RegisterConfirmBootstrap = {
-      submitUrl: "/register/confirm/?username=alice",
-      loginUrl: "/login/",
-      payload: {
-        username: "alice",
-        form: {
-          isBound: false,
-          nonFieldErrors: [],
-          fields: [
-            { name: "username", id: "id_username", widget: "hidden", value: "alice", required: true, disabled: false, errors: [], attrs: {} },
-          ],
-        },
-      },
-    };
+  it("keeps an incomplete registration on the page and shows what is missing", async () => {
+    const fetchMock = stubApi({ body: { registration_open: true, form: registerForm } });
+    const { assign } = stubLocation();
+    const wrapper = mount(RegistrationPage, { props: { bootstrap: registerBootstrap }, attachTo: document.body });
+    await flushPromises();
 
-    const wrapper = mount(RegistrationConfirmPage, { props: { bootstrap } });
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
 
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(wrapper.get("form").classes()).toContain("was-validated");
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it("shows the server's rejection of a registration", async () => {
+    stubApi(
+      { body: { registration_open: true, form: registerForm } },
+      { body: { ok: false, errors: { username: ["Already taken."], __all__: ["Too many registration attempts."] } }, status: 429 },
+    );
+    const { assign } = stubLocation();
+    const wrapper = mount(RegistrationPage, { props: { bootstrap: registerBootstrap }, attachTo: document.body });
+    await flushPromises();
+    for (const [id, value] of [["#id_username", "alice"], ["#id_first_name", "A"], ["#id_last_name", "S"], ["#id_email", "a@example.test"]]) {
+      await wrapper.get(id).setValue(value);
+    }
+    await wrapper.get("#id_over_16").setValue(true);
+
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("Already taken.");
+    expect(wrapper.text()).toContain("Too many registration attempts.");
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it("says registration is closed instead of showing the form", async () => {
+    stubApi({ body: { registration_open: false, form: registerForm } });
+    stubLocation();
+    const wrapper = mount(RegistrationPage, { props: { bootstrap: registerBootstrap } });
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("Registration is closed at the moment.");
+    expect(wrapper.find("form").exists()).toBe(false);
+  });
+
+  const confirmBootstrap: RegisterConfirmBootstrap = { apiUrl: "/api/v1/auth/register/confirm", loginUrl: "/login/", csrfToken: "page-csrf" };
+
+  it("loads the confirm page for the username and reloads after a resend", async () => {
+    const fetchMock = stubApi(
+      { body: { username: "alice", form: apiForm(field("username", "hidden", "alice")) } },
+      { body: { ok: true } },
+    );
+    const { reload } = stubLocation("?username=alice");
+    const wrapper = mount(RegistrationConfirmPage, { props: { bootstrap: confirmBootstrap } });
+    await flushPromises();
+
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/v1/auth/register/confirm?username=alice");
     expect(wrapper.text()).toContain("Step 2 of 3: Verify your email");
     expect(wrapper.text()).toContain("We created the account for alice.");
-    expect(wrapper.find('form[action="/register/confirm/?username=alice"]').exists()).toBe(true);
-    expect(wrapper.find('a[href="/login/"]').text()).toContain("Back to login");
+
+    await wrapper.get("button").trigger("click");
+    await flushPromises();
+
+    expect(fetchMock.mock.calls[1][0]).toBe("/api/v1/auth/register/confirm?username=alice");
+    expect(postedBody(fetchMock, 1)).toEqual({ username: "alice" });
+    expect(reload).toHaveBeenCalled();
   });
 
-  it("renders the activate page from a data-only payload", () => {
-    const bootstrap: RegisterActivateBootstrap = {
-      submitUrl: "/register/activate/?token=abc",
-      startOverUrl: "/register/",
-      payload: {
-        username: "alice",
-        form: {
-          isBound: false,
-          nonFieldErrors: [],
-          fields: [
-            { name: "password", id: "id_password", widget: "password", value: "", required: true, disabled: false, errors: [], attrs: { autocomplete: "new-password" } },
-            { name: "password_confirm", id: "id_password_confirm", widget: "password", value: "", required: true, disabled: false, errors: [], attrs: { autocomplete: "new-password" } },
-          ],
-        },
-      },
-    };
+  it("shows a refused resend without reloading", async () => {
+    stubApi(
+      { body: { username: "alice", form: apiForm(field("username", "hidden", "alice")) } },
+      { body: { ok: false, error: "Too many resend attempts. Please try again later." }, status: 429 },
+    );
+    const { reload } = stubLocation("?username=alice");
+    const wrapper = mount(RegistrationConfirmPage, { props: { bootstrap: confirmBootstrap } });
+    await flushPromises();
 
-    const wrapper = mount(RegistrationActivatePage, { props: { bootstrap } });
+    await wrapper.get("button").trigger("click");
+    await flushPromises();
 
+    expect(wrapper.text()).toContain("Too many resend attempts.");
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  const activateBootstrap: RegisterActivateBootstrap = {
+    apiUrl: "/api/v1/auth/register/activate",
+    loginUrl: "/login/",
+    startOverUrl: "/register/",
+    csrfToken: "page-csrf",
+  };
+
+  it("activates the account with the link's token and goes to login", async () => {
+    const fetchMock = stubApi(
+      { body: { username: "alice", form: apiForm(field("password", "password"), field("password_confirm", "password")) } },
+      { body: { ok: true } },
+    );
+    const { assign } = stubLocation("?token=abc");
+    const wrapper = mount(RegistrationActivatePage, { props: { bootstrap: activateBootstrap } });
+    await flushPromises();
+
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/v1/auth/register/activate?token=abc");
     expect(wrapper.text()).toContain("Step 3 of 3: Choose a password");
     expect(wrapper.text()).toContain("Hello alice.");
-    expect(wrapper.find('form[action="/register/activate/?token=abc"]').exists()).toBe(true);
-    expect(wrapper.find('a[href="/register/"]').text()).toContain("Start over");
-    expect(wrapper.get("#id_password").attributes("autocomplete")).toBe("new-password");
 
-    const submit = new Event("submit", { cancelable: true });
-    wrapper.get("form").element.dispatchEvent(submit);
-    expect(submit.defaultPrevented).toBe(true);
+    await wrapper.get("#id_password").setValue("pw");
+    await wrapper.get("#id_password_confirm").setValue("pw");
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(fetchMock.mock.calls[1][0]).toBe("/api/v1/auth/register/activate?token=abc");
+    expect(postedBody(fetchMock, 1)).toEqual({ password: "pw", password_confirm: "pw" });
+    expect(assign).toHaveBeenCalledWith("/login/");
+  });
+
+  it("explains a refused activation link and offers to start over", async () => {
+    stubApi({ body: { ok: false, error: "This token is no longer valid, please register again." }, status: 400 });
+    stubLocation("?token=old");
+    const wrapper = mount(RegistrationActivatePage, { props: { bootstrap: activateBootstrap } });
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("This token is no longer valid");
+    expect(wrapper.get('a[href="/register/"]').text()).toContain("Start over");
   });
 });

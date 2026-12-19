@@ -185,7 +185,7 @@ class PasswordGuessBudgetTests(TestCase):
             build_client.return_value.change_password.side_effect = exceptions.PWChangeInvalidPassword("bad", 400)
             for index in range(1, 4):
                 Client().post(
-                    reverse("password-expired"),
+                    reverse("api-password-expired"),
                     data={
                         "username": "alice",
                         "current_password": "guess",

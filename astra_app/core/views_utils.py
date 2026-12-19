@@ -13,8 +13,9 @@ from urllib.parse import urlencode
 from django.conf import settings
 from django.contrib import messages
 from django.http import HttpRequest, HttpResponse, JsonResponse
-from django.shortcuts import redirect
+from django.shortcuts import redirect, render
 from django.urls import reverse
+from django.views.decorators.http import require_safe
 
 from core.agreements import get_agreement_for_user, has_enabled_agreements
 from core.country_codes import country_code_status_from_user_data
@@ -140,6 +141,31 @@ def json_methods_only[**P](*methods: str) -> Callable[[Callable[P, HttpResponse]
 
 json_get_only = json_methods_only("GET")
 json_post_only = json_methods_only("POST")
+
+
+def json_anonymous_only[**P](view_func: Callable[P, HttpResponse]) -> Callable[P, HttpResponse]:
+    """Refuse a signed-in visitor: the anonymous auth flows (reset, registration) only exist before login."""
+
+    @wraps(view_func)
+    def _wrapped(*args: P.args, **kwargs: P.kwargs) -> HttpResponse:
+        request = args[0]
+        if isinstance(request, HttpRequest) and request.user.is_authenticated:
+            return json_error("You are already signed in.", status=403)
+        return view_func(*args, **kwargs)
+
+    return _wrapped
+
+
+def anonymous_shell_view(template_name: str) -> Callable[[HttpRequest], HttpResponse]:
+    """A GET-only Vue shell page for an anonymous flow; the page fetches its data from its /api/v1 endpoint."""
+
+    @require_safe
+    def view(request: HttpRequest) -> HttpResponse:
+        if request.user.is_authenticated:
+            return redirect("home")
+        return render(request, template_name)
+
+    return view
 
 
 def request_data(request: HttpRequest) -> Mapping[str, object]:

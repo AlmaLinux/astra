@@ -3,7 +3,6 @@ import logging
 import secrets
 from functools import partial
 from typing import cast, override
-from urllib.parse import quote
 
 import requests
 from django.conf import settings
@@ -12,8 +11,8 @@ from django.contrib.auth import views as auth_views
 from django.contrib.auth.models import User
 from django.core import signing
 from django.forms.forms import NON_FIELD_ERRORS
-from django.http import HttpRequest, HttpResponse
-from django.shortcuts import redirect, render
+from django.http import HttpRequest, HttpResponse, JsonResponse
+from django.shortcuts import redirect
 from django.urls import reverse
 from django.utils import timezone
 from python_freeipa import exceptions
@@ -32,7 +31,7 @@ from core.auth_throttle import (
     record_password_failure,
     set_device_cookie,
 )
-from core.form_payloads import TEXT_INPUT_ATTRS, form_field_payload, form_payload
+from core.form_payloads import TEXT_INPUT_ATTRS, form_errors, form_errors_response, form_field_payload, form_payload
 from core.freeipa.circuit_breaker import FREEIPA_AVAILABILITY_ERRORS
 from core.freeipa.client import (
     _build_freeipa_client,
@@ -45,7 +44,15 @@ from core.freeipa.utils import _invalidate_user_cache
 from core.logging_extras import auth_log_extra
 from core.rate_limit import allow_request, claim_once, release_claim, request_client_ip
 from core.tokens import make_password_reset_token, read_password_reset_token
-from core.views_utils import MSG_SERVICE_UNAVAILABLE, _normalize_str, get_username
+from core.views_utils import (
+    MSG_SERVICE_UNAVAILABLE,
+    _normalize_str,
+    get_username,
+    json_anonymous_only,
+    json_error,
+    json_methods_only,
+    request_data,
+)
 
 from .forms_auth import (
     ExpiredPasswordChangeForm,
@@ -76,135 +83,21 @@ def _serialize_auth_recovery_form(
     return payload
 
 
-def _build_password_reset_request_payload(*, form: PasswordResetRequestForm) -> dict[str, object]:
-    return {"form": _serialize_auth_recovery_form(form=form)}
-
-
-def _build_password_reset_confirm_payload(
-    *,
-    username: str,
-    has_otp: bool,
-    form: PasswordResetSetForm,
-) -> dict[str, object]:
-    return {
-        "username": username,
-        "has_otp": has_otp,
-        "form": _serialize_auth_recovery_form(form=form, exclude_hidden_fields=True),
-    }
-
-
-def _build_password_expired_payload(*, form: ExpiredPasswordChangeForm) -> dict[str, object]:
-    return {"form": _serialize_auth_recovery_form(form=form)}
-
-
-def _build_otp_sync_payload(*, form: SyncTokenForm) -> dict[str, object]:
-    return {"form": _serialize_auth_recovery_form(form=form)}
-
-
-def _render_password_reset_request_page(
-    request: HttpRequest,
-    *,
-    form: PasswordResetRequestForm,
-    status: int = 200,
-) -> HttpResponse:
-    return render(
-        request,
-        "core/password_reset_request.html",
-        {
-            "form": form,
-            "auth_recovery_password_reset_submit_url": reverse("password-reset"),
-            "auth_recovery_password_reset_login_url": reverse("login"),
-            "auth_recovery_password_reset_initial_payload": _build_password_reset_request_payload(form=form),
-        },
-        status=status,
-    )
-
-
-def _password_reset_confirm_submit_url(*, token_string: str) -> str:
-    return f'{reverse("password-reset-confirm")}?token={quote(token_string)}'
-
-
-def _render_password_reset_confirm_page(
-    request: HttpRequest,
-    *,
-    username: str,
-    token_string: str,
-    has_otp: bool,
-    form: PasswordResetSetForm,
-    status: int = 200,
-) -> HttpResponse:
-    return render(
-        request,
-        "core/password_reset_confirm.html",
-        {
-            "form": form,
-            "username": username,
-            "token": token_string,
-            "auth_recovery_password_reset_confirm_submit_url": _password_reset_confirm_submit_url(token_string=token_string),
-            "auth_recovery_password_reset_confirm_login_url": reverse("login"),
-            "auth_recovery_password_reset_confirm_token": token_string,
-            "auth_recovery_password_reset_confirm_initial_payload": _build_password_reset_confirm_payload(
-                username=username, has_otp=has_otp, form=form
-            ),
-        },
-        status=status,
-    )
-
-
-def _render_password_expired_page(
-    request: HttpRequest,
-    *,
-    form: ExpiredPasswordChangeForm,
-    status: int = 200,
-) -> HttpResponse:
-    return render(
-        request,
-        "core/password_expired.html",
-        {
-            "form": form,
-            "auth_recovery_password_expired_submit_url": reverse("password-expired"),
-            "auth_recovery_password_expired_login_url": reverse("login"),
-            "auth_recovery_password_expired_initial_payload": _build_password_expired_payload(form=form),
-        },
-        status=status,
-    )
-
-
-def _render_otp_sync_page(
-    request: HttpRequest,
-    *,
-    form: SyncTokenForm,
-    status: int = 200,
-) -> HttpResponse:
-    return render(
-        request,
-        "core/sync_token.html",
-        {
-            "form": form,
-            "auth_recovery_otp_sync_submit_url": reverse("otp-sync"),
-            "auth_recovery_otp_sync_login_url": reverse("login"),
-            "auth_recovery_otp_sync_initial_payload": _build_otp_sync_payload(form=form),
-        },
-        status=status,
-    )
-
-
-def _load_password_reset_confirm_state(
-    token_string: str,
-) -> tuple[dict[str, object] | None, tuple[int, str] | None]:
+def _load_password_reset_confirm_state(token_string: str) -> dict[str, object] | JsonResponse:
+    """The verified link's details, or the JSON error that rejects it."""
     normalized_token = _normalize_str(token_string)
     if not normalized_token:
         logger.warning("Password reset confirm rejected: missing token")
-        return None, (400, "No token provided.")
+        return json_error("No token provided.", status=400)
 
     try:
         token = read_password_reset_token(normalized_token)
     except signing.SignatureExpired:
         logger.warning("Password reset confirm rejected: token expired")
-        return None, (400, "This password reset link has expired. Please request a new one.")
+        return json_error("This password reset link has expired. Please request a new one.", status=400)
     except signing.BadSignature:
         logger.warning("Password reset confirm rejected: invalid token signature")
-        return None, (400, "This password reset link is invalid. Please request a new one.")
+        return json_error("This password reset link is invalid. Please request a new one.", status=400)
 
     username = _normalize_str(token.get("u"))
     token_email = _normalize_str(token.get("e")).lower()
@@ -220,7 +113,7 @@ def _load_password_reset_confirm_state(
             "Password reset confirm rejected: token missing username token_email=%s",
             token_email,
         )
-        return None, (400, "This password reset link is invalid. Please request a new one.")
+        return json_error("This password reset link is invalid. Please request a new one.", status=400)
 
     user = find_user_for_password_reset(username)
     if user is None:
@@ -229,7 +122,7 @@ def _load_password_reset_confirm_state(
             username,
             token_email,
         )
-        return None, (400, "This password reset link is invalid. Please request a new one.")
+        return json_error("This password reset link is invalid. Please request a new one.", status=400)
 
     user_email = _normalize_str(user.email).lower()
     if token_email and user_email and token_email != user_email:
@@ -239,7 +132,7 @@ def _load_password_reset_confirm_state(
             token_email,
             user_email,
         )
-        return None, (400, "This password reset link is no longer valid. Please request a new one.")
+        return json_error("This password reset link is no longer valid. Please request a new one.", status=400)
 
     user_lpc = normalize_last_password_change(user.last_password_change)
     if token_lpc != user_lpc:
@@ -252,7 +145,10 @@ def _load_password_reset_confirm_state(
             token_lpc,
             user_lpc,
         )
-        return None, (400, "Your password has changed since you requested this link. Please request a new password reset email.")
+        return json_error(
+            "Your password has changed since you requested this link. Please request a new password reset email.",
+            status=400,
+        )
 
     try:
         has_otp = bool(FreeIPAUser.otp_tokens(username))
@@ -265,7 +161,7 @@ def _load_password_reset_confirm_state(
         "username": username,
         "user_email": user_email,
         "has_otp": has_otp,
-    }, None
+    }
 
 
 _PASSWORD_RESET_THROTTLED_MESSAGE = "Too many password reset attempts. Please try again later."
@@ -499,26 +395,26 @@ class FreeIPALoginView(auth_views.LoginView):
         return response
 
 
-def password_reset_request(request: HttpRequest) -> HttpResponse:
-    if request.user.is_authenticated:
-        return redirect("home")
+@json_methods_only("GET", "POST")
+@json_anonymous_only
+def password_reset_request_api(request: HttpRequest) -> HttpResponse:
+    if request.method == "GET":
+        return JsonResponse({"form": _serialize_auth_recovery_form(form=PasswordResetRequestForm())})
 
-    form = PasswordResetRequestForm(request.POST or None)
-    if request.method == "POST":
-        # Keyed on the client alone: a per-identifier key would give one client a fresh budget per
-        # account it names, each costing FreeIPA lookups and a mail.
-        if _password_reset_budget_spent(
-            request,
-            scope="auth.password_reset_request",
-            key_parts=[request_client_ip(request)],
-            subject=_normalize_str(request.POST.get("username_or_email")).lower(),
-        ) or freeipa_cost_budget_error(
-            request, endpoint="password-reset", message=_PASSWORD_RESET_THROTTLED_MESSAGE
-        ):
-            form.add_error(None, _PASSWORD_RESET_THROTTLED_MESSAGE)
-            return _render_password_reset_request_page(request, form=form, status=429)
+    data = request_data(request)
+    form = PasswordResetRequestForm(data)
+    # Keyed on the client alone: a per-identifier key would give one client a fresh budget per
+    # account it names, each costing FreeIPA lookups and a mail.
+    if _password_reset_budget_spent(
+        request,
+        scope="auth.password_reset_request",
+        key_parts=[request_client_ip(request)],
+        subject=_normalize_str(data.get("username_or_email")).lower(),
+    ) or freeipa_cost_budget_error(request, endpoint="password-reset", message=_PASSWORD_RESET_THROTTLED_MESSAGE):
+        form.add_error(None, _PASSWORD_RESET_THROTTLED_MESSAGE)
+        return form_errors_response(form, status=429)
 
-    if request.method == "POST" and form.is_valid():
+    if form.is_valid():
         identifier = form.cleaned_data["username_or_email"]
         user = find_user_for_password_reset(identifier)
         if user is not None:
@@ -564,29 +460,27 @@ def password_reset_request(request: HttpRequest) -> HttpResponse:
             request,
             "If an account exists for that username/email, a password reset email has been sent.",
         )
-        return redirect("login")
+        return JsonResponse({"ok": True})
 
-    return _render_password_reset_request_page(request, form=form)
+    return form_errors_response(form)
 
 
-def password_reset_confirm(request: HttpRequest) -> HttpResponse:
-    if request.user.is_authenticated:
-        return redirect("home")
+def _password_reset_confirm_rejection(form: PasswordResetSetForm, *, token_string: str, status: int = 400) -> JsonResponse:
+    """A form rejection that also hands back the link to retry with, since a failed attempt may have replaced it."""
+    return JsonResponse({"ok": False, "errors": form_errors(form), "token": token_string}, status=status)
 
-    token_string = _normalize_str(request.POST.get("token") or request.GET.get("token"))
+
+@json_methods_only("GET", "POST")
+@json_anonymous_only
+def password_reset_confirm_api(request: HttpRequest) -> HttpResponse:
+    token_string = _normalize_str(request.GET.get("token"))
     rate_limit_error = _password_reset_confirm_rate_limit_error(request, token_string=token_string)
     if rate_limit_error is not None:
-        messages.warning(request, rate_limit_error[1])
-        return redirect("password-reset")
+        return json_error(rate_limit_error[1], status=rate_limit_error[0])
 
-    state, error = _load_password_reset_confirm_state(token_string)
-    if error is not None:
-        messages.warning(request, error[1])
-        return redirect("login" if error[1] == "No token provided." else "password-reset")
-
-    if state is None:
-        messages.warning(request, "This password reset link is invalid. Please request a new one.")
-        return redirect("password-reset")
+    state = _load_password_reset_confirm_state(token_string)
+    if isinstance(state, JsonResponse):
+        return state
 
     token = cast(dict[str, object], state["token"])
     username = str(state["username"])
@@ -603,35 +497,31 @@ def password_reset_confirm(request: HttpRequest) -> HttpResponse:
     has_otp = bool(state["has_otp"])
 
     form = PasswordResetSetForm(
-        request.POST or None,
+        request_data(request) if request.method == "POST" else None,
         require_otp=has_otp,
         password_user=User(username=username, email=user_email),
     )
-    if request.method == "POST" and form.is_valid():
+    if request.method == "GET":
+        return JsonResponse(
+            {
+                "username": username,
+                "has_otp": has_otp,
+                "form": _serialize_auth_recovery_form(form=form, exclude_hidden_fields=True),
+            }
+        )
+
+    if form.is_valid():
         new_password = form.cleaned_data["password"]
         otp = _normalize_str(form.cleaned_data.get("otp")) or None
 
         if has_otp and not otp:
             form.add_error("otp", "One-Time Password is required for this account.")
-            return _render_password_reset_confirm_page(
-                request,
-                username=username,
-                token_string=token_string,
-                has_otp=has_otp,
-                form=form,
-            )
+            return _password_reset_confirm_rejection(form, token_string=token_string)
 
         post_error = _password_reset_confirm_post_error(request, username=username, has_otp=has_otp)
         if post_error is not None:
             form.add_error(None, post_error[1])
-            return _render_password_reset_confirm_page(
-                request,
-                username=username,
-                token_string=token_string,
-                has_otp=has_otp,
-                form=form,
-                status=post_error[0],
-            )
+            return _password_reset_confirm_rejection(form, token_string=token_string, status=post_error[0])
 
         # FreeIPA can only check the OTP together with a known password, and the user's own is
         # unknown here. So set a random temporary password first, then use the user's
@@ -646,8 +536,7 @@ def password_reset_confirm(request: HttpRequest) -> HttpResponse:
                 "Password reset confirm rejected: token already used username=%s",
                 username,
             )
-            messages.warning(request, "This password reset link is no longer valid. Please request a new one.")
-            return redirect("password-reset")
+            return json_error("This password reset link is no longer valid. Please request a new one.", status=400)
 
         try:
             _with_freeipa_service_client_retry(
@@ -724,7 +613,7 @@ def password_reset_confirm(request: HttpRequest) -> HttpResponse:
                 )
             messages.success(request, "Password updated. Please log in.")
             logger.info("Password reset confirm completed username=%s", username)
-            return redirect("login")
+            return JsonResponse({"ok": True})
 
         # Every failure above may have replaced the password with the temp one, which moves the
         # stamp the link is bound to; hand back a link that still works for the retry.
@@ -735,29 +624,25 @@ def password_reset_confirm(request: HttpRequest) -> HttpResponse:
             token_claim_key=token_claim_key,
         )
 
-    return _render_password_reset_confirm_page(
-        request,
-        username=username,
-        token_string=token_string,
-        has_otp=has_otp,
-        form=form,
-    )
+    return _password_reset_confirm_rejection(form, token_string=token_string)
 
 
-def password_expired(request: HttpRequest) -> HttpResponse:
-    """Password-expired landing + change-password form.
+@json_methods_only("GET", "POST")
+@json_anonymous_only
+def password_expired_api(request: HttpRequest) -> HttpResponse:
+    """Change-password form for an expired password.
 
     FreeIPA often requires a password change when the password is expired.
     This uses python-freeipa's `change_password` endpoint (does not require an authenticated session).
     """
 
-    if request.user.is_authenticated:
-        return redirect("home")
+    if request.method == "GET":
+        initial_username = request.session.get("_freeipa_pwexp_username")
+        form = ExpiredPasswordChangeForm(initial={"username": initial_username} if initial_username else None)
+        return JsonResponse({"form": _serialize_auth_recovery_form(form=form)})
 
-    initial_username = request.session.get("_freeipa_pwexp_username")
-
-    form = ExpiredPasswordChangeForm(request.POST or None, initial={"username": initial_username} if initial_username else None)
-    if request.method == "POST" and form.is_valid():
+    form = ExpiredPasswordChangeForm(request_data(request))
+    if form.is_valid():
         username = form.cleaned_data["username"]
         current_password = form.cleaned_data["current_password"]
         otp = _normalize_str(form.cleaned_data.get("otp")) or None
@@ -768,23 +653,23 @@ def password_expired(request: HttpRequest) -> HttpResponse:
         )
         if cost_error is not None:
             form.add_error(None, cost_error[1])
-            return _render_password_expired_page(request, form=form, status=cost_error[0])
+            return form_errors_response(form, status=cost_error[0])
 
         username = canonical_login_uid(username)
         if username is None:
             record_client_failure(request)
             form.add_error("current_password", "Current password is incorrect.")
-            return _render_password_expired_page(request, form=form)
+            return form_errors_response(form)
 
         rate_limit_error = password_guess_rate_limit_error(
             request,
             uid=username,
-            endpoint=request.resolver_match.view_name if request.resolver_match is not None else "password-expired",
+            endpoint="password-expired",
             message="Too many password change attempts. Please try again later.",
         )
         if rate_limit_error is not None:
             form.add_error(None, rate_limit_error[1])
-            return _render_password_expired_page(request, form=form, status=rate_limit_error[0])
+            return form_errors_response(form, status=rate_limit_error[0])
 
         try:
             client = _build_freeipa_client()
@@ -796,7 +681,7 @@ def password_expired(request: HttpRequest) -> HttpResponse:
             request.session.pop("_freeipa_pwexp_username", None)
 
             messages.success(request, "Password changed. Please log in.")
-            return redirect("login")
+            return JsonResponse({"ok": True})
         except exceptions.PWChangePolicyError as e:
             logger.debug("password_expired: policy error username=%s error=%s", username, e)
             form.add_error(None, "Password change rejected by policy. Please choose a stronger password.")
@@ -843,10 +728,12 @@ def password_expired(request: HttpRequest) -> HttpResponse:
             else:
                 form.add_error(None, "Unable to change password due to an internal error.")
 
-    return _render_password_expired_page(request, form=form)
+    return form_errors_response(form)
 
 
-def otp_sync(request: HttpRequest) -> HttpResponse:
+@json_methods_only("GET", "POST")
+@json_anonymous_only
+def otp_sync_api(request: HttpRequest) -> HttpResponse:
     """Noggin-style OTP sync.
 
     This is intentionally *not* behind login: users may need it when their
@@ -857,12 +744,11 @@ def otp_sync(request: HttpRequest) -> HttpResponse:
     with form data: user, password, first_code, second_code, token (optional).
     """
 
-    if request.user.is_authenticated:
-        return redirect("home")
+    if request.method == "GET":
+        return JsonResponse({"form": _serialize_auth_recovery_form(form=SyncTokenForm())})
 
-    form = SyncTokenForm(request.POST or None)
-
-    if request.method == "POST" and form.is_valid():
+    form = SyncTokenForm(request_data(request))
+    if form.is_valid():
         username = form.cleaned_data["username"]
         password = form.cleaned_data["password"]
         first_code = form.cleaned_data["first_code"]
@@ -874,23 +760,23 @@ def otp_sync(request: HttpRequest) -> HttpResponse:
         )
         if cost_error is not None:
             form.add_error(None, cost_error[1])
-            return _render_otp_sync_page(request, form=form, status=cost_error[0])
+            return form_errors_response(form, status=cost_error[0])
 
         username = canonical_login_uid(username)
         if username is None:
             record_client_failure(request)
             form.add_error(None, "The username, password or token codes are not correct.")
-            return _render_otp_sync_page(request, form=form)
+            return form_errors_response(form)
 
         rate_limit_error = password_guess_rate_limit_error(
             request,
             uid=username,
-            endpoint=request.resolver_match.view_name if request.resolver_match is not None else "otp-sync",
+            endpoint="otp-sync",
             message="Too many OTP sync attempts. Please try again later.",
         )
         if rate_limit_error is not None:
             form.add_error(None, rate_limit_error[1])
-            return _render_otp_sync_page(request, form=form, status=rate_limit_error[0])
+            return form_errors_response(form, status=rate_limit_error[0])
 
         url = f"https://{settings.FREEIPA_HOST}/ipa/session/sync_token"
         data = {
@@ -912,7 +798,7 @@ def otp_sync(request: HttpRequest) -> HttpResponse:
                 )
             if response.ok and "Token sync rejected" not in response.text:
                 messages.success(request, "Token successfully synchronized")
-                return redirect("login")
+                return JsonResponse({"ok": True})
 
             record_password_failure(request, username)
             form.add_error(None, "The username, password or token codes are not correct.")
@@ -938,4 +824,4 @@ def otp_sync(request: HttpRequest) -> HttpResponse:
             else:
                 form.add_error(None, "Something went wrong")
 
-    return _render_otp_sync_page(request, form=form)
+    return form_errors_response(form)

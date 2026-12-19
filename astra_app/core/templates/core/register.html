@@ -16,12 +16,12 @@
 {% block content %}
 <div
   data-register-root=""
-  data-register-login-url="{{ register_login_url }}"
-  data-register-register-url="{{ register_register_url }}"
-  data-register-submit-url="{{ register_submit_url }}"
+  data-register-login-url="{% url 'login' %}"
+  data-register-register-url="{% url 'register' %}"
+  data-register-confirm-url="{% url 'register-confirm' %}"
+  data-register-api-url="{% url 'api-register' %}"
   data-register-csrf-token="{{ csrf_token }}"
 >
-  {{ register_initial_payload|json_script:"registration-initial-payload" }}
   <div class="text-muted">Loading registration form...</div>
 </div>
 {% endblock %}

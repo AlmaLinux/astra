@@ -57,7 +57,7 @@ class AnonymousFreeIPAClientBudgetTests(TestCase):
         with patch("core.views_auth.find_user_for_password_reset", autospec=True, return_value=None) as lookup:
             self._assert_fourth_distinct_request_is_refused(
                 lambda client, index: client.post(
-                    reverse("password-reset"), data={"username_or_email": f"user{index}"}
+                    reverse("api-password-reset-request"), data={"username_or_email": f"user{index}"}
                 ).status_code,
                 lookup,
             )
@@ -67,7 +67,7 @@ class AnonymousFreeIPAClientBudgetTests(TestCase):
             session_class.return_value.post.return_value = SimpleNamespace(ok=False, text="Token sync rejected")
             self._assert_fourth_distinct_request_is_refused(
                 lambda client, index: client.post(
-                    reverse("otp-sync"),
+                    reverse("api-otp-sync"),
                     data={
                         "username": f"user{index}",
                         "password": "guess",
@@ -87,7 +87,7 @@ class AnonymousFreeIPAClientBudgetTests(TestCase):
             build_client.return_value.change_password.side_effect = exceptions.PWChangeInvalidPassword("bad", 400)
             self._assert_fourth_distinct_request_is_refused(
                 lambda client, index: client.post(
-                    reverse("password-expired"),
+                    reverse("api-password-expired"),
                     data={
                         "username": f"user{index}",
                         "current_password": "guess",
@@ -102,7 +102,7 @@ class AnonymousFreeIPAClientBudgetTests(TestCase):
         with patch("core.views_registration._load_registration_stage_data", autospec=True, return_value=None) as lookup:
             self._assert_fourth_distinct_request_is_refused(
                 lambda client, index: client.post(
-                    f"{reverse('register-confirm')}?username=user{index}", data={"username": f"user{index}"}
+                    f"{reverse('api-register-confirm')}?username=user{index}", data={"username": f"user{index}"}
                 ).status_code,
                 lookup,
             )
@@ -117,7 +117,7 @@ class AnonymousFreeIPAClientBudgetTests(TestCase):
             patch("core.views_registration._load_registration_stage_data", autospec=True, return_value=None) as lookup,
         ):
             self._assert_fourth_distinct_request_is_refused(
-                lambda client, index: client.get(f"{reverse('register-activate')}?token=t{index}").status_code,
+                lambda client, index: client.get(f"{reverse('api-register-activate')}?token=t{index}").status_code,
                 lookup,
             )
 
@@ -140,7 +140,7 @@ class AnonymousFreeIPAClientBudgetTests(TestCase):
             _no_such_agreement() as agreement_get,
         ):
             client.post(reverse("login"), data={"username": "alice", "password": "guess"})
-            client.post(reverse("password-reset"), data={"username_or_email": "bob"})
+            client.post(reverse("api-password-reset-request"), data={"username_or_email": "bob"})
             client.get(reverse("agreement-detail", kwargs={"cn": "a"}))
             response = client.get(reverse("agreement-detail", kwargs={"cn": "b"}))
 
@@ -181,7 +181,7 @@ class AnonymousFreeIPAGlobalCeilingTests(TestCase):
             statuses = [
                 Client()
                 .post(
-                    f"{reverse('register-confirm')}?username=user{index}",
+                    f"{reverse('api-register-confirm')}?username=user{index}",
                     data={"username": f"user{index}"},
                     REMOTE_ADDR=f"198.51.100.{index}",
                 )
@@ -189,7 +189,7 @@ class AnonymousFreeIPAGlobalCeilingTests(TestCase):
                 for index in range(1, 4)
             ]
 
-        self.assertEqual(statuses, [302, 302, 429])
+        self.assertEqual(statuses, [200, 200, 429])
         self.assertEqual(lookup.call_count, 2)
 
     @override_settings(AUTH_RATE_LIMIT_FREEIPA_CLIENT_LIMIT=1)

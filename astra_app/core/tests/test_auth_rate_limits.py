@@ -117,7 +117,7 @@ class SharedPasswordGuessBudgetTests(TestCase):
         attempts = {
             "login": (reverse("login"), {"username": "alice", "password": "guess"}),
             "password-expired": (
-                reverse("password-expired"),
+                reverse("api-password-expired"),
                 {
                     "username": "alice",
                     "current_password": "guess",
@@ -126,7 +126,7 @@ class SharedPasswordGuessBudgetTests(TestCase):
                 },
             ),
             "otp-sync": (
-                reverse("otp-sync"),
+                reverse("api-otp-sync"),
                 {"username": "alice", "password": "guess", "first_code": "123456", "second_code": "654321"},
             ),
         }
@@ -141,7 +141,7 @@ class SharedPasswordGuessBudgetTests(TestCase):
             first_round = {name: Client().post(url, data=data).status_code for name, (url, data) in attempts.items()}
             second_round = {name: Client().post(url, data=data).status_code for name, (url, data) in attempts.items()}
 
-        self.assertEqual(first_round, {"login": 200, "password-expired": 200, "otp-sync": 200})
+        self.assertEqual(first_round, {"login": 200, "password-expired": 400, "otp-sync": 400})
         self.assertEqual(second_round, {"login": 429, "password-expired": 429, "otp-sync": 429})
 
 
@@ -199,7 +199,7 @@ class PasswordGuessAliasTests(TestCase):
         ):
             login = Client().post(reverse("login"), data={"username": "alice@example.org", "password": "guess"})
             expired = Client().post(
-                reverse("password-expired"),
+                reverse("api-password-expired"),
                 data={
                     "username": "alice@example.org",
                     "current_password": "guess",
@@ -208,11 +208,11 @@ class PasswordGuessAliasTests(TestCase):
                 },
             )
             sync = Client().post(
-                reverse("otp-sync"),
+                reverse("api-otp-sync"),
                 data={"username": "alice@example.org", "password": "g", "first_code": "1", "second_code": "2"},
             )
 
-        self.assertEqual([login.status_code, expired.status_code, sync.status_code], [200, 200, 200])
+        self.assertEqual([login.status_code, expired.status_code, sync.status_code], [200, 400, 400])
         freeipa_login.assert_not_called()
         build_client.return_value.change_password.assert_not_called()
         session_class.return_value.post.assert_not_called()
@@ -261,11 +261,11 @@ class PasswordGuessAliasTests(TestCase):
         ):
             build_client.return_value.change_password.side_effect = exceptions.PWChangeInvalidPassword("bad", 400)
             session_class.return_value.post.return_value = SimpleNamespace(ok=False, text="Token sync rejected")
-            first = Client().post(reverse("password-expired"), data=expired).status_code
-            second = Client().post(reverse("otp-sync"), data=sync).status_code
-            third = Client().post(reverse("password-expired"), data=expired).status_code
+            first = Client().post(reverse("api-password-expired"), data=expired).status_code
+            second = Client().post(reverse("api-otp-sync"), data=sync).status_code
+            third = Client().post(reverse("api-password-expired"), data=expired).status_code
 
-        self.assertEqual((first, second, third), (200, 200, 429))
+        self.assertEqual((first, second, third), (400, 400, 429))
         self.assertEqual(build_client.return_value.change_password.call_args.args[0], "alice")
         self.assertEqual(session_class.return_value.post.call_args.kwargs["data"]["user"], "alice")
 
@@ -277,7 +277,7 @@ class PasswordGuessAliasTests(TestCase):
             patch("core.views_auth.requests.Session", autospec=True) as session_class,
         ):
             Client().post(
-                reverse("password-expired"),
+                reverse("api-password-expired"),
                 data={
                     "username": "alice@EXAMPLE.TEST",
                     "current_password": "guess",
@@ -286,7 +286,7 @@ class PasswordGuessAliasTests(TestCase):
                 },
             )
             Client().post(
-                reverse("otp-sync"),
+                reverse("api-otp-sync"),
                 data={"username": "alice@EXAMPLE.TEST", "password": "g", "first_code": "1", "second_code": "2"},
             )
 
@@ -351,7 +351,7 @@ class AuthRateLimitEndpointTests(TestCase):
             patch("core.password_reset.queue_templated_email", autospec=True) as queue_email_mock,
         ):
             response = client.post(
-                reverse("password-reset"),
+                reverse("api-password-reset-request"),
                 data={"username_or_email": "alice@example.com"},
                 REMOTE_ADDR="198.51.100.21",
             )
@@ -385,7 +385,7 @@ class AuthRateLimitEndpointTests(TestCase):
             patch("core.views_registration.FreeIPAUser.get_client", autospec=True) as get_client_mock,
         ):
             response = client.post(
-                reverse("register"),
+                reverse("api-register"),
                 data={
                     "username": "alice",
                     "first_name": "Alice",
@@ -438,7 +438,7 @@ class AuthRateLimitEndpointTests(TestCase):
         ):
             statuses = [
                 Client().post(
-                    reverse("register"),
+                    reverse("api-register"),
                     data={
                         "username": f"probe{index}",
                         "first_name": "Probe",
@@ -472,7 +472,7 @@ class AuthRateLimitEndpointTests(TestCase):
             return_value=failing_client,
         ) as get_client_mock:
             first_response = client.post(
-                reverse("register"),
+                reverse("api-register"),
                 data={
                     "username": "alice",
                     "first_name": "Alice",
@@ -483,7 +483,7 @@ class AuthRateLimitEndpointTests(TestCase):
                 REMOTE_ADDR="198.51.100.23",
             )
             second_response = client.post(
-                reverse("register"),
+                reverse("api-register"),
                 data={
                     "username": "alice",
                     "first_name": "Alice",
@@ -494,7 +494,7 @@ class AuthRateLimitEndpointTests(TestCase):
                 REMOTE_ADDR="198.51.100.23",
             )
             third_response = client.post(
-                reverse("register"),
+                reverse("api-register"),
                 data={
                     "username": "alice",
                     "first_name": "Alice",
@@ -505,10 +505,10 @@ class AuthRateLimitEndpointTests(TestCase):
                 REMOTE_ADDR="198.51.100.23",
             )
 
-        self.assertEqual(first_response.status_code, 200)
-        self.assertContains(first_response, "An error occurred while creating the account, please try again.")
-        self.assertEqual(second_response.status_code, 200)
-        self.assertContains(second_response, "An error occurred while creating the account, please try again.")
+        self.assertEqual(first_response.status_code, 400)
+        self.assertContains(first_response, "An error occurred while creating the account, please try again.", status_code=400)
+        self.assertEqual(second_response.status_code, 400)
+        self.assertContains(second_response, "An error occurred while creating the account, please try again.", status_code=400)
         self.assertEqual(third_response.status_code, 429)
         self.assertContains(third_response, "Too many registration attempts. Please try again later.", status_code=429)
         self.assertNotContains(

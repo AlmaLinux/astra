@@ -1,5 +1,3 @@
-import json
-import re
 from unittest.mock import patch
 
 from django.test import TestCase, override_settings
@@ -11,15 +9,6 @@ from core.tests.utils_test_data import ensure_core_categories, login_as_freeipa,
 
 
 class BootstrapValidationFeedbackTests(TestCase):
-    def _payload_from_html(self, html: str, script_id: str) -> dict[str, object]:
-        match = re.search(
-            rf'<script id="{script_id}" type="application/json">(.*?)</script>',
-            html,
-            re.DOTALL,
-        )
-        self.assertIsNotNone(match)
-        return json.loads(str(match.group(1)))
-
     def setUp(self) -> None:
         super().setUp()
         ensure_core_categories()
@@ -41,8 +30,8 @@ class BootstrapValidationFeedbackTests(TestCase):
 
         html = resp.content.decode("utf-8")
         self.assertIn('data-register-root=""', html)
-        self.assertIn(f'data-register-submit-url="{reverse("register")}"', html)
-        payload = self._payload_from_html(html, "registration-initial-payload")
+        self.assertIn(f'data-register-api-url="{reverse("api-register")}"', html)
+        payload = self.client.get(reverse("api-register")).json()
         self.assertTrue(payload["registration_open"])
         self.assertFalse(payload["form"]["is_bound"])
         fields = {field["name"]: field for field in payload["form"]["fields"]}
@@ -52,7 +41,7 @@ class BootstrapValidationFeedbackTests(TestCase):
         self.assertTrue(fields["email"]["required"])
 
         resp2 = self.client.post(
-            reverse("register"),
+            reverse("api-register"),
             data={
                 "username": "",
                 "first_name": "",
@@ -62,19 +51,14 @@ class BootstrapValidationFeedbackTests(TestCase):
             },
             follow=False,
         )
-        self.assertEqual(resp2.status_code, 200)
+        self.assertEqual(resp2.status_code, 400)
 
-        html2 = resp2.content.decode("utf-8")
-        self.assertIn('data-register-root=""', html2)
-
-        payload2 = self._payload_from_html(html2, "registration-initial-payload")
-        self.assertTrue(payload2["form"]["is_bound"])
-        fields2 = {field["name"]: field for field in payload2["form"]["fields"]}
-        self.assertIn("This field is required.", fields2["username"]["errors"])
-        self.assertIn("This field is required.", fields2["first_name"]["errors"])
-        self.assertIn("This field is required.", fields2["last_name"]["errors"])
-        self.assertIn("This field is required.", fields2["email"]["errors"])
-        self.assertIn("You must be over 16 years old to create an account", fields2["over_16"]["errors"])
+        errors2 = resp2.json()["errors"]
+        self.assertIn("This field is required.", errors2["username"])
+        self.assertIn("This field is required.", errors2["first_name"])
+        self.assertIn("This field is required.", errors2["last_name"])
+        self.assertIn("This field is required.", errors2["email"])
+        self.assertIn("You must be over 16 years old to create an account", errors2["over_16"])
 
     def test_membership_request_mirror_invalid_urls_show_bootstrap_feedback(self) -> None:
         login_as_freeipa(self.client, "alice")
