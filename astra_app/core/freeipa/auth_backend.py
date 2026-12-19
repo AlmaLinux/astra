@@ -54,10 +54,7 @@ class FreeIPAAuthBackend(BaseBackend):
             if user_data:
                 logger.debug("authenticate: success username=%s", username)
                 # No viewer exists yet at login; the user is authenticating as themselves.
-                user = FreeIPAUser(normalized_username, user_data, respect_privacy=False)
-                if request is not None and hasattr(request, 'session'):
-                    stamp_freeipa_session(request.session, normalized_username)
-                return user
+                return FreeIPAUser(normalized_username, user_data, respect_privacy=False)
             return None
         except exceptions.PasswordExpired:
             logger.debug("authenticate: password expired username=%s", username)

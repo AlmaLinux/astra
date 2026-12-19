@@ -18,7 +18,7 @@ from core.freeipa.user import FreeIPAUser
 from core.freeipa.utils import _users_list_cache_key
 from core.logging_extras import exception_log_fields
 from core.models import AccountInvitation
-from core.tests.utils_test_data import ensure_email_templates
+from core.tests.utils_test_data import ensure_email_templates, patch_freeipa_users
 from core.tokens import make_registration_activation_token, read_registration_activation_token
 from core.views_auth import PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY
 
@@ -1287,6 +1287,8 @@ class RegistrationFlowTests(TestCase):
             ),
             patch("core.views_registration.logger.exception") as registration_exception_mock,
             patch("django.contrib.auth.forms.authenticate", return_value=user),
+            # login() now binds the session from the service-account view of the user.
+            patch_freeipa_users(user),
             patch("core.views_auth.load_account_invitation_from_token", return_value=invitation) as auth_load_mock,
             patch("core.views_auth.reconcile_account_invitation_for_username") as auth_reconcile_mock,
         ):

@@ -38,7 +38,6 @@ class E2EFakeFreeIPAAuthTests(TestCase):
         self.assertIsNotNone(regular_user)
         assert regular_user is not None
         self.assertEqual(regular_user.username, "regular")
-        self.assertEqual(request.session.get("_freeipa_username"), "regular")
         self.assertIsNone(backend.authenticate(request, username="regular", password="wrong-password"))
 
     def test_e2e_mode_authenticate_accepts_numbered_regular_credentials_with_shared_password(self) -> None:
@@ -52,7 +51,6 @@ class E2EFakeFreeIPAAuthTests(TestCase):
         self.assertIsNotNone(regular_user)
         assert regular_user is not None
         self.assertEqual(regular_user.username, "regular07")
-        self.assertEqual(request.session.get("_freeipa_username"), "regular07")
 
         client = get_e2e_auth_client(username="regular07", password="password")
 

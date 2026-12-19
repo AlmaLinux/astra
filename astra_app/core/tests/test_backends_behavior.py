@@ -3,6 +3,7 @@ from unittest.mock import patch
 
 import requests
 from django.contrib.sessions.middleware import SessionMiddleware
+from django.http import HttpResponse
 from django.test import Client, RequestFactory, TestCase
 from python_freeipa import exceptions
 
@@ -20,60 +21,65 @@ class FreeIPABackendBehaviorTests(TestCase):
         request.session.save()
         return request
 
-    def test_authenticate_persists_freeipa_username_in_session(self):
-        factory = RequestFactory()
-        request = factory.post("/login/")
-        self._add_session(request)
+    def _post_login(
+        self, client: Client, typed_username: str, user_data: dict[str, list[object]], service_view: FreeIPAUser
+    ) -> HttpResponse:
+        with (
+            patch("core.freeipa.client.ClientMeta", autospec=True),
+            patch("core.freeipa.user.FreeIPAUser._fetch_full_user", autospec=True, return_value=user_data),
+            patch_freeipa_users(service_view),
+        ):
+            return client.post("/login/", data={"username": typed_username, "password": "pw"})
 
-        backend = FreeIPAAuthBackend()
-
-        with patch("core.freeipa.client.ClientMeta", autospec=True) as mocked_client_cls:
-            mocked_client = mocked_client_cls.return_value
-            mocked_client.login.return_value = None
-
-            with patch("core.freeipa.user.FreeIPAUser._fetch_full_user", autospec=True) as mocked_fetch:
-                mocked_fetch.return_value = {"uid": ["alice"], "givenname": ["Alice"], "sn": ["User"]}
-
-                user = backend.authenticate(request, username="alice", password="pw")
-
-        self.assertIsNotNone(user)
-        self.assertEqual(request.session.get("_freeipa_username"), "alice")
-
-    def test_authenticate_stamps_session_with_password_date_from_the_service_view(self):
+    def test_authenticate_leaves_the_session_alone(self) -> None:
         request = RequestFactory().post("/login/")
         self._add_session(request)
+
+        with (
+            patch("core.freeipa.client.ClientMeta", autospec=True),
+            patch("core.freeipa.user.FreeIPAUser._fetch_full_user", autospec=True, return_value={"uid": ["alice"]}),
+        ):
+            user = FreeIPAAuthBackend().authenticate(request, username="alice", password="pw")
+
+        self.assertIsNotNone(user)
+        self.assertNotIn("_freeipa_username", request.session)
+        self.assertNotIn(SESSION_CREDENTIAL_FINGERPRINT_KEY, request.session)
+
+    def test_login_binds_cycled_session_to_normalized_username_and_password_date(self) -> None:
+        client = Client()
+        client.session.save()
+        session_key_before = client.session.session_key
         # The login-time record (read as the user) and the service-account record can differ in shape;
         # only the latter is what the session-restore middleware compares against.
         user_view = {"uid": ["alice"], "krbLastPwdChange": [{"__datetime__": "20250101000000Z"}]}
         service_view = FreeIPAUser("alice", {"uid": ["alice"], "krbLastPwdChange": ["20260201000000Z"]})
 
-        with (
-            patch("core.freeipa.client.ClientMeta", autospec=True),
-            patch("core.freeipa.user.FreeIPAUser._fetch_full_user", autospec=True, return_value=user_view),
-            patch_freeipa_users(service_view),
-        ):
-            FreeIPAAuthBackend().authenticate(request, username="alice", password="pw")
+        response = self._post_login(client, "Alice", user_view, service_view)
 
-        self.assertEqual(request.session[SESSION_CREDENTIAL_FINGERPRINT_KEY],"20260201000000Z")
+        self.assertEqual(response.status_code, 302)
+        session = client.session
+        self.assertEqual(session["_freeipa_username"], "alice")
+        self.assertEqual(session[SESSION_CREDENTIAL_FINGERPRINT_KEY], "20260201000000Z")
+        self.assertNotEqual(session.session_key, session_key_before)
+        # The login page redirects only users the middleware restores from that session.
+        with patch_freeipa_users(service_view):
+            self.assertEqual(client.get("/login/").status_code, 302)
 
-    def test_authenticate_normalizes_freeipa_username_in_session(self):
-        factory = RequestFactory()
-        request = factory.post("/login/")
-        self._add_session(request)
+    def test_login_rejected_by_confirm_login_allowed_leaves_session_anonymous(self) -> None:
+        client = Client()
+        client.session.save()
+        session_key_before = client.session.session_key
+        user_view = {"uid": ["alice"], "nsaccountlock": [True]}
+        service_view = FreeIPAUser("alice", {"uid": ["alice"], "nsaccountlock": [True]})
 
-        backend = FreeIPAAuthBackend()
+        response = self._post_login(client, "alice", user_view, service_view)
 
-        with patch("core.freeipa.client.ClientMeta", autospec=True) as mocked_client_cls:
-            mocked_client = mocked_client_cls.return_value
-            mocked_client.login.return_value = None
-
-            with patch("core.freeipa.user.FreeIPAUser._fetch_full_user", autospec=True) as mocked_fetch:
-                mocked_fetch.return_value = {"uid": ["linuxmonger"], "givenname": ["Linux"], "sn": ["Monger"]}
-
-                user = backend.authenticate(request, username="Linuxmonger", password="pw")
-
-        self.assertIsNotNone(user)
-        self.assertEqual(request.session.get("_freeipa_username"), "linuxmonger")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("This account is inactive.", response.context["form"].non_field_errors())
+        self.assertEqual(client.session.session_key, session_key_before)
+        self.assertNotIn("_freeipa_username", client.session)
+        with patch_freeipa_users(service_view):
+            self.assertEqual(client.get("/login/").status_code, 200)
 
     def test_authenticate_no_longer_writes_session_uid_cache_mapping(self):
         factory = RequestFactory()

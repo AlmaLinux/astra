@@ -9,9 +9,27 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+from django.contrib.auth.signals import user_logged_in
+from django.dispatch import receiver
+from django.http import HttpRequest
+
 from core import signal_debug  # noqa: F401
+from core.freeipa.auth_backend import stamp_freeipa_session
+from core.freeipa.user import FreeIPAUser
 
 logger = logging.getLogger("core.signal_receivers")
+
+
+@receiver(user_logged_in)
+def bind_session_to_freeipa_user(sender: object, request: HttpRequest | None, user: object, **kwargs: object) -> None:
+    """Make the login real only once Django has finished it.
+
+    The backend can accept a password that the login form then rejects, and login() cycles the
+    session key; writing the key here, after both, keeps a rejected or pre-cycle session anonymous.
+    Not wrapped in safe_receiver: swallowing a failure would leave a login that silently doesn't stick.
+    """
+    if request is not None and isinstance(user, FreeIPAUser):
+        stamp_freeipa_session(request.session, user.username)
 
 
 def safe_receiver(event_key: str) -> Callable[[Callable[..., Any]], Callable[..., None]]:
