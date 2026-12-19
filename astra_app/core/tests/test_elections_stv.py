@@ -152,10 +152,8 @@ class STVTallyTests(TestCase):
         audit_text = str(elim_round.get("audit_text") or "")
         self.assertIn("Final results", audit_text)
         self.assertTrue(
-
-                "After this elimination, the remaining eligible candidate exactly filled" in audit_text
-                or "After this elimination, the remaining eligible candidates exactly filled" in audit_text
-
+            "After this elimination, the remaining eligible candidate did not outnumber" in audit_text
+            or "After this elimination, the remaining eligible candidates did not outnumber" in audit_text
         )
 
     def test_meek_fill_remaining_seats_explains_rule_election(self) -> None:
@@ -187,10 +185,8 @@ class STVTallyTests(TestCase):
 
         audit_text = str(r.get("audit_text") or "")
         self.assertTrue(
-
-                "remaining eligible candidate exactly filled" in audit_text
-                or "remaining eligible candidates exactly filled" in audit_text
-
+            "remaining eligible candidate did not outnumber" in audit_text
+            or "remaining eligible candidates did not outnumber" in audit_text
         )
         # Guardrail: do not imply every elected candidate had quota-reduction / surplus.
         self.assertNotIn("each elected candidate's retained vote total was reduced", audit_text)
@@ -374,16 +370,12 @@ class STVTallyTests(TestCase):
             self.assertNotIn("will be redistributed to remaining candidates", audit_text)
             self.assertNotIn("will transfer to remaining eligible candidates", audit_text)
 
-    def test_meek_does_not_mark_count_complete_when_eligible_less_than_remaining_seats(self) -> None:
+    def test_meek_elects_the_only_eligible_candidate_when_fewer_than_remaining_seats(self) -> None:
         from core.elections_meek import tally_meek
 
-        # Regression: `count_complete` must NOT be set merely because the number of eligible
-        # candidates is less than the number of remaining seats.
-        # In this scenario:
         # - Two candidates are elected immediately by quota.
         # - An exclusion group forces another candidate out.
         # - One eligible candidate remains, but there are still two seats open.
-        # The count is not complete at that point.
         candidates = [
             {"id": 10, "name": "A", "tiebreak_uuid": uuid.UUID("00000000-0000-0000-0000-000000000010")},
             {"id": 11, "name": "B", "tiebreak_uuid": uuid.UUID("00000000-0000-0000-0000-000000000011")},
@@ -414,13 +406,13 @@ class STVTallyTests(TestCase):
         self.assertGreaterEqual(len(rounds), 1)
 
         r0 = rounds[0]
-        self.assertEqual(set(r0.get("elected") or []), {10, 11})
-        self.assertEqual(r0.get("eligible_candidates"), [12])
-        self.assertFalse(bool(r0.get("count_complete")))
+        self.assertEqual(set(r0.get("elected") or []), {10, 11, 12})
+        self.assertEqual(r0.get("eligible_candidates"), [])
+        self.assertTrue(bool(r0.get("count_complete")))
 
-        # Exact-fit must not trigger when eligible candidates are fewer than remaining seats.
-        self.assertEqual(list(r0.get("elected_to_fill_remaining_seats") or []), [])
-        self.assertNotIn(12, set(r0.get("elected") or []))
+        # Brief 092 item 1: C is the only candidate left for two open seats, so it is elected by the
+        # fill rule instead of being left to an elimination, and the other seat stays vacant.
+        self.assertEqual(list(r0.get("elected_to_fill_remaining_seats") or []), [12])
 
     def test_meek_vacant_seats_does_not_emit_extra_empty_round(self) -> None:
         from core.elections_meek import tally_meek
@@ -455,10 +447,9 @@ class STVTallyTests(TestCase):
         result = tally_meek(ballots=ballots, candidates=candidates, seats=4, exclusion_groups=exclusion_groups)
         rounds = list(result.get("rounds") or [])
 
-        # The count should end in 2 rounds for this deterministic scenario:
-        # - Round 1: A/B elected, D excluded.
-        # - Round 2: C elected; no eligible candidates remain so 1 seat is vacant.
-        self.assertEqual(len(rounds), 2)
+        # Round 1: A/B elected, D excluded, and C (fewer candidates than seats) elected too, so
+        # no eligible candidates remain and 1 seat is vacant. Nothing is left for a second round.
+        self.assertEqual(len(rounds), 1)
 
         last = rounds[-1]
         self.assertTrue(bool(last.get("count_complete")))
@@ -567,6 +558,51 @@ class MeekExclusionGroupCapTests(TestCase):
                 self.assertLessEqual(len(set(elected) & set(g["candidate_ids"])), g["max_elected"], (ballots, groups))
             for r in result["rounds"]:
                 self.assertFalse(r["iteration_limit_reached"])
+
+
+class MeekFewerCandidatesThanSeatsTests(TestCase):
+    def test_every_candidate_is_elected_when_there_are_fewer_than_seats(self) -> None:
+        from core.elections_meek import tally_meek
+
+        # Brief 092 item 1: 1 and 2 are all there is for 3 seats, so neither may be eliminated.
+        result = tally_meek(ballots=_bullet_ballots(c1=80, c2=20), candidates=_meek_candidates(1, 2), seats=3)
+
+        self.assertEqual(result["elected"], [1, 2])
+        self.assertEqual(result["eliminated"], [])
+        self.assertTrue(result["rounds"][-1]["count_complete"])
+
+    def test_unranked_candidate_is_elected_when_fewer_than_seats_remain_after_quota_elections(self) -> None:
+        from core.elections_meek import tally_meek
+
+        # 3 never reaches the quota, but with only 3 candidates for 4 seats nobody may be eliminated.
+        result = tally_meek(
+            ballots=_bullet_ballots(c1=80, c2=20), candidates=_meek_candidates(1, 2, 3), seats=4
+        )
+
+        self.assertCountEqual(result["elected"], [1, 2, 3])
+        self.assertEqual(result["eliminated"], [])
+
+    def test_zero_ballots_elect_every_candidate_when_there_are_fewer_than_seats(self) -> None:
+        from core.elections_meek import tally_meek
+
+        result = tally_meek(ballots=[], candidates=_meek_candidates(1, 2), seats=3)
+
+        self.assertCountEqual(result["elected"], [1, 2])
+        self.assertEqual(result["eliminated"], [])
+
+    def test_group_cap_still_holds_when_there_are_fewer_candidates_than_seats(self) -> None:
+        from core.elections_meek import tally_meek
+
+        groups = [{"public_id": "g", "name": "G", "max_elected": 1, "candidate_ids": [2, 3]}]
+        result = tally_meek(
+            ballots=_bullet_ballots(c1=10, c2=4),
+            candidates=_meek_candidates(1, 2, 3),
+            seats=4,
+            exclusion_groups=groups,
+        )
+
+        self.assertEqual(result["elected"], [1, 2])
+        self.assertEqual(result["forced_excluded"], [3])
 
 
 class MeekStoppingRuleAndQuotaTests(TestCase):
@@ -852,6 +888,34 @@ class MeekTieBreakEndToEndTests(TestCase):
         resolved = [step for step in list(tb.get("rule_trace") or []) if step.get("result") == "resolved"]
         self.assertTrue(resolved)
         self.assertEqual(resolved[0].get("rule"), 4)
+
+    def test_tied_candidates_left_after_a_partial_resolution_are_ranked_by_the_remaining_rules(self) -> None:
+        from core.elections_meek import tally_meek
+
+        # Brief 092 item 3. After 2's surplus is transferred, 1, 3 and 5 tie on retained total. Rule 1
+        # (prior round totals) isolates 5 because it had first preferences; 1 and 3 are still tied and
+        # only rule 4 separates them, so 3 (higher uuid) ranks before 1, not the other way round by id.
+        result = tally_meek(
+            ballots=[
+                {"weight": 4, "ranking": [2, 3]},
+                {"weight": 4, "ranking": [2]},
+                {"weight": 3, "ranking": [5]},
+                {"weight": 4, "ranking": [2, 1, 5]},
+            ],
+            candidates=[
+                {"id": i, "name": f"C{i}", "tiebreak_uuid": f"00000000-0000-0000-0000-{i:012d}"} for i in range(1, 6)
+            ],
+            seats=4,
+        )
+
+        tie_break = next(
+            tb
+            for r in result["rounds"]
+            for tb in r["tie_breaks"]
+            if tb["type"] == "election_order" and tb["candidate_ids"] == [1, 3, 5]
+        )
+        self.assertEqual(tie_break["rule_trace"][0]["result"], "resolved")
+        self.assertEqual(tie_break["ordered"], [5, 3, 1])
 
     def test_tally_meek_resolves_tie_by_rule_3_first_preferences(self) -> None:
         from core.elections_meek import tally_meek

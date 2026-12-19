@@ -401,11 +401,11 @@ def generate_meek_round_explanations(
             if forced_exclusions:
                 # Exclusion group limits apply to this rule too, so not all of them may have been seated.
                 election_sentences.append(
-                    f"{'After this elimination, the' if eliminated is not None else 'The'} remaining eligible candidates would have exactly filled the remaining seats, so they were considered one at a time in order of vote total, subject to the exclusion group limits: candidate{_plural_s(len(elected_by_rule))} {elected_by_rule_str} {_was_were(len(elected_by_rule))} elected under the election rules."
+                    f"{'After this elimination, the' if eliminated is not None else 'The'} remaining eligible candidates would not have outnumbered the remaining seats, so they were considered one at a time in order of vote total, subject to the exclusion group limits: candidate{_plural_s(len(elected_by_rule))} {elected_by_rule_str} {_was_were(len(elected_by_rule))} elected under the election rules."
                 )
             else:
                 election_sentences.append(
-                    f"{'After this elimination, the' if eliminated is not None else 'The'} remaining eligible candidate{_plural_s(len(elected_by_rule))} exactly filled the remaining seat{_plural_s(len(elected_by_rule))}, so candidate{_plural_s(len(elected_by_rule))} {elected_by_rule_str} {_was_were(len(elected_by_rule))} elected under the election rules."
+                    f"{'After this elimination, the' if eliminated is not None else 'The'} remaining eligible candidate{_plural_s(len(elected_by_rule))} did not outnumber the remaining seats, so candidate{_plural_s(len(elected_by_rule))} {elected_by_rule_str} {_was_were(len(elected_by_rule))} elected under the election rules."
                 )
 
         if elected_other:
@@ -498,9 +498,9 @@ def generate_meek_round_explanations(
     if count_complete:
         if seats_filled:
             audit_parts.append("All available seats have been filled. Final results are now determined.")
-        elif eligible_candidates and len(eligible_candidates) == remaining_seats and remaining_seats > 0:
+        elif eligible_candidates and len(eligible_candidates) <= remaining_seats and remaining_seats > 0:
             audit_parts.append(
-                "The remaining eligible candidates exactly fill the remaining seats, so the outcome is determined under the election rules."
+                "The remaining eligible candidates do not outnumber the remaining seats, so the outcome is determined under the election rules."
             )
         elif not eligible_candidates and remaining_seats > 0:
             audit_parts.append(
@@ -670,11 +670,9 @@ def tally_meek(
             if remaining_seats <= 0:
                 return True
 
-            # Count is complete if no candidates remain eligible (the remaining seats are vacant),
-            # or if the remaining eligible candidates exactly fill the remaining seats.
-            # If there are fewer eligible candidates than remaining seats, the count is not
-            # complete: those candidates may still be elected in subsequent iterations.
-            return not eligible_candidates or len(eligible_candidates) == remaining_seats
+            # Complete once no more candidates remain than seats: they are all elected (or, under
+            # exclusion caps, excluded), never eliminated while a seat could still go to them.
+            return len(eligible_candidates) <= remaining_seats
 
         def eligible_candidates_list() -> list[int]:
             elected_set = set(elected)
@@ -719,10 +717,10 @@ def tally_meek(
             elected_this_iteration: list[int],
             tie_breaks: list[dict[str, object]],
         ) -> tuple[list[int], list[int], list[dict[str, object]], list[int], list[dict[str, object]]]:
-            """Elect remaining candidates when they exactly fill remaining seats.
+            """Elect remaining candidates when they fill, or are fewer than, the remaining seats.
 
             This is a terminal condition driven by electoral logic (not numerical
-            convergence): if the remaining eligible candidates exactly fill the
+            convergence): if there are no more remaining eligible candidates than
             remaining seats, they are elected immediately. Exclusion group caps take
             precedence: candidates are elected one at a time in vote order and one whose
             group has been filled by an earlier election is force-excluded, leaving its seat vacant.
@@ -731,7 +729,7 @@ def tally_meek(
             """
 
             remaining_seats = seats - len(elected)
-            if remaining_seats <= 0 or len(eligible_candidates) != remaining_seats:
+            if remaining_seats <= 0 or not eligible_candidates or len(eligible_candidates) > remaining_seats:
                 return eligible_candidates, elected_this_iteration, tie_breaks, [], []
 
             incoming_totals, retained_totals = _distribute_votes(
@@ -764,6 +762,21 @@ def tally_meek(
             ordered = sorted(candidate_ids)
             trace: list[dict[str, object]] = []
 
+            def _ranked_by_all_rules() -> list[int]:
+                # The whole tied set in rule order, so whoever a rule isolates comes first and the rest
+                # are still ranked by the later rules instead of by candidate id. The uuid also makes
+                # the order deterministic if uuids were missing or duplicated.
+                return sorted(
+                    ordered,
+                    key=lambda cid: (
+                        prior_round_retained.get(cid, Decimal(0)),
+                        cumulative_support.get(cid, Decimal(0)),
+                        first_preferences.get(cid, Decimal(0)),
+                        retention_uuid.get(cid, ""),
+                    ),
+                    reverse=prefer_highest,
+                )
+
             def _trace_step(*, rule: int, title: str, values: dict[int, object], remaining: list[int]) -> None:
                 trace.append(
                     {
@@ -787,8 +800,7 @@ def tally_meek(
             )
             if len(remaining) == 1:
                 trace[-1]["result"] = "resolved"
-                winner = remaining[0]
-                return [winner, *[cid for cid in ordered if cid != winner]], trace
+                return _ranked_by_all_rules(), trace
             trace[-1]["result"] = "tied"
 
             values2: dict[int, Decimal] = {cid: cumulative_support.get(cid, Decimal(0)) for cid in remaining}
@@ -802,8 +814,7 @@ def tally_meek(
             )
             if len(remaining) == 1:
                 trace[-1]["result"] = "resolved"
-                winner = remaining[0]
-                return [winner, *[cid for cid in ordered if cid != winner]], trace
+                return _ranked_by_all_rules(), trace
             trace[-1]["result"] = "tied"
 
             values3: dict[int, Decimal] = {cid: first_preferences.get(cid, Decimal(0)) for cid in remaining}
@@ -817,8 +828,7 @@ def tally_meek(
             )
             if len(remaining) == 1:
                 trace[-1]["result"] = "resolved"
-                winner = remaining[0]
-                return [winner, *[cid for cid in ordered if cid != winner]], trace
+                return _ranked_by_all_rules(), trace
             trace[-1]["result"] = "tied"
 
             # Rule 4: deterministic lexical fallback; highest UUID wins.
@@ -833,17 +843,7 @@ def tally_meek(
             )
             trace[-1]["result"] = "resolved" if len(remaining) == 1 else "unresolved"
 
-            # Ensure deterministic output even if UUIDs were missing or duplicated.
-            ordered.sort(
-                key=lambda cid: (
-                    prior_round_retained.get(cid, Decimal(0)),
-                    cumulative_support.get(cid, Decimal(0)),
-                    first_preferences.get(cid, Decimal(0)),
-                    retention_uuid.get(cid, ""),
-                ),
-                reverse=prefer_highest,
-            )
-            return ordered, trace
+            return _ranked_by_all_rules(), trace
 
         def apply_exclusions(*, triggered_by: int) -> list[dict[str, object]]:
             forced_events: list[dict[str, object]] = []
