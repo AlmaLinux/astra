@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from "vue";
 
 import ConfirmModal from "../shared/components/ConfirmModal.vue";
+import FormField from "../shared/components/FormField.vue";
 import MembershipResponseAnswer from "../shared/components/MembershipResponseAnswer.vue";
 import { applyFieldErrors, getJson, postForm } from "../shared/http";
 import { formatMembershipTimestamp } from "../shared/dateFormatting";
@@ -296,8 +297,15 @@ onMounted(async () => {
                   <div v-for="formError in payload.self_service.form.non_field_errors" :key="formError">{{ formError }}</div>
                 </div>
 
-                <div v-for="field in payload.self_service.form.fields" :key="field.name" class="mb-3">
-                  <label :for="field.name" class="form-label">{{ field.label }}</label>
+                <FormField
+                  v-for="field in payload.self_service.form.fields"
+                  :key="field.name"
+                  :label="field.label"
+                  :input-id="field.name"
+                  :required="field.required"
+                  :errors="field.errors"
+                  :help-text="field.help_text"
+                >
                   <textarea
                     v-if="field.widget === 'textarea'"
                     :id="field.name"
@@ -317,9 +325,7 @@ onMounted(async () => {
                     :required="field.required"
                     v-model="field.value"
                   >
-                  <small v-if="field.help_text" class="form-text text-muted">{{ field.help_text }}</small>
-                  <div v-for="fieldError in field.errors" :key="fieldError" class="invalid-feedback d-block">{{ fieldError }}</div>
-                </div>
+                </FormField>
 
                 <button type="submit" class="btn btn-success" :disabled="isSubmitting">Submit request</button>
               </form>

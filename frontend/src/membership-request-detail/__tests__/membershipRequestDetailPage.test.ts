@@ -719,6 +719,8 @@ describe("MembershipRequestDetailPage", () => {
       q_pull_request: "https://github.com/AlmaLinux/mirrors/pull/123",
     });
     expect(wrapper.text()).toContain("Enter a valid URL.");
+    expect(wrapper.get("#q_domain").element.parentElement?.textContent).toContain("Enter a valid URL.");
+    expect(wrapper.get("label[for='q_domain']").text()).toBe("Domain name of the mirror *Required");
     expect(wrapper.get('form [role="alert"]').text()).toBe("Please fix the highlighted answers.");
 
     await wrapper.get('input[name="q_domain"]').setValue("mirror.example.org");

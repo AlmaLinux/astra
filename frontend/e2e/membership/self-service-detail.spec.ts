@@ -82,8 +82,9 @@ test("membership-resubmit-on-hold-mirror validates and resubmits an on-hold mirr
   await expect(page.locator("[data-membership-request-detail-root]")).toBeVisible();
   await expect(page.getByText("On Hold", { exact: true })).toBeVisible();
 
-  const domainField = page.getByLabel("Domain", { exact: true });
-  const pullRequestField = page.getByLabel("Pull request", { exact: true });
+  // Required fields' labels end with a visually hidden "Required", so match the start of the name.
+  const domainField = page.getByLabel(/^Domain/);
+  const pullRequestField = page.getByLabel(/^Pull request/);
   await expect(domainField).toHaveValue("https://mirror.regular34.example.test");
   await expect(pullRequestField).toHaveValue("https://github.com/AlmaLinux/mirrors/pull/404");
   await domainField.fill("not a url");
