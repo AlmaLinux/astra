@@ -652,6 +652,51 @@ class MembershipStatsDashboardTests(TestCase):
         self.assertEqual(decisions_365, 1)
         self.assertEqual(decisions_all, 2)
 
+    def test_membership_stats_bucketed_charts_do_not_depend_on_viewer_timezone(self) -> None:
+        self._grant_membership_stats_permission()
+        self._create_membership_type_for_requests()
+
+        # 22:00 UTC is already the next day in Auckland, so a per-viewer zone would shift the bucket.
+        frozen_now = datetime.datetime(2026, 3, 10, 12, 0, 0, tzinfo=datetime.UTC)
+        event_at = datetime.datetime(2026, 3, 5, 22, 0, 0, tzinfo=datetime.UTC)
+        self._create_decided_membership_request(username="tz", requested_at=event_at, decided_at=event_at)
+        self._create_membership_log(
+            username="tz",
+            action=MembershipLog.Action.approved,
+            created_at=event_at,
+            expires_at=event_at + datetime.timedelta(days=200),
+        )
+
+        login_as_freeipa(self.client, "reviewer")
+
+        def fetch(route: str, tz_name: str) -> dict[str, object]:
+            cache.clear()
+            reviewer = FreeIPAUser(
+                "reviewer",
+                {
+                    "uid": ["reviewer"],
+                    "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
+                    "fasTimezone": [tz_name],
+                },
+            )
+            with patch("django.utils.timezone.now", return_value=frozen_now):
+                with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+                    with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
+                        resp = self.client.get(reverse(route), {"days": "30"})
+            self.assertEqual(resp.status_code, 200)
+            return resp.json()
+
+        for route in (
+            "api-stats-membership-trends-charts-detail",
+            "api-stats-membership-active-memberships-chart-detail",
+        ):
+            with self.subTest(route=route):
+                auckland = fetch(route, "Pacific/Auckland")
+                utc = fetch(route, "UTC")
+                auckland.pop("generated_at", None)
+                utc.pop("generated_at", None)
+                self.assertEqual(auckland, utc)
+
     def test_membership_stats_data_cache_key_differs_by_days_preset(self) -> None:
         cache.clear()
         self._grant_membership_stats_permission()

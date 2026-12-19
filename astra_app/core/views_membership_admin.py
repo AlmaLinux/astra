@@ -980,13 +980,15 @@ def stats_membership_trends_charts_detail_api(request: HttpRequest) -> HttpRespo
     now = timezone.now()
 
     def compute() -> dict[str, object]:
-        return _build_membership_stats_trends_payloads(
-            now=now,
-            days_param=days_param,
-            days_window=days_window,
-        )
+        # Fixed zone: the payload is cached for all viewers, so it must not follow the viewer's zone.
+        with timezone.override(datetime.UTC):
+            return _build_membership_stats_trends_payloads(
+                now=now,
+                days_param=days_param,
+                days_window=days_window,
+            )
 
-    cache_key = f"membership_stats:trends:v4:detail:days={days_param}"
+    cache_key = f"membership_stats:trends:v5:detail:days={days_param}"
     payload = cache.get_or_set(cache_key, compute, timeout=300)
     return JsonResponse(payload)
 
@@ -1002,13 +1004,15 @@ def stats_membership_active_memberships_chart_detail_api(request: HttpRequest) -
     now = timezone.now()
 
     def compute() -> dict[str, object]:
-        return _build_membership_stats_active_memberships_chart_payloads(
-            now=now,
-            days_param=days_param,
-            days_window=days_window,
-        )
+        # Fixed zone: the payload is cached for all viewers, so it must not follow the viewer's zone.
+        with timezone.override(datetime.UTC):
+            return _build_membership_stats_active_memberships_chart_payloads(
+                now=now,
+                days_param=days_param,
+                days_window=days_window,
+            )
 
-    cache_key = f"membership_stats:active_memberships:v3:detail:days={days_param}"
+    cache_key = f"membership_stats:active_memberships:v4:detail:days={days_param}"
     payload = cache.get_or_set(cache_key, compute, timeout=300)
     return JsonResponse(payload)
 
@@ -1051,9 +1055,11 @@ def stats_membership_retention_chart_detail_api(request: HttpRequest) -> HttpRes
     now = timezone.now()
 
     def compute() -> dict[str, object]:
-        return _build_membership_stats_retention_payloads(now=now)
+        # Fixed zone: the payload is cached for all viewers, so it must not follow the viewer's zone.
+        with timezone.override(datetime.UTC):
+            return _build_membership_stats_retention_payloads(now=now)
 
-    cache_key = "membership_stats:retention:v2:detail"
+    cache_key = "membership_stats:retention:v3:detail"
     payload = cache.get_or_set(cache_key, compute, timeout=300)
     return JsonResponse(payload)
 
