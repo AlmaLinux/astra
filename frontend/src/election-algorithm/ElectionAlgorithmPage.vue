@@ -31,7 +31,8 @@ defineProps<{
             <p>Our system uses a high-precision, deterministic implementation:</p>
             <ul>
               <li>It uses fixed-point arithmetic (80-digit precision) to avoid floating-point rounding surprises.</li>
-              <li>It uses a conservative, widely used quota (Droop quota).</li>
+              <li>It recomputes the quota (the votes still held by continuing candidates divided by seats + 1) as ballots run out of preferences, as in reference Meek.</li>
+              <li>It stops each transfer stage once the remaining surplus is below a tiny, published tolerance, so every election can be counted.</li>
               <li>It uses deterministic tie-breaking rules (including a UUID-based final fallback), so recounts are repeatable.</li>
             </ul>
             <p>

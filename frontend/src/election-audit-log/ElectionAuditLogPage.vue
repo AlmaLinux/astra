@@ -268,7 +268,7 @@ onBeforeUnmount(() => {
               <dd class="col-sm-7">{{ bootstrap.algorithmVersion || "1.0" }}</dd>
               <dt class="col-sm-5">Specification</dt>
               <dd class="col-sm-7"><a :href="bootstrap.algorithmUrl">Election algorithm</a></dd>
-              <dt class="col-sm-5">Quota (Droop)</dt>
+              <dt class="col-sm-5">Quota (final)</dt>
               <dd class="col-sm-7">{{ formatNumber4(summary?.quota) }}</dd>
             </dl>
 
