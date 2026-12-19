@@ -17,6 +17,9 @@ GOOD_DETAILS = "Pay by ACH, Wire\nBank Info: Example Bank\nAccount Number 000111
 class _AdminGroup:
     members = ["alice", "bob"]
 
+    def member_usernames_recursive(self) -> set[str]:
+        return set(self.members)
+
 
 class PaymentDetailsCheckCommandTests(TestCase):
     def setUp(self) -> None:

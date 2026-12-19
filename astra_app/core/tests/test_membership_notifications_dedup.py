@@ -6,6 +6,7 @@ from django.utils import timezone
 from post_office.models import Email
 
 from core.freeipa.client import clear_current_viewer_username, set_current_viewer_username
+from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
 from core.membership_notifications import (
     admin_group_emails,
@@ -15,7 +16,7 @@ from core.membership_notifications import (
     oldest_pending_membership_request_wait_time,
     organization_notification_recipient,
 )
-from core.models import MembershipRequest, Organization
+from core.models import FreeIPAPermissionGrant, MembershipRequest, Organization
 from core.permissions import ASTRA_ADD_MEMBERSHIP
 from core.tests.utils_test_data import grant_permission
 
@@ -154,8 +155,8 @@ class CommitteeRecipientTests(TestCase):
         def _get(username: str, **kwargs: object) -> object:
             self.assertFalse(kwargs.get("respect_privacy", True))
             if username == "committee-user":
-                return type("_User", (), {"email": "committee@example.com"})()
-            return type("_User", (), {"email": ""})()
+                return type("_User", (), {"email": "committee@example.com", "is_active": True})()
+            return type("_User", (), {"email": "", "is_active": True})()
 
         with patch("core.membership_notifications.FreeIPAUser.get", side_effect=_get):
             recipients, warnings = committee_recipient_emails_for_permission_graceful(
@@ -165,10 +166,49 @@ class CommitteeRecipientTests(TestCase):
         self.assertEqual(["committee@example.com"], recipients)
         self.assertEqual([], warnings)
 
+    def _recipients_with_groups(self, groups: dict[str, FreeIPAGroup], users: dict[str, FreeIPAUser]) -> list[str]:
+        def _get_user(username: str, **kwargs: object) -> FreeIPAUser:
+            return users[username]
+
+        with (
+            patch("core.freeipa.group.FreeIPAGroup.get", side_effect=groups.get),
+            patch("core.membership_notifications.FreeIPAUser.get", side_effect=_get_user),
+        ):
+            recipients, _warnings = committee_recipient_emails_for_permission_graceful(
+                permission=ASTRA_ADD_MEMBERSHIP,
+            )
+        return recipients
+
+    def test_members_of_nested_groups_are_recipients_and_disabled_users_are_not(self) -> None:
+        grant_permission("parent", ASTRA_ADD_MEMBERSHIP, principal_type=FreeIPAPermissionGrant.PrincipalType.group)
+        groups = {
+            "parent": FreeIPAGroup("parent", {"member_user": ["direct"], "member_group": ["child"]}),
+            "child": FreeIPAGroup("child", {"member_user": ["nested", "disabled"]}),
+        }
+        users = {
+            name: FreeIPAUser(
+                name,
+                {"uid": [name], "mail": [f"{name}@example.com"], "nsaccountlock": ["TRUE" if name == "disabled" else "FALSE"]},
+            )
+            for name in ("direct", "nested", "disabled")
+        }
+
+        self.assertCountEqual(
+            ["direct@example.com", "nested@example.com"],
+            self._recipients_with_groups(groups, users),
+        )
+
+    def test_groups_granted_through_settings_are_recipients(self) -> None:
+        groups = {"settings-group": FreeIPAGroup("settings-group", {"member_user": ["viaconf"]})}
+        users = {"viaconf": FreeIPAUser("viaconf", {"uid": ["viaconf"], "mail": ["viaconf@example.com"]})}
+
+        with override_settings(FREEIPA_GROUP_PERMISSIONS={"settings-group": {ASTRA_ADD_MEMBERSHIP}}):
+            self.assertEqual(["viaconf@example.com"], self._recipients_with_groups(groups, users))
+
 
 class AdminGroupEmailsTests(TestCase):
     def test_private_admins_are_reached_while_a_viewer_is_set(self) -> None:
-        admin_group = type("_Group", (), {"members": ["private-admin"]})()
+        admin_group = FreeIPAGroup("admins", {"member_user": ["private-admin"]})
         admin_data = {"uid": ["private-admin"], "mail": ["private-admin@example.com"], "fasIsPrivate": ["TRUE"]}
 
         def _get(username: str, *, respect_privacy: bool = True) -> FreeIPAUser:

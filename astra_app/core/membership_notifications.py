@@ -162,31 +162,39 @@ def admin_group_emails() -> list[str]:
         logger.error("admin_group_emails: admin_group_missing group=%s", admin_group_cn)
         return []
 
-    emails: set[str] = set()
-    for username in admin_group.members:
-        user = FreeIPAUser.get(username, respect_privacy=False)
-        if user is not None and user.email:
-            emails.add(user.email)
+    emails = _active_user_emails(sorted(admin_group.member_usernames_recursive()))
     if not emails:
         logger.error("admin_group_emails: no_admin_recipients group=%s", admin_group_cn)
     return sorted(emails, key=str.lower)
 
 
+def _active_user_emails(usernames: Sequence[str]) -> list[str]:
+    """Deduplicated emails of the enabled users among `usernames`, in order.
+
+    Looks users up with privacy off so private accounts are still reachable.
+    """
+    emails: dict[str, None] = {}
+    for username in usernames:
+        user = FreeIPAUser.get(username, respect_privacy=False)
+        if user is not None and user.is_active and user.email:
+            emails[user.email] = None
+    return list(emails)
+
+
 def committee_recipient_emails_for_permission_graceful(*, permission: str) -> tuple[list[str], list[str]]:
     warnings: list[str] = []
     grants = list(FreeIPAPermissionGrant.objects.filter(permission=permission))
-    if not grants:
+    # Same sources as FreeIPAUser.get_group_permissions: DB grants plus settings-configured groups.
+    group_names = [
+        *(g.principal_name for g in grants if g.principal_type == FreeIPAPermissionGrant.PrincipalType.group),
+        *(name for name, perms in settings.FREEIPA_GROUP_PERMISSIONS.items() if permission in perms),
+    ]
+    if not grants and not group_names:
         return [], [f"No FreeIPA grants exist for permission: {permission}"]
 
-    direct_usernames: list[str] = []
-    group_names: list[str] = []
-    for grant in grants:
-        if grant.principal_type == FreeIPAPermissionGrant.PrincipalType.user:
-            direct_usernames.append(grant.principal_name)
-        elif grant.principal_type == FreeIPAPermissionGrant.PrincipalType.group:
-            group_names.append(grant.principal_name)
-
-    expanded_usernames: list[str] = [*direct_usernames]
+    expanded_usernames: list[str] = [
+        g.principal_name for g in grants if g.principal_type == FreeIPAPermissionGrant.PrincipalType.user
+    ]
     for group_name in group_names:
         group = FreeIPAGroup.get(group_name)
         if group is None:
@@ -194,16 +202,10 @@ def committee_recipient_emails_for_permission_graceful(*, permission: str) -> tu
                 f"Unable to load FreeIPA group referenced by permission grant: {group_name}"
             )
             continue
-        expanded_usernames.extend(list(group.members))
+        # Nested groups grant the permission too (get_group_permissions reads indirect groups).
+        expanded_usernames.extend(sorted(group.member_usernames_recursive()))
 
-    recipients: list[str] = []
-    seen: set[str] = set()
-    for username in expanded_usernames:
-        user = FreeIPAUser.get(username, respect_privacy=False)
-        if user is None or not user.email or user.email in seen:
-            continue
-        seen.add(user.email)
-        recipients.append(user.email)
+    recipients = _active_user_emails(expanded_usernames)
 
     if not recipients:
         warnings.append(f"No email addresses found for any principals with {permission}")
