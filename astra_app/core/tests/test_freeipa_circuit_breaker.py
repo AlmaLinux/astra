@@ -1,10 +1,13 @@
 
+import time
 from unittest.mock import patch
 
 import requests
 from django.conf import settings
 from django.core.cache import cache
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 
 from core.freeipa.circuit_breaker import elections_freeipa_breaker, freeipa_breaker
 from core.freeipa.client import _with_freeipa_service_client_retry
@@ -121,3 +124,93 @@ class FreeIPACircuitBreakerTests(TestCase):
         self.assertEqual(extra.get("outcome"), "transition")
         self.assertEqual(extra.get("breaker_name"), "freeipa.elections")
         self.assertIn("correlation_id", extra)
+
+
+class FreeIPACircuitBreakerHalfOpenTests(TestCase):
+    def setUp(self) -> None:
+        cache.clear()
+        self.addCleanup(cache.clear)
+
+    @staticmethod
+    def _open_breaker() -> None:
+        for _ in range(settings.FREEIPA_CIRCUIT_BREAKER_CONSECUTIVE_FAILURES):
+            freeipa_breaker.record_failure()
+        assert freeipa_breaker.is_open()
+
+    @staticmethod
+    def _after(seconds: int):  # noqa: ANN205
+        real_time = time.time
+        return patch("core.freeipa.circuit_breaker.time.time", side_effect=lambda: real_time() + seconds + 1)
+
+    def test_success_with_a_clean_breaker_costs_one_statement(self) -> None:
+        with CaptureQueriesContext(connection) as queries:
+            _with_freeipa_service_client_retry(object, lambda _client: {"ok": True})
+
+        self.assertEqual(len(queries), 1, [q["sql"] for q in queries])
+        self.assertFalse(any("DELETE" in q["sql"].upper() for q in queries))
+
+    def test_success_after_a_recorded_failure_clears_the_failure_count(self) -> None:
+        freeipa_breaker.record_failure()
+        self.assertEqual(cache.get(freeipa_breaker.failures_key), 1)
+
+        _with_freeipa_service_client_retry(object, lambda _client: {"ok": True})
+
+        self.assertIsNone(cache.get(freeipa_breaker.failures_key))
+
+    def test_only_one_request_probes_after_the_cooldown(self) -> None:
+        self._open_breaker()
+        calls: list[int] = []
+
+        def succeed(_client: object) -> str:
+            calls.append(1)
+            return "ok"
+
+        def probe(client: object) -> str:
+            # While the probe is in flight, every other request keeps failing fast.
+            with self.assertRaises(FreeIPAUnavailableError):
+                _with_freeipa_service_client_retry(object, succeed)
+            self.assertEqual(calls, [])
+            return succeed(client)
+
+        with self._after(settings.FREEIPA_CIRCUIT_BREAKER_COOLDOWN_SECONDS):
+            # Readers (middleware, views) must not treat half-open as open, or no request would ever probe.
+            self.assertFalse(freeipa_breaker.is_open())
+            self.assertEqual(_with_freeipa_service_client_retry(object, probe), "ok")
+            self.assertEqual(calls, [1])
+
+            # The probe succeeded, so the breaker is closed for everyone.
+            self.assertEqual(_with_freeipa_service_client_retry(object, succeed), "ok")
+            self.assertEqual(calls, [1, 1])
+
+    def test_failed_probe_reopens_the_breaker_for_a_full_cooldown(self) -> None:
+        self._open_breaker()
+
+        def fail(_client: object) -> None:
+            raise requests.exceptions.Timeout()
+
+        with self._after(settings.FREEIPA_CIRCUIT_BREAKER_COOLDOWN_SECONDS):
+            with self.assertRaises(requests.exceptions.Timeout):
+                _with_freeipa_service_client_retry(object, fail)
+            self.assertTrue(freeipa_breaker.is_open())
+
+            calls: list[int] = []
+            with self.assertRaises(FreeIPAUnavailableError):
+                _with_freeipa_service_client_retry(object, lambda _client: calls.append(1))
+            self.assertEqual(calls, [])
+
+    def test_elections_breaker_lets_one_lookup_probe_after_the_cooldown(self) -> None:
+        for _ in range(settings.FREEIPA_CIRCUIT_BREAKER_CONSECUTIVE_FAILURES):
+            elections_freeipa_breaker.record_failure()
+        self.assertTrue(elections_freeipa_breaker.is_open())
+
+        group_data = {"cn": ["elections-voters"]}
+        with (
+            self._after(settings.ELECTION_FREEIPA_CIRCUIT_BREAKER_SECONDS),
+            patch(
+                "core.freeipa.group._with_freeipa_service_client_retry",
+                return_value={"count": 1, "result": [group_data]},
+            ) as lookup,
+        ):
+            get_freeipa_group_for_elections(cn="elections-voters", require_fresh=True)
+            self.assertEqual(lookup.call_count, 1)
+            self.assertFalse(elections_freeipa_breaker.is_open())

@@ -50,6 +50,10 @@ def get_freeipa_group_for_elections(*, cn: str, require_fresh: bool = False) -> 
         if cached_data is not None:
             return FreeIPAGroup(cn, cached_data)
 
+    # Claimed only now so a cache hit doesn't waste the half-open probe.
+    if not elections_freeipa_breaker.allow_request():
+        raise FreeIPAUnavailableError("FreeIPA circuit breaker is open")
+
     try:
         result = _with_freeipa_service_client_retry(
             FreeIPAGroup.get_client,

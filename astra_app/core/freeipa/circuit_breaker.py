@@ -1,7 +1,9 @@
 import logging
 import socket
+import threading
+import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import requests
 from django.conf import settings
@@ -11,14 +13,20 @@ from core.freeipa.exceptions import FreeIPAUnavailableError
 
 logger = logging.getLogger("core.backends")
 
+# How long the open marker outlives its cooldown. Past the cooldown it means
+# "half-open", so it must survive until a probe succeeds.
+_HALF_OPEN_RETENTION_SECONDS = 3600
 
-@dataclass(frozen=True)
+
+@dataclass(eq=False)
 class _CircuitBreaker:
     """Cache-backed breaker shared by all workers.
 
     It opens after FREEIPA_CIRCUIT_BREAKER_CONSECUTIVE_FAILURES availability
-    failures and closes on the next success or when its cooldown expires.
-    Cache errors never break requests: the breaker then just stays closed.
+    failures. When the cooldown ends it goes half-open: one request probes
+    FreeIPA while the rest keep failing fast, and the probe's outcome closes
+    or reopens the breaker. Cache errors never break requests: the breaker
+    then just stays closed.
     """
 
     name: str
@@ -26,6 +34,9 @@ class _CircuitBreaker:
     failures_key: str
     # Read lazily so override_settings applies.
     cooldown_seconds: Callable[[], int]
+    # Process-local (shared by this worker's threads): set when this process left
+    # state in the cache that a success must clear, so `reset` can skip the cache otherwise.
+    _needs_reset: threading.Event = field(default_factory=threading.Event, init=False, repr=False)
 
     def _log_transition(self, *, from_state: str, to_state: str, failure_count: int) -> None:
         cooldown_seconds = self.cooldown_seconds()
@@ -49,42 +60,101 @@ class _CircuitBreaker:
             },
         )
 
-    def is_open(self) -> bool:
+    @property
+    def _probe_key(self) -> str:
+        return f"{self.open_key}:probe"
+
+    def _open_until(self) -> float | None:
+        """When the cooldown ends, or None if the breaker is closed.
+
+        The marker outlives its cooldown: a past value means half-open, so
+        the breaker keeps failing fast until a probe succeeds.
+        """
         try:
-            return bool(cache.get(self.open_key))
+            return cache.get(self.open_key)
         except Exception:
+            return None
+
+    def is_open(self) -> bool:
+        """Whether callers should degrade now. False while half-open, so a request can probe."""
+        open_until = self._open_until()
+        return open_until is not None and time.time() < open_until
+
+    def allow_request(self) -> bool:
+        """Whether this request may call FreeIPA. Costs one statement while closed.
+
+        After the cooldown exactly one request wins the probe lease; the rest
+        keep failing fast until the probe succeeds (`reset`) or fails (`record_failure`).
+        """
+        open_until = self._open_until()
+        if open_until is None:
+            return True
+        if time.time() < open_until:
             return False
 
-    def open(self, *, failure_count: int = 0) -> None:
-        was_open = self.is_open()
         try:
-            cache.add(self.open_key, True, timeout=self.cooldown_seconds())
+            if not cache.add(self._probe_key, True, timeout=self.cooldown_seconds()):
+                return False
+        except Exception:
+            return True
+
+        self._needs_reset.set()
+        self._log_transition(from_state="open", to_state="half_open", failure_count=0)
+        return True
+
+    def open(self, *, failure_count: int = 0) -> None:
+        open_until = self._open_until()
+        if open_until is not None and time.time() < open_until:
+            return
+
+        cooldown = self.cooldown_seconds()
+        try:
+            cache.set(self.open_key, time.time() + cooldown, timeout=cooldown + _HALF_OPEN_RETENTION_SECONDS)
         except Exception:
             return
 
-        if not was_open and self.is_open():
-            self._log_transition(from_state="closed", to_state="open", failure_count=failure_count)
+        self._needs_reset.set()
+        self._log_transition(
+            from_state="closed" if open_until is None else "half_open",
+            to_state="open",
+            failure_count=failure_count,
+        )
 
     def reset(self) -> None:
-        was_open = self.is_open()
+        """Clear failures and the open marker after a success.
+
+        Only touches the cache when this process recorded a failure, opened the
+        breaker or won a probe, so a success on a healthy breaker costs nothing
+        extra. Failures recorded by another worker expire by themselves after the cooldown.
+        """
+        if not self._needs_reset.is_set():
+            return
+        # Clear before deleting so a failure recorded meanwhile is not forgotten.
+        self._needs_reset.clear()
+
         try:
-            cache.delete(self.failures_key)
-            cache.delete(self.open_key)
+            was_open = cache.get(self.open_key) is not None
+            cache.delete_many([self.failures_key, self.open_key, self._probe_key])
         except Exception:
+            self._needs_reset.set()
             return
 
         if was_open:
             self._log_transition(from_state="open", to_state="closed", failure_count=0)
 
     def record_failure(self) -> None:
+        self._needs_reset.set()
         try:
-            cache.add(self.failures_key, 0, timeout=self.cooldown_seconds())
-            failures = int(cache.incr(self.failures_key))
+            open_until = cache.get(self.open_key)
+            if open_until is None:
+                cache.add(self.failures_key, 0, timeout=self.cooldown_seconds())
+                failures = int(cache.incr(self.failures_key))
         except Exception:
             return
 
-        if failures >= settings.FREEIPA_CIRCUIT_BREAKER_CONSECUTIVE_FAILURES:
-            self.open(failure_count=failures)
+        # A failure once the cooldown has passed is the probe failing: reopen at once.
+        if open_until is not None or failures >= settings.FREEIPA_CIRCUIT_BREAKER_CONSECUTIVE_FAILURES:
+            self.open(failure_count=0 if open_until is not None else failures)
 
 
 freeipa_breaker = _CircuitBreaker(

@@ -203,7 +203,7 @@ def _with_freeipa_service_client_retry[T](get_client: Callable[[], ClientMeta], 
     Re-logs in once when the cached session has expired, and feeds the
     circuit breaker so callers fail fast while FreeIPA is unreachable.
     """
-    if freeipa_breaker.is_open():
+    if not freeipa_breaker.allow_request():
         raise FreeIPAUnavailableError("FreeIPA circuit breaker is open")
 
     try:
