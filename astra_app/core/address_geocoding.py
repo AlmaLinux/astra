@@ -92,11 +92,12 @@ def decompose_full_address_with_photon(
         except Exception as exc:  # noqa: BLE001  a geocoder failure is retried, logged and then reported as no match
             last_error = exc
             logger.warning(
-                "Photon geocoding attempt failed query=%r attempt=%d/%d error=%s",
-                query,
+                "Photon geocoding attempt failed query_hash=%s attempt=%d/%d error=%s",
+                query_hash,
                 attempt,
                 _PHOTON_MAX_ATTEMPTS,
-                exc,
+                # Not the message: requests exceptions repeat the URL, whose query is the address.
+                type(exc).__name__,
             )
             # Specific codes that are permanent rejections; retrying won't help.
             if isinstance(exc, requests.HTTPError):
@@ -105,9 +106,8 @@ def decompose_full_address_with_photon(
                     break
 
     if payload is None:
-        if last_error is not None:
-            logger.error("Photon geocoding failed for full_address lookup: %s", last_error)
-        cache.set(cache_key, {}, timeout=_PHOTON_ADDRESS_CACHE_TTL_SECONDS)
+        # Not cached: an outage must not blank the lookup for the whole TTL.
+        logger.error("Photon geocoding failed for full_address lookup query_hash=%s: %s", query_hash, type(last_error).__name__)
         return {}
 
     features = payload.get("features") if isinstance(payload, dict) else None

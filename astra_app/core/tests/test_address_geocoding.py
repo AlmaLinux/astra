@@ -61,6 +61,21 @@ class AddressGeocodingTests(TestCase):
 
         self.assertEqual(result, {})
 
+    def test_a_failed_lookup_is_not_cached_and_does_not_log_the_address(self) -> None:
+        address = "123 Secret Lane, Austin, TX 2"
+        with (
+            patch("core.address_geocoding.requests.get", side_effect=RuntimeError("boom")),
+            self.assertLogs("core.address_geocoding", level="WARNING") as captured,
+        ):
+            decompose_full_address_with_photon(address)
+        payload = {"features": [{"properties": {"street": "Main St", "city": "Austin"}}]}
+        with patch("core.address_geocoding.requests.get", return_value=_FakeResponse(payload)) as get_mock:
+            second = decompose_full_address_with_photon(address)
+
+        get_mock.assert_called_once()
+        self.assertNotEqual(second, {})
+        self.assertNotIn("Secret Lane", "\n".join(record.getMessage() for record in captured.records))
+
     def test_decompose_full_address_with_photon_retries_transient_failures(self) -> None:
         payload = {
             "features": [
