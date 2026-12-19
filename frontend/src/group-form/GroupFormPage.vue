@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from "vue";
 
+import FormField from "../shared/components/FormField.vue";
 import ListEditor from "../shared/components/ListEditor.vue";
+import { useFormValidation } from "../shared/composables/useFormValidation";
 import { getJson, postJson } from "../shared/http";
 import type { GroupFormBootstrap, GroupFormGetResponse } from "./types";
 
@@ -9,6 +11,7 @@ const props = defineProps<{
   bootstrap: GroupFormBootstrap;
 }>();
 
+const { validateForm, onFieldBlur, onFieldInput } = useFormValidation();
 const isLoading = ref(false);
 const isSubmitting = ref(false);
 const loadError = ref("");
@@ -52,7 +55,10 @@ async function loadForm(): Promise<void> {
   }
 }
 
-async function submit(): Promise<void> {
+async function submit(event: Event): Promise<void> {
+  if (!validateForm(event.target as HTMLFormElement)) {
+    return;
+  }
   isSubmitting.value = true;
   submitError.value = "";
   clearFieldErrors();
@@ -93,31 +99,23 @@ onMounted(loadForm);
             <h3 class="card-title">Group info</h3>
           </div>
 
-          <form @submit.prevent="submit" novalidate>
+          <form novalidate @submit.prevent="submit" @focusout="onFieldBlur" @input="onFieldInput" @change="onFieldInput">
             <div class="card-body">
-              <div class="mb-3">
-                <label for="group-description" class="form-label">Description</label>
-                <textarea id="group-description" v-model="formState.description" name="description" rows="3" class="form-control" />
-                <div v-for="errorItem in fieldErrors.description || []" :key="errorItem" class="invalid-feedback d-block">{{ errorItem }}</div>
-              </div>
+              <FormField label="Description" input-id="group-description" :errors="fieldErrors.description">
+                <textarea id="group-description" v-model="formState.description" name="description" rows="3" class="form-control" :class="{ 'is-invalid': fieldErrors.description?.length }" />
+              </FormField>
 
-              <div class="mb-3">
-                <label for="group-fas-url" class="form-label">URL</label>
-                <input id="group-fas-url" v-model="formState.fas_url" name="fas_url" type="url" class="form-control">
-                <div v-for="errorItem in fieldErrors.fas_url || []" :key="errorItem" class="invalid-feedback d-block">{{ errorItem }}</div>
-              </div>
+              <FormField label="URL" input-id="group-fas-url" :errors="fieldErrors.fas_url">
+                <input id="group-fas-url" v-model="formState.fas_url" name="fas_url" type="url" class="form-control" :class="{ 'is-invalid': fieldErrors.fas_url?.length }">
+              </FormField>
 
-              <div class="mb-3">
-                <label for="group-mailing-list" class="form-label">Mailing list</label>
-                <input id="group-mailing-list" v-model="formState.fas_mailing_list" name="fas_mailing_list" type="text" class="form-control">
-                <div v-for="errorItem in fieldErrors.fas_mailing_list || []" :key="errorItem" class="invalid-feedback d-block">{{ errorItem }}</div>
-              </div>
+              <FormField label="Mailing list" input-id="group-mailing-list" :errors="fieldErrors.fas_mailing_list">
+                <input id="group-mailing-list" v-model="formState.fas_mailing_list" name="fas_mailing_list" type="text" class="form-control" :class="{ 'is-invalid': fieldErrors.fas_mailing_list?.length }">
+              </FormField>
 
-              <div class="mb-3">
-                <label for="group-discussion-url" class="form-label">Discussion URL</label>
-                <input id="group-discussion-url" v-model="formState.fas_discussion_url" name="fas_discussion_url" type="url" class="form-control">
-                <div v-for="errorItem in fieldErrors.fas_discussion_url || []" :key="errorItem" class="invalid-feedback d-block">{{ errorItem }}</div>
-              </div>
+              <FormField label="Discussion URL" input-id="group-discussion-url" :errors="fieldErrors.fas_discussion_url">
+                <input id="group-discussion-url" v-model="formState.fas_discussion_url" name="fas_discussion_url" type="url" class="form-control" :class="{ 'is-invalid': fieldErrors.fas_discussion_url?.length }">
+              </FormField>
 
               <div class="mb-0">
                 <div class="form-label">Chat channels</div>

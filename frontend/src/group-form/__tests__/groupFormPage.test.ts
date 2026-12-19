@@ -208,4 +208,31 @@ describe("GroupFormPage", () => {
     expect(String(putCall[0])).toContain("/api/v1/groups/infra/edit");
     expect((putCall[1] as RequestInit).method).toBe("PUT");
   });
+
+  it("labels each control and does not post while a URL is malformed", async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          group: { cn: "infra", description: "", fas_url: "", fas_mailing_list: "", fas_discussion_url: "", fas_irc_channels: [] },
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const wrapper = mount(GroupFormPage, { props: { bootstrap }, attachTo: document.body });
+    await flushPromises();
+    await flushPromises();
+
+    for (const label of ["Description", "URL", "Mailing list", "Discussion URL"]) {
+      const control = wrapper.findAll("label").find((candidate) => candidate.text() === label);
+      expect(document.getElementById(control?.attributes("for") ?? "")).not.toBeNull();
+    }
+
+    await wrapper.get('input[name="fas_url"]').setValue("not a url");
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(wrapper.get("form").classes()).toContain("was-validated");
+    wrapper.unmount();
+  });
 });
