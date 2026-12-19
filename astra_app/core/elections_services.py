@@ -7,10 +7,11 @@ from dataclasses import dataclass
 from urllib.parse import quote
 
 from django.conf import settings
+from django.core.cache import cache
 from django.core.files.base import ContentFile
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Q, QuerySet, Sum
+from django.db.models import Count, Max, Q, QuerySet, Sum
 from django.db.models.functions import TruncDay
 from django.urls import reverse
 from django.utils import timezone
@@ -41,6 +42,7 @@ from core.models import (
     Candidate,
     Election,
     ExclusionGroup,
+    ExclusionGroupCandidate,
     Organization,
     VotingCredential,
 )
@@ -223,6 +225,25 @@ def build_public_ballots_export(*, election: Election) -> dict[str, object]:
     }
 
 
+def election_exclusion_groups(*, election: Election) -> list[dict[str, object]]:
+    """Exclusion groups as the tally consumes them and the audit export publishes them."""
+    candidate_ids_by_group_id: dict[int, list[int]] = {}
+    for group_id, candidate_id in ExclusionGroupCandidate.objects.filter(
+        exclusion_group__election=election
+    ).order_by("id").values_list("exclusion_group_id", "candidate_id"):
+        candidate_ids_by_group_id.setdefault(group_id, []).append(candidate_id)
+
+    return [
+        {
+            "public_id": str(group.public_id),
+            "name": group.name,
+            "max_elected": group.max_elected,
+            "candidate_ids": candidate_ids_by_group_id.get(group.id, []),
+        }
+        for group in ExclusionGroup.objects.filter(election=election).order_by("id")
+    ]
+
+
 def build_public_audit_export(*, election: Election) -> dict[str, object]:
     entries = (
         AuditLogEntry.objects.filter(election=election, is_public=True)
@@ -274,25 +295,52 @@ def build_public_audit_export(*, election: Election) -> dict[str, object]:
 
     return {
         "algorithm": algorithm,
+        # The count inputs that are not derivable from the audit log, so a third party can rerun the tally.
+        "election": {
+            "number_of_seats": election.number_of_seats,
+            "quorum": election.quorum,
+            "exclusion_groups": election_exclusion_groups(election=election),
+        },
         "audit_log": audit_log,
     }
 
 
-def persist_public_election_artifacts(*, election: Election) -> None:
-    ballots_payload = build_public_ballots_export(election=election)
-    audit_payload = build_public_audit_export(election=election)
+def cached_public_audit_export(*, election: Election) -> dict[str, object]:
+    """Serve the audit export from the cache until the public log changes.
 
-    ballots_content = ContentFile(
-        json.dumps(ballots_payload, cls=DjangoJSONEncoder, sort_keys=True).encode("utf-8")
+    The key carries the newest public row id (new events) and the number of attested rows
+    (an attestation updates an existing row, so the id alone would not change).
+    """
+    stats = AuditLogEntry.objects.filter(election=election, is_public=True).aggregate(
+        last_id=Max("id"),
+        attested=Count("id", filter=Q(rekor_log_id__isnull=False)),
     )
-    audit_content = ContentFile(
-        json.dumps(audit_payload, cls=DjangoJSONEncoder, sort_keys=True).encode("utf-8")
-    )
+    key = f"public-audit-export:{election.id}:{stats['last_id']}:{stats['attested']}"
+    return cache.get_or_set(key, lambda: build_public_audit_export(election=election))
 
-    election.public_ballots_file.save("public-ballots.json", ballots_content, save=False)
-    election.public_audit_file.save("public-audit.json", audit_content, save=False)
+
+def persist_public_ballots_file(*, election: Election) -> None:
+    """Build and store the public ballots file; the only place that writes it."""
+    content = ContentFile(
+        json.dumps(build_public_ballots_export(election=election), cls=DjangoJSONEncoder, sort_keys=True).encode(
+            "utf-8"
+        )
+    )
+    election.public_ballots_file.save("public-ballots.json", content, save=False)
     election.artifacts_generated_at = timezone.now()
-    election.save(update_fields=["public_ballots_file", "public_audit_file", "artifacts_generated_at"])
+    election.save(update_fields=["public_ballots_file", "artifacts_generated_at"])
+
+
+def persist_public_ballots_file_on_commit(*, election_id: int) -> None:
+    """Store the ballots file once the caller's transaction commits.
+
+    A storage error must not roll back or fail the lifecycle step, so it is only logged
+    (``robust``); the endpoint then falls back to the cached live export.
+    """
+    transaction.on_commit(
+        lambda: persist_public_ballots_file(election=Election.objects.get(pk=election_id)),
+        robust=True,
+    )
 
 
 
@@ -1012,6 +1060,9 @@ def close_election(
             )
             schedule_attestation(audit_entry)
 
+            # Ballots are final at close, so publish the file now rather than rebuilding it per request.
+            persist_public_ballots_file_on_commit(election_id=election.id)
+
             send_on_commit(
                 astra_signals.election_closed, sender=Election, instance_kwarg="election", pk=election.id, actor=actor
             )
@@ -1611,7 +1662,6 @@ def issue_credentials_at_start_transition_for_scheduled_election(*, election: El
 
 def tally_election(*, election: Election, actor: str | None = None) -> dict[str, object]:
     from core.elections_meek import MEEK_DEFAULT_EPSILON, MEEK_DEFAULT_MAX_ITERATIONS, tally_meek
-    from core.models import ExclusionGroupCandidate
 
     try:
         with transaction.atomic():
@@ -1631,37 +1681,11 @@ def tally_election(*, election: Election, actor: str | None = None) -> dict[str,
             ballots_qs = Ballot.objects.for_election(election=election).final().only("weight", "ranking")
             ballots: list[dict[str, object]] = [{"weight": b.weight, "ranking": list(b.ranking)} for b in ballots_qs]
 
-            group_rows = list(
-                ExclusionGroup.objects.filter(election=election).values("id", "public_id", "max_elected", "name")
-            )
-            group_candidate_rows = list(
-                ExclusionGroupCandidate.objects.filter(exclusion_group__election=election).values(
-                    "exclusion_group_id",
-                    "candidate_id",
-                )
-            )
-            candidate_ids_by_group_id: dict[int, list[int]] = {}
-            for row in group_candidate_rows:
-                gid = int(row["exclusion_group_id"])
-                candidate_ids_by_group_id.setdefault(gid, []).append(int(row["candidate_id"]))
-
-            exclusion_groups: list[dict[str, object]] = []
-            for row in group_rows:
-                gid = int(row["id"])
-                exclusion_groups.append(
-                    {
-                        "public_id": str(row["public_id"]),
-                        "name": str(row["name"]),
-                        "max_elected": int(row["max_elected"]),
-                        "candidate_ids": candidate_ids_by_group_id.get(gid, []),
-                    }
-                )
-
             raw_result = tally_meek(
                 ballots=ballots,
                 candidates=candidates,
                 seats=int(election.number_of_seats),
-                exclusion_groups=exclusion_groups,
+                exclusion_groups=election_exclusion_groups(election=election),
                 epsilon=MEEK_DEFAULT_EPSILON,
                 max_iterations=MEEK_DEFAULT_MAX_ITERATIONS,
             )
@@ -1683,7 +1707,9 @@ def tally_election(*, election: Election, actor: str | None = None) -> dict[str,
             election.status = Election.Status.tallied
             election.save(update_fields=["tally_result", "status"])
 
-            persist_public_election_artifacts(election=election)
+            # Normally stored at close; this covers elections closed before that or whose close-time save failed.
+            if not election.public_ballots_file:
+                persist_public_ballots_file_on_commit(election_id=election.id)
 
             for idx, round_payload in enumerate(result.get("rounds") or [], start=1):
                 AuditLogEntry.objects.create(

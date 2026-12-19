@@ -1053,7 +1053,6 @@ class Command(E2EResetCommand):
                 status=Election.Status.draft,
                 tally_result={},
                 public_ballots_file="",
-                public_audit_file="",
                 artifacts_generated_at=None,
             )
             election.refresh_from_db()
@@ -1161,7 +1160,6 @@ class Command(E2EResetCommand):
             start_datetime=started_at,
             tally_result={},
             public_ballots_file="",
-            public_audit_file="",
             artifacts_generated_at=None,
         )
         election.refresh_from_db()

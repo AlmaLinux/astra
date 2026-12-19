@@ -51,11 +51,16 @@ Voting routes are available at `/elections/<id>/vote/` (page) and `/api/v1/elect
 
 `tally_election` requires `status == closed`, runs Meek tally, saves `tally_result`, and sets `status = tallied`.[^fn12]
 
-During tally, Astra persists `public-ballots.json` and `public-audit.json` to election artifact file fields.[^fn13]
+The tally writes its `tally_round` and `tally_completed` public audit entries and nothing else is published separately: `public-audit.json` is built from the audit log on request, so it always contains them, and any Rekor attestation that arrives later (or a late `rekor_attestation_failed` row) appears in it as soon as the row is written.[^fn13]
 
 ### Publish
 
-Public artifact endpoints are available only for `closed`/`tallied` elections. For `tallied` elections with stored files, endpoints redirect to the file URLs; otherwise they return live JSON from service builders.[^fn14][^fn15]
+Public artifact endpoints are available only for `closed`/`tallied` elections.[^fn14][^fn15]
+
+- `public-ballots.json` is final the moment the election closes, so it is stored as a file right after the close commits (if that storage write fails, the tally stores it as a fallback, and `manage.py regenerate_election_artifacts` rebuilds missing files). The endpoint redirects to the stored file whenever one exists and otherwise serves the export built live from the database, cached.
+- `public-audit.json` is never stored. It changes after close (tally entries, attestations), so the endpoint builds it live and caches the result keyed by the election's newest public audit row and its number of attested rows; any new row or new attestation produces a fresh build. Elections tallied before this change keep their old stored `public-audit.json` file in storage, but the endpoint no longer redirects to it: it serves the live export, which includes the tally entries.
+- Both endpoints send `Cache-Control: public, max-age=60`, so a CDN or browser may serve a copy up to a minute old (after a late attestation, for example).
+- Besides `algorithm` and `audit_log`, `public-audit.json` carries an `election` object with `number_of_seats`, `quorum` and `exclusion_groups` (`public_id`, `name`, `max_elected`, `candidate_ids`), so the count can be rerun from published data. These fields are frozen once the election starts.
 
 ## 3. Voter and Candidate Eligibility
 
@@ -355,7 +360,7 @@ Astra's security properties depend on who is trusted and to what degree.
 - **Tally integrity:** The Meek STV count is deterministic given the published ballot set, candidate tie-break UUIDs, and convergence parameters. Tally round artifacts in `public-audit.json` document every round.
 - **Inclusion and chain-position verifiability:** Each voter receives `ballot_hash`, `previous_chain_hash`, and `chain_hash` in their receipt email. They can independently recompute their ballot hash from their ranking and nonce, verify the chain update formula, and confirm both that their ballot appears in `public-ballots.json` and that the chain hash at their position matches. Any tampering with an intermediate ballot would conflict with that voter's receipt and cascade to all subsequent voters' `previous_chain_hash` values.
 - **Chain integrity:** The full ballot hash chain from genesis to chain head is independently verifiable using the published `verify-ballot-chain.py` script. The `election_started` payload includes the chain origin (`genesis_chain_hash`), and the `election_closed` payload includes the chain terminus (`chain_head`). If Astra is configured to use [Sigstore's Rekor](https://docs.sigstore.dev/logging/overview/) (intended default) and Rekor is working, Astra will attempt to attest those events (and other critical events) to Rekor; if Rekor is not configured or attestation fails, the events are still present in `public-audit.json` but may not have Rekor metadata.
-- **Post-election auditability:** Public artifacts (`public-ballots.json`, `public-audit.json`) are generated at tally and allow third-party review of the count and ballot set. Each ballot is published with its weight so the count can be reproduced; see "Published weights" in section 12 for the privacy cost.
+- **Post-election auditability:** Public artifacts (`public-ballots.json`, `public-audit.json`) are available from close (the ballots file is stored then; the audit export is live and includes the tally once it runs) and allow third-party review of the count and ballot set. Each ballot is published with its weight so the count can be reproduced; see "Published weights" in section 12 for the privacy cost.
 - **Pseudonymization at close:** Direct username-to-ballot linkage is removed at close time.
 
 ### What Astra does NOT provide

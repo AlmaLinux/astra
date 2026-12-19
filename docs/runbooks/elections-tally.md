@@ -40,8 +40,10 @@ Use this when the election is already `closed` (or when you closed with "skip ta
    - Tally rounds
    - Tally completed
 5. Confirm public exports are available:
-   - Ballots JSON (`/elections/<id>/public/ballots.json` or the linked file)
-   - Audit JSON (`/elections/<id>/public/audit.json` or the linked file)
+   - Ballots JSON (`/elections/<id>/public/ballots.json`; stored at close, so it already existed before the tally)
+   - Audit JSON (`/elections/<id>/public/audit.json`; built live, so it now includes the `tally_round` and
+     `tally_completed` events, and later Rekor attestations appear in it without any regeneration step.
+     Downloads may be up to 60 seconds stale because of `Cache-Control: public, max-age=60`)
 
 ## Rollback or abort guidance
 - If tally fails, do not modify election data by hand.

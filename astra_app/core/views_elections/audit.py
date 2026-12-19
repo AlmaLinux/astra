@@ -3,10 +3,12 @@
 import datetime
 from decimal import Decimal, InvalidOperation
 
+from django.core.cache import cache
 from django.db.models import Count, Max, Min, Sum
 from django.db.models.functions import TruncDate
 from django.http import Http404, HttpRequest, JsonResponse
 from django.shortcuts import redirect, render
+from django.views.decorators.cache import cache_control
 from django.views.decorators.http import require_GET
 
 from core import elections_services
@@ -27,6 +29,9 @@ from core.views_utils import json_get_only
 # Ballots listed per day in a manager's daily ballot summary.
 _BALLOT_PREVIEW_LIMIT = 50
 
+# Lets Cloudflare and browsers absorb repeated downloads of the anonymous exports.
+_PUBLIC_EXPORT_MAX_AGE_SECONDS = 60
+
 
 def _finished_election(election_id: int, *, fields: list[str] | None = None) -> Election:
     """Load an active election whose voting has ended, or raise Http404."""
@@ -37,23 +42,29 @@ def _finished_election(election_id: int, *, fields: list[str] | None = None) -> 
 
 
 @require_GET
+@cache_control(public=True, max_age=_PUBLIC_EXPORT_MAX_AGE_SECONDS)
 def election_public_ballots(request, election_id: int):
     election = _finished_election(election_id, fields=["id", "status", "public_ballots_file"])
 
-    if election.status == Election.Status.tallied and election.public_ballots_file:
+    if election.public_ballots_file:
         return redirect(election.public_ballots_file.url)
 
-    return JsonResponse(elections_services.build_public_ballots_export(election=election))
+    # Fallback when the file was never stored; ballots are final once closed, so one cached build serves all.
+    return JsonResponse(
+        cache.get_or_set(
+            f"public-ballots-export:{election.id}",
+            lambda: elections_services.build_public_ballots_export(election=election),
+        )
+    )
 
 
 @require_GET
+@cache_control(public=True, max_age=_PUBLIC_EXPORT_MAX_AGE_SECONDS)
 def election_public_audit(request, election_id: int):
-    election = _finished_election(election_id, fields=["id", "status", "public_audit_file"])
-
-    if election.status == Election.Status.tallied and election.public_audit_file:
-        return redirect(election.public_audit_file.url)
-
-    return JsonResponse(elections_services.build_public_audit_export(election=election))
+    election = _finished_election(
+        election_id, fields=["id", "status", "number_of_seats", "quorum", "tally_result"]
+    )
+    return JsonResponse(elections_services.cached_public_audit_export(election=election))
 
 
 def _serialize_audit_log_payload_for_api(

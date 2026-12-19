@@ -1371,11 +1371,6 @@ class Election(models.Model):
         blank=True,
         default="",
     )
-    public_audit_file = models.FileField(
-        upload_to=election_artifact_upload_to,
-        blank=True,
-        default="",
-    )
     artifacts_generated_at = models.DateTimeField(blank=True, null=True)
 
     # Per-election voting credential email configuration.

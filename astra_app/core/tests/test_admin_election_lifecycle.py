@@ -459,7 +459,7 @@ class AdminStartedElectionGuardTests(TestCase):
                 election, _candidate, _group = self._started(status)
                 with patch_freeipa_users(self.admin_user):
                     response = self.client.get(reverse("admin:core_election_change", args=[election.id]))
-                for field in ("tally_result", "public_ballots_file", "public_audit_file", "artifacts_generated_at"):
+                for field in ("tally_result", "public_ballots_file", "artifacts_generated_at"):
                     self.assertNotContains(response, f'name="{field}"')
                 Election.objects.filter(pk=election.pk).delete()
 

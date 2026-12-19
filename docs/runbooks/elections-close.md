@@ -75,6 +75,9 @@ The private `election_anonymized` audit event (visible only to admins) records:
 3. Confirm the audit log becomes available:
    - Click `View audit log`.
    - Look for public events including "Election closed" and "Election anonymized".
+4. Confirm the public ballots file exists: `/elections/<id>/public/ballots.json` redirects to the stored file
+   (it is written right after the close commits; ballots are final at close). If it serves JSON directly instead,
+   the storage write failed; the file is retried at tally, or run `manage.py regenerate_election_artifacts <id>`.
 
 ## Rollback or abort guidance
 - Closing is not reversible.
