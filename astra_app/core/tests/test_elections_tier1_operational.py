@@ -7,6 +7,7 @@ from django.utils import timezone
 
 from core.elections_services import close_election, extend_election_end_datetime, tally_election
 from core.models import AuditLogEntry, Ballot, Candidate, Election
+from core.tests.utils_test_data import seed_row
 from core.tokens import election_genesis_chain_hash
 
 
@@ -54,7 +55,7 @@ class ElectionTier1OperationalTests(TestCase):
             number_of_seats=1,
             status=Election.Status.closed,
         )
-        c1 = Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="nominator")
+        c1 = seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="nominator")
 
         Ballot.objects.create(
             election=election,

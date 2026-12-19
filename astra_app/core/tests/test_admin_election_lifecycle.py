@@ -8,7 +8,17 @@ from post_office.models import Email
 
 from core import elections_services
 from core.freeipa.user import FreeIPAUser
-from core.models import AuditLogEntry, Ballot, Candidate, Election, Membership, MembershipType, VotingCredential
+from core.models import (
+    AuditLogEntry,
+    Ballot,
+    Candidate,
+    Election,
+    ExclusionGroup,
+    ExclusionGroupCandidate,
+    Membership,
+    MembershipType,
+    VotingCredential,
+)
 from core.tests.ballot_chain import compute_chain_hash
 from core.tests.utils_test_data import (
     FAR_FUTURE,
@@ -16,6 +26,7 @@ from core.tests.utils_test_data import (
     ensure_email_templates,
     login_as_freeipa,
     patch_freeipa_users,
+    seed_row,
 )
 from core.tokens import election_genesis_chain_hash
 
@@ -202,8 +213,8 @@ class AdminElectionLifecycleActionTests(TestCase):
             number_of_seats=1,
             status=Election.Status.closed,
         )
-        c1 = Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="nominator")
-        c2 = Candidate.objects.create(election=election, freeipa_username="bob", nominated_by="nominator")
+        c1 = seed_row(Candidate, election=election, freeipa_username="alice", nominated_by="nominator")
+        c2 = seed_row(Candidate, election=election, freeipa_username="bob", nominated_by="nominator")
         ballot_hash = Ballot.compute_hash(
             election_id=election.id,
             credential_public_id="cred-x",
@@ -346,4 +357,266 @@ class AdminElectionLifecycleActionTests(TestCase):
 
         with self.assertRaises(NoReverseMatch):
             reverse("admin:core_ballot_changelist")
+
+
+class AdminStartedElectionGuardTests(TestCase):
+    """The admin bypasses the views, so it must not let a started election's count configuration change."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        ensure_core_categories()
+        ensure_email_templates()
+        login_as_freeipa(self.client, "alice")
+        self.admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
+
+    def _started(self, status: str) -> tuple[Election, Candidate, ExclusionGroup]:
+        now = timezone.now()
+        election = Election.objects.create(
+            name="Guarded election",
+            description="before",
+            start_datetime=now - datetime.timedelta(days=2),
+            end_datetime=now + datetime.timedelta(days=2),
+            number_of_seats=2,
+            quorum=10,
+            status=Election.Status.draft,
+        )
+        candidate = Candidate.objects.create(
+            election=election, freeipa_username="alice", nominated_by="nom", description="before"
+        )
+        group = ExclusionGroup.objects.create(election=election, name="Employees", max_elected=1)
+        ExclusionGroupCandidate.objects.create(exclusion_group=group, candidate=candidate)
+        Election.objects.filter(pk=election.pk).update(status=status)
+        election.refresh_from_db()
+        return election, candidate, group
+
+    def _election_form(self, election: Election, **overrides: str) -> dict[str, str]:
+        return {
+            "name": election.name,
+            "description": election.description,
+            "url": "",
+            "start_datetime_0": election.start_datetime.strftime("%Y-%m-%d"),
+            "start_datetime_1": election.start_datetime.strftime("%H:%M:%S"),
+            "end_datetime_0": election.end_datetime.strftime("%Y-%m-%d"),
+            "end_datetime_1": election.end_datetime.strftime("%H:%M:%S"),
+            "number_of_seats": str(election.number_of_seats),
+            "quorum": str(election.quorum),
+            "eligible_group_cn": "",
+            "voting_email_subject": "",
+            "voting_email_html": "",
+            "voting_email_text": "",
+            "candidates-TOTAL_FORMS": "0",
+            "candidates-INITIAL_FORMS": "0",
+            "candidates-MIN_NUM_FORMS": "0",
+            "candidates-MAX_NUM_FORMS": "1000",
+            "_save": "Save",
+            **overrides,
+        }
+
+    def test_started_election_change_form_only_applies_descriptive_fields(self) -> None:
+        for status in (Election.Status.open, Election.Status.closed, Election.Status.tallied):
+            with self.subTest(status=status):
+                election, _candidate, _group = self._started(status)
+                tampered = self._election_form(
+                    election,
+                    name="Renamed by admin",
+                    url="https://example.com/info",
+                    number_of_seats="1",
+                    quorum="0",
+                    eligible_group_cn="everyone",
+                    voting_email_subject="Phish",
+                    end_datetime_0="2099-01-01",
+                    auto_end_enabled="on",
+                )
+                with patch_freeipa_users(self.admin_user):
+                    response = self.client.post(
+                        reverse("admin:core_election_change", args=[election.id]), data=tampered
+                    )
+
+                self.assertEqual(response.status_code, 302)
+                after = Election.objects.get(pk=election.pk)
+                self.assertEqual(after.name, "Renamed by admin")
+                self.assertEqual(after.url, "https://example.com/info")
+                for field in ("number_of_seats", "quorum", "eligible_group_cn", "end_datetime", "auto_end_enabled"):
+                    self.assertEqual(getattr(after, field), getattr(election, field), field)
+                self.assertEqual(after.voting_email_subject, election.voting_email_subject)
+                Election.objects.filter(pk=election.pk).delete()
+
+    def test_draft_change_form_still_edits_the_count_configuration(self) -> None:
+        election, _candidate, _group = self._started(Election.Status.draft)
+        with patch_freeipa_users(self.admin_user):
+            response = self.client.post(
+                reverse("admin:core_election_change", args=[election.id]),
+                data=self._election_form(election, number_of_seats="3", quorum="20"),
+            )
+
+        self.assertEqual(response.status_code, 302)
+        election.refresh_from_db()
+        self.assertEqual((election.number_of_seats, election.quorum), (3, 20))
+
+    def test_result_and_artifact_fields_are_never_editable_in_the_admin(self) -> None:
+        for status in (Election.Status.draft, Election.Status.tallied):
+            with self.subTest(status=status):
+                election, _candidate, _group = self._started(status)
+                with patch_freeipa_users(self.admin_user):
+                    response = self.client.get(reverse("admin:core_election_change", args=[election.id]))
+                for field in ("tally_result", "public_ballots_file", "public_audit_file", "artifacts_generated_at"):
+                    self.assertNotContains(response, f'name="{field}"')
+                Election.objects.filter(pk=election.pk).delete()
+
+    def test_started_election_cannot_be_deleted_from_the_admin(self) -> None:
+        election, _candidate, _group = self._started(Election.Status.closed)
+        with patch_freeipa_users(self.admin_user):
+            response = self.client.post(
+                reverse("admin:core_election_delete", args=[election.id]), data={"post": "yes"}
+            )
+            self.assertEqual(response.status_code, 403)
+
+            changelist = self.client.get(reverse("admin:core_election_changelist"))
+            self.assertNotContains(changelist, 'value="delete_selected"')
+            bulk = self.client.post(
+                reverse("admin:core_election_changelist"),
+                data={"action": "delete_selected", "_selected_action": [str(election.id)], "post": "yes"},
+            )
+        self.assertEqual(bulk.status_code, 302)
+        self.assertTrue(Election.objects.filter(pk=election.pk).exists())
+
+    def test_draft_election_can_still_be_deleted_from_the_admin(self) -> None:
+        election, _candidate, _group = self._started(Election.Status.draft)
+        with patch_freeipa_users(self.admin_user):
+            response = self.client.post(
+                reverse("admin:core_election_delete", args=[election.id]), data={"post": "yes"}
+            )
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(Election.objects.filter(pk=election.pk).exists())
+
+    def test_candidate_change_form_only_applies_description_and_url(self) -> None:
+        election, candidate, _group = self._started(Election.Status.open)
+        with patch_freeipa_users(self.admin_user):
+            response = self.client.post(
+                reverse("admin:core_candidate_change", args=[candidate.id]),
+                data={
+                    "election": str(election.id),
+                    "freeipa_username": "mallory",
+                    "nominated_by": "mallory",
+                    "description": "after",
+                    "url": "https://example.com/c",
+                    "_save": "Save",
+                },
+            )
+
+        self.assertEqual(response.status_code, 302)
+        candidate.refresh_from_db()
+        self.assertEqual((candidate.freeipa_username, candidate.nominated_by), ("alice", "nom"))
+        self.assertEqual(candidate.description, "after")
+
+    def test_candidate_cannot_be_added_to_a_started_election_from_the_admin(self) -> None:
+        election, _candidate, _group = self._started(Election.Status.open)
+        with patch_freeipa_users(self.admin_user):
+            response = self.client.post(
+                reverse("admin:core_candidate_add"),
+                data={
+                    "election": str(election.id),
+                    "freeipa_username": "carol",
+                    "nominated_by": "nom",
+                    "description": "",
+                    "url": "",
+                    "_save": "Save",
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(Candidate.objects.filter(election=election, freeipa_username="carol").exists())
+
+    def test_candidate_inline_on_started_election_cannot_add_rename_or_delete(self) -> None:
+        election, candidate, _group = self._started(Election.Status.open)
+        with patch_freeipa_users(self.admin_user):
+            response = self.client.post(
+                reverse("admin:core_election_change", args=[election.id]),
+                data=self._election_form(
+                    election,
+                    **{
+                        "candidates-TOTAL_FORMS": "2",
+                        "candidates-INITIAL_FORMS": "1",
+                        "candidates-0-id": str(candidate.id),
+                        "candidates-0-election": str(election.id),
+                        "candidates-0-freeipa_username": "mallory",
+                        "candidates-0-nominated_by": "mallory",
+                        "candidates-0-description": "after",
+                        "candidates-0-url": "",
+                        "candidates-1-election": str(election.id),
+                        "candidates-1-freeipa_username": "carol",
+                        "candidates-1-nominated_by": "nom",
+                        "candidates-1-description": "",
+                        "candidates-1-url": "",
+                        "candidates-0-DELETE": "on",
+                    },
+                ),
+            )
+
+        self.assertIn(response.status_code, (200, 302))
+        self.assertEqual(list(Candidate.objects.filter(election=election).values_list("freeipa_username", flat=True)), ["alice"])
+
+    def test_exclusion_group_on_started_election_is_read_only_in_the_admin(self) -> None:
+        election, candidate, group = self._started(Election.Status.closed)
+        with patch_freeipa_users(self.admin_user):
+            change = self.client.post(
+                reverse("admin:core_exclusiongroup_change", args=[group.id]),
+                data={
+                    "election": str(election.id),
+                    "name": "Renamed",
+                    "max_elected": "2",
+                    "group_candidates-TOTAL_FORMS": "0",
+                    "group_candidates-INITIAL_FORMS": "0",
+                    "group_candidates-MIN_NUM_FORMS": "0",
+                    "group_candidates-MAX_NUM_FORMS": "1000",
+                    "_save": "Save",
+                },
+            )
+            delete = self.client.post(
+                reverse("admin:core_exclusiongroup_delete", args=[group.id]), data={"post": "yes"}
+            )
+            add = self.client.post(
+                reverse("admin:core_exclusiongroup_add"),
+                data={
+                    "election": str(election.id),
+                    "name": "Extra",
+                    "max_elected": "1",
+                    "group_candidates-TOTAL_FORMS": "0",
+                    "group_candidates-INITIAL_FORMS": "0",
+                    "group_candidates-MIN_NUM_FORMS": "0",
+                    "group_candidates-MAX_NUM_FORMS": "1000",
+                    "_save": "Save",
+                },
+            )
+
+        self.assertEqual(delete.status_code, 403)
+        self.assertEqual(add.status_code, 200)
+        self.assertEqual(change.status_code, 302)
+        group.refresh_from_db()
+        self.assertEqual((group.name, group.max_elected), ("Employees", 1))
+        self.assertEqual(ExclusionGroup.objects.filter(election=election).count(), 1)
+        self.assertTrue(ExclusionGroupCandidate.objects.filter(exclusion_group=group, candidate=candidate).exists())
+
+    def test_exclusion_group_membership_inline_is_locked_on_started_election(self) -> None:
+        _election, candidate, group = self._started(Election.Status.open)
+        membership = ExclusionGroupCandidate.objects.get(exclusion_group=group)
+        with patch_freeipa_users(self.admin_user):
+            self.client.post(
+                reverse("admin:core_exclusiongroup_change", args=[group.id]),
+                data={
+                    "election": str(group.election_id),
+                    "name": group.name,
+                    "max_elected": str(group.max_elected),
+                    "group_candidates-TOTAL_FORMS": "1",
+                    "group_candidates-INITIAL_FORMS": "1",
+                    "group_candidates-MIN_NUM_FORMS": "0",
+                    "group_candidates-MAX_NUM_FORMS": "1000",
+                    "group_candidates-0-id": str(membership.id),
+                    "group_candidates-0-exclusion_group": str(group.id),
+                    "group_candidates-0-candidate": str(candidate.id),
+                    "group_candidates-0-DELETE": "on",
+                    "_save": "Save",
+                },
+            )
+        self.assertTrue(ExclusionGroupCandidate.objects.filter(pk=membership.pk).exists())
 

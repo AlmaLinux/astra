@@ -11,7 +11,7 @@ from django.utils import timezone
 from core.freeipa.user import FreeIPAUser
 from core.models import Ballot, Candidate, Election
 from core.tests.ballot_chain import compute_chain_hash
-from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
+from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users, seed_row
 from core.tokens import election_genesis_chain_hash
 
 
@@ -110,7 +110,7 @@ class BallotVerificationPageTests(TestCase):
             number_of_seats=1,
             status=Election.Status.open,
         )
-        c1 = Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="n")
+        c1 = seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="n")
 
         created_at = timezone.make_aware(datetime.datetime(2026, 1, 2, 12, 34, 56))
         ballot = self._create_ballot(
@@ -142,7 +142,7 @@ class BallotVerificationPageTests(TestCase):
             number_of_seats=1,
             status=Election.Status.closed,
         )
-        c1 = Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="n")
+        c1 = seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="n")
 
         created_at = timezone.make_aware(datetime.datetime(2026, 1, 2, 12, 34, 56))
         ballot = self._create_ballot(
@@ -174,7 +174,7 @@ class BallotVerificationPageTests(TestCase):
             status=Election.Status.tallied,
             tally_result={"quota": "1", "elected": [], "eliminated": [], "forced_excluded": [], "rounds": []},
         )
-        c1 = Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="n")
+        c1 = seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="n")
 
         created_at = timezone.make_aware(datetime.datetime(2026, 1, 2, 12, 34, 56))
         ballot = self._create_ballot(
@@ -205,8 +205,8 @@ class BallotVerificationPageTests(TestCase):
             status=Election.Status.tallied,
             tally_result={"quota": "1", "elected": [], "eliminated": [], "forced_excluded": [], "rounds": []},
         )
-        c1 = Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="n")
-        c2 = Candidate.objects.create(election=election, freeipa_username="bob", nominated_by="n")
+        c1 = seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="n")
+        c2 = seed_row(Candidate,election=election, freeipa_username="bob", nominated_by="n")
 
         created_at1 = timezone.make_aware(datetime.datetime(2026, 1, 2, 12, 34, 56))
         created_at2 = timezone.make_aware(datetime.datetime(2026, 1, 2, 12, 40, 0))
@@ -254,8 +254,8 @@ class BallotVerificationPageTests(TestCase):
             number_of_seats=1,
             status=Election.Status.open,
         )
-        c1 = Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="n")
-        c2 = Candidate.objects.create(election=election, freeipa_username="bob", nominated_by="n")
+        c1 = seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="n")
+        c2 = seed_row(Candidate,election=election, freeipa_username="bob", nominated_by="n")
 
         created_at = timezone.make_aware(datetime.datetime(2026, 1, 2, 12, 34, 56))
         ballot = self._create_ballot(
@@ -286,8 +286,8 @@ class BallotVerificationPageTests(TestCase):
             number_of_seats=1,
             status=Election.Status.open,
         )
-        c1 = Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="n")
-        Candidate.objects.create(election=election, freeipa_username="bob", nominated_by="n")
+        c1 = seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="n")
+        seed_row(Candidate,election=election, freeipa_username="bob", nominated_by="n")
 
         created_at = timezone.make_aware(datetime.datetime(2026, 1, 2, 12, 34, 56))
         ballot = self._create_ballot(

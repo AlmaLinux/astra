@@ -6,7 +6,7 @@ from decimal import Decimal
 from django.test import TestCase
 from django.utils import timezone
 
-from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories, ensure_email_templates
+from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories, ensure_email_templates, seed_row
 
 
 class STVTallyTests(TestCase):
@@ -655,7 +655,7 @@ class ElectionPrivacyFlowTests(TestCase):
             number_of_seats=1,
             status=Election.Status.open,
         )
-        Candidate.objects.create(
+        seed_row(Candidate,
             election=election,
             freeipa_username="alice",
             nominated_by="nominator",

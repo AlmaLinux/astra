@@ -16,6 +16,7 @@ from core.models import (
     Candidate,
     Election,
     ExclusionGroup,
+    ExclusionGroupCandidate,
     FreeIPAPermissionGrant,
     Membership,
     MembershipType,
@@ -27,6 +28,7 @@ from core.tests.utils_test_data import (
     grant_permission,
     login_as_freeipa,
     patch_freeipa_users,
+    seed_row,
 )
 from core.tokens import election_genesis_chain_hash
 
@@ -1021,26 +1023,27 @@ class ElectionDetailManagerUIStatsTests(TestCase):
             number_of_seats=1,
             status=Election.Status.open,
         )
-        c1 = Candidate.objects.create(
+        c1 = seed_row(Candidate,
             election=election,
             freeipa_username="alice",
             nominated_by="nominator",
             description="",
             url="",
         )
-        c2 = Candidate.objects.create(
+        c2 = seed_row(Candidate,
             election=election,
             freeipa_username="bob",
             nominated_by="nominator",
             description="",
             url="",
         )
-        group = ExclusionGroup.objects.create(
+        group = seed_row(ExclusionGroup,
             election=election,
             name="Employees of X",
             max_elected=1,
         )
-        group.candidates.add(c1, c2)
+        for member in (c1, c2):
+            seed_row(ExclusionGroupCandidate, exclusion_group=group, candidate=member)
 
         admin = FreeIPAUser("admin", {"uid": ["admin"], "memberof_group": []})
 
@@ -1082,7 +1085,7 @@ class ElectionDetailConcludeElectionTests(TestCase):
             number_of_seats=1,
             status=Election.Status.open,
         )
-        Candidate.objects.create(
+        seed_row(Candidate,
             election=election,
             freeipa_username="alice",
             nominated_by="nominator",
@@ -1120,7 +1123,7 @@ class ElectionDetailConcludeElectionTests(TestCase):
             number_of_seats=1,
             status=Election.Status.open,
         )
-        c1 = Candidate.objects.create(
+        c1 = seed_row(Candidate,
             election=election,
             freeipa_username="alice",
             nominated_by="nominator",
@@ -1223,7 +1226,7 @@ class ElectionDetailExtendElectionTests(TestCase):
             quorum=50,
             status=Election.Status.open,
         )
-        Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="nominator")
+        seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="nominator")
 
         login_as_freeipa(self.client, "viewer")
         viewer = FreeIPAUser("viewer", {"uid": ["viewer"], "memberof_group": []})
@@ -1319,7 +1322,7 @@ class ElectionDetailTallyElectionTests(TestCase):
             quorum=50,
             status=Election.Status.open,
         )
-        Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="nominator")
+        seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="nominator")
 
         login_as_freeipa(self.client, "admin")
         grant_permission("admin", ASTRA_ADD_ELECTION)

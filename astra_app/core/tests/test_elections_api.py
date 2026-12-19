@@ -21,6 +21,7 @@ from core.models import (
     Election,
     ElectionRoll,
     ExclusionGroup,
+    ExclusionGroupCandidate,
     FreeIPAPermissionGrant,
     Membership,
     MembershipType,
@@ -38,6 +39,7 @@ from core.tests.utils_test_data import (
     login_as_live_freeipa,
     patch_freeipa_users,
     run_inline,
+    seed_row,
 )
 from core.tokens import election_genesis_chain_hash
 from core.views_elections.vote import _parse_vote_payload
@@ -59,7 +61,7 @@ class ElectionsApiTests(TestCase):
             number_of_seats=1,
             status=Election.Status.open,
         )
-        candidate = Candidate.objects.create(
+        candidate = seed_row(Candidate,
             election=election,
             freeipa_username="alice",
             nominated_by="nominator",
@@ -201,7 +203,7 @@ class ElectionsApiTests(TestCase):
             number_of_seats=1,
             status=Election.Status.open,
         )
-        Candidate.objects.create(
+        seed_row(Candidate,
             election=election,
             freeipa_username="alice",
             nominated_by="nominator",
@@ -272,26 +274,27 @@ class ElectionsApiTests(TestCase):
             status=Election.Status.tallied,
             tally_result={"elected": [], "rounds": []},
         )
-        elected_candidate = Candidate.objects.create(
+        elected_candidate = seed_row(Candidate,
             election=election,
             freeipa_username="alice",
             nominated_by="nominator",
             description="",
             url="",
         )
-        non_elected_candidate = Candidate.objects.create(
+        non_elected_candidate = seed_row(Candidate,
             election=election,
             freeipa_username="bob",
             nominated_by="nominator",
             description="",
             url="",
         )
-        exclusion_group = ExclusionGroup.objects.create(
+        exclusion_group = seed_row(ExclusionGroup,
             election=election,
             name="Employees of X",
             max_elected=1,
         )
-        exclusion_group.candidates.add(elected_candidate, non_elected_candidate)
+        for member in (elected_candidate, non_elected_candidate):
+            seed_row(ExclusionGroupCandidate, exclusion_group=exclusion_group, candidate=member)
         election.tally_result = {"elected": [elected_candidate.id], "rounds": []}
         election.save(update_fields=["tally_result"])
 
@@ -348,14 +351,14 @@ class ElectionsApiTests(TestCase):
             status=Election.Status.open,
         )
         organization = Organization.objects.create(name="Infra Foundation", representative="")
-        Candidate.objects.create(
+        seed_row(Candidate,
             election=election,
             freeipa_username="alice",
             nominated_by="nominator",
             description="A short bio.",
             url="https://example.com/~alice",
         )
-        Candidate.objects.create(
+        seed_row(Candidate,
             election=election,
             freeipa_username="bob",
             nominated_by=f"org:{organization.id}",
@@ -443,7 +446,7 @@ class ElectionsApiTests(TestCase):
         )
         names = ["viewer"]
         for index in range(12):
-            Candidate.objects.create(
+            seed_row(Candidate,
                 election=election, freeipa_username=f"cand{index:02d}", nominated_by=f"nom{index:02d}"
             )
             names += [f"cand{index:02d}", f"nom{index:02d}"]
@@ -481,12 +484,12 @@ class ElectionsApiTests(TestCase):
             eligible_group_cn="board-voters",
             status=Election.Status.tallied,
         )
-        alice_candidate = Candidate.objects.create(
+        alice_candidate = seed_row(Candidate,
             election=election,
             freeipa_username="alice",
             nominated_by="nominator",
         )
-        Candidate.objects.create(
+        seed_row(Candidate,
             election=election,
             freeipa_username="bob",
             nominated_by="nominator",
@@ -506,12 +509,13 @@ class ElectionsApiTests(TestCase):
             is_public=False,
         )
         AuditLogEntry.objects.filter(pk=turnout_entry.pk).update(timestamp=now - datetime.timedelta(days=1))
-        exclusion_group = ExclusionGroup.objects.create(
+        exclusion_group = seed_row(ExclusionGroup,
             election=election,
             name="Employees of X",
             max_elected=1,
         )
-        exclusion_group.candidates.add(*Candidate.objects.filter(election=election))
+        for member in Candidate.objects.filter(election=election):
+            seed_row(ExclusionGroupCandidate, exclusion_group=exclusion_group, candidate=member)
 
         admin = FreeIPAUser("admin", {"uid": ["admin"], "memberof_group": []})
         alice = FreeIPAUser(
@@ -736,7 +740,7 @@ class ElectionsApiTests(TestCase):
             number_of_seats=2,
             status=Election.Status.open,
         )
-        candidate = Candidate.objects.create(
+        candidate = seed_row(Candidate,
             election=election,
             freeipa_username="alice",
             nominated_by="nominator",
@@ -848,7 +852,7 @@ class ElectionsApiTests(TestCase):
             status=Election.Status.tallied,
             tally_result={"quota": "1", "elected": [], "eliminated": [], "forced_excluded": [], "rounds": []},
         )
-        candidate = Candidate.objects.create(
+        candidate = seed_row(Candidate,
             election=election,
             freeipa_username="alice",
             nominated_by="n",
@@ -1265,7 +1269,7 @@ class ElectionsApiTests(TestCase):
             number_of_seats=1,
             status=Election.Status.open,
         )
-        candidate = Candidate.objects.create(
+        candidate = seed_row(Candidate,
             election=election,
             freeipa_username="alice",
             nominated_by="nominator",
@@ -1343,7 +1347,7 @@ class ElectionsApiTests(TestCase):
             number_of_seats=1,
             status=Election.Status.open,
         )
-        Candidate.objects.create(
+        seed_row(Candidate,
             election=election,
             freeipa_username="alice",
             nominated_by="nominator",
@@ -1410,7 +1414,7 @@ class ElectionsApiTests(TestCase):
             number_of_seats=1,
             status=Election.Status.open,
         )
-        Candidate.objects.create(
+        seed_row(Candidate,
             election=election,
             freeipa_username="alice",
             nominated_by="nominator",
@@ -1482,7 +1486,7 @@ class ElectionsApiTests(TestCase):
             number_of_seats=1,
             status=Election.Status.open,
         )
-        Candidate.objects.create(
+        seed_row(Candidate,
             election=election,
             freeipa_username="alice",
             nominated_by="nominator",
@@ -1542,10 +1546,8 @@ class ElectionsApiTests(TestCase):
         return election
 
     def _cast_ballot(self, *, election: Election, credential_public_id: str) -> None:
-        candidate, _ = Candidate.objects.get_or_create(
-            election=election,
-            freeipa_username="candidate",
-            defaults={"nominated_by": "nominator"},
+        candidate = Candidate.objects.filter(election=election, freeipa_username="candidate").first() or seed_row(
+            Candidate, election=election, freeipa_username="candidate", nominated_by="nominator"
         )
         elections_services.submit_ballot(
             election=election,

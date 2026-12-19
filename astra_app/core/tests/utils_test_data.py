@@ -24,7 +24,16 @@ from core.freeipa.auth_backend import (
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
 from core.membership_log_side_effects import apply_membership_log_side_effects
-from core.models import FreeIPAPermissionGrant, MembershipLog, MembershipType, MembershipTypeCategory
+from core.models import (
+    Candidate,
+    Election,
+    ExclusionGroup,
+    ExclusionGroupCandidate,
+    FreeIPAPermissionGrant,
+    MembershipLog,
+    MembershipType,
+    MembershipTypeCategory,
+)
 from core.templated_email import bulk_save_emails, configured_email_template_names
 
 # Expiry for fixtures that only need an active membership that never nears renewal.
@@ -228,6 +237,23 @@ def fake_startup_freeipa(
         yield FakeStartupFreeIPA(
             state_groups, state_agreements, group_get_mock, group_create_mock, agreement_get_mock, agreement_create_mock,
         )
+
+
+def seed_row[T: Candidate | ExclusionGroup | ExclusionGroupCandidate](model: type[T], **fields: object) -> T:
+    """Create a row of a started election, which the model guards refuse.
+
+    Fixtures build elections directly in their final status; this flips the election to
+    draft with a queryset update (which skips the guards) just for the insert.
+    """
+    group = fields.get("exclusion_group")
+    election = group.election if isinstance(group, ExclusionGroup) else fields["election"]
+    assert isinstance(election, Election)
+    status = Election.objects.values_list("status", flat=True).get(pk=election.pk)
+    Election.objects.filter(pk=election.pk).update(status=Election.Status.draft)
+    try:
+        return model.objects.create(**fields)
+    finally:
+        Election.objects.filter(pk=election.pk).update(status=status)
 
 
 def ensure_core_categories() -> None:

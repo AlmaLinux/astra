@@ -11,7 +11,7 @@ from core.freeipa.user import FreeIPAUser
 from core.models import AuditLogEntry, Ballot, Candidate, Election
 from core.permissions import ASTRA_ADD_ELECTION
 from core.tests.ballot_chain import compute_chain_hash
-from core.tests.utils_test_data import grant_permission, login_as_freeipa, patch_freeipa_users
+from core.tests.utils_test_data import grant_permission, login_as_freeipa, patch_freeipa_users, seed_row
 from core.tokens import election_genesis_chain_hash
 from core.views_elections._helpers import _elected_candidate_display
 
@@ -30,7 +30,7 @@ class ElectionAuditLogPageTests(TestCase):
             status=Election.Status.tallied,
             tally_result={"quota": "1", "elected": [], "eliminated": [], "forced_excluded": [], "rounds": []},
         )
-        Candidate.objects.create(
+        seed_row(Candidate,
             election=election,
             freeipa_username="alice",
             nominated_by="nominator",
@@ -96,7 +96,7 @@ class ElectionAuditLogPageTests(TestCase):
             number_of_seats=1,
             status=Election.Status.closed,
         )
-        c1 = Candidate.objects.create(
+        c1 = seed_row(Candidate,
             election=election,
             freeipa_username="alice",
             nominated_by="nominator",
@@ -164,7 +164,7 @@ class ElectionAuditLogPageTests(TestCase):
                 "rounds": [],
             },
         )
-        candidate = Candidate.objects.create(
+        candidate = seed_row(Candidate,
             election=election,
             freeipa_username="alice",
             nominated_by="nominator",
@@ -217,7 +217,7 @@ class ElectionAuditLogPageTests(TestCase):
             status=Election.Status.tallied,
             tally_result={"quota": "1", "elected": [], "eliminated": [], "forced_excluded": [], "rounds": []},
         )
-        candidate = Candidate.objects.create(
+        candidate = seed_row(Candidate,
             election=election,
             freeipa_username="alice",
             nominated_by="nominator",
@@ -295,7 +295,7 @@ class ElectionAuditLogPageTests(TestCase):
             number_of_seats=1,
             status=Election.Status.closed,
         )
-        c1 = Candidate.objects.create(
+        c1 = seed_row(Candidate,
             election=election,
             freeipa_username="alice",
             nominated_by="nominator",

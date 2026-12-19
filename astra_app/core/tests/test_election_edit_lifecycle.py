@@ -29,6 +29,7 @@ from core.tests.utils_test_data import (
     login_as_freeipa,
     patch_freeipa_users,
     run_inline,
+    seed_row,
 )
 
 ADMIN_USER = FreeIPAUser("admin", {"uid": ["admin"], "memberof_group": []})
@@ -99,7 +100,7 @@ class ElectionStartLifecycleTests(TestCase):
     def test_start_opens_election_issues_credentials_and_uses_snapshot_templates(self) -> None:
         started_at = self.now + datetime.timedelta(hours=3)
         election = self._draft_election()
-        Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="nominator")
+        seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="nominator")
         for username in ("voter1", "alice", "nominator"):
             self._member(username)
 
@@ -132,7 +133,7 @@ class ElectionStartLifecycleTests(TestCase):
 
     def test_start_is_atomic_on_credential_issuance_failure(self) -> None:
         election = self._draft_election()
-        Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="nominator")
+        seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="nominator")
         for username in ("voter1", "alice", "nominator"):
             self._member(username)
 
@@ -152,7 +153,7 @@ class ElectionStartLifecycleTests(TestCase):
 
     def test_start_audit_entry_records_the_operator_as_actor(self) -> None:
         election = self._draft_election()
-        Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="nominator")
+        seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="nominator")
         for username in ("voter1", "alice", "nominator"):
             self._member(username)
 
@@ -181,7 +182,7 @@ class ElectionStartLifecycleTests(TestCase):
 
     def test_start_blocks_self_nominating_candidate(self) -> None:
         election = self._draft_election()
-        Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="alice")
+        seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="alice")
         self._member("voter1")
         self._member("alice")
 
@@ -198,7 +199,7 @@ class ElectionStartLifecycleTests(TestCase):
 
     def test_start_blocks_committee_member_candidates(self) -> None:
         election = self._draft_election()
-        Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="nominator")
+        seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="nominator")
         for username in ("voter1", "alice", "nominator"):
             self._member(username)
 
@@ -214,7 +215,7 @@ class ElectionStartLifecycleTests(TestCase):
 
     def test_start_blocks_committee_member_nominators(self) -> None:
         election = self._draft_election()
-        Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="bob")
+        seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="bob")
         for username in ("voter1", "alice", "bob"):
             self._member(username)
 
@@ -230,7 +231,7 @@ class ElectionStartLifecycleTests(TestCase):
 
     def test_start_blocks_ineligible_candidates(self) -> None:
         election = self._draft_election()
-        Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="nominator")
+        seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="nominator")
         self._member("voter1")
         self._member("nominator")
 
@@ -246,7 +247,7 @@ class ElectionStartLifecycleTests(TestCase):
 
     def test_start_blocks_election_without_eligible_voters(self) -> None:
         election = self._draft_election()
-        Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="nominator")
+        seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="nominator")
 
         with (
             self._committee_group_patch(member_usernames=[]),
@@ -259,7 +260,7 @@ class ElectionStartLifecycleTests(TestCase):
         self.assertEqual(election.status, Election.Status.draft)
 
     def _assert_start_blocked_without_credentials(self, election: Election, *, expected: str) -> None:
-        Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="nominator")
+        seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="nominator")
         for username in ("voter1", "alice", "nominator"):
             self._member(username)
 
@@ -276,7 +277,7 @@ class ElectionStartLifecycleTests(TestCase):
 
     def test_start_blocks_exclusion_group_allowing_more_winners_than_seats(self) -> None:
         election = self._draft_election(number_of_seats=2)
-        ExclusionGroup.objects.create(election=election, name="Employees of X", max_elected=3)
+        seed_row(ExclusionGroup,election=election, name="Employees of X", max_elected=3)
 
         self._assert_start_blocked_without_credentials(election, expected="Employees of X")
 
@@ -298,7 +299,7 @@ class ElectionStartLifecycleTests(TestCase):
         election = self._draft_election()
         organization = Organization.objects.create(name="Infra Foundation", representative="")
         organization_nominator_id = f"org:{organization.id}"
-        Candidate.objects.create(
+        seed_row(Candidate,
             election=election,
             freeipa_username="alice",
             nominated_by=organization_nominator_id,

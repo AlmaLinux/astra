@@ -29,6 +29,7 @@ from core.tests.utils_test_data import (
     login_as_freeipa,
     patch_freeipa_users,
     run_inline,
+    seed_row,
 )
 
 VOTER_USERNAMES = ["voter1", "voter2", "voter3", "alice", "nominator"]
@@ -54,7 +55,7 @@ class ElectionStartProgressApiTests(TestCase):
             voting_email_html="<p>Hi {{ username }}</p>",
             voting_email_text="Hi {{ username }}",
         )
-        Candidate.objects.create(election=self.election, freeipa_username="alice", nominated_by="nominator")
+        seed_row(Candidate,election=self.election, freeipa_username="alice", nominated_by="nominator")
 
         membership_type = MembershipType.objects.create(
             code="voter",

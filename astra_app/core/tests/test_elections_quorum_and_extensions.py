@@ -26,6 +26,7 @@ from core.tests.utils_test_data import (
     ensure_email_templates,
     grant_permission,
     login_as_freeipa,
+    seed_row,
 )
 from core.tokens import election_genesis_chain_hash
 
@@ -53,7 +54,7 @@ class ElectionQuorumAuditTests(TestCase):
             quorum=100,
             status=Election.Status.open,
         )
-        Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="nominator")
+        seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="nominator")
 
         VotingCredential.objects.create(
             election=election,
@@ -200,7 +201,7 @@ class ElectionQuorumAuditTests(TestCase):
             quorum=100,
             status=Election.Status.open,
         )
-        candidate = Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="nominator")
+        candidate = seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="nominator")
 
         VotingCredential.objects.create(
             election=election,

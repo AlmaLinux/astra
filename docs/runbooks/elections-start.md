@@ -11,6 +11,8 @@ Starting an election is a high-impact operation. It sets the election status to 
 - Credential rows are anonymized (username link removed) when the election leaves `open`; rows are retained for chain-of-custody.
 - Credential resend can only reuse existing credentials; it cannot mint missing ones.
 
+Once started, the number of seats, quorum, eligible group, candidates (usernames and nominators) and exclusion groups are locked everywhere, including the Django admin. Only the election name, description and URL and the candidates' description and URL can still be edited afterwards, from the Django admin. Check the pre-flight list carefully: a mistake in the locked fields means concluding and rerunning the election.
+
 ## Prerequisites
 - You have election admin permissions in Astra (can create and manage elections).
 - You have a stable connection to FreeIPA (user lookup, email addresses, timezones).

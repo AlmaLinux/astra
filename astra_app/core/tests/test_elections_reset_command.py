@@ -12,7 +12,7 @@ from core.freeipa.e2e_registry import get_e2e_service_client
 from core.management.commands.elections_reset import MANAGER_USERNAME, VIEWER_USERNAME, _dt
 from core.models import AuditLogEntry, Ballot, Candidate, Election, FreeIPAPermissionGrant, VotingCredential
 from core.permissions import ASTRA_ADD_ELECTION
-from core.tests.utils_test_data import ensure_core_categories, login_as_freeipa
+from core.tests.utils_test_data import ensure_core_categories, login_as_freeipa, seed_row
 from core.tokens import election_chain_next_hash, election_genesis_chain_hash
 
 
@@ -400,7 +400,7 @@ class ElectionsResetCommandTests(TestCase):
         first_payload = self._run_reset()
         tallied_election = Election.objects.get(pk=first_payload["elections"]["detail_tallied_election"]["id"])
 
-        Candidate.objects.create(
+        seed_row(Candidate,
             election=tallied_election,
             freeipa_username="carol",
             nominated_by="regular29",

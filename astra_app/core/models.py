@@ -6,6 +6,7 @@ import logging
 import secrets
 import uuid
 import warnings
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, ClassVar, Literal, Self, override
 
 from django.conf import settings
@@ -13,7 +14,7 @@ from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import IntegrityError, models, transaction
 from django.db.models import Q
-from django.db.models.signals import post_delete, post_save, pre_delete
+from django.db.models.signals import m2m_changed, post_delete, post_save, pre_delete
 from django.dispatch import receiver
 from django.utils import timezone
 from post_office.models import Email as PostOfficeEmail
@@ -1396,11 +1397,88 @@ class Election(models.Model):
 
     objects = ElectionQuerySet.as_manager()
 
+    # Frozen once the election leaves draft: what decides the count and the electorate, plus
+    # the email snapshot voters were sent. end_datetime, the auto flags, tally_result and the
+    # public artefacts are written by the lifecycle code, so the admin guards them instead.
+    STARTED_IMMUTABLE_FIELD_NAMES: ClassVar[tuple[str, ...]] = (
+        "start_datetime",
+        "number_of_seats",
+        "quorum",
+        "eligible_group_cn",
+        "voting_email_template",
+        "voting_email_subject",
+        "voting_email_html",
+        "voting_email_text",
+    )
+
     class Meta:
         ordering = ("-start_datetime", "id")
 
     def __str__(self) -> str:
         return self.name
+
+    def _validate_started_immutability(self, *, update_fields: Iterable[str] | None = None, lock: bool = False) -> None:
+        if self.pk is None:
+            return
+        persisted = (Election.objects.select_for_update() if lock else Election.objects).filter(pk=self.pk).first()
+        if persisted is None or persisted.status == Election.Status.draft:
+            return
+        changed = _changed_fields(self, persisted, self.STARTED_IMMUTABLE_FIELD_NAMES, update_fields)
+        if self.status == Election.Status.draft:
+            changed.append("status")
+        if changed:
+            raise ValidationError(f"Cannot change {', '.join(changed)} of an election that is {persisted.status}.")
+
+    @override
+    def clean(self) -> None:
+        super().clean()
+        self._validate_started_immutability()
+
+    @override
+    def save(self, *args, update_fields: Iterable[str] | None = None, **kwargs) -> None:
+        with transaction.atomic():
+            # The row lock serialises this write against a concurrent start.
+            self._validate_started_immutability(update_fields=update_fields, lock=True)
+            super().save(*args, update_fields=update_fields, **kwargs)
+
+    @override
+    def delete(self, *args, **kwargs) -> tuple[int, dict[str, int]]:
+        # The UI soft-deletes (status=deleted); a started election's rows are the audit trail.
+        with transaction.atomic():
+            _require_draft_elections({self.pk}, action="delete", lock=True)
+            return super().delete(*args, **kwargs)
+
+
+def _changed_fields(
+    instance: models.Model,
+    persisted: models.Model,
+    field_names: Iterable[str],
+    update_fields: Iterable[str] | None = None,
+) -> list[str]:
+    """Fields that save() would write with a value other than the persisted one."""
+    written = None if update_fields is None else set(update_fields)
+    changed: list[str] = []
+    for name in field_names:
+        attname = instance._meta.get_field(name).attname
+        if written is not None and name not in written and attname not in written:
+            continue
+        # getattr: the field names are data, shared by the guards of several models.
+        if getattr(instance, attname) != getattr(persisted, attname):
+            changed.append(name)
+    return changed
+
+
+def _require_draft_elections(election_ids: Iterable[int | None], *, action: str, lock: bool = False) -> None:
+    """Raise unless every election is a draft; once started, its rows are what the count and audit rest on.
+
+    With lock=True (inside a transaction) the rows are locked, so a concurrent start cannot slip
+    in between this check and the write that follows.
+    """
+    elections = Election.objects.select_for_update() if lock else Election.objects
+    # order_by("pk"): a stable lock order avoids deadlocks between two writers.
+    for status in elections.filter(pk__in=election_ids).order_by("pk").values_list("status", flat=True):
+        if status != Election.Status.draft:
+            raise ValidationError(f"Cannot {action} an election that is {status}.")
 
 
 class ElectionAutoEndDeferral(models.Model):
@@ -1446,25 +1524,44 @@ class Candidate(models.Model):
     def __str__(self) -> str:
         return f"{self.freeipa_username} ({self.election_id})"
 
+    # Frozen once the election leaves draft: who is on the ballot, who nominated them, and the
+    # tie-break order. description and url do not affect the count, so they stay editable.
+    STARTED_IMMUTABLE_FIELD_NAMES: ClassVar[tuple[str, ...]] = (
+        "election",
+        "freeipa_username",
+        "nominated_by",
+        "tiebreak_uuid",
+    )
+
+    def _validate_started_immutability(self, *, update_fields: Iterable[str] | None = None, lock: bool = False) -> None:
+        persisted = Candidate.objects.filter(pk=self.pk).first() if self.pk is not None else None
+        if persisted is None:
+            _require_draft_elections({self.election_id}, action="add a candidate to", lock=lock)
+            return
+        changed = _changed_fields(self, persisted, self.STARTED_IMMUTABLE_FIELD_NAMES, update_fields)
+        if changed:
+            _require_draft_elections(
+                {persisted.election_id, self.election_id},
+                action=f"change {', '.join(changed)} of a candidate in",
+                lock=lock,
+            )
+
     @override
-    def save(self, *args, **kwargs) -> None:
-        # Enforce tiebreak_uuid immutability once the election is started.
-        if self.pk is not None:
-            election_status = Election.objects.values_list("status", flat=True).get(pk=self.election_id)
-            if election_status != Election.Status.draft:
-                original_uuid = Candidate.objects.values_list("tiebreak_uuid", flat=True).get(pk=self.pk)
-                if self.tiebreak_uuid != original_uuid:
-                    raise ValidationError(
-                        f"Cannot change tiebreak_uuid on a candidate in a {election_status} election."
-                    )
-        super().save(*args, **kwargs)
+    def clean(self) -> None:
+        super().clean()
+        self._validate_started_immutability()
+
+    @override
+    def save(self, *args, update_fields: Iterable[str] | None = None, **kwargs) -> None:
+        with transaction.atomic():
+            self._validate_started_immutability(update_fields=update_fields, lock=True)
+            super().save(*args, update_fields=update_fields, **kwargs)
 
     @override
     def delete(self, *args, **kwargs) -> tuple[int, dict[str, int]]:
-        election_status = Election.objects.values_list("status", flat=True).get(pk=self.election_id)
-        if election_status != Election.Status.draft:
-            raise ValidationError(f"Cannot delete a candidate from a {election_status} election.")
-        return super().delete(*args, **kwargs)
+        with transaction.atomic():
+            _require_draft_elections({self.election_id}, action="delete a candidate from", lock=True)
+            return super().delete(*args, **kwargs)
 
 
 class ExclusionGroup(models.Model):
@@ -1493,6 +1590,39 @@ class ExclusionGroup(models.Model):
     def __str__(self) -> str:
         return f"{self.election_id}:{self.name}"
 
+    # Frozen once the election leaves draft: the groups cap how many of their members can win.
+    STARTED_IMMUTABLE_FIELD_NAMES: ClassVar[tuple[str, ...]] = ("election", "name", "max_elected", "public_id")
+
+    def _validate_started_immutability(self, *, update_fields: Iterable[str] | None = None, lock: bool = False) -> None:
+        persisted = ExclusionGroup.objects.filter(pk=self.pk).first() if self.pk is not None else None
+        if persisted is None:
+            _require_draft_elections({self.election_id}, action="add an exclusion group to", lock=lock)
+            return
+        changed = _changed_fields(self, persisted, self.STARTED_IMMUTABLE_FIELD_NAMES, update_fields)
+        if changed:
+            _require_draft_elections(
+                {persisted.election_id, self.election_id},
+                action=f"change {', '.join(changed)} of an exclusion group in",
+                lock=lock,
+            )
+
+    @override
+    def clean(self) -> None:
+        super().clean()
+        self._validate_started_immutability()
+
+    @override
+    def save(self, *args, update_fields: Iterable[str] | None = None, **kwargs) -> None:
+        with transaction.atomic():
+            self._validate_started_immutability(update_fields=update_fields, lock=True)
+            super().save(*args, update_fields=update_fields, **kwargs)
+
+    @override
+    def delete(self, *args, **kwargs) -> tuple[int, dict[str, int]]:
+        with transaction.atomic():
+            _require_draft_elections({self.election_id}, action="delete an exclusion group from", lock=True)
+            return super().delete(*args, **kwargs)
+
 
 class ExclusionGroupCandidate(models.Model):
     exclusion_group = models.ForeignKey(ExclusionGroup, on_delete=models.CASCADE, related_name="group_candidates")
@@ -1508,6 +1638,50 @@ class ExclusionGroupCandidate(models.Model):
 
     def __str__(self) -> str:
         return f"{self.exclusion_group_id}:{self.candidate_id}"
+
+    def _require_draft(self, *, lock: bool = False) -> None:
+        """Membership is part of the groups' definition, so it follows the election's draft status."""
+        group_ids = {self.exclusion_group_id}
+        persisted = ExclusionGroupCandidate.objects.filter(pk=self.pk).first() if self.pk is not None else None
+        if persisted is not None:
+            group_ids.add(persisted.exclusion_group_id)
+        election_ids = ExclusionGroup.objects.filter(pk__in=group_ids).values_list("election_id", flat=True)
+        _require_draft_elections(election_ids, action="change exclusion group membership in", lock=lock)
+
+    @override
+    def clean(self) -> None:
+        super().clean()
+        self._require_draft()
+
+    @override
+    def save(self, *args, **kwargs) -> None:
+        with transaction.atomic():
+            self._require_draft(lock=True)
+            super().save(*args, **kwargs)
+
+    @override
+    def delete(self, *args, **kwargs) -> tuple[int, dict[str, int]]:
+        with transaction.atomic():
+            self._require_draft(lock=True)
+            return super().delete(*args, **kwargs)
+
+
+@receiver(m2m_changed, sender=ExclusionGroup.candidates.through)
+def _refuse_started_membership_change(
+    sender: type[ExclusionGroupCandidate],
+    instance: ExclusionGroup | Candidate,
+    action: str,
+    pk_set: set[int] | None,
+    **kwargs: object,
+) -> None:
+    """The M2M manager's add/remove/clear/set write the through table in bulk, skipping its save()/delete()."""
+    if action not in {"pre_add", "pre_remove", "pre_clear"}:
+        return
+    other_model = Candidate if isinstance(instance, ExclusionGroup) else ExclusionGroup
+    election_ids = {instance.election_id}
+    if pk_set:
+        election_ids.update(other_model.objects.filter(pk__in=pk_set).values_list("election_id", flat=True))
+    _require_draft_elections(election_ids, action="change exclusion group membership in", lock=True)
 
 
 class VotingCredential(models.Model):

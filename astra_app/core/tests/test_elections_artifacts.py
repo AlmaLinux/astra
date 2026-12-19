@@ -9,6 +9,7 @@ from django.utils import timezone
 from core import elections_services
 from core.models import AuditLogEntry, Ballot, Candidate, Election
 from core.tests.ballot_chain import compute_chain_hash
+from core.tests.utils_test_data import seed_row
 from core.tokens import election_genesis_chain_hash
 
 
@@ -23,7 +24,7 @@ class ElectionArtifactGenerationTests(TestCase):
             number_of_seats=1,
             status=Election.Status.closed,
         )
-        c1 = Candidate.objects.create(
+        c1 = seed_row(Candidate,
             election=election,
             freeipa_username="alice",
             nominated_by="nominator",
@@ -61,7 +62,7 @@ class ElectionArtifactGenerationTests(TestCase):
             number_of_seats=1,
             status=Election.Status.closed,
         )
-        c1 = Candidate.objects.create(
+        c1 = seed_row(Candidate,
             election=election,
             freeipa_username="alice",
             nominated_by="nominator",
@@ -105,7 +106,7 @@ class ElectionArtifactGenerationTests(TestCase):
             number_of_seats=1,
             status=Election.Status.closed,
         )
-        c1 = Candidate.objects.create(
+        c1 = seed_row(Candidate,
             election=election,
             freeipa_username="alice",
             nominated_by="nominator",

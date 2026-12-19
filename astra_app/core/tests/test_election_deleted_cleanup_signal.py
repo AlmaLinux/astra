@@ -4,6 +4,7 @@ from django.test import TestCase
 from django.utils import timezone
 
 from core.models import AuditLogEntry, Ballot, Candidate, Election, VotingCredential
+from core.tests.utils_test_data import seed_row
 
 
 class ElectionDeletedCleanupSignalTests(TestCase):
@@ -20,7 +21,7 @@ class ElectionDeletedCleanupSignalTests(TestCase):
 
     def test_soft_delete_removes_voting_credentials_only(self) -> None:
         election = self._create_election()
-        candidate = Candidate.objects.create(
+        candidate = seed_row(Candidate,
             election=election,
             freeipa_username="alice",
             nominated_by="nominator",

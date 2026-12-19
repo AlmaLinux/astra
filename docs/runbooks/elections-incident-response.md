@@ -99,6 +99,7 @@ Actions:
    - Inform stakeholders immediately.
    - Create a replacement election and rerun voting.
 4. Preserve the original election and audit log for transparency.
+5. If the mistake is in the seats, quorum, eligible group, candidates or exclusion groups of an election that has already started, it cannot be fixed: those are locked once the election leaves `draft` (in the Vue editor, the Django admin and the models). Only the election name, description and URL and the candidates' description and URL can still be corrected, in the Django admin. For anything else, conclude and rerun as in step 3.
 
 ### 6) Tally failure
 Actions:

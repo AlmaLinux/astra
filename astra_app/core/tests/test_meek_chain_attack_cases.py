@@ -7,6 +7,7 @@ from django.utils import timezone
 from core.elections_services import close_election, submit_ballot
 from core.models import AuditLogEntry, Ballot, Candidate, Election, VotingCredential
 from core.tests.ballot_chain import compute_chain_hash
+from core.tests.utils_test_data import seed_row
 from core.tokens import election_genesis_chain_hash
 
 
@@ -114,9 +115,9 @@ class MeekVotingAttackTests(TestCase):
         )
 
     def _create_candidates(self, *, election: Election) -> tuple[Candidate, Candidate, Candidate]:
-        c1 = Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="n")
-        c2 = Candidate.objects.create(election=election, freeipa_username="bob", nominated_by="n")
-        c3 = Candidate.objects.create(election=election, freeipa_username="carol", nominated_by="n")
+        c1 = seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="n")
+        c2 = seed_row(Candidate,election=election, freeipa_username="bob", nominated_by="n")
+        c3 = seed_row(Candidate,election=election, freeipa_username="carol", nominated_by="n")
         return c1, c2, c3
 
     def _create_credential(self, *, election: Election, public_id: str, username: str) -> VotingCredential:

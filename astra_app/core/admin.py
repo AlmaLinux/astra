@@ -2379,11 +2379,30 @@ class MembershipAdmin(admin.ModelAdmin):
             return HttpResponseRedirect(reverse("admin:core_membership_change", args=[object_id]))
 
 
+def _is_started(election: Election | None) -> bool:
+    """A started election's count configuration is frozen; the models enforce it, the admin hides the controls."""
+    return election is not None and election.status != Election.Status.draft
+
+
 class CandidateInline(admin.TabularInline):
     model = Candidate
     extra = 0
     fields = ("freeipa_username", "nominated_by", "url", "description")
     ordering = ("freeipa_username", "id")
+
+    @override
+    def get_readonly_fields(self, request: HttpRequest, obj: Election | None = None) -> tuple[str, ...]:
+        if _is_started(obj):
+            return ("freeipa_username", "nominated_by")
+        return super().get_readonly_fields(request, obj)
+
+    @override
+    def has_add_permission(self, request: HttpRequest, obj: Election | None = None) -> bool:
+        return not _is_started(obj) and super().has_add_permission(request, obj)
+
+    @override
+    def has_delete_permission(self, request: HttpRequest, obj: Election | None = None) -> bool:
+        return not _is_started(obj) and super().has_delete_permission(request, obj)
 
 
 @admin.register(Election)
@@ -2405,7 +2424,36 @@ class ElectionAdmin(admin.ModelAdmin):
         "close_elections_action",
         "tally_elections_action",
     )
-    readonly_fields = ("status",)
+    # Results and artefacts are written by the tally, never by hand.
+    readonly_fields = ("status", "tally_result", "public_ballots_file", "public_audit_file", "artifacts_generated_at")
+
+    # What voters see; changing it cannot move the count. The Vue editor only opens drafts,
+    # so the admin is the only place to fix these on a started election.
+    _EDITABLE_AFTER_START = frozenset({"name", "description", "url"})
+
+    @override
+    def get_readonly_fields(self, request: HttpRequest, obj: Election | None = None) -> tuple[str, ...]:
+        readonly = super().get_readonly_fields(request, obj)
+        if not _is_started(obj):
+            return readonly
+        frozen = (
+            field.name
+            for field in Election._meta.fields
+            if field.editable and not field.primary_key and field.name not in self._EDITABLE_AFTER_START
+        )
+        return tuple(dict.fromkeys((*readonly, *frozen)))
+
+    @override
+    def has_delete_permission(self, request: HttpRequest, obj: Election | None = None) -> bool:
+        # The UI soft-deletes (status=deleted); a started election's rows are the audit trail.
+        return not _is_started(obj) and super().has_delete_permission(request, obj)
+
+    @override
+    def get_actions(self, request: HttpRequest) -> dict[str, Any]:
+        actions = super().get_actions(request)
+        # A bulk delete is a queryset delete: it would skip the started-election check.
+        actions.pop("delete_selected", None)
+        return actions
 
     def issue_credentials_from_memberships_action(self, request: HttpRequest, queryset) -> None:
         for election in queryset:
@@ -2459,6 +2507,12 @@ class CandidateAdmin(admin.ModelAdmin):
     ordering = ("election", "freeipa_username", "id")
 
     @override
+    def get_readonly_fields(self, request: HttpRequest, obj: Candidate | None = None) -> tuple[str, ...]:
+        if obj is not None and _is_started(obj.election):
+            return ("election", "freeipa_username", "nominated_by")
+        return super().get_readonly_fields(request, obj)
+
+    @override
     def has_delete_permission(self, request: HttpRequest, obj: object | None = None) -> bool:
         if isinstance(obj, Candidate) and obj.election.status != Election.Status.draft:
             return False
@@ -2476,6 +2530,19 @@ class ExclusionGroupCandidateInline(admin.TabularInline):
     extra = 0
     autocomplete_fields = ("candidate",)
 
+    # Membership is part of the group's definition, so a started election's is view-only.
+    @override
+    def has_add_permission(self, request: HttpRequest, obj: ExclusionGroup | None = None) -> bool:
+        return not (obj is not None and _is_started(obj.election)) and super().has_add_permission(request, obj)
+
+    @override
+    def has_change_permission(self, request: HttpRequest, obj: ExclusionGroup | None = None) -> bool:
+        return not (obj is not None and _is_started(obj.election)) and super().has_change_permission(request, obj)
+
+    @override
+    def has_delete_permission(self, request: HttpRequest, obj: ExclusionGroup | None = None) -> bool:
+        return not (obj is not None and _is_started(obj.election)) and super().has_delete_permission(request, obj)
+
 
 @admin.register(ExclusionGroup)
 class ExclusionGroupAdmin(admin.ModelAdmin):
@@ -2484,6 +2551,23 @@ class ExclusionGroupAdmin(admin.ModelAdmin):
     search_fields = ("name", "election__name")
     ordering = ("election", "name", "id")
     inlines = (ExclusionGroupCandidateInline,)
+
+    @override
+    def get_readonly_fields(self, request: HttpRequest, obj: ExclusionGroup | None = None) -> tuple[str, ...]:
+        if obj is not None and _is_started(obj.election):
+            return ("election", "name", "max_elected")
+        return super().get_readonly_fields(request, obj)
+
+    @override
+    def has_delete_permission(self, request: HttpRequest, obj: ExclusionGroup | None = None) -> bool:
+        return not (obj is not None and _is_started(obj.election)) and super().has_delete_permission(request, obj)
+
+    @override
+    def get_actions(self, request: HttpRequest) -> dict[str, Any]:
+        actions = super().get_actions(request)
+        # A bulk delete is a queryset delete: it would skip the started-election check.
+        actions.pop("delete_selected", None)
+        return actions
 
 
 @admin.register(AuditLogEntry)

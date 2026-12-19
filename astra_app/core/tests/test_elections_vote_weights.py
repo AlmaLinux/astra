@@ -28,7 +28,13 @@ from core.models import (
     Organization,
     VotingCredential,
 )
-from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories, login_as_freeipa, patch_freeipa_users
+from core.tests.utils_test_data import (
+    FAR_FUTURE,
+    ensure_core_categories,
+    login_as_freeipa,
+    patch_freeipa_users,
+    seed_row,
+)
 
 
 @override_settings(ELECTION_ELIGIBILITY_MIN_MEMBERSHIP_AGE_DAYS=1)
@@ -119,8 +125,8 @@ class ElectionVoteWeightsTests(TestCase):
             status=Election.Status.open,
         )
 
-        c1 = Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="nominator")
-        c2 = Candidate.objects.create(election=election, freeipa_username="bob", nominated_by="nominator")
+        c1 = seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="nominator")
+        c2 = seed_row(Candidate,election=election, freeipa_username="bob", nominated_by="nominator")
 
         expected = self._make_weighted_voter(election=election, username="voter1")
 
@@ -154,8 +160,8 @@ class ElectionVoteWeightsTests(TestCase):
             status=Election.Status.open,
         )
 
-        c1 = Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="nominator")
-        c2 = Candidate.objects.create(election=election, freeipa_username="bob", nominated_by="nominator")
+        c1 = seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="nominator")
+        c2 = seed_row(Candidate,election=election, freeipa_username="bob", nominated_by="nominator")
 
         expected = self._make_weighted_voter(election=election, username="voter1")
 
@@ -204,8 +210,8 @@ class ElectionVoteWeightsTests(TestCase):
             status=Election.Status.open,
         )
 
-        c1 = Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="nominator")
-        c2 = Candidate.objects.create(election=election, freeipa_username="bob", nominated_by="nominator")
+        c1 = seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="nominator")
+        c2 = seed_row(Candidate,election=election, freeipa_username="bob", nominated_by="nominator")
 
         self._make_weighted_voter(election=election, username="voter1")
 
@@ -256,8 +262,8 @@ class ElectionVoteWeightsTests(TestCase):
             status=Election.Status.open,
         )
 
-        c1 = Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="nominator")
-        c2 = Candidate.objects.create(election=election, freeipa_username="bob", nominated_by="nominator")
+        c1 = seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="nominator")
+        c2 = seed_row(Candidate,election=election, freeipa_username="bob", nominated_by="nominator")
 
         expected = self._make_weighted_voter(election=election, username="voter1")
         issued = issue_credentials_at_start_transition(election=election)
@@ -297,7 +303,7 @@ class ElectionVoteWeightsTests(TestCase):
             number_of_seats=1,
             status=Election.Status.open,
         )
-        Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="nominator")
+        seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="nominator")
 
         expected = self._make_weighted_voter(election=election, username="voter1")
 

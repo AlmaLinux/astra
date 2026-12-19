@@ -5,6 +5,7 @@ from django.utils import timezone
 
 from core.models import Ballot, Candidate, Election
 from core.tests.ballot_chain import compute_chain_hash
+from core.tests.utils_test_data import seed_row
 from core.tokens import election_genesis_chain_hash
 
 
@@ -19,7 +20,7 @@ class BallotQuerySSOTTests(TestCase):
             number_of_seats=1,
             status=Election.Status.open,
         )
-        candidate = Candidate.objects.create(
+        candidate = seed_row(Candidate,
             election=election,
             freeipa_username="alice",
             nominated_by="nominator",

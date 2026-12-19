@@ -43,6 +43,7 @@ from core.tests.utils_test_data import (
     grant_permission,
     login_as_freeipa,
     run_inline,
+    seed_row,
 )
 from core.tokens import election_genesis_chain_hash
 
@@ -63,8 +64,8 @@ class ElectionSignalTests(TestCase):
             number_of_seats=1,
             status=Election.Status.closed,
         )
-        candidate_a = Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="nom")
-        candidate_b = Candidate.objects.create(election=election, freeipa_username="bob", nominated_by="nom")
+        candidate_a = seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="nom")
+        candidate_b = seed_row(Candidate,election=election, freeipa_username="bob", nominated_by="nom")
 
         ballot_hash = Ballot.compute_hash(
             election_id=election.id,
@@ -101,7 +102,7 @@ class ElectionSignalTests(TestCase):
             voting_email_html="<p>Hi {{ username }}</p>",
             voting_email_text="Hi {{ username }}",
         )
-        Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="nominator")
+        seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="nominator")
 
         voter_type = MembershipType.objects.create(
             code="voter-signal",
@@ -240,7 +241,7 @@ class ElectionSignalTests(TestCase):
             status=Election.Status.open,
             quorum=100,
         )
-        candidate = Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="nom")
+        candidate = seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="nom")
         VotingCredential.objects.create(
             election=election,
             public_id="cred-quorum",

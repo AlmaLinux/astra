@@ -20,7 +20,7 @@ from core.elections_meek import MEEK_DEFAULT_EPSILON, MEEK_DEFAULT_MAX_ITERATION
 from core.freeipa.user import FreeIPAUser
 from core.models import AuditLogEntry, Ballot, Candidate, Election
 from core.tests.ballot_chain import compute_chain_hash
-from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
+from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users, seed_row
 from core.tokens import election_genesis_chain_hash
 
 
@@ -37,7 +37,7 @@ def _make_election(status: str) -> Election:
 
 
 def _make_candidate(election: Election, username: str = "alice") -> Candidate:
-    return Candidate.objects.create(
+    return seed_row(Candidate,
         election=election,
         freeipa_username=username,
         nominated_by="nominator",
@@ -198,8 +198,8 @@ def _make_tallied_election() -> Election:
         number_of_seats=1,
         status=Election.Status.closed,
     )
-    c1 = Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="nominator")
-    c2 = Candidate.objects.create(election=election, freeipa_username="bob", nominated_by="nominator")
+    c1 = seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="nominator")
+    c2 = seed_row(Candidate,election=election, freeipa_username="bob", nominated_by="nominator")
 
     genesis_hash = election_genesis_chain_hash(election.id)
     ballot_hash = Ballot.compute_hash(

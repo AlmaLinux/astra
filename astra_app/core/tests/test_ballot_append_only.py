@@ -8,6 +8,7 @@ from django.utils import timezone
 
 from core.elections_services import build_public_ballots_export, close_election, submit_ballot
 from core.models import AuditLogEntry, Ballot, Candidate, Election, VotingCredential
+from core.tests.utils_test_data import seed_row
 
 
 class BallotAppendOnlyTests(TestCase):
@@ -22,12 +23,12 @@ class BallotAppendOnlyTests(TestCase):
             number_of_seats=1,
             status=Election.Status.open,
         )
-        self.c1 = Candidate.objects.create(
+        self.c1 = seed_row(Candidate,
             election=self.election,
             freeipa_username="alice",
             nominated_by="nominator",
         )
-        self.c2 = Candidate.objects.create(
+        self.c2 = seed_row(Candidate,
             election=self.election,
             freeipa_username="bob",
             nominated_by="nominator",
@@ -107,7 +108,7 @@ class BallotChainOrderTests(TestCase):
             number_of_seats=1,
             status=Election.Status.open,
         )
-        self.candidate = Candidate.objects.create(
+        self.candidate = seed_row(Candidate,
             election=self.election,
             freeipa_username="alice",
             nominated_by="nominator",
@@ -192,7 +193,7 @@ class BallotCoarsenAtCloseTests(TestCase):
             number_of_seats=1,
             status=Election.Status.open,
         )
-        self.candidate = Candidate.objects.create(
+        self.candidate = seed_row(Candidate,
             election=self.election,
             freeipa_username="alice",
             nominated_by="nominator",

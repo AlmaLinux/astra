@@ -18,7 +18,7 @@ from core.models import (
     MembershipTypeCategory,
     VotingCredential,
 )
-from core.tests.utils_test_data import FAR_FUTURE, login_as_freeipa
+from core.tests.utils_test_data import FAR_FUTURE, login_as_freeipa, seed_row
 
 
 class ElectionBallotValidationTests(TestCase):
@@ -33,7 +33,7 @@ class ElectionBallotValidationTests(TestCase):
             quorum=0,
             status=Election.Status.open,
         )
-        c1 = Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="nominator")
+        c1 = seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="nominator")
 
         VotingCredential.objects.create(
             election=election,
@@ -94,7 +94,7 @@ class ElectionBallotValidationTests(TestCase):
             quorum=0,
             status=Election.Status.open,
         )
-        c1 = Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="nominator")
+        c1 = seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="nominator")
 
         other = Election.objects.create(
             name="Other election",
@@ -105,7 +105,7 @@ class ElectionBallotValidationTests(TestCase):
             quorum=0,
             status=Election.Status.open,
         )
-        other_candidate = Candidate.objects.create(
+        other_candidate = seed_row(Candidate,
             election=other,
             freeipa_username="mallory",
             nominated_by="nominator",
@@ -170,7 +170,7 @@ class ElectionBallotValidationTests(TestCase):
             quorum=0,
             status=Election.Status.open,
         )
-        Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="nominator")
+        seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="nominator")
 
         VotingCredential.objects.create(
             election=election,
@@ -252,7 +252,7 @@ class ElectionBallotValidationTests(TestCase):
             quorum=0,
             status=Election.Status.open,
         )
-        c1 = Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="nominator")
+        c1 = seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="nominator")
 
         VotingCredential.objects.create(
             election=election,

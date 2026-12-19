@@ -68,7 +68,8 @@ class ElectionPrivacyTest(TestCase):
 
         # 2. Submit Vote
         from core.models import Candidate
-        candidate = Candidate.objects.create(election=self.election, freeipa_username="bob")
+        from core.tests.utils_test_data import seed_row
+        candidate = seed_row(Candidate, election=self.election, freeipa_username="bob")
         receipt = submit_ballot(
             election=self.election,
             credential_public_id=cred.public_id,

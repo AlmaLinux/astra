@@ -27,6 +27,18 @@ Starting an election calls `election_start_api` (`/api/v1/elections/<id>/start`)
 - Issues and emails voting credentials.
 - Writes a public `election_started` audit event that includes `genesis_chain_hash`.[^fn7]
 
+#### Immutability after start
+
+Once an election leaves `draft`, everything that decides the count or the electorate is frozen in the models themselves, so it holds for the Django admin and any other caller, not just the Vue editor:
+
+- `Election`: `start_datetime`, `number_of_seats`, `quorum`, `eligible_group_cn`, the `voting_email_*` snapshot and the status (it cannot go back to `draft`) refuse changes; `delete()` is refused (the UI soft-deletes with `status = deleted`). `end_datetime`, the auto flags and the tally and artifact fields stay writable because the lifecycle code writes them; the admin shows them read-only.
+- `Candidate`: no adds, deletes, or changes to `freeipa_username`, `nominated_by`, `tiebreak_uuid` or `election`. `description` and `url` stay editable.
+- `ExclusionGroup` and `ExclusionGroupCandidate`: no adds, changes or deletes, including through the `candidates` M2M manager.
+
+Every write takes the parent election row lock, so a concurrent start cannot slip between the check and the write. Queryset `update()`/`delete()` and raw SQL skip the model guards; the admin therefore has no bulk delete action for elections or exclusion groups. These guards are application-level only: a database writer can still alter rows, which is what the published audit artifacts and Rekor attestations are for.
+
+The Vue editor only opens drafts. For a started election the Django admin is the only place to correct what voters see: it allows editing the election `name`, `description` and `url` and the candidates' `description` and `url`, and nothing else (all other fields, the candidate and exclusion-group inlines, and election deletion are read-only or hidden). `tally_result`, the public artifact files and `artifacts_generated_at` are never editable in the admin, at any status.
+
 Voting routes are available at `/elections/<id>/vote/` (page) and `/api/v1/elections/<id>/vote/submit` (ballot submission API). The vote page returns a 410 closed template for `closed`/`tallied` elections.[^fn8][^fn9]
 
 ### Close

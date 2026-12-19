@@ -8,6 +8,7 @@ from django.utils import timezone
 
 from core.admin import CandidateAdmin
 from core.models import Candidate, Election
+from core.tests.utils_test_data import seed_row
 
 
 class CandidateDeleteProtectionTests(TestCase):
@@ -24,7 +25,7 @@ class CandidateDeleteProtectionTests(TestCase):
 
     def test_candidate_delete_succeeds_for_draft_election(self) -> None:
         election = self._create_election(status=Election.Status.draft)
-        candidate = Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="nom")
+        candidate = seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="nom")
 
         candidate.delete()
 
@@ -34,9 +35,9 @@ class CandidateDeleteProtectionTests(TestCase):
         for status in (Election.Status.open, Election.Status.closed, Election.Status.tallied):
             with self.subTest(status=status):
                 election = self._create_election(status=status)
-                candidate = Candidate.objects.create(election=election, freeipa_username=f"user-{status}", nominated_by="nom")
+                candidate = seed_row(Candidate,election=election, freeipa_username=f"user-{status}", nominated_by="nom")
 
-                with self.assertRaisesMessage(ValidationError, f"Cannot delete a candidate from a {status} election"):
+                with self.assertRaisesMessage(ValidationError, f"Cannot delete a candidate from an election that is {status}"):
                     candidate.delete()
 
                 self.assertTrue(Candidate.objects.filter(pk=candidate.pk).exists())
@@ -51,12 +52,12 @@ class CandidateDeleteProtectionTests(TestCase):
         request.user = admin_user
 
         candidate_admin = CandidateAdmin(Candidate, AdminSite())
-        draft_candidate = Candidate.objects.create(
+        draft_candidate = seed_row(Candidate,
             election=self._create_election(status=Election.Status.draft),
             freeipa_username="draft-user",
             nominated_by="nom",
         )
-        open_candidate = Candidate.objects.create(
+        open_candidate = seed_row(Candidate,
             election=self._create_election(status=Election.Status.open),
             freeipa_username="open-user",
             nominated_by="nom",

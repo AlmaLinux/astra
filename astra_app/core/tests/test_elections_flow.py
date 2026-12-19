@@ -41,6 +41,7 @@ from core.tests.utils_test_data import (
     ensure_email_templates,
     login_as_freeipa,
     patch_freeipa_users,
+    seed_row,
 )
 from core.tokens import election_genesis_chain_hash
 
@@ -62,12 +63,12 @@ class ElectionCredentialAndBallotTests(TestCase):
             number_of_seats=2,
             status=Election.Status.open,
         )
-        self.c1 = Candidate.objects.create(
+        self.c1 = seed_row(Candidate,
             election=self.election,
             freeipa_username="alice",
             nominated_by="nominator",
         )
-        self.c2 = Candidate.objects.create(
+        self.c2 = seed_row(Candidate,
             election=self.election,
             freeipa_username="bob",
             nominated_by="nominator",
@@ -272,8 +273,8 @@ class ElectionCredentialAndBallotTests(TestCase):
             status=Election.Status.open,
         )
 
-        Candidate.objects.create(election=election_a, freeipa_username="alice", nominated_by="nominator")
-        Candidate.objects.create(election=election_b, freeipa_username="bob", nominated_by="nominator")
+        seed_row(Candidate,election=election_a, freeipa_username="alice", nominated_by="nominator")
+        seed_row(Candidate,election=election_b, freeipa_username="bob", nominated_by="nominator")
 
         cred_a = VotingCredential.objects.create(
             election=election_a,
@@ -865,7 +866,7 @@ class ElectionPublicExportTests(TestCase):
             number_of_seats=1,
             status=Election.Status.closed,
         )
-        c1 = Candidate.objects.create(
+        c1 = seed_row(Candidate,
             election=election,
             freeipa_username="alice",
             nominated_by="nominator",
@@ -924,12 +925,12 @@ class ElectionPublicExportTests(TestCase):
             number_of_seats=1,
             status=Election.Status.open,
         )
-        c1 = Candidate.objects.create(
+        c1 = seed_row(Candidate,
             election=election,
             freeipa_username="alice",
             nominated_by="nominator",
         )
-        c2 = Candidate.objects.create(
+        c2 = seed_row(Candidate,
             election=election,
             freeipa_username="bob",
             nominated_by="nominator",
@@ -1149,7 +1150,7 @@ class ElectionCloseAndTallyTests(TestCase):
             number_of_seats=1,
             status=Election.Status.closed,
         )
-        Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="nominator")
+        seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="nominator")
 
         with patch("core.elections_meek.tally_meek", side_effect=RuntimeError("meek failed")):
             with self.assertRaises(ElectionError):
@@ -1367,8 +1368,8 @@ class ElectionCloseAndTallyTests(TestCase):
             number_of_seats=1,
             status=Election.Status.closed,
         )
-        c1 = Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="nominator")
-        c2 = Candidate.objects.create(election=election, freeipa_username="bob", nominated_by="nominator")
+        c1 = seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="nominator")
+        c2 = seed_row(Candidate,election=election, freeipa_username="bob", nominated_by="nominator")
 
         Ballot.objects.create(
             election=election,
@@ -1431,7 +1432,7 @@ class ElectionCloseAndTallyTests(TestCase):
             number_of_seats=1,
             status=Election.Status.closed,
         )
-        candidate = Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="nominator")
+        candidate = seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="nominator")
         VotingCredential.objects.create(
             election=election,
             public_id="lingering-closed-cred",
@@ -1552,28 +1553,28 @@ class ElectionCloseAndTallyTests(TestCase):
             number_of_seats=2,
             status=Election.Status.closed,
         )
-        c1 = Candidate.objects.create(
+        c1 = seed_row(Candidate,
             election=election,
             freeipa_username="alice",
             nominated_by="nominator",
             tiebreak_uuid="00000000-0000-0000-0000-000000000001",
         )
-        c2 = Candidate.objects.create(
+        c2 = seed_row(Candidate,
             election=election,
             freeipa_username="bob",
             nominated_by="nominator",
             tiebreak_uuid="00000000-0000-0000-0000-000000000002",
         )
-        c3 = Candidate.objects.create(
+        c3 = seed_row(Candidate,
             election=election,
             freeipa_username="carol",
             nominated_by="nominator",
             tiebreak_uuid="00000000-0000-0000-0000-000000000003",
         )
 
-        group = ExclusionGroup.objects.create(election=election, name="Alice-or-Bob", max_elected=1)
-        ExclusionGroupCandidate.objects.create(exclusion_group=group, candidate=c1)
-        ExclusionGroupCandidate.objects.create(exclusion_group=group, candidate=c2)
+        group = seed_row(ExclusionGroup,election=election, name="Alice-or-Bob", max_elected=1)
+        seed_row(ExclusionGroupCandidate,exclusion_group=group, candidate=c1)
+        seed_row(ExclusionGroupCandidate,exclusion_group=group, candidate=c2)
 
         previous = election_genesis_chain_hash(election.id)
         for i in range(3):
@@ -1771,12 +1772,12 @@ class ElectionVoteEndpointTests(TestCase):
             number_of_seats=1,
             status=Election.Status.open,
         )
-        self.c1 = Candidate.objects.create(
+        self.c1 = seed_row(Candidate,
             election=self.election,
             freeipa_username="alice",
             nominated_by="nominator",
         )
-        self.c2 = Candidate.objects.create(
+        self.c2 = seed_row(Candidate,
             election=self.election,
             freeipa_username="bob",
             nominated_by="nominator",
@@ -2289,7 +2290,7 @@ class ElectionPublicPagesTests(TestCase):
             number_of_seats=1,
             status=Election.Status.open,
         )
-        Candidate.objects.create(
+        seed_row(Candidate,
             election=election,
             freeipa_username="alice",
             nominated_by="nominator",
@@ -2330,7 +2331,7 @@ class ElectionPublicPagesTests(TestCase):
             number_of_seats=1,
             status=Election.Status.open,
         )
-        Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="nominator")
+        seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="nominator")
 
         vote_url = reverse("election-vote", args=[election.id])
 
@@ -2366,7 +2367,7 @@ class ElectionPublicPagesTests(TestCase):
             number_of_seats=1,
             status=Election.Status.open,
         )
-        Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="nominator")
+        seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="nominator")
 
         vote_url = reverse("election-vote", args=[election.id])
 
@@ -2394,7 +2395,7 @@ class ElectionPublicPagesTests(TestCase):
             number_of_seats=1,
             status=Election.Status.open,
         )
-        Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="nominator")
+        seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="nominator")
 
         vote_url = reverse("election-vote", args=[election.id])
         vote_api_url = reverse("api-election-vote", args=[election.id])
@@ -2431,8 +2432,8 @@ class ElectionPublicPagesTests(TestCase):
             number_of_seats=1,
             status=Election.Status.open,
         )
-        c1 = Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="nominator")
-        c2 = Candidate.objects.create(election=election, freeipa_username="bob", nominated_by="nominator")
+        c1 = seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="nominator")
+        c2 = seed_row(Candidate,election=election, freeipa_username="bob", nominated_by="nominator")
 
         vote_url = reverse("election-vote", args=[election.id])
         vote_api_url = reverse("api-election-vote", args=[election.id])
@@ -2470,7 +2471,7 @@ class ElectionPublicPagesTests(TestCase):
             number_of_seats=1,
             status=Election.Status.open,
         )
-        Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="nominator")
+        seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="nominator")
 
         detail_url = reverse("election-detail", args=[election.id])
         detail_api_url = reverse("api-election-detail-page", args=[election.id])

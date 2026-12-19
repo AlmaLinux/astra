@@ -10,7 +10,7 @@ from post_office.models import EmailTemplate
 from core.freeipa.user import FreeIPAUser
 from core.models import Candidate, Election, Membership, MembershipType, VotingCredential
 from core.permissions import ASTRA_ADD_ELECTION
-from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories, grant_permission, login_as_freeipa
+from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories, grant_permission, login_as_freeipa, seed_row
 from core.views_send_mail import _CSV_SESSION_KEY
 
 
@@ -33,7 +33,7 @@ class ElectionDetailAdminControlsTests(_CoreCategoriesTestCase):
             number_of_seats=1,
             status=Election.Status.open,
         )
-        Candidate.objects.create(
+        seed_row(Candidate,
             election=election,
             freeipa_username="alice",
             nominated_by="nominator",
@@ -93,7 +93,7 @@ class ElectionDetailAdminControlsTests(_CoreCategoriesTestCase):
             number_of_seats=1,
             status=Election.Status.open,
         )
-        Candidate.objects.create(
+        seed_row(Candidate,
             election=election,
             freeipa_username="alice",
             nominated_by="nominator",
@@ -166,7 +166,7 @@ class ElectionDetailAdminControlsTests(_CoreCategoriesTestCase):
             number_of_seats=1,
             status=Election.Status.open,
         )
-        Candidate.objects.create(
+        seed_row(Candidate,
             election=election,
             freeipa_username="alice",
             nominated_by="nominator",
@@ -199,7 +199,7 @@ class ElectionDetailAdminControlsTests(_CoreCategoriesTestCase):
             number_of_seats=1,
             status=Election.Status.open,
         )
-        Candidate.objects.create(
+        seed_row(Candidate,
             election=election,
             freeipa_username="alice",
             nominated_by="nominator",
@@ -295,12 +295,12 @@ class ElectionVoteNoJsFallbackTests(_CoreCategoriesTestCase):
             number_of_seats=1,
             status=Election.Status.open,
         )
-        c1 = Candidate.objects.create(
+        c1 = seed_row(Candidate,
             election=election,
             freeipa_username="alice",
             nominated_by="nominator",
         )
-        c2 = Candidate.objects.create(
+        c2 = seed_row(Candidate,
             election=election,
             freeipa_username="bob",
             nominated_by="nominator",

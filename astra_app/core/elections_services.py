@@ -1190,12 +1190,16 @@ def open_election_for_start(*, election_id: int, scheduled: bool = True) -> Elec
     if reasons:
         return ElectionStartOpenResult(status="invalid", reasons=tuple(reasons))
 
+    if not scheduled:
+        # Written while the row is still a draft: once it is open, start_datetime is frozen.
+        # The queryset update keeps the in-memory (old) start for the credential issuance below.
+        Election.objects.filter(pk=election.pk).update(start_datetime=now)
     credentials = issue_credentials_at_start_transition_for_scheduled_election(election=election)
     if not scheduled:
         election.start_datetime = now
     election.status = Election.Status.open
     election.auto_start_enabled = False
-    election.save(update_fields=["status", "auto_start_enabled", "start_datetime", "updated_at"])
+    election.save(update_fields=["status", "auto_start_enabled", "updated_at"])
     return ElectionStartOpenResult(status="opened", credential_count=len(credentials), opened_at=now)
 
 
