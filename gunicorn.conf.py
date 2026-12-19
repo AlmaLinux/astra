@@ -2,7 +2,21 @@ from __future__ import annotations
 
 accesslog = None
 errorlog = "-"
-timeout = 120  # 2 minutes; during imports
+# Threads, so requests blocked on FreeIPA or other outbound calls don't leave the container with no
+# free worker (the sync worker handles one request at a time). Django opens one database connection
+# per thread: 2 containers x 2 workers x 4 threads is at most 16, far below Aurora's max_connections.
+worker_class = "gthread"
+workers = 2
+threads = 4
+# For gthread, the timeout only watches the worker's own heartbeat, not individual requests, so a slow
+# request is bounded by Caddy (response_header_timeout), not here. It must outlast worker boot, which
+# can spend three FreeIPA attempts with backoff on the startup group sync.
+timeout = 60
+# Matches `podman stop -t 30` in astra-app@.service.
+graceful_timeout = 30
+# Recycle workers to bound memory growth; the jitter keeps the four workers from restarting together.
+max_requests = 1000
+max_requests_jitter = 100
 capture_output = True
 loglevel = "info"
 forwarded_allow_ips = "*"
