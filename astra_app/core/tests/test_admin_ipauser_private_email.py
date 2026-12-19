@@ -51,6 +51,7 @@ class AdminIPAUserPrivateEmailTests(TestCase):
                 "fasIsPrivate": ["TRUE"],
                 "memberof_group": [],
             },
+            respect_privacy=False,
         )
 
         with (

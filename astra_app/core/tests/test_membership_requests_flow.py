@@ -1863,6 +1863,7 @@ class MembershipRequestsFlowTests(TestCase):
                 "fasIsPrivate": ["TRUE"],
                 "memberof_group": [],
             },
+            respect_privacy=False,
         )
 
         def _get_user(username: str, *, respect_privacy: bool = True) -> FreeIPAUser | None:

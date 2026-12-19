@@ -48,7 +48,7 @@ class Command(BaseCommand):
             .order_by("target_username")
             .values_list("target_username", flat=True)
         )
-        all_freeipa_users = {user.username: user for user in FreeIPAUser.all() if user.username}
+        all_freeipa_users = {user.username: user for user in FreeIPAUser.all(respect_privacy=False) if user.username}
 
         embargoed_members: list[dict[str, str]] = []
         seen_usernames: set[str] = set()

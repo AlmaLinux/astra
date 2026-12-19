@@ -1189,6 +1189,7 @@ class MembershipStatsDashboardTests(TestCase):
                 "fasIsPrivate": ["TRUE"],
                 "memberof_group": [],
             },
+            respect_privacy=False,
         )
 
         def _all_users(*, respect_privacy: bool = True) -> list[FreeIPAUser]:

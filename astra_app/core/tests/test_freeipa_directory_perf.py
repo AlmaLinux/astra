@@ -76,7 +76,7 @@ class FreeIPADirectoryPerformanceTests(TestCase):
             ),
             self.settings(FREEIPA_FILTERED_USERNAMES=("skipme",)),
         ):
-            users = snapshot_freeipa_users()
+            users = snapshot_freeipa_users(respect_privacy=False)
 
         self.assertEqual([user.username for user in users], ["alice", "Bob", "carol", "dave"])
         self.assertEqual(users[0].full_name, "Alice Example")

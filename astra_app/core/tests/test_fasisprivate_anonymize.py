@@ -379,6 +379,7 @@ class FASIsPrivateAnonymizeTests(TestCase):
                 "fasIsPrivate": ["TRUE"],
                 "memberof_group": ["packagers"],
             },
+            respect_privacy=False,
         )
 
         with (

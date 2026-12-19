@@ -132,7 +132,8 @@ def find_user_for_password_reset(identifier: str) -> FreeIPAUser | None:
                 )
                 return None
 
-            canonical_user = FreeIPAUser.get(username)
+            # Anonymous request: without this a private user's email would be redacted and the reset mail unsendable.
+            canonical_user = FreeIPAUser.get(username, respect_privacy=False)
             if canonical_user is None:
                 logger.warning(
                     "Password reset lookup canonicalization failed "
@@ -167,7 +168,7 @@ def find_user_for_password_reset(identifier: str) -> FreeIPAUser | None:
         value,
     )
     try:
-        user = FreeIPAUser.get(value)
+        user = FreeIPAUser.get(value, respect_privacy=False)
         if user is None:
             logger.debug(
                 "Password reset lookup result identifier_type=username identifier=%s result=not_found",

@@ -708,6 +708,7 @@ class SendMailTests(TestCase):
                 "fasIsPrivate": ["TRUE"],
                 "memberof_group": [],
             },
+            respect_privacy=False,
         )
 
         def _get_user(username: str, **_kwargs):

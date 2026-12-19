@@ -26,7 +26,8 @@ class FreeIPAAuthBackend(BaseBackend):
             user_data = FreeIPAUser._fetch_full_user(client, username)
             if user_data:
                 logger.debug("authenticate: success username=%s", username)
-                user = FreeIPAUser(normalized_username, user_data)
+                # No viewer exists yet at login; the user is authenticating as themselves.
+                user = FreeIPAUser(normalized_username, user_data, respect_privacy=False)
                 if request is not None and hasattr(request, 'session'):
                     request.session['_freeipa_username'] = normalized_username
                 return user
