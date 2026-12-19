@@ -1,5 +1,6 @@
 import logging
 import time
+from typing import override
 from zoneinfo import ZoneInfo
 
 import sentry_sdk
@@ -10,6 +11,7 @@ from django.contrib.auth.views import redirect_to_login
 from django.core.cache import cache
 from django.core.exceptions import PermissionDenied
 from django.http import Http404, HttpRequest, HttpResponse
+from django.middleware.csp import ContentSecurityPolicyMiddleware as DjangoContentSecurityPolicyMiddleware
 from django.utils import timezone
 from django.utils.cache import patch_cache_control
 from django.utils.deprecation import MiddlewareMixin
@@ -437,6 +439,21 @@ class ApiJsonErrorMiddleware(MiddlewareMixin):
         # The exception skipped the view's own cache decorators; per-user errors must not be cached.
         patch_cache_control(response, private=True, no_cache=True)
         return response
+
+
+class ContentSecurityPolicyMiddleware(DjangoContentSecurityPolicyMiddleware):
+    """Django's CSP middleware, minus /admin/.
+
+    Jazzmin and the admin CSV-import templates rely on inline scripts and styles, and Django's
+    CSP settings are global. Until the policy is enforced, the admin sends no policy at all.
+    """
+
+    @override
+    def process_response(self, request: HttpRequest, response: HttpResponse) -> HttpResponse:
+        if request.path_info.startswith("/admin/"):
+            response._csp_config = {}
+            response._csp_ro_config = {}
+        return super().process_response(request, response)
 
 
 class FreeIPAUnavailableMiddleware(MiddlewareMixin):

@@ -29,7 +29,7 @@
     {% if sentry_baggage %}<meta name="baggage" content="{{ sentry_baggage }}">{% endif %}
     {{ sentry_browser_config|json_script:"sentry-browser-config" }}
     {% vite_asset sentry_browser_bundle_src %}
-    <script type="module">
+    <script type="module" nonce="{{ csp_nonce }}">
       (function () {
         var configElement = document.getElementById("sentry-browser-config");
         if (!configElement) {
@@ -485,7 +485,7 @@
 <script src="{% static 'vendor/bootstrap/js/bootstrap.bundle.min.js' %}"></script>
 <script src="{% static 'vendor/adminlte/js/adminlte.min.js' %}"></script>
 <script src="{% static 'core/js/character_count.js' %}"></script>
-<script>
+<script nonce="{{ csp_nonce }}">
   // AdminLTE's accessibility init (a DOMContentLoaded handler registered by adminlte.min.js above,
   // so it runs first) appends " (required)" to the label of every required control. Our forms show
   // their own marker and the required attribute is already announced, so drop the extra text,
@@ -496,7 +496,7 @@
     }
   });
 </script>
-<script>
+<script nonce="{{ csp_nonce }}">
   // Dropdowns inside the always-dark header can't inherit the page mode, so mirror <html>'s resolved
   // mode onto them. Observing the attribute also covers OS changes in Auto, which fire no AdminLTE event.
   (() => {

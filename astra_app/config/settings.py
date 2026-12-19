@@ -8,6 +8,7 @@ from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from django.core.exceptions import ImproperlyConfigured
+from django.utils.csp import CSP
 
 from core.country_codes import is_valid_country_alpha2
 
@@ -369,6 +370,7 @@ MIDDLEWARE = [
     'core.middleware.FreeIPAUnavailableMiddleware',
     'core.middleware.ApiJsonErrorMiddleware',
     'django.middleware.security.SecurityMiddleware',
+    'core.middleware.ContentSecurityPolicyMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
@@ -399,6 +401,7 @@ TEMPLATES = [
             'context_processors': [
                 'django.template.context_processors.debug',
                 'django.template.context_processors.request',
+                'django.template.context_processors.csp',
                 'django.contrib.auth.context_processors.auth',
                 'django.contrib.messages.context_processors.messages',
                 'core.context_processors.membership_review',
@@ -1055,6 +1058,44 @@ else:
     AWS_S3_CUSTOM_DOMAIN = f"{_aws_s3_base_domain}/{AWS_STORAGE_BUCKET_NAME}"
 AWS_QUERYSTRING_AUTH = _env_bool("AWS_QUERYSTRING_AUTH", default=False)
 AWS_DEFAULT_ACL = None
+
+# Content-Security-Policy, report-only for now: watch the reports (CSP_REPORT_URI, e.g. Sentry's
+# security endpoint, or the browser console), fix what they show, then move this dict to
+# SECURE_CSP to enforce. /admin/ is exempt (core.middleware.ContentSecurityPolicyMiddleware).
+# Styles stay 'unsafe-inline' (server-rendered and Vue style attributes); tightening them is a
+# separate job. Vue is the runtime-only build, so scripts need no 'unsafe-eval'.
+_csp_asset_origins = [f"{_aws_s3_domain.scheme}://{_aws_s3_domain.netloc}"]
+if _django_vite_dev_mode:
+    _csp_vite_origin = (
+        f"{DJANGO_VITE['default']['dev_server_protocol']}://"
+        f"{DJANGO_VITE['default']['dev_server_host']}:{DJANGO_VITE['default']['dev_server_port']}"
+    )
+    _csp_vite_origins = [_csp_vite_origin, _csp_vite_origin.replace("http", "ws", 1)]
+else:
+    _csp_vite_origins = []
+SECURE_CSP_REPORT_ONLY = {
+    "default-src": [CSP.SELF],
+    "script-src": [CSP.SELF, CSP.NONCE, *_csp_vite_origins],
+    "style-src": [CSP.SELF, CSP.UNSAFE_INLINE, *_csp_vite_origins],
+    # Media/avatars on the S3 domain, plus the public avatar providers.
+    "img-src": [
+        CSP.SELF,
+        "data:",
+        *_csp_asset_origins,
+        "https://www.gravatar.com",
+        "https://secure.gravatar.com",
+        "https://seccdn.libravatar.org",
+    ],
+    "font-src": [CSP.SELF, "data:", *_csp_vite_origins],
+    # Sentry events go through the same-origin tunnel.
+    "connect-src": [CSP.SELF, *_csp_vite_origins],
+    # Sentry Session Replay compresses in a blob: worker.
+    "worker-src": [CSP.SELF, "blob:"],
+    "object-src": [CSP.NONE],
+    "base-uri": [CSP.SELF],
+    "form-action": [CSP.SELF],
+    "report-uri": _env_str("CSP_REPORT_URI", default=None),
+}
 
 # Profile chat link formatting (Noggin-style).
 CHAT_NETWORKS = {
