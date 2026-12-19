@@ -86,7 +86,7 @@ def _utc_date(value: datetime.datetime) -> datetime.date:
 def _membership_age_cutoff(*, reference_datetime: datetime.datetime) -> datetime.datetime:
     """Return midnight UTC on the last eligible membership-start date."""
     cutoff_date = _utc_date(reference_datetime) - datetime.timedelta(
-        days=int(settings.ELECTION_ELIGIBILITY_MIN_MEMBERSHIP_AGE_DAYS)
+        days=settings.ELECTION_ELIGIBILITY_MIN_MEMBERSHIP_AGE_DAYS
     )
     return datetime.datetime.combine(cutoff_date, datetime.time.min, tzinfo=datetime.UTC)
 
@@ -497,7 +497,7 @@ def ineligible_voters_with_reasons(*, election: Election) -> list[IneligibleVote
     else:
         electorate = {u.username.lower() for u in snapshot_freeipa_users() if u.username}
 
-    min_age_days = int(settings.ELECTION_ELIGIBILITY_MIN_MEMBERSHIP_AGE_DAYS)
+    min_age_days = settings.ELECTION_ELIGIBILITY_MIN_MEMBERSHIP_AGE_DAYS
     election_start_day = _utc_date(election.start_datetime)
     reference_day = _utc_date(reference_datetime)
 

@@ -31,9 +31,11 @@ def _raw_env(name: str) -> str | None:
 
 
 def _env_str(name: str, *, default: str | None = None) -> str | None:
-    value = _raw_env(name)
-    if value is None:
+    raw = _raw_env(name)
+    if raw is None:
         return default
+    # Stripped, since a stray space or newline in an env file is never meant.
+    value = raw.strip()
     # Treat empty env vars as unset when a non-empty default is available.
     if not value and default:
         return default
@@ -1311,10 +1313,7 @@ ORG_CLAIM_INVITATION_EMAIL_TEMPLATE_NAME = _env_str(
 )
 ACCOUNT_INVITATION_EMAIL_TEMPLATE_NAMES = _env_list(
     "ACCOUNT_INVITATION_EMAIL_TEMPLATE_NAMES",
-    default=[
-        str(ACCOUNT_INVITE_EMAIL_TEMPLATE_NAME or "").strip(),
-        str(ORG_CLAIM_INVITATION_EMAIL_TEMPLATE_NAME or "").strip(),
-    ],
+    default=[ACCOUNT_INVITE_EMAIL_TEMPLATE_NAME, ORG_CLAIM_INVITATION_EMAIL_TEMPLATE_NAME],
 )
 
 # Caching

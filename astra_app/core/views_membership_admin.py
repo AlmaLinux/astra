@@ -574,7 +574,7 @@ def stats_membership_summary_api(request: HttpRequest) -> HttpResponse:
         if trend_start is not None:
             approval_qs = approval_qs.filter(decided_at__gte=trend_start)
 
-        approval_outlier_cutoff_days = int(settings.MEMBERSHIP_STATS_APPROVAL_OUTLIER_DAYS)
+        approval_outlier_cutoff_days = settings.MEMBERSHIP_STATS_APPROVAL_OUTLIER_DAYS
         approval_outlier_cutoff_seconds = approval_outlier_cutoff_days * 24 * 60 * 60
         approval_durations_hours: list[int] = []
         for requested_at, decided_at in approval_qs.values_list("requested_at", "decided_at"):
@@ -603,10 +603,9 @@ def stats_membership_summary_api(request: HttpRequest) -> HttpResponse:
             "outlier_cutoff_days": approval_outlier_cutoff_days,
         }
 
-        configured_cohort_limit = int(settings.MEMBERSHIP_STATS_RETENTION_COHORTS_LIMIT)
         retention_summary, _retention_chart = _compute_retention_cohort_12m(
             now=now,
-            cohort_limit=max(0, configured_cohort_limit),
+            cohort_limit=max(0, settings.MEMBERSHIP_STATS_RETENTION_COHORTS_LIMIT),
         )
         summary["retention_cohort_12m"] = retention_summary
 
@@ -1004,10 +1003,9 @@ def stats_membership_active_memberships_chart_detail_api(request: HttpRequest) -
 
 
 def _build_membership_stats_retention_payloads(*, now: datetime.datetime) -> dict[str, object]:
-    configured_cohort_limit = int(settings.MEMBERSHIP_STATS_RETENTION_COHORTS_LIMIT)
     _retention_summary, retention_chart = _compute_retention_cohort_12m(
         now=now,
-        cohort_limit=max(0, configured_cohort_limit),
+        cohort_limit=max(0, settings.MEMBERSHIP_STATS_RETENTION_COHORTS_LIMIT),
     )
     labels = list(retention_chart["labels"])
     cohort_sizes = list(retention_chart["cohort_sizes"])

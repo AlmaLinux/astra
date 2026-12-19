@@ -267,8 +267,8 @@ def _attest_entry(entry: AuditLogEntry) -> None:
     }
 
     endpoint = settings.ELECTION_REKOR_ENDPOINT.strip().rstrip("/")
-    timeout_seconds = int(settings.ELECTION_REKOR_TIMEOUT_SECONDS)
-    total_attempts = int(settings.ELECTION_REKOR_RETRY_COUNT) + 1
+    timeout_seconds = settings.ELECTION_REKOR_TIMEOUT_SECONDS
+    total_attempts = settings.ELECTION_REKOR_RETRY_COUNT + 1
 
     last_error: Exception | None = None
     for _ in range(max(total_attempts, 1)):

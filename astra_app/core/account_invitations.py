@@ -28,14 +28,10 @@ def normalize_invitation_email(value: str) -> str:
     return value.strip().lower()
 
 
-def invitation_template_names() -> list[str]:
-    return [str(name).strip() for name in settings.ACCOUNT_INVITATION_EMAIL_TEMPLATE_NAMES if str(name).strip()]
-
-
 def bulk_invitation_template_names() -> list[str]:
     return [
         name
-        for name in invitation_template_names()
+        for name in settings.ACCOUNT_INVITATION_EMAIL_TEMPLATE_NAMES
         if name != settings.ORG_CLAIM_INVITATION_EMAIL_TEMPLATE_NAME
     ]
 

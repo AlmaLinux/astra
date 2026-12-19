@@ -111,7 +111,7 @@ class Command(E2EResetCommand):
 
         approved_request_requested_at = now - datetime.timedelta(days=46)
         approved_request_decided_at = now - datetime.timedelta(days=45)
-        renewal_window_days = max(int(settings.MEMBERSHIP_EXPIRING_SOON_DAYS) - 1, 1)
+        renewal_window_days = max(settings.MEMBERSHIP_EXPIRING_SOON_DAYS - 1, 1)
         membership_expires_at = now + datetime.timedelta(days=renewal_window_days)
         duplicate_requested_at = now - datetime.timedelta(days=4)
         rescind_requested_at = now - datetime.timedelta(days=3)
