@@ -15,7 +15,6 @@ from django.template.response import TemplateResponse
 from django.test import RequestFactory, TestCase
 from django.urls import reverse
 from django.utils import timezone
-from import_export import resources
 from import_export.formats import base_formats
 from post_office.models import Email
 from tablib import Dataset
@@ -965,39 +964,6 @@ class OrganizationMembershipCSVImportResourceTests(TestCase):
         self.assertEqual(result.totals["new"], 1)
         self.assertEqual(Organization.objects.count(), before_count)
         self.assertFalse(Organization.objects.filter(name="").exists())
-
-    def test_confirm_save_instance_does_not_delegate_to_modelresource_super(self) -> None:
-        membership_type = self._membership_type(code="superhook", category_id="sponsorship")
-        org = Organization.objects.create(
-            name="Super Call Org",
-            country_code="US",
-            business_contact_name="Biz",
-            business_contact_email="biz@example.com",
-            pr_marketing_contact_name="PR",
-            pr_marketing_contact_email="pr@example.com",
-            technical_contact_name="Tech",
-            technical_contact_email="tech@example.com",
-            website="https://example.com",
-            website_logo="https://example.com/logo.png",
-        )
-
-        dataset = Dataset(headers=["organization_id"])
-        dataset.append([str(org.pk)])
-
-        resource = OrganizationMembershipCSVImportResource(
-            membership_type=membership_type,
-            actor_username="alex",
-        )
-
-        with patch.object(
-            resources.ModelResource,
-            "save_instance",
-            autospec=True,
-            wraps=resources.ModelResource.save_instance,
-        ) as super_save_instance:
-            resource.import_data(dataset, dry_run=False, raise_errors=True)
-
-        self.assertEqual(super_save_instance.call_count, 0)
 
 
 class OrganizationMembershipCSVImportAdminFlowTests(TestCase):

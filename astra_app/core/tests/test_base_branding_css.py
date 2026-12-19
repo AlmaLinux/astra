@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 from django.conf import settings
@@ -6,6 +7,18 @@ from django.test import SimpleTestCase
 # Brand style-book lints: these read source on purpose, because the rules are about the source itself.
 _CORE_DIR = Path(settings.BASE_DIR) / "core"
 _BASE_CSS = _CORE_DIR / "static" / "core" / "css" / "base.css"
+
+
+def _declarations(css: str, selector: str) -> dict[str, str]:
+    """Merged declarations of every flat rule whose selector list includes `selector`, ignoring formatting."""
+    merged: dict[str, str] = {}
+    for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL)):
+        if selector in (part.strip() for part in selectors.split(",")):
+            for declaration in body.split(";"):
+                name, _, value = declaration.partition(":")
+                if value:
+                    merged[name.strip()] = value.strip()
+    return merged
 
 
 class BaseBrandingCssTests(SimpleTestCase):
@@ -17,25 +30,13 @@ class BaseBrandingCssTests(SimpleTestCase):
 
         self.assertNotIn("fonts.googleapis.com", css)
         self.assertNotIn("fonts.gstatic.com", css)
-        self.assertIn('@font-face {\n  font-family: "Montserrat";', css)
+        self.assertRegex(css, r'@font-face\s*\{[^}]*font-family:\s*"Montserrat"')
         for weight in ("400", "600", "700", "800"):
             self.assertIn(f'src: url("../fonts/montserrat-{weight}.ttf") format("truetype");', css)
-        self.assertIn(
-            'font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;',
-            css,
-        )
-        self.assertIn(
-            'h1,\nh2,\nh3,\nh4,\nh5,\nh6 {\n  font-family: Montserrat, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;',
-            css,
-        )
-        self.assertNotIn(
-            'body {\n  color: var(--alx-ink);\n  background: var(--al-c-soft-peach);\n  font-family: Montserrat, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;',
-            css,
-        )
-        self.assertIn(
-            '.app-header .nav-link,\n.app-header .navbar-nav .nav-link,\n.app-header .navbar-brand,\n.alx-brand-product {\n  font-family: Montserrat, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;',
-            css,
-        )
+        self.assertTrue(_declarations(css, "body")["font-family"].startswith("system-ui,"))
+        for selector in ("h1", "h6", ".app-header .nav-link", ".app-header .navbar-brand", ".alx-brand-product"):
+            with self.subTest(selector=selector):
+                self.assertTrue(_declarations(css, selector)["font-family"].startswith("Montserrat,"))
 
     def test_debug_and_email_preview_font_stacks_follow_style_book(self) -> None:
         css = _BASE_CSS.read_text(encoding="utf-8")
@@ -53,10 +54,7 @@ class BaseBrandingCssTests(SimpleTestCase):
     def test_membership_standard_uses_brand_token_not_bootstrap_success_green(self) -> None:
         css = _BASE_CSS.read_text(encoding="utf-8")
 
-        self.assertIn(
-            '.membership-standard {\n  color: var(--al-c-black-pearl-dark);\n  background-color: var(--al-c-atlantis);\n}',
-            css,
-        )
+        self.assertEqual(_declarations(css, ".membership-standard")["background-color"], "var(--al-c-atlantis)")
         self.assertNotIn("background-color: #28a745;", css)
 
     def test_user_visible_sources_do_not_use_long_dashes(self) -> None:

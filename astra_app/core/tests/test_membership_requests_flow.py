@@ -1662,8 +1662,6 @@ class MembershipRequestsFlowTests(TestCase):
 
     @override_settings(MEMBERSHIP_REQUEST_RENEWAL_APPROVED_EMAIL_TEMPLATE_NAME="membership-renewal-approved")
     def test_committee_approve_org_renewal_custom_email_falls_back_when_rep_lookup_errors(self) -> None:
-        import inspect
-
         from post_office.models import EmailTemplate
 
         from core.models import Membership, MembershipRequest, Organization
@@ -1728,12 +1726,8 @@ class MembershipRequestsFlowTests(TestCase):
             if username == "reviewer":
                 return reviewer
             if username == "bob":
-                in_custom_email_resolver = any(
-                    frame.function == "_custom_email_recipient_for_request"
-                    and frame.frame.f_globals.get("__name__") == "core.views_membership.committee"
-                    for frame in inspect.stack()
-                )
-                if in_custom_email_resolver:
+                # The recipient lookup is the one that asks for the unfiltered record.
+                if not respect_privacy:
                     raise RuntimeError("transient FreeIPA failure")
                 return bob
             return None

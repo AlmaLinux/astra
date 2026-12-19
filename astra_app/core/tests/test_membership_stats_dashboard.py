@@ -8,7 +8,6 @@ from django.urls import reverse
 from django.utils import timezone
 
 from core.freeipa.user import FreeIPAUser
-from core.membership_log_side_effects import resolve_term_start_at
 from core.models import (
     FreeIPAPermissionGrant,
     Membership,
@@ -908,7 +907,7 @@ class MembershipStatsDashboardTests(TestCase):
         self.assertEqual(row["lapsed_then_renewed"], 0)
         self.assertEqual(row["lapsed_not_renewed"], 0)
 
-    def test_membership_stats_retention_does_not_delegate_boundary_to_resolve_term_start_at(self) -> None:
+    def test_membership_stats_retention_counts_a_renewal_just_after_expiry_as_lapsed(self) -> None:
         cache.clear()
         self._grant_membership_stats_permission()
         self._create_membership_type_for_requests()
@@ -935,14 +934,14 @@ class MembershipStatsDashboardTests(TestCase):
         reviewer = self._reviewer_user()
         with patch_freeipa_users(reviewer):
             with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
-                with patch(
-                    "core.membership_log_side_effects.resolve_term_start_at",
-                    wraps=resolve_term_start_at,
-                ) as mocked_resolve:
-                    resp = self.client.get(reverse("api-stats-membership-retention-chart-detail"))
+                resp = self.client.get(reverse("api-stats-membership-retention-chart-detail"))
 
         self.assertEqual(resp.status_code, 200)
-        self.assertEqual(mocked_resolve.call_count, 0)
+        cohort_label = first_approved_at.astimezone(datetime.UTC).strftime("%Y-%m")
+        row = self._retention_detail_row(resp.json(), cohort_label)
+        # Retention counts a renewal as uninterrupted only when it lands before the term expires.
+        self.assertEqual(row["retained"], 0)
+        self.assertEqual(row["lapsed_then_renewed"], 1)
 
     def test_membership_stats_retention_classifies_lapsed_then_renewed(self) -> None:
         cache.clear()
