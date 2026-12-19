@@ -177,6 +177,7 @@ class FreeIPAUser(_FreeIPAClientMixin):
         self.is_authenticated = True
         self.is_anonymous = False
         self._meta = _FreeIPAMeta()
+        self._permission_cache: set[str] | None = None
 
         self.last_login = None
 
@@ -695,7 +696,10 @@ class FreeIPAUser(_FreeIPAClientMixin):
     def get_all_permissions(self, obj=None):
         if obj is not None:
             return set()
-        return self.get_group_permissions(obj) | self.get_user_permissions(obj)
+        # Instances are rebuilt from the cached user data on every request, so this lasts one request.
+        if self._permission_cache is None:
+            self._permission_cache = self.get_group_permissions(obj) | self.get_user_permissions(obj)
+        return self._permission_cache
 
     def get_user_permissions(self, obj=None):
         if obj is not None:

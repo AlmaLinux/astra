@@ -128,6 +128,45 @@ class AgreementsSelfServiceTests(TestCase):
         self.assertEqual(len(missing), 1)
         self.assertEqual(missing[0], {"cn": "cla", "required_by": ["packagers"]})
 
+    def test_user_profile_detail_reads_the_agreement_list_once_however_many_groups_the_user_is_in(self):
+        def agreement_list_reads(group_count: int) -> int:
+            group_cns = [f"group{i}" for i in range(group_count)]
+            request = RequestFactory().get(reverse("api-user-profile-detail", args=["alice"]))
+            request.user = self._auth_user("alice")
+            fu = FreeIPAUser("alice", {"uid": ["alice"], "givenname": ["Alice"], "memberof_group": group_cns})
+            agreement = FreeIPAFASAgreement(
+                "cla",
+                {"cn": ["cla"], "ipaenabledflag": ["TRUE"], "member_group": group_cns, "description": ["CLA text"]},
+            )
+            fas_groups = [FreeIPAGroup(cn, {"objectclass": ["fasgroup"]}) for cn in group_cns]
+
+            with (
+                patch("core.views_users._get_full_user", autospec=True, return_value=fu),
+                patch("core.views_users.FreeIPAGroup.all", autospec=True, return_value=fas_groups),
+                patch(
+                    "core.freeipa.agreement.FreeIPAFASAgreement.all", autospec=True, return_value=[agreement]
+                ) as agreements_all,
+                patch(
+                    "core.views_users.membership_review_permissions",
+                    autospec=True,
+                    return_value={
+                        "membership_can_view": False,
+                        "membership_can_add": False,
+                        "membership_can_change": False,
+                        "membership_can_delete": False,
+                    },
+                ),
+            ):
+                response = views_users.user_profile_detail_api(request, "alice")
+
+            self.assertEqual(
+                json.loads(response.content)["groups"]["missing_agreements"],
+                [{"cn": "cla", "required_by": sorted(group_cns)}],
+            )
+            return agreements_all.call_count
+
+        self.assertEqual(agreement_list_reads(10), agreement_list_reads(1))
+
     def test_settings_agreements_lists_enabled_agreements(self):
         request = self._settings_detail_request("?tab=agreements")
 

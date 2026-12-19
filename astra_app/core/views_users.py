@@ -10,11 +10,7 @@ from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_safe
 
-from core.agreements import (
-    has_enabled_agreements,
-    list_agreements_for_user,
-    missing_required_agreements_for_user_in_group,
-)
+from core.agreements import has_enabled_agreements, list_agreements_for_user
 from core.api_pagination import paginate
 from core.avatar_providers import resolve_avatar_urls_for_users
 from core.country_codes import country_code_status_from_user_data
@@ -121,10 +117,15 @@ def _profile_context_for_user(
         )
         coc_signed = bool(coc_agreement and coc_agreement.signed)
 
+        # Derived from the list already in hand: the per-group helper would re-read it for every group.
         missing_required: dict[str, set[str]] = {}
-        for group_cn in sorted(member_groups, key=str.lower):
-            for agreement_cn in missing_required_agreements_for_user_in_group(fu.username, group_cn):
-                missing_required.setdefault(agreement_cn, set()).add(group_cn)
+        for agreement in agreements_for_user:
+            if agreement.signed:
+                continue
+            gated_groups = {group.lower() for group in agreement.groups}
+            required_by = {group_cn for group_cn in member_groups if group_cn.lower() in gated_groups}
+            if required_by:
+                missing_required[agreement.cn] = required_by
 
         missing_agreements = [
             {
