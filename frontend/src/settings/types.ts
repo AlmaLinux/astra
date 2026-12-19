@@ -149,8 +149,61 @@ function normalizeForm(payload: SettingsFormApiPayload): SettingsForm {
   }));
 }
 
-function normalizePayload(payload: any): SettingsPayload {
-  const profileChatDefaults = payload.profile.chat_defaults || payload.profile.chatDefaults || {};
+/** The settings API response as core.views_settings builds it (snake_case only). */
+interface SettingsApiPayload {
+  active_tab: string;
+  tabs: string[];
+  profile: {
+    form: SettingsFormApiPayload;
+    avatar_url: string;
+    avatar_provider: string;
+    avatar_is_local: boolean;
+    avatar_manage_url: string;
+    highlight: string;
+    chat_defaults: {
+      mattermost_server: string;
+      mattermost_team: string;
+      irc_server: string;
+      matrix_server: string;
+    };
+    locale_options: string[];
+    timezone_options: string[];
+  };
+  emails: { form: SettingsFormApiPayload; email_is_blacklisted: boolean };
+  keys: { form: SettingsFormApiPayload };
+  security: {
+    using_otp: boolean;
+    password: { form: SettingsFormApiPayload };
+    otp_add: { form: SettingsFormApiPayload };
+    otp_confirm: { form: SettingsFormApiPayload };
+    otp_token_action: { form: SettingsFormApiPayload };
+    otp_tokens: Array<{ description: string; unique_id: string; disabled: boolean }>;
+  };
+  privacy: {
+    form: SettingsFormApiPayload;
+    account_deletion_form: SettingsFormApiPayload | null;
+    active_deletion_request: { status: string } | null;
+    privacy_warnings: string[];
+  };
+  // Absent when the viewer has no agreements tab.
+  agreements?: {
+    agreement: { cn: string; description_html: string; groups: string[]; signed: boolean } | null;
+    agreements: Array<{ cn: string; groups: string[]; signed: boolean }>;
+  };
+  membership: {
+    active_memberships: Array<{
+      membership_type_code: string;
+      membership_type_name: string;
+      created_at: string;
+      expires_at: string;
+      termination_form: SettingsFormApiPayload;
+    }>;
+    history: Array<{ membership_type_name: string; created_at: string; action: string }>;
+  };
+}
+
+function normalizePayload(payload: SettingsApiPayload): SettingsPayload {
+  const profileChatDefaults = payload.profile.chat_defaults;
   return {
     activeTab: payload.active_tab,
     tabs: payload.tabs,
@@ -162,10 +215,10 @@ function normalizePayload(payload: any): SettingsPayload {
       avatarManageUrl: payload.profile.avatar_manage_url || "",
       highlight: payload.profile.highlight || "",
       chatDefaults: {
-        mattermostServer: profileChatDefaults.mattermost_server || profileChatDefaults.mattermostServer || "",
-        mattermostTeam: profileChatDefaults.mattermost_team || profileChatDefaults.mattermostTeam || "",
-        ircServer: profileChatDefaults.irc_server || profileChatDefaults.ircServer || "",
-        matrixServer: profileChatDefaults.matrix_server || profileChatDefaults.matrixServer || "",
+        mattermostServer: profileChatDefaults.mattermost_server || "",
+        mattermostTeam: profileChatDefaults.mattermost_team || "",
+        ircServer: profileChatDefaults.irc_server || "",
+        matrixServer: profileChatDefaults.matrix_server || "",
       },
       localeOptions: payload.profile.locale_options || [],
       timezoneOptions: payload.profile.timezone_options || [],
@@ -269,7 +322,7 @@ function normalizeRouteConfig(payload: any): SettingsRouteConfig {
 }
 
 export async function fetchSettingsPayload(apiUrl: string): Promise<SettingsPayload> {
-  return normalizePayload(await getJson(apiUrl));
+  return normalizePayload(await getJson<SettingsApiPayload>(apiUrl));
 }
 
 export async function fetchSettingsEmailValidationPayload(detailUrl: string, token: string): Promise<SettingsEmailValidationPayload> {

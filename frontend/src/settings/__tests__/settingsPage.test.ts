@@ -30,7 +30,10 @@ function buildPayload(): SettingsPayload {
 const detailApiPayload = {
   active_tab: "profile",
   tabs: ["profile", "emails", "keys", "security", "privacy", "membership"],
-  profile: { form: { is_bound: false, non_field_errors: [], fields: [] } },
+  profile: {
+    form: { is_bound: false, non_field_errors: [], fields: [] },
+    chat_defaults: { mattermost_server: "chat.almalinux.org", mattermost_team: "almalinux", irc_server: "irc.libera.chat", matrix_server: "matrix.org" },
+  },
   emails: { form: { is_bound: false, non_field_errors: [], fields: [] }, email_is_blacklisted: false },
   keys: { form: { is_bound: false, non_field_errors: [], fields: [] } },
   security: {
