@@ -14,7 +14,10 @@ EnvironmentFile=/etc/astra/astra.env
 EnvironmentFile=-/etc/astra/app-image.env
 TimeoutStartSec=600
 ExecStartPre=-/usr/bin/podman rm -f astra-app-%i
-ExecStart=/usr/bin/podman run --rm --log-driver=journald --sdnotify=container --name astra-app-%i --env-file /etc/astra/astra.env -v /etc/astra/rekor-signing-key.pem:/etc/astra/rekor-signing-key.pem:ro -v /etc/astra/invoices:/etc/astra/invoices:ro -p 127.0.0.1:800%i:8000 ${APP_IMAGE}
+# Hardening: the image runs as uid 10001 on a read-only root (podman keeps /tmp writable as a tmpfs),
+# with no capabilities and no way to gain any. Limits sit well above the observed use (about 650 MB
+# peak per instance, two instances on an 8 GB host); --memory-swap equal to --memory disables swap.
+ExecStart=/usr/bin/podman run --rm --log-driver=journald --sdnotify=container --name astra-app-%i --read-only --cap-drop=ALL --security-opt=no-new-privileges --pids-limit=512 --memory=2g --memory-swap=2g --cpus=2 --env-file /etc/astra/astra.env -v /etc/astra/rekor-signing-key.pem:/etc/astra/rekor-signing-key.pem:ro -v /etc/astra/invoices:/etc/astra/invoices:ro -p 127.0.0.1:800%i:8000 ${APP_IMAGE}
 # Match gunicorn's default graceful_timeout so in-flight requests can finish.
 ExecStop=/usr/bin/podman stop -t 30 astra-app-%i
 Restart=always
