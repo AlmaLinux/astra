@@ -18,7 +18,7 @@ from core.tests.utils_test_data import (
 )
 
 
-class Phase9ServerRenderedContractsTests(TestCase):
+class BulkTableAndComposeEmbedContractsTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
         ensure_core_categories()

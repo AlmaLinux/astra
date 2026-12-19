@@ -24,7 +24,7 @@ from core.permissions import (
 from core.tests.utils_test_data import grant_permission, login_as_freeipa, patch_freeipa_users
 
 
-class Plan060WorkstreamBContractTests(TestCase):
+class MembershipCommitteeExpiryContractTests(TestCase):
     def _create_membership_type(self, code: str, category_id: str, group_cn: str) -> MembershipType:
         MembershipTypeCategory.objects.update_or_create(
             pk=category_id,

@@ -14,7 +14,7 @@ from core.elections_eligibility import (
 from core.models import Election, Membership, MembershipType, MembershipTypeCategory
 
 
-class ElectionsPhase10EligibilitySSOTTests(TestCase):
+class ElectionEligibilityFactBuilderTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
         MembershipTypeCategory.objects.update_or_create(

@@ -47,7 +47,7 @@ from core.tests.utils_test_data import (
 from core.tokens import election_genesis_chain_hash
 
 
-class Phase1ElectionSignalTests(TestCase):
+class ElectionSignalTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
         ensure_core_categories()
@@ -298,7 +298,7 @@ class Phase1ElectionSignalTests(TestCase):
         send_mock.assert_called_once()
 
 
-class Phase1MembershipWorkflowSignalTests(TestCase):
+class MembershipWorkflowSignalTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
         ensure_email_templates()
@@ -578,7 +578,7 @@ class Phase1MembershipWorkflowSignalTests(TestCase):
         send_mock.assert_called_once()
 
 
-class Phase1ManagementCommandSignalTests(TestCase):
+class ManagementCommandSignalTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
         ensure_email_templates()
@@ -601,7 +601,7 @@ class Phase1ManagementCommandSignalTests(TestCase):
         send_mock.assert_not_called()
 
 
-class Phase1OrganizationSignalTests(TestCase):
+class OrganizationSignalTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
         ensure_core_categories()
@@ -713,7 +713,7 @@ class SendOnCommitTests(TestCase):
 
 
 @override_settings(DEBUG=True)
-class Phase1SignalDebugInspectorTests(TestCase):
+class SignalDebugInspectorTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
         from config import urls as config_urls

@@ -10,7 +10,7 @@ from core.permissions import ASTRA_ADD_SEND_MAIL
 from core.tests.utils_test_data import grant_permission, login_as_freeipa, patch_freeipa_users
 
 
-class Plan092SendMailValidationIntegrationTests(TestCase):
+class SendMailRecipientsValidationTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
         grant_permission(

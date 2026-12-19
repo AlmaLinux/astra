@@ -16,7 +16,20 @@ class _WidgetProbeForm(StyledForm):
     upload = forms.FileField()
 
 
+class _RequiredProbeForm(StyledForm):
+    required_text = forms.CharField(required=True)
+    optional_text = forms.CharField(required=False)
+    required_checkbox = forms.BooleanField(required=True, label="Confirm")
+
+
 class FormsStylingSSOTTests(TestCase):
+    def test_styled_form_sets_required_widget_attribute_for_required_fields(self) -> None:
+        form = _RequiredProbeForm()
+
+        self.assertEqual(form.fields["required_text"].widget.attrs.get("required"), "required")
+        self.assertNotIn("required", form.fields["optional_text"].widget.attrs)
+        self.assertEqual(form.fields["required_checkbox"].widget.attrs.get("required"), "required")
+
     def test_textarea_crlf_counts_as_one_character_like_the_browser(self) -> None:
         # Browsers submit textarea line breaks as CRLF but count them as one character
         # for maxlength and the character counter.

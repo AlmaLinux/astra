@@ -10,7 +10,7 @@ from core.models import MembershipType
 from core.tests.utils_test_data import ensure_core_categories, login_as_freeipa, patch_freeipa_users
 
 
-class Plan091Bootstrap44ValidationSmokeQaTests(TestCase):
+class BootstrapValidationFeedbackTests(TestCase):
     def _payload_from_html(self, html: str, script_id: str) -> dict[str, object]:
         match = re.search(
             rf'<script id="{script_id}" type="application/json">(.*?)</script>',
