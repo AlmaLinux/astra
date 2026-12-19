@@ -1,6 +1,7 @@
 import datetime
 from unittest.mock import patch
 
+from django.conf import settings
 from django.core.cache import cache
 from django.test import TestCase
 from django.urls import reverse
@@ -16,6 +17,9 @@ from core.permissions import (
 )
 from core.tests.test_membership_dues import MembershipDuesTestMixin
 from core.tests.utils_test_data import grant_permission, login_as_freeipa, patch_freeipa_users
+
+# Inside the allowed range (two terms from today), beyond the 30-day memberships these tests create.
+NEW_EXPIRY = timezone.now().astimezone(datetime.UTC).date() + datetime.timedelta(days=400)
 
 
 class MembershipDuesViewTests(MembershipDuesTestMixin, TestCase):
@@ -117,6 +121,32 @@ class MembershipDuesViewTests(MembershipDuesTestMixin, TestCase):
         self.assertEqual(self._logs(MembershipLog.Action.dues_changed), 1)
         self.assertEqual(self._dues_notes(), [])
 
+    def test_expiry_cannot_be_set_beyond_two_terms_from_today(self) -> None:
+        membership = self._active_gold()
+        login_as_freeipa(self.client, "committee")
+        today = timezone.now().astimezone(datetime.UTC).date()
+        terms = 2 * settings.MEMBERSHIP_VALIDITY_DAYS
+
+        for expires_on in ("9999-12-31", f"{today + datetime.timedelta(days=terms + 1):%Y-%m-%d}"):
+            with self.subTest(expires_on=expires_on):
+                response = self._save(expires_on=expires_on)
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("expires_on", response.json()["errors"])
+        self.assertEqual(self._membership().expires_at, membership.expires_at)
+
+        response = self._save(expires_on=f"{today + datetime.timedelta(days=terms):%Y-%m-%d}")
+        self.assertEqual(response.json(), {"ok": True, "changed": True})
+
+    def test_expiry_and_dues_each_cap_their_free_text_reason(self) -> None:
+        self._active_gold()
+        login_as_freeipa(self.client, "committee")
+
+        for data in ({"expiration_reason": "x" * 5001}, {"dues_usd": "0", "dues_reason": "x" * 5001}):
+            with self.subTest(fields=list(data)):
+                response = self._save(**data)
+                self.assertEqual(response.status_code, 400)
+                self.assertIsNone(self._membership().dues_usd)
+
     def test_managing_a_membership_needs_both_change_and_delete_permission(self) -> None:
         # Mirrors the UI's can_manage rule, so a half grant can't do through a POST what the dialog hides.
         self._active_gold()
@@ -136,13 +166,18 @@ class MembershipDuesViewTests(MembershipDuesTestMixin, TestCase):
         login_as_freeipa(self.client, "committee")
 
         response = self._save(
-            expires_on="2031-01-31", expiration_reason="Paid late", dues_usd="5000", dues_reason="New in-kind agreement"
+            expires_on=NEW_EXPIRY.isoformat(),
+            expiration_reason="Paid late",
+            dues_usd="5000",
+            dues_reason="New in-kind agreement",
         )
 
         self.assertEqual(response.json(), {"ok": True, "changed": True})
         membership = self._membership()
         self.assertEqual(membership.dues_usd, 5000)
-        self.assertEqual(membership.expires_at, datetime.datetime(2031, 1, 31, 23, 59, 59, tzinfo=datetime.UTC))
+        self.assertEqual(
+            membership.expires_at, datetime.datetime.combine(NEW_EXPIRY, datetime.time(23, 59, 59), tzinfo=datetime.UTC)
+        )
         self.assertEqual(self._logs(MembershipLog.Action.dues_changed), 1)
         self.assertEqual(self._logs(MembershipLog.Action.expiry_changed), 1)
         self.assertEqual(
@@ -154,7 +189,7 @@ class MembershipDuesViewTests(MembershipDuesTestMixin, TestCase):
         self._active_gold()
         login_as_freeipa(self.client, "committee")
 
-        self._save(expires_on="2031-01-31", dues_usd="5000", dues_reason="New in-kind agreement")
+        self._save(expires_on=NEW_EXPIRY.isoformat(), dues_usd="5000", dues_reason="New in-kind agreement")
 
         [note] = Note.objects.filter(action__type="expiry_changed")
         self.assertIsNone(note.content)
@@ -164,18 +199,18 @@ class MembershipDuesViewTests(MembershipDuesTestMixin, TestCase):
         login_as_freeipa(self.client, "committee")
 
         # The dialog posts the unchanged amount, and no reason is needed without a dues change.
-        self._save(expires_on="2031-01-31", dues_usd="5000")
+        self._save(expires_on=NEW_EXPIRY.isoformat(), dues_usd="5000")
 
         membership = self._membership()
         self.assertEqual(membership.dues_usd, 5000)
-        self.assertEqual(membership.expires_at.date(), datetime.date(2031, 1, 31))
+        self.assertEqual(membership.expires_at.date(), NEW_EXPIRY)
         self.assertEqual(self._logs(MembershipLog.Action.dues_changed), 0)
 
     def test_a_rejected_dues_change_also_discards_the_expiry_change(self) -> None:
         membership = self._active_gold()
         login_as_freeipa(self.client, "committee")
 
-        response = self._save(expires_on="2031-01-31", dues_usd="0", dues_reason="")
+        response = self._save(expires_on=NEW_EXPIRY.isoformat(), dues_usd="0", dues_reason="")
 
         self.assertEqual(response.status_code, 400)
         self.assertEqual(self._membership().expires_at, membership.expires_at)

@@ -1902,7 +1902,8 @@ class OrganizationUserViewsTests(TestCase):
         )
         login_as_freeipa(self.client, "reviewer")
 
-        new_expires_on = datetime.date(2030, 1, 31)
+        # Within two terms of today, the latest the form accepts.
+        new_expires_on = datetime.datetime.now(datetime.UTC).date() + datetime.timedelta(days=400)
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
             resp = self.client.post(
@@ -1915,7 +1916,7 @@ class OrganizationUserViewsTests(TestCase):
         sponsorship.refresh_from_db()
         self.assertEqual(
             sponsorship.expires_at,
-            datetime.datetime(2030, 1, 31, 23, 59, 59, tzinfo=datetime.UTC),
+            datetime.datetime.combine(new_expires_on, datetime.time(23, 59, 59), tzinfo=datetime.UTC),
         )
 
     def test_membership_admin_setting_expiry_before_today_utc_is_rejected(self) -> None:

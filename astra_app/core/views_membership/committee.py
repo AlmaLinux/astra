@@ -26,6 +26,7 @@ from core.membership import (
     membership_request_queryset,
     visible_committee_membership_requests,
 )
+from core.membership_constants import MEMBERSHIP_LONG_TEXT_MAX_LENGTH
 from core.membership_dues import parse_dues_usd, request_dues_payloads
 from core.membership_notes import add_note
 from core.membership_notifications import organization_notification_recipient
@@ -127,6 +128,13 @@ def _custom_email_recipient_for_request(membership_request: MembershipRequest) -
     if representative is not None and recipient_email == representative.email:
         return ("users", representative.username)
     return ("manual", recipient_email)
+
+
+def _too_long_error(label: str, text: str) -> JsonResponse | None:
+    """The 400 for committee free text over the shared limit, which several actions email onward."""
+    if len(text) > MEMBERSHIP_LONG_TEXT_MAX_LENGTH:
+        return json_error(f"{label} must be at most {MEMBERSHIP_LONG_TEXT_MAX_LENGTH} characters.", status=400)
+    return None
 
 
 def _wants_custom_email(data: Mapping[str, object]) -> bool:
@@ -429,7 +437,9 @@ def membership_notes_add_api(request: HttpRequest, pk: int | None = None) -> Jso
 
     note_action = _normalize_str(data.get("note_action")).lower()
     message = str(data.get("message") or "")
-    vote = _NOTE_VOTES.get(note_action) if pk is not None else None
+    if too_long := _too_long_error("Note", message):
+        return too_long
+    vote =_NOTE_VOTES.get(note_action) if pk is not None else None
     if vote is None and note_action not in {"", "message"}:
         return json_error("Invalid note action.", status=400)
     if vote is None and not message.strip():
@@ -620,6 +630,8 @@ def membership_request_approve_on_hold_api(request: HttpRequest, pk: int) -> Jso
     justification = str(request_data(request).get("justification") or "").strip()
     if not justification:
         return json_error("Override justification is required.", status=400)
+    if too_long := _too_long_error("Override justification", justification):
+        return too_long
 
     group_sync_failures: list[bool] = []
     try:
@@ -709,6 +721,8 @@ def membership_request_rfi_api(request: HttpRequest, pk: int) -> JsonResponse:
     data = request_data(request)
     custom_email = _wants_custom_email(data)
     rfi_message = str(data.get("rfi_message") or "").strip()
+    if too_long := _too_long_error("Message", rfi_message):
+        return too_long
     application_url = request.build_absolute_uri(reverse("membership-request-detail", args=[req.pk]))
     try:
         _log, email_error = put_membership_request_on_hold(

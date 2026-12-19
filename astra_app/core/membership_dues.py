@@ -14,6 +14,7 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 
 from core.membership import last_term_log, term_membership_request
+from core.membership_constants import MEMBERSHIP_LONG_TEXT_MAX_LENGTH
 from core.membership_notes import add_note
 from core.models import Membership, MembershipLog, MembershipRequest, MembershipType, Note, Organization
 
@@ -54,6 +55,8 @@ def _required_reason(reason: str) -> str:
     reason = reason.strip()
     if not reason:
         raise ValidationError("Give a reason for the dues change, e.g. the in-kind agreement it reflects.")
+    if len(reason) > MEMBERSHIP_LONG_TEXT_MAX_LENGTH:
+        raise ValidationError(f"The reason must be at most {MEMBERSHIP_LONG_TEXT_MAX_LENGTH} characters.")
     return reason
 
 

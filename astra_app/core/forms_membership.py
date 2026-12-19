@@ -5,6 +5,7 @@ from enum import StrEnum
 from typing import override
 
 from django import forms
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import URLValidator
 from django.utils import timezone
@@ -14,7 +15,11 @@ from core.membership import (
     get_membership_request_eligibility,
     requestable_membership_types_for_target,
 )
-from core.membership_constants import MembershipCategoryCode
+from core.membership_constants import (
+    MEMBERSHIP_LONG_TEXT_MAX_LENGTH,
+    MEMBERSHIP_SHORT_TEXT_MAX_LENGTH,
+    MembershipCategoryCode,
+)
 from core.membership_response_normalization import (
     ADDITIONAL_INFORMATION_HEADER_ALIASES,
     ADDITIONAL_INFORMATION_QUESTION,
@@ -121,15 +126,21 @@ class MembershipRequestForm(StyledForm):
         to_field_name="code",
     )
 
-    q_contributions = forms.CharField(required=False, widget=forms.Textarea(attrs={"rows": 6, "spellcheck": "true"}))
-    q_domain = forms.CharField(required=False)
-    q_pull_request = forms.CharField(required=False)
+    q_contributions = forms.CharField(
+        required=False,
+        max_length=MEMBERSHIP_LONG_TEXT_MAX_LENGTH,
+        widget=forms.Textarea(attrs={"rows": 6, "spellcheck": "true"}),
+    )
+    q_domain = forms.CharField(required=False, max_length=MEMBERSHIP_SHORT_TEXT_MAX_LENGTH)
+    q_pull_request = forms.CharField(required=False, max_length=MEMBERSHIP_SHORT_TEXT_MAX_LENGTH)
     q_additional_information = forms.CharField(
         required=False,
+        max_length=MEMBERSHIP_LONG_TEXT_MAX_LENGTH,
         widget=forms.Textarea(attrs={"rows": 4, "spellcheck": "true"}),
     )
     q_sponsorship_details = forms.CharField(
         required=False,
+        max_length=MEMBERSHIP_LONG_TEXT_MAX_LENGTH,
         widget=forms.Textarea(attrs={"rows": 4, "spellcheck": "true"}),
     )
 
@@ -147,10 +158,13 @@ class MembershipRequestForm(StyledForm):
             # We still validate on submit via Django, and add client-side JS validation.
             return _AssumedSchemeURLField(
                 required=False,
+                max_length=MEMBERSHIP_SHORT_TEXT_MAX_LENGTH,
                 assume_scheme=spec.url_assume_scheme,
                 widget=forms.TextInput(attrs={"inputmode": "url", "autocomplete": "url", **placeholder_attrs}),
             )
-        return _HttpURLField(required=False, widget=forms.URLInput(attrs=placeholder_attrs))
+        return _HttpURLField(
+            required=False, max_length=MEMBERSHIP_SHORT_TEXT_MAX_LENGTH, widget=forms.URLInput(attrs=placeholder_attrs)
+        )
 
     @classmethod
     def question_specs_for_membership_type(cls, membership_type: MembershipType) -> tuple[_QuestionSpec, ...]:
@@ -272,7 +286,11 @@ class MembershipRequestForm(StyledForm):
 
 
 class MembershipRejectForm(forms.Form):
-    reason = forms.CharField(required=False, widget=forms.Textarea(attrs={"rows": 3, "spellcheck": "true"}))
+    reason = forms.CharField(
+        required=False,
+        max_length=MEMBERSHIP_LONG_TEXT_MAX_LENGTH,
+        widget=forms.Textarea(attrs={"rows": 3, "spellcheck": "true"}),
+    )
 
 
 class MembershipRequestUpdateResponsesForm(StyledForm):
@@ -282,8 +300,16 @@ class MembershipRequestUpdateResponsesForm(StyledForm):
         self._question_specs: list[_QuestionSpec] = []
         normalized_responses = normalize_membership_request_responses(responses=membership_request.responses)
         known_specs = MembershipRequestForm._question_spec_by_name()
+        # Questions the type requires now, including any added since this request was submitted.
+        required_names = {
+            spec.name
+            for spec in MembershipRequestForm.question_specs_for_membership_type(membership_request.membership_type)
+            if spec.required
+        }
+        answered_names = {question_name for question_name, _answer in normalized_responses.entries}
+        entries = [*normalized_responses.entries, *((name, "") for name in required_names - answered_names)]
 
-        for question_name, answer in normalized_responses.entries:
+        for question_name, answer in entries:
             spec = _QuestionSpec(name=question_name, title=question_name, required=False)
             if spec.field_name in self.fields:
                 continue
@@ -294,8 +320,10 @@ class MembershipRequestUpdateResponsesForm(StyledForm):
             else:
                 field = forms.CharField(
                     required=False,
+                    max_length=MEMBERSHIP_LONG_TEXT_MAX_LENGTH,
                     widget=forms.Textarea(attrs={"rows": 4}),
                 )
+            field.required = question_name in required_names
             field.label = spec.title
             field.initial = answer
             self.fields[spec.field_name] = field
@@ -315,6 +343,7 @@ class MembershipRequestUpdateResponsesForm(StyledForm):
                 required=False,
                 label=extra_spec.title,
                 initial=initial,
+                max_length=MEMBERSHIP_LONG_TEXT_MAX_LENGTH,
                 widget=forms.Textarea(attrs={"rows": 4}),
             )
             self._question_specs.append(extra_spec)
@@ -330,7 +359,7 @@ class MembershipRequestUpdateResponsesForm(StyledForm):
 class MembershipUpdateExpiryForm(forms.Form):
     expires_on = forms.DateField(required=True, widget=forms.DateInput(attrs={"type": "date"}))
     # Becomes the committee note recorded with the change.
-    expiration_reason = forms.CharField(required=False, widget=forms.Textarea)
+    expiration_reason = forms.CharField(required=False, max_length=MEMBERSHIP_LONG_TEXT_MAX_LENGTH, widget=forms.Textarea)
 
     def clean_expires_on(self) -> datetime.date:
         expires_on = self.cleaned_data["expires_on"]
@@ -339,4 +368,8 @@ class MembershipUpdateExpiryForm(forms.Form):
             raise ValidationError(
                 "Expiration date cannot be earlier than today (UTC). To end the membership now, use Terminate membership."
             )
+        # Catches typo years (20226) and keeps later date arithmetic well inside datetime's range.
+        latest = today_utc + datetime.timedelta(days=2 * settings.MEMBERSHIP_VALIDITY_DAYS)
+        if expires_on > latest:
+            raise ValidationError(f"Expiration date cannot be later than {latest:%Y-%m-%d}, two membership terms from today.")
         return expires_on

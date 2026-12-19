@@ -1,6 +1,6 @@
 
 import json
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 from django.conf import settings
 from django.test import TestCase
@@ -1258,7 +1258,7 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             membership_type_id="org",
             status=MembershipRequest.Status.on_hold,
             on_hold_at=timezone.now(),
-            responses=[{"Additional Information": "Old"}],
+            responses=[{"Sponsorship details": "We sponsor."}, {"Additional Information": "Old"}],
         )
 
         self._add_freeipa_user(username="bob", email="bob@example.com")
@@ -1267,6 +1267,7 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         resp_post = self.client.post(
             reverse("api-membership-request-resubmit", args=[req.pk]),
             data={
+                "q_sponsorship_details": "We sponsor.",
                 "q_additional_information": "New",
             },
         )
@@ -1311,13 +1312,14 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
                     membership_type_id="org",
                     status=MembershipRequest.Status.on_hold,
                     on_hold_at=timezone.now(),
-                    responses=[{legacy_label: "Same details"}],
+                    responses=[{"Sponsorship details": "We sponsor."}, {legacy_label: "Same details"}],
                 )
 
                 login_as_freeipa(self.client, representative_username)
                 resp_post = self.client.post(
                     reverse("api-membership-request-resubmit", args=[req.pk]),
                     data={
+                        "q_sponsorship_details": "We sponsor.",
                         "q_additional_information": "Same details",
                     },
                 )
@@ -1328,7 +1330,7 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
                 req.refresh_from_db()
                 self.assertEqual(req.status, MembershipRequest.Status.on_hold)
                 self.assertIsNotNone(req.on_hold_at)
-                self.assertEqual(req.responses, [{legacy_label: "Same details"}])
+                self.assertEqual(req.responses, [{"Sponsorship details": "We sponsor."}, {legacy_label: "Same details"}])
 
     def test_org_rfi_resubmit_rejects_duplicate_canonical_and_legacy_additional_information_noop(self) -> None:
         from core.models import MembershipType, Organization
@@ -1352,6 +1354,7 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             status=MembershipRequest.Status.on_hold,
             on_hold_at=timezone.now(),
             responses=[
+                {"Sponsorship details": "We sponsor."},
                 {"Additional info": "Same details"},
                 {"Additional information": "Same details"},
             ],
@@ -1362,6 +1365,7 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         resp_post = self.client.post(
             reverse("api-membership-request-resubmit", args=[req.pk]),
             data={
+                "q_sponsorship_details": "We sponsor.",
                 "q_additional_information": "Same details",
             },
         )
@@ -1375,6 +1379,7 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         self.assertEqual(
             req.responses,
             [
+                {"Sponsorship details": "We sponsor."},
                 {"Additional info": "Same details"},
                 {"Additional information": "Same details"},
             ],
@@ -2150,6 +2155,7 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             request_id=on_hold_req.pk,
             actor_username="reviewer",
             justification="Urgent policy exception.",
+            on_group_sync_failed=ANY,
         )
         reject_mock.assert_called_once()
         rfi_mock.assert_called_once()
@@ -2884,3 +2890,73 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             not_found_response = self.client.post(reverse("api-membership-request-rescind", args=[req.pk]))
             self.assertEqual(not_found_response.status_code, 404)
             self.assertEqual(not_found_response.json(), {"ok": False, "error": "Membership request not found."})
+
+    def _individual_request_with_reviewer(self, *, status: str = MembershipRequest.Status.pending) -> MembershipRequest:
+        from core.models import MembershipType
+
+        MembershipType.objects.update_or_create(
+            code="individual",
+            defaults={"name": "Individual", "group_cn": "almalinux-individual", "category_id": "individual", "enabled": True},
+        )
+        req = MembershipRequest.objects.create(
+            requested_username="alice",
+            membership_type_id="individual",
+            status=status,
+            responses=[{"Contributions": "Packaging."}],
+        )
+        self._add_freeipa_user(username="alice", email="alice@example.com")
+        self._add_freeipa_user(
+            username="reviewer", email="reviewer@example.com", groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]
+        )
+        return req
+
+    def test_committee_free_text_input_is_capped(self) -> None:
+        too_long = "x" * 5001
+        pending = self._individual_request_with_reviewer()
+        self._add_freeipa_user(username="bob", email="bob@example.com")
+        on_hold = MembershipRequest.objects.create(
+            requested_username="bob",
+            membership_type_id="individual",
+            status=MembershipRequest.Status.on_hold,
+            responses=[{"Contributions": "Packaging."}],
+        )
+        login_as_freeipa(self.client, "reviewer")
+
+        for route, req, data in (
+            ("api-membership-request-rfi", pending, {"rfi_message": too_long}),
+            ("api-membership-request-reject", pending, {"reason": too_long}),
+            ("api-membership-request-notes-add", pending, {"message": too_long}),
+            ("api-membership-request-approve-on-hold", on_hold, {"justification": too_long}),
+        ):
+            with self.subTest(route=route):
+                response = self.client.post(reverse(route, args=[req.pk]), data=data)
+                self.assertEqual(response.status_code, 400)
+        pending.refresh_from_db()
+        on_hold.refresh_from_db()
+        self.assertEqual(pending.status, MembershipRequest.Status.pending)
+        self.assertEqual(on_hold.status, MembershipRequest.Status.on_hold)
+
+    def test_resubmit_cannot_blank_a_required_answer(self) -> None:
+        req = self._individual_request_with_reviewer(status=MembershipRequest.Status.on_hold)
+        login_as_freeipa(self.client, "alice")
+
+        response = self.client.post(
+            reverse("api-membership-request-resubmit", args=[req.pk]),
+            data={"q_contributions": "  ", "q_additional_information": "More."},
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(list(response.json()["errors"]), ["q_contributions"])
+        req.refresh_from_db()
+        self.assertEqual(req.status, MembershipRequest.Status.on_hold)
+
+    def test_resubmit_answers_are_capped(self) -> None:
+        req = self._individual_request_with_reviewer(status=MembershipRequest.Status.on_hold)
+        login_as_freeipa(self.client, "alice")
+
+        response = self.client.post(
+            reverse("api-membership-request-resubmit", args=[req.pk]), data={"q_contributions": "x" * 5001}
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(list(response.json()["errors"]), ["q_contributions"])

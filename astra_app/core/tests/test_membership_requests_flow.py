@@ -253,6 +253,18 @@ class MembershipRequestsFlowTests(TestCase):
         self.assertEqual(resp.json()["id"], MembershipRequest.objects.get().pk)
         self.assertTrue(resp.json()["warning"])
 
+    @override_settings(MEMBERSHIP_REQUEST_SUBMIT_RATE_LIMIT_LIMIT=2, MEMBERSHIP_REQUEST_SUBMIT_RATE_LIMIT_WINDOW_SECONDS=600)
+    def test_submit_rescind_loops_are_rate_limited_per_user(self) -> None:
+        first = self._alice_submits_individual_request()
+        self.assertEqual(first.status_code, 200)
+        rescind = self.client.post(reverse("api-membership-request-rescind", args=[first.json()["id"]]))
+        self.assertEqual(rescind.status_code, 200)
+
+        second = self._alice_submits_individual_request()
+
+        self.assertEqual(second.status_code, 429)
+        self.assertEqual(MembershipRequest.objects.count(), 1)
+
     def test_a_concurrent_duplicate_that_passed_the_first_check_is_still_a_409(self) -> None:
         # Two submits both pass the unlocked pre-check; the one that gets the lock second sees the first's row.
         from core.views_membership import user as user_views

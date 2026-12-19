@@ -36,6 +36,7 @@ from core.models import (
     Organization,
 )
 from core.permissions import ASTRA_ADD_MEMBERSHIP, has_any_membership_permission, membership_review_permissions
+from core.rate_limit import allow_request
 from core.views_membership.committee import membership_request_detail_committee_payload
 from core.views_utils import (
     BlockedAction,
@@ -334,6 +335,19 @@ def _existing_open_request(
     )
 
 
+def _submit_rate_limited(username: str) -> bool:
+    """Count a submit or rescind against the user's shared budget; True once it is spent."""
+    return not allow_request(
+        scope="membership_request.submit",
+        key_parts=[username],
+        limit=settings.MEMBERSHIP_REQUEST_SUBMIT_RATE_LIMIT_LIMIT,
+        window_seconds=settings.MEMBERSHIP_REQUEST_SUBMIT_RATE_LIMIT_WINDOW_SECONDS,
+    )
+
+
+_RATE_LIMITED_MESSAGE = "Too many membership request changes. Please wait a while and try again."
+
+
 def _already_pending_response(existing_request: MembershipRequest) -> JsonResponse:
     return JsonResponse(
         {
@@ -380,6 +394,10 @@ def membership_request_submit_api(request: HttpRequest, organization_id: int | N
     if not membership_type.group_cn:
         form.add_error("membership_type", "That membership type is not currently linked to a group.")
         return form_errors_response(form)
+
+    # Counted only for submissions that would create a request, not for refused or invalid ones.
+    if _submit_rate_limited(access_context.username):
+        return json_error(_RATE_LIMITED_MESSAGE, status=429)
 
     with transaction.atomic():
         # The check above ran unlocked and the unique constraints are per type, not per category,
@@ -683,6 +701,8 @@ def membership_request_rescind_api(request: HttpRequest, pk: int) -> JsonRespons
     if isinstance(loaded, JsonResponse):
         return loaded
     username, req = loaded
+    if _submit_rate_limited(username):
+        return json_error(_RATE_LIMITED_MESSAGE, status=429)
 
     try:
         rescind_membership_request(membership_request=req, actor_username=username)

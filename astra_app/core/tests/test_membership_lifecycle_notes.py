@@ -15,6 +15,9 @@ from core.permissions import ASTRA_CHANGE_MEMBERSHIP, ASTRA_DELETE_MEMBERSHIP, A
 from core.tests.test_membership_dues import MembershipDuesTestMixin
 from core.tests.utils_test_data import grant_permission, login_as_freeipa, patch_freeipa_users
 
+# Inside the allowed range (two terms from today), beyond the memberships these tests create.
+NEW_EXPIRY = timezone.now().astimezone(datetime.UTC).date() + datetime.timedelta(days=400)
+
 
 class LifecycleNotesTestMixin(MembershipDuesTestMixin):
     def _active_individual(self, username: str = "rep1") -> Membership:
@@ -173,7 +176,7 @@ class LifecycleNoteViewTests(LifecycleNotesTestMixin, TestCase):
             with self.subTest(membership=membership):
                 self.client.post(
                     reverse("api-membership-update", args=[membership.pk]),
-                    data={"expires_on": "2031-01-31", "expiration_reason": "  Paid late  "},
+                    data={"expires_on": NEW_EXPIRY.isoformat(), "expiration_reason": "  Paid late  "},
                 )
 
         self.assertEqual([note.content for note in self._notes("expiry_changed")], ["Paid late", "Paid late"])
@@ -182,13 +185,13 @@ class LifecycleNoteViewTests(LifecycleNotesTestMixin, TestCase):
         membership = self._active_gold()
         # The form sets an end-of-day UTC date, so give the membership one.
         Membership.objects.filter(pk=membership.pk).update(
-            expires_at=datetime.datetime(2031, 1, 31, 23, 59, 59, tzinfo=datetime.UTC)
+            expires_at=datetime.datetime.combine(NEW_EXPIRY, datetime.time(23, 59, 59), tzinfo=datetime.UTC)
         )
         logs_before = MembershipLog.objects.count()
 
         response = self.client.post(
             reverse("api-membership-update", args=[membership.pk]),
-            data={"expires_on": "2031-01-31"},
+            data={"expires_on": NEW_EXPIRY.isoformat()},
         )
 
         self.assertEqual(response.json(), {"ok": True, "changed": False})
