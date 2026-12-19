@@ -133,6 +133,22 @@ class TestSettingsSentryInit(unittest.TestCase):
         self.assertNotIn("RECEIPT-SECRET", output)
         self.assertEqual(json.loads(output)["request"]["query_string"], "receipt=[redacted]")
 
+    def test_ballot_receipt_in_request_body_is_filtered(self) -> None:
+        # The verify API takes the receipt in its JSON body; request bodies are sent in full.
+        result = _run_with_sentry_settings(
+            """
+            import json
+
+            options = sentry_sdk.get_client().options
+            event = {"request": {"data": {"receipt": "RECEIPT-SECRET"}}}
+            print(json.dumps(options["before_send"](event, {})))
+            """
+        )
+
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        output = result.stdout.strip().splitlines()[-1]
+        self.assertNotIn("RECEIPT-SECRET", output)
+
     def test_only_warnings_become_sentry_logs_and_access_lines_never_do(self) -> None:
         # INFO lines carry usernames, IPs and request paths; they must stay local.
         result = _run_with_sentry_settings(

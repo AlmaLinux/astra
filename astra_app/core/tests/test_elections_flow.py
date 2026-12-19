@@ -1992,7 +1992,9 @@ class ElectionVoteEndpointTests(TestCase):
         self.assertEqual(ctx.get("previous_chain_hash"), payload.get("previous_chain_hash"))
         self.assertEqual(ctx.get("chain_hash"), payload.get("chain_hash"))
         self.assertEqual(ctx.get("weight"), 2)
-        self.assertIn(str(payload.get("ballot_hash") or ""), str(ctx.get("verify_url") or ""))
+        # A fragment is never sent to the server, so the receipt stays out of access logs and Sentry.
+        self.assertIn(f"#receipt={payload.get('ballot_hash')}", str(ctx.get("verify_url")))
+        self.assertNotIn("?receipt=", str(ctx.get("verify_url")))
         # The request came in on "testserver"; links always use the configured public origin.
         self.assertTrue(str(ctx.get("verify_url")).startswith(f"{settings.PUBLIC_BASE_URL}/"))
         self.assertNotIn("ranking", ctx)

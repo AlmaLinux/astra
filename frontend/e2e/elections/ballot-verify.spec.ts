@@ -1,8 +1,20 @@
+import type { Response } from "@playwright/test";
+
 import { expect, test } from "../support/test";
 
 import { readElectionsResetState } from "./resetState";
 
 const resetState = readElectionsResetState();
+
+// The receipt travels in the POST body, never in the URL.
+function isVerifyLookup(response: Response, receipt: string): boolean {
+  const request = response.request();
+  return (
+    response.url().endsWith("/api/v1/elections/ballot/verify")
+    && request.method() === "POST"
+    && (request.postData() ?? "").includes(receipt)
+  );
+}
 
 // As a user verifying a ballot receipt, I can use the ballot-verification route without leaving the browser shell blind to throttling or tally state.
 test("elections-ballot-verify-closed-public-state shows the recorded-and-locked branch for the seeded closed receipt", async ({ page }) => {
@@ -13,7 +25,7 @@ test("elections-ballot-verify-closed-public-state shows the recorded-and-locked 
   await expect(page.locator("[data-ballot-verify-vue-root]")).toBeVisible();
 
   const closedResponse = page.waitForResponse((response) => {
-    return response.url().includes(`/api/v1/elections/ballot/verify?receipt=${receipt}`) && response.request().method() === "GET";
+    return isVerifyLookup(response, receipt);
   });
   await page.getByLabel("Ballot receipt code", { exact: true }).fill(receipt);
   await page.getByRole("button", { name: "Verify", exact: true }).click();
@@ -40,7 +52,7 @@ test("elections-ballot-verify-tallied-public-states distinguishes invalid, missi
   await expect(page.locator("[data-ballot-verify-vue-root]").getByText("Invalid ballot receipt code.", { exact: false })).toBeVisible();
 
   const missingResponse = page.waitForResponse((response) => {
-    return response.url().includes(`/api/v1/elections/ballot/verify?receipt=${missingReceipt}`) && response.request().method() === "GET";
+    return isVerifyLookup(response, missingReceipt);
   });
   await page.getByLabel("Ballot receipt code", { exact: true }).fill(missingReceipt);
   await page.getByRole("button", { name: "Verify", exact: true }).click();
@@ -48,7 +60,7 @@ test("elections-ballot-verify-tallied-public-states distinguishes invalid, missi
   await expect(page.getByText("No ballot with this receipt code was found.", { exact: true })).toBeVisible();
 
   const talliedResponse = page.waitForResponse((response) => {
-    return response.url().includes(`/api/v1/elections/ballot/verify?receipt=${talliedReceipt}`) && response.request().method() === "GET";
+    return isVerifyLookup(response, talliedReceipt);
   });
   await page.getByLabel("Ballot receipt code", { exact: true }).fill(talliedReceipt);
   await page.getByRole("button", { name: "Verify", exact: true }).click();
@@ -59,7 +71,7 @@ test("elections-ballot-verify-tallied-public-states distinguishes invalid, missi
   await expect(verificationCard.getByRole("link", { name: "Audit log", exact: true })).toBeVisible();
 
   const supersededResponse = page.waitForResponse((response) => {
-    return response.url().includes(`/api/v1/elections/ballot/verify?receipt=${supersededReceipt}`) && response.request().method() === "GET";
+    return isVerifyLookup(response, supersededReceipt);
   });
   await page.getByLabel("Ballot receipt code", { exact: true }).fill(supersededReceipt);
   await page.getByRole("button", { name: "Verify", exact: true }).click();

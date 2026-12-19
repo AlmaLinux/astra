@@ -260,7 +260,7 @@ Published verification surfaces:
 
 - `GET /elections/<id>/public/ballots.json`
 - `GET /elections/<id>/public/audit.json`
-- `GET /elections/ballot/verify/?receipt=<hash>`
+- `GET /elections/ballot/verify/#receipt=<hash>` (the page looks the receipt up with a POST; it is never sent in a URL the server sees)
 - `GET /elections/<id>/audit/`[^fn70]
 
 Ballot verify accepts 64-char hex receipts (case-insensitive; normalized to lowercase before matching) and is rate-limited. It reports whether the receipt hash exists, whether it is superseded/final, and the page links to the public ballots JSON (closed/tallied elections) plus the web audit-log page.[^fn71]

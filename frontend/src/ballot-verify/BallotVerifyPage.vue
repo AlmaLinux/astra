@@ -1,12 +1,11 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { onMounted, ref } from "vue";
 
 import { buildVerificationSnippet, type BallotVerifyBootstrap, type BallotVerifyResponse } from "./types";
 import FormField from "../shared/components/FormField.vue";
 import { useLatestRequest } from "../shared/composables/useLatestRequest";
-import { useRouteState } from "../shared/composables/useRoutedList";
-import { errorMessage, getJson } from "../shared/http";
-import { routeQuery, syncHistory } from "../shared/routeQuery";
+import { postJson } from "../shared/http";
+import { readRouteParams } from "../shared/routeQuery";
 import { electionDetailUrl, fillUrlTemplate } from "../shared/urlTemplates";
 
 const props = defineProps<{
@@ -17,35 +16,50 @@ const receipt = ref("");
 const result = ref<BallotVerifyResponse | null>(null);
 const { isLoading, error, run } = useLatestRequest();
 
-const { routeUrl } = useRouteState({
-  routeValues: () => ({ receipt: receipt.value.trim() }),
-  applyRoute: (params) => {
-    receipt.value = (params.get("receipt") || "").trim();
-  },
-  load,
-});
-
-async function load(pushState: boolean): Promise<void> {
-  const url = routeUrl();
-  if (receipt.value.trim() === "") {
+async function load(): Promise<void> {
+  const code = receipt.value.trim();
+  if (code === "") {
     result.value = null;
-    syncHistory(url, pushState);
     return;
   }
+  let failure = "";
   await run(
-    () => getJson<BallotVerifyResponse>(`${props.bootstrap.apiUrl}${routeQuery(url)}`),
+    async () => {
+      // POST: the receipt must not appear in a URL, where logs and error reports would link it to the voter.
+      const response = await postJson<BallotVerifyResponse>(
+        props.bootstrap.apiUrl,
+        { receipt: code },
+        "Unable to verify this ballot right now.",
+        "POST",
+        { "X-CSRFToken": props.bootstrap.csrfToken },
+      );
+      if (!response.ok || response.data === null) {
+        // A rate-limited lookup is a 429 that says when to retry.
+        failure = response.error;
+        throw new Error(failure);
+      }
+      return response.data;
+    },
     (payload) => {
       result.value = payload;
-      syncHistory(url, pushState);
     },
-    // A rate-limited lookup is a 429 that says when to retry.
-    (caught) => errorMessage(caught, "Unable to verify this ballot right now."),
+    () => failure,
   );
 }
 
-async function onSubmit(): Promise<void> {
-  await load(true);
-}
+// Emailed links carry the receipt in the fragment (`?receipt=` in links sent before that change).
+// Take it out of the address bar at once so it does not linger in history or get shared.
+onMounted(async () => {
+  const fromFragment = new URLSearchParams(window.location.hash.slice(1)).get("receipt");
+  const fromQuery = readRouteParams(window.location.href).get("receipt");
+  const linked = (fromFragment ?? fromQuery ?? "").trim();
+  if (linked === "") {
+    return;
+  }
+  window.history.replaceState(null, document.title, window.location.pathname);
+  receipt.value = linked;
+  await load();
+});
 
 function auditLogHref(electionId: number): string {
   return fillUrlTemplate(props.bootstrap.auditLogUrlTemplate, "__election_id__", electionId);
@@ -90,7 +104,7 @@ function hasPublicVerification(electionStatus: string): boolean {
               </ul>
             </div>
 
-            <form class="mb-4" novalidate @submit.prevent="onSubmit">
+            <form class="mb-4" novalidate @submit.prevent="load">
               <FormField label="Ballot receipt code" input-id="id_receipt">
                 <input
                   id="id_receipt"

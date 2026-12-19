@@ -343,7 +343,9 @@ def election_vote_url_with_credential_fragment(
 
 
 def ballot_verify_url(*, ballot_hash: str) -> str:
-    rel = reverse("ballot-verify") + f"?receipt={quote(ballot_hash)}"
+    # A fragment, like the voting credential link: it is not sent to the server, so the receipt
+    # stays out of access logs and error reports.
+    rel = reverse("ballot-verify") + f"#receipt={quote(ballot_hash)}"
     return build_public_absolute_url(rel, on_missing="relative")
 
 

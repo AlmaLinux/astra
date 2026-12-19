@@ -99,11 +99,13 @@ export function postJson<T = Record<string, unknown>>(
   body: unknown,
   fallbackError = "Something went wrong. Please try again.",
   method: "POST" | "PUT" = "POST",
+  // Overrides the defaults, e.g. a page-provided `X-CSRFToken` when there is no CSRF cookie yet.
+  headers: Record<string, string> = {},
 ): Promise<ApiFormResult<T>> {
   if (body === undefined) {
-    return send<T>(method, url, undefined, {}, fallbackError);
+    return send<T>(method, url, undefined, headers, fallbackError);
   }
-  return send<T>(method, url, JSON.stringify(body), { "Content-Type": "application/json" }, fallbackError);
+  return send<T>(method, url, JSON.stringify(body), { "Content-Type": "application/json", ...headers }, fallbackError);
 }
 
 /** Put an API rejection's errors on a server-described form's fields; returns the form-wide errors. */

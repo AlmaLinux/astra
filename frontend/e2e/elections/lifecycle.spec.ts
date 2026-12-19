@@ -233,13 +233,15 @@ test("elections-vote-ranking-submit-and-copy-receipt submits a ranked ballot and
   const receiptValue = await receiptInput.inputValue();
   await page.getByRole("button", { name: "Copy", exact: true }).click();
   await expect(page.locator("#election-vote-result")).toContainText("Ballot receipt code copied to clipboard.");
-  await expect(page.locator("#election-receipt-verify")).toHaveAttribute("href", `${resetState.routes.ballot_verify}?receipt=${receiptValue}`);
+  await expect(page.locator("#election-receipt-verify")).toHaveAttribute("href", `${resetState.routes.ballot_verify}#receipt=${receiptValue}`);
 
   // Verifying while the election is still open: the result must not link to pages that only exist once
   // voting ends (the shared link check fails the test on any link that doesn't resolve).
   // The link opens a new tab, so follow its URL in this page.
-  await page.goto(`${resetState.routes.ballot_verify}?receipt=${receiptValue}`);
+  await page.goto(`${resetState.routes.ballot_verify}#receipt=${receiptValue}`);
   await expect(page.locator("#main")).toContainText("still open");
+  // The page took the receipt out of the address bar.
+  expect(new URL(page.url()).hash).toBe("");
 });
 
 // --- Election email send controls ---

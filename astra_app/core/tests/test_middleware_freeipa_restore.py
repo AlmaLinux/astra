@@ -582,6 +582,19 @@ class FreeIPAMiddlewareRestoreTests(TestCase):
         self.assertIn("/organizations/claim/[redacted]/", mocked_info.call_args.args[1]["r"])
         self.assertEqual(mocked_info.call_args.kwargs["extra"]["request_query"], "invite=[redacted]&foo=bar")
 
+    def test_structured_access_log_middleware_redacts_ballot_receipt_of_old_emailed_links(self):
+        request = RequestFactory().get(
+            "/elections/ballot/verify/?receipt=receipt-secret",
+            REMOTE_ADDR="198.51.100.20",
+        )
+        request.user = AnonymousUser()
+
+        with patch("core.middleware.access_logger.info", autospec=True) as mocked_info:
+            StructuredAccessLogMiddleware(lambda _req: HttpResponse("ok", status=200))(request)
+
+        self.assertNotIn("receipt-secret", str(mocked_info.call_args))
+        self.assertEqual(mocked_info.call_args.kwargs["extra"]["request_query"], "receipt=[redacted]")
+
     def test_structured_access_log_middleware_redacts_secrets_in_url_encoded_next(self):
         # The login redirect carries the original URL percent-encoded in `next`, and the follow-up
         # request to /login/ (and its Referer) is logged like any other.

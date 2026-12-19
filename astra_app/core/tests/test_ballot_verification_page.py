@@ -1,9 +1,10 @@
 
 import datetime
+import re
 from unittest.mock import patch
 
 from django.core.cache import cache
-from django.test import TestCase, override_settings
+from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -15,6 +16,33 @@ from core.tokens import election_genesis_chain_hash
 
 
 class BallotVerificationPageTests(TestCase):
+    def _verify(self, receipt: str, *, client: Client | None = None, **extra: str):
+        # The receipt travels in the JSON body: URLs end up in access logs and error reports.
+        return (client or self.client).post(
+            reverse("api-ballot-verify"),
+            data={"receipt": receipt},
+            content_type="application/json",
+            HTTP_ACCEPT="application/json",
+            **extra,
+        )
+
+    def test_verify_api_refuses_get_so_the_receipt_cannot_be_put_in_a_url(self) -> None:
+        resp = self.client.get(reverse("api-ballot-verify"), data={"receipt": "a" * 64}, HTTP_ACCEPT="application/json")
+
+        self.assertEqual(resp.status_code, 405)
+
+    def test_anonymous_visitor_can_post_with_the_csrf_token_from_the_page(self) -> None:
+        client = Client(enforce_csrf_checks=True)
+        page = client.get(reverse("ballot-verify"))
+        match = re.search(r'data-ballot-verify-csrf-token="([^"]+)"', page.content.decode())
+        self.assertIsNotNone(match)
+
+        self.assertEqual(self._verify("a" * 64, client=client).status_code, 403)
+        self.assertEqual(
+            self._verify("a" * 64, client=client, HTTP_X_CSRFTOKEN=match.group(1)).status_code,
+            200,
+        )
+
     def _create_ballot(
         self,
         *,
@@ -58,14 +86,14 @@ class BallotVerificationPageTests(TestCase):
         self.assertContains(resp, reverse("api-ballot-verify"))
         self.assertContains(resp, 'data-ballot-verify-audit-log-url-template="/elections/__election_id__/audit/"')
 
-        resp2 = self.client.get(reverse("api-ballot-verify"), data={"receipt": "not-a-hash"}, HTTP_ACCEPT="application/json")
+        resp2 = self._verify("not-a-hash")
         self.assertEqual(resp2.status_code, 200)
         payload = resp2.json()
         self.assertFalse(payload["is_valid_receipt"])
 
     def test_verify_page_not_found_does_not_leak_election_info(self) -> None:
         unknown = "a" * 64
-        resp = self.client.get(reverse("api-ballot-verify"), data={"receipt": unknown}, HTTP_ACCEPT="application/json")
+        resp = self._verify(unknown)
         self.assertEqual(resp.status_code, 200)
         payload = resp.json()
         self.assertFalse(payload["found"])
@@ -94,7 +122,7 @@ class BallotVerificationPageTests(TestCase):
             created_at=created_at,
         )
 
-        resp = self.client.get(reverse("api-ballot-verify"), data={"receipt": ballot.ballot_hash}, HTTP_ACCEPT="application/json")
+        resp = self._verify(ballot.ballot_hash)
         self.assertEqual(resp.status_code, 200)
         payload = resp.json()
         self.assertTrue(payload["found"])
@@ -126,7 +154,7 @@ class BallotVerificationPageTests(TestCase):
             created_at=created_at,
         )
 
-        resp = self.client.get(reverse("api-ballot-verify"), data={"receipt": ballot.ballot_hash}, HTTP_ACCEPT="application/json")
+        resp = self._verify(ballot.ballot_hash)
         self.assertEqual(resp.status_code, 200)
         payload = resp.json()
         self.assertEqual(payload["election_status"], "closed")
@@ -158,7 +186,7 @@ class BallotVerificationPageTests(TestCase):
             created_at=created_at,
         )
 
-        resp = self.client.get(reverse("api-ballot-verify"), data={"receipt": ballot.ballot_hash}, HTTP_ACCEPT="application/json")
+        resp = self._verify(ballot.ballot_hash)
         self.assertEqual(resp.status_code, 200)
         payload = resp.json()
         self.assertEqual(payload["election_status"], "tallied")
@@ -209,7 +237,7 @@ class BallotVerificationPageTests(TestCase):
         ballot2.superseded_by = None
         ballot2.save(update_fields=["superseded_by"])
 
-        resp = self.client.get(reverse("api-ballot-verify"), data={"receipt": ballot1.ballot_hash}, HTTP_ACCEPT="application/json")
+        resp = self._verify(ballot1.ballot_hash)
         self.assertEqual(resp.status_code, 200)
         payload = resp.json()
         self.assertTrue(payload["is_superseded"])
@@ -239,7 +267,7 @@ class BallotVerificationPageTests(TestCase):
             created_at=created_at,
         )
 
-        resp = self.client.get(reverse("api-ballot-verify"), data={"receipt": ballot.ballot_hash}, HTTP_ACCEPT="application/json")
+        resp = self._verify(ballot.ballot_hash)
         self.assertEqual(resp.status_code, 200)
         payload = resp.json()
         self.assertEqual(
@@ -274,9 +302,7 @@ class BallotVerificationPageTests(TestCase):
         login_as_freeipa(self.client, "other-user")
 
         with patch_freeipa_users(FreeIPAUser("other-user", {"uid": ["other-user"]})):
-            resp = self.client.get(
-                reverse("api-ballot-verify"), data={"receipt": ballot.ballot_hash}, HTTP_ACCEPT="application/json"
-            )
+            resp = self._verify(ballot.ballot_hash)
         self.assertEqual(resp.status_code, 200)
         self.assertNotIn("cred-owner-1", str(resp.json()))
 
@@ -290,14 +316,14 @@ class BallotVerificationPageTests(TestCase):
         url = reverse("ballot-verify")
         unknown = "a" * 64
 
-        resp1 = self.client.get(reverse("api-ballot-verify"), data={"receipt": unknown}, HTTP_ACCEPT="application/json")
+        resp1 = self._verify(unknown)
         self.assertEqual(resp1.status_code, 200)
 
         page_resp = self.client.get(url, data={"receipt": unknown})
         self.assertEqual(page_resp.status_code, 200)
         self.assertContains(page_resp, "data-ballot-verify-root")
 
-        resp2 = self.client.get(reverse("api-ballot-verify"), data={"receipt": unknown}, HTTP_ACCEPT="application/json")
+        resp2 = self._verify(unknown)
         self.assertEqual(resp2.status_code, 429)
         self.assertEqual(
             resp2.json(),

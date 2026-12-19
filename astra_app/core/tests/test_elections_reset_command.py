@@ -202,9 +202,10 @@ class ElectionsResetCommandTests(TestCase):
         )
         self.assertEqual(tallied_detail_payload["empty_seats"], 1)
 
-        closed_verify_response = self.client.get(
+        closed_verify_response = self.client.post(
             reverse("api-ballot-verify"),
             data={"receipt": first_payload["receipts"]["verify_closed_receipt"]["ballot_hash"]},
+            content_type="application/json",
             HTTP_ACCEPT="application/json",
         )
         self.assertEqual(closed_verify_response.status_code, 200)
@@ -212,9 +213,10 @@ class ElectionsResetCommandTests(TestCase):
         self.assertEqual(closed_verify_payload["election_status"], "closed")
         self.assertFalse(closed_verify_payload["is_superseded"])
 
-        tallied_verify_response = self.client.get(
+        tallied_verify_response = self.client.post(
             reverse("api-ballot-verify"),
             data={"receipt": first_payload["receipts"]["verify_tallied_receipt"]["ballot_hash"]},
+            content_type="application/json",
             HTTP_ACCEPT="application/json",
         )
         self.assertEqual(tallied_verify_response.status_code, 200)
@@ -222,9 +224,10 @@ class ElectionsResetCommandTests(TestCase):
         self.assertEqual(tallied_verify_payload["election_status"], "tallied")
         self.assertFalse(tallied_verify_payload["is_superseded"])
 
-        superseded_verify_response = self.client.get(
+        superseded_verify_response = self.client.post(
             reverse("api-ballot-verify"),
             data={"receipt": first_payload["receipts"]["verify_superseded_receipt"]["ballot_hash"]},
+            content_type="application/json",
             HTTP_ACCEPT="application/json",
         )
         self.assertEqual(superseded_verify_response.status_code, 200)

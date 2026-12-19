@@ -10,9 +10,12 @@
   {% vite_asset 'src/entrypoints/ballotVerify.ts' %}
 {% endblock %}
 
+{% block sentry_replay_integration %}{% endblock %}
+
 {% block content %}
   <div
     data-ballot-verify-root
+    data-ballot-verify-csrf-token="{{ csrf_token }}"
     data-ballot-verify-api-url="{% url 'api-ballot-verify' %}"
     data-ballot-verify-hash-script-url="{% static 'verify-ballot-hash.py' %}"
     data-ballot-verify-chain-script-url="{% static 'verify-ballot-chain.py' %}"

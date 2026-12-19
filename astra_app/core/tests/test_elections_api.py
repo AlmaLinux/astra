@@ -838,9 +838,10 @@ class ElectionsApiTests(TestCase):
             ),
         )
 
-        response = self.client.get(
+        response = self.client.post(
             reverse("api-ballot-verify"),
             {"receipt": ballot_hash},
+            content_type="application/json",
             HTTP_ACCEPT="application/json",
         )
 

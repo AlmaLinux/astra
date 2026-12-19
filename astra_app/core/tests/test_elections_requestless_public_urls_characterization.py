@@ -42,12 +42,12 @@ class ElectionsRequestlessPublicUrlsCharacterizationTests(TestCase):
     def test_ballot_verify_url_without_request_and_empty_public_base_returns_relative_url(self) -> None:
         self.assertEqual(
             ballot_verify_url(ballot_hash="abc"),
-            reverse("ballot-verify") + "?receipt=abc",
+            reverse("ballot-verify") + "#receipt=abc",
         )
 
     @override_settings(PUBLIC_BASE_URL="https://example.com/")
     def test_ballot_verify_url_without_request_and_public_base_returns_absolute_url(self) -> None:
         self.assertEqual(
             ballot_verify_url(ballot_hash="abc"),
-            "https://example.com" + (reverse("ballot-verify") + "?receipt=abc"),
+            "https://example.com" + (reverse("ballot-verify") + "#receipt=abc"),
         )

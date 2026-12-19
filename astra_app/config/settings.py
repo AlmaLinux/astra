@@ -174,6 +174,7 @@ if _sentry_dsn:
         # Ballot receipt data (can be correlated to deanonymize voters or forge receipts)
         "nonce",
         "ballot_hash",
+        "receipt",
         # Vote metadata (reveals voter privilege level = PII in small elections)
         "weight",
         # --- MEDIUM-RISK: Ballot chaining & aggregate structures ---
@@ -199,7 +200,7 @@ if _sentry_dsn:
     # EventScrubber only matches whole key names, and request bodies are sent in full, so any
     # password field it doesn't list (password_confirm, new_password, ...) would reach Sentry.
     _SENTRY_REQUEST_DATA_SECRET_FRAGMENTS = ("password", "token", "secret", "otp")
-    _SENTRY_REQUEST_DATA_SECRET_KEYS = frozenset({"code", "first_code", "second_code"})
+    _SENTRY_REQUEST_DATA_SECRET_KEYS = frozenset({"code", "first_code", "second_code", "receipt"})
 
     def _scrub_sentry_request(event: dict) -> None:
         request = event.get("request")

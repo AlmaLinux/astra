@@ -6,6 +6,7 @@ import type { BallotVerifyBootstrap, BallotVerifyResponse } from "../types";
 
 const bootstrap: BallotVerifyBootstrap = {
   apiUrl: "/api/v1/elections/ballot/verify",
+  csrfToken: "csrf-from-page",
   verifyBallotHashUrl: "/static/verify-ballot-hash.py",
   verifyBallotChainUrl: "/static/verify-ballot-chain.py",
   verifyAuditLogUrl: "/static/verify-audit-log.py",
@@ -138,36 +139,45 @@ describe("BallotVerifyPage", () => {
     expect(wrapper.find(".alert-danger").exists()).toBe(false);
   });
 
-  it("restores the receipt from the URL and reloads on back/forward", async () => {
+  it("posts the receipt in the body with the bootstrap CSRF token, never in the URL", async () => {
     const receipt = "a".repeat(64);
     const fetchMock = stubApi(foundBallot);
+
+    await verify(receipt);
+
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe(bootstrap.apiUrl);
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(String(init.body))).toEqual({ receipt });
+    expect((init.headers as Record<string, string>)["X-CSRFToken"]).toBe("csrf-from-page");
+    expect(window.location.search).toBe("");
+    expect(window.location.hash).toBe("");
+  });
+
+  it.each([
+    ["the fragment of an emailed link", "#receipt="],
+    ["the query string of a link emailed before receipts moved to the fragment", "?receipt="],
+  ])("looks up the receipt in %s and removes it from the address bar", async (_label, prefix) => {
+    const receipt = "a".repeat(64);
+    window.history.replaceState(null, "", `/elections/ballot/verify/${prefix}${receipt}`);
+    const fetchMock = stubApi(foundBallot);
+
     const wrapper = mount(BallotVerifyPage, { props: { bootstrap } });
     await flushPromises();
-    expect(fetchMock).not.toHaveBeenCalled();
 
-    window.history.replaceState(null, "", `/elections/ballot/verify/?receipt=${receipt}`);
-    window.dispatchEvent(new PopStateEvent("popstate"));
-    await flushPromises();
-
+    expect(window.location.pathname + window.location.search + window.location.hash).toBe("/elections/ballot/verify/");
     expect((wrapper.get("#id_receipt").element as HTMLInputElement).value).toBe(receipt);
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(String((fetchMock.mock.calls[0] as unknown[])[0])).toContain(`receipt=${receipt}`);
+    expect(String((fetchMock.mock.calls[0] as unknown[])[0])).not.toContain(receipt);
     expect(wrapper.text()).toContain("Ballot status");
   });
 
-  it("removes the popstate listener on unmount", () => {
-    const addEventListener = vi.spyOn(window, "addEventListener");
-    const removeEventListener = vi.spyOn(window, "removeEventListener");
+  it("does not look anything up when the page opens without a receipt", async () => {
+    const fetchMock = stubApi(foundBallot);
 
-    const wrapper = mount(BallotVerifyPage, {
-      props: { bootstrap },
-    });
+    mount(BallotVerifyPage, { props: { bootstrap } });
+    await flushPromises();
 
-    const popstateListener = addEventListener.mock.calls.find(([eventName]) => eventName === "popstate")?.[1];
-    expect(popstateListener).toEqual(expect.any(Function));
-
-    wrapper.unmount();
-
-    expect(removeEventListener).toHaveBeenCalledWith("popstate", popstateListener);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

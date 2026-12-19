@@ -82,6 +82,8 @@ describe("ElectionVotePage", () => {
     expect(wrapper.get('#election-receipt').element.getAttribute("value")).toBe("receipt-123");
     expect(wrapper.get("#election-receipt-copy").attributes("title")).toBe("Copy ballot receipt code to clipboard");
     expect(wrapper.get("#election-receipt-verify").text()).toBe("Verify this ballot receipt code");
+    // A fragment is not sent to the server, so the receipt stays out of access logs.
+    expect(wrapper.get("#election-receipt-verify").attributes("href")).toBe("/elections/ballot/verify/#receipt=receipt-123");
     expect(wrapper.text()).toContain("Submission nonce");
     expect(wrapper.text()).toContain("Previous ledger hash");
     expect(wrapper.text()).toContain("Current ledger hash");

@@ -65,7 +65,8 @@ const verifyReceiptHref = computed(() => {
   if (ballotHash.value === "") {
     return props.bootstrap.verifyUrl;
   }
-  return `${props.bootstrap.verifyUrl}?receipt=${encodeURIComponent(ballotHash.value)}`;
+  // A fragment, so the receipt never reaches the server's access logs or error reports.
+  return `${props.bootstrap.verifyUrl}#receipt=${encodeURIComponent(ballotHash.value)}`;
 });
 
 function prefillCredentialFromHash(): void {

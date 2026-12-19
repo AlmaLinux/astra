@@ -94,9 +94,10 @@ class SpoofedForwardedForThrottleTests(TestCase):
     @override_settings(ELECTION_RATE_LIMIT_BALLOT_VERIFY_LIMIT=1)
     def test_ballot_verify_throttles_each_forwarded_client_separately(self) -> None:
         def verify(forwarded_for: str) -> int:
-            return Client().get(
+            return Client().post(
                 reverse("api-ballot-verify"),
                 {"receipt": "0" * 64},
+                content_type="application/json",
                 REMOTE_ADDR="127.0.0.1",
                 HTTP_X_FORWARDED_FOR=forwarded_for,
             ).status_code

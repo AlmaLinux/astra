@@ -9,7 +9,7 @@ from django.views.decorators.http import require_GET
 
 from core.models import Ballot, Candidate
 from core.rate_limit import allow_request, request_client_ip
-from core.views_utils import json_error, json_get_only, url_template
+from core.views_utils import json_error, json_post_only, request_data, url_template
 
 _RECEIPT_RE = re.compile(r"^[0-9a-f]{64}$")
 
@@ -26,9 +26,11 @@ def ballot_verify(request: HttpRequest) -> HttpResponse:
     )
 
 
-@json_get_only
+@json_post_only
 def ballot_verify_api(request: HttpRequest) -> JsonResponse:
-    receipt = str(request.GET.get("receipt") or "").strip().lower()
+    # POST with the receipt in the body: a URL (query string) would put the voter's ballot hash
+    # in access logs and error reports next to their identity.
+    receipt = str(request_data(request).get("receipt") or "").strip().lower()
 
     payload: dict[str, object] = {
         "is_valid_receipt": bool(_RECEIPT_RE.fullmatch(receipt)),

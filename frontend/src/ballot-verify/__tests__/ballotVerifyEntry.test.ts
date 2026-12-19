@@ -29,6 +29,7 @@ describe("mountBallotVerifyPage", () => {
 
     const root = buildRoot("data-ballot-verify-root", {
       "data-ballot-verify-api-url": "/api/v1/elections/ballot/verify",
+      "data-ballot-verify-csrf-token": "csrf-from-page",
       "data-ballot-verify-hash-script-url": "/static/verify-ballot-hash.py",
       "data-ballot-verify-chain-script-url": "/static/verify-ballot-chain.py",
       "data-ballot-verify-audit-script-url": "/static/verify-audit-log.py",

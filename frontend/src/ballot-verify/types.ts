@@ -2,6 +2,8 @@ import { readDatasetString } from "../shared/dataset";
 
 export interface BallotVerifyBootstrap {
   apiUrl: string;
+  // The verify API is a POST that anonymous visitors use, so the page hands over its CSRF token.
+  csrfToken: string;
   verifyBallotHashUrl: string;
   verifyBallotChainUrl: string;
   verifyAuditLogUrl: string;
@@ -32,6 +34,7 @@ export interface BallotVerifyResponse {
 
 export function readBallotVerifyBootstrap(root: HTMLElement): BallotVerifyBootstrap | null {
   const apiUrl = readDatasetString(root.dataset.ballotVerifyApiUrl);
+  const csrfToken = readDatasetString(root.dataset.ballotVerifyCsrfToken);
   const verifyBallotHashUrl = readDatasetString(root.dataset.ballotVerifyHashScriptUrl);
   const verifyBallotChainUrl = readDatasetString(root.dataset.ballotVerifyChainScriptUrl);
   const verifyAuditLogUrl = readDatasetString(root.dataset.ballotVerifyAuditScriptUrl);
@@ -40,6 +43,7 @@ export function readBallotVerifyBootstrap(root: HTMLElement): BallotVerifyBootst
 
   if (
     !apiUrl
+    || !csrfToken
     || !verifyBallotHashUrl
     || !verifyBallotChainUrl
     || !verifyAuditLogUrl
@@ -51,6 +55,7 @@ export function readBallotVerifyBootstrap(root: HTMLElement): BallotVerifyBootst
 
   return {
     apiUrl,
+    csrfToken,
     verifyBallotHashUrl,
     verifyBallotChainUrl,
     verifyAuditLogUrl,
