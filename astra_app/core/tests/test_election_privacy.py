@@ -16,6 +16,7 @@ from core.elections_services import (
 from core.mail_runner import process_mail_runs
 from core.mail_runs import MailRunProgress
 from core.models import Election, MailRunKind, VotingCredential
+from core.tests.utils_test_data import record_template_contexts
 
 
 class ElectionPrivacyTest(TestCase):
@@ -56,6 +57,7 @@ class ElectionPrivacyTest(TestCase):
             weight=1,
         )
 
+        contexts = record_template_contexts(self)
         send_voting_credential_email(
             election=self.election,
             username=username,
@@ -63,11 +65,9 @@ class ElectionPrivacyTest(TestCase):
             credential_public_id=cred.public_id,
         )
 
-        # Verify email exists and contains credential ID
-        emails = Email.objects.filter(to=email_addr)
-        self.assertTrue(emails.exists())
-        cred_email = emails.last()
-        self.assertIn(cred.public_id, str(cred_email.context))
+        # Verify the email exists and was rendered with the credential ID
+        self.assertTrue(Email.objects.filter(to=email_addr).exists())
+        self.assertIn(cred.public_id, str(contexts["test_template"][-1]))
 
         # 2. Submit Vote
         from core.models import Candidate
@@ -89,8 +89,7 @@ class ElectionPrivacyTest(TestCase):
         # Verify receipt email exists and contains ballot hash
         emails = Email.objects.filter(to=email_addr)
         self.assertEqual(emails.count(), 2)
-        receipt_email = emails.last()
-        self.assertIn(receipt.ballot.ballot_hash, str(receipt_email.context))
+        self.assertIn(receipt.ballot.ballot_hash, str(contexts["test_template"][-1]))
 
         # 3. Close Election
         close_election(election=self.election)

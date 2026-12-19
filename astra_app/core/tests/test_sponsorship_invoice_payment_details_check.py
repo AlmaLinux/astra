@@ -9,7 +9,7 @@ from django.test import TestCase, override_settings
 from post_office.models import Email
 
 from core.freeipa.user import FreeIPAUser
-from core.tests.utils_test_data import ensure_email_templates
+from core.tests.utils_test_data import ensure_email_templates, record_template_contexts
 
 GOOD_DETAILS = "Pay by ACH, Wire\nBank Info: Example Bank\nAccount Number 000111222\n"
 
@@ -26,6 +26,7 @@ class PaymentDetailsCheckCommandTests(TestCase):
         super().setUp()
         cache.clear()
         ensure_email_templates()
+        self.contexts = record_template_contexts(self)
         payment_file = tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False)
         payment_file.close()
         self.path = Path(payment_file.name)
@@ -50,6 +51,9 @@ class PaymentDetailsCheckCommandTests(TestCase):
     def _run(self, **options) -> None:
         call_command("sponsorship_invoice_payment_details_check", **options)
 
+    def _alert_context(self) -> dict[str, object]:
+        return self.contexts[settings.SPONSORSHIP_INVOICE_PAYMENT_DETAILS_ALERT_EMAIL_TEMPLATE_NAME][-1]
+
     def _alerts(self) -> list[Email]:
         return list(
             Email.objects.filter(context__template_name=settings.SPONSORSHIP_INVOICE_PAYMENT_DETAILS_ALERT_EMAIL_TEMPLATE_NAME)
@@ -70,8 +74,8 @@ class PaymentDetailsCheckCommandTests(TestCase):
 
         [alert] = self._alerts()
         self.assertEqual(sorted(alert.to), ["alice@example.com", "bob@example.com"])
-        self.assertIn("changed", " ".join(alert.context["problems"]))
-        self.assertEqual(alert.context["path"], str(self.path))
+        self.assertIn("changed", " ".join(self._alert_context()["problems"]))
+        self.assertEqual(self._alert_context()["path"], str(self.path))
 
     def test_missing_bank_details_alert_the_admins(self) -> None:
         self.path.write_text("Please pay us somehow.\nBank: Example Bank\n")
@@ -79,7 +83,7 @@ class PaymentDetailsCheckCommandTests(TestCase):
         self._run()
 
         [alert] = self._alerts()
-        self.assertEqual(alert.context["problems"], ['The file does not mention "Account Number".'])
+        self.assertEqual(self._alert_context()["problems"], ['The file does not mention "Account Number".'])
 
     def test_an_unusable_file_alerts_the_admins(self) -> None:
         for configured in ("", "/nonexistent/payment-details.txt"):
@@ -88,7 +92,7 @@ class PaymentDetailsCheckCommandTests(TestCase):
                 with override_settings(SPONSORSHIP_INVOICE_PAYMENT_DETAILS_FILE=configured):
                     self._run()
                 [alert] = self._alerts()
-                self.assertIn("SPONSORSHIP_INVOICE_PAYMENT_DETAILS_FILE", alert.context["problems"][0])
+                self.assertIn("SPONSORSHIP_INVOICE_PAYMENT_DETAILS_FILE", self._alert_context()["problems"][0])
 
     def test_dry_run_neither_alerts_nor_records_the_hash(self) -> None:
         self._run(dry_run=True)

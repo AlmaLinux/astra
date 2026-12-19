@@ -11,7 +11,13 @@ from django.utils import timezone
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
 from core.models import Membership, MembershipRequest, MembershipType, Organization
-from core.tests.utils_test_data import FAR_FUTURE, ensure_membership_type, patch_freeipa_groups, patch_freeipa_users
+from core.tests.utils_test_data import (
+    FAR_FUTURE,
+    ensure_membership_type,
+    patch_freeipa_groups,
+    patch_freeipa_users,
+    record_template_contexts,
+)
 
 
 class FreeIPAMembershipReconcileCommandTests(TestCase):
@@ -91,6 +97,7 @@ class FreeIPAMembershipReconcileCommandTests(TestCase):
         remove_mock.assert_called_once_with("bob")
 
     def test_alert_omits_groups_with_only_zero_counts_when_other_group_has_drift(self) -> None:
+        contexts = record_template_contexts(self)
         individual_type = ensure_membership_type("individual")
         sponsorship_type, _ = MembershipType.objects.update_or_create(
             code="gold",
@@ -133,13 +140,9 @@ class FreeIPAMembershipReconcileCommandTests(TestCase):
         ):
             call_command("freeipa_membership_reconcile")
 
-        from post_office.models import Email
 
-        email = Email.objects.get(
-            to="admin@example.com",
-            context__template_name=settings.FREEIPA_MEMBERSHIP_RECONCILE_ALERT_EMAIL_TEMPLATE_NAME,
-        )
-        groups = list(dict(email.context or {}).get("groups") or [])
+        [ctx] = contexts[settings.FREEIPA_MEMBERSHIP_RECONCILE_ALERT_EMAIL_TEMPLATE_NAME]
+        groups = list(ctx.get("groups") or [])
 
         self.assertEqual([group["group_cn"] for group in groups], ["almalinux-gold"])
         self.assertEqual(groups[0]["missing_count"], 1)

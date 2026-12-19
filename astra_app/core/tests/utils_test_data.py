@@ -1,5 +1,6 @@
 import datetime
 import re
+from collections import defaultdict
 from collections.abc import Iterator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
@@ -14,8 +15,8 @@ from django.core.cache import caches
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from django.http import HttpRequest
-from django.test import Client, override_settings
-from post_office.models import EmailTemplate
+from django.test import Client, SimpleTestCase, override_settings
+from post_office.models import Email, EmailTemplate
 
 from core import mail_runs
 from core.freeipa.auth_backend import (
@@ -38,7 +39,7 @@ from core.models import (
     MembershipType,
     MembershipTypeCategory,
 )
-from core.templated_email import bulk_save_emails, configured_email_template_names
+from core.templated_email import bulk_save_emails, configured_email_template_names, queue_composed_email
 
 # Expiry for fixtures that only need an active membership that never nears renewal.
 FAR_FUTURE = datetime.datetime(2099, 1, 1, tzinfo=datetime.UTC)
@@ -205,6 +206,24 @@ def capture_sent_emails() -> Iterator[MagicMock]:
         patch("core.templated_email.bulk_save_emails", wraps=bulk_save_emails) as save_mock,
     ):
         yield save_mock
+
+
+def record_template_contexts(test: SimpleTestCase) -> defaultdict[str, list[dict[str, object]]]:
+    """Record, until the test ends, the render context each queue_templated_email call received.
+
+    Keyed by template name. Email.context keeps only the de-duplication keys, so tests that check
+    what a template was given (rather than what it rendered) read it here.
+    """
+    contexts: defaultdict[str, list[dict[str, object]]] = defaultdict(list)
+
+    def record(**kwargs: Any) -> Email:
+        contexts[kwargs["template_name"]].append(dict(kwargs["context"]))
+        return queue_composed_email(**kwargs)
+
+    patcher = patch("core.templated_email.queue_composed_email", side_effect=record)
+    patcher.start()
+    test.addCleanup(patcher.stop)
+    return contexts
 
 
 @dataclass

@@ -10,7 +10,12 @@ from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
 from core.models import FreeIPAPermissionGrant, Membership, MembershipType, MembershipTypeCategory
 from core.permissions import ASTRA_ADD_MEMBERSHIP
-from core.tests.utils_test_data import ensure_membership_type, grant_permission, patch_freeipa_users
+from core.tests.utils_test_data import (
+    ensure_membership_type,
+    grant_permission,
+    patch_freeipa_users,
+    record_template_contexts,
+)
 
 
 class MembershipEmbargoedMembersNotificationCommandTests(TestCase):
@@ -92,6 +97,7 @@ class MembershipEmbargoedMembersNotificationCommandTests(TestCase):
             {"uid": ["bob"], "mail": ["bob@example.com"], "memberof_group": []},
         )
 
+        contexts = record_template_contexts(self)
         with patch("django.utils.timezone.now", return_value=frozen_now):
             with self.assertLogs(
                 "core.management.commands.membership_embargoed_members",
@@ -111,7 +117,7 @@ class MembershipEmbargoedMembersNotificationCommandTests(TestCase):
         assert email is not None
         self.assertIn("alice@example.com", email.to)
         self.assertIn("bob@example.com", email.to)
-        ctx = dict(email.context or {})
+        [ctx] = contexts[settings.MEMBERSHIP_COMMITTEE_EMBARGOED_MEMBERS_EMAIL_TEMPLATE_NAME]
         self.assertEqual(ctx.get("embargoed_count"), 1)
         self.assertEqual(len(ctx.get("embargoed_members") or []), 1)
         self.assertIn("RU", str(ctx.get("embargoed_members")))
@@ -164,18 +170,14 @@ class MembershipEmbargoedMembersNotificationCommandTests(TestCase):
             {"uid": ["alice"], "mail": ["alice@example.com"], "memberof_group": []},
         )
 
+        contexts = record_template_contexts(self)
         with patch("django.utils.timezone.now", return_value=frozen_now):
             with patch("core.freeipa.group.FreeIPAGroup.get", return_value=committee_group):
                 with patch("core.freeipa.user.FreeIPAUser.all", return_value=[member1, member2, alice]):
                     with patch_freeipa_users(member1, member2, alice):
                         call_command("membership_embargoed_members")
 
-        from post_office.models import Email
-
-        email = Email.objects.filter(
-            context__template_name=settings.MEMBERSHIP_COMMITTEE_EMBARGOED_MEMBERS_EMAIL_TEMPLATE_NAME
-        ).latest("created")
-        ctx = dict(email.context or {})
+        [ctx] = contexts[settings.MEMBERSHIP_COMMITTEE_EMBARGOED_MEMBERS_EMAIL_TEMPLATE_NAME]
         self.assertEqual(ctx.get("embargoed_count"), 2)
         members = list(ctx.get("embargoed_members") or [])
         self.assertEqual(len(members), 2)

@@ -19,7 +19,11 @@ from core.models import (
     MembershipTypeCategory,
     Organization,
 )
-from core.tests.utils_test_data import create_membership_log_with_side_effects, ensure_membership_type
+from core.tests.utils_test_data import (
+    create_membership_log_with_side_effects,
+    ensure_membership_type,
+    record_template_contexts,
+)
 
 
 class MembershipExpirationNotificationsCommandTests(TestCase):
@@ -60,6 +64,7 @@ class MembershipExpirationNotificationsCommandTests(TestCase):
         )
 
     def test_command_sends_expiring_soon_email_on_schedule(self) -> None:
+        contexts = record_template_contexts(self)
         ensure_membership_type("individual")
 
         frozen_now = datetime.datetime(2026, 1, 1, 12, tzinfo=datetime.UTC)
@@ -103,11 +108,7 @@ class MembershipExpirationNotificationsCommandTests(TestCase):
             ).exists()
         )
 
-        email = Email.objects.filter(
-            to="alice@example.com",
-            context__template_name=settings.MEMBERSHIP_EXPIRING_SOON_EMAIL_TEMPLATE_NAME,
-        ).latest("created")
-        ctx = dict(email.context or {})
+        [ctx] = contexts[settings.MEMBERSHIP_EXPIRING_SOON_EMAIL_TEMPLATE_NAME]
         self.assertIn("first_name", ctx)
         self.assertIn("last_name", ctx)
         self.assertIn("full_name", ctx)
@@ -555,6 +556,7 @@ class MembershipExpirationNotificationsCommandTests(TestCase):
         self.assertEqual(first_count + 1, second_count)
 
     def test_command_sends_org_sponsorship_expiring_soon_email_with_cc(self) -> None:
+        contexts = record_template_contexts(self)
         membership_type, _ = MembershipType.objects.update_or_create(
             code="sponsor",
             defaults={
@@ -608,7 +610,7 @@ class MembershipExpirationNotificationsCommandTests(TestCase):
             context__template_name=settings.ORGANIZATION_SPONSORSHIP_EXPIRING_SOON_EMAIL_TEMPLATE_NAME,
         ).latest("created")
 
-        ctx = dict(email.context or {})
+        [ctx] = contexts[settings.ORGANIZATION_SPONSORSHIP_EXPIRING_SOON_EMAIL_TEMPLATE_NAME]
         self.assertEqual(ctx.get("organization_id"), organization.id)
         self.assertEqual(ctx.get("membership_type_code"), membership_type.code)
         self.assertTrue(str(ctx.get("expires_at") or "").endswith("(America/New_York)"))

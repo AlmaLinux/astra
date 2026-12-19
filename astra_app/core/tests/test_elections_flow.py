@@ -41,6 +41,7 @@ from core.tests.utils_test_data import (
     ensure_email_templates,
     login_as_freeipa,
     patch_freeipa_users,
+    record_template_contexts,
     seed_row,
 )
 from core.tokens import election_genesis_chain_hash
@@ -1690,6 +1691,7 @@ class ElectionEmailTimezoneTests(TestCase):
         )
         receipt = BallotReceipt(ballot=ballot, nonce="n" * 32)
 
+        contexts = record_template_contexts(self)
         send_vote_receipt_email(
             election=election,
             username="voter1",
@@ -1703,7 +1705,7 @@ class ElectionEmailTimezoneTests(TestCase):
         assert queued is not None
         self.assertEqual(queued.to, ["voter1@example.com"])
 
-        ctx = queued.context or {}
+        [ctx] = contexts[settings.ELECTION_VOTE_RECEIPT_EMAIL_TEMPLATE_NAME]
         self.assertIn("first_name", ctx)
         self.assertIn("last_name", ctx)
         self.assertIn("full_name", ctx)
@@ -1734,6 +1736,7 @@ class ElectionEmailTimezoneTests(TestCase):
             status=Election.Status.open,
         )
 
+        contexts = record_template_contexts(self)
         send_voting_credential_email(
             election=election,
             username="voter1",
@@ -1747,7 +1750,7 @@ class ElectionEmailTimezoneTests(TestCase):
         assert queued is not None
         self.assertEqual(queued.to, ["voter1@example.com"])
 
-        ctx = queued.context or {}
+        [ctx] = contexts[settings.ELECTION_VOTING_CREDENTIAL_EMAIL_TEMPLATE_NAME]
         self.assertIn("first_name", ctx)
         self.assertIn("last_name", ctx)
         self.assertIn("full_name", ctx)
@@ -1963,6 +1966,7 @@ class ElectionVoteEndpointTests(TestCase):
             },
         )
 
+        contexts = record_template_contexts(self)
         with patch_freeipa_users(voter1):
             response = self.client.post(
                 url,
@@ -1983,7 +1987,7 @@ class ElectionVoteEndpointTests(TestCase):
         assert queued is not None
         self.assertEqual(queued.to, ["voter1@example.com"])
 
-        ctx = queued.context or {}
+        [ctx] = contexts[settings.ELECTION_VOTE_RECEIPT_EMAIL_TEMPLATE_NAME]
         self.assertIn("first_name", ctx)
         self.assertIn("last_name", ctx)
         self.assertIn("full_name", ctx)
@@ -2094,6 +2098,7 @@ class ElectionVoteEndpointTests(TestCase):
             },
         )
 
+        contexts = record_template_contexts(self)
         with patch_freeipa_users(voter1):
             response = self.client.post(
                 url,
@@ -2113,9 +2118,7 @@ class ElectionVoteEndpointTests(TestCase):
         assert queued is not None
         self.assertEqual(queued.context["template_name"], "test-vote-receipt")
 
-        ctx = queued.context
-        if isinstance(ctx, str):
-            ctx = json.loads(ctx)
+        [ctx] = contexts["test-vote-receipt"]
         self.assertEqual(ctx.get("ballot_hash"), payload.get("ballot_hash"))
         self.assertEqual(ctx.get("nonce"), payload.get("nonce"))
 

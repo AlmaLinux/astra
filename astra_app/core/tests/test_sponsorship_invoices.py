@@ -19,6 +19,7 @@ from core.tests.utils_test_data import (
     grant_permission,
     login_as_freeipa,
     patch_freeipa_users,
+    record_template_contexts,
 )
 
 IN_MEMORY_STORAGES = {
@@ -39,6 +40,7 @@ class SponsorshipInvoiceTestMixin:
     def setUp(self) -> None:
         super().setUp()
         ensure_core_categories()
+        self.contexts = record_template_contexts(self)
         self.gold, _ = MembershipType.objects.update_or_create(
             code="gold",
             defaults={
@@ -95,6 +97,9 @@ class SponsorshipInvoiceTestMixin:
             "organization-sponsorship-invoice",
             args=[membership.target_organization_id, invoice_number(membership, term)],
         )
+
+    def _last_context(self, template_name: str) -> dict[str, object]:
+        return self.contexts[template_name][-1]
 
     def _invoice_filename(self, membership: Membership, term: InvoiceTerm) -> str:
         from core.sponsorship_invoices import invoice_filename, invoice_number
@@ -529,8 +534,9 @@ class SponsorshipInvoiceNotificationTests(SponsorshipInvoiceTestMixin, TestCase)
             self.assertEqual(attached.read(), b"%PDF-invoice")
 
         expected_url = f"{settings.PUBLIC_BASE_URL}{self._invoice_path(membership, InvoiceTerm.renewal)}"
-        self.assertEqual(email.context["invoice_url"], expected_url)
-        self.assertEqual(email.context["invoice_number"], invoice_number(membership, InvoiceTerm.renewal))
+        ctx = self._last_context(settings.ORGANIZATION_SPONSORSHIP_EXPIRING_SOON_EMAIL_TEMPLATE_NAME)
+        self.assertEqual(ctx["invoice_url"], expected_url)
+        self.assertEqual(ctx["invoice_number"], invoice_number(membership, InvoiceTerm.renewal))
         self.assertIn(expected_url, email.message)
         self.assertEqual(email.cc, [settings.MEMBERSHIP_COMMITTEE_EMAIL, "billing@example.com"])
         self.assertEqual(
@@ -574,7 +580,9 @@ class SponsorshipInvoiceNotificationTests(SponsorshipInvoiceTestMixin, TestCase)
         render_mock.assert_not_called()
         email = self._latest_email(settings.ORGANIZATION_SPONSORSHIP_EXPIRING_SOON_EMAIL_TEMPLATE_NAME)
         self.assertEqual(email.attachments.count(), 0)
-        self.assertNotIn("invoice_url", email.context)
+        self.assertNotIn(
+            "invoice_url", self._last_context(settings.ORGANIZATION_SPONSORSHIP_EXPIRING_SOON_EMAIL_TEMPLATE_NAME)
+        )
         self.assertEqual(email.cc, [settings.MEMBERSHIP_COMMITTEE_EMAIL])
 
     def test_dry_run_does_not_generate_invoices(self) -> None:
@@ -596,7 +604,9 @@ class SponsorshipInvoiceNotificationTests(SponsorshipInvoiceTestMixin, TestCase)
 
         email = self._latest_email(settings.ORGANIZATION_SPONSORSHIP_EXPIRING_SOON_EMAIL_TEMPLATE_NAME)
         self.assertEqual(email.attachments.count(), 0)
-        self.assertNotIn("invoice_url", email.context)
+        self.assertNotIn(
+            "invoice_url", self._last_context(settings.ORGANIZATION_SPONSORSHIP_EXPIRING_SOON_EMAIL_TEMPLATE_NAME)
+        )
         self.assertEqual(email.cc, [settings.MEMBERSHIP_COMMITTEE_EMAIL, "billing@example.com"])
 
     def test_expired_email_attaches_invoice_for_the_lapsed_membership(self) -> None:
@@ -615,7 +625,7 @@ class SponsorshipInvoiceNotificationTests(SponsorshipInvoiceTestMixin, TestCase)
         self.assertFalse(Membership.objects.filter(pk=membership.pk).exists())
         email = self._latest_email(settings.ORGANIZATION_SPONSORSHIP_EXPIRED_EMAIL_TEMPLATE_NAME)
         self.assertEqual([attachment.name for attachment in email.attachments.all()], [expected_filename])
-        self.assertIn("invoice_url", email.context)
+        self.assertIn("invoice_url", self._last_context(settings.ORGANIZATION_SPONSORSHIP_EXPIRED_EMAIL_TEMPLATE_NAME))
         self.assertEqual(email.cc, [settings.MEMBERSHIP_COMMITTEE_EMAIL, "billing@example.com"])
 
 
@@ -667,9 +677,10 @@ class SponsorshipWelcomeInvoiceTests(SponsorshipInvoiceTestMixin, TestCase):
         email = self._welcome_email()
         self.assertEqual(email.to, ["rep1@example.com"])
         self.assertEqual([attachment.name for attachment in email.attachments.all()], [self._invoice_filename(membership, InvoiceTerm.current)])
-        self.assertEqual(email.context["invoice_number"], invoice_number(membership, InvoiceTerm.current))
+        ctx = self._last_context(self.welcome_template.name)
+        self.assertEqual(ctx["invoice_number"], invoice_number(membership, InvoiceTerm.current))
         self.assertEqual(
-            email.context["invoice_url"],
+            ctx["invoice_url"],
             f"{settings.PUBLIC_BASE_URL}{self._invoice_path(membership, InvoiceTerm.current)}",
         )
         self.assertEqual(email.cc, ["billing@example.com"])
@@ -693,7 +704,9 @@ class SponsorshipWelcomeInvoiceTests(SponsorshipInvoiceTestMixin, TestCase):
         email = Email.objects.get(context__template_name=settings.ORGANIZATION_SPONSORSHIP_RENEWAL_APPROVED_EMAIL_TEMPLATE_NAME)
         self.assertEqual(email.to, ["rep1@example.com"])
         self.assertEqual(email.attachments.count(), 0)
-        self.assertNotIn("invoice_url", email.context)
+        self.assertNotIn(
+            "invoice_url", self._last_context(settings.ORGANIZATION_SPONSORSHIP_RENEWAL_APPROVED_EMAIL_TEMPLATE_NAME)
+        )
         self.assertEqual(email.cc, [])
         self.assertEqual(self._invoice_logs(), [])
 
@@ -706,7 +719,7 @@ class SponsorshipWelcomeInvoiceTests(SponsorshipInvoiceTestMixin, TestCase):
 
         email = self._welcome_email()
         self.assertEqual(email.attachments.count(), 0)
-        self.assertNotIn("invoice_url", email.context)
+        self.assertNotIn("invoice_url", self._last_context(self.welcome_template.name))
         self.assertEqual(self._invoice_logs(), [])
 
     def _approve_with_custom_email(self) -> dict[str, object]:

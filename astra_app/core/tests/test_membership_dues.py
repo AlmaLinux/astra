@@ -256,7 +256,7 @@ class ApprovalDuesTests(MembershipDuesTestMixin, TestCase):
         self.assertEqual(membership.dues_usd, 0)
         email = Email.objects.get(context__template_name=welcome.name)
         self.assertEqual(email.attachments.count(), 0)
-        self.assertNotIn("invoice_url", email.context)
+        self.assertNotIn("invoice_url", self._last_context(welcome.name))
         self.assertNotIn("billing@example.com", email.cc or [])
         [note] = self._dues_notes()
         self.assertEqual((note.action["old_dues_usd"], note.action["new_dues_usd"]), (20000, 0))

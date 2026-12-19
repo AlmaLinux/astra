@@ -21,7 +21,11 @@ from core.models import (
     Organization,
 )
 from core.public_urls import normalize_public_base_url
-from core.tests.utils_test_data import create_membership_log_with_side_effects, ensure_membership_type
+from core.tests.utils_test_data import (
+    create_membership_log_with_side_effects,
+    ensure_membership_type,
+    record_template_contexts,
+)
 
 
 class MembershipExpiredCleanupCommandTests(TestCase):
@@ -356,6 +360,7 @@ class MembershipExpiredCleanupCommandTests(TestCase):
             },
         )
 
+        contexts = record_template_contexts(self)
         with patch("django.utils.timezone.now", return_value=frozen_now):
             with patch("core.freeipa.user.FreeIPAUser.get", return_value=rep):
                 with patch.object(FreeIPAUser, "remove_from_group", autospec=True) as remove_mock:
@@ -376,7 +381,6 @@ class MembershipExpiredCleanupCommandTests(TestCase):
                 context__template_name=settings.ORGANIZATION_SPONSORSHIP_EXPIRED_EMAIL_TEMPLATE_NAME,
                 context__organization_id=org.pk,
                 context__membership_type_code="gold",
-                context__extend_url=expected_extend_url,
             ).exists()
         )
 
@@ -384,7 +388,8 @@ class MembershipExpiredCleanupCommandTests(TestCase):
             to="rep1@example.com",
             context__template_name=settings.ORGANIZATION_SPONSORSHIP_EXPIRED_EMAIL_TEMPLATE_NAME,
         ).latest("created")
-        ctx = dict(email.context or {})
+        [ctx] = contexts[settings.ORGANIZATION_SPONSORSHIP_EXPIRED_EMAIL_TEMPLATE_NAME]
+        self.assertEqual(ctx["extend_url"], expected_extend_url)
         self.assertTrue(str(ctx.get("expires_at") or "").endswith("(America/New_York)"))
         self.assertEqual(email.cc, [settings.MEMBERSHIP_COMMITTEE_EMAIL])
         self.assertEqual((email.headers or {}).get("Reply-To"), settings.MEMBERSHIP_COMMITTEE_EMAIL)

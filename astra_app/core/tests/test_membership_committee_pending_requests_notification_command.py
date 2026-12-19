@@ -16,6 +16,7 @@ from core.tests.utils_test_data import (
     ensure_membership_type,
     grant_permission,
     patch_freeipa_users,
+    record_template_contexts,
 )
 
 
@@ -58,6 +59,7 @@ class MembershipCommitteePendingRequestsNotificationCommandTests(TestCase):
             {"uid": ["bob"], "mail": ["bob@example.com"], "memberof_group": []},
         )
 
+        contexts = record_template_contexts(self)
         with patch("django.utils.timezone.now", return_value=frozen_now):
             with self.assertLogs(
                 "core.management.commands.membership_pending_requests",
@@ -78,7 +80,7 @@ class MembershipCommitteePendingRequestsNotificationCommandTests(TestCase):
         assert msg is not None
         self.assertIn("alice@example.com", msg.to)
         self.assertIn("bob@example.com", msg.to)
-        self.assertIn("/membership/requests/", str(msg.context))
+        self.assertIn("/membership/requests/", str(contexts[settings.MEMBERSHIP_COMMITTEE_PENDING_REQUESTS_EMAIL_TEMPLATE_NAME]))
         all_mock.assert_called_once()
         self.assertTrue(
             any("Queued 1 email" in line for line in logs.output),
@@ -310,16 +312,15 @@ class MembershipCommitteePendingRequestsNotificationCommandTests(TestCase):
             {"uid": ["req1"], "mail": ["req1@example.com"], "memberof_group": []},
         )
 
+        contexts = record_template_contexts(self)
         with patch("django.utils.timezone.now", return_value=frozen_now):
             with patch("core.freeipa.group.FreeIPAGroup.get", return_value=committee_group):
                 with patch_freeipa_users(alice):
                     with patch("core.freeipa.user.FreeIPAUser.all", return_value=[req1]) as all_mock:
                         call_command("membership_pending_requests")
 
-        from post_office.models import Email
-
-        msg = Email.objects.get(context__template_name=settings.MEMBERSHIP_COMMITTEE_PENDING_REQUESTS_EMAIL_TEMPLATE_NAME)
-        self.assertEqual(msg.context["oldest_wait_time"], 12)
+        [ctx] = contexts[settings.MEMBERSHIP_COMMITTEE_PENDING_REQUESTS_EMAIL_TEMPLATE_NAME]
+        self.assertEqual(ctx["oldest_wait_time"], 12)
         all_mock.assert_called_once()
 
     def test_command_omits_oldest_wait_time_for_recent_pending_requests(self) -> None:
@@ -341,13 +342,12 @@ class MembershipCommitteePendingRequestsNotificationCommandTests(TestCase):
             {"uid": ["req1"], "mail": ["req1@example.com"], "memberof_group": []},
         )
 
+        contexts = record_template_contexts(self)
         with patch("django.utils.timezone.now", return_value=frozen_now):
             with patch("core.freeipa.group.FreeIPAGroup.get", return_value=committee_group):
                 with patch_freeipa_users(alice):
                     with patch("core.freeipa.user.FreeIPAUser.all", return_value=[req1]):
                         call_command("membership_pending_requests")
 
-        from post_office.models import Email
-
-        msg = Email.objects.get(context__template_name=settings.MEMBERSHIP_COMMITTEE_PENDING_REQUESTS_EMAIL_TEMPLATE_NAME)
-        self.assertNotIn("oldest_wait_time", msg.context)
+        [ctx] = contexts[settings.MEMBERSHIP_COMMITTEE_PENDING_REQUESTS_EMAIL_TEMPLATE_NAME]
+        self.assertNotIn("oldest_wait_time", ctx)
