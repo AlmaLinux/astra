@@ -443,6 +443,7 @@ ansible-playbook \
     allowed_hosts          = var.allowed_hosts
     public_base_url        = var.public_base_url
     caddy_tls_internal     = true
+    sentry_dsn             = var.sentry_dsn
     default_from_email     = var.default_from_email
     freeipa_host           = module.freeipa.ipa_hostname
     freeipa_private_ip     = module.freeipa.private_ip

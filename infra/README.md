@@ -59,6 +59,38 @@ Ansible installs podman and writes systemd units from `infra/systemd`:
 - `astra-app@.service` runs two app instances (ports `8001` + `8002`) with `sdnotify=container`.
 - `astra-caddy.service` runs Caddy and load-balances to `127.0.0.1:8001` and `127.0.0.1:8002`.
 
+## Edge limits (Caddy and gunicorn)
+
+Each app instance runs gunicorn's threaded worker (`gunicorn.conf.py`: 2 workers x 4 threads, so 16
+concurrent requests across the two instances). Caddy protects those threads from slow or oversized
+clients (`infra/systemd/Caddyfile.j2`):
+
+- Headers must arrive within 10 s and a whole body within 120 s; idle connections close after 2 min.
+- Every request body is read in full by Caddy before the app sees it (`request_buffers`), so a slow
+  uploader holds a Caddy connection, never an app thread. The buffer size equals the body cap.
+- Body caps: 10 MB by default, 6 MB on the image-upload routes (the app limits images to 5 MB), and
+  22 MB on the staff mail attachment/image upload routes (attachments total at most 20 MB). Raise
+  `ACCOUNT_INVITATION_MAX_UPLOAD_BYTES`, `IMAGE_UPLOAD_MAX_BYTES` or `MAIL_ATTACHMENTS_MAX_TOTAL_BYTES`
+  and these caps must follow.
+- Upstream response headers must arrive within 90 s (Cloudflare gives up at 100 s); a timeout counts as
+  a failure for Caddy's passive health check.
+
+Browser Sentry events are posted to `/_ci/envelope/`, which Caddy rewrites to
+`/api/<project id>/envelope/` on the DSN's ingest host, without cookies or the visitor's address. The
+host and project id come from the `sentry_dsn` Terraform variable (the same value as `SENTRY_DSN` in
+`astra.env`); without it the route does not exist and browser events are lost. Keep the two in sync.
+
+## Origin exposure
+
+Ports 80 and 443 stay open to the internet (a deliberate choice: no Cloudflare-only security group,
+no Authenticated Origin Pulls, no tunnel), so the origin can be reached around Cloudflare. The Caddy
+limits above are the protection at the origin. Port 80 stays open for the ACME HTTP-01 challenge.
+`caddy_trusted_proxies` makes Caddy believe `CF-Connecting-IP` only from Cloudflare's published ranges
+(https://www.cloudflare.com/ips-v4 and /ips-v6), so a direct connection cannot choose the client
+address that per-IP throttles use. Cloudflare changes the ranges rarely: compare the lists when
+touching this file, update `caddy_trusted_proxies` in `infra/envs/prod/variables.tf`, and rerun
+Ansible (the Caddyfile reloads without dropping connections).
+
 ## Ansible provisioning
 
 Terraform launches the EC2 instance and then runs `infra/ansible/astra_ec2.yml` via a local-exec

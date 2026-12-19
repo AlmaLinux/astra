@@ -9,6 +9,9 @@
     caddy_tls_internal_value: "{{ caddy_tls_internal | default(false) | bool }}"
     # CIDRs allowed to name the client IP (the CDN in front of production); empty when Caddy faces clients directly.
     caddy_trusted_proxies_value: "{{ caddy_trusted_proxies | default([]) }}"
+    # The same DSN as SENTRY_DSN in astra.env; Caddy forwards the browser's /_ci/envelope/ requests to it.
+    # Empty leaves the tunnel unconfigured.
+    sentry_dsn_value: "{{ sentry_dsn | default('') }}"
     # Extra hostnames that redirect to the public hostname.
     caddy_redirect_hostnames_value: "{{ caddy_redirect_hostnames | default([]) }}"
     django_settings_module_value: "{{ django_settings_module | default('config.settings') }}"

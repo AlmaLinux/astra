@@ -2,6 +2,9 @@
 {% set public_hostname_from_imds = (_astra_imds_json.stdout | default('{}') | from_json).get('public_hostname', '') %}
 {% set public_ipv4 = (_astra_imds_json.stdout | default('{}') | from_json).get('public_ipv4', '') %}
 {% set public_hostname = public_hostname_from_base_url if (public_hostname_from_base_url | length > 0) else public_hostname_from_imds %}
+{# The browser DSN is https://<key>@<ingest host>/<project id>; the key is not needed to forward. #}
+{% set sentry_ingest_host = sentry_dsn_value | regex_replace('^https?://[^@]*@([^/]+)/.*$', '\\1') %}
+{% set sentry_project_id = sentry_dsn_value | regex_replace('^.*/([^/]+)/?$', '\\1') %}
 
 {# Staging serves a self-signed certificate on the hostname and bare IP; production lets Caddy get a certificate for the hostname alone (and redirect port 80 itself). #}
 {% if caddy_tls_internal_value %}
@@ -11,9 +14,17 @@
 {% else %}
 {% set site_addrs = [public_hostname] %}
 {% endif %}
-{% if caddy_trusted_proxies_value | length > 0 %}
 {
     servers {
+        # Caddy buffers each whole request body before an app thread sees it (request_buffers below), so
+        # a slow sender only ever holds a Caddy connection, and these bound how long that may last.
+        # Caddy's own defaults allow a minute for headers and no limit for a body.
+        timeouts {
+            read_header 10s
+            read_body 120s
+            idle 2m
+        }
+{% if caddy_trusted_proxies_value | length > 0 %}
         # Only these addresses may name the client. A request from any other address keeps its
         # connection address as the client IP, whatever headers it sends. Pinned lists need
         # refreshing when the proxy provider changes its ranges.
@@ -21,10 +32,41 @@
         client_ip_headers CF-Connecting-IP X-Forwarded-For
         # Read X-Forwarded-For right to left: entries left of the proxy's own are client-supplied.
         trusted_proxies_strict
+{% endif %}
     }
 }
 
-{% endif %}
+# One definition of the app upstream, shared by the routes that differ only in how much body they buffer.
+# Arguments: the request matcher, then the request_buffers size.
+(astra_upstream) {
+    reverse_proxy {args[0]} 127.0.0.1:8001 127.0.0.1:8002 {
+        lb_policy least_conn
+        # While one instance restarts, retry the other instead of returning 502.
+        lb_try_duration 30s
+        lb_try_interval 250ms
+        # Passive health check: skip an instance for 5s after a failed attempt (a timeout counts).
+        # deploy-prod.sh waits longer than this between the two restarts.
+        fail_duration 5s
+        # Don't hold a client (or Cloudflare, which gives up at 100s) behind a stuck thread.
+        transport http {
+            dial_timeout 3s
+            response_header_timeout 90s
+        }
+        # Read the whole request body in Caddy first, so an app thread is never tied up waiting
+        # for a client to finish uploading. The argument must be at least the matching request_body cap.
+        request_buffers {args[1]}
+        # Exactly one entry, so the app's TRUSTED_PROXY_HOPS = 1 reads the client Caddy resolved.
+        # Caddy's default would append the proxy's address after the client's.
+        header_up X-Forwarded-For {client_ip}
+        header_up sentry-trace {http.request.header.sentry-trace}
+        header_up baggage {http.request.header.baggage}
+        # Gunicorn would otherwise honour client-sent underscore headers as the WSGI path prefix.
+        header_up -SCRIPT_NAME
+        header_up -PATH_INFO
+    }
+}
+
+
 {% if caddy_tls_internal_value %}
 {{ http_addrs | join(", ") }} {
     @blocked_scanners {
@@ -60,28 +102,49 @@
     }
     abort @blocked_scanners
 
-    # Image uploads are capped at IMAGE_UPLOAD_MAX_BYTES (5 MB) in the app; this refuses oversized
-    # bodies before they reach a worker, with headroom for the multipart form fields.
+{% if sentry_dsn_value | length > 0 %}
+    # Browser Sentry events go through this same-origin path (ad blockers drop requests to sentry.io).
+    # Caddy forwards them, so no app thread ever waits on sentry.io. The DSN's public key travels
+    # inside the envelope itself; session cookies, credentials and visitor addresses must not leave
+    # for a third party.
+    handle /_ci/envelope/ {
+        request_body {
+            max_size 5MB
+        }
+        rewrite * /api/{{ sentry_project_id }}/envelope/
+        reverse_proxy https://{{ sentry_ingest_host }} {
+            header_up Host {upstream_hostport}
+            header_up -Cookie
+            header_up -Authorization
+            header_up -X-Forwarded-For
+            header_up -X-Forwarded-Host
+            transport http {
+                dial_timeout 3s
+                response_header_timeout 10s
+            }
+        }
+    }
+
+{% endif %}
+    # Anything larger than the biggest legitimate upload is refused before it reaches an app thread.
+    # Staff attachments are capped at 20 MB in total by the app, and one request may carry several images.
+    @staff_uploads path /api/v1/email-tools/send-mail/attachments /api/v1/email-tools/images/upload
+    request_body @staff_uploads {
+        max_size 22MB
+    }
+    @other_bodies not path /api/v1/email-tools/send-mail/attachments /api/v1/email-tools/images/upload
+    request_body @other_bodies {
+        max_size 10MB
+    }
+
+    # Image uploads are capped at IMAGE_UPLOAD_MAX_BYTES (5 MB) in the app; this tightens the cap above,
+    # with headroom for the multipart form fields.
     @image_uploads path /api/v1/settings/avatar/upload /api/v1/organizations/create /api/v1/organizations/*/edit
     request_body @image_uploads {
         max_size 6MB
     }
 
-    reverse_proxy 127.0.0.1:8001 127.0.0.1:8002 {
-        lb_policy least_conn
-        # While one instance restarts, retry the other instead of returning 502.
-        lb_try_duration 30s
-        lb_try_interval 250ms
-        # Passive health check: skip an instance for 5s after a failed attempt.
-        # deploy-prod.sh waits longer than this between the two restarts.
-        fail_duration 5s
-        # Exactly one entry, so the app's TRUSTED_PROXY_HOPS = 1 reads the client Caddy resolved.
-        # Caddy's default would append the proxy's address after the client's.
-        header_up X-Forwarded-For {client_ip}
-        header_up sentry-trace {http.request.header.sentry-trace}
-        header_up baggage {http.request.header.baggage}
-        # Gunicorn would otherwise honour client-sent underscore headers as the WSGI path prefix.
-        header_up -SCRIPT_NAME
-        header_up -PATH_INFO
-    }
+    # The request_buffers argument is the matching request_body cap.
+    import astra_upstream @staff_uploads 22MB
+    import astra_upstream * 10MB
 }

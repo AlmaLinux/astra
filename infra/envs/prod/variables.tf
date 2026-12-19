@@ -159,6 +159,12 @@ variable "caddy_redirect_hostnames" {
   default     = ["astra.almalinux.org"]
 }
 
+variable "sentry_dsn" {
+  type        = string
+  description = "The SENTRY_DSN from astra.env. Caddy forwards the browser's /_ci/envelope/ requests to this project; empty disables the tunnel. The DSN is public (it is in every page)."
+  default     = ""
+}
+
 variable "default_from_email" {
   type        = string
   description = "DEFAULT_FROM_EMAIL used by Django."
