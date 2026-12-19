@@ -45,7 +45,7 @@ from core.models import (
 from core.public_urls import build_public_absolute_url
 from core.rate_limit import clear_rate_limit
 from core.signals import send_on_commit
-from core.templated_email import queue_composed_email, queue_templated_email
+from core.templated_email import MailPriority, queue_composed_email, queue_templated_email
 from core.tokens import election_chain_next_hash, election_genesis_chain_hash
 
 ELECTION_TALLY_ALGORITHM_NAME = "Meek STV (High-Precision Variant)"
@@ -393,6 +393,7 @@ def send_voting_credential_email(
     html_template: str | None = None,
     text_template: str | None = None,
     include_credentials: bool = True,
+    priority: MailPriority = "high",
     commit: bool = True,
 ) -> Email | None:
     context = build_voting_credential_email_context(
@@ -416,6 +417,7 @@ def send_voting_credential_email(
             text_source=text_template or "",
             context=context,
             reply_to=[settings.ELECTION_COMMITTEE_EMAIL],
+            priority=priority,
             commit=commit,
         )
         # Keep the delivery context minimal (the rendered body already holds the
@@ -433,6 +435,7 @@ def send_voting_credential_email(
         template_name=settings.ELECTION_VOTING_CREDENTIAL_EMAIL_TEMPLATE_NAME,
         context=context,
         reply_to=[settings.ELECTION_COMMITTEE_EMAIL],
+        priority=priority,
         commit=commit,
     )
     return queued_email
@@ -1242,6 +1245,7 @@ def deliver_election_emails(
     html_template: str | None = None,
     text_template: str | None = None,
     include_credentials: bool = True,
+    priority: MailPriority = "high",
     skipped: int = 0,
     on_progress: Callable[[MailDelivery], None] | None = None,
 ) -> MailDelivery:
@@ -1259,6 +1263,7 @@ def deliver_election_emails(
             html_template=html_template,
             text_template=text_template,
             include_credentials=include_credentials,
+            priority=priority,
             commit=False,
         )
 

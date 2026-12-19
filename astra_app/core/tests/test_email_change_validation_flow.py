@@ -129,6 +129,7 @@ class EmailChangeValidationFlowTests(TestCase):
         update_mock.assert_not_called()
         self.assertEqual(send_mock.call_count, 1)
         self.assertEqual(send_mock.call_args.kwargs.get("template_name"), "settings-email-validation")
+        self.assertEqual(send_mock.call_args.kwargs["priority"], "high")
 
         ctx = send_mock.call_args.kwargs.get("context") or {}
         self.assertEqual(ctx.get("username"), "alice")

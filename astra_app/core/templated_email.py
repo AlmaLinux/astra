@@ -1,3 +1,4 @@
+import datetime
 import hashlib
 import logging
 import re
@@ -6,7 +7,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from email.mime.image import MIMEImage
-from typing import override
+from typing import Literal, override
 from urllib.parse import urlsplit
 
 import css_inline
@@ -28,6 +29,9 @@ from core.email_context import system_email_context
 from core.logging_extras import current_exception_log_fields
 from core.rate_limit import allow_request
 from core.views_utils import json_error
+
+# Names post_office's `priority` accepts for queued mail; send_queued_mail sends higher first.
+type MailPriority = Literal["low", "medium", "high"]
 
 _VAR_PATTERN = re.compile(r"{{\s*([A-Za-z0-9_]+)")
 _PLURALIZE_PATTERN = re.compile(
@@ -336,6 +340,8 @@ def queue_templated_email(
     reply_to: list[str] | None = None,
     attachments: Mapping[str, object] | None = None,
     strict_inline_images: bool = False,
+    priority: MailPriority | None = None,
+    expires_at: datetime.datetime | None = None,
     commit: bool = True,
 ) -> Email:
     """Queue an EmailTemplate with inline_image support and storage-backed images.
@@ -376,6 +382,8 @@ def queue_templated_email(
         attachments=attachments,
         strict_inline_images=strict_inline_images,
         template_name=template_name,
+        priority=priority,
+        expires_at=expires_at,
         commit=commit,
     )
 
@@ -467,9 +475,15 @@ def queue_composed_email(
     attachments: Mapping[str, object] | None = None,
     strict_inline_images: bool = False,
     template_name: str = "unknown",
+    priority: MailPriority | None = None,
+    expires_at: datetime.datetime | None = None,
     commit: bool = True,
 ) -> Email:
     """Queue operator/template-composed email through the SSOT pipeline.
+
+    *priority* defaults to POST_OFFICE['DEFAULT_PRIORITY']; it is ignored in DEBUG so
+    the dev default of 'now' keeps delivering immediately. Mail still queued after
+    *expires_at* is never sent (use it for mail that is useless once its link expires).
 
     This helper is intentionally metadata-agnostic: callers that need
     `Email.context` persistence (e.g. for de-duplication) should set it after
@@ -517,6 +531,8 @@ def queue_composed_email(
             message=rendered_text,
             html_message=rendered_html,
             headers=headers,
+            priority=None if settings.DEBUG else priority,
+            expires_at=expires_at,
             render_on_delivery=False,
             commit=False,
         )

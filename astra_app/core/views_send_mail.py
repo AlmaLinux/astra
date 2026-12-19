@@ -980,6 +980,7 @@ def send_mail_send_api(request: HttpRequest) -> JsonResponse:
             cc=cc,
             bcc=bcc,
             reply_to=reply_to,
+            priority="low",
             commit=False,
         )
 

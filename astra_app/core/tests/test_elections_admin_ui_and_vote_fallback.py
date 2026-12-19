@@ -278,6 +278,7 @@ class ElectionDetailAdminControlsTests(_CoreCategoriesTestCase):
             html_template=None,
             text_template=None,
             include_credentials=True,
+            priority="high",
             commit=False,
         )
         self.assertIsNone(self.client.session.get(_CSV_SESSION_KEY))

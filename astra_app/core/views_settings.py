@@ -214,6 +214,7 @@ def _send_email_validation_email(
                 ttl_seconds=settings.EMAIL_VALIDATION_TOKEN_TTL_SECONDS,
             ),
         },
+        priority="high",
     )
 
 

@@ -1,8 +1,10 @@
+import datetime
 import logging
 import re
 
 from django.conf import settings
 from django.urls import reverse
+from django.utils import timezone
 
 from core.email_context import token_email_context, user_email_context
 from core.freeipa.user import FreeIPAUser
@@ -78,6 +80,9 @@ def send_password_reset_email(
                 ttl_seconds=settings.PASSWORD_RESET_TOKEN_TTL_SECONDS,
             ),
         },
+        priority="high",
+        # A reset mail that waited out an outage is worthless once its link has expired.
+        expires_at=timezone.now() + datetime.timedelta(seconds=settings.PASSWORD_RESET_TOKEN_TTL_SECONDS),
     )
 
 

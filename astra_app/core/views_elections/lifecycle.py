@@ -174,6 +174,8 @@ def _send_mail_credentials_result(*, request: HttpRequest, election: Election, d
             html_template=html_template,
             text_template=text_template,
             include_credentials=include_credentials,
+            # A reminder to the whole electorate must not delay credentials or other mail.
+            priority="high" if target_username else "low",
             skipped=skipped,
             on_progress=on_progress,
         )

@@ -610,6 +610,8 @@ class SendMailTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.json(), {"ok": True, "sent": 1})
         queue_mock.assert_called_once()
+        # A bulk run must not delay transactional mail such as password resets.
+        self.assertEqual(queue_mock.call_args.kwargs["priority"], "low")
 
     def test_send_api_refuses_when_there_are_no_recipients(self) -> None:
         login_as_freeipa(self.client, "reviewer")

@@ -8,7 +8,7 @@ from django.core.cache import cache
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
-from post_office.models import Email
+from post_office.models import PRIORITY, Email
 
 from core import elections_services, mail_delivery, mail_progress
 from core.cache_tools import state_cache
@@ -115,6 +115,8 @@ class ElectionStartProgressApiTests(TestCase):
 
         for username in VOTER_USERNAMES:
             self.assertTrue(Email.objects.filter(to=[f"{username}@example.com"]).exists())
+        # Credentials must not queue behind a newsletter.
+        self.assertEqual(set(Email.objects.values_list("priority", flat=True)), {PRIORITY.high})
 
     def test_starting_an_already_started_election_changes_nothing(self) -> None:
         self._start()
@@ -224,7 +226,9 @@ class ElectionReminderProgressApiTests(TestCase):
             patch("core.freeipa.user.FreeIPAUser.get", side_effect=self._get_user),
             patch("core.freeipa.user.FreeIPAUser.warm_user_cache"),
             patch("core.mail_progress._spawn", side_effect=run_inline),
-            patch("core.elections_services.send_voting_credential_email", autospec=True, return_value=None),
+            patch(
+                "core.elections_services.send_voting_credential_email", autospec=True, return_value=None
+            ) as self.credential_mail_mock,
         ):
             response = self.client.post(
                 reverse("api-election-send-mail-credentials", args=[self.election.id]),
@@ -267,6 +271,15 @@ class ElectionReminderProgressApiTests(TestCase):
         reminder = mail_progress.read(scope=str(self.election.id), kind=MailRunKind.election_reminder)
         self.assertEqual(start.emailed, 999)
         self.assertEqual(reminder.emailed, 3)
+
+    def test_reminding_everyone_queues_at_low_priority_but_one_voter_at_high(self) -> None:
+        self._send({})
+        bulk = {call.kwargs["priority"] for call in self.credential_mail_mock.call_args_list}
+
+        self._send({"username": "voter1"})
+        single = {call.kwargs["priority"] for call in self.credential_mail_mock.call_args_list}
+
+        self.assertEqual((bulk, single), ({"low"}, {"high"}))
 
     def test_emailing_one_voter_stays_synchronous(self) -> None:
         payload = self._send({"username": "voter1"})

@@ -187,6 +187,7 @@ def _send_registration_email(
                 ttl_seconds=settings.EMAIL_VALIDATION_TOKEN_TTL_SECONDS,
             ),
         },
+        priority="high",
     )
 
 

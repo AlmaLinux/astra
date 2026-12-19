@@ -159,6 +159,7 @@ class RegistrationFlowTests(TestCase):
 
         self.assertEqual(response.status_code, 302)
 
+        self.assertEqual(queue_email_mock.call_args.kwargs["priority"], "high")
         email_context = queue_email_mock.call_args.kwargs.get("context", {})
         activate_url = email_context.get("activate_url", "")
         # The request came in on "testserver"; links always use the configured public origin.

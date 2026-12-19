@@ -9,6 +9,7 @@ from django.contrib.messages import get_messages
 from django.core.cache import cache
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 from python_freeipa import exceptions
 
 from core.freeipa.utils import _user_cache_key
@@ -94,6 +95,10 @@ class PasswordResetFlowTests(TestCase):
         self.assertEqual(queue_email_mock.call_count, 1)
 
         self.assertEqual(queue_email_mock.call_args.kwargs.get("template_name"), "password-reset")
+        # Time-critical: it jumps the queue, and is dropped once the link in it has expired.
+        self.assertEqual(queue_email_mock.call_args.kwargs["priority"], "high")
+        expires_in = queue_email_mock.call_args.kwargs["expires_at"] - timezone.now()
+        self.assertAlmostEqual(expires_in.total_seconds(), settings.PASSWORD_RESET_TOKEN_TTL_SECONDS, delta=60)
         ctx = queue_email_mock.call_args.kwargs.get("context", {})
         self.assertEqual(ctx.get("username"), "alice")
         self.assertIn("first_name", ctx)

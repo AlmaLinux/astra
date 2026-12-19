@@ -902,8 +902,12 @@ POST_OFFICE = {
     'DEFAULT_PRIORITY': 'now' if DEBUG else 'medium',
     'MESSAGE_ID_ENABLED': True,
     'LOG_LEVEL': 2,
-    'MAX_RETRIES': 4,
-    'RETRY_INTERVAL': datetime.timedelta(minutes=5),
+    # Ties go to the oldest mail, so a long run drains in the order it was queued.
+    'SENDING_ORDER': ['-priority', 'created'],
+    # 12 x 15 min = 3 h: long enough to ride out an SES outage or quota exhaustion
+    # instead of permanently failing election credentials.
+    'MAX_RETRIES': 12,
+    'RETRY_INTERVAL': datetime.timedelta(minutes=15),
     'TEMPLATE_ENGINE': 'post_office',
     'BACKENDS': {
         # These wrap Django's SMTP and django-ses backends to nest inline images

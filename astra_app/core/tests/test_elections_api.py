@@ -1356,6 +1356,7 @@ class ElectionsApiTests(TestCase):
             html_template=None,
             text_template=None,
             include_credentials=True,
+            priority="high",
             commit=False,
         )
         self.assertIsNone(self.client.session.get(_CSV_SESSION_KEY))
@@ -1716,6 +1717,7 @@ class ElectionsApiTests(TestCase):
             html_template="<p>Edited html</p>",
             text_template="Edited text",
             include_credentials=True,
+            priority="high",
             commit=False,
         )
 
