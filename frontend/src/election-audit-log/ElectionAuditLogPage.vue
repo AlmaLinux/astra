@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref } from "vue";
 
 import {
   auditEventIcon,
@@ -14,10 +14,11 @@ import {
 import { getChartConstructor } from "../shared/browserGlobals";
 import { copyToClipboard } from "../shared/clipboard";
 import { useLatestRequest } from "../shared/composables/useLatestRequest";
+import { useRouteState } from "../shared/composables/useRoutedList";
 import { formatUtcDate, formatUtcDateTime, parseDate } from "../shared/dateFormatting";
 import { plural } from "../shared/plural";
 import { getJson } from "../shared/http";
-import { buildRouteUrl, readPageParam, readRouteParams, routeQuery, syncHistory } from "../shared/routeQuery";
+import { readPageParam, routeQuery, syncHistory } from "../shared/routeQuery";
 import { buildSankeyChart, type SankeyFlow } from "../shared/sankeyChart";
 import { userProfileUrl } from "../shared/urlTemplates";
 
@@ -56,9 +57,14 @@ const groupedItems = computed(() => {
 const hasNewer = computed(() => pagination.value !== null && pagination.value.page > 1);
 const hasOlder = computed(() => pagination.value !== null && pagination.value.page < pagination.value.num_pages);
 
-function pageUrl(pageNumber: number = currentPage.value): string {
-  return buildRouteUrl(window.location.pathname, { page: pageNumber });
-}
+const { routeUrl } = useRouteState({
+  routeValues: () => ({ page: currentPage.value }),
+  applyRoute: (params) => {
+    currentPage.value = readPageParam(params);
+  },
+  // The summary is fetched once; back/forward and paging reuse it.
+  load: (pushState) => load(pushState, summary.value === null),
+});
 
 // Audit times and day headings are in UTC, like the election window shown above them.
 function formatTime(value: string | null | undefined): string {
@@ -197,13 +203,13 @@ async function load(pushState: boolean, includeSummary = false): Promise<void> {
   }
 
   const auditOk = await run(
-    () => getJson<ElectionAuditLogResponse>(`${props.bootstrap.apiUrl}${routeQuery(pageUrl())}`),
+    () => getJson<ElectionAuditLogResponse>(`${props.bootstrap.apiUrl}${routeQuery(routeUrl())}`),
     (payload) => {
       items.value = payload.audit_log.items;
       pagination.value = payload.audit_log.pagination;
       currentPage.value = payload.audit_log.pagination.page;
       // A reload keeps the jump-link anchor; paging starts the new page at its top.
-      syncHistory(pushState ? pageUrl() : `${pageUrl()}${window.location.hash}`, pushState);
+      syncHistory(pushState ? routeUrl() : `${routeUrl()}${window.location.hash}`, pushState);
     },
     "Unable to load the election audit log right now.",
   );
@@ -216,7 +222,7 @@ function jumpToAnchor(anchor: string): void {
   if (!anchor) {
     return;
   }
-  window.history.pushState(null, "", `${pageUrl()}#${encodeURIComponent(anchor)}`);
+  window.history.pushState(null, "", `${routeUrl()}#${encodeURIComponent(anchor)}`);
   document.getElementById(anchor)?.scrollIntoView({ block: "start", behavior: "smooth" });
 }
 
@@ -225,23 +231,7 @@ async function onPageChange(pageNumber: number): Promise<void> {
   await load(true);
 }
 
-function applyRoute(): void {
-  currentPage.value = readPageParam(readRouteParams(window.location.href));
-}
-
-function onPopState(): void {
-  applyRoute();
-  void load(false);
-}
-
-onMounted(async () => {
-  applyRoute();
-  window.addEventListener("popstate", onPopState);
-  await load(false, true);
-});
-
 onBeforeUnmount(() => {
-  window.removeEventListener("popstate", onPopState);
   cancelQueuedSankeyChartRender();
   sankeyRenderAttempt = 0;
   destroySankeyChart();
@@ -321,8 +311,8 @@ onBeforeUnmount(() => {
               </div>
 
               <div v-if="hasNewer || hasOlder" class="btn-group btn-group-sm mb-2" role="group" aria-label="Timeline navigation">
-                <a v-if="hasNewer" class="btn btn-outline-secondary" :href="pageUrl(currentPage - 1)" title="Show newer timeline events" @click.prevent="onPageChange(currentPage - 1)">Newer</a>
-                <a v-if="hasOlder" class="btn btn-outline-secondary" :href="pageUrl(currentPage + 1)" title="Load older timeline events" @click.prevent="onPageChange(currentPage + 1)">Load older</a>
+                <a v-if="hasNewer" class="btn btn-outline-secondary" :href="routeUrl({ page: currentPage - 1 })" title="Show newer timeline events" @click.prevent="onPageChange(currentPage - 1)">Newer</a>
+                <a v-if="hasOlder" class="btn btn-outline-secondary" :href="routeUrl({ page: currentPage + 1 })" title="Load older timeline events" @click.prevent="onPageChange(currentPage + 1)">Load older</a>
               </div>
             </div>
 
@@ -532,8 +522,8 @@ onBeforeUnmount(() => {
               <a class="btn btn-link px-0" href="#timeline-top" title="Jump to the top of the timeline" @click.prevent="jumpToAnchor('timeline-top')">Back to top</a>
 
               <div v-if="hasNewer || hasOlder" class="btn-group btn-group-sm" role="group" aria-label="Timeline navigation">
-                <a v-if="hasNewer" class="btn btn-outline-secondary" :href="pageUrl(currentPage - 1)" title="Show newer timeline events" @click.prevent="onPageChange(currentPage - 1)">Newer</a>
-                <a v-if="hasOlder" class="btn btn-outline-secondary" :href="pageUrl(currentPage + 1)" title="Load older timeline events" @click.prevent="onPageChange(currentPage + 1)">Load older</a>
+                <a v-if="hasNewer" class="btn btn-outline-secondary" :href="routeUrl({ page: currentPage - 1 })" title="Show newer timeline events" @click.prevent="onPageChange(currentPage - 1)">Newer</a>
+                <a v-if="hasOlder" class="btn btn-outline-secondary" :href="routeUrl({ page: currentPage + 1 })" title="Load older timeline events" @click.prevent="onPageChange(currentPage + 1)">Load older</a>
               </div>
             </div>
           </div>

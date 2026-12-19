@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from "vue";
+import { ref } from "vue";
 
 import { buildVerificationSnippet, type BallotVerifyBootstrap, type BallotVerifyResponse } from "./types";
 import { useLatestRequest } from "../shared/composables/useLatestRequest";
+import { useRouteState } from "../shared/composables/useRoutedList";
 import { errorMessage, getJson } from "../shared/http";
-import { buildRouteUrl, readRouteParams, routeQuery, syncHistory } from "../shared/routeQuery";
+import { routeQuery, syncHistory } from "../shared/routeQuery";
 import { electionDetailUrl, fillUrlTemplate } from "../shared/urlTemplates";
 
 const props = defineProps<{
@@ -15,22 +16,26 @@ const receipt = ref("");
 const result = ref<BallotVerifyResponse | null>(null);
 const { isLoading, error, run } = useLatestRequest();
 
-function readReceipt(): string {
-  return (readRouteParams(window.location.href).get("receipt") || "").trim();
-}
+const { routeUrl } = useRouteState({
+  routeValues: () => ({ receipt: receipt.value.trim() }),
+  applyRoute: (params) => {
+    receipt.value = (params.get("receipt") || "").trim();
+  },
+  load,
+});
 
 async function load(pushState: boolean): Promise<void> {
-  const routeUrl = buildRouteUrl(window.location.pathname, { receipt: receipt.value.trim() });
+  const url = routeUrl();
   if (receipt.value.trim() === "") {
     result.value = null;
-    syncHistory(routeUrl, pushState);
+    syncHistory(url, pushState);
     return;
   }
   await run(
-    () => getJson<BallotVerifyResponse>(`${props.bootstrap.apiUrl}${routeQuery(routeUrl)}`),
+    () => getJson<BallotVerifyResponse>(`${props.bootstrap.apiUrl}${routeQuery(url)}`),
     (payload) => {
       result.value = payload;
-      syncHistory(routeUrl, pushState);
+      syncHistory(url, pushState);
     },
     // A rate-limited lookup is a 429 that says when to retry.
     (caught) => errorMessage(caught, "Unable to verify this ballot right now."),
@@ -39,11 +44,6 @@ async function load(pushState: boolean): Promise<void> {
 
 async function onSubmit(): Promise<void> {
   await load(true);
-}
-
-function onPopState(): void {
-  receipt.value = readReceipt();
-  void load(false);
 }
 
 function auditLogHref(electionId: number): string {
@@ -60,18 +60,6 @@ function hasPublicVerification(electionStatus: string): boolean {
   return electionStatus === "closed" || electionStatus === "tallied";
 }
 
-onMounted(async () => {
-  receipt.value = readReceipt();
-  window.addEventListener("popstate", onPopState);
-
-  if (receipt.value !== "") {
-    await load(false);
-  }
-});
-
-onBeforeUnmount(() => {
-  window.removeEventListener("popstate", onPopState);
-});
 </script>
 
 <template>

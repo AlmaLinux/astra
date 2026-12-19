@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import { nextTick, onBeforeUnmount, ref } from "vue";
 
 import { electionStatusLabel } from "../elections/types";
 import { getChartConstructor } from "../shared/browserGlobals";
@@ -7,10 +7,11 @@ import { seriesColor } from "../shared/chartPalette";
 import ExternalLink from "../shared/components/ExternalLink.vue";
 import UserNameLink from "../shared/components/UserNameLink.vue";
 import { useLatestRequest } from "../shared/composables/useLatestRequest";
+import { useRouteState } from "../shared/composables/useRoutedList";
 import { shiftIsoDay } from "../shared/dateFormatting";
 import { getJson } from "../shared/http";
 import { plural } from "../shared/plural";
-import { buildRouteUrl, readPageParam, readRouteParams, routeQuery, syncHistory } from "../shared/routeQuery";
+import { buildRouteUrl, readPageParam, routeQuery, syncHistory } from "../shared/routeQuery";
 import { userProfileUrl } from "../shared/urlTemplates";
 import { userLabel } from "../shared/userLabel";
 import ElectionActionCard from "./ElectionActionCard.vue";
@@ -39,16 +40,20 @@ const { error, run: runInfo } = useLatestRequest();
 const { isLoading: candidatesLoading, error: candidatesError, run: runCandidates } = useLatestRequest();
 const turnoutChartCanvas = ref<HTMLCanvasElement | null>(null);
 let turnoutChart: { destroy?: () => void } | null = null;
-let popStateHandler: (() => void) | null = null;
 
 type TurnoutChartPayload = {
   labels: string[];
   counts: number[];
 };
 
-function applyRoute(): void {
-  currentCandidatePage.value = readPageParam(readRouteParams(window.location.href), "candidate_page");
-}
+// `load` normalises the URL itself (keeping other query parameters), so the pushState flag is unused.
+useRouteState({
+  routeValues: () => ({ candidate_page: currentCandidatePage.value }),
+  applyRoute: (params) => {
+    currentCandidatePage.value = readPageParam(params, "candidate_page");
+  },
+  load,
+});
 
 function formatElectionDay(value: string, timezoneName: string): string {
   return viewerDateTime(value, timezoneName)?.day ?? "";
@@ -202,21 +207,7 @@ async function load(): Promise<void> {
   await renderTurnoutChart();
 }
 
-onMounted(async () => {
-  applyRoute();
-  popStateHandler = () => {
-    applyRoute();
-    void load();
-  };
-  window.addEventListener("popstate", popStateHandler);
-  await load();
-});
-
 onBeforeUnmount(() => {
-  if (popStateHandler !== null) {
-    window.removeEventListener("popstate", popStateHandler);
-    popStateHandler = null;
-  }
   destroyTurnoutChart();
 });
 </script>

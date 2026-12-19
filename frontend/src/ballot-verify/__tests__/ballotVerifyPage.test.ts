@@ -1,4 +1,4 @@
-import { mount } from "@vue/test-utils";
+import { enableAutoUnmount, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import BallotVerifyPage from "../BallotVerifyPage.vue";
@@ -48,6 +48,8 @@ async function verify(receipt: string) {
 }
 
 describe("BallotVerifyPage", () => {
+  // Mounted pages listen to popstate on window, so a leftover one would answer other tests' navigation.
+  enableAutoUnmount(afterEach);
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
@@ -140,6 +142,23 @@ describe("BallotVerifyPage", () => {
     expect(fetchMock).not.toHaveBeenCalled();
     expect(wrapper.text()).not.toContain("Ballot status");
     expect(wrapper.find(".alert-danger").exists()).toBe(false);
+  });
+
+  it("restores the receipt from the URL and reloads on back/forward", async () => {
+    const receipt = "a".repeat(64);
+    const fetchMock = stubApi(foundBallot);
+    const wrapper = mount(BallotVerifyPage, { props: { bootstrap } });
+    await flushPromises();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    window.history.replaceState(null, "", `/elections/ballot/verify/?receipt=${receipt}`);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await flushPromises();
+
+    expect((wrapper.get("#id_receipt").element as HTMLInputElement).value).toBe(receipt);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String((fetchMock.mock.calls[0] as unknown[])[0])).toContain(`receipt=${receipt}`);
+    expect(wrapper.text()).toContain("Ballot status");
   });
 
   it("removes the popstate listener on unmount", () => {
