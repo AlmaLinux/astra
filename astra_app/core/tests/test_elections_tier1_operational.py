@@ -27,6 +27,7 @@ class ElectionTier1OperationalTests(TestCase):
             start_datetime=now - datetime.timedelta(days=1),
             end_datetime=now + datetime.timedelta(days=1),
             number_of_seats=1,
+            quorum=0,
             status=Election.Status.open,
         )
 
@@ -53,6 +54,7 @@ class ElectionTier1OperationalTests(TestCase):
             start_datetime=now - datetime.timedelta(days=10),
             end_datetime=now - datetime.timedelta(days=1),
             number_of_seats=1,
+            quorum=0,
             status=Election.Status.closed,
         )
         c1 = seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="nominator")
@@ -90,6 +92,7 @@ class ElectionTier1OperationalTests(TestCase):
             start_datetime=now - datetime.timedelta(days=1),
             end_datetime=now + datetime.timedelta(days=1),
             number_of_seats=1,
+            quorum=0,
             status=Election.Status.open,
         )
 
@@ -119,6 +122,7 @@ class ElectionTier1OperationalTests(TestCase):
             start_datetime=now - datetime.timedelta(days=1),
             end_datetime=now + datetime.timedelta(days=1),
             number_of_seats=1,
+            quorum=0,
             status=Election.Status.open,
         )
 
@@ -147,6 +151,7 @@ class ElectionTier1OperationalTests(TestCase):
             start_datetime=now - datetime.timedelta(days=10),
             end_datetime=now - datetime.timedelta(days=1),
             number_of_seats=1,
+            quorum=0,
             status=Election.Status.closed,
         )
 
@@ -170,6 +175,7 @@ class ElectionTier1OperationalTests(TestCase):
             start_datetime=now - datetime.timedelta(days=1),
             end_datetime=now + datetime.timedelta(days=1),
             number_of_seats=1,
+            quorum=0,
             status=Election.Status.open,
         )
 
@@ -188,6 +194,7 @@ class ElectionTier1OperationalTests(TestCase):
             start_datetime=now - datetime.timedelta(days=10),
             end_datetime=now - datetime.timedelta(days=1),
             number_of_seats=1,
+            quorum=0,
             status=Election.Status.closed,
         )
 
@@ -209,6 +216,7 @@ class ElectionTier1OperationalTests(TestCase):
             start_datetime=now - datetime.timedelta(days=1),
             end_datetime=now + datetime.timedelta(days=1),
             number_of_seats=1,
+            quorum=0,
             status=Election.Status.open,
         )
 

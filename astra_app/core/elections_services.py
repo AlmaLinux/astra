@@ -689,6 +689,17 @@ def election_quorum_status(*, election: Election) -> dict[str, int | bool]:
     }
 
 
+def require_quorum_or_confirmation(*, election: Election, confirm_without_quorum: bool) -> None:
+    """Refuse to end or count an election whose quorum is unmet unless the caller confirmed it."""
+    quorum = election_quorum_status(election=election)
+    if quorum["quorum_required"] and not quorum["quorum_met"] and not confirm_without_quorum:
+        raise ElectionError(
+            f"Quorum is not met: {quorum['participating_voter_count']} of "
+            f"{quorum['required_participating_voter_count']} required voters have voted. "
+            "Confirm that you want to proceed without quorum."
+        )
+
+
 def pending_voter_credentials(*, election: Election) -> QuerySet[VotingCredential]:
     """Credentials of pending voters: those who have not submitted any ballot yet.
 
@@ -1162,11 +1173,13 @@ def close_election(
     election: Election,
     actor: str | None = None,
     scheduled_for: datetime.datetime | None = None,
+    confirm_without_quorum: bool = False,
 ) -> None:
     """Close an open election, anonymize credentials, and record a public audit event.
 
     Sequence (all within a single transaction):
-    1. Lock the election row (SELECT FOR UPDATE) and verify status is ``open``.
+    1. Lock the election row (SELECT FOR UPDATE), verify status is ``open`` and that quorum is met
+       or ``confirm_without_quorum`` was given.
     2. Set ``status = closed`` and ``end_datetime = now``.
     3. Call :func:`anonymize_election`, which:
        - Nulls ``VotingCredential.freeipa_username`` for all election credentials.
@@ -1184,6 +1197,7 @@ def close_election(
             election = Election.objects.select_for_update().get(pk=election.pk)
             if election.status != Election.Status.open:
                 raise ElectionError("election must be open to close")
+            require_quorum_or_confirmation(election=election, confirm_without_quorum=confirm_without_quorum)
 
             ended_at = timezone.now()
             last_chain_hash = Ballot.objects.latest_chain_head_hash_for_election(election=election)
@@ -1767,7 +1781,9 @@ def _require_attested_manifest(*, election: Election) -> None:
         raise ElectionError("The election's start entry differs from what was attested; it will not be tallied.")
 
 
-def tally_election(*, election: Election, actor: str | None = None) -> dict[str, object]:
+def tally_election(
+    *, election: Election, actor: str | None = None, confirm_without_quorum: bool = False
+) -> dict[str, object]:
     from core.elections_meek import tally_meek
 
     try:
@@ -1777,6 +1793,7 @@ def tally_election(*, election: Election, actor: str | None = None) -> dict[str,
                 raise ElectionError("Only closed elections can be tallied.")
             if election.chain_version == CHAIN_VERSION_CONFIG_ANCHOR:
                 _require_attested_manifest(election=election)
+            require_quorum_or_confirmation(election=election, confirm_without_quorum=confirm_without_quorum)
 
             # A version 2 election counts what the attested manifest says, not the live rows, which a
             # database writer could have edited. The username order is the one the rows used to come in.
@@ -1786,8 +1803,13 @@ def tally_election(*, election: Election, actor: str | None = None) -> dict[str,
                 for c in sorted(count_config["candidates"], key=lambda c: (c["freeipa_username"], c["id"]))
             ]
 
-            ballots_qs = Ballot.objects.for_election(election=election).final().only("weight", "ranking")
+            # Totals are sums of rounded products, so the order is part of the result: id order is the
+            # public export's, which lets a verifier reproduce the published round data exactly.
+            ballots_qs = Ballot.objects.for_election(election=election).final().only("weight", "ranking").order_by("id")
             ballots: list[dict[str, object]] = [{"weight": b.weight, "ranking": list(b.ranking)} for b in ballots_qs]
+            # With no ballots the seats would go to tie-break uuids and read as a mandate.
+            if not ballots:
+                raise ElectionError("The election has no ballots, so there is nothing to tally.")
 
             raw_result = tally_meek(
                 ballots=ballots,

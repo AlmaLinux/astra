@@ -84,7 +84,13 @@ const showManagerActions = computed(() => ["draft", "open", "closed"].includes(p
         @started="emit('refresh')"
       />
 
-      <ElectionTallyAction v-else :election-name="election.name" :api-url="bootstrap.manage.tallyApiUrl" @tallied="emit('refresh')" />
+      <ElectionTallyAction
+        v-else
+        :election-name="election.name"
+        :turnout-stats="election.turnout_stats"
+        :api-url="bootstrap.manage.tallyApiUrl"
+        @tallied="emit('refresh')"
+      />
     </template>
   </div>
 </template>

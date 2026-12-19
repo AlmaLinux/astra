@@ -241,6 +241,7 @@ class BallotInsertTriggerTests(_StartedElectionCase):
 
 class StatusOnlyMovesForwardTests(_StartedElectionCase):
     def test_a_closed_or_tallied_election_cannot_be_reopened_or_moved_back(self) -> None:
+        self._vote()
         close_election(election=self.election)
         election = Election.objects.get(pk=self.election.pk)
 
@@ -256,6 +257,7 @@ class StatusOnlyMovesForwardTests(_StartedElectionCase):
             election.save(update_fields=["status"])
 
     def test_status_still_moves_forward(self) -> None:
+        self._vote()
         close_election(election=self.election)
 
         tally_election(election=Election.objects.get(pk=self.election.pk))

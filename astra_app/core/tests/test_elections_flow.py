@@ -695,6 +695,7 @@ class ElectionBulkCredentialIssuanceTests(TestCase):
             start_datetime=now - datetime.timedelta(days=1),
             end_datetime=now + datetime.timedelta(days=1),
             number_of_seats=1,
+            quorum=0,
             status=Election.Status.open,
         )
         VotingCredential.objects.create(
@@ -1120,6 +1121,7 @@ class ElectionCloseAndTallyTests(TestCase):
             start_datetime=now - datetime.timedelta(days=1),
             end_datetime=now + datetime.timedelta(days=1),
             number_of_seats=1,
+            quorum=0,
             status=Election.Status.open,
         )
         VotingCredential.objects.create(
@@ -1149,9 +1151,19 @@ class ElectionCloseAndTallyTests(TestCase):
             start_datetime=now - datetime.timedelta(days=10),
             end_datetime=now - datetime.timedelta(days=1),
             number_of_seats=1,
+            quorum=0,
             status=Election.Status.closed,
         )
-        seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="nominator")
+        alice = seed_row(Candidate, election=election, freeipa_username="alice", nominated_by="nominator")
+        Ballot.objects.create(
+            election=election,
+            credential_public_id="c1",
+            ranking=[alice.id],
+            weight=1,
+            ballot_hash="hash1",
+            previous_chain_hash=election_genesis_chain_hash(election.id),
+            chain_hash="chain1",
+        )
 
         with patch("core.elections_meek.tally_meek", side_effect=RuntimeError("meek failed")):
             with self.assertRaises(ElectionError):
@@ -1173,6 +1185,7 @@ class ElectionCloseAndTallyTests(TestCase):
             start_datetime=now - datetime.timedelta(days=1),
             end_datetime=now + datetime.timedelta(days=1),
             number_of_seats=1,
+            quorum=0,
             status=Election.Status.open,
         )
 
@@ -1194,9 +1207,19 @@ class ElectionCloseAndTallyTests(TestCase):
             start_datetime=now - datetime.timedelta(days=10),
             end_datetime=now - datetime.timedelta(days=1),
             number_of_seats=1,
+            quorum=0,
             status=Election.Status.closed,
         )
-        seed_row(Candidate, election=election, freeipa_username="alice", nominated_by="nominator")
+        alice = seed_row(Candidate, election=election, freeipa_username="alice", nominated_by="nominator")
+        Ballot.objects.create(
+            election=election,
+            credential_public_id="c1",
+            ranking=[alice.id],
+            weight=1,
+            ballot_hash="hash1",
+            previous_chain_hash=election_genesis_chain_hash(election.id),
+            chain_hash="chain1",
+        )
 
         with (
             patch("core.elections_meek.tally_meek", side_effect=RuntimeError("meek failed")),
@@ -1216,6 +1239,7 @@ class ElectionCloseAndTallyTests(TestCase):
             start_datetime=now - datetime.timedelta(days=1),
             end_datetime=now + datetime.timedelta(days=1),
             number_of_seats=1,
+            quorum=0,
             status=Election.Status.open,
         )
         VotingCredential.objects.create(
@@ -1246,6 +1270,7 @@ class ElectionCloseAndTallyTests(TestCase):
             start_datetime=now - datetime.timedelta(days=1),
             end_datetime=now + datetime.timedelta(days=1),
             number_of_seats=1,
+            quorum=0,
             status=Election.Status.open,
         )
         VotingCredential.objects.create(
@@ -1282,6 +1307,7 @@ class ElectionCloseAndTallyTests(TestCase):
             start_datetime=now - datetime.timedelta(days=1),
             end_datetime=now + datetime.timedelta(days=1),
             number_of_seats=1,
+            quorum=0,
             status=Election.Status.open,
         )
         VotingCredential.objects.create(
@@ -1410,6 +1436,7 @@ class ElectionCloseAndTallyTests(TestCase):
             start_datetime=now - datetime.timedelta(days=10),
             end_datetime=now - datetime.timedelta(days=1),
             number_of_seats=1,
+            quorum=0,
             status=Election.Status.closed,
         )
         c1 = seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="nominator")
@@ -1595,6 +1622,7 @@ class ElectionCloseAndTallyTests(TestCase):
             start_datetime=now - datetime.timedelta(days=10),
             end_datetime=now - datetime.timedelta(days=1),
             number_of_seats=2,
+            quorum=0,
             status=Election.Status.closed,
         )
         c1 = seed_row(Candidate,

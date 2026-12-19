@@ -220,7 +220,7 @@ def _make_tallied_election() -> Election:
         chain_hash=chain_hash,
     )
 
-    elections_services.tally_election(election=election)
+    elections_services.tally_election(election=election, confirm_without_quorum=True)
     election.refresh_from_db()
     return election
 

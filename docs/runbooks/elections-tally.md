@@ -29,8 +29,10 @@ If the election is still `open` and you are concluding it now:
 Use this when the election is already `closed` (or when you closed with "skip tally").
 
 1. Open the election detail page.
-2. Use the available admin UI tally action for the closed election.
+2. Use the available admin UI tally action for the closed election. If quorum was unmet, the tally dialog shows the shortfall and needs the "without quorum" confirmation (`confirm_without_quorum`); the Django admin tally action cannot give it.
 3. Confirm the UI reports the election as tallied.
+
+An election with no ballots cannot be tallied at all.
 
 ### Confirm results are published
 1. Open the election detail page.

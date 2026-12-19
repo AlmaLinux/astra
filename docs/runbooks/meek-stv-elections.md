@@ -205,7 +205,7 @@ and `quorum_met` is true only if both required thresholds are non-zero and both 
 
 After each ballot commit, Astra reevaluates quorum and records a `quorum_reached` event once conditions are met. A database constraint allows one such row per election. The event is hidden from the public export and from non-managers, and it is never attested to Rekor (the public log would reveal when quorum was reached); `election_closed` covers the outcome.[^fn50]
 
-If quorum is not met, closure is not blocked in `close_election`; close checks election status only. Extension is a separate explicit action (`extend_election_end_datetime`) that validates a later/future end time and emits `election_end_extended`.[^fn51][^fn76][^fn84][^fn85]
+If quorum is not met, `close_election` and `tally_election` refuse (`require_quorum_or_confirmation`, "Quorum is not met: N of M required voters have voted") unless the caller passes `confirm_without_quorum`. The conclude and tally APIs take it as the JSON field `confirm_without_quorum` and the election page asks for it with a checkbox in the conclude and tally dialogs; the Django admin close and tally actions cannot give it, so a below-quorum election is concluded from the election page. A conclude that sends it applies to both the close and the tally. The automatic end never closes below quorum (it defers, see `docs/runbooks/election-lifecycle-automation.md`). `tally_election` also refuses an election with no counted ballots, with or without the confirmation: the seats would otherwise go to tie-break UUIDs and read as a result. Such an election can be closed but stays `closed`. Extension is a separate explicit action (`extend_election_end_datetime`) that validates a later/future end time and emits `election_end_extended`.[^fn51][^fn76][^fn84][^fn85]
 
 ## 7. The Meek STV Count
 
@@ -254,6 +254,8 @@ Astra tie-breaking is deterministic and rule-ordered. For tied candidate sets, t
 
 Rule direction is explicit: election ordering uses highest-first (`prefer_highest=True`); elimination uses lowest-first (`prefer_highest=False`).[^fn59]
 
+The result is the whole tied set in rule order: when an earlier rule isolates one candidate, the others are still ranked by the remaining rules (and finally by `tiebreak_uuid`), never by candidate id. That order decides who is elected first, and so which candidate triggers an exclusion group, when more candidates tie than there are seats.
+
 `tiebreak_uuid` values are per-candidate (`Candidate.tiebreak_uuid`, unique within an election) and are passed into the tally as candidate input data.[^fn100][^fn101] Tie-break decisions are emitted in each round's public tally artifact as `tie_breaks` with per-rule `rule_trace` values, published via `tally_round` events in `public-audit.json`.[^fn67] This means any tie-breaking that actually occurs can be independently verified from the published artifacts alone.
 
 ### h) Termination conditions
@@ -262,7 +264,7 @@ The count loop stops when any applicable condition is met:
 
 - Seats filled.
 - No eligible candidates remain.
-- Remaining eligible candidates exactly fill remaining seats.
+- Remaining eligible candidates do not outnumber the remaining seats.
 - Numeric convergence stops the inner fixed-point iteration for the current stage: the *total surplus* is below `epsilon` and there were no new elections or forced exclusions in the iteration. The total surplus is the sum, over elected continuing candidates, of `|min(quota, incoming) - retained|`, that is, how many votes their retained totals still have to move to reach their target. It is in votes (published in each round as `total_surplus`), and it is zero exactly when every retention factor is stable. The outer loop can then proceed to election/elimination and may re-enter iteration in a subsequent round if seats remain unfilled.
 - Iteration limit: if a stage has not met the stopping rule after `max_iterations` iterations, the stage is ended at the current retention factors instead of failing the tally. The round is marked `iteration_limit_reached = true` and its audit text says so. This is a safety net: a failed tally cannot be retried to a different result. The test suite's randomized elections never reach it.[^fn60]
 
@@ -272,7 +274,7 @@ Guardrails enforce bounds (seats, ballots, candidates, epsilon, max_iterations, 
 
 If candidate list is empty, tally raises `ValueError("must have at least one candidate")`.[^fn62]
 
-If remaining candidates exactly equal remaining seats, they are elected immediately, subject to the exclusion caps in 7f: they are taken one at a time in order of current retained total (ties broken by the rules in 7g, recorded as `election_order` tie-breaks), and a candidate whose group was filled by an earlier one in the same step is force-excluded, leaving that seat vacant. Rounds where this rule elected someone list them in `elected_to_fill_remaining_seats`.[^fn63]
+If the remaining candidates are no more than the remaining seats (exactly filling them, or fewer), they are elected immediately, with any seats left over staying vacant; no candidate is eliminated while a seat could go to them. This is subject to the exclusion caps in 7f: they are taken one at a time in order of current retained total (ties broken by the rules in 7g, recorded as `election_order` tie-breaks), and a candidate whose group was filled by an earlier one in the same step is force-excluded, leaving that seat vacant. Rounds where this rule elected someone list them in `elected_to_fill_remaining_seats`.[^fn63]
 
 If no candidates remain eligible while seats remain, count completion allows seats to remain vacant (`is_count_complete` logic).[^fn64]
 
@@ -291,9 +293,7 @@ Convergence parameters: `epsilon` (default `1e-9` votes) and `max_iterations` (d
 | Version | Rules |
 |---|---|
 | `1.0` | Static integer Droop quota, `floor(total_weight / (seats + 1)) + 1`, over all ballots including those that later exhaust. A hopeful candidate was elected at `retained >= quota - epsilon`. Stages ended when the largest retention-factor change was below `epsilon = 1e-28`; after `max_iterations = 200` iterations without that the tally raised and the election stayed `closed`. The exact-fit rule elected all remaining candidates without checking exclusion groups, and elimination ignored group caps, so a cap could be exceeded (brief 083). |
-| `2.0` | The rules described in this document: reference Meek quota recomputed every iteration (7a), election by exceeding the quota (7e), exclusion caps enforced on every election and respected when eliminating (7f, 7i), stopping rule on total surplus below `epsilon = 1e-9` with `max_iterations = 1000` as a recorded safety net (7h). |
-
-Tie handling (7g) is the same in both versions.
+| `2.0` | The rules described in this document: reference Meek quota recomputed every iteration (7a), election by exceeding the quota (7e), exclusion caps enforced on every election and respected when eliminating (7f, 7i), stopping rule on total surplus below `epsilon = 1e-9` with `max_iterations = 1000` as a recorded safety net (7h); candidates are never eliminated while they are no more than the open seats (7i); the rest of a tied set is ranked by the remaining tie-break rules (7g). |
 
 ## 8. Audit Report
 
@@ -432,7 +432,7 @@ Even when `VotingCredential.freeipa_username` has been nulled at close, an obser
 
 ### Ballot ordering
 
-Ballots in the published export appear in submission order, which is also chain order. In elections where the full voter list is publicly known and small, and where the voting window is short, the submission sequence itself may narrow the anonymity set, especially if some voters are known to vote immediately on opening.
+Ballots in the published export appear in submission order, which is also chain order. The tally reads the counted ballots in that same order (`id`): its totals are sums of rounded products, so a different summation order could change the last digits of the published round data, and a verifier re-running the published ballots must get the same strings. In elections where the full voter list is publicly known and small, and where the voting window is short, the submission sequence itself may narrow the anonymity set, especially if some voters are known to vote immediately on opening.
 
 ### Operator recommendations
 
@@ -450,7 +450,7 @@ Ballots in the published export appear in submission order, which is also chain 
 - The ballot-verify endpoint intentionally does not reveal ranking, voter IP addresses, or precise timestamps; it exposes only a submission date. This is a deliberate privacy guardrail.[^fn71]
 - Rate-limit scoping: vote submission is scoped per (election, username); ballot verification is scoped per client IP address.[^fn50][^fn71]
 - Empty-election chain head: if no ballots are cast, the chain head equals the election genesis hash (for version 2, the manifest-derived one). Independent verifiers should account for this case when no ballot rows are present.[^fn41]
-- Quorum and closure: the election model's `quorum` help text implies quorum affects whether an election can be concluded, but `close_election` does not block when quorum is unmet. Quorum is informational/tracked, and extension is a separate explicit action. `quorum_reached` is not in `public-audit.json`; auditors compute participation from the published ballots and the election's quorum setting.[^fn49][^fn51]
+- Quorum and closure: a manual close or tally with quorum unmet needs the explicit `confirm_without_quorum` confirmation (section 6); it is not silently allowed. Extension is a separate explicit action. `quorum_reached` is not in `public-audit.json`; auditors compute participation from the published ballots and the election's quorum setting.[^fn49][^fn51]
 
 [^fn1]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_services.py#L39
 [^fn2]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_services.py#L1033

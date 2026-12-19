@@ -53,6 +53,8 @@ class ElectionStartProgressApiTests(TestCase):
             start_datetime=now + datetime.timedelta(days=1),
             end_datetime=now + datetime.timedelta(days=2),
             number_of_seats=1,
+            # Subclasses close and tally this election without caring about turnout.
+            quorum=0,
             status=Election.Status.draft,
             voting_email_subject="Hello {{ username }}",
             voting_email_html="<p>Hi {{ username }}</p>",

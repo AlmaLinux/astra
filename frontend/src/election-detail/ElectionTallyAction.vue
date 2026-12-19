@@ -2,10 +2,14 @@
 import { ref } from "vue";
 
 import ConfirmElectionActionModal from "./ConfirmElectionActionModal.vue";
+import QuorumShortfallConfirm from "./QuorumShortfallConfirm.vue";
+import type { ElectionTurnoutStats } from "./types";
+import { useQuorumShortfall } from "./useQuorumShortfall";
 
-defineProps<{
+const props = defineProps<{
   electionName: string;
   apiUrl: string;
+  turnoutStats: ElectionTurnoutStats | null;
 }>();
 
 const emit = defineEmits<{
@@ -14,6 +18,12 @@ const emit = defineEmits<{
 }>();
 
 const isOpen = ref(false);
+const {
+  acknowledged: quorumAcknowledged,
+  shortfall: quorumShortfall,
+  blockedReason: quorumBlockedReason,
+  extraBody: quorumBody,
+} = useQuorumShortfall(() => props.turnoutStats, "tally", isOpen);
 
 function onTallied(): void {
   isOpen.value = false;
@@ -44,9 +54,19 @@ function onTallied(): void {
       cancel-title="Close dialog without tallying"
       button-class="btn btn-primary"
       failure-message="Unable to tally the election right now."
+      :extra-body="quorumBody"
+      :extra-blocked-reason="quorumBlockedReason"
       @close="isOpen = false"
       @done="onTallied"
     >
+      <QuorumShortfallConfirm
+        v-if="quorumShortfall"
+        v-model="quorumAcknowledged"
+        id-prefix="tally"
+        :stats="quorumShortfall"
+        action="tally"
+        consequence="Tallying now will publish the results of an election that did not meet quorum."
+      />
       <p class="mb-3">You are about to tally this closed election.</p>
 
       <ul class="mb-3">

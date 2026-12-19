@@ -61,6 +61,7 @@ class ElectionArtifactGenerationTests(TestCase):
             start_datetime=now - datetime.timedelta(days=2),
             end_datetime=now - datetime.timedelta(days=1),
             number_of_seats=1,
+            quorum=0,
             status=Election.Status.closed,
         )
         c1 = seed_row(Candidate,
@@ -104,6 +105,7 @@ class ElectionArtifactGenerationTests(TestCase):
             start_datetime=now - datetime.timedelta(days=2),
             end_datetime=now - datetime.timedelta(days=1),
             number_of_seats=1,
+            quorum=0,
             status=Election.Status.closed,
         )
         c1 = seed_row(Candidate,
@@ -286,7 +288,7 @@ class PublishedAuditAndBallotsTests(TestCase):
         )
         if close:
             with self.captureOnCommitCallbacks(execute=True):
-                elections_services.close_election(election=election)
+                elections_services.close_election(election=election, confirm_without_quorum=True)
             election.refresh_from_db()
         return election
 
@@ -326,7 +328,7 @@ class PublishedAuditAndBallotsTests(TestCase):
         election.refresh_from_db()
 
         with self.captureOnCommitCallbacks(execute=True):
-            elections_services.tally_election(election=election)
+            elections_services.tally_election(election=election, confirm_without_quorum=True)
 
         election.refresh_from_db()
         self.assertTrue(election.public_ballots_file)
@@ -350,7 +352,7 @@ class PublishedAuditAndBallotsTests(TestCase):
         before = [e["event_type"] for e in self._get_audit(election).json()["audit_log"]]
         self.assertNotIn("tally_completed", before)
 
-        elections_services.tally_election(election=election)
+        elections_services.tally_election(election=election, confirm_without_quorum=True)
         election.refresh_from_db()
 
         resp = self._get_audit(election)
@@ -377,7 +379,7 @@ class PublishedAuditAndBallotsTests(TestCase):
 
     def test_late_attestation_shows_up_in_the_served_audit(self) -> None:
         election = self._election_with_ballot(close=True)
-        elections_services.tally_election(election=election)
+        elections_services.tally_election(election=election, confirm_without_quorum=True)
         completed = AuditLogEntry.objects.get(election=election, event_type="tally_completed")
         self.assertNotIn("timestamping", self._tally_completed(election))
 

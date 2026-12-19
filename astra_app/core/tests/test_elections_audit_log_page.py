@@ -121,7 +121,7 @@ class ElectionAuditLogPageTests(TestCase):
             chain_hash=chain_hash,
         )
 
-        elections_services.tally_election(election=election)
+        elections_services.tally_election(election=election, confirm_without_quorum=True)
         election.refresh_from_db()
         self.assertEqual(election.status, Election.Status.tallied)
 
@@ -320,7 +320,7 @@ class ElectionAuditLogPageTests(TestCase):
             chain_hash=chain_hash,
         )
 
-        elections_services.tally_election(election=election)
+        elections_services.tally_election(election=election, confirm_without_quorum=True)
         election.refresh_from_db()
         self.assertEqual(election.status, Election.Status.tallied)
 

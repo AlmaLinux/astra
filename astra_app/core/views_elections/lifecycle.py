@@ -289,8 +289,11 @@ def election_conclude_api(request: HttpRequest, election_id: int) -> JsonRespons
         return json_error("Confirmation required.", status=400)
 
     actor = get_username(request) or None
+    confirm_without_quorum = data.get("confirm_without_quorum") is True
     try:
-        elections_services.close_election(election=election, actor=actor)
+        elections_services.close_election(
+            election=election, actor=actor, confirm_without_quorum=confirm_without_quorum
+        )
     except ElectionError as exc:
         return json_error(str(exc), status=400)
 
@@ -299,7 +302,9 @@ def election_conclude_api(request: HttpRequest, election_id: int) -> JsonRespons
     tally_error: str | None = None
     if not data.get("skip_tally"):
         try:
-            elections_services.tally_election(election=election, actor=actor)
+            elections_services.tally_election(
+                election=election, actor=actor, confirm_without_quorum=confirm_without_quorum
+            )
         except ElectionError as exc:
             tally_error = str(exc)
 
@@ -427,11 +432,16 @@ def election_mail_progress_api(request: HttpRequest, election_id: int) -> JsonRe
 @json_permission_required(ASTRA_ADD_ELECTION)
 def election_tally_api(request: HttpRequest, election_id: int) -> JsonResponse:
     election = _get_active_election(election_id)
-    if not typed_confirmation_matches(request_data(request).get("confirm"), election.name):
+    data = request_data(request)
+    if not typed_confirmation_matches(data.get("confirm"), election.name):
         return json_error("Confirmation required.", status=400)
 
     try:
-        elections_services.tally_election(election=election, actor=get_username(request) or None)
+        elections_services.tally_election(
+            election=election,
+            actor=get_username(request) or None,
+            confirm_without_quorum=data.get("confirm_without_quorum") is True,
+        )
     except ElectionError as exc:
         return json_error(str(exc), status=400)
 

@@ -53,8 +53,9 @@ The private `election_anonymized` audit event (visible only to admins) records:
    - Check the current time.
    - Compare against the configured end time.
 4. Review participation (if visible):
-   - Check whether quorum is met.
+   - Check whether quorum is met. A manual close does not skip this check: if quorum is unmet, the Conclude dialog shows the shortfall and the server refuses to close until you tick "I confirm that I want to conclude without quorum" (the API field is `confirm_without_quorum`). Prefer extending the end date (see the extend runbook) over concluding below quorum.
    - Note any anomalies (unexpected ballot volume, reports of issues).
+   - The end date is advisory: voting stays open after it until someone concludes the election (or the automatic end closes it with quorum met), and the vote page tells voters that "Voting was scheduled to end at X and is still open".
 5. Check for active incidents:
    - If there are unresolved credential leaks, phishing, or system outages, consider extending rather than closing.
 
@@ -62,6 +63,7 @@ The private `election_anonymized` audit event (visible only to admins) records:
 1. On the election detail page, click `Conclude Election`.
 2. In the confirmation modal:
    - Read the consequences carefully.
+   - If quorum is unmet, tick the quorum confirmation. It applies to the close and, unless you skip the tally, to the tally too.
    - If you want to close but not tally immediately, select the "Close election, but do not tally votes" option.
    - Complete the typed confirmation requirement (type the election ID or name).
 3. Submit the form.
@@ -94,6 +96,7 @@ If you closed by mistake:
 ### A) Close fails with an ElectionError
 Possible causes:
 - Election is not `open`.
+- Quorum is not met and the confirmation was not given ("Quorum is not met: N of M required voters have voted").
 - A database or validation error occurred.
 
 Actions:
@@ -106,6 +109,8 @@ Actions:
 The UI will show: "Election closed, but tally failed: ..."
 
 Actions:
+An election with no ballots is closed but never tallied ("The election has no ballots"); that is expected, and confirmation does not override it.
+
 1. Do not attempt to re-open the election.
 2. Capture the exact error message.
 3. Run tally later using the tally runbook's manual admin UI path.

@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { ref } from "vue";
 
 import VueModal from "../shared/components/VueModal.vue";
 import ConfirmElectionActionModal from "./ConfirmElectionActionModal.vue";
 import ElectionAutomationToggle from "./ElectionAutomationToggle.vue";
+import QuorumShortfallConfirm from "./QuorumShortfallConfirm.vue";
 import type { ElectionTurnoutStats } from "./types";
 import { useAutomationToggle } from "./useAutomationToggle";
+import { useQuorumShortfall } from "./useQuorumShortfall";
 
 const props = defineProps<{
   electionName: string;
@@ -32,10 +34,12 @@ const {
   toggle: toggleAutoEnd,
 } = useAutomationToggle(props.autoEndApiUrl, "auto_end_enabled", (enabled) => emit("update:autoEndEnabled", enabled));
 
-const quorumShortfall = computed(() => {
-  const stats = props.turnoutStats;
-  return stats !== null && stats.quorum_required && !stats.quorum_met ? stats : null;
-});
+const {
+  acknowledged: quorumAcknowledged,
+  shortfall: quorumShortfall,
+  blockedReason: quorumBlockedReason,
+  extraBody: quorumBody,
+} = useQuorumShortfall(() => props.turnoutStats, "conclude", isOpen);
 
 function onConcluded(data: Record<string, unknown>): void {
   isOpen.value = false;
@@ -78,15 +82,19 @@ function continueAfterTallyError(): void {
       cancel-title="Close dialog without concluding"
       button-class="btn btn-danger"
       failure-message="Unable to conclude the election right now."
-      :extra-body="{ skip_tally: skipTally }"
+      :extra-body="{ skip_tally: skipTally, ...quorumBody }"
+      :extra-blocked-reason="quorumBlockedReason"
       @close="isOpen = false"
       @done="onConcluded"
     >
-      <div v-if="quorumShortfall" class="alert alert-warning mb-3" role="alert">
-        <strong>Quorum not met:</strong>
-        {{ quorumShortfall.participating_voter_count }} of {{ quorumShortfall.required_participating_voter_count }}
-        required voters have participated. Concluding now will mark this election as concluded without meeting quorum.
-      </div>
+      <QuorumShortfallConfirm
+        v-if="quorumShortfall"
+        v-model="quorumAcknowledged"
+        id-prefix="conclude"
+        :stats="quorumShortfall"
+        action="conclude"
+        consequence="Concluding now will mark this election as concluded without meeting quorum."
+      />
       <p class="mb-3">You are about to close this election and end voting.</p>
 
       <ul class="mb-3">

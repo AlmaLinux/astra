@@ -26,6 +26,8 @@ const props = {
   autoEndApiUrl: "/api/v1/elections/1/auto-end",
 };
 
+const quorumMetProps = { ...props, turnoutStats: { ...quorumNotMet, quorum_met: true } };
+
 describe("ElectionConcludeAction", () => {
   afterEach(() => {
     document.cookie = "";
@@ -45,7 +47,33 @@ describe("ElectionConcludeAction", () => {
     expect(wrapper.get("#conclude-submit").element.parentElement?.getAttribute("title")).toBe("Type the election name to confirm first.");
 
     await wrapper.get("#conclude-confirm").setValue("Board election");
+    // The typed name is not enough below quorum: the shortfall has its own checkbox.
+    expect(wrapper.get("#conclude-submit").attributes("disabled")).toBeDefined();
+    await wrapper.get("#conclude-confirm-without-quorum").setValue(true);
     expect(wrapper.get("#conclude-submit").attributes("disabled")).toBeUndefined();
+  });
+
+  it("blocks concluding below quorum until it is confirmed, and sends the confirmation", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ ok: true, tally_error: null, election: { id: 1, status: "tallied" } }), { status: 200 })),
+    );
+    const wrapper = mount(ElectionConcludeAction, { props });
+
+    await wrapper.get("button.btn-danger").trigger("click");
+    await wrapper.get("#conclude-confirm").setValue("Board election");
+    expect(wrapper.get("#conclude-submit").attributes("disabled")).toBeDefined();
+    expect(wrapper.get("#conclude-submit").element.parentElement?.getAttribute("title")).toBe(
+      "Confirm that you want to conclude without quorum first.",
+    );
+
+    await wrapper.get("#conclude-confirm-without-quorum").setValue(true);
+    expect(wrapper.get("#conclude-submit").attributes("disabled")).toBeUndefined();
+    await wrapper.get("form").trigger("submit.prevent");
+    await flushPromises();
+
+    const body = JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]?.body));
+    expect(body.confirm_without_quorum).toBe(true);
   });
 
   it.each([
@@ -58,6 +86,7 @@ describe("ElectionConcludeAction", () => {
     await wrapper.get("button.btn-danger").trigger("click");
 
     expect(wrapper.text()).not.toContain("Quorum not met");
+    expect(wrapper.find("#conclude-confirm-without-quorum").exists()).toBe(false);
   });
 
   it("matches the legacy conclude modal body spacing", async () => {
@@ -74,7 +103,7 @@ describe("ElectionConcludeAction", () => {
       vi.fn(async () => new Response(JSON.stringify({ ok: false, error: "Only open elections can be concluded." }), { status: 400 })),
     );
 
-    const wrapper = mount(ElectionConcludeAction, { props });
+    const wrapper = mount(ElectionConcludeAction, { props: quorumMetProps });
 
     await wrapper.get("button.btn-danger").trigger("click");
     await wrapper.get("#conclude-confirm").setValue("Board election");
@@ -93,7 +122,7 @@ describe("ElectionConcludeAction", () => {
         { status: 200 },
       )),
     );
-    const wrapper = mount(ElectionConcludeAction, { props });
+    const wrapper = mount(ElectionConcludeAction, { props: quorumMetProps });
 
     await wrapper.get("button.btn-danger").trigger("click");
     await wrapper.get("#conclude-confirm").setValue("Board election");
@@ -117,7 +146,7 @@ describe("ElectionConcludeAction", () => {
       )),
     );
 
-    const wrapper = mount(ElectionConcludeAction, { props });
+    const wrapper = mount(ElectionConcludeAction, { props: quorumMetProps });
 
     await wrapper.get("button.btn-danger").trigger("click");
     await wrapper.get("#conclude-confirm").setValue("Board election");

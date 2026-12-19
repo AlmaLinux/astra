@@ -136,6 +136,9 @@ test("elections-close-and-tally-modal exercises the typed-confirm conclude and t
   await page.getByText("Close election, but do not tally votes", { exact: true }).click();
   await expect(page.locator("#conclude-skip-tally")).toBeChecked();
   await page.locator("#conclude-confirm").fill(resetState.elections.detail_open_election.name);
+  // The seeded open election has no ballots, so its quorum is unmet and needs its own confirmation.
+  await expect(page.locator("#conclude-submit")).toBeDisabled();
+  await page.locator("#conclude-confirm-without-quorum").check();
   await expect(page.locator("#conclude-submit")).toBeEnabled();
   await page.locator("[data-election-conclude-action-vue-root]").getByRole("button", { name: "Cancel", exact: true }).click();
 

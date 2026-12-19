@@ -126,6 +126,7 @@ class StartedElectionFreezeTests(_StartedElectionCase):
         self._assert_columns_are_frozen()
 
     def test_the_count_columns_cannot_be_rewritten_once_the_election_is_closed_or_tallied(self) -> None:
+        self._vote()
         close_election(election=self.election)
         self._assert_columns_are_frozen()
         tally_election(election=Election.objects.get(pk=self.election.pk))

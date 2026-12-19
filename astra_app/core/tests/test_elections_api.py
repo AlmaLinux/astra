@@ -1076,6 +1076,7 @@ class ElectionsApiTests(TestCase):
             start_datetime=now - datetime.timedelta(days=1),
             end_datetime=now + datetime.timedelta(days=1),
             number_of_seats=1,
+            quorum=0,
             status=Election.Status.open,
         )
 
@@ -1137,7 +1138,7 @@ class ElectionsApiTests(TestCase):
 
         admin = FreeIPAUser("admin", {"uid": ["admin"], "memberof_group": []})
 
-        def _close_election(*, election: Election, actor: str | None = None) -> None:
+        def _close_election(*, election: Election, actor: str | None = None, confirm_without_quorum: bool = False) -> None:
             election.status = Election.Status.closed
             election.save(update_fields=["status"])
 
@@ -1181,7 +1182,7 @@ class ElectionsApiTests(TestCase):
 
         admin = FreeIPAUser("admin", {"uid": ["admin"], "memberof_group": []})
 
-        def _tally_election(*, election: Election, actor: str | None = None) -> None:
+        def _tally_election(*, election: Election, actor: str | None = None, confirm_without_quorum: bool = False) -> None:
             election.status = Election.Status.tallied
             election.tally_result = {"elected": []}
             election.save(update_fields=["status", "tally_result"])
@@ -1268,6 +1269,7 @@ class ElectionsApiTests(TestCase):
             start_datetime=now - datetime.timedelta(days=2),
             end_datetime=now - datetime.timedelta(hours=1),
             number_of_seats=1,
+            quorum=0,
             status=Election.Status.open,
         )
         candidate = seed_row(Candidate,
