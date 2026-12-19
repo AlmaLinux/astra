@@ -229,14 +229,18 @@ class FreeIPAUser(_FreeIPAClientMixin):
         return self.username
 
     @property
-    def full_name(self) -> str:
+    def real_name(self) -> str:
+        """The name the user entered, or "" when there is none (unlike `full_name`, no username fallback)."""
         return (
             self.displayname.strip()
             or self.gecos.strip()
             or self.commonname.strip()
             or f"{self.first_name} {self.last_name}".strip()
-            or self.username
         )
+
+    @property
+    def full_name(self) -> str:
+        return self.real_name or self.username
 
     def get_full_name(self) -> str:
         return self.full_name

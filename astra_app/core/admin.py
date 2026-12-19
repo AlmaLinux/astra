@@ -3598,7 +3598,7 @@ class BaseCsvImportAdmin(ImportMixin, admin.ModelAdmin):
         context["matches"] = preview_transport["matches"]
         context["skipped"] = preview_transport["skipped"]
         context["all_match_row_numbers_csv"] = preview_transport["all_match_row_numbers_csv"]
-        apply_selected_row_numbers_initial(confirm_form, preview_transport["all_match_row_numbers_csv"])
+        apply_selected_row_numbers_initial(confirm_form, preview_transport["default_selected_row_numbers_csv"])
         return response
 
     @override

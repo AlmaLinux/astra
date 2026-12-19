@@ -93,7 +93,8 @@ class MembershipCSVImportForm(CSVColumnImportForm):
         initial=False,
         help_text=(
             "Optional: after attempting email matching, also attempt to match remaining rows by name. "
-            "This is flakier and is best used as a second pass on the unmatched export."
+            "Names are chosen by the account owners, so name matches are not pre-selected in the preview: "
+            "check each one before ticking it."
         ),
     )
     skip_existing_active_membership = forms.BooleanField(
@@ -135,6 +136,8 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
     )
     committee_notes = fields.Field(attribute="_csv_committee_notes", column_name="Committee Notes", readonly=True)
     matched_username = fields.Field(attribute="_matched_username", column_name="Matched Username", readonly=True)
+    match_method = fields.Field(attribute="_match_method", column_name="Matched By", readonly=True)
+    matched_email = fields.Field(attribute="_matched_email", column_name="Matched Account Email", readonly=True)
     decision = fields.Field(attribute="decision", column_name="Decision", readonly=True)
     decision_reason = fields.Field(attribute="decision_reason", column_name="Decision Reason", readonly=True)
 
@@ -164,6 +167,7 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
         self._unmatched: list[dict[str, str]] = []
 
         self._name_to_usernames: dict[str, set[str]] = {}
+        self._email_by_username: dict[str, str] = {}
 
         self._csv_total_records = 0
         self._matched_by_email = 0
@@ -190,6 +194,8 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
             "csv_membership_type",
             "committee_notes",
             "matched_username",
+            "match_method",
+            "matched_email",
             "decision",
             "decision_reason",
         )
@@ -278,12 +284,17 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
             logger.warning(
                 "Membership CSV import: FreeIPAUser.all() returned 0 users; email matching will use per-email search"
             )
-        if self._enable_name_matching:
-            for user in users:
-                username = _normalize_str(user.username).lower()
-                key = normalize_csv_name(user.full_name)
-                if username and key:
-                    self._name_to_usernames.setdefault(key, set()).add(username)
+        self._email_by_username = {}
+        for user in users:
+            username = _normalize_str(user.username).lower()
+            if not username:
+                continue
+            self._email_by_username[username] = user.email
+            # Only the name the user entered: the username fallback of full_name would let an
+            # account without a name match any roster row whose name spells its username.
+            key = normalize_csv_name(user.real_name) if self._enable_name_matching else ""
+            if key:
+                self._name_to_usernames.setdefault(key, set()).add(username)
 
         logger.info(
             "Membership CSV import: headers=%d email_header=%r name_header=%r active_header=%r start_header=%r end_header=%r note_header=%r type_header=%r freeipa_users=%d",
@@ -569,6 +580,10 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
 
         row_decision = self._decision_for_row(row)
         instance._matched_username = row_decision.username
+        instance._match_method = row_decision.match_method
+        instance._matched_email = self._email_by_username.get(row_decision.username, "")
+        # A name is chosen by the account's owner, so the admin has to tick such a match deliberately.
+        instance.needs_review = row_decision.match_method == "name"
         instance.decision = row_decision.decision
         instance.decision_reason = row_decision.reason
 

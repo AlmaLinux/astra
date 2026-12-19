@@ -14,6 +14,7 @@ def build_import_preview_context(
     matches: list[Any] = []
     skipped: list[Any] = []
     match_row_numbers: list[int] = []
+    default_selected_row_numbers: list[int] = []
 
     for index, row_result in enumerate(valid_rows, start=1):
         instance = row_result.instance if hasattr(row_result, "instance") else None
@@ -42,6 +43,9 @@ def build_import_preview_context(
         if is_match:
             matches.append(row_result)
             match_row_numbers.append(astra_row_number)
+            # Duck-typed: only some importers flag matches the admin must tick deliberately.
+            if not (instance is not None and getattr(instance, "needs_review", False)):
+                default_selected_row_numbers.append(astra_row_number)
         else:
             skipped.append(row_result)
 
@@ -49,6 +53,7 @@ def build_import_preview_context(
         "matches": matches,
         "skipped": skipped,
         "match_row_numbers": sorted(set(match_row_numbers)),
+        "default_selected_row_numbers": sorted(set(default_selected_row_numbers)),
         "preview_summary": {
             "total": len(valid_rows),
             "to_import": len(matches),
@@ -71,6 +76,7 @@ def build_result_preview_transport(
     return {
         **preview_context,
         "all_match_row_numbers_csv": ",".join(str(n) for n in preview_context["match_row_numbers"]),
+        "default_selected_row_numbers_csv": ",".join(str(n) for n in preview_context["default_selected_row_numbers"]),
     }
 
 

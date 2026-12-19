@@ -888,10 +888,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         self.assertEqual(len(resp.context["matches"]), 1)
         self.assertEqual(len(resp.context["skipped"]), 0)
 
-        confirm_form = resp.context.get("confirm_form")
-        self.assertIsNotNone(confirm_form)
-        selected = str(confirm_form.initial.get("selected_row_numbers") or "").strip()
-        self.assertTrue(selected)
+        self.assertEqual(resp.context["all_match_row_numbers_csv"], "1")
 
     def test_preview_can_match_private_profile_by_name_when_enabled(self) -> None:
         ensure_membership_type("individual")
@@ -916,6 +913,7 @@ class AdminImportMembershipsCSVTests(TestCase):
             username="bob",
             email="bob@example.org",
             full_name="Bob Example",
+            real_name="Bob Example",
             is_active=True,
             is_staff=False,
             is_superuser=False,
