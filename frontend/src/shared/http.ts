@@ -39,11 +39,29 @@ export function errorMessage(failure: unknown, fallback: string): string {
   return fallback;
 }
 
+/**
+ * An API answered 403 "Authentication required." (core/middleware.py): the session expired, which
+ * no page can recover from, so every page lands on the login form and returns here afterwards.
+ * The login pages are skipped because their own API calls are anonymous.
+ */
+function redirectToLoginIfSessionExpired(status: number, payload: unknown): void {
+  if (status !== 403 || errorMessage(payload, "") !== "Authentication required.") {
+    return;
+  }
+  if (window.location.pathname.startsWith("/login/")) {
+    return;
+  }
+  const next = new URLSearchParams({ next: `${window.location.pathname}${window.location.search}` });
+  window.location.assign(`/login/?${next}`);
+}
+
 /** GET a JSON API; a non-2xx answer throws `HttpError`, network and parse failures throw as-is. */
 export async function getJson<T>(url: string): Promise<T> {
   const response = await fetch(url, { headers: { Accept: "application/json" }, credentials: "same-origin" });
   if (!response.ok) {
-    throw new HttpError(response.status, await response.json().catch(() => null));
+    const payload = await response.json().catch(() => null);
+    redirectToLoginIfSessionExpired(response.status, payload);
+    throw new HttpError(response.status, payload);
   }
   return (await response.json()) as T;
 }
@@ -72,6 +90,7 @@ async function send<T>(
   if (response.ok && payload !== null && payload.ok !== false) {
     return { ok: true, data: payload, error: "", errors: {} };
   }
+  redirectToLoginIfSessionExpired(response.status, payload);
   const fieldErrors = payload?.errors ?? null;
   return {
     ok: false,
