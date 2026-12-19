@@ -1,56 +1,39 @@
-# Astra AWS Infrastructure (Terraform)
+# Astra production infrastructure
 
-This folder provisions AWS infrastructure for the **astra** Django app.
+Production is provisioned by hand in AWS and configured with `infra/ansible/astra_ec2.yml`. There is no
+Terraform: the old configuration never matched the real account, did not validate, and would have
+replaced the production instance if applied (it is in the git history if you ever want it back).
 
-## What Terraform manages
+## What exists in AWS (by hand)
 
-- One EC2 instance (default `t3.small`) per environment
-- Aurora PostgreSQL cluster per environment (not publicly accessible)
-- S3 bucket per environment for user uploads (private bucket, accessed via app credentials)
-- Staging also provisions a FreeIPA EC2 instance for testing (production uses the real FreeIPA host). The
-  FreeIPA security group only allows VPC-internal traffic (no public HTTP/HTTPS/SSH ingress).
-- Security group for SSH + HTTP/HTTPS
-- User data that installs podman and systemd units for the app + Caddy
-- Uses the default VPC and its subnets
+- One EC2 instance running podman, the systemd units in `infra/systemd` and Ansible's output.
+- An Aurora PostgreSQL cluster (not publicly accessible) and an S3 media bucket, both reached with
+  credentials from `/etc/astra/astra.env`.
+- SES for outgoing mail. FreeIPA is a separate, existing server.
+- Container images are built and published by CI; nothing here builds them.
 
-## What Terraform does NOT do
+Settings to keep (nothing enforces them, so recheck them after any console change):
 
-- Build/push container images
-- Manage secrets outside of Terraform/Ansible (you still need to provide values in `terraform.tfvars`, which is gitignored)
+- IMDSv2 required on the instance (`aws ec2 describe-instances --query 'Reservations[].Instances[].MetadataOptions'`).
+  The app makes outbound HTTP requests, so IMDSv1 would expose instance credentials to SSRF.
+- Security group: 80 and 443 open to the internet (see "Origin exposure"), SSH restricted, and egress
+  open enough to reach GHCR, SES, Sentry, S3 and FreeIPA. A fixed Elastic IP, so DNS survives a stop/start.
+- Root and data EBS volumes encrypted.
+- Aurora: backups on with enough retention, deletion protection on, storage encrypted, and a manual
+  snapshot before deploys that include migrations (see "Rollback and the database").
+- Media bucket: no public access except what the app serves intentionally; versioning enabled (it holds
+  sponsorship invoices and election artefacts); the IAM key in `astra.env` scoped to that bucket.
+- Alarms: instance status checks, Aurora CPU and storage, SES bounces and complaints, and an external
+  uptime check on `/readyz`.
+- Off-host backup of `/etc/astra`, especially `rekor-signing-key.pem` (losing it breaks verification of
+  election audit signatures) and `invoices/payment-details.txt`.
+- Do not replace the instance without migrating `/etc/astra` and `/var/lib/caddy`.
 
-## Environments and state
+## Staging FreeIPA
 
-Environments live under:
-
-- `infra/envs/staging`
-- `infra/envs/prod`
-
-Each environment has its own S3 backend key (separate state) in `backend.tf`.
-
-Assumption: the S3 state bucket and DynamoDB lock table already exist:
-
-- `almalinux-astra-terraform-state`
-- `terraform-locks`
-
-If you need Terraform to create these for a new account, run the one-time bootstrap stack in `infra/bootstrap` first.
-
-## Providing variables (no more -var / prompts)
-
-Each environment is designed to be applied from its folder (e.g. `infra/envs/prod`).
-
-Terraform automatically loads variable values from a `terraform.tfvars` file in the working directory.
-This repo includes per-environment templates you can copy and edit:
-
-- `infra/envs/staging/terraform.tfvars.example`
-- `infra/envs/prod/terraform.tfvars.example`
-
-Workflow:
-
-- Copy `terraform.tfvars.example` to `terraform.tfvars` in the same folder
-- Fill in values (especially secrets like `db_password`)
-- Run Terraform normally; it will pick up the values automatically
-
-Note: `terraform.tfvars` is gitignored (all `*.tfvars` are) to avoid committing secrets.
+The Terraform module and playbook that built a throwaway staging FreeIPA server were removed, along with
+the rest of Terraform; nothing referenced them. For local development use the tinystage FreeIPA VM
+described in `docker-compose.yml` and the repo docs.
 
 ## Systemd + podman layout
 
@@ -77,7 +60,7 @@ clients (`infra/systemd/Caddyfile.j2`):
 
 Browser Sentry events are posted to `/_ci/envelope/`, which Caddy rewrites to
 `/api/<project id>/envelope/` on the DSN's ingest host, without cookies or the visitor's address. The
-host and project id come from the `sentry_dsn` Terraform variable (the same value as `SENTRY_DSN` in
+host and project id come from the `sentry_dsn` Ansible variable (the same value as `SENTRY_DSN` in
 `astra.env`); without it the route does not exist and browser events are lost. Keep the two in sync.
 
 ## Origin exposure
@@ -88,31 +71,30 @@ limits above are the protection at the origin. Port 80 stays open for the ACME H
 `caddy_trusted_proxies` makes Caddy believe `CF-Connecting-IP` only from Cloudflare's published ranges
 (https://www.cloudflare.com/ips-v4 and /ips-v6), so a direct connection cannot choose the client
 address that per-IP throttles use. Cloudflare changes the ranges rarely: compare the lists when
-touching this file, update `caddy_trusted_proxies` in `infra/envs/prod/variables.tf`, and rerun
+touching this file, update `caddy_trusted_proxies` in `infra/ansible/vars.example.yml` and your real vars file, and rerun
 Ansible (the Caddyfile reloads without dropping connections).
 
 ## Ansible provisioning
 
-Terraform launches the EC2 instance and then runs `infra/ansible/astra_ec2.yml` via a local-exec
-provisioner. You must provide the SSH private key path and (optionally) the SSH user in the env
-variables:
+Run the playbook from your machine against the host; `infra/ansible/vars.example.yml` lists every variable:
 
-- `ansible_private_key_path` (required)
-- `ansible_user` (defaults to `ec2-user`)
-- `ansible_known_hosts_path` (defaults to `~/.ssh/known_hosts`; ensure the host key is present)
+```bash
+cd infra/ansible
+ansible-playbook -i '<host>,' -u ec2-user --private-key ~/.ssh/<key> astra_ec2.yml -e @vars.yml
+```
 
 The playbook installs podman, copies the systemd units and Caddyfile, writes `/etc/astra/astra.env`
-(if missing), and installs the deployment scripts under `/usr/local/bin`.
+(if missing), installs the deployment scripts under `/usr/local/bin` and the scheduled-job timers. Env
+changes restart the app instances one at a time (`astra-rolling-restart.sh`); Caddy restarts only when
+its unit or image changes, and Caddyfile changes reload in place. Use `--check --diff` first on a host
+you haven't touched in a while.
 
 ## Environment file updates
 
-On provisioning, Ansible writes/updates `/etc/astra/astra.env` and `/etc/astra/caddy.env` based on the
-Terraform inputs (database endpoint, S3 settings, FreeIPA settings, etc.).
-
-Sensitive values are passed to Ansible via a local-only Terraform `local_sensitive_file` that is
-referenced from `ansible-playbook` using `-e @...json`.
-
-This keeps secrets out of Terraform state output, shell history, and most logs.
+Ansible writes and updates the lines in `/etc/astra/astra.env` and `/etc/astra/caddy.env` for the
+variables you pass (database endpoint, S3 settings, FreeIPA settings, etc.) and leaves the rest alone.
+Keep secrets (`database_password`, `freeipa_service_password`, `secret_key`) out of the repo: pass them
+with `-e`, ansible-vault, or edit the file on the host.
 
 ### Never quote values in `astra.env`
 

@@ -1,0 +1,61 @@
+---
+# Example variables for astra_ec2.yml. Copy outside the repo, fill in, and pass with:
+#   ansible-playbook -i '<host>,' -u ec2-user --private-key ~/.ssh/<key> astra_ec2.yml -e @vars.yml
+#
+# Every variable is optional; unset ones leave the matching line in /etc/astra/astra.env alone.
+# Secrets (database_password, freeipa_service_password, secret_key) belong on the host or in
+# ansible-vault, not in a file in the repo. If secret_key is not set, the playbook generates one.
+
+app_image: ghcr.io/almalinux/astra:latest      # the deploy channel; deploy-prod.sh follows it
+caddy_image: docker.io/library/caddy:2
+
+public_base_url: https://accounts.example.org
+default_from_email: "Astra <noreply@example.org>"
+# Derived from instance metadata when empty.
+allowed_hosts: []
+
+# CIDRs allowed to name the client IP to Caddy: Cloudflare's published ranges
+# (https://www.cloudflare.com/ips-v4 and /ips-v6, fetched 2026-12-13). Refresh them when Cloudflare
+# changes them. Use [] if clients reach Caddy directly.
+caddy_trusted_proxies:
+  - 173.245.48.0/20
+  - 103.21.244.0/22
+  - 103.22.200.0/22
+  - 103.31.4.0/22
+  - 141.101.64.0/18
+  - 108.162.192.0/18
+  - 190.93.240.0/20
+  - 188.114.96.0/20
+  - 197.234.240.0/22
+  - 198.41.128.0/17
+  - 162.158.0.0/15
+  - 104.16.0.0/13
+  - 104.24.0.0/14
+  - 172.64.0.0/13
+  - 131.0.72.0/22
+  - 2400:cb00::/32
+  - 2606:4700::/32
+  - 2803:f800::/32
+  - 2405:b500::/32
+  - 2405:8100::/32
+  - 2a06:98c0::/29
+  - 2c0f:f248::/32
+caddy_redirect_hostnames:
+  - astra.almalinux.org
+# Same value as SENTRY_DSN in astra.env; Caddy forwards browser events to it. Empty disables the tunnel.
+sentry_dsn: ""
+
+database_host: astra.cluster-xxxx.eu-west-1.rds.amazonaws.com
+database_name: astra
+database_user: astra
+
+freeipa_host: ipa.example.org
+freeipa_verify_ssl: true
+freeipa_service_user: bind-astra
+
+s3_bucket_name: astra-prod-media
+s3_region_name: eu-west-1
+
+# Deploys migrate once before the rolling restart; leave startup migrations off.
+django_auto_migrate: false
+django_migrate_retries: 30

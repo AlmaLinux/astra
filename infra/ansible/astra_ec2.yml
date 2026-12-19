@@ -319,7 +319,7 @@
       changed_when: false
       failed_when: false
 
-    - name: Ensure ALLOWED_HOSTS is set from Terraform when provided
+    - name: Ensure ALLOWED_HOSTS is set from provisioning variables when provided
       ansible.builtin.lineinfile:
         path: /etc/astra/astra.env
         regexp: '^ALLOWED_HOSTS='
