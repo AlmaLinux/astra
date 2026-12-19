@@ -69,6 +69,10 @@ describe("ElectionVotePage", () => {
 
     expect(wrapper.text()).toContain("Alice User (alice)");
     expect(wrapper.text()).toContain("Individual member");
+    // The ranking list is named by its "Ranking" label for assistive technology.
+    const rankingList = wrapper.get("#election-ranking-list");
+    expect(rankingList.attributes("role")).toBe("group");
+    expect(wrapper.get(`#${rankingList.attributes("aria-labelledby")}`).text()).toBe("Ranking");
 
     await wrapper.get('button.btn-outline-primary').trigger("click");
     await wrapper.get('#election-credential').setValue("cred-1");

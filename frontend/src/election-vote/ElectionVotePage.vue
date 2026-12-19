@@ -292,8 +292,8 @@ onMounted(async () => {
               </div>
 
               <div class="mb-3">
-                <label class="form-label">Ranking</label>
-                <div id="election-ranking-list" class="mb-2">
+                <span id="election-ranking-label" class="form-label d-block">Ranking</span>
+                <div id="election-ranking-list" class="mb-2" role="group" aria-labelledby="election-ranking-label">
                   <div
                     v-for="(candidate, index) in ranking"
                     :key="candidate.id"
