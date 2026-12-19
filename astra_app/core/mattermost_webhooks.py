@@ -19,6 +19,7 @@ from django.template.smartif import TokenBase
 from django.urls import reverse
 from django.utils import timezone
 
+from core.election_chain import election_genesis_hash
 from core.elections_services import election_vote_url
 from core.membership import PendingRenewal
 from core.membership_dues import effective_dues_usd
@@ -39,7 +40,6 @@ from core.models import (
 from core.public_urls import build_public_absolute_url
 from core.signal_receivers import connect_once, safe_receiver
 from core.signals import CANONICAL_SIGNALS
-from core.tokens import election_genesis_chain_hash
 
 logger = logging.getLogger("core.mattermost_webhooks")
 _URL_RE = re.compile(r"https?://\S+")
@@ -925,7 +925,7 @@ def _election_template_context(event_key: str, kwargs: dict[str, object]) -> dic
     if election is None:
         return {}
 
-    genesis_hash = election_genesis_chain_hash(election.pk)
+    genesis_hash = election_genesis_hash(election=election)
     context: dict[str, object] = {
         "election_id": election.pk,
         "election_genesis_hash": genesis_hash,

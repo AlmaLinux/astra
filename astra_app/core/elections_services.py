@@ -19,6 +19,13 @@ from post_office.models import Email, EmailTemplate
 
 from core import mail_runs
 from core import signals as astra_signals
+from core.election_chain import (
+    CHAIN_VERSION_CONFIG_ANCHOR,
+    CONFIG_MANIFEST_VERSION,
+    config_manifest_sha256,
+    election_genesis_hash,
+    election_root_metadata,
+)
 from core.election_nominators import parse_nominator_identifier
 from core.elections_eligibility import (
     CandidateValidationResult,
@@ -26,12 +33,13 @@ from core.elections_eligibility import (
     eligible_voters_from_memberships,
     validate_candidates_for_election,
 )
-from core.elections_meek import MEEK_MAX_SEATS
+from core.elections_meek import MEEK_DEFAULT_EPSILON, MEEK_DEFAULT_MAX_ITERATIONS, MEEK_MAX_SEATS
 from core.elections_timestamping import (
     attempt_attestation,
     attestation_configured,
     get_public_payload,
     schedule_attestation,
+    signer_public_key_pem,
 )
 from core.email_context import (
     election_committee_email_context,
@@ -57,7 +65,7 @@ from core.public_urls import build_public_absolute_url
 from core.rate_limit import clear_rate_limit
 from core.signals import send_on_commit
 from core.templated_email import MailPriority, queue_composed_email, queue_templated_email
-from core.tokens import election_chain_next_hash, election_genesis_chain_hash
+from core.tokens import election_chain_next_hash
 
 ELECTION_TALLY_ALGORITHM_NAME = "Meek STV (High-Precision Variant)"
 # 2.0: exact fit and elimination respect exclusion group caps (083); reference Meek quota and
@@ -178,9 +186,59 @@ def candidate_username_by_id_map(candidates: Iterable[Candidate]) -> dict[int, s
     return {int(c.id): c.freeipa_username for c in candidates if c.freeipa_username}
 
 
+def build_config_manifest(*, election: Election) -> dict[str, object]:
+    """The count configuration an election's chain is anchored to.
+
+    Committed in the attested ``election_started`` entry (so the DB alone cannot change it
+    afterwards) and stored on the election; the exports read it back from there. Deliberately
+    left out: the name, description and url (editable after the start, so a binding commitment to
+    them would go stale) and everything that does not decide the count (dates, nominators).
+    """
+    return {
+        "version": CONFIG_MANIFEST_VERSION,
+        "election_id": election.id,
+        "number_of_seats": election.number_of_seats,
+        "quorum": election.quorum,
+        "tally_rule": {
+            "algorithm": ELECTION_TALLY_ALGORITHM_NAME,
+            "algorithm_version": ELECTION_TALLY_ALGORITHM_VERSION,
+            "specification": ELECTION_TALLY_ALGORITHM_SPEC_DOC,
+            "epsilon": str(MEEK_DEFAULT_EPSILON),
+            "max_iterations": MEEK_DEFAULT_MAX_ITERATIONS,
+        },
+        "candidates": [
+            {"id": candidate.id, "freeipa_username": candidate.freeipa_username, "tiebreak_uuid": str(candidate.tiebreak_uuid)}
+            for candidate in Candidate.objects.filter(election=election).order_by("id")
+        ],
+        "exclusion_groups": election_exclusion_groups(election=election),
+    }
+
+
+def election_count_config(*, election: Election) -> dict[str, object]:
+    """The seats, quorum, candidates and exclusion groups the exports publish.
+
+    A version 2 election reads them from its stored manifest, so the exports show what the
+    chain was anchored to rather than whatever the rows say now. The earlier ones read the rows.
+    """
+    if election.chain_version == CHAIN_VERSION_CONFIG_ANCHOR:
+        return election.config_manifest
+    return {
+        "number_of_seats": election.number_of_seats,
+        "quorum": election.quorum,
+        "candidates": [
+            {"id": candidate.id, "freeipa_username": candidate.freeipa_username}
+            for candidate in Candidate.objects.filter(election=election).order_by("id")
+        ],
+        "exclusion_groups": election_exclusion_groups(election=election),
+    }
+
+
 def build_public_ballots_export(*, election: Election) -> dict[str, object]:
-    candidates = Candidate.objects.filter(election=election).only("id", "freeipa_username")
-    candidate_name_by_id = candidate_username_by_id_map(candidates)
+    candidate_name_by_id = {
+        candidate["id"]: candidate["freeipa_username"]
+        for candidate in election_count_config(election=election)["candidates"]
+        if candidate["freeipa_username"]
+    }
 
     ballots_qs = (
         Ballot.objects.filter(election=election)
@@ -223,12 +281,13 @@ def build_public_ballots_export(*, election: Election) -> dict[str, object]:
             }
         )
 
-    last_chain_hash = ballots_qs.values_list("chain_hash", flat=True).last()
-    chain_head = str(last_chain_hash or election_genesis_chain_hash(election.id))
-
     return {
+        **election_root_metadata(
+            election=election,
+            chain_head=Ballot.objects.latest_chain_head_hash_for_election(election=election),
+            published_at=timezone.now(),
+        ),
         "ballots": ballots_payload,
-        "chain_head": chain_head,
     }
 
 
@@ -300,16 +359,28 @@ def build_public_audit_export(*, election: Election) -> dict[str, object]:
         if isinstance(algo, dict):
             algorithm = algo
 
+    count_config = election_count_config(election=election)
+    election_payload: dict[str, object] = {
+        # Attestation digests (message version 2) are bound to this id.
+        "id": election.id,
+        "number_of_seats": count_config["number_of_seats"],
+        "quorum": count_config["quorum"],
+        "exclusion_groups": count_config["exclusion_groups"],
+    }
+    if election.chain_version == CHAIN_VERSION_CONFIG_ANCHOR:
+        # The verifier recomputes the digest and compares both with the attested election_started entry.
+        election_payload["config_manifest"] = election.config_manifest
+        election_payload["config_manifest_sha256"] = config_manifest_sha256(election.config_manifest)
+
     return {
+        **election_root_metadata(
+            election=election,
+            chain_head=Ballot.objects.latest_chain_head_hash_for_election(election=election),
+            published_at=timezone.now(),
+        ),
         "algorithm": algorithm,
         # The count inputs that are not derivable from the audit log, so a third party can rerun the tally.
-        "election": {
-            # Attestation digests (message version 2) are bound to this id.
-            "id": election.id,
-            "number_of_seats": election.number_of_seats,
-            "quorum": election.quorum,
-            "exclusion_groups": election_exclusion_groups(election=election),
-        },
+        "election": election_payload,
         "audit_log": audit_log,
     }
 
@@ -644,8 +715,7 @@ def submit_ballot(*, election: Election, credential_public_id: str, ranking: lis
     )
 
     last_chain_hash = Ballot.objects.latest_chain_head_hash_for_election(election=election)
-    genesis_hash = election_genesis_chain_hash(election.id)
-    previous_chain_hash = str(last_chain_hash or genesis_hash)
+    previous_chain_hash = str(last_chain_hash or election_genesis_hash(election=election))
     chain_hash = election_chain_next_hash(previous_chain_hash=previous_chain_hash, ballot_hash=ballot_hash)
 
     current = (
@@ -1036,8 +1106,7 @@ def close_election(
 
             ended_at = timezone.now()
             last_chain_hash = Ballot.objects.latest_chain_head_hash_for_election(election=election)
-            genesis_hash = election_genesis_chain_hash(election.id)
-            chain_head = str(last_chain_hash or genesis_hash)
+            chain_head = str(last_chain_hash or election_genesis_hash(election=election))
 
             election.status = Election.Status.closed
             if scheduled_for is None:
@@ -1256,6 +1325,13 @@ def open_election_for_start(*, election_id: int, scheduled: bool = True, actor: 
         # Written while the row is still a draft: once it is open, start_datetime is frozen.
         # The queryset update keeps the in-memory (old) start for the credential issuance below.
         Election.objects.filter(pk=election.pk).update(start_datetime=now)
+    # The chain root is fixed here, under the row lock and before the row stops being a draft; both
+    # fields are frozen from then on. A queryset update, because the credential step below flips the row.
+    election.chain_version = CHAIN_VERSION_CONFIG_ANCHOR
+    election.config_manifest = build_config_manifest(election=election)
+    Election.objects.filter(pk=election.pk).update(
+        chain_version=election.chain_version, config_manifest=election.config_manifest
+    )
     credentials = issue_credentials_at_start_transition_for_scheduled_election(election=election)
     if not scheduled:
         election.start_datetime = now
@@ -1429,7 +1505,11 @@ def record_election_started(
     """
     payload: dict[str, object] = {
         "eligible_voters": eligible_voters,
-        "genesis_chain_hash": election_genesis_chain_hash(election.id),
+        "genesis_chain_hash": election_genesis_hash(election=election),
+        "chain_version": election.chain_version,
+        # What the genesis hash commits to; the attestation therefore commits to it too.
+        "config_manifest": election.config_manifest,
+        "config_manifest_sha256": config_manifest_sha256(election.config_manifest),
         "candidates": [
             {"id": candidate.id, "freeipa_username": candidate.freeipa_username, "tiebreak_uuid": str(candidate.tiebreak_uuid)}
             for candidate in Candidate.objects.filter(election=election).only("id", "freeipa_username", "tiebreak_uuid")
@@ -1439,6 +1519,16 @@ def record_election_started(
         "scheduled_for": election.start_datetime.isoformat() if scheduled else None,
         "transitioned_at": opened_at.isoformat(),
     }
+    if attestation_configured():
+        # Commits the signer in the attested message; an unreadable key must not block the start.
+        try:
+            payload["rekor_signer_public_key"] = signer_public_key_pem()
+        except Exception:
+            logger.exception(
+                "Rekor signer key unreadable; election_id=%s starts without it",
+                election.id,
+                extra=current_exception_log_fields(),
+            )
 
     audit_entry = AuditLogEntry.objects.create(
         election=election,
@@ -1547,7 +1637,7 @@ def issue_credentials_at_start_transition_for_scheduled_election(*, election: El
 
 
 def tally_election(*, election: Election, actor: str | None = None) -> dict[str, object]:
-    from core.elections_meek import MEEK_DEFAULT_EPSILON, MEEK_DEFAULT_MAX_ITERATIONS, tally_meek
+    from core.elections_meek import tally_meek
 
     try:
         with transaction.atomic():

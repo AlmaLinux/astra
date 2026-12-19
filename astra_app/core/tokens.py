@@ -132,6 +132,16 @@ def election_genesis_chain_hash(election_id: int) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def election_chain_anchor_hash(*, election_id: int, config_manifest_sha256: str) -> str:
+    """Genesis hash of a version 2 chain: it commits to the election's count configuration.
+
+    A ballot chain that starts here can only be verified against the manifest it was derived from,
+    so a different candidate list or seat count means a different chain. Must match
+    ``compute_anchor_genesis_hash`` in ``static/verify-ballot-chain.py``.
+    """
+    return hashlib.sha256(f"election-v2:{election_id}:{config_manifest_sha256}".encode()).hexdigest()
+
+
 def election_chain_next_hash(*, previous_chain_hash: str, ballot_hash: str) -> str:
     """
     Compute the next chain hash by linking the ballot to the previous chain.

@@ -1371,6 +1371,12 @@ class Election(models.Model):
         blank=True,
         default="",
     )
+
+    # How the ballot chain starts (core.election_chain). Version 1, the default, is the pre-manifest
+    # rule. The start sets version 2 together with the manifest the chain is anchored to.
+    chain_version = models.PositiveSmallIntegerField(default=1)
+    config_manifest = models.JSONField(blank=True, default=dict)
+
     artifacts_generated_at = models.DateTimeField(blank=True, null=True)
 
     # Per-election voting credential email configuration.
@@ -1404,6 +1410,8 @@ class Election(models.Model):
         "voting_email_subject",
         "voting_email_html",
         "voting_email_text",
+        "chain_version",
+        "config_manifest",
     )
 
     class Meta:

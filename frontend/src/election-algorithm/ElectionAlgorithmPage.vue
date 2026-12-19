@@ -63,8 +63,9 @@ defineProps<{
             <p><strong>2) Verify the published ballots export is tamper-evident</strong></p>
             <ul>
               <li>The public ballots export contains hashes for each ballot and a chain hash that links ballots together.</li>
-              <li>Because each ballot's chain hash depends on the previous ballot's chain hash, modifying or removing a ballot breaks the chain.</li>
-              <li>The export also includes a per-election genesis hash that prevents mixing ballots from different elections.</li>
+              <li>Each ballot's chain hash depends on the previous ballot's chain hash. The chain head is attested when the election closes (and at daily checkpoints while it is open), so changing a ballot hash or removing a ballot after that point changes the head and is detectable.</li>
+              <li>The chain does not cover a ballot's stored ranking, weight or counted status. Each voter checks their own row by running verify-ballot-chain.py with their own ranking.</li>
+              <li>Elections started with a configuration manifest begin their chain at a hash derived from that manifest (seats, quorum, candidates, exclusion groups), which is attested when the election starts. Both public files state which election and chain they belong to.</li>
             </ul>
 
             <p><strong>3) Verify the published audit log and recount</strong></p>
@@ -76,12 +77,16 @@ defineProps<{
             <h4>Independent verification tools</h4>
             <p>For maximum transparency, you can download and run these verification scripts locally:</p>
             <ul>
-              <li><a :href="bootstrap.verifyBallotHashUrl">verify-ballot-hash.py</a>: Verify your ballot hash matches your voting intent (uses values from your receipt)</li>
-              <li><a :href="bootstrap.verifyBallotChainUrl">verify-ballot-chain.py</a>: Verify the complete ballot chain is unbroken and includes your ballot</li>
-              <li><a :href="bootstrap.verifyAuditLogUrl">verify-audit-log.py</a>: Verify Rekor transparency log attestations in the public audit log (offline digest check; optional online Rekor query)</li>
+              <li><a :href="bootstrap.verifyBallotHashUrl">verify-ballot-hash.py</a>: Check that your receipt details are consistent (recomputes the hash printed on your receipt)</li>
+              <li><a :href="bootstrap.verifyBallotChainUrl">verify-ballot-chain.py</a>: Verify the ballot chain against the attested start and close, and check your own ballot's stored ranking and weight</li>
+              <li><a :href="bootstrap.verifyAuditLogUrl">verify-audit-log.py</a>: Verify Rekor transparency log attestations in the public audit log (queries Rekor and checks the signing key)</li>
             </ul>
             <p>
-              These scripts run locally on your computer and use the same algorithms as the election system. By default they do not contact any server; <code>verify-audit-log.py</code> can optionally query Rekor online when you set <code>verify_rekor_online = True</code>.
+              These scripts run locally on your computer and use the same algorithms as the election system. Only <code>verify-audit-log.py</code> contacts a server (Rekor); you can set <code>verify_rekor_online = False</code> to skip that, but the result is then only a local consistency check.
+            </p>
+            <p>
+              A script served by the site it audits proves little: get the scripts from the project repository and compare their SHA-256 with the one listed in the
+              <a :href="bootstrap.runbookUrl" target="_blank" rel="noopener noreferrer">runbook</a>.
             </p>
 
             <h4>What makes it trustworthy</h4>

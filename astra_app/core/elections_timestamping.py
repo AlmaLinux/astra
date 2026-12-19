@@ -42,8 +42,15 @@ def get_public_payload(entry: AuditLogEntry) -> Any:
     if isinstance(payload, dict):
         if entry.event_type == "election_started":
             public_payload: dict[str, object] = {}
-            if "genesis_chain_hash" in payload:
-                public_payload["genesis_chain_hash"] = payload["genesis_chain_hash"]
+            for key in (
+                "genesis_chain_hash",
+                "chain_version",
+                "config_manifest",
+                "config_manifest_sha256",
+                "rekor_signer_public_key",
+            ):
+                if key in payload:
+                    public_payload[key] = payload[key]
             candidates = payload.get("candidates")
             if isinstance(candidates, list):
                 public_payload["candidates"] = [
@@ -102,6 +109,22 @@ def _load_private_key() -> ec.EllipticCurvePrivateKey:
     return loaded_key
 
 
+def _public_key_pem(private_key: ec.EllipticCurvePrivateKey) -> bytes:
+    return private_key.public_key().public_bytes(
+        serialization.Encoding.PEM,
+        serialization.PublicFormat.SubjectPublicKeyInfo,
+    )
+
+
+def signer_public_key_pem() -> str:
+    """The key Rekor entries are signed with, for the attested ``election_started`` payload.
+
+    Verifiers compare the key of each Rekor entry with it and with the fingerprint published
+    in the repository, so a different key (anyone can create a valid Rekor entry) is rejected.
+    """
+    return _public_key_pem(_load_private_key()).decode("ascii")
+
+
 def _extract_conflict_uuid(response: requests.Response) -> str:
     location = str(response.headers.get("Location") or "").strip()
     if location:
@@ -135,10 +158,7 @@ def _attest_entry(entry: AuditLogEntry) -> None:
     private_key = _load_private_key()
     signature_der_bytes = private_key.sign(canonical_bytes, ec.ECDSA(hashes.SHA256()))
     # Rekor hashedrekord requires base64(PEM), not base64(DER), for the public key.
-    pubkey_pem_bytes = private_key.public_key().public_bytes(
-        serialization.Encoding.PEM,
-        serialization.PublicFormat.SubjectPublicKeyInfo,
-    )
+    pubkey_pem_bytes = _public_key_pem(private_key)
 
     payload: dict[str, object] = {
         "apiVersion": "0.0.1",

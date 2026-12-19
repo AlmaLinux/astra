@@ -2425,8 +2425,15 @@ class ElectionAdmin(admin.ModelAdmin):
         "close_elections_action",
         "tally_elections_action",
     )
-    # Results and artefacts are written by the tally, never by hand.
-    readonly_fields = ("status", "tally_result", "public_ballots_file", "artifacts_generated_at")
+    # Results, artefacts and the chain root are written by the lifecycle code, never by hand.
+    readonly_fields = (
+        "status",
+        "tally_result",
+        "public_ballots_file",
+        "artifacts_generated_at",
+        "chain_version",
+        "config_manifest",
+    )
 
     # What voters see; changing it cannot move the count. The Vue editor only opens drafts,
     # so the admin is the only place to fix these on a started election.

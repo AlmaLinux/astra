@@ -4,9 +4,9 @@ Verify your ballot hash (local check)
 
 Copy the values from your vote receipt email into the variables below. This script
 re-computes the ballot hash and compares it to the hash shown on your receipt.
-A match means the receipt details you entered produce the same hash the system recorded.
-
-For inclusion in the public ballot chain, run verify-ballot-chain.py.
+A match means the receipt details you entered produce the same hash printed on your receipt, i.e. the receipt
+is internally consistent. It does not show what the server stored or counted: for that, run
+verify-ballot-chain.py (inclusion in the chain, and your stored ranking and weight).
 This script runs locally and does not contact the election server.
 
 Algorithm: SHA-256 hash of JSON payload (same as astra_app/core/models.py Ballot.compute_hash)
@@ -65,9 +65,19 @@ def compute_ballot_hash(
     data = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     return hashlib.sha256(data).hexdigest()
 
-ranking = [candidate_ids_by_username[x.strip()] for x in ranking.split(',')]
+
+def ranking_ids(*, ranking: str, candidate_ids_by_username: dict[str, int]) -> list[int]:
+    """Candidate ids for a comma-separated list of usernames; a clear error for a name that is not a candidate."""
+    ids: list[int] = []
+    for username in (name.strip() for name in ranking.split(",")):
+        if username not in candidate_ids_by_username:
+            raise SystemExit(f"unknown candidate username {username!r}: check the spelling against the mapping above")
+        ids.append(candidate_ids_by_username[username])
+    return ids
+
 
 if __name__ == "__main__":
+    ranking = ranking_ids(ranking=ranking, candidate_ids_by_username=candidate_ids_by_username)
     if not isinstance(election_id, int) or election_id <= 0:
         raise SystemExit("election_id must be a positive integer")
     if not str(voting_credential or "").strip():

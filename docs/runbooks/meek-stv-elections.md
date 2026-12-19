@@ -24,15 +24,16 @@ Starting an election calls `election_start_api` (`/api/v1/elections/<id>/start`)
 - Refuses to start (listing every reason, with no credentials issued) if the definition could not be tallied: the end date is not in the future, there are more than 10,000 seats, or an exclusion group's maximum is higher than the number of seats. The editor also rejects the group maximum when saving.
 - Sets `start_datetime` to `timezone.now()`.
 - Sets `status = open`.
+- Builds the config manifest (see "Config manifest and chain version" in section 5), stores it on the election with `chain_version = 2`, and derives the chain's genesis hash from it.
 - Issues voting credentials.
-- In the same transaction, writes a public `election_started` audit event that includes `genesis_chain_hash` and attests it to Rekor, and records the start mail run that owes every voter a credential email. The runner can only see that run after the commit, so the start is recorded and attested before any credential email is queued.[^fn7] The attestation is best effort: a Rekor outage never blocks the start (the attempt is bounded by `ELECTION_REKOR_TIMEOUT_SECONDS` x (`ELECTION_REKOR_RETRY_COUNT` + 1) and runs inside the start request), and the hourly sweep retries it (see "Rekor Transparency Log Attestation"). If Rekor is not configured, the start also writes a public `rekor_attestation_disabled` entry and logs a warning.
+- In the same transaction, writes a public `election_started` audit event that includes `genesis_chain_hash`, the config manifest and its digest, `chain_version` and the Rekor signer public key, and attests it to Rekor, and records the start mail run that owes every voter a credential email. The runner can only see that run after the commit, so the start is recorded and attested before any credential email is queued.[^fn7] The attestation is best effort: a Rekor outage never blocks the start (the attempt is bounded by `ELECTION_REKOR_TIMEOUT_SECONDS` x (`ELECTION_REKOR_RETRY_COUNT` + 1) and runs inside the start request), and the hourly sweep retries it (see "Rekor Transparency Log Attestation"). If Rekor is not configured, the start also writes a public `rekor_attestation_disabled` entry and logs a warning.
 - When the start mail run has handled every voter, the runner records the delivery counts (`eligible_voters`, `emailed`, `skipped`, `failures`) in a private `election_credentials_delivered` entry and announces the open election.
 
 #### Immutability after start
 
 Once an election leaves `draft`, everything that decides the count or the electorate is frozen in the models themselves, so it holds for the Django admin and any other caller, not just the Vue editor:
 
-- `Election`: `start_datetime`, `number_of_seats`, `quorum`, `eligible_group_cn`, the `voting_email_*` snapshot and the status (it cannot go back to `draft`) refuse changes; `delete()` is refused (the UI soft-deletes with `status = deleted`). `end_datetime`, the auto flags and the tally and artifact fields stay writable because the lifecycle code writes them; the admin shows them read-only.
+- `Election`: `start_datetime`, `number_of_seats`, `quorum`, `eligible_group_cn`, the `voting_email_*` snapshot, `chain_version`, `config_manifest` and the status (it cannot go back to `draft`) refuse changes; `delete()` is refused (the UI soft-deletes with `status = deleted`). `end_datetime`, the auto flags and the tally and artifact fields stay writable because the lifecycle code writes them; the admin shows them read-only.
 - `Candidate`: no adds, deletes, or changes to `freeipa_username`, `nominated_by`, `tiebreak_uuid` or `election`. `description` and `url` stay editable.
 - `ExclusionGroup` and `ExclusionGroupCandidate`: no adds, changes or deletes, including through the `candidates` M2M manager.
 
@@ -144,23 +145,39 @@ Credential rows are created in random (CSPRNG-shuffled) order, so their `id` and
 
 ## 5. Ballot Chain Integrity
 
-Genesis chain hash is election-specific, preventing cross-election chain splicing from a shared genesis. The exact preimage string hashed (UTF-8) is:
+Genesis chain hash is election-specific, preventing cross-election chain splicing from a shared genesis. `Election.chain_version` says which rule an election uses (`core.election_chain.election_genesis_hash` applies it):
 
-- `f"election:{election_id}. alex estuvo aquí, dejándose el alma."`
-
-and the genesis hash is `sha256(preimage_bytes).hexdigest()`.[^fn41]
+- **Version 1** (every election started before the config manifest existed; also the model default, so elections created directly in tests or by `elections_reset` use it). The exact preimage string hashed (UTF-8) is `f"election:{election_id}. alex estuvo aquí, dejándose el alma."` and the genesis hash is `sha256(preimage_bytes).hexdigest()`.[^fn41] Past elections keep verifying under this rule: it is never removed.
+- **Version 2** (`chain_root_kind = "config_anchor_v2"`; every election started by `open_election_for_start` since the manifest was added). The genesis hash is `sha256(f"election-v2:{election_id}:{config_manifest_sha256}")`, so the chain starts at a commitment to the count configuration.
 
 Next chain hash is `sha256(f"{previous_chain_hash}:{ballot_hash}")`.[^fn42]
 
-`public-ballots.json` includes per-ballot `ballot_hash`, `previous_chain_hash`, `chain_hash`, `is_counted`, `superseded_by`, and export-level `chain_head`.[^fn43]
+#### Config manifest and chain version
 
-At close, Astra also records `chain_head` in public close event payload.[^fn44]
+At start the manifest is built (`elections_services.build_config_manifest`), stored on `Election.config_manifest` (frozen from then on) and written in full, with `config_manifest_sha256` (SHA-256 of its JSON with `sort_keys=True`, `separators=(",", ":")`), into the `election_started` payload, which is attested to Rekor. It holds: `version`, `election_id`, `number_of_seats`, `quorum`, `tally_rule` (algorithm name and version, specification, `epsilon`, `max_iterations`), `candidates` (`id`, `freeipa_username`, `tiebreak_uuid`) and `exclusion_groups` (`public_id`, `name`, `max_elected`, `candidate_ids`).
 
-The published verification scripts implement local checks:
+Deliberately not in it:
 
-- `verify-ballot-hash.py`: recomputes ballot hash from receipt inputs with the same payload and SHA-256 method as model code.[^fn45]
-- `verify-ballot-chain.py`: reconstructs chain from genesis, verifies per-row hash links, and fails on fork, cycle, disconnected graph, missing genesis linkage, or head mismatch.[^fn46]
-- `verify-audit-log.py`: verifies Rekor transparency-log attestations in `public-audit.json`, recomputing canonical event digests and (optionally) querying each Rekor entry URL online.[^fn103]
+- The election `name`, `description` and `url`, and the candidates' `description` and `url`. They stay editable after the start (so voters can see corrections), and a binding commitment to values that may legitimately change would go stale. They never affect the count.
+- `nominated_by`, dates and the eligibility group: they do not decide the count, and nominators are not otherwise published.
+
+Only a database writer could change the stored manifest, and doing so changes its digest, so the genesis hash no longer matches the attested one.
+
+#### Public exports
+
+Both `public-ballots.json` and `public-audit.json` start with the same root metadata so a verifier can reject a pair that mixes elections or snapshots: `election_id`, `chain_version`, `chain_root_kind`, `genesis_hash`, `chain_head` and `published_at` (UTC, when this copy was built; the stored ballots file is built once, at close). For version 2 the `election` object in `public-audit.json` also carries `config_manifest` and `config_manifest_sha256`, and the seats, quorum and exclusion groups in it, like the candidate usernames in each ballot's `ranking`, are read from the stored manifest rather than from live rows (older elections read the rows). The exports expose nothing that links a voter to a ballot, and the live chain head (which would show when a ballot was cast) is public only in the exports of a finished election; while voting is open only the daily checkpoints show it.
+
+`public-ballots.json` includes per-ballot `ranking`, `weight`, `ballot_hash`, `previous_chain_hash`, `chain_hash`, `is_counted` and `superseded_by`.[^fn43] At close, Astra also records `chain_head` in the public close event payload.[^fn44]
+
+The two files are one logical publication: the stored ballots file lives at a stable URL and can be cached or mirrored separately from the audit export, so a verifier must run `verify-ballot-chain.py` with both files from the same download.
+
+#### Verification scripts
+
+Get them from the repository (the site being audited could serve altered scripts) and compare the SHA-256 with the value in the release notes of the release you deploy (`sha256sum astra_app/core/static/verify-*.py` at that tag). Python 3.9 or later, standard library only.
+
+- `verify-ballot-hash.py`: recomputes the ballot hash from receipt inputs with the same payload and SHA-256 method as model code. It shows only that the receipt is internally consistent, not what the server stored.[^fn45]
+- `verify-ballot-chain.py` (needs `public-ballots.json` and `public-audit.json`):[^fn46] reconstructs the chain from genesis, verifies per-row hash links and fails on fork, cycle, disconnected graph, missing genesis linkage or head mismatch; requires the genesis hash to be the one in the `election_started` payload (for version 2: derived from the manifest, whose digest must match the payload and the manifest in the audit file; a version 2 election cannot be presented as version 1); requires the head to equal the `election_closed` head and every `chain_head_checkpoint` head to lie on the chain, in order; rejects a pair of files from different elections, chain versions or snapshots; and checks your own row (receipt found, previous ledger hash equal to your receipt's, not superseded, `ranking` and `weight` equal to the `my_ranking` / `my_weight` you enter). Exit codes: 0 all passed, 1 a check failed, 3 receipt not found, 4 nothing failed but something was not checked (no audit file, or no ranking entered).
+- `verify-audit-log.py`: see "Rekor Transparency Log Attestation".[^fn103]
 
 ## 6. Quorum Rules
 
@@ -301,7 +318,7 @@ Voters can independently verify:
 
 1. Receipt hash recomputation with `verify-ballot-hash.py`.
 2. Inclusion and chain consistency with `verify-ballot-chain.py` against published ballots + chain head.[^fn72]
-3. Rekor attestation digest verification with `verify-audit-log.py` against `public-audit.json`.[^fn103]
+3. Rekor attestation verification with `verify-audit-log.py` against `public-audit.json`: digests, the signer key and the log entries (see "The signer key").[^fn103]
 
 ### Rekor Transparency Log Attestation
 
@@ -324,15 +341,24 @@ What this does not guarantee:
 - It does not prove completeness of all election events.
 - It does not prevent Astra from choosing which events to publish.
 
+#### The signer key
+
+Anyone can create a valid Rekor entry with their own key, so an entry only means something when it was signed by Astra's key. The key is made known out of band from the audited site in three ways:
+
+- The attested `election_started` payload carries it (`rekor_signer_public_key`, PEM), so the signed start message commits to it and every later entry of that election must use the same key. This alone is circular (the key vouches for itself), hence:
+- The expected fingerprint is published here and embedded in `verify-audit-log.py` (`TRUSTED_SIGNER_SHA256`). The fingerprint is the SHA-256 of the key's DER SubjectPublicKeyInfo: `openssl pkey -pubin -in rekor-signing-key.pub -outform DER | sha256sum` (derive the public key with `openssl pkey -in rekor-signing-key.pem -pubout`). Production fingerprint: **to be filled in by the maintainers from `/etc/astra/rekor-signing-key.pem`; it was recorded as beginning `036c59f9` on 2026-12-18.** The development key (`99f3b7b9...`) must never be listed as the production expectation. While `TRUSTED_SIGNER_SHA256` is empty, `verify-audit-log.py` can reach at best `untrusted_local_only`. On a key rotation, add the new fingerprint to the tuple and keep the old one for elections already attested.
+
 Verification approaches:
-- Lightweight check: run `verify-audit-log.py` to recompute each canonical event digest and compare to `timestamping.message_digest_hex` (offline, no network required unless `verify_rekor_online = True`).
-- Strong normative check: run `rekor-cli verify --uuid <uuid>` to validate Rekor inclusion proof and signed entry timestamp.
+- Script check: `verify-audit-log.py` recomputes each canonical event digest, requires `election_started` and `election_closed` to be attested, and (online, the default) fetches each entry from an https URL on an allow-listed Rekor host (`rekor.sigstore.dev`; redirects are refused), requires the logged hash to equal the digest and the entry's public key to be the pinned one and the one committed in `election_started`. Any failed fetch, missing URL or mismatch is a failure. Results: `valid` (exit 0), `invalid` (exit 1) and `untrusted_local_only` (exit 4: offline run, or no key pinned). It does not verify Rekor's signatures or inclusion proofs, to stay standard-library only.
+- Full verification (signature and inclusion proof), per entry: `rekor-cli verify --uuid <uuid>` checks the inclusion proof and signed entry timestamp. To check the signature over the message itself, rebuild the canonical message (below) into a file, take the base64 `spec.signature.content` from `rekor-cli get --uuid <uuid> --format json` (decode it into a file) and the key from `rekor_signer_public_key`, then run `rekor-cli verify --artifact message.json --signature message.sig --public-key signer.pub --pki-format x509`, or `openssl dgst -sha256 -verify signer.pub -signature message.sig message.json`. These commands are not exercised by the repository's tests.
 - Entry inspection: run `rekor-cli get --uuid=<uuid>` or open `timestamping.rekor_entry_url`.
+- Checkpoints: `verify-ballot-chain.py` checks that every attested `chain_head_checkpoint` head is on the ballot chain, in order.
 
 Canonical message for digest recomputation is (`timestamping.canonical_message_version` says which):
 - Version 2 (current): `{"election_id": <election.id from public-audit.json>, "event_type": <event_type>, "payload": <exported_payload>}`. The election id stops an attestation of one election being presented as another's.
 - Version 1 (entries attested before version 2): `{"event_type": <event_type>, "payload": <exported_payload>}`.
 - Serialized as JSON with `sort_keys=True`, `separators=(",", ":")`, UTF-8 encoded, then SHA-256 hashed. `verify-audit-log.py` handles both versions.
+- The `election_started` payload of a version 2 election includes `genesis_chain_hash`, `chain_version`, `config_manifest`, `config_manifest_sha256` and (when attestation is configured and the key is readable) `rekor_signer_public_key`, so the attestation commits to the count configuration, the chain origin and the signer.
 
 ## 10. Key Settings Reference
 
@@ -413,7 +439,7 @@ Ballots in the published export appear in submission order, which is also chain 
 - The `public-ballots.json` export includes **all** ballots—including superseded (re-voted) and un-counted ones—marked via the `is_counted` field. The chain is not limited to final counted ballots.[^fn43]
 - The ballot-verify endpoint intentionally does not reveal ranking, voter IP addresses, or precise timestamps; it exposes only a submission date. This is a deliberate privacy guardrail.[^fn71]
 - Rate-limit scoping: vote submission is scoped per (election, username); ballot verification is scoped per client IP address.[^fn50][^fn71]
-- Empty-election chain head: if no ballots are cast, the chain head equals the election genesis hash. Independent verifiers should account for this case when no ballot rows are present.[^fn41]
+- Empty-election chain head: if no ballots are cast, the chain head equals the election genesis hash (for version 2, the manifest-derived one). Independent verifiers should account for this case when no ballot rows are present.[^fn41]
 - Quorum and closure: the election model's `quorum` help text implies quorum affects whether an election can be concluded, but `close_election` does not block when quorum is unmet. Quorum is informational/tracked, and extension is a separate explicit action. `quorum_reached` is not in `public-audit.json`; auditors compute participation from the published ballots and the election's quorum setting.[^fn49][^fn51]
 
 [^fn1]: https://github.com/AlmaLinux/astra/blob/bd07b766/astra_app/core/elections_services.py#L39

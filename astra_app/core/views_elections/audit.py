@@ -44,7 +44,10 @@ def _finished_election(election_id: int, *, fields: list[str] | None = None) -> 
 @require_GET
 @cache_control(public=True, max_age=_PUBLIC_EXPORT_MAX_AGE_SECONDS)
 def election_public_ballots(request, election_id: int):
-    election = _finished_election(election_id, fields=["id", "status", "public_ballots_file"])
+    election = _finished_election(
+        election_id,
+        fields=["id", "status", "public_ballots_file", "chain_version", "config_manifest", "number_of_seats", "quorum"],
+    )
 
     if election.public_ballots_file:
         return redirect(election.public_ballots_file.url)
@@ -62,7 +65,8 @@ def election_public_ballots(request, election_id: int):
 @cache_control(public=True, max_age=_PUBLIC_EXPORT_MAX_AGE_SECONDS)
 def election_public_audit(request, election_id: int):
     election = _finished_election(
-        election_id, fields=["id", "status", "number_of_seats", "quorum", "tally_result"]
+        election_id,
+        fields=["id", "status", "number_of_seats", "quorum", "tally_result", "chain_version", "config_manifest"],
     )
     return JsonResponse(elections_services.cached_public_audit_export(election=election))
 

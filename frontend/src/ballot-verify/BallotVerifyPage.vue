@@ -151,7 +151,10 @@ function hasPublicVerification(electionStatus: string): boolean {
                     <p v-if="result.is_superseded">
                       This ballot was replaced by a later submission from the same voter and was not included in the final tally.
                     </p>
-                    <p v-else>This ballot was included in the final tally.</p>
+                    <p v-else>
+                      The server reports this ballot as counted in the final tally. This page cannot prove that: to check the stored
+                      ranking and weight yourself, run verify-ballot-chain.py with your own ranking.
+                    </p>
                   </template>
 
                   <template v-if="result.election && hasPublicVerification(result.election_status)">

@@ -1,39 +1,73 @@
 #!/usr/bin/env python3
 """
-Verify Rekor transparency-log attestations in public-audit.json (local + optional online check)
+Verify the Rekor attestations in public-audit.json.
 
-This script verifies that events in public-audit.json that carry a Rekor attestation
-have correct canonical message digests and (optionally) that the logged Rekor entries
-exist and match.
+Get this script from the repository (https://github.com/AlmaLinux/astra, astra_app/core/static/), not from
+the site whose election you are auditing, and compare its SHA-256 with the one in docs/runbooks/meek-stv-elections.md.
 
-Two verification modes:
-  Offline (always):  recompute the canonical SHA-256 digest from the exported event
-                     data and compare it to timestamping.message_digest_hex.
-  Online (optional): fetch each rekor_entry_url to confirm the entry exists in the
-                     Rekor log and that the logged hash matches.
+What it checks, for every attested event:
+  1. The canonical message recomputed from the exported event hashes to the digest in the export
+     (the message includes the election id, so an attestation cannot be moved to another election).
+  2. Online: the Rekor entry named by the export exists on an allow-listed HTTPS Rekor host, its logged hash
+     is that digest, and the public key it was signed with is the pinned signer key. That key must also be
+     the one the attested election_started payload commits to.
+  3. election_started and election_closed are attested (an export without them proves nothing).
 
-This script runs with Python stdlib only (no pip install required).
+Result:
+  valid                 every check passed, online, against a pinned signer key.        exit code 0
+  invalid               a check failed.                                                  exit code 1
+  untrusted_local_only  nothing failed, but the evidence rests on the file itself       exit code 4
+                        (offline run, or no signer key pinned).
+
+This script does NOT verify Rekor's signatures or inclusion proofs; it needs only the Python standard library.
+For that, run rekor-cli or cosign on each entry as described in docs/runbooks/meek-stv-elections.md.
+It also does not look at the ballots: run verify-ballot-chain.py with public-ballots.json next to it.
 """
+
+from __future__ import annotations
 
 # ===== USER INPUT =====
 # Download public-audit.json from the election page and keep it next to this script.
 audit_file: str = "public-audit.json"
-# Set True to also query each Rekor entry URL via HTTPS.
-verify_rekor_online: bool = False
+# False skips the Rekor lookups; the result can then never be better than untrusted_local_only.
+verify_rekor_online: bool = True
+# Hosts the entry URLs in the file may point to. Add your own only if you run a private Rekor.
+allowed_rekor_hosts: tuple[str, ...] = ("rekor.sigstore.dev",)
 # ===== END OF USER INPUT =====
 
+# SHA-256 of the DER SubjectPublicKeyInfo of the Rekor signing key the project publishes
+# (`openssl pkey -pubin -in key.pub -outform DER | sha256sum`; see docs/runbooks/meek-stv-elections.md).
+# Maintainers: fill this in with the PRODUCTION key, never the development one. While it is empty the
+# best possible result is untrusted_local_only. Several entries are allowed so a key can be rotated.
+TRUSTED_SIGNER_SHA256: tuple[str, ...] = ()
+
 import base64  # noqa: E402
-import datetime  # noqa: E402
 import hashlib  # noqa: E402
 import json  # noqa: E402
+import re  # noqa: E402
+from datetime import UTC, datetime  # noqa: E402
 from urllib import request as _urllib_request  # noqa: E402
+from urllib.parse import urlsplit  # noqa: E402
+
+STATUS_VALID = "valid"
+STATUS_INVALID = "invalid"
+STATUS_UNTRUSTED = "untrusted_local_only"
+_EXIT_CODES = {STATUS_VALID: 0, STATUS_INVALID: 1, STATUS_UNTRUSTED: 4}
+
+# The audit export is only published once an election is over, so both must be there and attested.
+_REQUIRED_ATTESTED = ("election_started", "election_closed")
+_REKOR_ENTRY_PATH = "/api/v1/log/entries/"
+_HEX64 = re.compile(r"[0-9a-f]{64}")
+
+
+def exit_code_for(status: str) -> int:
+    return _EXIT_CODES[status]
 
 
 def _canonical_bytes(*, event_type: object, payload: object, election_id: object = None) -> bytes:
-    """Canonical message bytes for digest recomputation (must match server-side logic).
+    """Canonical message bytes (must match core.elections_timestamping.get_canonical_bytes).
 
-    Version 2 messages carry the election id so an attestation cannot be replayed for another
-    election; version 1 (older entries) has no election id.
+    Version 2 messages carry the election id; version 1 (older entries) has none.
     """
     message: dict[str, object] = {"event_type": event_type, "payload": payload}
     if election_id is not None:
@@ -41,139 +75,196 @@ def _canonical_bytes(*, event_type: object, payload: object, election_id: object
     return json.dumps(message, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
 
-def verify_rekor_attestations(*, audit_data: dict[str, object], verify_online: bool) -> tuple[bool, bool]:
+def public_key_sha256(*, pem: str) -> str:
+    """SHA-256 of the DER SubjectPublicKeyInfo inside a PEM public key (what openssl calls the key's DER form)."""
+    lines = [line.strip() for line in pem.strip().splitlines()]
+    if len(lines) < 3 or lines[0] != "-----BEGIN PUBLIC KEY-----" or lines[-1] != "-----END PUBLIC KEY-----":
+        raise ValueError("not a PEM public key")
+    return hashlib.sha256(base64.b64decode("".join(lines[1:-1]), validate=True)).hexdigest()
+
+
+class _NoRedirect(_urllib_request.HTTPRedirectHandler):
+    """A redirect would leave the host that was checked against the allow-list."""
+
+    def redirect_request(self, *args: object, **kwargs: object) -> None:
+        return None
+
+
+def _fetch_json(url: str) -> object:
+    with _urllib_request.build_opener(_NoRedirect).open(url, timeout=15) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+
+def _entry_url_problem(url: str, allowed_hosts: tuple[str, ...]) -> str:
+    """Why this URL must not be fetched, or '' when it may be."""
+    if not url:
+        return "missing rekor_entry_url"
+    parts = urlsplit(url)
+    if parts.scheme != "https":
+        return f"rekor_entry_url is not https: {url}"
+    if parts.username is not None or parts.password is not None or parts.hostname not in allowed_hosts:
+        return f"rekor_entry_url host is not an allowed Rekor host ({', '.join(allowed_hosts)}): {url}"
+    if not parts.path.startswith(_REKOR_ENTRY_PATH):
+        return f"rekor_entry_url is not a Rekor entry URL: {url}"
+    return ""
+
+
+def _fetch_entry_signer(*, url: str, digest: str) -> str:
+    """Fetch a Rekor entry, require it to log `digest`, and return the fingerprint of its signing key."""
+    wrapper = _fetch_json(url)
+    if not isinstance(wrapper, dict) or len(wrapper) != 1:
+        raise ValueError("unexpected Rekor response shape")
+    entry = next(iter(wrapper.values()))
+    body = json.loads(base64.b64decode(entry["body"]).decode("utf-8"))
+    if body["kind"] != "hashedrekord":
+        raise ValueError(f"unexpected Rekor entry kind {body['kind']!r}")
+    spec = body["spec"]
+    logged = spec["data"]["hash"]
+    if logged["algorithm"] != "sha256" or str(logged["value"]).lower() != digest:
+        raise ValueError(f"Rekor logged hash {logged['value']} differs from the exported digest")
+    signer_pem = base64.b64decode(spec["signature"]["publicKey"]["content"]).decode("ascii")
+    integrated = datetime.fromtimestamp(int(entry["integratedTime"]), tz=UTC)
+    print(f"    rekor timestamp: {integrated.isoformat()}")
+    return public_key_sha256(pem=signer_pem)
+
+
+def verify_audit_log(
+    *,
+    audit_data: dict[str, object],
+    verify_online: bool,
+    trusted_signers: tuple[str, ...],
+    allowed_hosts: tuple[str, ...],
+) -> str:
+    """Check the export's attestations; prints one line per check and returns the overall status."""
     print("Rekor Attestation Verification")
     print("=" * 60)
 
+    failures: list[str] = []
+
+    def fail(message: str) -> None:
+        failures.append(message)
+        print(f"  ✗ {message}")
+
     audit_log = audit_data.get("audit_log")
+    election = audit_data.get("election")
+    election_id = election.get("id") if isinstance(election, dict) else None
     if not isinstance(audit_log, list):
-        print("Warning: public-audit.json missing audit_log list")
-        return False, False
+        fail("public-audit.json has no audit_log list")
+        audit_log = []
+    if not isinstance(election_id, int):
+        fail("public-audit.json has no election id; version 2 digests cannot be checked")
 
-    found_any = False
-    all_pass = True
+    # The signer the attested election_started commits to; every entry must be signed by it.
+    committed_signer = ""
+    for event in audit_log:
+        if isinstance(event, dict) and event.get("event_type") == "election_started":
+            payload = event.get("payload")
+            pem = payload.get("rekor_signer_public_key") if isinstance(payload, dict) else None
+            if isinstance(pem, str):
+                try:
+                    committed_signer = public_key_sha256(pem=pem)
+                except ValueError as exc:
+                    fail(f"election_started carries an unreadable signer key ({exc})")
+    if committed_signer:
+        print(f"Signer key committed in election_started: {committed_signer}")
+        if trusted_signers and committed_signer not in trusted_signers:
+            fail("the signer key in election_started is not one of the pinned keys")
 
+    attested_types: set[str] = set()
+    seen_signers: set[str] = set()
     for event in audit_log:
         if not isinstance(event, dict):
-            print("Warning: skipping non-object audit event")
+            fail("audit_log holds a non-object event")
+            continue
+        event_type = str(event.get("event_type") or "unknown")
+        timestamping = event.get("timestamping")
+        print()
+        print(f"- event_type: {event_type}")
+        if not isinstance(timestamping, dict):
+            if event_type in _REQUIRED_ATTESTED:
+                fail(f"{event_type} carries no attestation")
             continue
 
-        timestamping = event.get("timestamping")
-        if not isinstance(timestamping, dict):
-            continue
         message_version = timestamping.get("canonical_message_version")
         if message_version not in (1, 2):
+            fail(f"unknown canonical_message_version {message_version!r}")
             continue
-        election = audit_data.get("election")
-        # A missing id for a version 2 message yields a digest that cannot match, so it fails loudly.
-        election_id = (election.get("id") if isinstance(election, dict) else None) if message_version == 2 else None
-
-        found_any = True
-        event_type = str(event.get("event_type") or "unknown")
-        rekor_entry_url = str(timestamping.get("rekor_entry_url") or "").strip()
         expected_digest = str(timestamping.get("message_digest_hex") or "").strip().lower()
-
-        print()  # blank line between events
-        print(f"- event_type: {event_type}")
-        print(f"  rekor_entry_url: {rekor_entry_url or '<missing>'}")
-
-        try:
-            computed_digest = hashlib.sha256(
-                _canonical_bytes(
-                    event_type=event.get("event_type"),
-                    payload=event.get("payload"),
-                    election_id=election_id,
-                )
-            ).hexdigest()
-        except Exception as exc:
-            print(f"  ✗ digest: error ({type(exc).__name__})")
-            all_pass = False
+        computed_digest = hashlib.sha256(
+            _canonical_bytes(
+                event_type=event.get("event_type"),
+                payload=event.get("payload"),
+                # A missing id for a version 2 message gives a digest that cannot match.
+                election_id=election_id if message_version == 2 else None,
+            )
+        ).hexdigest()
+        if computed_digest != expected_digest:
+            fail(f"{event_type}: digest mismatch (computed={computed_digest} exported={expected_digest})")
             continue
+        print(f"  ✓ digest: {computed_digest}")
+        attested_types.add(event_type)
 
-        if expected_digest and computed_digest == expected_digest:
-            print(f"  ✓ digest: PASS ({computed_digest})")
-        else:
-            print(f"  ✗ digest: FAIL (computed={computed_digest} expected={expected_digest})")
-            all_pass = False
+        if event_type == "chain_head_checkpoint":
+            head = event.get("payload", {}).get("chain_head") if isinstance(event.get("payload"), dict) else None
+            if not isinstance(head, str) or not _HEX64.fullmatch(head):
+                fail("chain_head_checkpoint has no valid chain_head")
 
         if not verify_online:
             continue
-
-        if not rekor_entry_url:
-            print("  Warning: online check skipped (missing rekor_entry_url)")
+        url = str(timestamping.get("rekor_entry_url") or "").strip()
+        print(f"  rekor_entry_url: {url or '<missing>'}")
+        problem = _entry_url_problem(url, allowed_hosts)
+        if problem:
+            fail(f"{event_type}: {problem}")
             continue
-
         try:
-            with _urllib_request.urlopen(rekor_entry_url, timeout=10) as _resp:
-                wrapper_json = json.loads(_resp.read().decode("utf-8"))
+            signer = _fetch_entry_signer(url=url, digest=expected_digest)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            fail(f"{event_type}: Rekor check failed ({type(exc).__name__}: {exc})")
+            continue
+        seen_signers.add(signer)
+        print(f"  ✓ online: Rekor logged this digest, signed by key {signer}")
+        if trusted_signers and signer not in trusted_signers:
+            fail(f"{event_type}: signed by a key that is not pinned")
+        if committed_signer and signer != committed_signer:
+            fail(f"{event_type}: signed by a key other than the one election_started commits to")
 
-            if not isinstance(wrapper_json, dict) or len(wrapper_json) != 1:
-                raise ValueError(
-                    "unexpected Rekor response shape "
-                    f"({len(wrapper_json) if isinstance(wrapper_json, dict) else type(wrapper_json).__name__} keys)"
-                )
+    print()
+    for required in _REQUIRED_ATTESTED:
+        if required not in attested_types and not any(required in failure for failure in failures):
+            fail(f"no attested {required} event")
 
-            wrapper_entry = next(iter(wrapper_json.values()))
-            if not isinstance(wrapper_entry, dict):
-                raise ValueError("invalid Rekor entry object")
+    if failures:
+        print(f"✗ INVALID: {len(failures)} check(s) failed.")
+        return STATUS_INVALID
+    if not verify_online:
+        print("UNTRUSTED (local only): digests are consistent, but nothing was checked against Rekor.")
+        print("Run again with verify_rekor_online = True.")
+        return STATUS_UNTRUSTED
+    if not trusted_signers:
+        print("UNTRUSTED (local only): the Rekor entries match, but no signer key is pinned in this script.")
+        print(f"Keys seen: {', '.join(sorted(seen_signers))}")
+        print("Compare them with the fingerprint published in docs/runbooks/meek-stv-elections.md.")
+        return STATUS_UNTRUSTED
+    print("✓ VALID: every attestation matches a Rekor entry signed by the pinned key.")
+    print("Signatures and inclusion proofs are not checked here; see the runbook for rekor-cli / cosign.")
+    return STATUS_VALID
 
-            body_b64 = wrapper_entry.get("body")
-            if not isinstance(body_b64, str) or not body_b64.strip():
-                raise ValueError("missing Rekor body field")
 
-            body_json = json.loads(base64.b64decode(body_b64).decode("utf-8"))
-            if not isinstance(body_json, dict):
-                raise ValueError("invalid decoded body")
-
-            spec = body_json.get("spec")
-            if not isinstance(spec, dict):
-                raise ValueError("missing spec")
-            data = spec.get("data")
-            if not isinstance(data, dict):
-                raise ValueError("missing data section")
-            hash_data = data.get("hash")
-            if not isinstance(hash_data, dict):
-                raise ValueError("missing hash section")
-
-            rekor_digest = str(hash_data.get("value") or "").strip().lower()
-            if rekor_digest and rekor_digest == expected_digest:
-                print("  ✓ online: PASS (Rekor hash matches)")
-            else:
-                print(f"  ✗ online: FAIL (rekor={rekor_digest} expected={expected_digest})")
-                all_pass = False
-
-            integrated_time_raw = wrapper_entry.get("integratedTime")
-            if integrated_time_raw is not None:
-                ts = datetime.datetime.fromtimestamp(int(integrated_time_raw), tz=datetime.UTC)
-                print(f"    rekor timestamp: {ts.isoformat()}")
-        except Exception as exc:
-            print(f"  Warning: online check failed ({type(exc).__name__}: {exc})")
-
-    if not found_any:
-        print("No attested events found.")
-
-    return found_any, all_pass
+def main() -> int:
+    with open(audit_file, encoding="utf-8") as f:
+        audit_data = json.load(f)
+    if not isinstance(audit_data, dict):
+        raise SystemExit("public-audit.json must contain a JSON object")
+    return exit_code_for(
+        verify_audit_log(
+            audit_data=audit_data,
+            verify_online=verify_rekor_online,
+            trusted_signers=TRUSTED_SIGNER_SHA256,
+            allowed_hosts=allowed_rekor_hosts,
+        )
+    )
 
 
 if __name__ == "__main__":
-    with open(audit_file, encoding="utf-8") as f:
-        audit_data = json.load(f)
-
-    if not isinstance(audit_data, dict):
-        raise SystemExit("public-audit.json must contain a JSON object")
-
-    found_any, all_pass = verify_rekor_attestations(
-        audit_data=audit_data,
-        verify_online=verify_rekor_online,
-    )
-
-    if not found_any:
-        raise SystemExit(0)
-
-    print()
-    if all_pass:
-        print("✓ All digest checks passed.")
-        raise SystemExit(0)
-
-    print("✗ One or more digest checks failed.")
-    raise SystemExit(1)
+    raise SystemExit(main())

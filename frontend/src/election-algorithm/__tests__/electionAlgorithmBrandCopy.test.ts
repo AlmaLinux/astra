@@ -20,8 +20,8 @@ describe("ElectionAlgorithmPage brand copy", () => {
     const copy = wrapper.text();
 
     expect(copy).not.toContain("—");
-    expect(copy).toContain("verify-ballot-hash.py: Verify your ballot hash matches your voting intent");
-    expect(copy).toContain("verify-ballot-chain.py: Verify the complete ballot chain is unbroken and includes your ballot");
+    expect(copy).toContain("verify-ballot-hash.py: Check that your receipt details are consistent");
+    expect(copy).toContain("verify-ballot-chain.py: Verify the ballot chain against the attested start and close");
     expect(copy).toContain("verify-audit-log.py: Verify Rekor transparency log attestations in the public audit log");
   });
 });
