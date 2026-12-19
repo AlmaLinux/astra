@@ -25,9 +25,10 @@ class Command(BaseCommand):
         dry_run = bool(options["dry_run"])
         result = sweep_stage_users(dry_run=dry_run)
         logger.info(
-            "stageuser_cleanup: %s %s stage user(s); left %s undated stage user(s) alone (dry_run=%s).",
+            "stageuser_cleanup: %s %s stage user(s); %s %s undated stage user(s) (dry_run=%s).",
             "would delete" if dry_run else "deleted",
             len(result.deleted),
-            len(result.undated),
+            "would stamp" if dry_run else "stamped",
+            len(result.stamped),
             dry_run,
         )

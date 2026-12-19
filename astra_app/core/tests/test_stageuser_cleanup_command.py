@@ -35,10 +35,19 @@ class StageUserCleanupCommandTests(TestCase):
         client.stageuser_del.assert_called_once_with("stale")
         client.stageuser_mod.assert_not_called()
 
-    def test_undated_stage_users_are_left_alone(self) -> None:
+    def test_undated_stage_users_are_stamped_not_deleted(self) -> None:
         client = self._run([{"uid": ["legacy"]}, {"uid": ["garbled"], "fascreationtime": ["last tuesday"]}])
 
         client.stageuser_del.assert_not_called()
+        self.assertEqual([call.args[0] for call in client.stageuser_mod.call_args_list], ["legacy", "garbled"])
+        for call in client.stageuser_mod.call_args_list:
+            stamped_at = datetime.datetime.fromisoformat(call.kwargs["fascreationtime"])
+            self.assertLess(abs(timezone.now() - stamped_at.replace(tzinfo=datetime.UTC)), datetime.timedelta(minutes=1))
+
+    def test_a_stamped_stage_user_is_deleted_by_a_later_sweep_once_old_enough(self) -> None:
+        client = self._run([{"uid": ["legacy"], "fascreationtime": [_stamp(datetime.timedelta(hours=49))]}])
+
+        client.stageuser_del.assert_called_once_with("legacy")
         client.stageuser_mod.assert_not_called()
 
     def test_dry_run_changes_nothing(self) -> None:

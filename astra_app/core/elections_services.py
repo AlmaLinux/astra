@@ -998,9 +998,7 @@ def anonymize_election(*, election: Election) -> dict[str, int]:
       associated with the election.  The credential row itself is retained to
       preserve chain-of-custody for the credential public ID.
     - Election-related emails: deleted from the mail store.  This covers
-      credential-delivery emails (matched by ``context["election_id"]``) and
-      legacy composed credential emails (matched by vote-path + credential
-      fragment in message body).
+      credential-delivery and vote-receipt emails (matched by ``context["election_id"]``).
     - Vote-submit throttle rows for each credential holder.
     - ``Ballot.created_at``: truncated to the UTC date.
 
@@ -1162,29 +1160,13 @@ def _populate_election_roll(*, election: Election) -> None:
 def scrub_election_emails(*, election: Election) -> int:
     """Delete sensitive emails associated with an election from the mail store.
 
-    Two categories are removed:
-    1. **Context-keyed emails** — any ``Email`` whose ``context`` JSON includes
-       ``{"election_id": <election.id>}``.  This covers credential-delivery and
-       vote-receipt emails created by the current implementation.
-    2. **Legacy composed emails** — emails whose ``message`` or ``html_message``
-       body contains both the election vote-URL path and the ``#credential=``
-       fragment.  This covers credential emails composed before the context-keyed
-       approach was introduced.
+    Removes every ``Email`` whose ``context`` carries this ``election_id`` (credential-delivery
+    and vote-receipt mails). The key lookup is written as ``context -> 'election_id'`` so it
+    uses the expression index created in migration 0148; ``context @>`` could not.
 
     Returns the count of deleted ``Email`` rows.
     """
-    vote_path = reverse("election-vote", args=[election.id])
-    credential_fragment = "#credential="
-
-    legacy_composed_credential_match = (
-        (Q(message__contains=vote_path) | Q(html_message__contains=vote_path))
-        & (Q(message__contains=credential_fragment) | Q(html_message__contains=credential_fragment))
-    )
-
-    count, _ = Email.objects.filter(
-        Q(context__contains={"election_id": election.id})
-        | legacy_composed_credential_match
-    ).delete()
+    count, _ = Email.objects.filter(context__election_id=election.id).delete()
     return count
 
 

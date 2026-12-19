@@ -443,37 +443,45 @@ class ElectionCredentialIssuanceAndAnonymizationTests(TestCase):
 
         self.assertEqual(ctx.get("election_id"), self.election.id)
 
-    def test_anonymize_election_scrubs_composed_credential_email_without_context(self) -> None:
+    def test_scrub_election_emails_matches_context_only_never_scanning_bodies(self) -> None:
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
         from post_office.models import Email
 
-        send_voting_credential_email(
-            election=self.election,
-            username="voter1",
-            email="voter1@example.com",
-            credential_public_id="cred-composed-legacy",
-            subject_template="Election credential",
-            html_template='<a href="{{ vote_url_with_credential_fragment }}">Vote</a>',
-            text_template="Vote here: {{ vote_url_with_credential_fragment }}",
+        vote_path = reverse("election-vote", args=[self.election.id])
+        tagged = Email.objects.create(
+            from_email="noreply@example.com",
+            to="voter1@example.com",
+            subject="Credential",
+            message=f"Vote: {vote_path}#credential=abc",
+            context={"election_id": self.election.id},
+        )
+        untagged = Email.objects.create(
+            from_email="noreply@example.com",
+            to="voter2@example.com",
+            subject="Mentions the vote page",
+            message=f"Vote: {vote_path}#credential=abc",
+            html_message=f'<a href="{vote_path}#credential=abc">Vote</a>',
+            context={},
         )
 
-        queued = Email.objects.first()
-        assert queued is not None
-        queued.context = {}
-        queued.save(update_fields=["context"])
+        with CaptureQueriesContext(connection) as queries:
+            deleted = scrub_election_emails(election=self.election)
 
-        ctx = queued.context or {}
-        if isinstance(ctx, str):
-            ctx = json.loads(ctx)
+        self.assertEqual(deleted, 1)
+        self.assertFalse(Email.objects.filter(pk=tagged.pk).exists())
+        self.assertTrue(Email.objects.filter(pk=untagged.pk).exists())
+        self.assertFalse([q["sql"] for q in queries if "LIKE" in q["sql"].upper()])
 
-        self.assertNotIn("election_id", ctx)
-        self.assertIn("#credential=", str(queued.message or ""))
+    def test_post_office_email_has_indexes_for_the_queried_keys(self) -> None:
+        from django.db import connection
 
-        self.election.status = Election.Status.closed
-        self.election.save(update_fields=["status"])
-        result = anonymize_election(election=self.election)
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT indexdef FROM pg_indexes WHERE tablename = 'post_office_email'")
+            definitions = [row[0] for row in cursor.fetchall()]
 
-        self.assertGreaterEqual(result["emails_scrubbed"], 1)
-        self.assertFalse(Email.objects.filter(pk=queued.pk).exists())
+        self.assertTrue(any("(message_id)" in d for d in definitions))
+        self.assertTrue(any("(context -> 'election_id'::text)" in d for d in definitions))
 
     def test_scrub_election_emails_does_not_delete_receipt_without_context(self) -> None:
         from post_office.models import Email
