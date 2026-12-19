@@ -9,11 +9,28 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from django.core.exceptions import ImproperlyConfigured
 
+from core.country_codes import is_valid_country_alpha2
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
-def _env_str(name: str, *, default: str | None = None) -> str | None:
+def _raw_env(name: str) -> str | None:
+    """Read an env var, refusing values wrapped in quotes.
+
+    The env file is read by podman `--env-file`, which keeps quotes literally. A quoted
+    list would silently lose its first and last entries (e.g. embargoed countries), so
+    fail at startup instead of guessing what was meant.
+    """
     value = os.environ.get(name)
+    if value is not None and len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+        raise ImproperlyConfigured(
+            f"{name} is wrapped in quotes; remove them (podman --env-file keeps quotes literally)."
+        )
+    return value
+
+
+def _env_str(name: str, *, default: str | None = None) -> str | None:
+    value = _raw_env(name)
     if value is None:
         return default
     # Treat empty env vars as unset when a non-empty default is available.
@@ -23,7 +40,7 @@ def _env_str(name: str, *, default: str | None = None) -> str | None:
 
 
 def _env_bool(name: str, *, default: bool = False) -> bool:
-    raw = os.environ.get(name)
+    raw = _raw_env(name)
     if raw is None:
         return default
     normalized = raw.strip().lower()
@@ -35,7 +52,7 @@ def _env_bool(name: str, *, default: bool = False) -> bool:
 
 
 def _env_int(name: str, *, default: int) -> int:
-    raw = os.environ.get(name)
+    raw = _raw_env(name)
     if raw is None:
         return default
     try:
@@ -45,7 +62,7 @@ def _env_int(name: str, *, default: int) -> int:
 
 
 def _env_float(name: str, *, default: float) -> float:
-    raw = os.environ.get(name)
+    raw = _raw_env(name)
     if raw is None:
         return default
     try:
@@ -55,7 +72,7 @@ def _env_float(name: str, *, default: float) -> float:
 
 
 def _env_list(name: str, *, default: list[str]) -> list[str]:
-    raw = os.environ.get(name)
+    raw = _raw_env(name)
     if raw is None:
         return default
     value = raw.strip()
@@ -688,6 +705,14 @@ MEMBERSHIP_EMBARGOED_COUNTRY_CODES = _env_list(
     "MEMBERSHIP_EMBARGOED_COUNTRY_CODES",
     default=["CU", "IR", "KP", "MM", "RU", "SY", "VE"],
 )
+# Fail closed: an entry that isn't an alpha-2 code would otherwise be skipped silently,
+# leaving that country unembargoed.
+if _invalid_embargo_codes := [
+    code for code in MEMBERSHIP_EMBARGOED_COUNTRY_CODES if not is_valid_country_alpha2(code)
+]:
+    raise ImproperlyConfigured(
+        f"MEMBERSHIP_EMBARGOED_COUNTRY_CODES has invalid country codes: {', '.join(_invalid_embargo_codes)}."
+    )
 MEMBERSHIP_EXPIRING_SOON_EMAIL_TEMPLATE_NAME = _env_str(
     "MEMBERSHIP_EXPIRING_SOON_EMAIL_TEMPLATE_NAME",
     default="membership-expiring-soon",

@@ -13,12 +13,11 @@ if [[ ! -f "$ENV_FILE" ]]; then
   exit 1
 fi
 
-set -a
-# shellcheck source=/dev/null
-source "$ENV_FILE"
-set +a
+# Read the key the way podman --env-file does (literal text after the first "=",
+# last assignment wins) instead of sourcing the file, which would require valid shell.
+APP_IMAGE=$(sed -n 's/^APP_IMAGE=//p' "$ENV_FILE" | tail -n 1)
 
-if [[ -z "${APP_IMAGE:-}" ]]; then
+if [[ -z "$APP_IMAGE" ]]; then
   echo "APP_IMAGE is not set in $ENV_FILE" >&2
   exit 1
 fi

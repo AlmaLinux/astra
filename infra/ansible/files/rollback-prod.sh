@@ -61,14 +61,12 @@ wait_for_unit() {
 
 set_env_value "APP_IMAGE" "$rollback_image"
 
-set -a
-# shellcheck source=/dev/null
-source "$ENV_FILE"
-set +a
+# Read the key the way podman --env-file does (literal text after the first "=",
+# last assignment wins) instead of sourcing the file, which would require valid shell.
+PUBLIC_BASE_URL=$(sed -n 's/^PUBLIC_BASE_URL=//p' "$ENV_FILE" | tail -n 1)
 
 # Django rejects Hosts outside ALLOWED_HOSTS, so probe with the public hostname.
-probe_host="${PUBLIC_BASE_URL:-}"
-probe_host="${probe_host#*://}"
+probe_host="${PUBLIC_BASE_URL#*://}"
 probe_host="${probe_host%%/*}"
 probe_host="${probe_host:-localhost}"
 
