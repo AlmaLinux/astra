@@ -630,6 +630,7 @@ def password_reset_confirm(request: HttpRequest) -> HttpResponse:
         # unknown here. So set a random temporary password first, then use the user's
         # password-change endpoint with OTP. This avoids leaving the user's chosen password set if
         # OTP validation fails (it does cost the user their old password, hence the throttles above).
+        # See docs/password-reset-security.md.
         temp_password = secrets.token_urlsafe(32)
         claim_material = f"{username}\0{token_lpc}".encode()
         token_claim_key = f"astra:auth:password-reset-state-used:{hashlib.sha256(claim_material).hexdigest()}"
