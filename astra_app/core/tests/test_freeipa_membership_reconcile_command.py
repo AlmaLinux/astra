@@ -11,7 +11,7 @@ from django.utils import timezone
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
 from core.models import Membership, MembershipRequest, MembershipType, Organization
-from core.tests.utils_test_data import FAR_FUTURE, patch_freeipa_users
+from core.tests.utils_test_data import FAR_FUTURE, patch_freeipa_groups, patch_freeipa_users
 
 
 class FreeIPAMembershipReconcileCommandTests(TestCase):
@@ -48,15 +48,8 @@ class FreeIPAMembershipReconcileCommandTests(TestCase):
             },
         )
 
-        def _get_group(cn: str) -> FreeIPAGroup | None:
-            if cn == settings.FREEIPA_ADMIN_GROUP:
-                return admin_group
-            if cn == "almalinux-individual":
-                return target_group
-            return None
-
         with (
-            patch("core.management.commands.freeipa_membership_reconcile.FreeIPAGroup.get", side_effect=_get_group),
+            patch_freeipa_groups(admin_group, target_group),
             patch("core.management.commands.freeipa_membership_reconcile.FreeIPAUser.get", return_value=admin_user),
             patch("core.management.commands.freeipa_membership_reconcile.FreeIPAGroup.add_member") as add_mock,
             patch("core.management.commands.freeipa_membership_reconcile.FreeIPAGroup.remove_member") as remove_mock,
@@ -104,15 +97,8 @@ class FreeIPAMembershipReconcileCommandTests(TestCase):
             },
         )
 
-        def _get_group(cn: str) -> FreeIPAGroup | None:
-            if cn == settings.FREEIPA_ADMIN_GROUP:
-                return admin_group
-            if cn == "almalinux-individual":
-                return target_group
-            return None
-
         with (
-            patch("core.management.commands.freeipa_membership_reconcile.FreeIPAGroup.get", side_effect=_get_group),
+            patch_freeipa_groups(admin_group, target_group),
             patch("core.management.commands.freeipa_membership_reconcile.FreeIPAUser.get", return_value=admin_user),
             patch("core.management.commands.freeipa_membership_reconcile.FreeIPAGroup.add_member") as add_mock,
             patch("core.management.commands.freeipa_membership_reconcile.FreeIPAGroup.remove_member") as remove_mock,
@@ -237,15 +223,8 @@ class FreeIPAMembershipReconcileCommandTests(TestCase):
             },
         )
 
-        def _get_group(cn: str) -> FreeIPAGroup | None:
-            if cn == settings.FREEIPA_ADMIN_GROUP:
-                return admin_group
-            if cn == "almalinux-individual":
-                return target_group
-            return None
-
         with (
-            patch("core.management.commands.freeipa_membership_reconcile.FreeIPAGroup.get", side_effect=_get_group),
+            patch_freeipa_groups(admin_group, target_group),
             patch("core.management.commands.freeipa_membership_reconcile.FreeIPAUser.get", return_value=admin_user),
             patch("core.management.commands.freeipa_membership_reconcile.FreeIPAGroup.add_member") as add_mock,
             patch("core.management.commands.freeipa_membership_reconcile.FreeIPAGroup.remove_member") as remove_mock,
@@ -294,15 +273,8 @@ class FreeIPAMembershipReconcileCommandTests(TestCase):
             },
         )
 
-        def _get_group(cn: str) -> FreeIPAGroup | None:
-            if cn == settings.FREEIPA_ADMIN_GROUP:
-                return admin_group
-            if cn == "almalinux-individual":
-                return target_group
-            return None
-
         with (
-            patch("core.management.commands.freeipa_membership_reconcile.FreeIPAGroup.get", side_effect=_get_group),
+            patch_freeipa_groups(admin_group, target_group),
             patch("core.management.commands.freeipa_membership_reconcile.FreeIPAUser.get", return_value=admin_user),
             patch("core.management.commands.freeipa_membership_reconcile.FreeIPAGroup.add_member") as add_mock,
             patch("core.management.commands.freeipa_membership_reconcile.FreeIPAGroup.remove_member") as remove_mock,
@@ -363,15 +335,8 @@ class FreeIPAMembershipReconcileCommandTests(TestCase):
             },
         )
 
-        def _get_group(cn: str) -> FreeIPAGroup | None:
-            if cn == settings.FREEIPA_ADMIN_GROUP:
-                return admin_group
-            if cn == "almalinux-individual":
-                return target_group
-            return None
-
         with (
-            patch("core.management.commands.freeipa_membership_reconcile.FreeIPAGroup.get", side_effect=_get_group),
+            patch_freeipa_groups(admin_group, target_group),
             patch("core.management.commands.freeipa_membership_reconcile.FreeIPAUser.get", return_value=admin_user),
             patch("core.management.commands.freeipa_membership_reconcile.FreeIPAGroup.add_member") as add_mock,
             patch("core.management.commands.freeipa_membership_reconcile.FreeIPAGroup.remove_member") as remove_mock,
@@ -428,15 +393,8 @@ class FreeIPAMembershipReconcileCommandTests(TestCase):
             },
         )
 
-        def _get_group(cn: str) -> FreeIPAGroup | None:
-            if cn == settings.FREEIPA_ADMIN_GROUP:
-                return admin_group
-            if cn == "almalinux-individual":
-                return target_group
-            return None
-
         with (
-            patch("core.management.commands.freeipa_membership_reconcile.FreeIPAGroup.get", side_effect=_get_group),
+            patch_freeipa_groups(admin_group, target_group),
             patch("core.management.commands.freeipa_membership_reconcile.FreeIPAUser.get", return_value=admin_user),
             self.assertLogs("core.management.commands.freeipa_membership_reconcile", level="INFO") as logs,
         ):
@@ -493,15 +451,8 @@ class FreeIPAMembershipReconcileCommandTests(TestCase):
             },
         )
 
-        def _get_group(cn: str) -> FreeIPAGroup | None:
-            if cn == settings.FREEIPA_ADMIN_GROUP:
-                return admin_group
-            if cn == "almalinux-individual":
-                return target_group
-            return None
-
         with (
-            patch("core.management.commands.freeipa_membership_reconcile.FreeIPAGroup.get", side_effect=_get_group),
+            patch_freeipa_groups(admin_group, target_group),
             patch("core.management.commands.freeipa_membership_reconcile.FreeIPAUser.get", return_value=admin_user),
             self.assertLogs("core.management.commands.freeipa_membership_reconcile", level="INFO") as logs,
         ):
@@ -559,15 +510,8 @@ class FreeIPAMembershipReconcileCommandTests(TestCase):
             },
         )
 
-        def _get_group(cn: str) -> FreeIPAGroup | None:
-            if cn == settings.FREEIPA_ADMIN_GROUP:
-                return admin_group
-            if cn == "almalinux-individual":
-                return target_group
-            return None
-
         with (
-            patch("core.management.commands.freeipa_membership_reconcile.FreeIPAGroup.get", side_effect=_get_group),
+            patch_freeipa_groups(admin_group, target_group),
             patch("core.management.commands.freeipa_membership_reconcile.FreeIPAUser.get", return_value=admin_user),
             self.assertLogs("core.management.commands.freeipa_membership_reconcile", level="INFO") as logs,
         ):
@@ -623,15 +567,8 @@ class FreeIPAMembershipReconcileCommandTests(TestCase):
             },
         )
 
-        def _get_group(cn: str) -> FreeIPAGroup | None:
-            if cn == settings.FREEIPA_ADMIN_GROUP:
-                return admin_group
-            if cn == "almalinux-gold":
-                return gold_group
-            return None
-
         with (
-            patch("core.management.commands.freeipa_membership_reconcile.FreeIPAGroup.get", side_effect=_get_group),
+            patch_freeipa_groups(admin_group, gold_group),
             patch("core.management.commands.freeipa_membership_reconcile.FreeIPAUser.get", return_value=admin_user),
             patch("core.management.commands.freeipa_membership_reconcile.FreeIPAGroup.add_member") as add_mock,
             patch("core.management.commands.freeipa_membership_reconcile.FreeIPAGroup.remove_member") as remove_mock,
@@ -691,17 +628,8 @@ class FreeIPAMembershipReconcileCommandTests(TestCase):
             },
         )
 
-        def _get_group(cn: str) -> FreeIPAGroup | None:
-            if cn == settings.FREEIPA_ADMIN_GROUP:
-                return admin_group
-            if cn == "almalinux-gold":
-                return gold_group
-            if cn == "almalinux-silver":
-                return silver_group
-            return None
-
         with (
-            patch("core.management.commands.freeipa_membership_reconcile.FreeIPAGroup.get", side_effect=_get_group),
+            patch_freeipa_groups(admin_group, gold_group, silver_group),
             patch("core.management.commands.freeipa_membership_reconcile.FreeIPAUser.get", return_value=admin_user),
             self.assertLogs("core.management.commands.freeipa_membership_reconcile", level="WARNING") as logs,
         ):
@@ -736,15 +664,8 @@ class FreeIPAMembershipReconcileCommandTests(TestCase):
             },
         )
 
-        def _get_group(cn: str) -> FreeIPAGroup | None:
-            if cn == settings.FREEIPA_ADMIN_GROUP:
-                return admin_group
-            if cn == "almalinux-individual":
-                return target_group
-            return None
-
         with (
-            patch("core.management.commands.freeipa_membership_reconcile.FreeIPAGroup.get", side_effect=_get_group),
+            patch_freeipa_groups(admin_group, target_group),
             patch("core.management.commands.freeipa_membership_reconcile.FreeIPAUser.get", return_value=admin_user),
             patch("core.management.commands.freeipa_membership_reconcile.FreeIPAGroup.add_member") as add_mock,
             patch("core.management.commands.freeipa_membership_reconcile.FreeIPAGroup.remove_member") as remove_mock,
@@ -787,15 +708,8 @@ class FreeIPAMembershipReconcileCommandTests(TestCase):
             },
         )
 
-        def _get_group(cn: str) -> FreeIPAGroup | None:
-            if cn == settings.FREEIPA_ADMIN_GROUP:
-                return admin_group
-            if cn == "almalinux-individual":
-                return target_group
-            return None
-
         with (
-            patch("core.management.commands.freeipa_membership_reconcile.FreeIPAGroup.get", side_effect=_get_group),
+            patch_freeipa_groups(admin_group, target_group),
             patch_freeipa_users(admin_user),
             patch("core.management.commands.freeipa_membership_reconcile.FreeIPAGroup.add_member") as add_mock,
             patch("core.management.commands.freeipa_membership_reconcile.FreeIPAGroup.remove_member") as remove_mock,

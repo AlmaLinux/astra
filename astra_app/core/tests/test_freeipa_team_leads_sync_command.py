@@ -5,6 +5,7 @@ from django.core.management import call_command
 from django.test import TestCase, override_settings
 
 from core.freeipa.group import FreeIPAGroup
+from core.tests.utils_test_data import patch_freeipa_groups
 
 
 class FreeIPATeamLeadsSyncCommandTests(TestCase):
@@ -42,16 +43,8 @@ class FreeIPATeamLeadsSyncCommandTests(TestCase):
         sig2 = self._group("sig2", sponsors=["james"])
         destination_group = self._group("custom_destination")
 
-        def _get_group(cn: str) -> FreeIPAGroup | None:
-            return {
-                "custom_source": source_group,
-                "sig1": sig1,
-                "sig2": sig2,
-                "custom_destination": None,
-            }.get(cn)
-
         with (
-            patch("core.freeipa.group.FreeIPAGroup.get", side_effect=_get_group),
+            patch_freeipa_groups(source_group, sig1, sig2),
             patch("core.freeipa.group.FreeIPAGroup.create", return_value=destination_group) as create_mock,
             patch.object(FreeIPAGroup, "add_member") as add_member_mock,
             patch.object(FreeIPAGroup, "remove_member") as remove_member_mock,
@@ -88,16 +81,8 @@ class FreeIPATeamLeadsSyncCommandTests(TestCase):
             sponsor_groups=["legacy-manager-group"],
         )
 
-        def _get_group(cn: str) -> FreeIPAGroup | None:
-            return {
-                "custom_source": source_group,
-                "sig1": sig1,
-                "sig2": sig2,
-                "custom_destination": destination_group,
-            }.get(cn)
-
         with (
-            patch("core.freeipa.group.FreeIPAGroup.get", side_effect=_get_group),
+            patch_freeipa_groups(source_group, sig1, sig2, destination_group),
             patch("core.freeipa.group.FreeIPAGroup.create") as create_mock,
             patch.object(FreeIPAGroup, "add_member") as add_member_mock,
             patch.object(FreeIPAGroup, "remove_member") as remove_member_mock,

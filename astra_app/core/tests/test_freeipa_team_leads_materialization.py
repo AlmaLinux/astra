@@ -7,6 +7,7 @@ from core.freeipa.group import (
     resolve_materialized_team_leads_usernames,
     sync_materialized_team_leads_group,
 )
+from core.tests.utils_test_data import patch_freeipa_groups
 
 
 class FreeIPATeamLeadsMaterializationTests(TestCase):
@@ -87,16 +88,8 @@ class FreeIPATeamLeadsMaterializationTests(TestCase):
             sponsor_groups=["legacy-manager-group"],
         )
 
-        def _get_group(cn: str) -> FreeIPAGroup | None:
-            return {
-                "custom_source": source_group,
-                "sig1": sig1,
-                "sig2": sig2,
-                "custom_destination": destination_group,
-            }.get(cn)
-
         with (
-            patch("core.freeipa.group.FreeIPAGroup.get", side_effect=_get_group),
+            patch_freeipa_groups(source_group, sig1, sig2, destination_group),
             patch.object(FreeIPAGroup, "create", return_value=destination_group) as create_mock,
             patch.object(FreeIPAGroup, "add_member") as add_member_mock,
             patch.object(FreeIPAGroup, "remove_member") as remove_member_mock,
@@ -132,16 +125,8 @@ class FreeIPATeamLeadsMaterializationTests(TestCase):
             sponsor_groups=["legacy-manager-group"],
         )
 
-        def _get_group(cn: str) -> FreeIPAGroup | None:
-            return {
-                "custom_source": source_group,
-                "sig1": sig1,
-                "sig2": sig2,
-                "custom_destination": destination_group,
-            }.get(cn)
-
         with (
-            patch("core.freeipa.group.FreeIPAGroup.get", side_effect=_get_group),
+            patch_freeipa_groups(source_group, sig1, sig2, destination_group),
             patch.object(FreeIPAGroup, "create", return_value=destination_group) as create_mock,
             patch.object(FreeIPAGroup, "add_member") as add_member_mock,
             patch.object(FreeIPAGroup, "remove_member") as remove_member_mock,
