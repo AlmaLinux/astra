@@ -69,6 +69,7 @@ _ORANGE_EVENTS = {
     "organization_membership_rfi_sent",
     "organization_membership_rfi_replied",
     "election_deadline_extended",
+    "election_auto_start_failed",
     "membership_expiring_soon",
     "organization_membership_expiring_soon",
     "organization_membership_renewals_pending",
@@ -225,6 +226,7 @@ _ELECTION_EVENT_TEXT = {
     "election_tallied": "Election tallied",
     "election_deadline_extended": "Election deadline extended",
     "election_quorum_met": "Election quorum reached",
+    "election_auto_start_failed": "Election could not start automatically",
 }
 
 # Events whose fields describe a membership request (or, for the count-only ones, a batch).
@@ -276,6 +278,10 @@ _EVENT_TEMPLATE_VARIABLES: dict[str, dict[str, str]] = {
         "new_end_datetime": "New election deadline (datetime).",
     },
     "election_quorum_met": _ELECTION_TEMPLATE_VARIABLES,
+    "election_auto_start_failed": {
+        **_ELECTION_TEMPLATE_VARIABLES,
+        "reason": "Why the election could not be started (reasons are joined with '; ').",
+    },
     "membership_request_submitted": _USER_MEMBERSHIP_REQUEST_TEMPLATE_VARIABLES,
     "membership_request_approved": _USER_MEMBERSHIP_REQUEST_TEMPLATE_VARIABLES,
     "membership_request_rejected": _USER_MEMBERSHIP_REQUEST_TEMPLATE_VARIABLES,
@@ -571,6 +577,8 @@ def _election_fields(kwargs: dict[str, object]) -> list[dict[str, object]]:
         fields.append({"title": "Previous deadline", "value": _iso(kwargs["previous_end_datetime"]), "short": False})
     if "new_end_datetime" in kwargs:
         fields.append({"title": "New deadline", "value": _iso(kwargs["new_end_datetime"]), "short": False})
+    if "reason" in kwargs:
+        fields.append({"title": "Reason", "value": str(kwargs["reason"]), "short": False})
 
     return fields
 

@@ -19,6 +19,7 @@ election_closed = Signal()
 election_tallied = Signal()
 election_deadline_extended = Signal()
 election_quorum_met = Signal()
+election_auto_start_failed = Signal()
 
 # Membership (user-targeted)
 membership_request_submitted = Signal()
@@ -65,6 +66,7 @@ CANONICAL_SIGNALS: dict[str, Signal] = {
     "election_tallied": election_tallied,
     "election_deadline_extended": election_deadline_extended,
     "election_quorum_met": election_quorum_met,
+    "election_auto_start_failed": election_auto_start_failed,
     "membership_request_submitted": membership_request_submitted,
     "membership_request_approved": membership_request_approved,
     "membership_request_rejected": membership_request_rejected,

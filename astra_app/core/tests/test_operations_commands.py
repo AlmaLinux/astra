@@ -242,6 +242,48 @@ class OperationsHourlyCommandTests(TestCase):
 
         self.assertIn(f"scheduled start: {scheduled_for.isoformat()}", output.getvalue())
 
+    def test_a_failed_automatic_start_is_logged_recorded_and_announced_once_per_schedule(self) -> None:
+        # Brief 093: the draft stays due and is retried hourly, so nobody learned why it never opened.
+        scheduled_for = timezone.now() - datetime.timedelta(hours=1)
+        election = Election.objects.create(
+            name="Unstartable election",
+            description="",
+            start_datetime=scheduled_for,
+            end_datetime=scheduled_for + datetime.timedelta(days=3),
+            number_of_seats=1,
+            status=Election.Status.draft,
+            auto_start_enabled=True,
+        )
+
+        with (
+            patch("core.signals.election_auto_start_failed.send") as announce,
+            self.captureOnCommitCallbacks(execute=True),
+            self.assertLogs("core.management.commands.election_lifecycle_automation", level="WARNING") as logs,
+        ):
+            call_command("election_lifecycle_automation")
+            call_command("election_lifecycle_automation")
+
+        self.assertEqual(len([line for line in logs.output if f"election_id={election.id}" in line]), 2)
+        entries = AuditLogEntry.objects.filter(election=election, event_type="election_auto_start_failed")
+        self.assertEqual(entries.count(), 1)
+        self.assertFalse(entries.get().is_public)
+        self.assertIn("candidate", entries.get().payload["reason"])
+        announce.assert_called_once()
+        self.assertEqual(announce.call_args.kwargs["election"].id, election.id)
+        self.assertIn("candidate", announce.call_args.kwargs["reason"])
+
+        # A new schedule is a new failure to report.
+        Election.objects.filter(pk=election.pk).update(start_datetime=scheduled_for + datetime.timedelta(minutes=30))
+        with (
+            patch("core.signals.election_auto_start_failed.send") as announce_again,
+            self.captureOnCommitCallbacks(execute=True),
+            self.assertLogs("core.management.commands.election_lifecycle_automation", level="WARNING"),
+        ):
+            call_command("election_lifecycle_automation")
+
+        self.assertEqual(entries.count(), 2)
+        announce_again.assert_called_once()
+
     @override_settings(ELECTION_ELIGIBILITY_MIN_MEMBERSHIP_AGE_DAYS=1)
     def test_election_lifecycle_automation_starts_a_due_election_end_to_end(self) -> None:
         """The cron path opens and issues; the runner then emails every voter and records the start."""

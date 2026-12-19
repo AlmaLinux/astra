@@ -5,7 +5,8 @@
 - Automatic start opens a draft election after its configured start time.
 - Automatic end closes an open election after its configured end time only when no quorum is required or the required quorum is met.
 - An unmet quorum leaves voting open and records one private deferral per scheduled end time.
-- Manual start and conclude actions remain available. A successful manual action clears the corresponding automatic option.
+- An automatic start that is refused (no candidates, an ineligible nominator, an end date already past, FreeIPA unavailable, no eligible voters) is logged at warning level on every hourly attempt, and once per scheduled start time recorded as a private `election_auto_start_failed` audit entry and announced through the `election_auto_start_failed` signal (Mattermost, if a webhook is configured for it). The draft stays due and is retried until it is fixed or started by hand.
+- Manual start and conclude actions remain available. A manual conclude below quorum needs an explicit confirmation (`confirm_without_quorum`), unlike the automatic end, which defers. A successful manual action clears the corresponding automatic option.
 
 ## Control and rollout
 

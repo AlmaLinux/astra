@@ -7,6 +7,7 @@ from django.core.management.base import BaseCommand
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
+from core import signals as astra_signals
 from core.elections_services import (
     close_election,
     election_quorum_status,
@@ -16,6 +17,7 @@ from core.elections_services import (
 from core.elections_timestamping import attest_pending_entries
 from core.logging_extras import current_exception_log_fields
 from core.models import AuditLogEntry, Election, ElectionAutoEndDeferral
+from core.signals import send_on_commit
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +66,12 @@ class Command(BaseCommand):
                         )
                 else:
                     result = start_scheduled_election(election_id=election_id)
+                    if result["status"] == "invalid":
+                        self._report_failed_start(
+                            election_id=election_id,
+                            scheduled_for=scheduled_for,
+                            reason=str(result.get("reason") or ""),
+                        )
                     if verbosity >= 2:
                         reason = str(result.get("reason") or "").strip()
                         suffix = f" ({reason})" if reason else ""
@@ -108,6 +116,34 @@ class Command(BaseCommand):
         # Last, so a Rekor outage cannot delay the transitions above.
         if not dry_run:
             self._attest(verbosity=verbosity)
+
+    def _report_failed_start(self, *, election_id: int, scheduled_for: datetime.datetime, reason: str) -> None:
+        """Log every failed attempt, but record and announce a schedule's failure only once.
+
+        The draft stays due and is retried hourly; without a record nobody would learn why it
+        never opened, and a notice per retry would be spam.
+        """
+        logger.warning(
+            "election_lifecycle_automation: start refused election_id=%s scheduled_for=%s reason=%s",
+            election_id,
+            scheduled_for.isoformat(),
+            reason,
+        )
+        with transaction.atomic():
+            _, created = AuditLogEntry.objects.get_or_create(
+                election_id=election_id,
+                event_type="election_auto_start_failed",
+                payload__scheduled_for=scheduled_for.isoformat(),
+                defaults={"payload": {"scheduled_for": scheduled_for.isoformat(), "reason": reason}, "is_public": False},
+            )
+            if created:
+                send_on_commit(
+                    astra_signals.election_auto_start_failed,
+                    sender=Election,
+                    instance_kwarg="election",
+                    pk=election_id,
+                    reason=reason,
+                )
 
     def _attest(self, *, verbosity: int) -> None:
         """Write the daily chain head checkpoints, then retry every unattested audit entry."""

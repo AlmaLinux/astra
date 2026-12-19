@@ -770,6 +770,7 @@ class MattermostWebhookTemplateVariableRegistryTests(TestCase):
                 "new_end_datetime": now,
             },
             "election_quorum_met": {"election": election},
+            "election_auto_start_failed": {"election": election, "reason": "Add at least one candidate."},
             "membership_request_submitted": user_request_kwargs,
             "membership_request_approved": user_request_kwargs,
             "membership_request_rejected": user_request_kwargs,
