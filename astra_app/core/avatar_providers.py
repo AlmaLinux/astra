@@ -1,7 +1,11 @@
+import hashlib
 from types import SimpleNamespace
+from typing import override
+from urllib.parse import urlencode, urljoin
 
 from avatar.providers import GravatarAvatarProvider, LibRAvatarProvider
 from avatar.templatetags.avatar_tags import avatar_url
+from django.conf import settings
 from django.core.files.storage import default_storage
 
 from core.avatar_storage import avatar_path_handler
@@ -33,15 +37,34 @@ class _SkipPrivateUsersMixin:
     """
 
     @classmethod
+    def get_private_avatar_url(cls, obj: object, width: int) -> str | None:
+        return None
+
+    @classmethod
     def get_avatar_url(cls, obj: object, width: int, height: int | None = None) -> str | None:
         # Avatar providers get any user-like object (FreeIPAUser, AnonymousUser, test namespaces).
         if getattr(obj, "fas_is_private", False):
-            return None
+            return cls.get_private_avatar_url(obj, width)
         return super().get_avatar_url(obj, width, height)
 
 
 class PublicUsersGravatarAvatarProvider(_SkipPrivateUsersMixin, GravatarAvatarProvider):
-    pass
+    @override
+    @classmethod
+    def get_private_avatar_url(cls, obj: object, width: int) -> str | None:
+        """Identicon keyed on the (already public) username.
+
+        `f=y` makes Gravatar ignore any photo registered for the hash, so the URL
+        reveals nothing beyond the username.
+        """
+        username = try_get_username_from_user(obj).lower()
+        if not username:
+            return None
+        params = {"s": str(width), "d": settings.AVATAR_GRAVATAR_DEFAULT, "f": "y"}
+        return urljoin(
+            settings.AVATAR_GRAVATAR_BASE_URL,
+            f"{hashlib.md5(username.encode()).hexdigest()}/?{urlencode(params)}",
+        )
 
 
 class PublicUsersLibRAvatarProvider(_SkipPrivateUsersMixin, LibRAvatarProvider):

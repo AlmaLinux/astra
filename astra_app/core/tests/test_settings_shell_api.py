@@ -115,6 +115,22 @@ class SettingsShellApiTests(TestCase):
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.json()["profile"]["avatar_manage_url"], expected_url)
 
+    def test_settings_profile_private_user_has_no_avatar_manage_url(self) -> None:
+        # A private user's identicon is forced by username, so a photo uploaded at the provider would never show.
+        login_as_freeipa(self.client, "alice")
+        fake_user = self._fake_user()
+        fake_user._user_data["fasIsPrivate"] = ["TRUE"]
+
+        with (
+            override_settings(AVATAR_PROVIDERS=("core.avatar_providers.PublicUsersGravatarAvatarProvider",)),
+            patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user),
+            patch("core.views_settings.has_enabled_agreements", autospec=True, return_value=False),
+        ):
+            response = self.client.get(f'{reverse("api-settings-detail")}?tab=profile')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["profile"]["avatar_manage_url"], "")
+
     def test_settings_detail_api_rejects_non_get(self) -> None:
         login_as_freeipa(self.client, "alice")
 

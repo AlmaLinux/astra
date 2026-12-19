@@ -4,6 +4,8 @@ import json
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from django.conf import settings
+from django.contrib.staticfiles import finders
 from django.test import RequestFactory, TestCase, override_settings
 from django.utils.functional import SimpleLazyObject
 
@@ -142,3 +144,55 @@ class PrivateUserAvatarTests(TestCase):
         self.assertNotIn(hashlib.md5(b"alice@private.example").hexdigest(), urls["alice"])
         self.assertNotIn(hashlib.sha256(b"alice@private.example").hexdigest(), urls["alice"])
         self.assertIn(hashlib.md5(b"bob@example.org").hexdigest(), urls["bob"])
+
+
+class PrivateUserIdenticonTests(TestCase):
+    def _urls(self, *users: object) -> dict[str, str]:
+        with patch("core.avatar_providers.default_storage.exists", autospec=True, return_value=False):
+            urls, _resolved, _fallbacks = resolve_avatar_urls_for_users(list(users), width=50, height=50)
+        return urls
+
+    def test_private_user_gets_forced_username_identicon(self) -> None:
+        # Mixed case: the image must not depend on how upstream data capitalises the username.
+        private_user = SimpleNamespace(username="Alice", email="alice@private.example", fas_is_private=True)
+
+        url = self._urls(private_user)["alice"]
+
+        self.assertIn("gravatar.com/avatar/", url)
+        self.assertIn(hashlib.md5(b"alice").hexdigest(), url)
+        self.assertIn("f=y", url)
+        self.assertIn("d=identicon", url)
+        self.assertNotIn(hashlib.md5(b"alice@private.example").hexdigest(), url)
+
+    def test_public_user_url_is_unchanged(self) -> None:
+        public_user = FreeIPAUser("bob", user_data={"uid": ["bob"], "mail": ["bob@example.org"]})
+
+        url = self._urls(public_user)["bob"]
+
+        self.assertIn(hashlib.md5(b"bob@example.org").hexdigest(), url)
+        self.assertNotIn("f=y", url)
+
+    def test_private_user_with_uploaded_avatar_keeps_local_url(self) -> None:
+        private_user = FreeIPAUser(
+            "alice",
+            user_data={"uid": ["alice"], "mail": ["alice@private.example"], "fasIsPrivate": ["TRUE"]},
+        )
+
+        with (
+            patch("core.avatar_providers.default_storage.exists", autospec=True, return_value=True),
+            patch("core.avatar_providers.default_storage.url", autospec=True, return_value="https://media.test/a.png"),
+        ):
+            urls, _resolved, _fallbacks = resolve_avatar_urls_for_users([private_user], width=50, height=50)
+
+        self.assertEqual(urls["alice"], "https://media.test/a.png")
+
+
+class DefaultAvatarAssetTests(TestCase):
+    @override_settings(AVATAR_PROVIDERS=("avatar.providers.DefaultAvatarProvider",))
+    def test_default_avatar_url_points_at_an_existing_static_file(self) -> None:
+        user = SimpleNamespace(username="alice")
+
+        urls, _resolved, _fallbacks = resolve_avatar_urls_for_users([user], width=50, height=50)
+
+        static_path = urls["alice"].removeprefix(settings.STATIC_URL)
+        self.assertIsNotNone(finders.find(static_path), urls["alice"])

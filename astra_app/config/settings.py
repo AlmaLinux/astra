@@ -1189,6 +1189,8 @@ AVATAR_PROVIDERS = (
     "avatar.providers.DefaultAvatarProvider",
 )
 AVATAR_GRAVATAR_DEFAULT = _env_str("AVATAR_GRAVATAR_DEFAULT", default="identicon")
+# Last-resort avatar; django-avatar's own default file doesn't exist in its wheel.
+AVATAR_DEFAULT_URL = "core/images/default-avatar.svg"
 
 # django-markdownify: render agreement descriptions with safe Markdown.
 # Allows basic text formatting while stripping unsafe HTML via bleach.

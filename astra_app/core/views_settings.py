@@ -817,7 +817,10 @@ def _build_settings_payload(request: HttpRequest, *, fu: FreeIPAUser) -> dict[st
             "avatar_url": avatar_url,
             "avatar_provider": _avatar_provider_label(avatar_provider_path),
             "avatar_is_local": bool(avatar_provider_path and avatar_provider_path.endswith("LocalS3AvatarProvider")),
-            "avatar_manage_url": _normalize_str(_avatar_manage_url_for_provider(avatar_provider_path)),
+            # A private user's identicon is forced by username, so a photo uploaded at the provider never shows.
+            "avatar_manage_url": ""
+            if _is_private(data)
+            else _normalize_str(_avatar_manage_url_for_provider(avatar_provider_path)),
             "highlight": highlight,
             "chat_defaults": {
                 "mattermost_server": settings.CHAT_NETWORKS["mattermost"]["default_server"],
