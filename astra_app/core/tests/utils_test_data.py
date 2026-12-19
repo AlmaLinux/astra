@@ -2,6 +2,8 @@ import datetime
 import re
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
+from dataclasses import dataclass
+from types import SimpleNamespace
 from unittest.mock import MagicMock, _patch, patch
 
 from django.conf import settings
@@ -183,6 +185,49 @@ def capture_sent_emails() -> Iterator[MagicMock]:
         patch("core.templated_email.bulk_save_emails", wraps=bulk_save_emails) as save_mock,
     ):
         yield save_mock
+
+
+@dataclass
+class FakeStartupFreeIPA:
+    """In-memory FreeIPA groups (cn -> is fasGroup) and agreements behind the startup sync's calls."""
+
+    groups: dict[str, bool]
+    agreements: set[str]
+    group_get: MagicMock
+    group_create: MagicMock
+    agreement_get: MagicMock
+    agreement_create: MagicMock
+
+
+@contextmanager
+def fake_startup_freeipa(
+    *, groups: dict[str, bool] | None = None, agreements: set[str] | None = None,
+) -> Iterator[FakeStartupFreeIPA]:
+    """Fake the FreeIPA calls of `ensure_membership_type_groups_exist`; creates update the fake state."""
+    state_groups = dict(groups or {})
+    state_agreements = set(agreements or ())
+
+    def group_get(cn: str) -> SimpleNamespace | None:
+        return SimpleNamespace(cn=cn, fas_group=state_groups[cn]) if cn in state_groups else None
+
+    def group_create(cn: str, fas_group: bool = False) -> None:
+        state_groups[cn] = fas_group
+
+    def agreement_get(cn: str) -> SimpleNamespace | None:
+        return SimpleNamespace(cn=cn) if cn in state_agreements else None
+
+    def agreement_create(cn: str, *, description: str | None = None) -> None:
+        state_agreements.add(cn)
+
+    with (
+        patch("core.startup.FreeIPAGroup.get", side_effect=group_get) as group_get_mock,
+        patch("core.startup.FreeIPAGroup.create", side_effect=group_create) as group_create_mock,
+        patch("core.startup.FreeIPAFASAgreement.get", side_effect=agreement_get) as agreement_get_mock,
+        patch("core.startup.FreeIPAFASAgreement.create", side_effect=agreement_create) as agreement_create_mock,
+    ):
+        yield FakeStartupFreeIPA(
+            state_groups, state_agreements, group_get_mock, group_create_mock, agreement_get_mock, agreement_create_mock,
+        )
 
 
 def ensure_core_categories() -> None:
