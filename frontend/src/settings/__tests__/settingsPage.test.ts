@@ -451,6 +451,7 @@ describe("SettingsTabs", () => {
       },
     });
 
+    expect(wrapper.text()).toContain("Joined Apr 1, 2026. Current term ends Jan 15, 2027.");
     expect(wrapper.find('[data-membership-exit-form="packager"]').exists()).toBe(false);
     await wrapper.get('[data-settings-tab-pane="membership"] button.btn-outline-danger').trigger("click");
     const exitForm = wrapper.get('[data-membership-exit-form="packager"]');

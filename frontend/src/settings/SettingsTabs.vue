@@ -6,7 +6,7 @@ import GuardedButton from "../shared/components/GuardedButton.vue";
 import ListEditor from "../shared/components/ListEditor.vue";
 import VueModal from "../shared/components/VueModal.vue";
 import { useFormValidation } from "../shared/composables/useFormValidation";
-import { formatUtcDateTime } from "../shared/dateFormatting";
+import { formatUtcDate, formatUtcDateTime } from "../shared/dateFormatting";
 import { applyFieldErrors, postForm } from "../shared/http";
 import { membershipLogActionLabel } from "../shared/membershipPresentation";
 import { fieldAttrs, fieldClass } from "../shared/serverForm";
@@ -197,13 +197,6 @@ function activateTab(tab: string, event?: Event): void {
   }
 }
 
-function formatDate(value: string | null): string {
-  if (!value) {
-    return "";
-  }
-  const match = value.match(/^(\d{4}-\d{2}-\d{2})/);
-  return match ? match[1] : value;
-}
 
 
 function accountDeletionStatusLabel(status: string): string {
@@ -858,7 +851,7 @@ onMounted(initEnhancements);
                     <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-start">
                       <div class="mb-3 mb-md-0 pe-md-3">
                         <div class="d-flex align-items-center flex-wrap"><strong class="me-2">{{ membership.membershipTypeName }}</strong><span class="badge text-bg-success">Active</span></div>
-                        <div class="small text-muted mt-1">Joined {{ formatDate(membership.createdAt) }}. Current term ends {{ formatDate(membership.expiresAt) }}.</div>
+                        <div class="small text-muted mt-1">Joined {{ formatUtcDate(membership.createdAt) }}. Current term ends {{ formatUtcDate(membership.expiresAt) }}.</div>
                       </div>
                       <button type="button" class="btn btn-outline-danger btn-sm align-self-start" :aria-expanded="openMembershipExit === membership.membershipTypeCode" @click="toggleMembershipExit(membership.membershipTypeCode)">Leave membership</button>
                     </div>
