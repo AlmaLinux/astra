@@ -20,7 +20,6 @@ from django.urls import reverse
 from core.agreements import get_agreement_for_user, has_enabled_agreements
 from core.country_codes import country_code_status_from_user_data
 from core.freeipa.utils import normalize_freeipa_name
-from core.logging_extras import current_exception_log_fields
 from core.settings_tabs import (
     SETTINGS_TAB_REGISTRY,
     get_settings_tabs,
@@ -325,11 +324,8 @@ def has_signed_coc(username: str) -> bool:
     agreement_cn = settings.COMMUNITY_CODE_OF_CONDUCT_AGREEMENT_CN
     if not agreement_cn:
         return False
-    try:
-        agreement = get_agreement_for_user(username, agreement_cn)
-    except Exception:
-        logger.exception("Failed to load Code of Conduct agreement", extra=current_exception_log_fields())
-        return False
+    # An outage propagates to FreeIPAUnavailableMiddleware (503) instead of reading as "not signed".
+    agreement = get_agreement_for_user(username, agreement_cn)
     if agreement is None:
         return False
     return bool(agreement.signed)
