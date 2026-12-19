@@ -6,11 +6,13 @@ import logging
 import re
 import threading
 from collections.abc import Callable, Iterable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import ContextVar
 
 import requests
 from django.conf import settings
+from django.db import connection
 from django.template import Context, Template, TemplateSyntaxError
 from django.template.base import FilterExpression, Variable
 from django.template.smartif import TokenBase
@@ -1284,6 +1286,23 @@ def dispatch_inline() -> Iterator[None]:
         _dispatch_inline.reset(token)
 
 
+# A small pool keeps a slow Mattermost from piling up threads and PostgreSQL connections.
+# The executor's own queue is unbounded, so the semaphore caps running plus queued events;
+# beyond that, events are dropped (a lost notification beats exhausting the workers).
+_MAX_PENDING_DISPATCHES = 50
+_dispatch_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="mattermost-dispatch")
+_dispatch_slots = threading.BoundedSemaphore(_MAX_PENDING_DISPATCHES)
+
+
+def _dispatch_in_pool(event_key: str, kwargs: dict[str, object]) -> None:
+    try:
+        dispatch_mattermost_event(event_key, **kwargs)
+    finally:
+        # Pool threads never see request_finished, so release the connection themselves.
+        connection.close()
+        _dispatch_slots.release()
+
+
 @connect_once
 def connect_mattermost_receivers() -> None:
     for event_key, signal in CANONICAL_SIGNALS.items():
@@ -1296,14 +1315,10 @@ def connect_mattermost_receivers() -> None:
             # Defer webhook dispatch to a background thread so it doesn't block the HTTP request.
             # This is critical for endpoints like membership RFI that trigger multiple webhooks
             # and would otherwise timeout waiting for Mattermost responses.
-            thread = threading.Thread(
-                target=dispatch_mattermost_event,
-                args=(__event_key,),
-                kwargs=dict(kwargs),
-                daemon=True,
-                name=f"mattermost-dispatch-{__event_key}",
-            )
-            thread.start()
+            if not _dispatch_slots.acquire(blocking=False):
+                logger.warning("mattermost.dispatch_queue_full", extra={"event_key": __event_key})
+                return
+            _dispatch_executor.submit(_dispatch_in_pool, __event_key, kwargs)
 
         _RECEIVER_FUNCTIONS[event_key] = _receiver
         signal.connect(_receiver, dispatch_uid=f"core.mattermost_webhooks.{event_key}")

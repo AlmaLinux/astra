@@ -1,7 +1,11 @@
 import datetime
 import json
 import re
+import threading
+import time
 import warnings
+from collections.abc import Callable
+from contextlib import ExitStack
 from types import SimpleNamespace
 from typing import override
 from unittest.mock import Mock, patch
@@ -1160,15 +1164,70 @@ class MattermostWebhookPostTests(SimpleTestCase):
                 self.assertNotIn(secret_url, str(val), f"URL leaked in log record field: {val!r}")
 
 
+class MattermostDispatchPoolTests(TestCase):
+    """Request-time dispatch runs on a small pool instead of one thread per event."""
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.started: list[str] = []
+        self.finished: list[str] = []
+        self.release = threading.Event()
+
+        def _blocking_dispatch(event_key: str, /, **_kwargs: object) -> None:
+            self.started.append(event_key)
+            self.release.wait(timeout=10)
+            self.finished.append(event_key)
+
+        # Patched for the whole test: queued events run after the test body returns.
+        self.enterContext(patch("core.mattermost_webhooks.dispatch_mattermost_event", side_effect=_blocking_dispatch))
+
+    def _send_events(self, count: int) -> None:
+        organization = Organization(name="Pool Org")
+        for _ in range(count):
+            CANONICAL_SIGNALS["organization_created"].send(sender=Organization, organization=organization)
+
+    def _drain_on_cleanup(self, accepted: int) -> None:
+        def _drain() -> None:
+            self.release.set()
+            self._wait_for(lambda: len(self.finished) == accepted)
+
+        self.addCleanup(_drain)
+
+    def _wait_for(self, predicate: Callable[[], bool]) -> None:
+        deadline = time.monotonic() + 5
+        while not predicate() and time.monotonic() < deadline:
+            time.sleep(0.01)
+
+    def test_concurrency_never_exceeds_the_pool_size(self) -> None:
+        self._drain_on_cleanup(accepted=20)
+
+        self._send_events(20)
+        self._wait_for(lambda: len(self.started) >= 2)
+        time.sleep(0.1)
+
+        self.assertEqual(len(self.started), 2)
+
+    def test_events_beyond_the_queue_are_dropped_with_a_warning(self) -> None:
+        self.enterContext(patch("core.mattermost_webhooks._dispatch_slots", new=threading.BoundedSemaphore(3)))
+        self._drain_on_cleanup(accepted=3)
+
+        with self.assertLogs("core.mattermost_webhooks", level="WARNING") as captured:
+            self._send_events(6)
+
+        self.assertEqual(sum("mattermost.dispatch_queue_full" in line for line in captured.output), 3)
+
+
 class MattermostWebhookDispatchTests(TestCase):
     def _dispatch_thread_patch(self):
-        def _make_thread(*thread_ctor_args: object, target=None, args=(), kwargs=None, **_thread_kwargs: object):
-            del thread_ctor_args
-            call_kwargs = dict(kwargs or {})
-            call_args = tuple(args or ())
-            return SimpleNamespace(start=lambda: target(*call_args, **call_kwargs) if target is not None else None)
-
-        return patch("core.mattermost_webhooks.threading.Thread", side_effect=_make_thread)
+        """Run pooled dispatch inline, so the test's own transaction sees the data."""
+        stack = ExitStack()
+        stack.enter_context(
+            patch("core.mattermost_webhooks._dispatch_executor", new=SimpleNamespace(submit=lambda fn, *a: fn(*a)))
+        )
+        # Closing the test's connection would break its transaction.
+        stack.enter_context(patch("core.mattermost_webhooks.connection"))
+        return stack
 
     def test_dispatch_skips_membership_request_event_when_membership_request_missing(self) -> None:
         MattermostWebhookEndpoint.objects.create(
@@ -1528,7 +1587,7 @@ class MattermostWebhookDispatchTests(TestCase):
 
         with (
             patch("core.operations.call_command", side_effect=_job),
-            patch("core.mattermost_webhooks.threading.Thread") as thread_mock,
+            patch("core.mattermost_webhooks._dispatch_executor") as executor_mock,
             patch("core.mattermost_webhooks._post_to_endpoint") as post_mock,
         ):
             run_operations(name="operations_test", jobs=[("some_job", {})])
@@ -1536,7 +1595,7 @@ class MattermostWebhookDispatchTests(TestCase):
             CANONICAL_SIGNALS["organization_created"].send(sender=Organization, organization=organization)
 
         post_mock.assert_called_once()
-        thread_mock.assert_called_once()
+        executor_mock.submit.assert_called_once()
 
     def test_account_deletion_completed_signal_posts_through_connected_receiver(self) -> None:
         endpoint = MattermostWebhookEndpoint.objects.create(
