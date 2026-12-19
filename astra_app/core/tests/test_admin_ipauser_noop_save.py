@@ -61,3 +61,41 @@ class AdminIPAUserNoOpSaveTests(TestCase):
 
         # Desired behavior: do not crash the admin on a no-op update.
         self.assertEqual(resp.status_code, 302)
+
+    def test_admin_user_change_rejects_blank_email_and_names(self) -> None:
+        """FreeIPAUser.save() skips blank values, so a blank field must be a form error, not a silent no-op."""
+        username = "alex"
+        freeipa_user = FreeIPAUser(
+            username,
+            {
+                "uid": [username],
+                "givenname": ["Alex"],
+                "sn": ["Admin"],
+                "mail": ["alex@example.org"],
+                "memberof_group": ["admins"],
+            },
+        )
+        login_as_freeipa(self.client, username)
+
+        with (
+            patch("core.admin.FreeIPAGroup.all", return_value=[SimpleNamespace(cn="admins")]),
+            patch_freeipa_users(freeipa_user),
+            patch("core.admin.FreeIPAUser.save") as save,
+        ):
+            resp = self.client.post(
+                reverse("admin:auth_ipauser_change", args=[username]),
+                data={
+                    "username": username,
+                    "first_name": "",
+                    "last_name": "",
+                    "email": "",
+                    "is_active": "on",
+                    "groups": ["admins"],
+                    "_save": "Save",
+                },
+            )
+
+        self.assertEqual(resp.status_code, 200)
+        form = resp.context["adminform"].form
+        self.assertEqual(set(form.errors), {"first_name", "last_name", "email"})
+        save.assert_not_called()

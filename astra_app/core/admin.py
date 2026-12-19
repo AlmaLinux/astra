@@ -1066,7 +1066,13 @@ class IPAUserAddForm(IPAUserBaseForm):
 
 
 class IPAUserChangeForm(IPAUserBaseForm):
-    pass
+    @override
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # FreeIPA users need these, and FreeIPAUser.save() skips blank values, so an
+        # emptied field would "save" successfully without changing anything.
+        for name in ("first_name", "last_name", "email"):
+            self.fields[name].required = True
 
 
 class IPAGroupRenameForm(StyledForm):
