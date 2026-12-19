@@ -267,7 +267,9 @@ def _parse_csv_upload(file_obj) -> tuple[RecipientPreview, list[dict[str, str]],
         raise ValueError("CSV must contain an Email column.")
 
     recipients: list[dict[str, str]] = []
-    for row in dict_reader:
+    for row_number, row in enumerate(dict_reader, start=1):
+        if row_number > settings.SEND_MAIL_CSV_MAX_ROWS:
+            raise ValueError(f"The CSV has too many rows: the limit is {settings.SEND_MAIL_CSV_MAX_ROWS}.")
         ctx: dict[str, str] = {}
         for header, value in (row or {}).items():
             if header is None:
@@ -415,12 +417,22 @@ class SendMailForm(StyledForm):
     invitation_org_id = forms.CharField(required=False, widget=forms.HiddenInput())
 
     extra_context_json = forms.CharField(required=False, widget=forms.HiddenInput())
+    # Set by the page once the operator has confirmed a run above SEND_MAIL_CONFIRM_RECIPIENT_THRESHOLD.
+    confirm_large_run = forms.BooleanField(required=False, widget=forms.HiddenInput())
 
     def __init__(self, *args, group_choices: list[tuple[str, str]] | None = None, **kwargs):
         user_choices: list[tuple[str, str]] | None = kwargs.pop("user_choices", None)
         super().__init__(*args, **kwargs)
         self.fields["group_cn"].choices = group_choices or [("", "(Select a group)")]
         self.fields["user_usernames"].choices = user_choices or []
+
+    def clean_csv_file(self) -> UploadedFile | None:
+        # Checked before the file is read into memory and parsed.
+        csv_file: UploadedFile | None = self.cleaned_data["csv_file"]
+        if csv_file is not None and csv_file.size > settings.SEND_MAIL_CSV_MAX_BYTES:
+            limit_mb = settings.SEND_MAIL_CSV_MAX_BYTES / (1024 * 1024)
+            raise forms.ValidationError(f"The CSV is too large: the limit is {limit_mb:g} MB.")
+        return csv_file
 
     def clean_cc(self) -> list[str]:
         try:
@@ -836,6 +848,7 @@ def send_mail_detail_api(request: HttpRequest) -> JsonResponse:
             "selected_recipient_mode": selected_recipient_mode,
             "action_status": action_status,
             "has_saved_csv_recipients": bool(request.session.get(_CSV_SESSION_KEY)),
+            "confirm_recipient_threshold": settings.SEND_MAIL_CONFIRM_RECIPIENT_THRESHOLD,
             "templates": [
                 {"id": template.pk, "name": template.name}
                 for template in _send_mail_templates(recipient_mode=selected_recipient_mode)
@@ -973,12 +986,43 @@ def send_mail_send_api(request: HttpRequest) -> JsonResponse:
     bcc = form_data["bcc"]
     reply_to = form_data["reply_to"]
 
+    deliverable = [recipient for recipient in recipients if recipient.get("email")]
+    skipped = len(recipients) - len(deliverable)
+    actor = get_username(request)
+
+    # Checked last, so runs refused above don't use up the sender's budget.
+    if len(deliverable) > settings.SEND_MAIL_CONFIRM_RECIPIENT_THRESHOLD and not form_data["confirm_large_run"]:
+        return json_error(f"Confirm sending to {len(deliverable)} recipients to continue.", status=400)
+    if not allow_request(
+        scope="send_mail_run",
+        key_parts=[actor],
+        limit=settings.SEND_MAIL_RUN_LIMIT,
+        window_seconds=settings.SEND_MAIL_RUN_WINDOW_SECONDS,
+    ):
+        return json_error("Too many send runs. Try again later.", status=429)
+
+    logger.info(
+        "Send-mail run queued",
+        extra={
+            "event": "astra.send_mail.run",
+            "component": "send_mail",
+            "outcome": "success",
+            "actor": actor,
+            "recipient_mode": form_data["recipient_mode"],
+            "group_cn": form_data["group_cn"],
+            "recipient_count": len(deliverable),
+            "skipped_count": skipped,
+            "template_id": form_data["email_template_id"],
+            "subject": subject,
+            "reply_to": reply_to,
+            "attachment_names": [attachment.name for attachment in attachments],
+        },
+    )
+
     # Copied into post_office once; every email in the run links to the same rows.
     post_office_attachments = create_post_office_attachments(attachments)
     discard_uploaded_mail_attachments(attachments)
 
-    deliverable = [recipient for recipient in recipients if recipient.get("email")]
-    skipped = len(recipients) - len(deliverable)
     # Emails that need a membership-request note once they have ids.
     deferred_note_emails: list[object] = []
 
@@ -997,6 +1041,8 @@ def send_mail_send_api(request: HttpRequest) -> JsonResponse:
             commit=False,
         )
 
+        # Makes the mail store attributable to the sender even after log rotation.
+        queued_email.context = {"send_mail_actor": actor}
         if note_recipient is not None and _is_note_recipient(recipient, note_recipient):
             deferred_note_emails.append(queued_email)
         return queued_email if isinstance(queued_email, Email) else None

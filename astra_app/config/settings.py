@@ -865,6 +865,14 @@ MAIL_ATTACHMENT_TOKEN_TTL_SECONDS = _env_int(
     "MAIL_ATTACHMENT_TOKEN_TTL_SECONDS",
     default=int(datetime.timedelta(days=2).total_seconds()),
 )
+# Send Mail runs above this many recipients need the operator's explicit confirmation.
+SEND_MAIL_CONFIRM_RECIPIENT_THRESHOLD = _env_int("SEND_MAIL_CONFIRM_RECIPIENT_THRESHOLD", default=100)
+# Send runs allowed per operator per window; each run can already mail a whole group.
+SEND_MAIL_RUN_LIMIT = _env_int("SEND_MAIL_RUN_LIMIT", default=20)
+SEND_MAIL_RUN_WINDOW_SECONDS = _env_int("SEND_MAIL_RUN_WINDOW_SECONDS", default=60 * 60)
+# Uploaded recipient CSVs are parsed in memory and kept in the session, so bound them.
+SEND_MAIL_CSV_MAX_BYTES = _env_int("SEND_MAIL_CSV_MAX_BYTES", default=2 * 1024 * 1024)
+SEND_MAIL_CSV_MAX_ROWS = _env_int("SEND_MAIL_CSV_MAX_ROWS", default=5000)
 ORGANIZATION_CLAIM_TOKEN_TTL_SECONDS = _env_int(
     "ORGANIZATION_CLAIM_TOKEN_TTL_SECONDS",
     default=int(datetime.timedelta(days=7).total_seconds()),

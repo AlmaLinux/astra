@@ -236,6 +236,7 @@ export interface SendMailPayload {
   selectedRecipientMode: string;
   actionStatus: string;
   hasSavedCsvRecipients: boolean;
+  confirmRecipientThreshold: number;
   templates: SendMailTemplateOption[];
   form: ServerForm<SendMailField>;
   recipientPreview: SendMailRecipientPreview;
@@ -255,6 +256,7 @@ interface SendMailApiPayload {
   selected_recipient_mode: string;
   action_status: string;
   has_saved_csv_recipients: boolean;
+  confirm_recipient_threshold: number;
   templates: SendMailTemplateOption[];
   form: ServerFormApiPayload<SendMailField>;
   recipient_preview: SendMailRecipientPreviewApiPayload;
@@ -342,6 +344,7 @@ function normalizeSendMailPayload(payload: SendMailApiPayload): SendMailPayload 
     selectedRecipientMode: payload.selected_recipient_mode,
     actionStatus: payload.action_status,
     hasSavedCsvRecipients: payload.has_saved_csv_recipients,
+    confirmRecipientThreshold: payload.confirm_recipient_threshold,
     templates: payload.templates,
     form: normalizeServerForm(payload.form),
     recipientPreview: normalizeRecipientPreview(payload.recipient_preview),

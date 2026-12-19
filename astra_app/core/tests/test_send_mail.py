@@ -212,8 +212,10 @@ class SendMailTests(TestCase):
                 "invitation_action",
                 "invitation_org_id",
                 "extra_context_json",
+                "confirm_large_run",
             },
         )
+        self.assertEqual(payload["confirm_recipient_threshold"], settings.SEND_MAIL_CONFIRM_RECIPIENT_THRESHOLD)
         self.assertEqual(
             payload["compose"]["preview"],
             {"subject": "", "html": "", "text": ""},
@@ -1088,6 +1090,93 @@ class SendMailTests(TestCase):
             ctx = json.loads(ctx)
 
         self.assertNotIn("election_id", ctx)
+
+    def _post_manual_send(self, emails: list[str], **extra: str):
+        login_as_freeipa(self.client, "reviewer")
+        reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
+        with patch_freeipa_users(reviewer):
+            return self.client.post(
+                reverse("api-send-mail-send"),
+                data={
+                    "recipient_mode": "manual",
+                    "manual_to": ", ".join(emails),
+                    "reply_to": "replies@example.com",
+                    "subject": "Audit me",
+                    "text_content": "Hi",
+                    "html_content": "<p>Hi</p>",
+                    **extra,
+                },
+            )
+
+    def test_send_logs_the_run_and_stamps_the_sender_on_each_email(self) -> None:
+        from post_office.models import Email
+
+        with self.assertLogs("core.views_send_mail", level="INFO") as logs:
+            response = self._post_manual_send(["a@example.com", "b@example.com"])
+
+        self.assertEqual(response.status_code, 200)
+        [record] = [record for record in logs.records if getattr(record, "event", "") == "astra.send_mail.run"]
+        self.assertEqual(
+            (record.actor, record.recipient_mode, record.recipient_count, record.subject, record.reply_to),
+            ("reviewer", "manual", 2, "Audit me", ["replies@example.com"]),
+        )
+        contexts = [email.context for email in Email.objects.filter(subject="Audit me")]
+        self.assertEqual(contexts, [{"send_mail_actor": "reviewer"}] * 2)
+
+    @override_settings(SEND_MAIL_CONFIRM_RECIPIENT_THRESHOLD=2)
+    def test_runs_above_the_threshold_need_confirmation(self) -> None:
+        from post_office.models import Email
+
+        three = ["a@example.com", "b@example.com", "c@example.com"]
+
+        refused = self._post_manual_send(three)
+        at_threshold = self._post_manual_send(three[:2])
+        confirmed = self._post_manual_send(three, confirm_large_run="1")
+
+        self.assertEqual(refused.status_code, 400)
+        self.assertIn("confirm", refused.json()["error"].lower())
+        self.assertEqual(at_threshold.json(), {"ok": True, "sent": 2})
+        self.assertEqual(confirmed.json(), {"ok": True, "sent": 3})
+        self.assertEqual(Email.objects.filter(subject="Audit me").count(), 5)
+
+    @override_settings(SEND_MAIL_RUN_LIMIT=1)
+    def test_runs_are_rate_limited_per_sender(self) -> None:
+        from post_office.models import Email
+
+        first = self._post_manual_send(["a@example.com"])
+        second = self._post_manual_send(["b@example.com"])
+
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(second.status_code, 429)
+        self.assertEqual(list(Email.objects.filter(subject="Audit me").values_list("to", flat=True)), [["a@example.com"]])
+
+    @override_settings(SEND_MAIL_CSV_MAX_BYTES=20)
+    def test_oversized_csv_upload_is_a_form_error_and_is_not_kept(self) -> None:
+        login_as_freeipa(self.client, "reviewer")
+        reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
+        csv_file = io.BytesIO(b"Email\n" + b"alice@example.com\n" * 3)
+        csv_file.name = "recipients.csv"
+
+        with patch_freeipa_users(reviewer):
+            response = self.client.post(reverse("api-send-mail-recipients"), data={"recipient_mode": "csv", "csv_file": csv_file})
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("csv_file", response.json()["errors"])
+        self.assertNotIn(_CSV_SESSION_KEY, self.client.session)
+
+    @override_settings(SEND_MAIL_CSV_MAX_ROWS=2)
+    def test_csv_with_too_many_rows_is_refused_and_is_not_kept(self) -> None:
+        login_as_freeipa(self.client, "reviewer")
+        reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
+        csv_file = io.BytesIO(b"Email\na@example.com\nb@example.com\nc@example.com\n")
+        csv_file.name = "recipients.csv"
+
+        with patch_freeipa_users(reviewer):
+            response = self.client.post(reverse("api-send-mail-recipients"), data={"recipient_mode": "csv", "csv_file": csv_file})
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("too many rows", response.json()["error"])
+        self.assertNotIn(_CSV_SESSION_KEY, self.client.session)
 
     def test_send_emails_renders_per_recipient(self) -> None:
         from django.conf import settings

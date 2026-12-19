@@ -10,6 +10,7 @@ const initialPayload: SendMailPayload = {
   selectedRecipientMode: "manual",
   actionStatus: "approved",
   hasSavedCsvRecipients: false,
+  confirmRecipientThreshold: 100,
   templates: [],
   form: {
     isBound: false,
@@ -207,6 +208,7 @@ describe("SendMailPage", () => {
         selected_recipient_mode: initialPayload.selectedRecipientMode,
         action_status: initialPayload.actionStatus,
         has_saved_csv_recipients: false,
+        confirm_recipient_threshold: 100,
         templates: [],
         form: { is_bound: false, non_field_errors: [], fields: initialPayload.form.fields },
         recipient_preview: { variables: [], recipient_count: 2, first_context: {}, skipped_count: 0 },
@@ -353,6 +355,27 @@ describe("SendMailPage", () => {
     expect(wrapper.get(".alert-success").text()).toBe("Sending 2 emails.");
     expect(wrapper.text()).not.toContain("This request has already been approved.");
     expect(callsTo(fetchMock, bootstrap.mailProgressApiUrl).length).toBeGreaterThan(progressPolls);
+  });
+
+  it("warns about a large run in the modal and tells the server it was confirmed", async () => {
+    const fetchMock = stubApi({ [bootstrap.sendUrl]: () => jsonResponse({ ok: true, sent: 2 }) });
+
+    const small = mount(SendMailForm, { props: { bootstrap, payload: initialPayload }, attachTo: document.body });
+    await small.get("#send-mail-send-btn").trigger("click");
+    expect(small.find("#send-mail-large-run-warning").exists()).toBe(false);
+    small.unmount();
+
+    const large = mount(SendMailForm, {
+      props: { bootstrap, payload: { ...initialPayload, confirmRecipientThreshold: 1 } },
+      attachTo: document.body,
+    });
+    await large.get("#send-mail-send-btn").trigger("click");
+    expect(large.get("#send-mail-large-run-warning").text()).toContain("2 recipients");
+    await large.get("#send-mail-send-confirm-btn").trigger("click");
+    await flushPromises();
+
+    const [body] = callsTo(fetchMock, bootstrap.sendUrl);
+    expect(body!.get("confirm_large_run")).toBe("true");
   });
 
   it("confirms a queued organization claim invitation", async () => {

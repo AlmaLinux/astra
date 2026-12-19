@@ -102,6 +102,7 @@ const successMessage = ref("");
 const sendError = ref("");
 
 const recipientCount = computed(() => payload.value.recipientPreview.recipientCount);
+const isLargeRun = computed(() => recipientCount.value > payload.value.confirmRecipientThreshold);
 const availableVariables = computed(() => payload.value.recipientPreview.variables);
 const skippedNotice = computed(() => {
   const skipped = payload.value.recipientPreview.skippedCount;
@@ -346,7 +347,12 @@ async function confirmSend(): Promise<void> {
 
   const isOrgClaim = stringFieldValue("invitation_action") === "org_claim";
   sending.value = true;
-  const result = await postForm<{ sent: number }>(props.bootstrap.sendUrl, new FormData(formEl.value!));
+  const body = new FormData(formEl.value!);
+  if (isLargeRun.value) {
+    // The server refuses large runs the operator has not confirmed.
+    body.append("confirm_large_run", "true");
+  }
+  const result = await postForm<{ sent: number }>(props.bootstrap.sendUrl, body);
   sending.value = false;
   sendConfirmOpen.value = false;
   keepComposeValues();
@@ -636,6 +642,9 @@ onBeforeUnmount(cancelScheduledLoad);
       @confirm="confirmSend"
       @close="sendConfirmOpen = false"
     >
+      <p v-if="isLargeRun" class="text-danger fw-bold" id="send-mail-large-run-warning">
+        This is a large run: {{ recipientCount }} recipients. Check the recipients and message carefully, as sent emails cannot be recalled.
+      </p>
       Queue {{ recipientCount }} {{ plural(recipientCount, "email") }} for delivery using the current recipients and message contents?
     </ConfirmModal>
   </div>
