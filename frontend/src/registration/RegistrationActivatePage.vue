@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import ServerFormFields from "../shared/components/ServerFormFields.vue";
+import { useFormValidation } from "../shared/composables/useFormValidation";
 import type { RegisterActivateBootstrap } from "./types";
 
 const props = defineProps<{
   bootstrap: RegisterActivateBootstrap;
 }>();
 
+const { onNativeSubmit, onFieldBlur, onFieldInput } = useFormValidation();
 const payload = props.bootstrap.payload;
 
 const fieldLabels: Record<string, string> = {
@@ -24,7 +26,7 @@ const fieldHelpTexts: Record<string, string> = {
         <div class="card card-primary">
           <small class="text-muted d-block px-3 pt-2 pb-1">Step 3 of 3: Choose a password</small>
 
-          <form :action="bootstrap.submitUrl" method="post" novalidate>
+          <form :action="bootstrap.submitUrl" method="post" novalidate @submit="onNativeSubmit" @focusout="onFieldBlur" @input="onFieldInput" @change="onFieldInput">
             <input type="hidden" name="csrfmiddlewaretoken" :value="bootstrap.csrfToken || ''">
             <div class="card-body">
               <p>Hello <strong>{{ payload.username }}</strong>. To activate your account, please choose a password.</p>

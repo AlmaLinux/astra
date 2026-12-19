@@ -111,5 +111,9 @@ describe("registration pages", () => {
     expect(wrapper.find('form[action="/register/activate/?token=abc"]').exists()).toBe(true);
     expect(wrapper.find('a[href="/register/"]').text()).toContain("Start over");
     expect(wrapper.get("#id_password").attributes("autocomplete")).toBe("new-password");
+
+    const submit = new Event("submit", { cancelable: true });
+    wrapper.get("form").element.dispatchEvent(submit);
+    expect(submit.defaultPrevented).toBe(true);
   });
 });

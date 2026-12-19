@@ -123,4 +123,31 @@ describe("auth recovery pages", () => {
     expect(wrapper.find('a[href="/login/"]').text()).toContain("Back to login");
     expect(wrapper.get("#id_first_code").attributes("autocomplete")).toBe("off");
   });
+
+  it.each([
+    ["password reset request", PasswordResetRequestPage, ["username_or_email"]],
+    ["otp sync", OtpSyncPage, ["username", "password"]],
+  ])("blocks a native submit of the %s form while a required field is empty", (_name, page, names) => {
+    const bootstrap: AuthRecoveryFormPageBootstrap = {
+      submitUrl: "/post/",
+      loginUrl: "/login/",
+      payload: {
+        form: {
+          isBound: false,
+          nonFieldErrors: [],
+          fields: names.map((name) => ({
+            name, id: `id_${name}`, widget: "text" as const, value: "", required: true, disabled: false, errors: [], attrs: {},
+          })),
+        },
+      },
+    };
+    const wrapper = mount(page, { props: { bootstrap } });
+    const submit = new Event("submit", { cancelable: true });
+
+    wrapper.get("form").element.dispatchEvent(submit);
+
+    expect(submit.defaultPrevented).toBe(true);
+    expect(wrapper.get("form").classes()).toContain("was-validated");
+    expect(wrapper.get("label[for='id_username_or_email'], label[for='id_username']").text()).toContain("Required");
+  });
 });

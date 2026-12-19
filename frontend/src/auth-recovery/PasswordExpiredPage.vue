@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import ServerFormFields from "../shared/components/ServerFormFields.vue";
+import { useFormValidation } from "../shared/composables/useFormValidation";
 import type { AuthRecoveryFormPageBootstrap } from "./types";
 
 const props = defineProps<{
   bootstrap: AuthRecoveryFormPageBootstrap;
 }>();
 
+const { onNativeSubmit, onFieldBlur, onFieldInput } = useFormValidation();
 const payload = props.bootstrap.payload;
 
 const fieldLabels: Record<string, string> = {
@@ -22,7 +24,7 @@ const fieldLabels: Record<string, string> = {
     <div class="row justify-content-center">
       <div class="col-md-8 col-lg-7">
         <div class="card card-primary">
-          <form :action="bootstrap.submitUrl" method="post" novalidate>
+          <form :action="bootstrap.submitUrl" method="post" novalidate @submit="onNativeSubmit" @focusout="onFieldBlur" @input="onFieldInput" @change="onFieldInput">
             <input type="hidden" name="csrfmiddlewaretoken" :value="bootstrap.csrfToken || ''">
 
             <div class="card-body">

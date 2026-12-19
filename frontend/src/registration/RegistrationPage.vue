@@ -7,14 +7,7 @@ const props = defineProps<{
   bootstrap: RegisterPageBootstrap;
 }>();
 
-const { validateForm, onFieldBlur, onFieldInput } = useFormValidation();
-
-// The form posts natively; stop only an invalid submit.
-function onSubmit(event: Event): void {
-  if (!validateForm(event.target as HTMLFormElement)) {
-    event.preventDefault();
-  }
-}
+const { onNativeSubmit, onFieldBlur, onFieldInput } = useFormValidation();
 
 const payload = props.bootstrap.payload;
 const hiddenFields = payload.form.fields.filter((field) => field.widget === "hidden");
@@ -70,7 +63,7 @@ function fieldLabel(field: RegistrationFormField): string {
               :action="bootstrap.submitUrl"
               method="post"
               novalidate
-              @submit="onSubmit"
+              @submit="onNativeSubmit"
               @focusout="onFieldBlur"
               @input="onFieldInput"
               @change="onFieldInput"

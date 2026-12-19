@@ -32,6 +32,13 @@ export function useFormValidation(beforeValidate?: () => void) {
     return false;
   }
 
+  /** For a form that posts natively: stops only an invalid submit. */
+  function onNativeSubmit(event: Event): void {
+    if (!validateForm(event.target as HTMLFormElement)) {
+      event.preventDefault();
+    }
+  }
+
   function onFieldBlur(event: Event): void {
     if (!isFormControl(event.target)) {
       return;
@@ -52,5 +59,5 @@ export function useFormValidation(beforeValidate?: () => void) {
     }
   }
 
-  return { validateForm, onFieldBlur, onFieldInput };
+  return { validateForm, onNativeSubmit, onFieldBlur, onFieldInput };
 }
