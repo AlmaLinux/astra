@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 
+import FormField from "../shared/components/FormField.vue";
 import GuardedButton from "../shared/components/GuardedButton.vue";
 import VueModal from "../shared/components/VueModal.vue";
 import { postJson } from "../shared/http";
@@ -81,8 +82,7 @@ async function submit(): Promise<void> {
 
     <slot />
 
-    <div class="mb-0">
-      <label :for="`${idPrefix}-confirm`" class="form-label">Type the election name to confirm</label>
+    <FormField class="mb-0" label="Type the election name to confirm" :input-id="`${idPrefix}-confirm`" required>
       <div class="text-muted small mb-2">
         <strong>Election name:</strong> {{ electionName }}
       </div>
@@ -95,7 +95,7 @@ async function submit(): Promise<void> {
         :placeholder="electionName"
         required
       >
-    </div>
+    </FormField>
     <template #footer>
       <button type="button" class="btn btn-outline-secondary" :title="cancelTitle" @click="closeModal">Cancel</button>
       <GuardedButton :id="`${idPrefix}-submit`" type="submit" :class="buttonClass" :blocked-reason="blockedReason" :busy="isSubmitting" :title="submitTitle">

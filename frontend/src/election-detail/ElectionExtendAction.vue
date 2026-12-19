@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 
+import FormField from "../shared/components/FormField.vue";
 import ConfirmElectionActionModal from "./ConfirmElectionActionModal.vue";
 import { formatElectionDateTime, viewerDateTime } from "./types";
 
@@ -65,8 +66,7 @@ function onExtended(): void {
     >
       <p class="mb-3">Set a new end datetime. It must be later than the current end.</p>
 
-      <div class="mb-0">
-        <label for="extend-end-datetime" class="form-label">New end datetime</label>
+      <FormField class="mb-0" label="New end datetime" input-id="extend-end-datetime" required>
         <input
           id="extend-end-datetime"
           v-model="newEndValue"
@@ -76,8 +76,8 @@ function onExtended(): void {
           :min="currentEndValue"
           required
         >
-        <div class="text-muted small mt-1">Current end: {{ formatElectionDateTime(endDatetime, viewerTimezone) }}</div>
-      </div>
+        <template #help>Current end: {{ formatElectionDateTime(endDatetime, viewerTimezone) }}</template>
+      </FormField>
 
       <hr>
     </ConfirmElectionActionModal>
