@@ -798,10 +798,7 @@ def password_expired(request: HttpRequest) -> HttpResponse:
                 client.change_password(username, new_password, current_password, otp=otp)
             _invalidate_user_cache(username)
 
-            try:
-                request.session.pop("_freeipa_pwexp_username", None)
-            except Exception:
-                pass
+            request.session.pop("_freeipa_pwexp_username", None)
 
             messages.success(request, "Password changed. Please log in.")
             return redirect("login")

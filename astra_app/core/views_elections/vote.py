@@ -83,7 +83,7 @@ def _parse_vote_payload(request, *, election: Election) -> tuple[str, list[int]]
                 }
                 unknown = sorted({u for u in usernames if u not in by_username})
                 if unknown:
-                    raise ValueError("Invalid ranking: contains usernames that are not candidates")
+                    raise ValueError("Invalid ranking: contains usernames that are not candidates") from None
 
                 for u in usernames:
                     ranking.append(by_username[u])

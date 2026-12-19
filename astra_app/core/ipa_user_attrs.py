@@ -337,7 +337,7 @@ def _update_user_attrs(
     # refetch is already logged by the retry wrapper and must not undo the save.
     try:
         FreeIPAUser.get(username, respect_privacy=False)
-    except Exception:
+    except Exception:  # noqa: BLE001, S110  the retry wrapper logged it
         pass
 
     return skipped_attrs, True

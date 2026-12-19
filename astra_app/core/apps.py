@@ -70,14 +70,11 @@ def _patch_django_avatar_get_user() -> None:
         # Unwrap SimpleLazyObject when it has already been evaluated.
         # If it is still the `empty` sentinel, leave it alone and let the
         # attribute checks below trigger evaluation safely.
-        try:
-            from django.utils.functional import empty
+        from django.utils.functional import empty
 
-            wrapped = getattr(userdescriptor, "_wrapped", None)
-            if wrapped is not None and wrapped is not empty and wrapped is not userdescriptor:
-                userdescriptor = wrapped
-        except Exception:
-            pass
+        wrapped = getattr(userdescriptor, "_wrapped", None)
+        if wrapped is not None and wrapped is not empty and wrapped is not userdescriptor:
+            userdescriptor = wrapped
 
         # Our FreeIPA user objects are already resolved and behave like users.
         if getattr(userdescriptor, "is_authenticated", False) and hasattr(userdescriptor, "get_username"):

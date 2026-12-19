@@ -594,7 +594,8 @@ def invalidate_membership_review_badge_cache() -> None:
     try:
         cache.delete(_MEMBERSHIP_REVIEW_BADGE_COUNTS_CACHE_KEY)
     except Exception:
-        pass
+        # A cache outage must not fail the membership change; the badge goes stale until its TTL.
+        logger.warning("Membership review badge cache invalidation failed", exc_info=True)
 
 
 def get_membership_review_badge_counts() -> dict[str, int]:
@@ -626,7 +627,7 @@ def get_membership_review_badge_counts() -> dict[str, int]:
             timeout=_MEMBERSHIP_REVIEW_BADGE_COUNTS_TTL_SECONDS,
         )
     except Exception:
-        pass
+        logger.warning("Membership review badge cache write failed", exc_info=True)
 
     return counts
 

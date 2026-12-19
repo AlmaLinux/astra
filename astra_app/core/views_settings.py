@@ -224,7 +224,8 @@ def _detect_avatar_provider(user: object, *, size: int = 140) -> tuple[str | Non
     for provider_path in settings.AVATAR_PROVIDERS:
         try:
             provider_cls = import_string(provider_path)
-        except Exception:
+        except ImportError:
+            logger.warning("Avatar provider %s cannot be imported", provider_path, exc_info=True)
             continue
 
         get_url = getattr(provider_cls, "get_avatar_url", None)
@@ -234,6 +235,8 @@ def _detect_avatar_provider(user: object, *, size: int = 140) -> tuple[str | Non
         try:
             url = str(get_url(user, size, size)).strip()
         except Exception:
+            # A provider that fails (e.g. Libravatar DNS) falls through to the next one.
+            logger.warning("Avatar provider %s failed", provider_path, exc_info=True)
             continue
 
         if url:
@@ -274,9 +277,8 @@ def _invalidate_avatar_cache(user: object) -> None:
 
         invalidate_cache(user)
     except Exception:
-        # Best-effort: cache keys depend on the django-avatar runtime and
-        # should never block avatar changes.
-        pass
+        # Cache keys depend on the django-avatar runtime; a failure must not block the avatar change.
+        logger.warning("Avatar cache invalidation failed", exc_info=True)
 
 
 def _country_attr() -> str:
@@ -1499,7 +1501,8 @@ def settings_avatar_upload_api(request: HttpRequest) -> JsonResponse:
     try:
         default_storage.delete(key)
     except Exception:
-        pass
+        # The save below overwrites or reports the real storage problem.
+        logger.warning("Removing the previous avatar failed key=%s", key, exc_info=True)
 
     default_storage.save(key, ContentFile(png_bytes, name="avatar.png"))
     _invalidate_avatar_cache(request.user)

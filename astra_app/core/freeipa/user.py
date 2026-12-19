@@ -605,8 +605,7 @@ class FreeIPAUser(_FreeIPAClientMixin):
             _invalidate_users_list_cache()
             try:
                 FreeIPAUser.get(self.username)
-            except Exception:
-                # Only re-warms the cache (the retry wrapper has logged it); the save itself succeeded.
+            except Exception:  # noqa: BLE001, S110  only re-warms the cache; the retry wrapper logged it and the save succeeded
                 pass
         except Exception as e:
             logger.exception(

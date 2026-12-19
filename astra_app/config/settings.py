@@ -1275,14 +1275,10 @@ FREEIPA_SERVICE_CLIENT_REUSE_ACROSS_REQUESTS = _env_bool(
 # Development convenience: silence urllib3's InsecureRequestWarning spam when
 # intentionally running with verify_ssl disabled (e.g. local FreeIPA with self-signed cert).
 if FREEIPA_VERIFY_SSL is False:
-    try:
-        import urllib3
-        from urllib3.exceptions import InsecureRequestWarning
+    import urllib3
+    from urllib3.exceptions import InsecureRequestWarning
 
-        urllib3.disable_warnings(InsecureRequestWarning)
-    except Exception:
-        # Best-effort; if urllib3 isn't available/changes, don't break startup.
-        pass
+    urllib3.disable_warnings(InsecureRequestWarning)
 
 # Registration
 # Inspired by Noggin's stage-user registration flow.

@@ -95,7 +95,7 @@ if __name__ == "__main__":
     try:
         int(expected, 16)
     except ValueError:
-        raise SystemExit("expected_ballot_hash must be hex")
+        raise SystemExit("expected_ballot_hash must be hex") from None
     if expected != expected.lower():
         raise SystemExit("expected_ballot_hash must be lowercase")
 

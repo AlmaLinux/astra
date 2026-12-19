@@ -347,8 +347,7 @@ class FreeIPAGroup(_FreeIPAClientMixin):
         _invalidate_groups_list_cache()
         try:
             FreeIPAGroup.get(self.cn)
-        except Exception:
-            # Only re-warms the cache (the retry wrapper has logged it); the change itself succeeded.
+        except Exception:  # noqa: BLE001, S110  only re-warms the cache; the retry wrapper logged it and the change succeeded
             pass
 
     def rename(self, new_cn: str) -> None:

@@ -377,7 +377,7 @@ class FreeIPAModelAdmin(admin.ModelAdmin):
 
                 try:
                     value = getattr(obj, field, "")
-                except Exception:
+                except Exception:  # noqa: BLE001, S112  a computed field that raises just does not match
                     continue
                 if value is None:
                     continue
@@ -1988,7 +1988,7 @@ class IPAFASAgreementAdmin(FreeIPAModelAdmin):
                 obj.cn or form.cleaned_data.get("cn"),
                 extra=exception_log_fields(e),
             )
-            raise FreeIPAOperationFailed(str(e))
+            raise FreeIPAOperationFailed(str(e)) from e
 
 
 @admin.register(MembershipTypeCategory)
@@ -3445,7 +3445,7 @@ class BaseCsvImportAdmin(ImportMixin, admin.ModelAdmin):
             idx = n - 1
             try:
                 filtered.append(dataset[idx])
-            except Exception:
+            except IndexError:
                 continue
 
         return super().process_dataset(filtered, confirm_form, request, **kwargs)
@@ -3911,7 +3911,7 @@ class OrganizationAdmin(admin.ModelAdmin):
                     except forms.ValidationError:
                         raise forms.ValidationError(
                             "Change the representative and sponsorship memberships in separate saves."
-                        )
+                        ) from None
                     if cleaned_expires_at != current_membership.expires_at:
                         raise forms.ValidationError(
                             "Change the representative and sponsorship memberships in separate saves."

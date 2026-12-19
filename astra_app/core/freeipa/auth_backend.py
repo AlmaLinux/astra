@@ -63,10 +63,7 @@ class FreeIPAAuthBackend(BaseBackend):
             logger.debug("authenticate: password expired username=%s", username)
             if request is not None:
                 setattr(request, "_freeipa_password_expired", True)
-                try:
-                    request.session["_freeipa_pwexp_username"] = normalized_username
-                except Exception:
-                    pass
+                request.session["_freeipa_pwexp_username"] = normalized_username
             return None
         except exceptions.UserLocked:
             logger.debug("authenticate: user locked username=%s", username)
