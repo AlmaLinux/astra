@@ -28,7 +28,7 @@ describe("mountGroupDetailPage", () => {
     const attachTo = vi.fn();
     (window as typeof window & { Sentry?: unknown }).Sentry = {
       getFeedback: () => ({ attachTo }),
-    };
+    } as never;
     const feedbackLink = buildFeedbackFooter();
     vi.stubGlobal(
       "fetch",

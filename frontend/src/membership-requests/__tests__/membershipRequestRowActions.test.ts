@@ -12,6 +12,7 @@ const bootstrap: MembershipRequestsBootstrap = {
   onHoldApiUrl: "/api/v1/membership/requests/on-hold",
   pendingPageSize: 25,
   onHoldPageSize: 10,
+  bulkUrl: "/membership/requests/bulk/",
   approveTemplate: "/membership/requests/__request_id__/approve/",
   approveOnHoldTemplate: "/membership/requests/__request_id__/approve-on-hold/",
   rejectTemplate: "/membership/requests/__request_id__/reject/",
@@ -21,6 +22,7 @@ const bootstrap: MembershipRequestsBootstrap = {
   noteAddTemplate: "/membership/requests/__request_id__/notes/add/",
   noteSummaryTemplate: "/api/v1/membership/notes/__request_id__/summary",
   noteDetailTemplate: "/api/v1/membership/notes/__request_id__",
+  canSetDues: false,
 };
 
 function buildRow(status: "pending" | "on_hold"): MembershipRequestRow {
@@ -48,6 +50,7 @@ function buildRow(status: "pending" | "on_hold"): MembershipRequestRow {
       category: "sponsorship",
     },
     is_renewal: false,
+    dues: null,
     responses: [],
   };
 }

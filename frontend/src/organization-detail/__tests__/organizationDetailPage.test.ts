@@ -885,7 +885,7 @@ describe("OrganizationDetailPage", () => {
   it("groups representative actions above committee-only actions", async () => {
     const wrapper = mountWithOrganization({
       memberships: [{
-        ...goldMembership({ number: "0001-2026-318305", url: null }),
+        ...goldMembership({ number: "0001-2026-318305", organization_id: null, available: false }),
         can_renew: true,
         renewal_membership_type_code: "gold",
         can_request_tier_change: true,
@@ -908,7 +908,7 @@ describe("OrganizationDetailPage", () => {
 
   it("omits the committee action row for viewers who cannot manage the membership", async () => {
     const wrapper = mountWithOrganization({
-      memberships: [{ ...goldMembership({ number: "0001-2026-318305", url: null }), can_renew: true, renewal_membership_type_code: "gold" }],
+      memberships: [{ ...goldMembership({ number: "0001-2026-318305", organization_id: null, available: false }), can_renew: true, renewal_membership_type_code: "gold" }],
     });
 
     await flushPromises();

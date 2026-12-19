@@ -27,7 +27,7 @@ describe("MembershipRequestActionModal", () => {
     expect(wrapper.text()).toContain("RFI unanswered");
     expect(wrapper.text()).toContain("Embargoed country");
     expect(wrapper.get("label[for='membership-request-action-preset']").text()).toBe("Quick responses");
-    expect(wrapper.get("label[for='membership-request-action-text']").exists()).toBe(true);
+    expect(wrapper.find("label[for='membership-request-action-text']").exists()).toBe(true);
 
     await preset.setValue(
       "This decision is due to legal requirements that currently prevent the AlmaLinux OS Foundation from approving applications from certain countries.",

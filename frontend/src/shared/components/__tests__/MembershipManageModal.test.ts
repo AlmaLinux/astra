@@ -28,7 +28,7 @@ function saveButton(wrapper: ReturnType<typeof mountModal>) {
 }
 
 function stubFetch(status: number, payload: unknown) {
-  const fetchMock = vi.fn(async () => new Response(JSON.stringify(payload), { status }));
+  const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify(payload), { status }));
   vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
 }

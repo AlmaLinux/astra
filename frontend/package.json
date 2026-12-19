@@ -27,7 +27,7 @@
     "e2e:install": "playwright install chromium",
     "lint": "eslint .",
     "test": "vitest run",
-    "typecheck": "vue-tsc --noEmit && tsc --noEmit -p tsconfig.playwright.json && tsc --noEmit -p tsconfig.node.json",
+    "typecheck": "vue-tsc --noEmit && tsc --noEmit -p tsconfig.playwright.json && tsc --noEmit -p tsconfig.node.json && vue-tsc --noEmit -p tsconfig.test.json",
     "test:watch": "vitest"
   },
   "dependencies": {

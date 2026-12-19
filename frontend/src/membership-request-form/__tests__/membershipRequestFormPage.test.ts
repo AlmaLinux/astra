@@ -52,6 +52,7 @@ const formPayload: MembershipRequestFormPayload = {
           helpText: "",
           errors: [],
           attrs: { class: "form-control w-100", rows: "6", spellcheck: "true" },
+          optionGroups: [],
         },
         {
           name: "q_domain",
@@ -64,6 +65,7 @@ const formPayload: MembershipRequestFormPayload = {
           helpText: "",
           errors: [],
           attrs: { class: "form-control w-100", inputmode: "url", autocomplete: "url" },
+          optionGroups: [],
         },
         {
           name: "q_pull_request",
@@ -76,6 +78,7 @@ const formPayload: MembershipRequestFormPayload = {
           helpText: "",
           errors: [],
           attrs: { class: "form-control w-100" },
+          optionGroups: [],
         },
         {
           name: "q_sponsorship_details",
@@ -88,6 +91,7 @@ const formPayload: MembershipRequestFormPayload = {
           helpText: "",
           errors: [],
           attrs: { class: "form-control w-100", rows: "4", spellcheck: "true" },
+          optionGroups: [],
         },
       ],
     },

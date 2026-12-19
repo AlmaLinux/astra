@@ -66,7 +66,7 @@ describe("attachSentryFeedbackTrigger", () => {
     });
     (window as typeof window & { Sentry?: unknown }).Sentry = {
       getFeedback: () => ({ attachTo }),
-    };
+    } as never;
 
     const root = buildRoot();
     const footerLink = buildFooterLink();
@@ -120,7 +120,7 @@ describe("attachSentryFeedbackTrigger", () => {
     const attachTo = vi.fn();
     (window as typeof window & { Sentry?: unknown }).Sentry = {
       getFeedback: () => ({ attachTo }),
-    };
+    } as never;
 
     const root = buildRoot();
     const footerLink = buildFooterLink();
@@ -151,7 +151,7 @@ describe("attachSentryFeedbackTrigger", () => {
     const attachTo = vi.fn();
     (window as typeof window & { Sentry?: unknown }).Sentry = {
       getFeedback: () => ({ attachTo }),
-    };
+    } as never;
 
     const root = buildRoot();
     const footerLink = buildHiddenAnonymousFooterLink();
@@ -185,7 +185,7 @@ describe("attachSentryFeedbackTrigger", () => {
     const attachTo = vi.fn();
     (window as typeof window & { Sentry?: unknown }).Sentry = {
       getFeedback: () => ({ attachTo }),
-    };
+    } as never;
 
     const root = buildRoot();
 

@@ -1,0 +1,19 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "skipLibCheck": true,
+    "types": ["node"]
+  },
+  "include": ["src/**/__tests__/**/*.ts", "src/**/*.d.ts"],
+  // Their tests still have type errors (stale fixtures, e.g. missing election URLs and the removed
+  // ElectionMailProgress type); they are left out until the election work in progress lands.
+  "exclude": [
+    "src/ballot-verify/**",
+    "src/election-audit-log/**",
+    "src/election-detail/**",
+    "src/election-edit/**",
+    "src/elections/**"
+  ]
+}

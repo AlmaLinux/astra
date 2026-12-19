@@ -126,7 +126,7 @@ describe("EmailTemplateEditorPage", () => {
 
   it("loads the editor from the API and reuses the compose DOM contract", async () => {
     const initAll = vi.fn();
-    (window as Window & { TemplatedEmailComposeRegistry?: { initAll: typeof initAll } }).TemplatedEmailComposeRegistry = { initAll };
+    (window as Window & { TemplatedEmailComposeRegistry?: { initAll: typeof initAll } }).TemplatedEmailComposeRegistry = { initAll } as never;
     stubApi(lockedPayload);
 
     const wrapper = mount(EmailTemplateEditorPage, { props: { bootstrap } });
@@ -258,7 +258,7 @@ describe("EmailTemplateEditorPage", () => {
   it("does not refresh preview on mount when the loaded payload already provides the initial preview", async () => {
     vi.useFakeTimers();
     const fetchMock = stubApi(lockedPayload, () => new Response(JSON.stringify({ html: "<p>Refreshed</p>", text: "Refreshed" })));
-    window.fetch = fetchMock;
+    window.fetch = fetchMock as unknown as typeof window.fetch;
 
     loadTemplatedEmailComposeScript();
 

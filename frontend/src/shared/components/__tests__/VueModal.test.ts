@@ -1,5 +1,6 @@
 import { mount } from "@vue/test-utils";
 import { describe, expect, it } from "vitest";
+import { defineComponent, onMounted, ref } from "vue";
 
 import VueModal from "../VueModal.vue";
 
@@ -76,10 +77,16 @@ describe("VueModal", () => {
 
     it("leaves focus on a field the caller already focused", () => {
       // Callers autofocus in their own onMounted, which runs before the modal's.
-      const focusing = mount(
-        { components: { VueModal }, template: '<VueModal title="T"><input ref="field"></VueModal>', mounted() { (this.$refs.field as HTMLInputElement).focus(); } },
-        { attachTo: document.body },
-      );
+      const Host = defineComponent({
+        components: { VueModal },
+        setup() {
+          const field = ref<HTMLInputElement | null>(null);
+          onMounted(() => field.value?.focus());
+          return { field };
+        },
+        template: '<VueModal title="T"><input ref="field"></VueModal>',
+      });
+      const focusing = mount(Host, { attachTo: document.body });
 
       expect(document.activeElement).toBe(focusing.get("input").element);
       focusing.unmount();

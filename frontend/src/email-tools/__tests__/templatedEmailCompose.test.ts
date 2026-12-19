@@ -301,7 +301,8 @@ describe("templated email compose", () => {
 
     // The real CodeMirror StringStream drives the overlay exactly as the editor would.
     window.eval(readFileSync(resolve(process.cwd(), "../astra_app/core/static/core/vendor/codemirror/codemirror.min.js"), "utf8"));
-    const { StringStream } = (window as Window & { CodeMirror: { StringStream: new (line: string) => Stream } }).CodeMirror;
+    // eval above defines the global; Window has no CodeMirror property.
+    const { StringStream } = (window as unknown as { CodeMirror: { StringStream: new (line: string) => Stream } }).CodeMirror;
 
     const overlays: Overlay[] = [];
     const fakeEditor = () => ({

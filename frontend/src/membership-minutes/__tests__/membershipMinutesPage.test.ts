@@ -22,7 +22,7 @@ describe("MembershipMinutesPage", () => {
 
   it("generates the minutes for a shared link's range and keeps other query parameters", async () => {
     window.history.replaceState(null, "", "/membership/minutes/?start=2026-10-25&end=2026-11-18&foo=bar");
-    const fetchMock = vi.fn(async () => minutesResponse("2026-10-25", "2026-11-18"));
+    const fetchMock = vi.fn(async (_url: string) => minutesResponse("2026-10-25", "2026-11-18"));
     vi.stubGlobal("fetch", fetchMock);
 
     const wrapper = mount(MembershipMinutesPage, { props: { bootstrap } });

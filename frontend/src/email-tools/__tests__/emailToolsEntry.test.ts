@@ -35,7 +35,7 @@ describe("emailTools entrypoints", () => {
 
   it("mounts each shell, which loads its data from its API", () => {
     // Never resolves: these checks are about mounting, the pages' own tests cover what loads.
-    const fetchMock = vi.fn(() => new Promise<Response>(() => {}));
+    const fetchMock = vi.fn((_url: string) => new Promise<Response>(() => {}));
     vi.stubGlobal("fetch", fetchMock);
 
     expect(mountEmailTemplatesPage(buildRoot("data-email-templates-root", templatesAttributes))).not.toBeNull();

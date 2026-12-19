@@ -176,10 +176,21 @@ describe("readMembershipStatsBootstrap", () => {
   });
 });
 
+// The tests read arbitrary parts of the Chart.js config the page builds, which this file does not model.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type ChartConfig = any;
+
+// A `function`, not an arrow, so the page can call it with `new`; typed so `mock.calls` exposes the config.
+function chartConstructor() {
+  return vi.fn(function (_canvas: unknown, _config: ChartConfig) {
+    return { update: vi.fn(), destroy: vi.fn(), data: {} };
+  });
+}
+
 describe("MembershipStatsPage", () => {
   beforeEach(() => {
     // Chart.js is not available in jsdom; stub it to avoid errors.
-    vi.stubGlobal("Chart", vi.fn(() => ({ update: vi.fn(), destroy: vi.fn(), data: {} })));
+    vi.stubGlobal("Chart", chartConstructor());
   });
 
   afterEach(() => {
@@ -203,13 +214,14 @@ describe("MembershipStatsPage", () => {
   });
 
   it("shows the retention empty state copy instead of a blank chart shell", async () => {
-    const chartCtor = vi.fn(() => ({ update: vi.fn(), destroy: vi.fn(), data: {} }));
+    const chartCtor = chartConstructor();
     vi.stubGlobal("Chart", chartCtor);
     vi.stubGlobal(
       "fetch",
       makeSuccessfulFetch({
         retentionPayload: {
           generated_at: "2026-01-01T00:00:00+00:00",
+          period_bucket: "month",
           charts: {
             retention_cohorts_12m: [],
           },
@@ -318,7 +330,7 @@ describe("MembershipStatsPage", () => {
   });
 
   it("supports Chart global exposed as an object with a Chart constructor", async () => {
-    const nestedChartCtor = vi.fn(() => ({ update: vi.fn(), destroy: vi.fn(), data: {} }));
+    const nestedChartCtor = chartConstructor();
     vi.stubGlobal("Chart", { Chart: nestedChartCtor });
     vi.stubGlobal("fetch", makeSuccessfulFetch());
 
@@ -334,7 +346,7 @@ describe("MembershipStatsPage", () => {
   });
 
   it("shows doughnut tooltip percentages using only currently visible slices", async () => {
-    const chartCtor = vi.fn(() => ({ update: vi.fn(), destroy: vi.fn(), data: {} }));
+    const chartCtor = chartConstructor();
     vi.stubGlobal("Chart", chartCtor);
     vi.stubGlobal(
       "fetch",
@@ -379,7 +391,7 @@ describe("MembershipStatsPage", () => {
   });
 
   it("colours every series and doughnut slice from the shared brand palette and applies shared-period tooltip settings", async () => {
-    const chartCtor = vi.fn(() => ({ update: vi.fn(), destroy: vi.fn(), data: {} }));
+    const chartCtor = chartConstructor();
     vi.stubGlobal("Chart", chartCtor);
     vi.stubGlobal("fetch", makeSuccessfulFetch());
 
@@ -418,7 +430,7 @@ describe("MembershipStatsPage", () => {
   });
 
   it("renders the active memberships over time card, fetches its endpoint, and builds stacked filled datasets", async () => {
-    const chartCtor = vi.fn(() => ({ update: vi.fn(), destroy: vi.fn(), data: {} }));
+    const chartCtor = chartConstructor();
     vi.stubGlobal("Chart", chartCtor);
     const fetchMock = makeSuccessfulFetch();
     vi.stubGlobal("fetch", fetchMock);
@@ -565,7 +577,7 @@ describe("MembershipStatsPage", () => {
   });
 
   it("renders timestamp-driven chart configs with timestack for line charts and time for bar charts", async () => {
-    const chartCtor = vi.fn(() => ({ update: vi.fn(), destroy: vi.fn(), data: {} }));
+    const chartCtor = chartConstructor();
     vi.stubGlobal("Chart", chartCtor);
     vi.stubGlobal("fetch", makeSuccessfulFetch());
 
@@ -601,7 +613,7 @@ describe("MembershipStatsPage", () => {
   });
 
   it("keeps Decision Outcomes, Upcoming Expirations, and Member Renewal by Join Month on the supported timestamp-aware bar scale path", async () => {
-    const chartCtor = vi.fn(() => ({ update: vi.fn(), destroy: vi.fn(), data: {} }));
+    const chartCtor = chartConstructor();
     vi.stubGlobal("Chart", chartCtor);
     vi.stubGlobal("fetch", makeSuccessfulFetch());
 

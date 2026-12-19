@@ -20,6 +20,7 @@ const bootstrap: MembershipRequestsBootstrap = {
   noteAddTemplate: "/membership/requests/__request_id__/notes/add/",
   noteSummaryTemplate: "/api/v1/membership/notes/__request_id__/summary",
   noteDetailTemplate: "/api/v1/membership/notes/__request_id__",
+  canSetDues: false,
 };
 
 const filterOptions: PendingFilterOption[] = [
@@ -51,6 +52,7 @@ const row: MembershipRequestRow = {
     category: "individual",
   },
   is_renewal: true,
+  dues: null,
   responses: [
     {
       question: "Why do you want to renew?",
@@ -306,7 +308,7 @@ describe("PendingRequestsTable", () => {
   });
 
   it("submits the pending screen bulk JSON payload with the accept alias and selected ids", async () => {
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify({ ok: true }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
 
     const wrapper = mount(PendingRequestsTable, {

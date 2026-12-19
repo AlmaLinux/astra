@@ -97,7 +97,7 @@ describe("InvitationsTable", () => {
   });
 
   it("submits the pending bulk action as JSON with scope and selected ids", async () => {
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify({ ok: true }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
 
     const wrapper = mount(InvitationsTable, {
@@ -157,7 +157,7 @@ describe("InvitationsTable", () => {
   });
 
   it("shows an inline success message after a resend action succeeds", async () => {
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true, result: "queued" }), { status: 200 }));
+    const fetchMock = vi.fn(async (_url: string) => new Response(JSON.stringify({ ok: true, result: "queued" }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
 
     const wrapper = mount(InvitationsTable, {
@@ -302,7 +302,7 @@ describe("InvitationsTable", () => {
   });
 
   it("submits the accepted bulk action as JSON with scope and selected ids", async () => {
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify({ ok: true }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
 
     const wrapper = mount(InvitationsTable, {

@@ -20,6 +20,7 @@ const bootstrap: MembershipRequestsBootstrap = {
   noteAddTemplate: "/membership/requests/__request_id__/notes/add/",
   noteSummaryTemplate: "/api/v1/membership/notes/__request_id__/summary",
   noteDetailTemplate: "/api/v1/membership/notes/__request_id__",
+  canSetDues: false,
 };
 
 const row: MembershipRequestRow = {
@@ -46,6 +47,7 @@ const row: MembershipRequestRow = {
     category: "sponsorship",
   },
   is_renewal: false,
+  dues: null,
   responses: [],
 };
 
@@ -100,7 +102,7 @@ describe("OnHoldRequestsTable", () => {
     expect(requestedForCell?.find('a[href="/user/carol/"]').text()).toBe("Carol Example (carol)");
     expect(requestedForCell?.find(".mt-1").exists()).toBe(false);
     expect(requestedForCell?.find(".mt-2 [data-membership-notes-card-stub='true']").exists()).toBe(true);
-    expect(wrapper.text()).toContain(expectedLocalTimestamp(row.on_hold_since));
+    expect(wrapper.text()).toContain(expectedLocalTimestamp(row.on_hold_since ?? ""));
     expect(wrapper.text()).toContain("1 day ago");
     expect(wrapper.find(".membership-request-actions.membership-request-actions--list").exists()).toBe(true);
     // Nothing is checked yet, so Apply explains what is missing.

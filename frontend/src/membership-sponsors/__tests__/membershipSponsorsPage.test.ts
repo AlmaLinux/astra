@@ -187,7 +187,7 @@ describe("MembershipSponsorsPage", () => {
       ],
     }))));
     // Copy shares the CSV builder with the file exports, and jsdom can't create blob URLs.
-    const writeText = vi.fn(async () => {});
+    const writeText = vi.fn(async (_text: string) => {});
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
 
     const wrapper = mount(MembershipSponsorsPage, { props: { bootstrap } });
@@ -256,7 +256,7 @@ describe("MembershipSponsorsPage", () => {
     }
 
     function stubClipboard() {
-      const writeText = vi.fn(async () => {});
+      const writeText = vi.fn(async (_text: string) => {});
       Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
       return writeText;
     }

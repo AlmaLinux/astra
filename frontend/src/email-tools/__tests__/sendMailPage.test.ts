@@ -151,7 +151,7 @@ const bootstrap: SendMailBootstrap = {
 type FetchHandler = (url: string, init?: RequestInit) => Response | Promise<Response>;
 
 // Routes the page's requests; delivery progress is polled on load and reports no run unless a test says otherwise.
-function stubApi(handlers: Record<string, FetchHandler>): ReturnType<typeof vi.fn> {
+function stubApi(handlers: Record<string, FetchHandler>) {
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const handler = handlers[url];
     if (handler) {
@@ -195,7 +195,7 @@ describe("SendMailPage", () => {
 
   it("loads the form with the page's prefill query from the API and reports what could not be applied", async () => {
     const initAll = vi.fn();
-    (window as Window & { TemplatedEmailComposeRegistry?: { initAll: typeof initAll } }).TemplatedEmailComposeRegistry = { initAll };
+    (window as Window & { TemplatedEmailComposeRegistry?: { initAll: typeof initAll } }).TemplatedEmailComposeRegistry = { initAll } as never;
     window.history.replaceState(null, "", "/email-tools/send-mail/?type=manual&to=jim@example.com&template=gone");
     const detailUrl = `${bootstrap.detailUrl}?type=manual&to=jim@example.com&template=gone`;
     const fetchMock = stubApi({
@@ -252,7 +252,7 @@ describe("SendMailPage", () => {
     vi.useFakeTimers();
     const schedulePreviewRefresh = vi.fn();
     const compose = { container: document.body };
-    (window as Window & { TemplatedEmailComposeRegistry?: unknown }).TemplatedEmailComposeRegistry = { initAll: vi.fn(), getAll: () => [compose] };
+    (window as Window & { TemplatedEmailComposeRegistry?: unknown }).TemplatedEmailComposeRegistry = { initAll: vi.fn(), getAll: () => [compose] } as never;
     (window as Window & { TemplatedEmailComposePreview?: unknown }).TemplatedEmailComposePreview = { schedulePreviewRefresh };
     const fetchMock = stubApi({ [bootstrap.recipientsUrl]: () => jsonResponse(loadedRecipients) });
 
@@ -541,7 +541,7 @@ describe("SendMailPage", () => {
       state: "done" as const,
       total: 1200, processed: 1200, emailed: 1200, skipped: 0, failures: 0, message: "",
     };
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true, mail_progress: done }), { status: 200 }));
+    const fetchMock = vi.fn(async (_url: string) => new Response(JSON.stringify({ ok: true, mail_progress: done }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
 
     const wrapper = mount(SendMailForm, { props: { bootstrap, payload: initialPayload } });

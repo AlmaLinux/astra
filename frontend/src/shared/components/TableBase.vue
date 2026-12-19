@@ -157,12 +157,13 @@ function alignClass(col: ColumnDef): string {
   return "";
 }
 
+// Every slot but the row cells is optional (the template has fallbacks or hides the area).
 defineSlots<{
-  "header-tools"(): any;
-  "header-meta"(): any;
+  "header-tools"?(): any;
+  "header-meta"?(): any;
   "row-cells"(props: { row: unknown }): any;
-  "empty-state"(): any;
-  "footer-meta"(props: { selectedCount: number }): any;
+  "empty-state"?(): any;
+  "footer-meta"?(props: { selectedCount: number }): any;
 }>();
 </script>
 
