@@ -42,8 +42,8 @@ class ContentSecurityPolicyTests(TestCase):
             for match in _INLINE_SCRIPT.finditer(html)
             if "src=" not in match.group("attrs") and "application/json" not in match.group("attrs")
         ]
-        # Sentry init, label cleanup and theme sync.
-        self.assertGreaterEqual(len(inline_scripts), 3)
+        # Label cleanup and theme sync (Sentry init lives in the sentryBrowser bundle).
+        self.assertGreaterEqual(len(inline_scripts), 2)
         for attrs in inline_scripts:
             self.assertIn(f'nonce="{nonce}"', attrs)
 
