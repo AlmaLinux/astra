@@ -1,7 +1,6 @@
 import datetime
 import difflib
 import hashlib
-import json
 import logging
 import re
 import threading
@@ -14,7 +13,9 @@ import requests
 from django.conf import settings
 from django.db import connection
 from django.template import Context, Template, TemplateSyntaxError
-from django.template.base import FilterExpression, Variable
+from django.template.base import FilterExpression, Node, Variable, VariableNode
+from django.template.defaulttags import ForNode, IfNode, WithNode
+from django.template.engine import Engine
 from django.template.smartif import TokenBase
 from django.urls import reverse
 from django.utils import timezone
@@ -27,10 +28,12 @@ from core.membership_notifications import (
     membership_requests_url,
 )
 from core.membership_targets import MembershipTargetKind
+from core.mirror_membership_validation import MirrorValidationError, _resolve_public_ip_addresses
 from core.models import (
     AccountDeletionRequest,
     Ballot,
     MattermostWebhookEndpoint,
+    Membership,
     MembershipRequest,
     MembershipTerminationFeedback,
     MembershipType,
@@ -38,11 +41,31 @@ from core.models import (
     Organization,
 )
 from core.public_urls import build_public_absolute_url
+from core.restricted_template_engine import restrict_engine
 from core.signal_receivers import connect_once, safe_receiver
 from core.signals import CANONICAL_SIGNALS
 
 logger = logging.getLogger("core.mattermost_webhooks")
 _URL_RE = re.compile(r"https?://\S+")
+
+# No libraries and no loaders: webhook text cannot `{% load %}` anything or read template files.
+_TEMPLATE_ENGINE = restrict_engine(Engine(libraries={}, loaders=[]))
+
+# What templates may read of each object: it is rendered from a plain dict of these fields, so the
+# relations (credentials, ballots, notes) and secret columns behind the instance stay out of reach.
+_TEMPLATE_OBJECT_FIELDS: dict[str, tuple[str, ...]] = {
+    "organization": ("pk", "name", "website", "country_code"),
+    "membership_type": ("code", "name", "category_id", "annual_dues_usd"),
+    "membership": ("expires_at", "created_at"),
+    "membership_request": ("pk", "status", "requested_at"),
+    "election": ("pk", "name", "start_datetime", "end_datetime", "status"),
+    "account_invitation": ("pk",),
+    "account_deletion_request": ("pk", "status"),
+}
+
+
+def _fields_doc(name: str) -> str:
+    return ", ".join(_TEMPLATE_OBJECT_FIELDS[name])
 
 _GREEN_EVENTS = {
     "account_invitation_accepted",
@@ -125,7 +148,7 @@ _MEMBERSHIP_REQUEST_DETAIL_EVENTS = {
 
 # Building blocks, one per context helper below, so each concept has one name everywhere.
 # Flat variables cover what conditions compare and what templates cannot derive (URLs);
-# anything else is reachable through the objects, e.g. {{ organization.website }}.
+# the objects expose only the fields listed in _TEMPLATE_OBJECT_FIELDS, e.g. {{ organization.website }}.
 def _user_template_variables(username_description: str) -> dict[str, str]:
     return {"username": username_description, "user_url": "Profile page URL of that user."}
 
@@ -135,7 +158,7 @@ _ACCOUNT_DELETION_TEMPLATE_VARIABLES = {
     # alongside a deletion intent signal. Route this event ONLY to a restricted
     # privacy/admin Mattermost channel. Do NOT route it to general #ops or
     # community-visible channels; doing so constitutes an unauthorized disclosure.
-    "account_deletion_request": "AccountDeletionRequest object.",
+    "account_deletion_request": f"Deletion request (fields: {_fields_doc('account_deletion_request')}).",
     "account_deletion_request_id": "Deletion request primary key.",
     **_user_template_variables("Username that requested deletion. PRIVATE: route only to a restricted channel."),
     "account_deletion_status": "Deletion request status (example: pending_review).",
@@ -144,7 +167,7 @@ _ACCOUNT_DELETION_TEMPLATE_VARIABLES = {
 }
 
 _ORGANIZATION_TEMPLATE_VARIABLES = {
-    "organization": "Organization object (example: {{ organization.website }}).",
+    "organization": f"Organization (fields: {_fields_doc('organization')}; example: {{{{ organization.website }}}}).",
     "organization_id": "Organization primary key.",
     "organization_name": "Organization name.",
     "organization_url": "Organization page URL.",
@@ -152,14 +175,18 @@ _ORGANIZATION_TEMPLATE_VARIABLES = {
 }
 
 _MEMBERSHIP_TYPE_TEMPLATE_VARIABLES = {
-    "membership_type": "MembershipType object (example: {{ membership_type.annual_dues_usd }}).",
+    "membership_type": (
+        f"Membership type (fields: {_fields_doc('membership_type')}; example: {{{{ membership_type.annual_dues_usd }}}})."
+    ),
     "membership_type_code": "Membership type code (example: gold).",
     "membership_type_name": "Membership type display name.",
     "membership_type_category": "Membership type category (example: sponsorship).",
 }
 
 _MEMBERSHIP_REQUEST_TEMPLATE_VARIABLES = {
-    "membership_request": "MembershipRequest object (example: {{ membership_request.pk }}).",
+    "membership_request": (
+        f"Membership request (fields: {_fields_doc('membership_request')}; example: {{{{ membership_request.pk }}}})."
+    ),
     "membership_request_id": "Membership request primary key.",
     "membership_request_url": "Membership request page URL.",
     "membership_target_kind": "Target kind (user or organization).",
@@ -178,7 +205,10 @@ _ORGANIZATION_MEMBERSHIP_REQUEST_TEMPLATE_VARIABLES = {
 }
 
 _SPONSORSHIP_TEMPLATE_VARIABLES = {
-    "membership": "Membership object (example: {{ membership.expires_at|date:'Y-m-d' }}).",
+    "membership": (
+        f"Membership (fields: {_fields_doc('membership')}, target_organization, membership_type; "
+        "example: {{ membership.expires_at|date:'Y-m-d' }})."
+    ),
     **_ORGANIZATION_TEMPLATE_VARIABLES,
     **_MEMBERSHIP_TYPE_TEMPLATE_VARIABLES,
     "expires_at": "Expiry datetime object.",
@@ -187,7 +217,7 @@ _SPONSORSHIP_TEMPLATE_VARIABLES = {
 }
 
 _ELECTION_TEMPLATE_VARIABLES = {
-    "election": "Election object (example: {{ election.name }}, {{ election.pk }}).",
+    "election": f"Election (fields: {_fields_doc('election')}; example: {{{{ election.name }}}}).",
     "election_id": "Election primary key.",
     "election_name": "Election display name.",
     "election_end_datetime": "Election end datetime object (example: {{ election_end_datetime|date:'c' }}).",
@@ -253,7 +283,7 @@ _COMMON_TEMPLATE_VARIABLES: dict[str, str] = {
 
 _EVENT_TEMPLATE_VARIABLES: dict[str, dict[str, str]] = {
     "account_invitation_accepted": {
-        "account_invitation": "AccountInvitation object (example: {{ account_invitation.pk }}).",
+        "account_invitation": f"Account invitation (fields: {_fields_doc('account_invitation')}).",
         "account_invitation_id": "Account invitation primary key.",
         "account_invitation_email": "Invitation email address.",
         "account_invitation_full_name": "Invitation full name.",
@@ -323,7 +353,8 @@ _EVENT_TEMPLATE_VARIABLES: dict[str, dict[str, str]] = {
     "organization_membership_renewals_pending": {
         "count": "Number of sponsorships kept past their term by an undecided renewal request.",
         "renewals": (
-            "Pending renewals, most overdue first (example: {% for renewal in renewals %}"
+            "Pending renewals, most overdue first; each has membership, membership_request and term_ended_at "
+            "(example: {% for renewal in renewals %}"
             "{{ renewal.membership.target_organization.name }} #{{ renewal.membership_request.pk }} "
             "{{ renewal.term_ended_at|date:'Y-m-d' }}{% endfor %})."
         ),
@@ -367,7 +398,7 @@ def _condition_template(condition: str) -> Template:
     if any(marker in condition for marker in _CONDITION_TAG_MARKERS):
         raise TemplateSyntaxError("Enter only the condition, without {% %}, {{ }} or {# #} tags.")
     # Tags cannot span lines: a multi-line condition would compile as literal text that always renders.
-    return Template(f"{{% if {' '.join(condition.splitlines())} %}}1{{% endif %}}")
+    return _TEMPLATE_ENGINE.from_string(f"{{% if {' '.join(condition.splitlines())} %}}1{{% endif %}}")
 
 
 def _condition_nodes(node: TokenBase) -> Iterator[TokenBase]:
@@ -406,16 +437,9 @@ def _constant(node: TokenBase) -> str | int | float | None:
     return None
 
 
-def condition_errors(condition: str, events: list[str]) -> list[str]:
-    """Explain why an endpoint condition would not behave as written for the selected events."""
-    try:
-        template = _condition_template(condition)
-    except TemplateSyntaxError as exc:
-        return [str(exc)]
-
-    nodes = list(_condition_nodes(template.nodelist[0].conditions_nodelists[0][0]))
+def _unknown_variable_errors(names: Iterable[str], events: list[str]) -> list[str]:
+    """Explain which of the variable names some selected event does not provide."""
     errors: list[str] = []
-
     event_variables = {
         event_key: _COMMON_TEMPLATE_VARIABLES.keys() | _EVENT_TEMPLATE_VARIABLES.get(event_key, {}).keys()
         for event_key in events
@@ -423,14 +447,11 @@ def condition_errors(condition: str, events: list[str]) -> list[str]:
     available_everywhere = (
         set.intersection(*map(set, event_variables.values())) if event_variables else set(_COMMON_TEMPLATE_VARIABLES)
     )
-    variable_names = dict.fromkeys(
-        name for node in nodes if node.id == "literal" for name in _expression_variables(node.value)
-    )
-    for name in variable_names:
+    for name in dict.fromkeys(names):
         if name in _TEMPLATE_CONSTANTS or name in available_everywhere:
             continue
-        missing_events = [event_key for event_key, names in event_variables.items() if name not in names]
-        # A variable some events lack is None for them, silently making the condition false.
+        missing_events = [event_key for event_key, provided in event_variables.items() if name not in provided]
+        # A variable some events lack is None for them, silently rendering empty or making a condition false.
         if 0 < len(missing_events) < len(events):
             errors.append(
                 f"'{name}' is not available for {', '.join(missing_events)}. Move those events to a separate webhook."
@@ -440,6 +461,56 @@ def condition_errors(condition: str, events: list[str]) -> list[str]:
         if suggestions := difflib.get_close_matches(name, available_everywhere, n=1):
             error += f" Did you mean '{suggestions[0]}'?"
         errors.append(error)
+    return errors
+
+
+def _template_variables(template: Template) -> Iterator[str]:
+    """Names a compiled template reads from its context, leaving out its own loop and `with` names."""
+    bound = {"forloop"}
+    expressions: list[FilterExpression] = []
+    for node in template.nodelist.get_nodes_by_type(Node):
+        if isinstance(node, VariableNode):
+            expressions.append(node.filter_expression)
+        elif isinstance(node, IfNode):
+            for condition, _nodelist in node.conditions_nodelists:
+                if condition is not None:
+                    expressions.extend(token.value for token in _condition_nodes(condition) if token.id == "literal")
+        elif isinstance(node, ForNode):
+            expressions.append(node.sequence)
+            bound.update(node.loopvars)
+        elif isinstance(node, WithNode):
+            expressions.extend(node.extra_context.values())
+            bound.update(node.extra_context)
+    for expression in expressions:
+        yield from (name for name in _expression_variables(expression) if name not in bound)
+
+
+def template_errors(template_payload: object, events: list[str]) -> list[str]:
+    """Explain why endpoint text or attachments would not render as written for the selected events."""
+    names: list[str] = []
+    errors: list[str] = []
+
+    def check(template_str: str) -> str:
+        try:
+            names.extend(_template_variables(_TEMPLATE_ENGINE.from_string(template_str)))
+        except TemplateSyntaxError as exc:
+            errors.append(str(exc))
+        return template_str
+
+    _map_strings(template_payload, check)
+    return [*errors, *_unknown_variable_errors(names, events)]
+
+
+def condition_errors(condition: str, events: list[str]) -> list[str]:
+    """Explain why an endpoint condition would not behave as written for the selected events."""
+    try:
+        template = _condition_template(condition)
+    except TemplateSyntaxError as exc:
+        return [str(exc)]
+
+    nodes = list(_condition_nodes(template.nodelist[0].conditions_nodelists[0][0]))
+    variable_names = (name for node in nodes if node.id == "literal" for name in _expression_variables(node.value))
+    errors = _unknown_variable_errors(variable_names, events)
 
     for node in nodes:
         if node.id not in {"==", "!=", "in", "not in"}:
@@ -563,6 +634,17 @@ def _event_link(event_key: str, kwargs: dict[str, object]) -> str:
     return membership_requests_url()
 
 
+_MARKDOWN_SPECIAL_RE = re.compile(r"([\\`*_\[\]()<>|~])")
+
+
+def _escape_markdown(text: str) -> str:
+    """Stop representative-edited text from forming links, emphasis or table cells in Mattermost.
+
+    @mentions are left alone on purpose: the committee may want them.
+    """
+    return _MARKDOWN_SPECIAL_RE.sub(r"\\\1", text)
+
+
 def _election_fields(kwargs: dict[str, object]) -> list[dict[str, object]]:
     fields: list[dict[str, object]] = []
     election = kwargs.get("election")
@@ -592,7 +674,13 @@ def _membership_fields(kwargs: dict[str, object], *, org_targeted: bool) -> list
         fields.append({"title": "Request ID", "value": str(membership_request.pk), "short": True})
         fields.append({"title": "Membership type", "value": membership_request.membership_type_id, "short": True})
         if org_targeted:
-            fields.append({"title": "Organization", "value": membership_request.organization_display_name, "short": True})
+            fields.append(
+                {
+                    "title": "Organization",
+                    "value": _escape_markdown(membership_request.organization_display_name),
+                    "short": True,
+                }
+            )
         else:
             fields.append({"title": "Username", "value": membership_request.requested_username, "short": True})
     else:
@@ -609,7 +697,7 @@ def _organization_fields(kwargs: dict[str, object]) -> list[dict[str, object]]:
     actor = kwargs.get("actor") or "system"
     organization = kwargs.get("organization")
     if organization is not None:
-        fields.append({"title": "Organization", "value": organization.name, "short": True})
+        fields.append({"title": "Organization", "value": _escape_markdown(organization.name), "short": True})
         fields.append({"title": "Organization ID", "value": str(organization.pk), "short": True})
     fields.append({"title": "Actor", "value": actor, "short": True})
     return fields
@@ -644,7 +732,7 @@ def _renewals_pending_table(renewals: list[PendingRenewal]) -> str:
         membership_request = renewal.membership_request
         status = MembershipRequest.Status(membership_request.status).label
         rows.append(
-            f"| [{organization.name}]({_organization_detail_url(organization.pk)})"
+            f"| [{_escape_markdown(organization.name)}]({_organization_detail_url(organization.pk)})"
             f" | {renewal.membership.membership_type.name}"
             f" | {renewal.term_ended_at:%Y-%m-%d}"
             f" | {_days_text((now - renewal.term_ended_at).days)}"
@@ -688,7 +776,8 @@ def _default_payload(event_key: str, kwargs: dict[str, object]) -> dict[str, obj
                 matched_usernames = ", ".join(account_invitation.freeipa_matched_usernames)
                 fields.append({"title": "Matched usernames", "value": matched_usernames, "short": False})
             if account_invitation.organization is not None:
-                fields.append({"title": "Organization", "value": account_invitation.organization.name, "short": True})
+                organization_name = _escape_markdown(account_invitation.organization.name)
+                fields.append({"title": "Organization", "value": organization_name, "short": True})
         fields.append({"title": "Actor", "value": actor, "short": True})
     elif event_key in _ELECTION_EVENT_TEXT:
         text = _ELECTION_EVENT_TEXT[event_key]
@@ -713,10 +802,10 @@ def _default_payload(event_key: str, kwargs: dict[str, object]) -> dict[str, obj
         fields.append({"title": "Reason", "value": reason, "short": True})
         fields.append({"title": "Actor", "value": actor, "short": True})
     elif event_key == "organization_membership_expiring_soon":
-        text = f"Sponsorship for {kwargs['organization_name']} expires in {_days_text(kwargs['days'])}"
+        text = f"Sponsorship for {_escape_markdown(kwargs['organization_name'])} expires in {_days_text(kwargs['days'])}"
         fields = _sponsorship_fields(kwargs)
     elif event_key == "organization_membership_expired":
-        text = f"Sponsorship for {kwargs['organization_name']} expired"
+        text = f"Sponsorship for {_escape_markdown(kwargs['organization_name'])} expired"
         if kwargs["cleanup_failed"]:
             text += ", but removing its FreeIPA access failed; retrying tomorrow"
         fields = _sponsorship_fields(kwargs)
@@ -814,9 +903,25 @@ def _default_payload(event_key: str, kwargs: dict[str, object]) -> dict[str, obj
     }
 
 
+def _render(template_str: str, context: dict[str, object]) -> str:
+    # No autoescape: the output is Mattermost text, not HTML, so "O'Reilly & Co" must stay as typed.
+    return _TEMPLATE_ENGINE.from_string(template_str).render(Context(context, autoescape=False))
+
+
+def _map_strings(value: object, transform: Callable[[str], str]) -> object:
+    """Rebuild a JSON structure with `transform` applied to every string value."""
+    if isinstance(value, str):
+        return transform(value)
+    if isinstance(value, list):
+        return [_map_strings(item, transform) for item in value]
+    if isinstance(value, dict):
+        return {key: _map_strings(item, transform) for key, item in value.items()}
+    return value
+
+
 def _render_template(template_str: str, context: dict[str, object]) -> str:
     try:
-        return Template(template_str).render(Context(context))
+        return _render(template_str, context)
     except Exception as exc:
         logger.error(
             "mattermost.template_render_error",
@@ -834,17 +939,12 @@ def _render_attachments_template(
     context: dict[str, object],
 ) -> list[dict[str, object]] | None:
     try:
-        rendered_json = _render_template(json.dumps(template_payload), context)
-        if not rendered_json:
-            return None
-        parsed = json.loads(rendered_json)
-        if not isinstance(parsed, list):
+        # Each string is its own template: values never pass through JSON text, so a quote,
+        # backslash or newline in an organization name cannot break the structure.
+        rendered = _map_strings(template_payload, lambda template_str: _render(template_str, context))
+        if not isinstance(rendered, list):
             raise ValueError("Rendered attachments must be a JSON list.")
-        normalized: list[dict[str, object]] = []
-        for item in parsed:
-            if isinstance(item, dict):
-                normalized.append(item)
-        return normalized
+        return [item for item in rendered if isinstance(item, dict)]
     except Exception as exc:
         logger.error(
             "mattermost.attachments_render_error",
@@ -951,7 +1051,8 @@ def _election_template_context(event_key: str, kwargs: dict[str, object]) -> dic
     return context
 
 
-def _build_template_context(event_key: str, kwargs: dict[str, object]) -> dict[str, object]:
+def _enriched_context(event_key: str, kwargs: dict[str, object]) -> dict[str, object]:
+    """The signal kwargs plus the flat variables derived from them; only the default payload sees it whole."""
     context = dict(kwargs)
     context.update(_membership_request_template_context(kwargs))
     context.update(_election_template_context(event_key, kwargs))
@@ -1016,6 +1117,55 @@ def _build_template_context(event_key: str, kwargs: dict[str, object]) -> dict[s
     return context
 
 
+def _object_view(name: str, instance: object) -> dict[str, object]:
+    # Dynamic names from the allow-list, so direct attribute access is not possible.
+    return {field: getattr(instance, field) for field in _TEMPLATE_OBJECT_FIELDS[name]}
+
+
+def _membership_view(membership: Membership) -> dict[str, object]:
+    return _object_view("membership", membership) | {
+        "target_organization": _object_view("organization", membership.target_organization),
+        "membership_type": _object_view("membership_type", membership.membership_type),
+    }
+
+
+def _is_plain(value: object) -> bool:
+    if isinstance(value, str | int | float | datetime.date | None):
+        return True
+    return isinstance(value, list | tuple) and all(isinstance(item, str) for item in value)
+
+
+def _restrict_context(context: dict[str, object]) -> dict[str, object]:
+    """What templates and conditions may read: plain values and allow-listed views of the objects.
+
+    Instances would let a template walk their relations (an election's credentials and ballots)
+    and read secret columns, and `signal`/`sender` are not data at all, so anything that is
+    neither a plain value nor listed here is dropped.
+    """
+    restricted: dict[str, object] = {}
+    for key, value in context.items():
+        if _is_plain(value):
+            restricted[key] = value
+        elif key == "renewals":
+            restricted[key] = [
+                {
+                    "membership": _membership_view(renewal.membership),
+                    "membership_request": _object_view("membership_request", renewal.membership_request),
+                    "term_ended_at": renewal.term_ended_at,
+                }
+                for renewal in value
+            ]
+        elif key == "membership":
+            restricted[key] = _membership_view(value)
+        elif key in _TEMPLATE_OBJECT_FIELDS:
+            restricted[key] = _object_view(key, value)
+    return restricted
+
+
+def _build_template_context(event_key: str, kwargs: dict[str, object]) -> dict[str, object]:
+    return _restrict_context(_enriched_context(event_key, kwargs))
+
+
 def _apply_endpoint_overrides(
     endpoint: MattermostWebhookEndpoint,
     base_payload: dict[str, object],
@@ -1055,15 +1205,15 @@ def _apply_endpoint_overrides(
 
 
 def _build_payload(endpoint: MattermostWebhookEndpoint, event_key: str, kwargs: dict[str, object]) -> dict[str, object]:
-    template_context = _build_template_context(event_key, kwargs)
+    context = _enriched_context(event_key, kwargs)
     payload = _apply_endpoint_overrides(
         endpoint=endpoint,
-        base_payload=_default_payload(event_key, template_context),
-        context=template_context,
+        base_payload=_default_payload(event_key, context),
+        context=_restrict_context(context),
     )
 
     if event_key in _MEMBERSHIP_REQUEST_DETAIL_EVENTS:
-        detail_link = _event_link(event_key, template_context)
+        detail_link = _event_link(event_key, context)
         attachments = payload.get("attachments")
         if not isinstance(attachments, list) or not attachments:
             payload["attachments"] = [{"title": _event_title(event_key), "title_link": detail_link, "fields": []}]
@@ -1151,6 +1301,12 @@ def post_mattermost_payload(
 ) -> tuple[bool, int | None, str, str | None, str | None]:
     if not endpoint.url.startswith("https://"):
         return False, None, "invalid_url", None, None
+
+    # An admin-chosen URL must not make the server reach internal hosts (and read the start of their error pages).
+    try:
+        _resolve_public_ip_addresses(endpoint.url)
+    except MirrorValidationError as exc:
+        return False, None, exc.category, None, None
 
     try:
         outbound_payload = _apply_default_identity(payload)

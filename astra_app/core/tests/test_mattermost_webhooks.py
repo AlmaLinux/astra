@@ -8,7 +8,9 @@ from collections.abc import Callable
 from contextlib import ExitStack
 from types import SimpleNamespace
 from typing import override
+from unittest import addModuleCleanup
 from unittest.mock import Mock, patch
+from urllib.parse import urlsplit
 
 import requests
 from django.core.exceptions import ValidationError
@@ -29,11 +31,14 @@ from core.mattermost_webhooks import (
     _render_template,
     condition_errors,
     dispatch_mattermost_event,
+    post_mattermost_payload,
 )
 from core.membership import PendingRenewal
+from core.mirror_membership_validation import _resolve_public_ip_addresses
 from core.models import (
     AccountDeletionRequest,
     AccountInvitation,
+    Ballot,
     Election,
     MattermostWebhookEndpoint,
     Membership,
@@ -43,11 +48,30 @@ from core.models import (
     MembershipType,
     MembershipTypeCategory,
     Organization,
+    VotingCredential,
 )
 from core.operations import run_operations
 from core.signals import CANONICAL_SIGNALS
 from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 from core.tokens import election_genesis_chain_hash
+
+
+def _resolve_ip_literals_only(url: str) -> tuple[str, ...]:
+    """Check IP-literal hosts for real; any named host (the tests use made-up ones) counts as public."""
+    hostname = urlsplit(url).hostname
+    if hostname and hostname[0].isdigit():
+        return _resolve_public_ip_addresses(url)
+    return ("203.0.113.10",)
+
+
+def setUpModule() -> None:
+    for target in (
+        "core.mattermost_webhooks._resolve_public_ip_addresses",
+        "core.mirror_membership_validation._resolve_public_ip_addresses",
+    ):
+        patcher = patch(target, side_effect=_resolve_ip_literals_only)
+        patcher.start()
+        addModuleCleanup(patcher.stop)
 
 
 class MattermostWebhookModelValidationTests(SimpleTestCase):
@@ -340,7 +364,7 @@ class MattermostWebhookTemplateAndPayloadTests(SimpleTestCase):
         self.assertEqual(payload["text"], "winners=alice, bob")
 
     def test_payload_organization_country_changed(self) -> None:
-        org = SimpleNamespace(pk=123, name="Example Org", representative="")
+        org = Organization(pk=123, name="Example Org", representative="")
         endpoint = MattermostWebhookEndpoint(
             label="Ops",
             url="https://hooks.example.invalid/abc",
@@ -418,7 +442,7 @@ class MattermostWebhookTemplateAndPayloadTests(SimpleTestCase):
         self.assertEqual(by_title.get("Actor"), "carol")
 
     def test_payload_organization_embargoed_country_changed(self) -> None:
-        organization = SimpleNamespace(pk=123, name="Example Org", representative="")
+        organization = Organization(pk=123, name="Example Org", representative="")
         endpoint = MattermostWebhookEndpoint(
             label="Compliance",
             url="https://hooks.example.invalid/abc",
@@ -592,11 +616,14 @@ class SponsorshipMattermostPayloadTests(SimpleTestCase):
 
     def _sponsorship(self, organization_id: int = 5, name: str = "Acme Corp", representative: str = "jdoe") -> object:
         return SimpleNamespace(
-            target_organization=SimpleNamespace(pk=organization_id, name=name, representative=representative),
+            target_organization=SimpleNamespace(
+                pk=organization_id, name=name, representative=representative, website="", country_code=""
+            ),
             membership_type=SimpleNamespace(
                 code="gold", name="Gold Sponsor", category_id="sponsorship", annual_dues_usd=5000
             ),
             dues_usd=None,
+            created_at=datetime.datetime(2026, 1, 1, tzinfo=datetime.UTC),
             expires_at=datetime.datetime(2026, 10, 29, 23, 59, 59, tzinfo=datetime.UTC),
         )
 
@@ -681,12 +708,12 @@ class SponsorshipMattermostPayloadTests(SimpleTestCase):
         renewals = [
             SimpleNamespace(
                 membership=self._sponsorship(organization_id=5, name="Acme Corp"),
-                membership_request=SimpleNamespace(pk=12, status="on_hold"),
+                membership_request=SimpleNamespace(pk=12, status="on_hold", requested_at=now),
                 term_ended_at=now - datetime.timedelta(days=18, hours=1),
             ),
             SimpleNamespace(
                 membership=self._sponsorship(organization_id=7, name="Initech"),
-                membership_request=SimpleNamespace(pk=31, status="pending"),
+                membership_request=SimpleNamespace(pk=31, status="pending", requested_at=now),
                 term_ended_at=now - datetime.timedelta(days=1, hours=1),
             ),
         ]
@@ -712,7 +739,7 @@ class SponsorshipMattermostPayloadTests(SimpleTestCase):
     def test_renewals_pending_singular_text(self) -> None:
         renewal = SimpleNamespace(
             membership=self._sponsorship(),
-            membership_request=SimpleNamespace(pk=12, status="pending"),
+            membership_request=SimpleNamespace(pk=12, status="pending", requested_at=timezone.now()),
             term_ended_at=timezone.now() - datetime.timedelta(days=3),
         )
 
@@ -870,7 +897,7 @@ class MattermostWebhookTemplateVariableRegistryTests(TestCase):
                 for name, path in expected_paths.items():
                     self.assertTrue(str(context[name]).endswith(path), (name, context[name]))
 
-    def test_membership_type_is_the_model_wherever_the_type_is_known(self) -> None:
+    def test_membership_type_is_exposed_wherever_the_type_is_known(self) -> None:
         event_kwargs = self._event_kwargs()
 
         for event_key in (
@@ -880,7 +907,7 @@ class MattermostWebhookTemplateVariableRegistryTests(TestCase):
         ):
             with self.subTest(event_key=event_key):
                 context = _build_template_context(event_key, event_kwargs[event_key])
-                self.assertIsInstance(context["membership_type"], MembershipType)
+                self.assertEqual(context["membership_type"]["code"], context["membership_type_code"])
 
     def test_org_request_for_a_deleted_organization_keeps_its_name(self) -> None:
         request = MembershipRequest(
@@ -1402,10 +1429,11 @@ class MattermostWebhookDispatchTests(TestCase):
 
     def _sponsorship(self, code: str) -> object:
         return SimpleNamespace(
-            target_organization=SimpleNamespace(pk=5, name="Acme Corp", representative="jdoe"),
+            target_organization=Organization(pk=5, name="Acme Corp", representative="jdoe"),
             membership_type=SimpleNamespace(code=code, name=code.title(), category_id="sponsorship", annual_dues_usd=0),
             dues_usd=None,
             expires_at=timezone.now(),
+            created_at=timezone.now(),
         )
 
     def _conditional_endpoint(self, label: str, condition: str) -> MattermostWebhookEndpoint:
@@ -1523,7 +1551,7 @@ class MattermostWebhookDispatchTests(TestCase):
             enabled=True,
             events=["membership_self_terminated"],
         )
-        membership_type = SimpleNamespace(code="individual", name="Individual", category_id="individual")
+        membership_type = MembershipType(code="individual", name="Individual", category_id="individual")
         feedback = SimpleNamespace(pk=7, reason_category="no_longer_needed", reason_text="Private details")
 
         with (
@@ -1567,7 +1595,7 @@ class MattermostWebhookDispatchTests(TestCase):
                 sender=MembershipLog,
                 actor="alice",
                 username="alice",
-                membership_type=SimpleNamespace(code="individual", name="Individual", category_id="individual"),
+                membership_type=MembershipType(code="individual", name="Individual", category_id="individual"),
                 termination_feedback=SimpleNamespace(pk=7, reason_category="privacy", reason_text=""),
             )
 
@@ -2051,3 +2079,303 @@ class MattermostWebhookAdminTests(TestCase):
         self.assertEqual(payload["icon_url"], "https://example.invalid/icon.png")
         self.assertEqual(payload["props"], {"source": "admin-test"})
         self.assertEqual(payload["attachments"][0]["title"], "Ops endpoint")
+
+
+class MattermostWebhookRestrictedTemplateTests(TestCase):
+    """Operator-written templates must not reach credentials, ballots or other secrets."""
+
+    def _endpoint(self, **fields: object) -> MattermostWebhookEndpoint:
+        return MattermostWebhookEndpoint(label="Ops", url="https://hooks.example.invalid/abc", **fields)
+
+    def _election_with_votes(self) -> Election:
+        now = timezone.now()
+        election = Election.objects.create(
+            name="Board",
+            description="",
+            start_datetime=now - datetime.timedelta(days=1),
+            end_datetime=now + datetime.timedelta(days=1),
+            number_of_seats=1,
+            quorum=0,
+            status=Election.Status.open,
+        )
+        VotingCredential.objects.create(
+            election=election, public_id="cred-secret-1", freeipa_username="voter1", weight=1
+        )
+        Ballot.objects.create(
+            election=election,
+            credential_public_id="cred-secret-1",
+            ranking=[987654],
+            weight=1,
+            ballot_hash="a" * 64,
+            previous_chain_hash="b" * 64,
+            chain_hash="c" * 64,
+        )
+        return election
+
+    def test_templates_cannot_walk_from_an_election_to_credentials_or_ballots(self) -> None:
+        election = self._election_with_votes()
+        endpoint = self._endpoint(
+            text=(
+                "{% for c in election.credentials.all %}{{ c.public_id }}{{ c.freeipa_username }}{% endfor %}"
+                "|{% for b in election.ballots.all %}{{ b.ranking }}{% endfor %}|{{ election.name }}"
+            ),
+        )
+
+        payload = _build_payload(endpoint, "election_deadline_extended", {"election": election})
+
+        self.assertEqual(payload["text"], "||Board")
+
+    def test_templates_cannot_read_the_signal_or_sender(self) -> None:
+        endpoint = self._endpoint(text="[{{ signal }}][{{ sender }}][{{ election.credentials }}]")
+
+        payload = _build_payload(
+            endpoint,
+            "election_opened",
+            {"election": self._election_with_votes(), "signal": object(), "sender": Election},
+        )
+
+        self.assertEqual(payload["text"], "[][][]")
+
+    def test_templates_cannot_read_account_deletion_notes(self) -> None:
+        deletion = AccountDeletionRequest.objects.create(
+            username="alice", reason_category="other", admin_outcome_notes="private committee note"
+        )
+        endpoint = self._endpoint(
+            text="[{{ account_deletion_request.admin_outcome_notes }}]{{ account_deletion_request.pk }}"
+        )
+
+        payload = _build_payload(endpoint, "account_deletion_requested", {"account_deletion_request": deletion})
+
+        self.assertEqual(payload["text"], f"[]{deletion.pk}")
+
+    def test_templates_cannot_read_organization_secrets_or_applicant_answers(self) -> None:
+        category, _ = MembershipTypeCategory.objects.update_or_create(
+            pk="sponsorship", defaults={"is_organization": True}
+        )
+        gold, _ = MembershipType.objects.update_or_create(
+            code="gold", defaults={"name": "Gold", "category": category, "annual_dues_usd": 5000}
+        )
+        organization = Organization.objects.create(
+            name="Acme",
+            website="https://acme.example",
+            business_contact_email="secret@acme.example",
+            billing_notes="owes money",
+            claim_secret="claim-me",
+            representative="jdoe",
+        )
+        membership_request = MembershipRequest.objects.create(
+            requested_organization=organization, membership_type=gold, responses=[{"Q": "private answer"}]
+        )
+        endpoint = self._endpoint(
+            text=(
+                "{{ organization.billing_notes }}{{ organization.business_contact_email }}"
+                "{{ organization.claim_secret }}{{ organization.invoice_token }}"
+                "{{ membership_request.responses }}{{ membership_request.notes.all }}"
+                "|{{ organization.website }}|{{ membership_type.annual_dues_usd }}"
+            ),
+        )
+
+        payload = _build_payload(
+            endpoint, "organization_membership_request_submitted", {"membership_request": membership_request}
+        )
+
+        self.assertEqual(payload["text"], "|https://acme.example|5000")
+
+    def test_documented_renewals_example_still_renders(self) -> None:
+        organization = Organization(pk=5, name="Acme Corp", representative="jdoe")
+        gold = MembershipType(code="gold", name="Gold", category_id="sponsorship")
+        renewal = PendingRenewal(
+            membership=Membership(target_organization=organization, membership_type=gold, expires_at=timezone.now()),
+            membership_request=MembershipRequest(pk=12, requested_organization=organization, membership_type=gold),
+            term_ended_at=datetime.datetime(2026, 10, 1, tzinfo=datetime.UTC),
+        )
+        endpoint = self._endpoint(
+            text=(
+                "{% for renewal in renewals %}{{ renewal.membership.target_organization.name }} "
+                "#{{ renewal.membership_request.pk }} {{ renewal.term_ended_at|date:'Y-m-d' }}{% endfor %}"
+            ),
+        )
+
+        payload = _build_payload(
+            endpoint, "organization_membership_renewals_pending", {"count": 1, "renewals": [renewal]}
+        )
+
+        self.assertEqual(payload["text"], "Acme Corp #12 2026-10-01")
+
+    def test_load_include_and_debug_tags_fall_back_to_the_default_text(self) -> None:
+        for template in ("{% load cache %}x", "{% debug %}", '{% include "admin/base.html" %}', "{% extends 'x' %}"):
+            with self.subTest(template=template), self.assertLogs("core.mattermost_webhooks", level="ERROR"):
+                payload = _build_payload(self._endpoint(text=template), "election_opened", {"actor": "a"})
+                self.assertEqual(payload["text"], "Election opened")
+
+    def test_a_condition_cannot_probe_ballots(self) -> None:
+        election = self._election_with_votes()
+        context = _build_template_context("election_opened", {"election": election})
+
+        self.assertEqual(_condition_template("election.ballots.count > 0").render(Context(context)), "")
+
+    def test_names_render_without_html_escaping(self) -> None:
+        organization = Organization(pk=5, name="O'Reilly & Co", representative="jdoe")
+        endpoint = self._endpoint(text="{{ organization_name }}")
+
+        payload = _build_payload(endpoint, "organization_created", {"organization": organization})
+
+        self.assertEqual(payload["text"], "O'Reilly & Co")
+
+    def test_attachments_keep_backslashes_and_newlines_from_values(self) -> None:
+        organization = Organization(pk=5, name='Back\\slash "quoted"\nline', representative="jdoe")
+        endpoint = self._endpoint(
+            attachments=[{"text": "{{ organization_name }}", "fields": [{"value": "{{ organization_name }}"}]}]
+        )
+
+        payload = _build_payload(endpoint, "organization_created", {"organization": organization})
+
+        self.assertEqual(
+            payload["attachments"],
+            [{"text": organization.name, "fields": [{"value": organization.name}]}],
+        )
+
+    def test_attachments_with_a_broken_template_fall_back_to_the_defaults(self) -> None:
+        endpoint = self._endpoint(attachments=[{"text": "{% if actor %}"}])
+
+        with self.assertLogs("core.mattermost_webhooks", level="ERROR"):
+            payload = _build_payload(endpoint, "election_opened", {"actor": "a"})
+
+        self.assertEqual(payload["attachments"][0]["title"], "Election Opened")
+
+
+class MattermostWebhookMarkdownEscapingTests(SimpleTestCase):
+    def test_organization_names_cannot_add_links_to_the_default_messages(self) -> None:
+        name = "[click](https://evil.example) *bold* @channel"
+        membership = SimpleNamespace(
+            target_organization=Organization(pk=5, name=name, representative="jdoe"),
+            membership_type=SimpleNamespace(code="gold", name="Gold", category_id="sponsorship", annual_dues_usd=5000),
+            dues_usd=None,
+            expires_at=datetime.datetime(2026, 10, 29, tzinfo=datetime.UTC),
+            created_at=datetime.datetime(2026, 1, 1, tzinfo=datetime.UTC),
+        )
+        renewal = SimpleNamespace(
+            membership=membership,
+            membership_request=SimpleNamespace(pk=1, status="pending", requested_at=None),
+            term_ended_at=datetime.datetime(2026, 10, 1, tzinfo=datetime.UTC),
+        )
+        endpoint = MattermostWebhookEndpoint(label="Ops", url="https://hooks.example.invalid/abc")
+
+        expiring = _build_payload(
+            endpoint,
+            "organization_membership_expiring_soon",
+            {"membership": membership, "days": 3, "sponsor_notified": True},
+        )
+        renewals = _build_payload(
+            endpoint, "organization_membership_renewals_pending", {"count": 1, "renewals": [renewal]}
+        )
+        created = _build_payload(
+            endpoint,
+            "organization_created",
+            {"organization": Organization(pk=5, name=name, representative="jdoe")},
+        )
+
+        self.assertNotIn("](https://evil", str(expiring["text"]))
+        self.assertNotIn("](https://evil", str(renewals["attachments"][0]["text"]))
+        self.assertNotIn("](https://evil", str(created["attachments"][0]["fields"]))
+        # Mentions are left alone on purpose: the committee may want them.
+        self.assertIn("@channel", str(expiring["text"]))
+
+
+class MattermostWebhookSecretMaskingTests(TestCase):
+    url = "https://mm.example/hooks/abcdefghijklmnopqrstuvwxyz"
+
+    def _changelist(self, **params: str):
+        login_as_freeipa(self.client, "alice")
+        with patch_freeipa_users(FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})):
+            return self.client.get(reverse("admin:core_mattermostwebhookendpoint_changelist"), params)
+
+    def test_str_and_changelist_do_not_show_any_of_the_token(self) -> None:
+        endpoint = MattermostWebhookEndpoint.objects.create(label="Ops", url=self.url, events=["election_opened"])
+
+        response = self._changelist()
+
+        self.assertNotIn("abcdef", str(endpoint))
+        self.assertContains(response, "https://mm.example/...")
+        self.assertNotContains(response, "abcdef")
+
+    def test_changelist_search_does_not_match_the_token(self) -> None:
+        MattermostWebhookEndpoint.objects.create(label="Ops", url=self.url, events=["election_opened"])
+
+        response = self._changelist(q="abcdefghijkl")
+
+        self.assertNotContains(response, "https://mm.example/...")
+
+
+class MattermostWebhookTargetHostTests(SimpleTestCase):
+    def test_post_refuses_a_private_address_without_connecting(self) -> None:
+        endpoint = MattermostWebhookEndpoint(label="Ops", url="https://127.0.0.1/hooks/abc")
+
+        with patch("core.mattermost_webhooks.requests.post") as post_mock:
+            success, status_code, error, _exc_type, _excerpt = post_mattermost_payload(endpoint, {"text": "x"})
+
+        self.assertFalse(success)
+        self.assertIsNone(status_code)
+        self.assertEqual(error, "unsafe_target")
+        post_mock.assert_not_called()
+
+    def test_clean_rejects_a_private_address(self) -> None:
+        endpoint = MattermostWebhookEndpoint(label="Ops", url="https://10.0.0.5/hooks/abc", events=["election_opened"])
+
+        with self.assertRaises(ValidationError) as caught:
+            endpoint.clean()
+
+        self.assertIn("url", caught.exception.message_dict)
+
+
+class MattermostWebhookSaveTimeTemplateValidationTests(TestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.endpoint = MattermostWebhookEndpoint.objects.create(
+            label="Ops", url="https://hooks.example.invalid/abc", events=["election_opened"]
+        )
+        login_as_freeipa(self.client, "alice")
+
+    def _save(self, **fields: str):
+        with patch_freeipa_users(FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})):
+            return self.client.post(
+                reverse("admin:core_mattermostwebhookendpoint_change", args=[self.endpoint.pk]),
+                data={
+                    "label": "Ops",
+                    "url": self.endpoint.url,
+                    "enabled": "on",
+                    "events": ["election_opened"],
+                    "_save": "Save",
+                    **fields,
+                },
+                follow=True,
+            )
+
+    def test_text_naming_a_variable_the_event_lacks_is_rejected(self) -> None:
+        result = self._save(text="{{ election_nam }} {{ actor }}")
+
+        self.assertContains(result, "Did you mean &#x27;election_name&#x27;?")
+        self.endpoint.refresh_from_db()
+        self.assertEqual(self.endpoint.text, "")
+
+    def test_attachment_strings_are_checked_too(self) -> None:
+        result = self._save(attachments='[{"fields": [{"value": "{{ days }}"}]}]')
+
+        self.assertContains(result, "&#x27;days&#x27; is not a template variable")
+
+    def test_forbidden_tags_and_syntax_errors_are_rejected(self) -> None:
+        for text in ("{% load cache %}", "{% debug %}", "{% if actor %}"):
+            with self.subTest(text=text):
+                result = self._save(text=text)
+                self.assertContains(result, "errorlist")
+
+    def test_loop_variables_and_documented_expressions_are_accepted(self) -> None:
+        result = self._save(
+            text="{% for w in actor %}{{ w }}{% endfor %}{{ election.name }} "
+            "{{ election_end_datetime|date:'c' }}{% if actor == 'x' %}{{ forloop }}{% endif %}"
+            "{% with n=election_name %}{{ n }}{% endwith %}"
+        )
+
+        self.assertNotContains(result, "errorlist")
+        self.endpoint.refresh_from_db()
+        self.assertIn("election.name", self.endpoint.text)

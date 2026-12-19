@@ -7,7 +7,6 @@ import secrets
 import time
 from collections.abc import Callable
 from typing import Any, override
-from urllib.parse import urlparse
 
 from django import forms
 from django.conf import settings
@@ -215,8 +214,8 @@ class MattermostWebhookEndpointAdminForm(forms.ModelForm):
             "Leave blank to send every selected event."
         )
         self.fields["text"].help_text = (
-            "Django template syntax is supported using signal kwargs "
-            "(for example: {{ actor }}, {{ election.name }}). "
+            "Django template syntax is supported using the template variables below "
+            "(for example: {{ actor }}, {{ election.name }}). Tags like load, include and debug are not available. "
             "Leave blank to use default event text."
         )
         self.fields["attachments"].help_text = (
@@ -270,11 +269,15 @@ class MattermostWebhookEndpointAdminForm(forms.ModelForm):
     def clean(self) -> dict[str, Any]:
         cleaned = super().clean()
 
-        if cleaned.get("condition") and "events" in cleaned:
+        if "events" in cleaned:
             from core import mattermost_webhooks
 
-            for error in mattermost_webhooks.condition_errors(cleaned["condition"], cleaned["events"]):
-                self.add_error("condition", error)
+            if cleaned.get("condition"):
+                for error in mattermost_webhooks.condition_errors(cleaned["condition"], cleaned["events"]):
+                    self.add_error("condition", error)
+            for field in ("text", "attachments"):
+                for error in mattermost_webhooks.template_errors(cleaned.get(field), cleaned["events"]):
+                    self.add_error(field, error)
 
         priority_level = cleaned.get("priority_level", "")
         requested_ack = bool(cleaned.get("priority_requested_ack"))
@@ -3110,7 +3113,8 @@ class MattermostWebhookEndpointAdmin(admin.ModelAdmin):
 
     list_display = ["label", "url_masked", "enabled", "events_summary", "condition_status"]
     list_filter = ["enabled"]
-    search_fields = ["label", "url"]
+    # Not the URL: a search would let an admin probe its token.
+    search_fields = ["label"]
     save_on_top = True
 
     fieldsets = [
@@ -3132,7 +3136,7 @@ class MattermostWebhookEndpointAdmin(admin.ModelAdmin):
     ]
 
     class Media:
-        js = ("core/js/mattermost_webhook_template_variables.js",)
+        js = ("core/js/mattermost_webhook_template_variables.js", "core/js/mattermost_webhook_test_button.js")
 
     @override
     def render_change_form(
@@ -3161,11 +3165,9 @@ class MattermostWebhookEndpointAdmin(admin.ModelAdmin):
         context["selected_event_keys"] = context["adminform"].form["events"].value() or []
         return super().render_change_form(request, context, add=add, change=change, form_url=form_url, obj=obj)
 
+    @admin.display(description="URL")
     def url_masked(self, obj: MattermostWebhookEndpoint) -> str:
-        parsed = urlparse(obj.url)
-        return f"{parsed.scheme}://{parsed.netloc}{parsed.path[:30]}..."
-
-    url_masked.short_description = "URL"  # type: ignore[attr-defined]
+        return obj.masked_url
 
     def events_summary(self, obj: MattermostWebhookEndpoint) -> str:
         events = obj.events if isinstance(obj.events, list) else []
@@ -3247,123 +3249,76 @@ class MattermostWebhookEndpointAdmin(admin.ModelAdmin):
             },
         )
 
+        unexpected: Exception | None = None
         try:
             success, status_code, error, exc_type, response_excerpt = mattermost_webhooks.post_mattermost_payload(
                 obj,
                 outbound_payload,
             )
-            duration_ms = round((time.monotonic() - started_at) * 1000, 1)
-            if success:
-                mattermost_webhooks.logger.info(
-                    "mattermost.admin_test_success ref=%s endpoint_id=%s url_hash=%s status_code=%s duration_ms=%s",
-                    test_ref,
-                    obj.pk,
-                    url_hash,
-                    status_code,
-                    duration_ms,
-                    extra={
-                        "endpoint_id": obj.pk,
-                        "url_hash": url_hash,
-                        "status_code": status_code,
-                        "test_ref": test_ref,
-                        "duration_ms": duration_ms,
-                    },
-                )
-                self.message_user(
-                    request,
-                    f"Test notification sent successfully (Mattermost responded {status_code}). Ref: {test_ref}.",
-                    level=messages.SUCCESS,
-                )
-            elif status_code is not None:
-                mattermost_webhooks.logger.error(
-                    "mattermost.admin_test_failed ref=%s endpoint_id=%s url_hash=%s status_code=%s error=%s exc_type=%s response_excerpt=%s payload_json=%s duration_ms=%s",
-                    test_ref,
-                    obj.pk,
-                    url_hash,
-                    status_code,
-                    error,
-                    exc_type,
-                    response_excerpt or "-",
-                    payload_json,
-                    duration_ms,
-                    extra={
-                        "endpoint_id": obj.pk,
-                        "url_hash": url_hash,
-                        "status_code": status_code,
-                        "error": error,
-                        "exc_type": exc_type,
-                        "response_excerpt": response_excerpt,
-                        "payload_json": payload_json,
-                        "test_ref": test_ref,
-                        "duration_ms": duration_ms,
-                    },
-                )
-                response_details = f" Response: {response_excerpt}." if response_excerpt else ""
-                self.message_user(
-                    request,
-                    f"Test failed: HTTP {status_code} from Mattermost.{response_details} Ref: {test_ref}.",
-                    level=messages.ERROR,
-                )
-            else:
-                mattermost_webhooks.logger.error(
-                    "mattermost.admin_test_failed ref=%s endpoint_id=%s url_hash=%s status_code=%s error=%s exc_type=%s response_excerpt=%s payload_json=%s duration_ms=%s",
-                    test_ref,
-                    obj.pk,
-                    url_hash,
-                    status_code,
-                    error,
-                    exc_type,
-                    response_excerpt or "-",
-                    payload_json,
-                    duration_ms,
-                    extra={
-                        "endpoint_id": obj.pk,
-                        "url_hash": url_hash,
-                        "status_code": status_code,
-                        "error": error,
-                        "exc_type": exc_type,
-                        "response_excerpt": response_excerpt,
-                        "payload_json": payload_json,
-                        "test_ref": test_ref,
-                        "duration_ms": duration_ms,
-                    },
-                )
-                self.message_user(
-                    request,
-                    f"Test failed: {error}. Ref: {test_ref}.",
-                    level=messages.ERROR,
-                )
         except Exception as exc:  # noqa: BLE001  logged below with a sanitized error and shown to the admin
-            sanitized_error = mattermost_webhooks._sanitize_error(exc)
-            duration_ms = round((time.monotonic() - started_at) * 1000, 1)
-            mattermost_webhooks.logger.error(
-                "mattermost.admin_test_failed ref=%s endpoint_id=%s url_hash=%s status_code=%s error=%s exc_type=%s payload_json=%s duration_ms=%s",
+            unexpected = exc
+            success, status_code, error, exc_type, response_excerpt = (
+                False,
+                None,
+                mattermost_webhooks._sanitize_error(exc),
+                type(exc).__name__,
+                None,
+            )
+        duration_ms = round((time.monotonic() - started_at) * 1000, 1)
+
+        if success:
+            mattermost_webhooks.logger.info(
+                "mattermost.admin_test_success ref=%s endpoint_id=%s url_hash=%s status_code=%s duration_ms=%s",
                 test_ref,
                 obj.pk,
                 url_hash,
-                None,
-                sanitized_error,
-                type(exc).__name__,
-                payload_json,
+                status_code,
                 duration_ms,
                 extra={
                     "endpoint_id": obj.pk,
                     "url_hash": url_hash,
-                    "status_code": None,
-                    "error": sanitized_error,
-                    "exc_type": type(exc).__name__,
-                    "payload_json": payload_json,
+                    "status_code": status_code,
                     "test_ref": test_ref,
                     "duration_ms": duration_ms,
                 },
-                exc_info=True,
             )
             self.message_user(
                 request,
-                f"Test failed: {sanitized_error}. Ref: {test_ref}.",
-                level=messages.ERROR,
+                f"Test notification sent successfully (Mattermost responded {status_code}). Ref: {test_ref}.",
+                level=messages.SUCCESS,
             )
+            return redirect(change_url)
 
+        mattermost_webhooks.logger.error(
+            "mattermost.admin_test_failed ref=%s endpoint_id=%s url_hash=%s status_code=%s error=%s exc_type=%s response_excerpt=%s payload_json=%s duration_ms=%s",
+            test_ref,
+            obj.pk,
+            url_hash,
+            status_code,
+            error,
+            exc_type,
+            response_excerpt or "-",
+            payload_json,
+            duration_ms,
+            extra={
+                "endpoint_id": obj.pk,
+                "url_hash": url_hash,
+                "status_code": status_code,
+                "error": error,
+                "exc_type": exc_type,
+                "response_excerpt": response_excerpt,
+                "payload_json": payload_json,
+                "test_ref": test_ref,
+                "duration_ms": duration_ms,
+            },
+            exc_info=unexpected,
+        )
+        if status_code is None:
+            failure = f"Test failed: {error}. Ref: {test_ref}."
+        else:
+            response_details = f" Response: {response_excerpt}." if response_excerpt else ""
+            failure = f"Test failed: HTTP {status_code} from Mattermost.{response_details} Ref: {test_ref}."
+        self.message_user(request, failure, level=messages.ERROR)
         return redirect(change_url)
 
 

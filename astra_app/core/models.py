@@ -8,6 +8,7 @@ import uuid
 import warnings
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, ClassVar, Literal, Self, override
+from urllib.parse import urlparse
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -2027,11 +2028,14 @@ class MattermostWebhookEndpoint(models.Model):
         verbose_name = "Mattermost Webhook"
         verbose_name_plural = "Mattermost Webhooks"
 
+    @property
+    def masked_url(self) -> str:
+        """The URL without its path: the path holds the token that is the whole credential."""
+        parsed = urlparse(self.url)
+        return f"{parsed.scheme}://{parsed.netloc}/..."
+
     def __str__(self) -> str:
-        label = self.label or "endpoint"
-        if len(self.url) > 40:
-            return f"{label} ({self.url[:40]}...)"
-        return f"{label} ({self.url})"
+        return f"{self.label or 'endpoint'} ({self.masked_url})"
 
     @override
     def clean(self) -> None:
@@ -2039,6 +2043,15 @@ class MattermostWebhookEndpoint(models.Model):
 
         if self.url and not self.url.startswith("https://"):
             raise ValidationError({"url": "Webhook URL must use HTTPS."})
+
+        if self.url:
+            # Imported here: that module imports this one.
+            from core.mirror_membership_validation import MirrorValidationError, _resolve_public_ip_addresses
+
+            try:
+                _resolve_public_ip_addresses(self.url)
+            except MirrorValidationError as exc:
+                raise ValidationError({"url": f"Webhook host must resolve to a public address ({exc.category})."}) from exc
 
         if not isinstance(self.events, list):
             raise ValidationError({"events": "Events must be a list of event key strings."})
