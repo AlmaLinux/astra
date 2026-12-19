@@ -143,7 +143,7 @@ def _lookup_user_for_password_reset(identifier: str) -> FreeIPAUser | None:
                 return None
 
             # Canonicalize through username lookup so request-time lpc matches
-            # the confirm-time source used by password_reset_confirm().
+            # the confirm-time source used by password_reset_confirm_api().
             username = _normalize_str(user.username)
             resolved_email = _normalize_str(user.email).lower()
             logger.debug(

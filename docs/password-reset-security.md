@@ -2,7 +2,7 @@
 
 ## Known trade-off: a reset link alone can replace the password with a random one
 
-On the confirm page (`password_reset_confirm` in `astra_app/core/views_auth.py`), someone who holds a valid
+On the confirm endpoint (`password_reset_confirm_api` in `astra_app/core/views_auth.py`), someone who holds a valid
 reset link but not the account's OTP can still make Astra replace the user's current password with a random
 one. They cannot choose the password and they cannot log in with it. The user must then request a new reset
 link; the link they were emailed stops working (see below).
