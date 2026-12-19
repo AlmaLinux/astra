@@ -3,7 +3,7 @@ import math
 from typing import override
 
 from django.conf import settings
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
 from core import signals as astra_signals
@@ -146,3 +146,7 @@ class Command(BaseCommand):
                     sender=astra_signals.MembershipExpirationCommand,
                     count=queued,
                 )
+
+        # After the whole run, so one failed lookup never blocks the other notifications.
+        if failed:
+            raise CommandError(f"membership_expiration_notifications: {failed} FreeIPA lookup(s) failed")

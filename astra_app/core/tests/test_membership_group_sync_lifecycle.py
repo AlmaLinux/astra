@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 from django.conf import settings
 from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -281,7 +282,7 @@ class MembershipGroupSyncLifecycleTests(TestCase):
         )
 
         with patch("django.utils.timezone.now", return_value=frozen_now):
-            with patch("core.freeipa.user.FreeIPAUser.get", return_value=None):
+            with patch("core.freeipa.user.FreeIPAUser.get", return_value=None), self.assertRaises(CommandError):
                 call_command("membership_expired_cleanup")
 
         org.refresh_from_db()

@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 import requests
 from django.conf import settings
 from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -310,6 +311,8 @@ class MembershipExpiredCleanupCommandTests(TestCase):
                 return_value=True,
             ),
             self.assertLogs("core.management.commands.membership_expired_cleanup", level="INFO") as logs,
+            # Exits non-zero, after the whole run, so the scheduler reports the failure.
+            self.assertRaises(CommandError),
         ):
             call_command("membership_expired_cleanup")
 
@@ -656,7 +659,7 @@ class MembershipExpiredCleanupCommandTests(TestCase):
                 with patch(
                     "core.management.commands.membership_expired_cleanup.revoke_membership_group_access",
                     return_value=False,
-                ):
+                ), self.assertRaises(CommandError):
                     call_command("membership_expired_cleanup")
 
         self.assertTrue(Membership.objects.filter(target_username="alice", membership_type_id="individual").exists())
@@ -718,7 +721,7 @@ class MembershipExpiredCleanupCommandTests(TestCase):
                 with patch(
                     "core.management.commands.membership_expired_cleanup.revoke_membership_group_access",
                     return_value=False,
-                ):
+                ), self.assertRaises(CommandError):
                     call_command("membership_expired_cleanup")
 
         self.assertTrue(Membership.objects.filter(target_organization=org).exists())
@@ -874,7 +877,11 @@ class SponsorshipExpiredMattermostTests(TestCase):
             ),
             patch("core.signals.organization_membership_expired.send", autospec=True) as send_mock,
         ):
-            call_command("membership_expired_cleanup", *args)
+            if revoked:
+                call_command("membership_expired_cleanup", *args)
+            else:
+                with self.assertRaises(CommandError):
+                    call_command("membership_expired_cleanup", *args)
         return send_mock
 
     def _assert_posted(self, send_mock: Mock, *, sponsor_notified: bool, cleanup_failed: bool) -> None:

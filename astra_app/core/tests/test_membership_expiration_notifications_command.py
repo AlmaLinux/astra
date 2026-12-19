@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 import requests
 from django.conf import settings
 from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.test import TestCase
 from django.utils import timezone
 from post_office.models import EmailTemplate
@@ -140,6 +141,8 @@ class MembershipExpirationNotificationsCommandTests(TestCase):
             with (
                 patch("core.freeipa.user.FreeIPAUser.get", side_effect=fake_get),
                 self.assertLogs("core.management.commands.membership_expiration_notifications", level="INFO") as logs,
+                # Exits non-zero, after the whole run, so the scheduler reports the failure.
+                self.assertRaises(CommandError),
             ):
                 call_command("membership_expiration_notifications")
 

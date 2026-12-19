@@ -2,7 +2,7 @@ import logging
 from typing import override
 
 from django.conf import settings
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 from django.db.models import QuerySet
 from django.utils import timezone
 
@@ -292,3 +292,7 @@ class Command(BaseCommand):
                     sender=astra_signals.MembershipExpirationCommand,
                     count=removed + sponsorship_removed,
                 )
+
+        # After the whole run, so one stuck member never blocks the rest; the scheduler still sees the failure.
+        if failed + sponsorship_failed:
+            raise CommandError(f"membership_expired_cleanup: {failed + sponsorship_failed} cleanup(s) failed")
