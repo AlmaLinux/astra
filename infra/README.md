@@ -47,8 +47,8 @@ Ansible installs podman and writes systemd units from `infra/systemd`:
 Both units run podman as root (rootless is not planned) with `--cap-drop=ALL` (Caddy adds back
 `NET_BIND_SERVICE`), `--security-opt=no-new-privileges`, `--read-only`, `--pids-limit` and
 `--memory`/`--cpus` limits. The app image runs as the fixed uid 10001 and contains no compilers, git, node
-or test suite. Podman keeps `/tmp` writable as a tmpfs under `--read-only`; Caddy gets a tmpfs `/config`
-and writes `/data` (`/var/lib/caddy`) only. Memory caps are 2 GiB per app instance (observed peak: about
+or test suite. The app's `/tmp` is the host directory `/var/lib/astra-tmp`, shared by both instances (see
+"Shared `/tmp`" below); Caddy gets a tmpfs `/config` and writes `/data` (`/var/lib/caddy`) only. Memory caps are 2 GiB per app instance (observed peak: about
 650 MB) and 512 MiB for Caddy (observed: 174 MB); revisit them if the instance size changes.
 
 Host steps when moving an existing host to the hardened units and image (before the first deploy that
@@ -71,6 +71,31 @@ whichever path the unit mounts the same owner and mode. Then restart (`astra-rol
 prints 10001, `sudo podman exec astra-app-1 python manage.py check` lists no `core.W002`, and
 `sudo podman logs astra-caddy` shows no permission errors.
 
+### Shared `/tmp`
+
+The admin CSV importers keep the uploaded file in `/tmp` between the preview and the confirm click, and
+Caddy balances those two requests over both instances without stickiness. Both containers therefore mount
+the same host directory, `/var/lib/astra-tmp`, as `/tmp` (`-v /var/lib/astra-tmp:/tmp:z`; `:z` because two
+containers share it under SELinux). Ansible creates it owned by uid/gid 10001 with mode 0700, since the files
+hold roster PII and only the app's uid needs them, and installs `/etc/tmpfiles.d/astra-app.conf`, so
+`systemd-tmpfiles-clean.timer` deletes files older than a day (an upload can only be confirmed for a day;
+before this change a container restart cleared them).
+
+Host steps when moving an existing host (before the first deploy with the new unit; a missing directory
+makes podman fail to start the app):
+
+```bash
+sudo install -d -m 0700 -o 10001 -g 10001 /var/lib/astra-tmp
+echo 'd /var/lib/astra-tmp 0700 10001 10001 1d' | sudo tee /etc/tmpfiles.d/astra-app.conf
+sudo systemctl daemon-reload
+```
+
+Then restart with `astra-rolling-restart.sh` and check that both instances see one directory:
+`sudo podman exec astra-app-1 touch /tmp/shared-check && sudo podman exec astra-app-2 ls -l /tmp/shared-check`
+lists the file (then `rm` it), and `ls -ldn /var/lib/astra-tmp` shows `drwx------ ... 10001 10001`. If
+SELinux is enforcing and the containers report permission errors, `ls -ldZ` should show `container_file_t`
+(the `:z` relabel does that).
+
 ## Edge limits (Caddy and gunicorn)
 
 Each app instance runs gunicorn's threaded worker (`gunicorn.conf.py`: 2 workers x 4 threads, so 16
@@ -85,7 +110,9 @@ clients (`infra/systemd/Caddyfile.j2`):
   `ACCOUNT_INVITATION_MAX_UPLOAD_BYTES`, `IMAGE_UPLOAD_MAX_BYTES` or `MAIL_ATTACHMENTS_MAX_TOTAL_BYTES`
   and these caps must follow.
 - Upstream response headers must arrive within 90 s (Cloudflare gives up at 100 s); a timeout counts as
-  a failure for Caddy's passive health check.
+  a failure for Caddy's passive health check. gunicorn does not kill a slow request (its `timeout` only
+  watches the worker heartbeat), so a membership CSV confirm that outlasts 90 s shows the admin a gateway
+  error but keeps running to the end; re-importing the same file afterwards is safe.
 
 Browser Sentry events are posted to `/_ci/envelope/`, which Caddy rewrites to
 `/api/<project id>/envelope/` on the DSN's ingest host, without cookies or the visitor's address. The

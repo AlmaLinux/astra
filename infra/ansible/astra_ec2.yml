@@ -134,6 +134,26 @@
         mode: "0644"
       notify: Reload Caddy
 
+    # Mounted as /tmp in both app containers (see astra-app@.service). Numeric ids: uid 10001 is the
+    # image's user and does not exist on the host. Only that uid (and root) may read the uploaded CSVs.
+    - name: Ensure the shared app /tmp exists
+      ansible.builtin.file:
+        path: /var/lib/astra-tmp
+        state: directory
+        owner: "10001"
+        group: "10001"
+        mode: "0700"
+
+    # Podman used to throw /tmp away with the container; now abandoned uploads would stay forever.
+    # An upload can only be confirmed for a day (import_file_name_max_age), so older files are dead.
+    - name: Age out the shared app /tmp
+      ansible.builtin.copy:
+        content: "d /var/lib/astra-tmp 0700 10001 10001 1d\n"
+        dest: /etc/tmpfiles.d/astra-app.conf
+        owner: root
+        group: root
+        mode: "0644"
+
     - name: Install systemd unit for app
       ansible.builtin.copy:
         src: "{{ playbook_dir }}/../systemd/astra-app@.service"
