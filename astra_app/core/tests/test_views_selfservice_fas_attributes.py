@@ -9,7 +9,7 @@ from django.core.cache import cache
 from django.test import RequestFactory, TestCase, override_settings
 
 from core.freeipa.utils import _first_attr_ci
-from core.tests.utils_test_data import capture_sent_emails, request_with_session
+from core.tests.utils_test_data import capture_sent_emails, ensure_membership_type, request_with_session
 from core.views_settings import settings_emails_api, settings_keys_api, settings_profile_api
 from core.views_users import user_profile_detail_api
 
@@ -537,7 +537,7 @@ class FASAttributesTests(TestCase):
     def test_profile_country_change_does_not_write_membership_notes_inline(self, _mock_locales, _mock_tzs):
         import importlib
 
-        from core.models import MembershipRequest, MembershipType, MembershipTypeCategory, Note
+        from core.models import MembershipRequest, MembershipTypeCategory, Note
 
         signal_module = importlib.import_module("core.signals")
 
@@ -545,16 +545,7 @@ class FASAttributesTests(TestCase):
             pk="individual",
             defaults={"is_individual": True, "is_organization": False, "sort_order": 0},
         )
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         membership_request = MembershipRequest.objects.create(
             requested_username="alice",
             membership_type_id="individual",

@@ -32,7 +32,7 @@ from core.mirror_membership_validation import (
     schedule_mirror_membership_validation,
 )
 from core.models import MembershipRequest, MembershipType, MirrorMembershipValidation, Note, Organization
-from core.tests.utils_test_data import ensure_core_categories, ensure_email_templates
+from core.tests.utils_test_data import ensure_core_categories, ensure_email_templates, ensure_membership_type
 
 
 class _FakeResponse:
@@ -73,16 +73,7 @@ class MirrorMembershipValidationTests(TestCase):
         super().setUp()
         ensure_core_categories()
         ensure_email_templates()
-        MembershipType.objects.update_or_create(
-            code="mirror",
-            defaults={
-                "name": "Mirror",
-                "group_cn": "almalinux-mirror",
-                "category_id": "mirror",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("mirror")
         MembershipType.objects.update_or_create(
             code="individual",
             defaults={

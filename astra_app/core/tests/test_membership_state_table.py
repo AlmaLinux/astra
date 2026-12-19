@@ -4,7 +4,11 @@ import datetime
 from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 
-from core.tests.utils_test_data import create_membership_log_with_side_effects, ensure_core_categories
+from core.tests.utils_test_data import (
+    create_membership_log_with_side_effects,
+    ensure_core_categories,
+    ensure_membership_type,
+)
 
 
 class MembershipStateTableTests(TestCase):
@@ -14,18 +18,9 @@ class MembershipStateTableTests(TestCase):
 
     def test_membership_log_write_updates_membership_state(self) -> None:
         from core.membership import get_valid_memberships
-        from core.models import Membership, MembershipLog, MembershipType
+        from core.models import Membership, MembershipLog
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         expires_at = timezone.now() + datetime.timedelta(days=30)
         create_membership_log_with_side_effects(
@@ -45,18 +40,9 @@ class MembershipStateTableTests(TestCase):
 
     def test_termination_updates_membership_state_and_invalidates(self) -> None:
         from core.membership import get_valid_memberships
-        from core.models import Membership, MembershipLog, MembershipType
+        from core.models import Membership, MembershipLog
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         now = timezone.now()
         create_membership_log_with_side_effects(

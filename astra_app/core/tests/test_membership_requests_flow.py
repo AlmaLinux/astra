@@ -24,6 +24,7 @@ from core.tests.utils_test_data import (
     capture_sent_emails,
     ensure_core_categories,
     ensure_email_templates,
+    ensure_membership_type,
     grant_permission,
     login_as_freeipa,
     patch_freeipa_users,
@@ -450,26 +451,8 @@ class MembershipRequestsFlowTests(TestCase):
     def test_membership_request_form_uses_eligibility_helper_as_pending_ssot(self) -> None:
         from core.models import MembershipRequest
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
-        MembershipType.objects.update_or_create(
-            code="mirror",
-            defaults={
-                "name": "Mirror",
-                "group_cn": "almalinux-mirror",
-                "category_id": "mirror",
-                "sort_order": 1,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
+        ensure_membership_type("mirror", sort_order=1)
 
         MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
 
@@ -515,16 +498,7 @@ class MembershipRequestsFlowTests(TestCase):
 
     def test_membership_request_form_api_exposes_mirror_question_placeholders(self) -> None:
 
-        MembershipType.objects.update_or_create(
-            code="mirror",
-            defaults={
-                "name": "Mirror",
-                "group_cn": "almalinux-mirror",
-                "category_id": "mirror",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("mirror")
 
         alice = FreeIPAUser(
             "alice",
@@ -553,16 +527,7 @@ class MembershipRequestsFlowTests(TestCase):
     def test_membership_request_post_blocks_when_eligibility_marks_category_under_review(self) -> None:
         from core.models import MembershipRequest
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         alice = FreeIPAUser(
             "alice",
@@ -612,16 +577,7 @@ class MembershipRequestsFlowTests(TestCase):
         MembershipTypeCategory.objects.filter(pk="individual").update(is_individual=True, sort_order=1)
         MembershipTypeCategory.objects.filter(pk="mirror").update(is_individual=True, sort_order=2)
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         MembershipType.objects.update_or_create(
             code="individual_plus",
             defaults={
@@ -691,16 +647,7 @@ class MembershipRequestsFlowTests(TestCase):
 
         MembershipTypeCategory.objects.filter(pk="individual").update(is_individual=True, sort_order=1)
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         MembershipType.objects.update_or_create(
             code="individual_plus",
             defaults={
@@ -758,16 +705,7 @@ class MembershipRequestsFlowTests(TestCase):
 
         MembershipTypeCategory.objects.filter(pk="individual").update(is_individual=True, sort_order=1)
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         Membership.objects.create(
             target_username="alice",
@@ -814,16 +752,7 @@ class MembershipRequestsFlowTests(TestCase):
 
         MembershipTypeCategory.objects.filter(pk="individual").update(is_individual=True, sort_order=1)
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         Membership.objects.create(
             target_username="alice",
@@ -867,16 +796,7 @@ class MembershipRequestsFlowTests(TestCase):
         from core.models import MembershipRequest
         from core.views_membership.user import _renewal_prefill_responses
 
-        MembershipType.objects.update_or_create(
-            code="mirror",
-            defaults={
-                "name": "Mirror",
-                "group_cn": "almalinux-mirror",
-                "category_id": "mirror",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("mirror")
 
         MembershipRequest.objects.create(
             requested_username="alice",
@@ -903,16 +823,7 @@ class MembershipRequestsFlowTests(TestCase):
     def test_committee_can_approve_request_adds_user_to_group_logs_and_emails(self) -> None:
         from core.models import MembershipLog, MembershipRequest
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
 
         committee_cn = settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP
@@ -1024,16 +935,7 @@ class MembershipRequestsFlowTests(TestCase):
     def test_committee_approve_user_renewal_sends_renewal_template(self) -> None:
         from core.models import Membership, MembershipRequest
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         Membership.objects.create(
             target_username="alice",
             membership_type_id="individual",
@@ -1292,16 +1194,7 @@ class MembershipRequestsFlowTests(TestCase):
     def test_committee_can_approve_request_with_custom_email_returns_send_mail_prefill(self) -> None:
         from core.models import MembershipLog, MembershipRequest
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
 
         committee_cn = settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP
@@ -1358,16 +1251,7 @@ class MembershipRequestsFlowTests(TestCase):
     def test_committee_approve_custom_email_send_mail_shows_only_action_notice(self) -> None:
         from core.models import MembershipRequest
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
 
         committee_cn = settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP
@@ -1412,16 +1296,7 @@ class MembershipRequestsFlowTests(TestCase):
     def test_committee_approve_user_renewal_custom_email_preselects_renewal_template(self) -> None:
         from core.models import Membership, MembershipLog, MembershipRequest
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         Membership.objects.create(
             target_username="alice",
             membership_type_id="individual",
@@ -2106,16 +1981,7 @@ class MembershipRequestsFlowTests(TestCase):
 
         from core.models import Membership, MembershipLog
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         membership_type = MembershipType.objects.get(code="individual")
 
         start_at = datetime.datetime(2025, 1, 1, 12, 0, 0, tzinfo=datetime.UTC)
@@ -2157,16 +2023,7 @@ class MembershipRequestsFlowTests(TestCase):
 
         from core.models import Membership, MembershipLog
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         membership_type = MembershipType.objects.get(code="individual")
 
         start_at = datetime.datetime(2024, 1, 1, 12, 0, 0, tzinfo=datetime.UTC)
@@ -2203,16 +2060,7 @@ class MembershipRequestsFlowTests(TestCase):
 
         from core.models import Membership, MembershipLog, MembershipRequest
 
-        membership_type, _ = MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        membership_type = ensure_membership_type("individual")
         start_at = datetime.datetime(2024, 1, 1, 12, 0, 0, tzinfo=datetime.UTC)
         term_end = datetime.datetime(2025, 1, 1, 12, 0, 0, tzinfo=datetime.UTC)
         approved_at = datetime.datetime(2025, 3, 1, 12, 0, 0, tzinfo=datetime.UTC)
@@ -2249,16 +2097,7 @@ class MembershipRequestsFlowTests(TestCase):
     def test_committee_can_reject_request_logs_and_emails_with_reason(self) -> None:
         from core.models import MembershipLog, MembershipRequest
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
 
         committee_cn = settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP
@@ -2520,16 +2359,7 @@ class MembershipRequestsFlowTests(TestCase):
     def test_committee_can_reject_request_with_custom_email_returns_send_mail_prefill(self) -> None:
         from core.models import MembershipLog, MembershipRequest
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
 
         committee_cn = settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP
@@ -2663,16 +2493,7 @@ class MembershipRequestsFlowTests(TestCase):
     def test_reject_requires_post(self) -> None:
         from core.models import MembershipRequest
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
 
         login_as_freeipa(self.client, "reviewer")
@@ -2848,16 +2669,7 @@ class MembershipRequestsFlowTests(TestCase):
     def test_committee_can_ignore_request_logs_and_does_not_email(self) -> None:
         from core.models import MembershipLog, MembershipRequest
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
 
         committee_cn = settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP
@@ -2896,16 +2708,7 @@ class MembershipRequestsFlowTests(TestCase):
 
         from core.models import Membership, MembershipLog, MembershipRequest
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         now = timezone.now()
         current_expires = now + datetime.timedelta(days=100)
@@ -2961,16 +2764,7 @@ class MembershipRequestsFlowTests(TestCase):
     def test_pending_request_count_renders_in_nav_for_committee(self) -> None:
         from core.models import MembershipRequest
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
         MembershipRequest.objects.create(requested_username="bob", membership_type_id="individual")
 
@@ -3021,16 +2815,7 @@ class MembershipRequestsFlowTests(TestCase):
 
         from core.models import MembershipLog
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         mt = MembershipType.objects.get(code="individual")
 
         approved_at = datetime.datetime(2026, 1, 20, 10, 15, 0, tzinfo=datetime.UTC)
@@ -3055,16 +2840,7 @@ class MembershipRequestsFlowTests(TestCase):
     def test_committee_can_bulk_approve_requests(self) -> None:
         from core.models import MembershipLog, MembershipRequest
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         req1 = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
         req2 = MembershipRequest.objects.create(requested_username="bob", membership_type_id="individual")
@@ -3138,16 +2914,7 @@ class MembershipRequestsFlowTests(TestCase):
     def test_committee_can_bulk_ignore_requests(self) -> None:
         from core.models import MembershipLog, MembershipRequest
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         req1 = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
         req2 = MembershipRequest.objects.create(requested_username="bob", membership_type_id="individual")
@@ -3186,16 +2953,7 @@ class MembershipRequestsFlowTests(TestCase):
     def test_committee_can_bulk_reject_requests(self) -> None:
         from core.models import MembershipLog, MembershipRequest
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         req1 = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
         req2 = MembershipRequest.objects.create(requested_username="bob", membership_type_id="individual")
@@ -3250,16 +3008,7 @@ class MembershipRequestsFlowTests(TestCase):
     def test_bulk_approve_is_idempotent_for_approved(self) -> None:
         from core.models import MembershipRequest
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         req = MembershipRequest.objects.create(
             requested_username="alice",
@@ -3297,16 +3046,7 @@ class MembershipRequestsFlowTests(TestCase):
     def test_bulk_reject_is_idempotent_for_rejected(self) -> None:
         from core.models import MembershipRequest
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         req = MembershipRequest.objects.create(
             requested_username="alice",
@@ -3344,16 +3084,7 @@ class MembershipRequestsFlowTests(TestCase):
     def test_bulk_ignore_is_idempotent_for_ignored(self) -> None:
         from core.models import MembershipRequest
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         req = MembershipRequest.objects.create(
             requested_username="alice",

@@ -13,7 +13,12 @@ from core.freeipa.user import FreeIPAUser
 from core.freeipa.utils import _user_cache_key
 from core.membership_notes import CUSTOS
 from core.models import MembershipRequest, MembershipType, MembershipTypeCategory, Note, Organization
-from core.tests.utils_test_data import ensure_core_categories, ensure_email_templates, login_as_freeipa
+from core.tests.utils_test_data import (
+    ensure_core_categories,
+    ensure_email_templates,
+    ensure_membership_type,
+    login_as_freeipa,
+)
 
 
 @override_settings(MEMBERSHIP_EMBARGOED_COUNTRY_CODES=["IR", "CU"])
@@ -29,16 +34,7 @@ class MembershipNotesReceiversEmbargoedTests(TestCase):
             pk="organization",
             defaults={"is_individual": False, "is_organization": True, "sort_order": 1},
         )
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         MembershipType.objects.update_or_create(
             code="organization",
             defaults={
@@ -422,16 +418,7 @@ class MembershipRequestViewRegressionTests(TestCase):
         super().setUp()
         ensure_core_categories()
         ensure_email_templates()
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
     def test_membership_request_view_does_not_call_add_note_inline(self) -> None:
         login_as_freeipa(self.client, "alice")

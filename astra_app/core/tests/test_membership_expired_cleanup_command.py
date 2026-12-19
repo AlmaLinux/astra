@@ -21,7 +21,7 @@ from core.models import (
     Organization,
 )
 from core.public_urls import normalize_public_base_url
-from core.tests.utils_test_data import create_membership_log_with_side_effects
+from core.tests.utils_test_data import create_membership_log_with_side_effects, ensure_membership_type
 
 
 class MembershipExpiredCleanupCommandTests(TestCase):
@@ -62,16 +62,7 @@ class MembershipExpiredCleanupCommandTests(TestCase):
         )
 
     def test_command_removes_group_deletes_row_and_sends_email(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         frozen_now = datetime.datetime(2026, 1, 1, 12, tzinfo=datetime.UTC)
         alice = FreeIPAUser(
@@ -123,16 +114,7 @@ class MembershipExpiredCleanupCommandTests(TestCase):
         )
 
     def test_dry_run_does_not_remove_delete_or_email(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         frozen_now = datetime.datetime(2026, 1, 1, 12, tzinfo=datetime.UTC)
         alice = FreeIPAUser(
@@ -177,16 +159,7 @@ class MembershipExpiredCleanupCommandTests(TestCase):
         )
 
     def test_command_deletes_row_when_freeipa_user_is_missing(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         frozen_now = datetime.datetime(2026, 1, 1, 12, tzinfo=datetime.UTC)
         with patch("django.utils.timezone.now", return_value=frozen_now):
@@ -223,16 +196,7 @@ class MembershipExpiredCleanupCommandTests(TestCase):
         )
 
     def test_command_keeps_row_and_counts_failure_when_freeipa_lookup_fails(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         frozen_now = datetime.datetime(2026, 1, 1, 12, tzinfo=datetime.UTC)
         with patch("django.utils.timezone.now", return_value=frozen_now):
             for username in ("alice", "bob"):
@@ -270,16 +234,7 @@ class MembershipExpiredCleanupCommandTests(TestCase):
         )
 
     def test_command_skips_user_cleanup_when_same_category_request_is_pending(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         MembershipType.objects.update_or_create(
             code="associate",
             defaults={
@@ -582,16 +537,7 @@ class MembershipExpiredCleanupCommandTests(TestCase):
         )
 
     def test_command_skips_user_cleanup_when_freeipa_removal_fails(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         frozen_now = datetime.datetime(2026, 1, 1, 12, tzinfo=datetime.UTC)
         alice = FreeIPAUser(

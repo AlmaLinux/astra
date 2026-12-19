@@ -8,11 +8,12 @@ from django.test import TestCase
 
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
-from core.models import FreeIPAPermissionGrant, MembershipRequest, MembershipType
+from core.models import FreeIPAPermissionGrant, MembershipRequest
 from core.permissions import ASTRA_ADD_MEMBERSHIP
 from core.tests.utils_test_data import (
     ensure_core_categories,
     ensure_email_templates,
+    ensure_membership_type,
     grant_permission,
     patch_freeipa_users,
 )
@@ -34,16 +35,7 @@ class MembershipCommitteePendingRequestsNotificationCommandTests(TestCase):
         )
 
     def _create_membership_type(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
     def test_command_sends_single_email_to_committee_when_pending_exists(self) -> None:
         frozen_now = datetime.datetime(2026, 1, 1, 12, tzinfo=datetime.UTC)

@@ -6,21 +6,12 @@ from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
 from core.models import MembershipRequest, MembershipType, Organization
-from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
+from core.tests.utils_test_data import ensure_membership_type, login_as_freeipa, patch_freeipa_users
 
 
 class UserProfileMembershipActionRequiredAlertTests(TestCase):
     def test_user_profile_detail_self_profile_shows_action_required_alert_for_on_hold_request(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         MembershipRequest.objects.create(
             requested_username="alice",
@@ -122,16 +113,7 @@ class UserProfileMembershipActionRequiredAlertTests(TestCase):
         self.assertEqual(payload["membership"]["pending_entries"][0]["status"], MembershipRequest.Status.on_hold)
 
     def test_user_profile_detail_other_profile_hides_on_hold_pending_entries(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         MembershipRequest.objects.create(
             requested_username="alice",

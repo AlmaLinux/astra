@@ -19,7 +19,7 @@ from core.models import (
     MembershipTypeCategory,
     Organization,
 )
-from core.tests.utils_test_data import create_membership_log_with_side_effects
+from core.tests.utils_test_data import create_membership_log_with_side_effects, ensure_membership_type
 
 
 class MembershipExpirationNotificationsCommandTests(TestCase):
@@ -60,16 +60,7 @@ class MembershipExpirationNotificationsCommandTests(TestCase):
         )
 
     def test_command_sends_expiring_soon_email_on_schedule(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         frozen_now = datetime.datetime(2026, 1, 1, 12, tzinfo=datetime.UTC)
         alice = FreeIPAUser(
@@ -123,16 +114,7 @@ class MembershipExpirationNotificationsCommandTests(TestCase):
         self.assertNotIn("displayname", ctx)
 
     def test_command_continues_with_the_next_member_when_a_freeipa_lookup_fails(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         frozen_now = datetime.datetime(2026, 1, 1, 12, tzinfo=datetime.UTC)
         bob = FreeIPAUser("bob", {"uid": ["bob"], "givenname": ["Bob"], "sn": ["User"], "mail": ["bob@example.com"]})
 
@@ -169,16 +151,7 @@ class MembershipExpirationNotificationsCommandTests(TestCase):
         )
 
     def test_dry_run_does_not_queue_expiring_soon_email(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         frozen_now = datetime.datetime(2026, 1, 1, 12, tzinfo=datetime.UTC)
         alice = FreeIPAUser(
@@ -224,16 +197,7 @@ class MembershipExpirationNotificationsCommandTests(TestCase):
     def test_command_leaves_expiry_alone_when_expiring_tomorrow_and_active_request_exists_for_same_type(
         self,
     ) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         frozen_now = datetime.datetime(2026, 1, 1, 12, tzinfo=datetime.UTC)
         alice = FreeIPAUser(
@@ -285,16 +249,7 @@ class MembershipExpirationNotificationsCommandTests(TestCase):
         )
 
     def test_command_skips_expiring_soon_email_when_on_hold_request_exists_for_same_type(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         frozen_now = datetime.datetime(2026, 1, 1, 12, tzinfo=datetime.UTC)
         alice = FreeIPAUser(
@@ -345,16 +300,7 @@ class MembershipExpirationNotificationsCommandTests(TestCase):
     def test_command_leaves_expiry_alone_when_expiring_tomorrow_and_active_request_exists_for_different_type_in_same_category(
         self,
     ) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         MembershipType.objects.update_or_create(
             code="associate",
             defaults={
@@ -423,16 +369,7 @@ class MembershipExpirationNotificationsCommandTests(TestCase):
                 "sort_order": 2,
             },
         )
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         MembershipType.objects.update_or_create(
             code="mirror-sponsor",
             defaults={
@@ -494,16 +431,7 @@ class MembershipExpirationNotificationsCommandTests(TestCase):
         )
 
     def test_command_does_not_send_expired_email_for_expired_memberships(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         frozen_now = datetime.datetime(2026, 1, 1, 12, tzinfo=datetime.UTC)
         alice = FreeIPAUser(
@@ -547,16 +475,7 @@ class MembershipExpirationNotificationsCommandTests(TestCase):
         )
 
     def test_command_does_not_send_twice_same_day_without_force(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         frozen_now = datetime.datetime(2026, 1, 1, 12, tzinfo=datetime.UTC)
         alice = FreeIPAUser(
@@ -597,16 +516,7 @@ class MembershipExpirationNotificationsCommandTests(TestCase):
         send_mock.assert_not_called()
 
     def test_force_sends_even_if_already_sent_today(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         frozen_now = datetime.datetime(2026, 1, 1, 12, tzinfo=datetime.UTC)
         alice = FreeIPAUser(

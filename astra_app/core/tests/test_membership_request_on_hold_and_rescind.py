@@ -20,6 +20,7 @@ from core.permissions import (
 from core.tests.utils_test_data import (
     ensure_core_categories,
     ensure_email_templates,
+    ensure_membership_type,
     grant_permission,
     login_as_freeipa,
 )
@@ -80,18 +81,8 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         return response.json()
 
     def test_self_service_detail_api_exposes_on_hold_form_metadata(self) -> None:
-        from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="mirror",
-            defaults={
-                "name": "Mirror",
-                "group_cn": "almalinux-mirror",
-                "category_id": "mirror",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("mirror")
         req = MembershipRequest.objects.create(
             requested_username="alice",
             membership_type_id="mirror",
@@ -124,18 +115,8 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         )
 
     def test_self_service_resubmit_api_returns_field_errors(self) -> None:
-        from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="mirror",
-            defaults={
-                "name": "Mirror",
-                "group_cn": "almalinux-mirror",
-                "category_id": "mirror",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("mirror")
         req = MembershipRequest.objects.create(
             requested_username="alice",
             membership_type_id="mirror",
@@ -172,18 +153,8 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         self.assertEqual(req.status, MembershipRequest.Status.on_hold)
 
     def test_self_service_resubmit_api_returns_ok_and_moves_request_to_pending(self) -> None:
-        from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="mirror",
-            defaults={
-                "name": "Mirror",
-                "group_cn": "almalinux-mirror",
-                "category_id": "mirror",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("mirror")
         req = MembershipRequest.objects.create(
             requested_username="alice",
             membership_type_id="mirror",
@@ -227,18 +198,8 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         self.assertFalse(response.json()["ok"])
 
     def test_self_service_resubmit_api_hides_other_users_requests(self) -> None:
-        from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         req = MembershipRequest.objects.create(
             requested_username="alice",
             membership_type_id="individual",
@@ -259,18 +220,8 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         self.assertEqual(req.responses, [{"Contributions": "Old"}])
 
     def test_committee_requester_can_post_on_hold_rfi_response_in_individual_capacity(self) -> None:
-        from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="mirror",
-            defaults={
-                "name": "Mirror",
-                "group_cn": "almalinux-mirror",
-                "category_id": "mirror",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("mirror")
         req = MembershipRequest.objects.create(
             requested_username="alice",
             membership_type_id="mirror",
@@ -303,18 +254,8 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         self.assertEqual(response.json(), {"ok": True})
 
     def test_membership_request_detail_page_is_get_only(self) -> None:
-        from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="mirror",
-            defaults={
-                "name": "Mirror",
-                "group_cn": "almalinux-mirror",
-                "category_id": "mirror",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("mirror")
         req = MembershipRequest.objects.create(
             requested_username="alice",
             membership_type_id="mirror",
@@ -348,18 +289,9 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         self.assertEqual(req.status, MembershipRequest.Status.on_hold)
 
     def test_committee_can_rfi_request_sets_on_hold_sends_email_and_logs(self) -> None:
-        from core.models import MembershipLog, MembershipType, Note
+        from core.models import MembershipLog, Note
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
 
         committee_cn = settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP
@@ -444,18 +376,9 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         self.assertTrue(kwargs["context"]["application_url"].endswith(reverse("membership-request-detail", args=[req.pk])))
 
     def test_committee_rfi_is_idempotent_for_on_hold(self) -> None:
-        from core.models import MembershipLog, MembershipType
+        from core.models import MembershipLog
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         req = MembershipRequest.objects.create(
             requested_username="alice",
@@ -507,18 +430,8 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         send_mock.assert_not_called()
 
     def test_committee_rfi_logs_warning_when_target_email_missing(self) -> None:
-        from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
 
         committee_cn = settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP
@@ -555,18 +468,8 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         self.assertTrue(any(f"request_id={req.pk}" in line for line in captured.output))
 
     def test_user_cannot_view_other_users_request(self) -> None:
-        from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
 
         self._add_freeipa_user(username="alice", email="alice@example.com")
@@ -577,18 +480,8 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         self.assertEqual(resp.status_code, 404)
 
     def test_user_can_view_pending_request_but_cannot_edit(self) -> None:
-        from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         req = MembershipRequest.objects.create(
             requested_username="alice",
             membership_type_id="individual",
@@ -618,18 +511,8 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         self.assertEqual(req.responses, [{"Contributions": "Old"}])
 
     def test_legacy_membership_request_detail_alias_redirects_to_canonical_route(self) -> None:
-        from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         req = MembershipRequest.objects.create(
             requested_username="alice",
             membership_type_id="individual",
@@ -646,18 +529,8 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         self.assertEqual(response["Location"], reverse("membership-request-detail", args=[req.pk]))
 
     def test_on_hold_request_page_uses_shared_bootstrap_validation_flow(self) -> None:
-        from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="mirror",
-            defaults={
-                "name": "Mirror",
-                "group_cn": "almalinux-mirror",
-                "category_id": "mirror",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("mirror")
         req = MembershipRequest.objects.create(
             requested_username="alice",
             membership_type_id="mirror",
@@ -683,18 +556,8 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         )
 
     def test_reject_preserves_original_request_responses(self) -> None:
-        from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         req = MembershipRequest.objects.create(
             requested_username="alice",
@@ -740,18 +603,8 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         self.assertEqual(detail_payload["request"]["responses"][0]["answer_text"], "Old")
 
     def test_committee_approve_is_idempotent_for_approved(self) -> None:
-        from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         req = MembershipRequest.objects.create(
             requested_username="alice",
@@ -784,18 +637,9 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         approve_mock.assert_not_called()
 
     def test_committee_can_approve_on_hold_request_and_records_override_note(self) -> None:
-        from core.models import MembershipLog, MembershipType, Note
+        from core.models import MembershipLog, Note
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         req = MembershipRequest.objects.create(
             requested_username="alice",
@@ -858,18 +702,8 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         )
 
     def test_non_committee_cannot_approve_on_hold_request(self) -> None:
-        from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         req = MembershipRequest.objects.create(
             requested_username="alice",
@@ -897,18 +731,8 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         self.assertEqual(req.status, MembershipRequest.Status.on_hold)
 
     def test_approve_on_hold_requires_nonempty_justification(self) -> None:
-        from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         req = MembershipRequest.objects.create(
             requested_username="alice",
@@ -942,18 +766,8 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         approve_mock.assert_not_called()
 
     def test_approve_on_hold_is_idempotent_for_already_approved_request(self) -> None:
-        from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         req = MembershipRequest.objects.create(
             requested_username="alice",
@@ -988,18 +802,8 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         approve_mock.assert_not_called()
 
     def test_on_hold_detail_shows_approve_button_for_committee(self) -> None:
-        from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         req = MembershipRequest.objects.create(
             requested_username="alice",
@@ -1045,18 +849,8 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         self.assertContains(resp, f'data-membership-request-detail-send-mail-url="{reverse("send-mail")}"')
 
     def test_committee_cannot_use_on_hold_override_for_pending_request(self) -> None:
-        from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         req = MembershipRequest.objects.create(
             requested_username="alice",
@@ -1092,18 +886,8 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         self.assertEqual(req.status, MembershipRequest.Status.pending)
 
     def test_committee_reject_is_idempotent_for_rejected(self) -> None:
-        from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         req = MembershipRequest.objects.create(
             requested_username="alice",
@@ -1135,18 +919,8 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         reject_mock.assert_not_called()
 
     def test_committee_ignore_is_idempotent_for_ignored(self) -> None:
-        from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         req = MembershipRequest.objects.create(
             requested_username="alice",
@@ -1386,18 +1160,8 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         )
 
     def test_mirror_rfi_form_uses_single_canonical_clarification_field(self) -> None:
-        from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="mirror",
-            defaults={
-                "name": "Mirror",
-                "group_cn": "almalinux-mirror",
-                "category_id": "mirror",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("mirror")
 
         req = MembershipRequest.objects.create(
             requested_username="alice",
@@ -1450,18 +1214,8 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         self.assertEqual(clarification_items, [{"Additional information": "Newest note"}])
 
     def test_mirror_rfi_form_falls_back_to_canonical_clarification_when_alias_blank(self) -> None:
-        from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="mirror",
-            defaults={
-                "name": "Mirror",
-                "group_cn": "almalinux-mirror",
-                "category_id": "mirror",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("mirror")
 
         req = MembershipRequest.objects.create(
             requested_username="alice",
@@ -1562,18 +1316,9 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         self.assertEqual(req.responses, original_responses)
 
     def test_user_can_edit_on_hold_request_and_submit_returns_to_pending(self) -> None:
-        from core.models import MembershipLog, MembershipType, Note
+        from core.models import MembershipLog, Note
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         req = MembershipRequest.objects.create(
             requested_username="alice",
             membership_type_id="individual",
@@ -1614,18 +1359,9 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         )
 
     def test_resubmitted_note_action_stores_full_old_responses_only(self) -> None:
-        from core.models import MembershipType, Note
+        from core.models import Note
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         long_old_text = "Legacy details " + ("x" * 4096)
         old_responses = [
             {"Contributions": "Old"},
@@ -1665,18 +1401,8 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         self.assertEqual(old_snapshot[1]["Additional information"], long_old_text)
 
     def test_user_cannot_resubmit_on_hold_request_without_changes(self) -> None:
-        from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         req = MembershipRequest.objects.create(
             requested_username="alice",
             membership_type_id="individual",
@@ -1707,18 +1433,8 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         self.assertEqual(req.responses, [{"Contributions": "Same"}])
 
     def test_on_hold_self_service_page_offers_rescind_action(self) -> None:
-        from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         req = MembershipRequest.objects.create(
             requested_username="alice",
@@ -1743,18 +1459,8 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         )
 
     def test_on_hold_self_service_page_shows_committee_contact_email(self) -> None:
-        from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         req = MembershipRequest.objects.create(
             requested_username="alice",
@@ -1777,18 +1483,8 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         )
 
     def test_on_hold_self_service_page_uses_modal_confirmation_for_rescind(self) -> None:
-        from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         req = MembershipRequest.objects.create(
             requested_username="alice",
@@ -1812,18 +1508,8 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         )
 
     def test_rfi_custom_email_returns_send_mail_prefill_with_recipient_and_template(self) -> None:
-        from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
 
@@ -1864,18 +1550,8 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         self.assertEqual(req.status, MembershipRequest.Status.on_hold)
 
     def test_rfi_custom_email_returns_send_mail_prefill_even_without_rfi_message(self) -> None:
-        from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
 
@@ -1910,18 +1586,9 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
     def test_rfi_without_message_is_rejected_for_the_standard_email(self) -> None:
         """The standard RFI email needs a message; only the custom-email path may leave it empty."""
 
-        from core.models import MembershipLog, MembershipType
+        from core.models import MembershipLog
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
 
@@ -1959,18 +1626,9 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         send_mock.assert_not_called()
 
     def test_user_can_rescind_pending_request(self) -> None:
-        from core.models import MembershipLog, MembershipType, Note
+        from core.models import MembershipLog, Note
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         req = MembershipRequest.objects.create(
             requested_username="alice",
             membership_type_id="individual",
@@ -2012,18 +1670,8 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         self.assertEqual(resp.status_code, 405)
 
     def test_rescind_already_decided_request_shows_error_not_500(self) -> None:
-        from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         req = MembershipRequest.objects.create(
             requested_username="alice",
             membership_type_id="individual",
@@ -2074,18 +1722,8 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         )
 
     def test_membership_action_api_endpoints_return_json_success(self) -> None:
-        from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         pending_req = MembershipRequest.objects.create(
             requested_username="alice",
             membership_type_id="individual",
@@ -2163,18 +1801,8 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         reopen_mock.assert_called_once()
 
     def test_membership_action_api_endpoints_read_json_bodies(self) -> None:
-        from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         pending_req = MembershipRequest.objects.create(
             requested_username="alice",
             membership_type_id="individual",
@@ -2232,18 +1860,8 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         self.assertEqual(response.json(), {"ok": False, "error": "Method not allowed."})
 
     def test_membership_bulk_api_accepts_pending_json_payload(self) -> None:
-        from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         pending_req = MembershipRequest.objects.create(
             requested_username="alice",
             membership_type_id="individual",
@@ -2281,18 +1899,8 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         approve_mock.assert_called_once()
 
     def test_membership_bulk_api_accepts_pending_json_accept_alias_payload(self) -> None:
-        from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         pending_req = MembershipRequest.objects.create(
             requested_username="alice",
             membership_type_id="individual",
@@ -2330,18 +1938,8 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         approve_mock.assert_called_once()
 
     def test_membership_bulk_api_accepts_on_hold_json_payload(self) -> None:
-        from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         on_hold_req = MembershipRequest.objects.create(
             requested_username="alice",
             membership_type_id="individual",
@@ -2380,18 +1978,8 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         ignore_mock.assert_called_once()
 
     def test_membership_bulk_api_accepts_on_hold_reject_json_payload(self) -> None:
-        from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         on_hold_req = MembershipRequest.objects.create(
             requested_username="alice",
             membership_type_id="individual",
@@ -2431,18 +2019,8 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         reject_mock.assert_called_once()
 
     def test_membership_bulk_api_rejects_on_hold_json_accept_alias_payload(self) -> None:
-        from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         on_hold_req = MembershipRequest.objects.create(
             requested_username="alice",
             membership_type_id="individual",
@@ -2481,18 +2059,8 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         approve_mock.assert_not_called()
 
     def test_membership_bulk_api_rejects_on_hold_json_raw_approve_payload(self) -> None:
-        from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         on_hold_req = MembershipRequest.objects.create(
             requested_username="alice",
             membership_type_id="individual",
@@ -2531,18 +2099,8 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         approve_mock.assert_not_called()
 
     def test_membership_bulk_api_parses_selected_ids_from_json_array(self) -> None:
-        from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         first_req = MembershipRequest.objects.create(
             requested_username="alice",
             membership_type_id="individual",
@@ -2590,18 +2148,8 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         self.assertEqual(called_request_ids, [first_req.pk, second_req.pk])
 
     def test_membership_bulk_api_accepts_pending_ignore_json_payload(self) -> None:
-        from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         pending_req = MembershipRequest.objects.create(
             requested_username="alice",
             membership_type_id="individual",
@@ -2639,18 +2187,8 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         ignore_mock.assert_called_once()
 
     def test_membership_bulk_api_rejects_on_hold_accept_alias_payload(self) -> None:
-        from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         on_hold_req = MembershipRequest.objects.create(
             requested_username="alice",
             membership_type_id="individual",
@@ -2686,18 +2224,8 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         self.assertEqual(response.json()["error"], "Choose a valid bulk action for on-hold requests.")
 
     def test_membership_bulk_api_rejects_on_hold_raw_approve_payload(self) -> None:
-        from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         on_hold_req = MembershipRequest.objects.create(
             requested_username="alice",
             membership_type_id="individual",
@@ -2733,18 +2261,8 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         self.assertEqual(response.json()["error"], "Choose a valid bulk action for on-hold requests.")
 
     def test_membership_bulk_api_preserves_form_encoded_payloads(self) -> None:
-        from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         pending_req = MembershipRequest.objects.create(
             requested_username="alice",
             membership_type_id="individual",
@@ -2802,18 +2320,8 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         )
 
     def test_membership_rescind_requires_ownership(self) -> None:
-        from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         req = MembershipRequest.objects.create(
             requested_username="alice",

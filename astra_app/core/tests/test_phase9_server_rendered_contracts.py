@@ -8,9 +8,14 @@ from django.utils import timezone
 from post_office.models import EmailTemplate
 
 from core.freeipa.user import FreeIPAUser
-from core.models import AccountInvitation, Election, FreeIPAPermissionGrant, MembershipRequest, MembershipType
+from core.models import AccountInvitation, Election, FreeIPAPermissionGrant, MembershipRequest
 from core.permissions import ASTRA_ADD_ELECTION, ASTRA_ADD_MEMBERSHIP, ASTRA_ADD_SEND_MAIL
-from core.tests.utils_test_data import ensure_core_categories, grant_permission, login_as_freeipa
+from core.tests.utils_test_data import (
+    ensure_core_categories,
+    ensure_membership_type,
+    grant_permission,
+    login_as_freeipa,
+)
 
 
 class Phase9ServerRenderedContractsTests(TestCase):
@@ -44,16 +49,7 @@ class Phase9ServerRenderedContractsTests(TestCase):
     def test_bulk_table_contracts_render_for_membership_requests_and_account_invitations(self) -> None:
         login_as_freeipa(self.client, "reviewer")
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         MembershipRequest.objects.create(
             requested_username="alice",
             membership_type_id="individual",

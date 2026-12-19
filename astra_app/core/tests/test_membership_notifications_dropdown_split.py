@@ -6,9 +6,14 @@ from django.test import TestCase
 from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
-from core.models import FreeIPAPermissionGrant, MembershipRequest, MembershipType
+from core.models import FreeIPAPermissionGrant, MembershipRequest
 from core.permissions import ASTRA_ADD_MEMBERSHIP, ASTRA_VIEW_USER_DIRECTORY
-from core.tests.utils_test_data import ensure_core_categories, grant_permission, login_as_freeipa
+from core.tests.utils_test_data import (
+    ensure_core_categories,
+    ensure_membership_type,
+    grant_permission,
+    login_as_freeipa,
+)
 
 
 class MembershipNotificationsDropdownSplitTests(TestCase):
@@ -28,16 +33,7 @@ class MembershipNotificationsDropdownSplitTests(TestCase):
         )
 
     def test_notifications_dropdown_splits_pending_and_awaiting_action(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         MembershipRequest.objects.create(
             requested_username="alice",

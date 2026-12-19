@@ -7,9 +7,9 @@ from django.test import TestCase
 from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
-from core.models import FreeIPAPermissionGrant, MembershipRequest, MembershipType, Note
+from core.models import FreeIPAPermissionGrant, MembershipRequest, Note
 from core.permissions import ASTRA_ADD_SEND_MAIL
-from core.tests.utils_test_data import grant_permission, login_as_freeipa
+from core.tests.utils_test_data import ensure_membership_type, grant_permission, login_as_freeipa
 
 
 class SendMailMembershipContactedNoteTests(TestCase):
@@ -24,16 +24,7 @@ class SendMailMembershipContactedNoteTests(TestCase):
             principal_type=FreeIPAPermissionGrant.PrincipalType.group,
         )
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
     def test_send_records_contacted_action_note_when_membership_request_id_is_provided(self) -> None:
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")

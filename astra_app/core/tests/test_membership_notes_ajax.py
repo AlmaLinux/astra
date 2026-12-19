@@ -10,7 +10,7 @@ from django.utils import timezone
 
 from core.freeipa.user import FreeIPAUser
 from core.membership_notes import CUSTOS
-from core.models import FreeIPAPermissionGrant, MembershipRequest, MembershipType, Note
+from core.models import FreeIPAPermissionGrant, MembershipRequest, Note
 from core.permissions import (
     ASTRA_ADD_MEMBERSHIP,
     ASTRA_CHANGE_MEMBERSHIP,
@@ -19,6 +19,7 @@ from core.permissions import (
 )
 from core.tests.utils_test_data import (
     ensure_core_categories,
+    ensure_membership_type,
     grant_permission,
     login_as_freeipa,
     patch_freeipa_users,
@@ -37,16 +38,7 @@ class MembershipNotesAjaxTests(TestCase):
                 principal_type=FreeIPAPermissionGrant.PrincipalType.group,
             )
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
     def _reviewer_user(self) -> FreeIPAUser:
         return FreeIPAUser(

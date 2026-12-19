@@ -20,7 +20,7 @@ from core.freeipa.auth_backend import (
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
 from core.membership_log_side_effects import apply_membership_log_side_effects
-from core.models import FreeIPAPermissionGrant, MembershipLog, MembershipTypeCategory
+from core.models import FreeIPAPermissionGrant, MembershipLog, MembershipType, MembershipTypeCategory
 from core.templated_email import bulk_save_emails, configured_email_template_names
 
 # Expiry for fixtures that only need an active membership that never nears renewal.
@@ -162,6 +162,36 @@ def ensure_core_categories() -> None:
                 "sort_order": sort_order,
             },
         )
+
+
+_MEMBERSHIP_TYPE_DEFAULTS: dict[str, dict[str, object]] = {
+    "individual": {
+        "name": "Individual",
+        "group_cn": "almalinux-individual",
+        "category_id": "individual",
+        "sort_order": 0,
+        "enabled": True,
+    },
+    "mirror": {
+        "name": "Mirror",
+        "group_cn": "almalinux-mirror",
+        "category_id": "mirror",
+        "sort_order": 0,
+        "enabled": True,
+    },
+}
+
+
+def ensure_membership_type(code: str, **overrides: object) -> MembershipType:
+    """Create or reset a common membership type to its test definition, with optional field overrides.
+
+    Uses `update_or_create` because migrations already seed some codes with other values.
+    The category must exist: call `ensure_core_categories()` first, as the tests that need it already do.
+    """
+    return MembershipType.objects.update_or_create(
+        code=code,
+        defaults={**_MEMBERSHIP_TYPE_DEFAULTS[code], **overrides},
+    )[0]
 
 
 def ensure_email_templates() -> None:

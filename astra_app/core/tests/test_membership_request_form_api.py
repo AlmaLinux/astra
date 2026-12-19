@@ -5,7 +5,7 @@ from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
 from core.models import Membership, MembershipRequest, MembershipType, MembershipTypeCategory, Organization
-from core.tests.utils_test_data import FAR_FUTURE, login_as_freeipa
+from core.tests.utils_test_data import FAR_FUTURE, ensure_membership_type, login_as_freeipa
 from core.views_utils import BlockedAction
 
 
@@ -25,26 +25,8 @@ class MembershipRequestFormApiTests(TestCase):
             defaults={"name": "Sponsorship", "is_individual": False, "is_organization": True, "sort_order": 2},
         )
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
-        MembershipType.objects.update_or_create(
-            code="mirror",
-            defaults={
-                "name": "Mirror",
-                "group_cn": "almalinux-mirror",
-                "category_id": "mirror",
-                "sort_order": 1,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
+        ensure_membership_type("mirror", sort_order=1)
         MembershipType.objects.update_or_create(
             code="silver",
             defaults={

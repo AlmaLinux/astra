@@ -6,7 +6,7 @@ from django.urls import reverse
 from core.freeipa.user import FreeIPAUser
 from core.models import FreeIPAPermissionGrant, MembershipLog, MembershipRequest, MembershipType, MembershipTypeCategory
 from core.permissions import ASTRA_VIEW_MEMBERSHIP
-from core.tests.utils_test_data import grant_permission, login_as_freeipa, patch_freeipa_users
+from core.tests.utils_test_data import ensure_membership_type, grant_permission, login_as_freeipa, patch_freeipa_users
 
 
 class MembershipRequestDetailRequestedForRowTests(TestCase):
@@ -25,16 +25,7 @@ class MembershipRequestDetailRequestedForRowTests(TestCase):
         )
 
     def test_requested_for_row_hidden_when_same_as_requested_by(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         mt = MembershipType.objects.get(code="individual")
 
         req = MembershipRequest.objects.create(requested_username="alice", membership_type=mt)
@@ -73,16 +64,7 @@ class MembershipRequestDetailRequestedForRowTests(TestCase):
         self.assertFalse(payload["request"]["requested_for"]["show"])
 
     def test_requested_for_row_shown_and_formatted_when_different(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         mt = MembershipType.objects.get(code="individual")
 
         req = MembershipRequest.objects.create(requested_username="bob", membership_type=mt)

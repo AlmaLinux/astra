@@ -20,6 +20,7 @@ from core.tests.utils_test_data import (
     create_membership_log_with_side_effects,
     ensure_core_categories,
     ensure_email_templates,
+    ensure_membership_type,
     grant_permission,
     login_as_freeipa,
     patch_freeipa_users,
@@ -94,18 +95,8 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
         }
 
     def test_user_profile_detail_shows_request_capability_when_no_membership(self) -> None:
-        from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         alice = self._make_user("alice", full_name="Alice User")
         login_as_freeipa(self.client, "alice")
@@ -124,18 +115,9 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
         self.assertEqual(membership["pending_entries"], [])
 
     def test_user_profile_detail_shows_pending_membership_request_entry(self) -> None:
-        from core.models import MembershipRequest, MembershipType
+        from core.models import MembershipRequest
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
 
         alice = self._make_user("alice", full_name="Alice User")
@@ -157,16 +139,7 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
         # Keep deterministic with --keepdb: only same-category individual tiers.
         MembershipType.objects.update(enabled=False)
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         MembershipType.objects.update_or_create(
             code="individual_plus",
             defaults={
@@ -211,16 +184,7 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
         """When ?membership_type=mirror is passed, the mirror option should be selected."""
         from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         MembershipType.objects.update_or_create(
             code="mirror",
             defaults={
@@ -257,18 +221,9 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
         from django.utils import timezone
 
         from core.membership import get_valid_memberships
-        from core.models import MembershipLog, MembershipType
+        from core.models import MembershipLog
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         now = timezone.now()
         create_membership_log_with_side_effects(
@@ -294,18 +249,9 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
 
         from django.utils import timezone
 
-        from core.models import MembershipLog, MembershipRequest, MembershipType
+        from core.models import MembershipLog, MembershipRequest
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         create_membership_log_with_side_effects(
             actor_username="reviewer",
@@ -378,18 +324,9 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
         self.assertContains(resp, 'data-user-profile-membership-notes-can-write="false"')
 
     def test_membership_request_note_add_creates_message_note(self) -> None:
-        from core.models import MembershipRequest, MembershipType, Note
+        from core.models import MembershipRequest, Note
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
 
         committee_cn = settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP
@@ -417,18 +354,9 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
         )
 
     def test_membership_request_note_add_creates_vote_note(self) -> None:
-        from core.models import MembershipRequest, MembershipType, Note
+        from core.models import MembershipRequest, Note
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
 
         committee_cn = settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP
@@ -456,18 +384,9 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
         )
 
     def test_membership_request_note_add_redirects_to_next(self) -> None:
-        from core.models import MembershipRequest, MembershipType
+        from core.models import MembershipRequest
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
 
         committee_cn = settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP
@@ -490,28 +409,10 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
         self.assertEqual(resp.json(), {"ok": True})
 
     def test_membership_request_allows_individual_and_mirror_membership_types(self) -> None:
-        from core.models import MembershipRequest, MembershipType
+        from core.models import MembershipRequest
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
-        MembershipType.objects.update_or_create(
-            code="mirror",
-            defaults={
-                "name": "Mirror",
-                "group_cn": "almalinux-mirror",
-                "category_id": "mirror",
-                "sort_order": 1,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
+        ensure_membership_type("mirror", sort_order=1)
 
         alice = self._make_user("alice", full_name="Alice User")
         login_as_freeipa(self.client, "alice")
@@ -582,16 +483,7 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
             defaults={"is_individual": True, "is_organization": False, "sort_order": 1},
         )
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         MembershipType.objects.update_or_create(
             code="community",
             defaults={
@@ -633,16 +525,7 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
             defaults={"is_individual": True, "is_organization": False, "sort_order": 1},
         )
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         MembershipType.objects.update_or_create(
             code="community",
             defaults={
@@ -684,16 +567,7 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
             defaults={"is_individual": True, "is_organization": False, "sort_order": 1},
         )
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         MembershipType.objects.update_or_create(
             code="community",
             defaults={
@@ -739,16 +613,7 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
             defaults={"is_individual": True, "is_organization": False, "sort_order": 1},
         )
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         create_membership_log_with_side_effects(
             actor_username="reviewer",
@@ -783,16 +648,7 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
             defaults={"is_individual": True, "is_organization": False, "sort_order": 1},
         )
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         alice = self._make_user("alice", full_name="Alice User")
         login_as_freeipa(self.client, "alice")
@@ -812,18 +668,9 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
         self.assertEqual(sponsorship_field["id"], "id_q_sponsorship_details")
 
     def test_membership_request_mirror_url_fields_are_validated(self) -> None:
-        from core.models import MembershipRequest, MembershipType
+        from core.models import MembershipRequest
 
-        MembershipType.objects.update_or_create(
-            code="mirror",
-            defaults={
-                "name": "Mirror",
-                "group_cn": "almalinux-mirror",
-                "category_id": "mirror",
-                "sort_order": 1,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("mirror", sort_order=1)
 
         alice = self._make_user("alice", full_name="Alice User")
         login_as_freeipa(self.client, "alice")
@@ -848,18 +695,9 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
         )
 
     def test_membership_request_detail_linkifies_mirror_url_responses(self) -> None:
-        from core.models import MembershipRequest, MembershipType
+        from core.models import MembershipRequest
 
-        MembershipType.objects.update_or_create(
-            code="mirror",
-            defaults={
-                "name": "Mirror",
-                "group_cn": "almalinux-mirror",
-                "category_id": "mirror",
-                "sort_order": 1,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("mirror", sort_order=1)
 
         req = MembershipRequest.objects.create(
             requested_username="alice",
@@ -897,16 +735,7 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
 
         from core.models import MembershipLog, MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         mt = MembershipType.objects.get(code="individual")
 
         base_time = timezone.now()
@@ -950,18 +779,9 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
         self.assertEqual(payload_page_2["data"][0]["target"]["name"], "user0")
 
     def test_committee_can_view_membership_audit_log_all_and_by_user_filter(self) -> None:
-        from core.models import MembershipLog, MembershipType
+        from core.models import MembershipLog
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         create_membership_log_with_side_effects(
             actor_username="reviewer",
@@ -1018,18 +838,8 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
         self.assertContains(resp, "menu-open")
 
     def test_user_profile_detail_shows_membership_audit_log_capability_for_committee_viewer(self) -> None:
-        from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         committee_cn = settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP
         reviewer = self._make_user("reviewer", full_name="Reviewer Person", groups=[committee_cn])
@@ -1049,18 +859,9 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
     def test_user_profile_detail_hides_renewal_when_pending_request_exists_for_same_type(self) -> None:
         """When an expiring-soon membership already has a pending renewal request,
         the 'Request renewal' button must not appear."""
-        from core.models import MembershipLog, MembershipRequest, MembershipType
+        from core.models import MembershipLog, MembershipRequest
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         now = timezone.now()
         # Membership expires in 50 days — within the "expiring soon" window.
@@ -1095,18 +896,9 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
 
     def test_user_profile_detail_hides_renewal_when_on_hold_request_exists_for_same_type(self) -> None:
         """Same as above, but with an on_hold request instead of pending."""
-        from core.models import MembershipLog, MembershipRequest, MembershipType
+        from core.models import MembershipLog, MembershipRequest
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         now = timezone.now()
         create_membership_log_with_side_effects(
@@ -1139,28 +931,10 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
 
     def test_user_profile_detail_shows_renewal_when_no_pending_request_exists_for_type(self) -> None:
         """A pending request for a DIFFERENT type should not suppress the button."""
-        from core.models import MembershipLog, MembershipRequest, MembershipType
+        from core.models import MembershipLog, MembershipRequest
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
-        MembershipType.objects.update_or_create(
-            code="mirror",
-            defaults={
-                "name": "Mirror",
-                "group_cn": "almalinux-mirror",
-                "category_id": "mirror",
-                "sort_order": 1,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
+        ensure_membership_type("mirror", sort_order=1)
 
         now = timezone.now()
         create_membership_log_with_side_effects(
@@ -1195,18 +969,9 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
     def test_user_profile_detail_preserves_expiry_timestamp_for_users_timezone(self) -> None:
         import datetime
 
-        from core.models import MembershipLog, MembershipType
+        from core.models import MembershipLog
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         expires_at_utc = timezone.now() + datetime.timedelta(days=2)
         create_membership_log_with_side_effects(
@@ -1249,16 +1014,7 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
 
         MembershipType.objects.update(enabled=False)
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         MembershipType.objects.update_or_create(
             code="mirror",
             defaults={
@@ -1303,16 +1059,7 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
         """?type=individual should pre-select the individual option in the form."""
         from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         MembershipType.objects.update_or_create(
             code="mirror",
             defaults={
@@ -1350,16 +1097,7 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
 
         MembershipType.objects.update(enabled=False)
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         MembershipType.objects.update_or_create(
             code="mirror",
             defaults={

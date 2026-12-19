@@ -27,6 +27,7 @@ from core.tests.utils_test_data import (
     capture_sent_emails,
     ensure_core_categories,
     ensure_email_templates,
+    ensure_membership_type,
     login_as_freeipa,
     patch_freeipa_users,
 )
@@ -40,16 +41,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         ensure_email_templates()
 
     def test_dry_run_does_not_apply_changes(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "enabled": True,
-                "sort_order": 0,
-            },
-        )
+        ensure_membership_type("individual")
 
         login_as_freeipa(self.client, "alex")
 
@@ -126,16 +118,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         self.assertTrue(form.fields["skip_existing_active_membership"].initial)
 
     def test_apply_row_runs_only_for_non_dry_run(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "enabled": True,
-                "sort_order": 0,
-            },
-        )
+        ensure_membership_type("individual")
 
         dataset = Dataset(headers=["Email", "Start date"])
         dataset.append(["alice@example.org", "2024-01-02"])
@@ -180,16 +163,7 @@ class AdminImportMembershipsCSVTests(TestCase):
             apply_row.assert_not_called()
 
     def test_import_data_generates_per_run_batch_id_and_emits_ops07_batch_event(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "enabled": True,
-                "sort_order": 0,
-            },
-        )
+        ensure_membership_type("individual")
 
         membership_type = MembershipType.objects.get(code="individual")
 
@@ -315,26 +289,8 @@ class AdminImportMembershipsCSVTests(TestCase):
         MembershipTypeCategory.objects.filter(pk="mirror").update(is_individual=True, sort_order=1)
         MembershipTypeCategory.objects.filter(pk="sponsorship").update(is_individual=False, is_organization=True, sort_order=2)
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
-        MembershipType.objects.update_or_create(
-            code="mirror",
-            defaults={
-                "name": "Mirror",
-                "group_cn": "almalinux-mirror",
-                "category_id": "mirror",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
+        ensure_membership_type("mirror")
         MembershipType.objects.update_or_create(
             code="mirror_plus",
             defaults={
@@ -380,16 +336,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         MembershipTypeCategory.objects.filter(pk="individual").update(is_individual=True)
         MembershipTypeCategory.objects.filter(pk="sponsorship").update(is_individual=False, is_organization=True)
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "enabled": True,
-                "sort_order": 0,
-            },
-        )
+        ensure_membership_type("individual")
         MembershipType.objects.update_or_create(
             code="silver",
             defaults={
@@ -556,16 +503,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         self.assertContains(resp, "window.csvImportHeaders || {}")
 
     def test_live_import_creates_membership_and_unmatched_export(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "enabled": True,
-                "sort_order": 0,
-            },
-        )
+        ensure_membership_type("individual")
 
         login_as_freeipa(self.client, "alex")
 
@@ -675,16 +613,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         self.assertEqual(len(rows), 1)
 
     def test_preview_includes_stats_and_grouped_paginated_rows(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "enabled": True,
-                "sort_order": 0,
-            },
-        )
+        ensure_membership_type("individual")
 
         login_as_freeipa(self.client, "alex")
 
@@ -746,16 +675,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         self.assertGreaterEqual(skipped_page_obj.paginator.per_page, 50)
 
     def test_unmatched_download_falls_back_to_session_cache(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "enabled": True,
-                "sort_order": 0,
-            },
-        )
+        ensure_membership_type("individual")
 
         login_as_freeipa(self.client, "alex")
 
@@ -819,16 +739,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         self.assertIn("bob@example.org", download_resp.content.decode("utf-8"))
 
     def test_membership_unmatched_export_sanitizes_formula_cells(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "enabled": True,
-                "sort_order": 0,
-            },
-        )
+        ensure_membership_type("individual")
 
         dataset = Dataset(headers=["Name", "Email", "Active Member"])
         dataset.append(["=2+2", "nomatch@example.org", "Active Member"])
@@ -849,16 +760,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         self.assertEqual(rows[0]["Name"], "'=2+2")
 
     def test_import_can_select_subset_of_matches(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "enabled": True,
-                "sort_order": 0,
-            },
-        )
+        ensure_membership_type("individual")
 
         login_as_freeipa(self.client, "alex")
 
@@ -933,16 +835,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         self.assertFalse(Membership.objects.filter(target_username="bob", membership_type_id="individual").exists())
 
     def test_preview_can_match_by_name_when_enabled(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "enabled": True,
-                "sort_order": 0,
-            },
-        )
+        ensure_membership_type("individual")
 
         login_as_freeipa(self.client, "alex")
 
@@ -1009,16 +902,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         self.assertTrue(selected)
 
     def test_preview_can_match_private_profile_by_name_when_enabled(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "enabled": True,
-                "sort_order": 0,
-            },
-        )
+        ensure_membership_type("individual")
 
         login_as_freeipa(self.client, "alex")
 
@@ -1083,16 +967,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         self.assertEqual(csv_stats.get("matched_total"), 1)
 
     def test_preview_groups_by_import_type_when_decision_missing(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "enabled": True,
-                "sort_order": 0,
-            },
-        )
+        ensure_membership_type("individual")
 
         login_as_freeipa(self.client, "alex")
 
@@ -1209,16 +1084,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         self.assertEqual(confirm_form.initial["selected_row_numbers"], "4")
 
     def test_preview_reason_active_membership_updates_start_date(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "enabled": True,
-                "sort_order": 0,
-            },
-        )
+        ensure_membership_type("individual")
 
         login_as_freeipa(self.client, "alex")
 
@@ -1271,16 +1137,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         self.assertEqual(reason, "Active membership, updating start date")
 
     def test_decision_for_row_returns_object_with_decision_attribute(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "enabled": True,
-                "sort_order": 0,
-            },
-        )
+        ensure_membership_type("individual")
 
         dataset = Dataset(headers=["Email", "Active Member"])
         dataset.append(["alice@example.org", "Active Member"])
@@ -1317,16 +1174,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         self.assertEqual(decision.reason, "New request will be created")
 
     def test_before_import_stores_resolved_headers_dict_for_overrides(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "enabled": True,
-                "sort_order": 0,
-            },
-        )
+        ensure_membership_type("individual")
 
         dataset = Dataset(headers=["E-mail", "Active Flag"])
         dataset.append(["alice@example.org", "yes"])
@@ -1344,16 +1192,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         self.assertEqual(resource._row_email(dataset.dict[0]), "alice@example.org")
 
     def test_row_value_uses_logical_name_lookup(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "enabled": True,
-                "sort_order": 0,
-            },
-        )
+        ensure_membership_type("individual")
 
         dataset = Dataset(headers=["E-mail"])
         dataset.append(["alice@example.org"])
@@ -1370,16 +1209,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         self.assertEqual(resource._row_value(dataset.dict[0], "email"), "alice@example.org")
 
     def test_skip_row_populates_preview_fields_for_skipped_rows(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "enabled": True,
-                "sort_order": 0,
-            },
-        )
+        ensure_membership_type("individual")
 
         dataset = Dataset(headers=["Email", "Active Member"])
         dataset.append(["", "Inactive"])
@@ -1399,16 +1229,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         self.assertTrue(getattr(instance, "decision_reason", ""))
 
     def test_dry_run_preview_populates_instance_decision_attribute(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "enabled": True,
-                "sort_order": 0,
-            },
-        )
+        ensure_membership_type("individual")
 
         dataset = Dataset(headers=["Email", "Active Member"])
         dataset.append(["alice@example.org", "Active Member"])
@@ -1453,16 +1274,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         self.assertTrue(any(decision in {"IMPORT", "SKIP"} for decision in decisions))
 
     def test_preview_reason_pending_request_will_be_accepted(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "enabled": True,
-                "sort_order": 0,
-            },
-        )
+        ensure_membership_type("individual")
 
         login_as_freeipa(self.client, "alex")
 
@@ -1511,16 +1323,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         self.assertEqual(reason, "Active request, will be accepted")
 
     def test_preview_reason_on_hold_request_is_ignored(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "enabled": True,
-                "sort_order": 0,
-            },
-        )
+        ensure_membership_type("individual")
 
         login_as_freeipa(self.client, "alex")
 
@@ -1569,16 +1372,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         self.assertEqual(reason, "Request on hold, will ignore")
 
     def test_preview_reason_already_up_to_date_skips(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "enabled": True,
-                "sort_order": 0,
-            },
-        )
+        ensure_membership_type("individual")
 
         login_as_freeipa(self.client, "alex")
 
@@ -1631,16 +1425,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         self.assertEqual(reason, "Already up-to-date")
 
     def test_preview_reason_active_membership_imports_updates_when_start_matches(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "enabled": True,
-                "sort_order": 0,
-            },
-        )
+        ensure_membership_type("individual")
 
         login_as_freeipa(self.client, "alex")
 
@@ -1691,16 +1476,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         self.assertEqual(reason, "Active membership, importing updates")
 
     def test_preview_reason_skips_active_membership_when_option_enabled(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "enabled": True,
-                "sort_order": 0,
-            },
-        )
+        ensure_membership_type("individual")
 
         login_as_freeipa(self.client, "alex")
 
@@ -1750,16 +1526,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         self.assertEqual(reason, "Skipped due to active membership")
 
     def test_second_import_is_marked_up_to_date(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "enabled": True,
-                "sort_order": 0,
-            },
-        )
+        ensure_membership_type("individual")
 
         login_as_freeipa(self.client, "alex")
 
@@ -1838,16 +1605,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         self.assertEqual(reason, "Already up-to-date")
 
     def test_live_import_mirror_question_columns_are_used(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="mirror",
-            defaults={
-                "name": "Mirror",
-                "group_cn": "almalinux-mirror",
-                "category_id": "mirror",
-                "enabled": True,
-                "sort_order": 0,
-            },
-        )
+        ensure_membership_type("mirror")
 
         login_as_freeipa(self.client, "alex")
 
@@ -1914,16 +1672,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         )
 
     def test_mirror_import_auto_detect_maps_legacy_additional_info_field_headers(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="mirror",
-            defaults={
-                "name": "Mirror",
-                "group_cn": "almalinux-mirror",
-                "category_id": "mirror",
-                "enabled": True,
-                "sort_order": 0,
-            },
-        )
+        ensure_membership_type("mirror")
 
         membership_type = MembershipType.objects.get(code="mirror")
 
@@ -1968,16 +1717,7 @@ class AdminImportMembershipsCSVTests(TestCase):
                 )
 
     def test_live_import_without_active_member_column_imports_rows(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "enabled": True,
-                "sort_order": 0,
-            },
-        )
+        ensure_membership_type("individual")
 
         login_as_freeipa(self.client, "alex")
 
@@ -2038,16 +1778,7 @@ class AdminImportMembershipsCSVTests(TestCase):
             Membership.objects.filter(target_username="alice", membership_type_id="individual").exists()
         )
     def test_live_import_old_start_date_still_creates_valid_membership(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "enabled": True,
-                "sort_order": 0,
-            },
-        )
+        ensure_membership_type("individual")
 
         login_as_freeipa(self.client, "alex")
 
@@ -2107,16 +1838,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         self.assertEqual(len(get_valid_memberships(username="alice")), 1)
 
     def test_live_import_does_not_skip_expired_membership_row(self) -> None:
-        membership_type, _ = MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "enabled": True,
-                "sort_order": 0,
-            },
-        )
+        membership_type = ensure_membership_type("individual")
 
         Membership.objects.create(
             target_username="alice",
@@ -2180,16 +1902,7 @@ class AdminImportMembershipsCSVTests(TestCase):
     def test_live_import_reuses_existing_pending_request_without_null_requested_at(self) -> None:
         """CSV import should be idempotent when a pending request already exists."""
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "enabled": True,
-                "sort_order": 0,
-            },
-        )
+        ensure_membership_type("individual")
 
         login_as_freeipa(self.client, "alex")
 
@@ -2283,16 +1996,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         )
 
     def test_live_import_updates_start_date_for_existing_active_membership(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "enabled": True,
-                "sort_order": 0,
-            },
-        )
+        ensure_membership_type("individual")
 
         login_as_freeipa(self.client, "alex")
 
@@ -2370,16 +2074,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         send_mail.assert_not_called()
 
     def test_live_import_sets_expires_at_from_membership_end_date_column(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "enabled": True,
-                "sort_order": 0,
-            },
-        )
+        ensure_membership_type("individual")
 
         login_as_freeipa(self.client, "alex")
 
@@ -2442,16 +2137,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         )
 
     def _import_alice_rows(self, dataset: Dataset) -> None:
-        membership_type, _ = MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "enabled": True,
-                "sort_order": 0,
-            },
-        )
+        membership_type = ensure_membership_type("individual")
         alice_user = FreeIPAUser("alice", {"uid": ["alice"], "mail": ["alice@example.org"], "memberof_group": []})
         with (
             patch("core.freeipa.user.FreeIPAUser.all", return_value=[alice_user]),
@@ -2511,16 +2197,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         )
 
     def test_before_import_auto_detects_question_headers_from_question_title(self) -> None:
-        membership_type, _ = MembershipType.objects.update_or_create(
-            code="mirror",
-            defaults={
-                "name": "Mirror",
-                "group_cn": "almalinux-mirror",
-                "category_id": "mirror",
-                "enabled": True,
-                "sort_order": 0,
-            },
-        )
+        membership_type = ensure_membership_type("mirror")
         dataset = Dataset(headers=["Email", "Domain name of the mirror"])
         dataset.append(["alice@example.org", "mirror.example.org"])
 
@@ -2531,16 +2208,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         self.assertEqual(resource._row_responses(dataset.dict[0]), [{"Domain": "mirror.example.org"}])
 
     def test_live_import_skips_row_when_membership_end_date_is_not_after_start_date(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "enabled": True,
-                "sort_order": 0,
-            },
-        )
+        ensure_membership_type("individual")
 
         login_as_freeipa(self.client, "alex")
 
@@ -2598,16 +2266,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         self.assertFalse(Membership.objects.filter(target_username="alice", membership_type_id="individual").exists())
 
     def test_live_import_on_hold_request_adds_note_without_updating_membership(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "enabled": True,
-                "sort_order": 0,
-            },
-        )
+        ensure_membership_type("individual")
 
         login_as_freeipa(self.client, "alex")
 
@@ -2709,16 +2368,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         send_mail.assert_not_called()
 
     def test_live_import_falls_back_to_email_search_when_directory_list_missing_email(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "enabled": True,
-                "sort_order": 0,
-            },
-        )
+        ensure_membership_type("individual")
 
         login_as_freeipa(self.client, "alex")
 
@@ -2780,16 +2430,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         )
 
     def test_live_import_succeeds_if_user_already_in_freeipa_group(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "enabled": True,
-                "sort_order": 0,
-            },
-        )
+        ensure_membership_type("individual")
 
         login_as_freeipa(self.client, "alex")
 
@@ -2850,16 +2491,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         )
 
     def test_group_add_failure_does_not_set_note(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "enabled": True,
-                "sort_order": 0,
-            },
-        )
+        ensure_membership_type("individual")
 
         login_as_freeipa(self.client, "alex")
 
@@ -2938,16 +2570,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         then approve it (without emailing the user).
         """
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "enabled": True,
-                "sort_order": 0,
-            },
-        )
+        ensure_membership_type("individual")
 
         login_as_freeipa(self.client, "alex")
 

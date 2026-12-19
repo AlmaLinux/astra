@@ -11,8 +11,8 @@ from core.membership_request_workflow import (
     record_membership_request_created,
     reject_membership_request,
 )
-from core.models import MembershipRequest, MembershipType, MembershipTypeCategory, Note, Organization
-from core.tests.utils_test_data import ensure_email_templates
+from core.models import MembershipRequest, MembershipTypeCategory, Note, Organization
+from core.tests.utils_test_data import ensure_email_templates, ensure_membership_type
 
 
 class MembershipNotesActionTests(TestCase):
@@ -27,16 +27,7 @@ class MembershipNotesActionTests(TestCase):
                 "sort_order": 0,
             },
         )
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
     def test_request_created_records_action_note(self) -> None:
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
@@ -387,16 +378,7 @@ class MembershipReopenNoteTests(TestCase):
                 "sort_order": 0,
             },
         )
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
     def test_reopen_ignored_request_records_action_note(self) -> None:
         from core.membership_request_workflow import reopen_ignored_membership_request

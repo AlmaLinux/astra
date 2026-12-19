@@ -16,6 +16,7 @@ from core.permissions import (
 )
 from core.tests.utils_test_data import (
     ensure_core_categories,
+    ensure_membership_type,
     grant_permission,
     login_as_freeipa,
     patch_freeipa_users,
@@ -35,18 +36,9 @@ class MembershipRequestLifecycleAndAuditLinkTests(TestCase):
             )
 
     def test_multiple_requests_allowed_but_only_one_pending(self) -> None:
-        from core.models import MembershipRequest, MembershipType
+        from core.models import MembershipRequest
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         MembershipRequest.objects.create(
             requested_username="alice",
@@ -67,18 +59,9 @@ class MembershipRequestLifecycleAndAuditLinkTests(TestCase):
             )
 
     def test_approve_marks_request_approved_and_links_audit_log(self) -> None:
-        from core.models import MembershipLog, MembershipRequest, MembershipType
+        from core.models import MembershipLog, MembershipRequest
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         req = MembershipRequest.objects.create(
             requested_username="alice",

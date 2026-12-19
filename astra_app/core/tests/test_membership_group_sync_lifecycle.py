@@ -20,6 +20,7 @@ from core.permissions import ASTRA_CHANGE_MEMBERSHIP, ASTRA_DELETE_MEMBERSHIP
 from core.tests.utils_test_data import (
     ensure_core_categories,
     ensure_email_templates,
+    ensure_membership_type,
     grant_permission,
     login_as_freeipa,
     patch_freeipa_users,
@@ -40,16 +41,7 @@ class MembershipGroupSyncLifecycleTests(TestCase):
             )
 
     def test_membership_terminate_removes_user_from_group(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         membership = Membership.objects.create(
             target_username="alice",

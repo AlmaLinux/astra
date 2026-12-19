@@ -8,6 +8,7 @@ from core.country_codes import country_label_from_code
 from core.membership_notes import CUSTOS
 from core.membership_notes import add_note as add_note_real
 from core.models import IPAUser, MembershipRequest, MembershipType, MembershipTypeCategory, Note
+from core.tests.utils_test_data import ensure_membership_type
 
 
 class MembershipNotesReceiversTests(TestCase):
@@ -18,16 +19,7 @@ class MembershipNotesReceiversTests(TestCase):
             pk="individual",
             defaults={"is_individual": True, "is_organization": False, "sort_order": 0},
         )
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         MembershipType.objects.update_or_create(
             code="individual_alt",
             defaults={

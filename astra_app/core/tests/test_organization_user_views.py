@@ -31,6 +31,7 @@ from core.templated_email import configured_email_template_names
 from core.tests.utils_test_data import (
     FAR_FUTURE,
     ensure_core_categories,
+    ensure_membership_type,
     grant_permission,
     login_as_freeipa,
     patch_freeipa_users,
@@ -1268,18 +1269,8 @@ class OrganizationUserViewsTests(TestCase):
         self.assertIs(country_mock.call_args.kwargs["user_data"], representative._user_data)
 
     def test_user_membership_request_country_check_uses_requester_profile(self) -> None:
-        from core.models import MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         alice = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
         login_as_freeipa(self.client, "alice")

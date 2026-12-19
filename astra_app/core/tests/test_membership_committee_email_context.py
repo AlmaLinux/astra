@@ -7,21 +7,13 @@ from django.test import TestCase
 from core.freeipa.user import FreeIPAUser
 from core.membership_notifications import send_membership_notification
 from core.membership_request_workflow import record_membership_request_created
-from core.models import MembershipRequest, MembershipType
+from core.models import MembershipRequest
+from core.tests.utils_test_data import ensure_membership_type
 
 
 class MembershipCommitteeEmailContextTests(TestCase):
     def test_request_submitted_email_includes_committee_context_and_reply_to(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
         alice = FreeIPAUser(
@@ -49,16 +41,7 @@ class MembershipCommitteeEmailContextTests(TestCase):
         self.assertEqual(kwargs.get("reply_to"), [settings.MEMBERSHIP_COMMITTEE_EMAIL])
 
     def test_membership_notifications_include_committee_context_and_reply_to(self) -> None:
-        membership_type, _ = MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        membership_type = ensure_membership_type("individual")
 
         with patch("core.membership_notifications.queue_templated_email") as queue_mail:
             send_membership_notification(

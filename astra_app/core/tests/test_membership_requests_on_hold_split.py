@@ -8,9 +8,14 @@ from django.urls import reverse
 from django.utils import timezone
 
 from core.freeipa.user import FreeIPAUser
-from core.models import FreeIPAPermissionGrant, MembershipLog, MembershipRequest, MembershipType
+from core.models import FreeIPAPermissionGrant, MembershipLog, MembershipRequest
 from core.permissions import ASTRA_ADD_MEMBERSHIP
-from core.tests.utils_test_data import ensure_core_categories, grant_permission, login_as_freeipa
+from core.tests.utils_test_data import (
+    ensure_core_categories,
+    ensure_membership_type,
+    grant_permission,
+    login_as_freeipa,
+)
 
 
 class MembershipRequestsOnHoldSplitTests(TestCase):
@@ -57,16 +62,7 @@ class MembershipRequestsOnHoldSplitTests(TestCase):
         }
 
     def test_requests_page_renders_pending_and_on_hold_shells(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         MembershipRequest.objects.create(
             requested_username="alice",
@@ -102,16 +98,7 @@ class MembershipRequestsOnHoldSplitTests(TestCase):
         self.assertNotContains(resp, "Request #1")
 
     def test_reject_modal_is_vue_owned_and_bootstraps_reject_action(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         MembershipRequest.objects.create(
             requested_username="alice",
@@ -146,16 +133,7 @@ class MembershipRequestsOnHoldSplitTests(TestCase):
         )
 
     def test_pending_endpoint_hides_requested_by_when_same_as_target_user(self) -> None:
-        membership_type, _ = MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        membership_type = ensure_membership_type("individual")
         same_request = MembershipRequest.objects.create(
             requested_username="alice",
             membership_type=membership_type,

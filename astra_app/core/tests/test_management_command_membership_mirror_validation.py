@@ -10,7 +10,7 @@ from django.utils import timezone
 
 from core.mirror_membership_validation import ValidationOutcome
 from core.models import MembershipRequest, MembershipType, MirrorMembershipValidation
-from core.tests.utils_test_data import ensure_core_categories, ensure_email_templates
+from core.tests.utils_test_data import ensure_core_categories, ensure_email_templates, ensure_membership_type
 
 
 class MembershipMirrorValidationCommandTests(TestCase):
@@ -20,16 +20,7 @@ class MembershipMirrorValidationCommandTests(TestCase):
         ensure_core_categories()
         ensure_email_templates()
 
-        MembershipType.objects.update_or_create(
-            code="mirror",
-            defaults={
-                "name": "Mirror",
-                "group_cn": "almalinux-mirror",
-                "category_id": "mirror",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("mirror")
 
     def _mirror_responses(self) -> list[dict[str, str]]:
         return [

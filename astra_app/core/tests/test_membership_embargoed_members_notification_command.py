@@ -10,7 +10,7 @@ from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
 from core.models import FreeIPAPermissionGrant, Membership, MembershipType, MembershipTypeCategory
 from core.permissions import ASTRA_ADD_MEMBERSHIP
-from core.tests.utils_test_data import grant_permission, patch_freeipa_users
+from core.tests.utils_test_data import ensure_membership_type, grant_permission, patch_freeipa_users
 
 
 class MembershipEmbargoedMembersNotificationCommandTests(TestCase):
@@ -42,16 +42,7 @@ class MembershipEmbargoedMembersNotificationCommandTests(TestCase):
                 "sort_order": 0,
             },
         )
-        membership_type, _created = MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        membership_type = ensure_membership_type("individual")
         return membership_type
 
     def test_create_membership_type_recreates_missing_category(self) -> None:

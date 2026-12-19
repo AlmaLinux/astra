@@ -9,7 +9,13 @@ from django.utils import timezone
 from core.freeipa.user import FreeIPAUser
 from core.models import FreeIPAPermissionGrant, MembershipLog, MembershipRequest, MembershipType, Organization
 from core.permissions import ASTRA_ADD_MEMBERSHIP, ASTRA_VIEW_MEMBERSHIP
-from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories, grant_permission, login_as_freeipa
+from core.tests.utils_test_data import (
+    FAR_FUTURE,
+    ensure_core_categories,
+    ensure_membership_type,
+    grant_permission,
+    login_as_freeipa,
+)
 
 
 class MembershipAuditLogApiTests(TestCase):
@@ -21,16 +27,7 @@ class MembershipAuditLogApiTests(TestCase):
             ASTRA_VIEW_MEMBERSHIP,
             principal_type=FreeIPAPermissionGrant.PrincipalType.group,
         )
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
     def _make_freeipa_user(
         self,

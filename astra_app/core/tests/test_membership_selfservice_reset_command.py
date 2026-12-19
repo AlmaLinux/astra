@@ -20,7 +20,7 @@ from core.models import (
     Note,
     Organization,
 )
-from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories
+from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories, ensure_membership_type
 
 
 class MembershipSelfServiceResetCommandTests(TestCase):
@@ -153,26 +153,8 @@ class MembershipSelfServiceResetCommandTests(TestCase):
 
     @override_settings(ASTRA_E2E_MODE=True, ASTRA_E2E_FAKE_FREEIPA_ENABLED=True)
     def test_command_preserves_other_theme_requests_for_shared_full_suite_actors(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="mirror",
-            defaults={
-                "name": "Mirror",
-                "group_cn": "almalinux-mirror",
-                "category_id": "mirror",
-                "sort_order": 1,
-                "enabled": True,
-            },
-        )
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("mirror", sort_order=1)
+        ensure_membership_type("individual")
         auth_owner_request = MembershipRequest.objects.create(
             requested_username="regular03",
             membership_type_id="individual",
@@ -382,16 +364,7 @@ class MembershipSelfServiceResetCommandTests(TestCase):
 
     @override_settings(ASTRA_E2E_MODE=True, ASTRA_E2E_FAKE_FREEIPA_ENABLED=True)
     def test_command_clears_stale_settings_membership_termination_history(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="mirror",
-            defaults={
-                "name": "Mirror",
-                "group_cn": "almalinux-mirror",
-                "category_id": "mirror",
-                "sort_order": 1,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("mirror", sort_order=1)
         MembershipLog.objects.create(
             actor_username="regular33",
             target_username="regular33",

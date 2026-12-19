@@ -9,20 +9,12 @@ from django.utils import timezone
 
 from core.membership_request_repairs import reset_rejected_membership_request_to_pending
 from core.models import MembershipRequest, MembershipType, Note
+from core.tests.utils_test_data import ensure_membership_type
 
 
 class ResetRejectedMembershipRequestTests(TestCase):
     def _membership_type(self) -> MembershipType:
-        membership_type, _created = MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        membership_type = ensure_membership_type("individual")
         return membership_type
 
     def test_apply_clears_decision_fields_and_trims_trailing_rejection_reason(self) -> None:
@@ -107,16 +99,7 @@ class ResetRejectedMembershipRequestTests(TestCase):
 
 class MembershipRequestRepairCommandTests(TestCase):
     def _membership_type(self) -> MembershipType:
-        membership_type, _created = MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        membership_type = ensure_membership_type("individual")
         return membership_type
 
     def test_apply_requires_actor_and_reason(self) -> None:

@@ -3,9 +3,9 @@ from django.test import TestCase
 from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
-from core.models import FreeIPAPermissionGrant, MembershipRequest, MembershipType, MembershipTypeCategory
+from core.models import FreeIPAPermissionGrant, MembershipRequest, MembershipTypeCategory
 from core.permissions import ASTRA_ADD_MEMBERSHIP, ASTRA_ADD_SEND_MAIL, ASTRA_VIEW_MEMBERSHIP
-from core.tests.utils_test_data import grant_permission, login_as_freeipa, patch_freeipa_users
+from core.tests.utils_test_data import ensure_membership_type, grant_permission, login_as_freeipa, patch_freeipa_users
 
 
 class MembershipRequestCanonicalDetailUrlTests(TestCase):
@@ -16,16 +16,7 @@ class MembershipRequestCanonicalDetailUrlTests(TestCase):
             pk="individual",
             defaults={"is_individual": True, "is_organization": False, "sort_order": 0},
         )
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         committee_cn = settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP
         for perm in (ASTRA_ADD_MEMBERSHIP, ASTRA_VIEW_MEMBERSHIP, ASTRA_ADD_SEND_MAIL):

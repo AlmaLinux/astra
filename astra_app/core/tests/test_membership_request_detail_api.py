@@ -17,6 +17,7 @@ from core.models import (
 from core.permissions import ASTRA_ADD_MEMBERSHIP, ASTRA_ADD_SEND_MAIL, ASTRA_VIEW_MEMBERSHIP
 from core.tests.utils_test_data import (
     camel_case_key_paths,
+    ensure_membership_type,
     grant_permission,
     login_as_freeipa,
     patch_freeipa_users,
@@ -31,16 +32,7 @@ class MembershipRequestDetailApiTests(TestCase):
             pk="mirror",
             defaults={"is_individual": True, "is_organization": False, "sort_order": 0},
         )
-        MembershipType.objects.update_or_create(
-            code="mirror",
-            defaults={
-                "name": "Mirror",
-                "group_cn": "almalinux-mirror",
-                "category_id": "mirror",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("mirror")
 
         committee_cn = settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP
         for perm in (ASTRA_ADD_MEMBERSHIP, ASTRA_VIEW_MEMBERSHIP, ASTRA_ADD_SEND_MAIL):

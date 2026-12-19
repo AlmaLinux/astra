@@ -10,9 +10,9 @@ from django.utils import timezone
 from core.context_processors import membership_review
 from core.freeipa.user import FreeIPAUser
 from core.membership import visible_committee_membership_requests
-from core.models import AccountInvitation, FreeIPAPermissionGrant, MembershipRequest, MembershipType
+from core.models import AccountInvitation, FreeIPAPermissionGrant, MembershipRequest
 from core.permissions import ASTRA_ADD_MEMBERSHIP, ASTRA_VIEW_MEMBERSHIP
-from core.tests.utils_test_data import grant_permission
+from core.tests.utils_test_data import ensure_membership_type, grant_permission
 
 
 class MembershipReviewBadgeLogicTests(TestCase):
@@ -23,16 +23,7 @@ class MembershipReviewBadgeLogicTests(TestCase):
             ASTRA_ADD_MEMBERSHIP,
             principal_type=FreeIPAPermissionGrant.PrincipalType.group,
         )
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
     def tearDown(self) -> None:
         cache.clear()

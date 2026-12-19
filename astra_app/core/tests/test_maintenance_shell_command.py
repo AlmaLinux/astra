@@ -7,20 +7,12 @@ from django.test import TestCase
 
 from core.maintenance_shell import build_maintenance_shell_banner, build_maintenance_shell_namespace
 from core.models import MembershipRequest, MembershipType
+from core.tests.utils_test_data import ensure_membership_type
 
 
 class MaintenanceShellNamespaceTests(TestCase):
     def _membership_type(self) -> MembershipType:
-        membership_type, _created = MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        membership_type = ensure_membership_type("individual")
         return membership_type
 
     def test_namespace_exports_approved_helpers(self) -> None:

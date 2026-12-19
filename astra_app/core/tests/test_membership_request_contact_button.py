@@ -8,7 +8,7 @@ from django.urls import reverse
 from core.freeipa.user import FreeIPAUser
 from core.models import FreeIPAPermissionGrant, MembershipRequest, MembershipType, Organization
 from core.permissions import ASTRA_ADD_MEMBERSHIP, ASTRA_ADD_SEND_MAIL, ASTRA_VIEW_MEMBERSHIP
-from core.tests.utils_test_data import grant_permission, login_as_freeipa, patch_freeipa_users
+from core.tests.utils_test_data import ensure_membership_type, grant_permission, login_as_freeipa, patch_freeipa_users
 
 
 class MembershipRequestRfiButtonTests(TestCase):
@@ -24,16 +24,7 @@ class MembershipRequestRfiButtonTests(TestCase):
         return response.json()
 
     def test_rfi_button_opens_modal_for_user_request(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
 
@@ -64,16 +55,7 @@ class MembershipRequestRfiButtonTests(TestCase):
         )
 
     def test_rfi_action_bootstrap_contract_is_rendered(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
 
@@ -124,16 +106,7 @@ class MembershipRequestRfiButtonTests(TestCase):
         self.assertEqual(req.status, MembershipRequest.Status.on_hold)
 
     def test_contact_button_links_to_send_mail_for_user_request(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
 

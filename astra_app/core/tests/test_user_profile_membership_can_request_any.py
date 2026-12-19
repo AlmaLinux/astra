@@ -7,7 +7,7 @@ from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
 from core.models import Membership, MembershipRequest, MembershipType, MembershipTypeCategory
-from core.tests.utils_test_data import FAR_FUTURE, login_as_freeipa, patch_freeipa_users
+from core.tests.utils_test_data import FAR_FUTURE, ensure_membership_type, login_as_freeipa, patch_freeipa_users
 
 
 class UserProfileMembershipCanRequestAnyTests(TestCase):
@@ -26,26 +26,8 @@ class UserProfileMembershipCanRequestAnyTests(TestCase):
         # Ensure the test is deterministic: only two membership types are requestable.
         MembershipType.objects.update(enabled=False)
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
-        MembershipType.objects.update_or_create(
-            code="mirror",
-            defaults={
-                "name": "Mirror",
-                "group_cn": "almalinux-mirror",
-                "category_id": "mirror",
-                "sort_order": 1,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
+        ensure_membership_type("mirror", sort_order=1)
 
         MembershipRequest.objects.create(
             requested_username="alex",
@@ -94,16 +76,7 @@ class UserProfileMembershipCanRequestAnyTests(TestCase):
         # Ensure the test is deterministic: only one membership type is requestable.
         MembershipType.objects.update(enabled=False)
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         # The user previously opened a request and it was rejected.
         MembershipRequest.objects.create(
@@ -152,16 +125,7 @@ class UserProfileMembershipCanRequestAnyTests(TestCase):
     def test_user_profile_detail_membership_can_request_any_uses_effective_category_when_denorm_drifts(self) -> None:
         MembershipType.objects.update(enabled=False)
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         Membership.objects.create(
             target_username="alex",

@@ -3,8 +3,9 @@ import datetime
 from django.test import TestCase
 from django.utils import timezone
 
-from core.models import MembershipLog, MembershipRequest, MembershipType
+from core.models import MembershipLog, MembershipRequest
 from core.tests.test_membership_dues import MembershipDuesTestMixin
+from core.tests.utils_test_data import ensure_membership_type
 
 
 class LifecycleLogTermRequestTests(MembershipDuesTestMixin, TestCase):
@@ -35,16 +36,7 @@ class LifecycleLogTermRequestTests(MembershipDuesTestMixin, TestCase):
     def test_individual_expiry_change_uses_the_term_request(self) -> None:
         from core.membership_request_workflow import create_approved_membership_request
 
-        individual, _ = MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        individual = ensure_membership_type("individual")
         term_request = create_approved_membership_request(
             actor_username="committee",
             membership_type=individual,

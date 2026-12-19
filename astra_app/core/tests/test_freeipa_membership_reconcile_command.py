@@ -11,7 +11,7 @@ from django.utils import timezone
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
 from core.models import Membership, MembershipRequest, MembershipType, Organization
-from core.tests.utils_test_data import FAR_FUTURE, patch_freeipa_groups, patch_freeipa_users
+from core.tests.utils_test_data import FAR_FUTURE, ensure_membership_type, patch_freeipa_groups, patch_freeipa_users
 
 
 class FreeIPAMembershipReconcileCommandTests(TestCase):
@@ -25,16 +25,7 @@ class FreeIPAMembershipReconcileCommandTests(TestCase):
         )
 
     def test_report_mode_alerts_and_does_not_mutate(self) -> None:
-        membership_type, _ = MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        membership_type = ensure_membership_type("individual")
         Membership.objects.create(expires_at=FAR_FUTURE, target_username="alice", membership_type=membership_type)
 
         admin_group = self._group(settings.FREEIPA_ADMIN_GROUP, ["admin"])
@@ -74,16 +65,7 @@ class FreeIPAMembershipReconcileCommandTests(TestCase):
         )
 
     def test_fix_mode_applies_changes(self) -> None:
-        membership_type, _ = MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        membership_type = ensure_membership_type("individual")
         Membership.objects.create(expires_at=FAR_FUTURE, target_username="alice", membership_type=membership_type)
 
         admin_group = self._group(settings.FREEIPA_ADMIN_GROUP, ["admin"])
@@ -109,16 +91,7 @@ class FreeIPAMembershipReconcileCommandTests(TestCase):
         remove_mock.assert_called_once_with("bob")
 
     def test_alert_omits_groups_with_only_zero_counts_when_other_group_has_drift(self) -> None:
-        individual_type, _ = MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        individual_type = ensure_membership_type("individual")
         sponsorship_type, _ = MembershipType.objects.update_or_create(
             code="gold",
             defaults={
@@ -195,16 +168,7 @@ class FreeIPAMembershipReconcileCommandTests(TestCase):
             )
 
     def test_request_id_mode_requires_approved_status(self) -> None:
-        membership_type, _ = MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        membership_type = ensure_membership_type("individual")
         Membership.objects.create(expires_at=FAR_FUTURE, target_username="alice", membership_type=membership_type)
         membership_request = MembershipRequest.objects.create(
             requested_username="alice",
@@ -244,16 +208,7 @@ class FreeIPAMembershipReconcileCommandTests(TestCase):
         remove_mock.assert_not_called()
 
     def test_request_id_targeted_fix_adds_only_selected_identity(self) -> None:
-        membership_type, _ = MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        membership_type = ensure_membership_type("individual")
         Membership.objects.create(expires_at=FAR_FUTURE, target_username="alice", membership_type=membership_type)
         Membership.objects.create(expires_at=FAR_FUTURE, target_username="charlie", membership_type=membership_type)
         membership_request = MembershipRequest.objects.create(
@@ -303,16 +258,7 @@ class FreeIPAMembershipReconcileCommandTests(TestCase):
         )
 
     def test_request_id_targeted_fix_noops_when_target_not_expected(self) -> None:
-        membership_type, _ = MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        membership_type = ensure_membership_type("individual")
         Membership.objects.create(
             target_username="alice",
             membership_type=membership_type,
@@ -365,16 +311,7 @@ class FreeIPAMembershipReconcileCommandTests(TestCase):
         )
 
     def test_request_id_targeted_report_marks_drift_not_in_sync(self) -> None:
-        membership_type, _ = MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        membership_type = ensure_membership_type("individual")
         Membership.objects.create(expires_at=FAR_FUTURE, target_username="alice", membership_type=membership_type)
         membership_request = MembershipRequest.objects.create(
             requested_username="alice",
@@ -423,16 +360,7 @@ class FreeIPAMembershipReconcileCommandTests(TestCase):
         )
 
     def test_request_id_targeted_dry_run_marks_drift_not_in_sync(self) -> None:
-        membership_type, _ = MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        membership_type = ensure_membership_type("individual")
         Membership.objects.create(expires_at=FAR_FUTURE, target_username="alice", membership_type=membership_type)
         membership_request = MembershipRequest.objects.create(
             requested_username="alice",
@@ -641,16 +569,7 @@ class FreeIPAMembershipReconcileCommandTests(TestCase):
         )
 
     def test_dry_run_does_not_queue_alert_email(self) -> None:
-        membership_type, _ = MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        membership_type = ensure_membership_type("individual")
         Membership.objects.create(expires_at=FAR_FUTURE, target_username="alice", membership_type=membership_type)
 
         admin_group = self._group(settings.FREEIPA_ADMIN_GROUP, ["admin"])
@@ -685,16 +604,7 @@ class FreeIPAMembershipReconcileCommandTests(TestCase):
         )
 
     def test_fix_mode_skips_missing_freeipa_users_instead_of_attempting_add(self) -> None:
-        membership_type, _ = MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        membership_type = ensure_membership_type("individual")
         Membership.objects.create(expires_at=FAR_FUTURE, target_username="ghost", membership_type=membership_type)
 
         admin_group = self._group(settings.FREEIPA_ADMIN_GROUP, ["admin"])

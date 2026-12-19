@@ -30,7 +30,12 @@ from core.models import (
     Organization,
     VotingCredential,
 )
-from core.tests.utils_test_data import ensure_core_categories, login_as_freeipa, patch_freeipa_users
+from core.tests.utils_test_data import (
+    ensure_core_categories,
+    ensure_membership_type,
+    login_as_freeipa,
+    patch_freeipa_users,
+)
 
 
 class AdminAccountDeletionRequestTests(TestCase):
@@ -140,16 +145,7 @@ class AdminAccountDeletionRequestTests(TestCase):
     def test_execute_account_deletion_request_closes_open_membership_requests_as_ignored(self) -> None:
         from core.models import MembershipRequest, MembershipType
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         MembershipType.objects.update_or_create(
             code="individual-2",
             defaults={

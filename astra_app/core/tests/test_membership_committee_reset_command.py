@@ -11,7 +11,7 @@ from core.freeipa.agreement import FreeIPAFASAgreement
 from core.freeipa.e2e_registry import get_e2e_service_client, reset_e2e_fake_freeipa_state
 from core.membership_notes import CUSTOS
 from core.models import Membership, MembershipLog, MembershipRequest, MembershipType, Note
-from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories
+from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories, ensure_membership_type
 
 
 class MembershipCommitteeResetCommandTests(TestCase):
@@ -157,16 +157,7 @@ class MembershipCommitteeResetCommandTests(TestCase):
 
     @override_settings(ASTRA_E2E_MODE=True, ASTRA_E2E_FAKE_FREEIPA_ENABLED=True)
     def test_command_preserves_non_committee_memberships_for_shared_e2e_actors(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="mirror",
-            defaults={
-                "name": "Mirror",
-                "group_cn": "almalinux-mirror",
-                "category_id": "mirror",
-                "sort_order": 1,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("mirror", sort_order=1)
         Membership.objects.create(expires_at=FAR_FUTURE, target_username="regular03", membership_type_id="mirror")
 
         call_command("membership_committee_reset")

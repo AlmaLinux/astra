@@ -25,6 +25,7 @@ from core.models import (
     Note,
     Organization,
 )
+from core.tests.utils_test_data import ensure_membership_type
 
 
 class MembershipRequestWorkflowRaceConditionTests(TestCase):
@@ -46,16 +47,7 @@ class MembershipRequestWorkflowRaceConditionTests(TestCase):
                 "sort_order": 1,
             },
         )
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         MembershipType.objects.update_or_create(
             code="gold",
             defaults={

@@ -8,9 +8,14 @@ from post_office.models import STATUS, Email, EmailTemplate, Log, RecipientDeliv
 
 from core.freeipa.user import FreeIPAUser
 from core.membership_notes import add_note
-from core.models import FreeIPAPermissionGrant, MembershipRequest, MembershipType
+from core.models import FreeIPAPermissionGrant, MembershipRequest
 from core.permissions import ASTRA_VIEW_MEMBERSHIP
-from core.tests.utils_test_data import ensure_core_categories, grant_permission, login_as_freeipa
+from core.tests.utils_test_data import (
+    ensure_core_categories,
+    ensure_membership_type,
+    grant_permission,
+    login_as_freeipa,
+)
 
 
 class MembershipRequestEmailModalTests(TestCase):
@@ -57,16 +62,7 @@ class MembershipRequestEmailModalTests(TestCase):
         self.fail("Expected contacted_email detail in notes payload.")
 
     def test_membership_notes_render_email_modal(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
 
@@ -140,16 +136,7 @@ class MembershipRequestEmailModalTests(TestCase):
         self.assertEqual(contacted_email["logs"][0]["status"], STATUS.sent)
 
     def test_modal_uses_sent_email_contents_over_template(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
 
@@ -194,16 +181,7 @@ class MembershipRequestEmailModalTests(TestCase):
         self.assertNotIn("Template text", contacted_email["text"])
 
     def test_membership_notes_render_aggregate_recipient_delivery_summary(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
 
@@ -233,16 +211,7 @@ class MembershipRequestEmailModalTests(TestCase):
         self.assertEqual(contacted_email["recipient_delivery_status"], RecipientDeliveryStatus.DELIVERED)
 
     def test_membership_notes_render_empty_recipient_delivery_summary(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
 

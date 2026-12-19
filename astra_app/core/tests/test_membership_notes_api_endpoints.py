@@ -7,9 +7,14 @@ from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
 from core.membership_notes import CUSTOS
-from core.models import FreeIPAPermissionGrant, MembershipRequest, MembershipType, Note
+from core.models import FreeIPAPermissionGrant, MembershipRequest, Note
 from core.permissions import ASTRA_ADD_MEMBERSHIP, ASTRA_CHANGE_MEMBERSHIP, ASTRA_DELETE_MEMBERSHIP
-from core.tests.utils_test_data import ensure_core_categories, grant_permission, login_as_freeipa
+from core.tests.utils_test_data import (
+    ensure_core_categories,
+    ensure_membership_type,
+    grant_permission,
+    login_as_freeipa,
+)
 
 
 class MembershipNotesApiEndpointTests(TestCase):
@@ -23,16 +28,7 @@ class MembershipNotesApiEndpointTests(TestCase):
             principal_type=FreeIPAPermissionGrant.PrincipalType.group,
         )
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
     def _reviewer(self) -> FreeIPAUser:
         return FreeIPAUser(
@@ -137,16 +133,7 @@ class MembershipNotesApiEndpointTests(TestCase):
         )
 
     def test_aggregate_add_api_persists_to_latest_pending_then_returns_json(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="mirror",
-            defaults={
-                "name": "Mirror",
-                "group_cn": "almalinux-mirror",
-                "category_id": "mirror",
-                "sort_order": 1,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("mirror", sort_order=1)
         old_request = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
         latest_pending = MembershipRequest.objects.create(requested_username="alice", membership_type_id="mirror")
         login_as_freeipa(self.client, "reviewer")

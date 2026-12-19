@@ -15,6 +15,7 @@ from core.models import (
     MembershipTypeCategory,
     Organization,
 )
+from core.tests.utils_test_data import ensure_membership_type
 
 
 class MembershipRequestWorkflowAgreementTests(TestCase):
@@ -27,16 +28,7 @@ class MembershipRequestWorkflowAgreementTests(TestCase):
                 "sort_order": 0,
             },
         )
-        membership_type, _ = MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        membership_type = ensure_membership_type("individual")
         membership_request = MembershipRequest.objects.create(
             requested_username="alice",
             membership_type=membership_type,
@@ -351,16 +343,7 @@ class MembershipRequestWorkflowAgreementTests(TestCase):
                 "sort_order": 0,
             },
         )
-        membership_type, _ = MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        membership_type = ensure_membership_type("individual")
         membership_request = MembershipRequest.objects.create(
             requested_username="alice",
             membership_type=membership_type,
@@ -500,16 +483,7 @@ class MembershipRequestWorkflowAgreementTests(TestCase):
                 "sort_order": 0,
             },
         )
-        membership_type, _ = MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        membership_type = ensure_membership_type("individual")
 
         MembershipLog.objects.create(
             actor_username="reviewer",
@@ -537,16 +511,7 @@ class MembershipRequestWorkflowAgreementTests(TestCase):
                 "sort_order": 0,
             },
         )
-        membership_type, _ = MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        membership_type = ensure_membership_type("individual")
         log = MembershipLog.objects.create(
             actor_username="reviewer",
             target_username="alice",
@@ -573,16 +538,7 @@ class MembershipRequestWorkflowAgreementTests(TestCase):
                 "sort_order": 0,
             },
         )
-        membership_type, _ = MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        membership_type = ensure_membership_type("individual")
         membership_request = MembershipRequest.objects.create(
             requested_username="alice",
             membership_type=membership_type,
@@ -609,16 +565,7 @@ class MembershipRequestWorkflowAgreementTests(TestCase):
                 "sort_order": 0,
             },
         )
-        membership_type, _ = MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        membership_type = ensure_membership_type("individual")
         membership_request = MembershipRequest.objects.create(
             requested_username="alice",
             membership_type=membership_type,

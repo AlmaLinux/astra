@@ -19,7 +19,13 @@ from core.models import (
     Organization,
 )
 from core.permissions import ASTRA_VIEW_MEMBERSHIP
-from core.tests.utils_test_data import FAR_FUTURE, grant_permission, login_as_freeipa, patch_freeipa_users
+from core.tests.utils_test_data import (
+    FAR_FUTURE,
+    ensure_membership_type,
+    grant_permission,
+    login_as_freeipa,
+    patch_freeipa_users,
+)
 
 
 def _epoch_ms(value: datetime.datetime) -> int:
@@ -71,16 +77,7 @@ class MembershipStatsDashboardTests(TestCase):
                 "sort_order": 0,
             },
         )
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
     def _create_decided_membership_request(
         self,
@@ -1202,16 +1199,7 @@ class MembershipStatsDashboardTests(TestCase):
             name="individual",
             defaults={"is_individual": True, "is_organization": False, "sort_order": 0},
         )
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         now = timezone.now()
         Membership.objects.create(
             target_username="soon", membership_type_id="individual", expires_at=now + datetime.timedelta(days=20)
@@ -1242,16 +1230,7 @@ class MembershipStatsDashboardTests(TestCase):
                 "sort_order": 0,
             },
         )
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         Membership.objects.update_or_create(
             target_username="alice",
             membership_type_id="individual",
@@ -1301,16 +1280,7 @@ class MembershipStatsDashboardTests(TestCase):
             },
         )
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         Membership.objects.create(
             target_username="boundary-now",
@@ -1357,16 +1327,7 @@ class MembershipStatsDashboardTests(TestCase):
             },
         )
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         Membership.objects.update_or_create(
             target_username="alice",
@@ -1448,26 +1409,8 @@ class MembershipStatsDashboardTests(TestCase):
             },
         )
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
-        MembershipType.objects.update_or_create(
-            code="mirror",
-            defaults={
-                "name": "Mirror",
-                "group_cn": "almalinux-mirror",
-                "category_id": "mirror",
-                "sort_order": 1,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
+        ensure_membership_type("mirror", sort_order=1)
         MembershipType.objects.update_or_create(
             code="sponsor-standard",
             defaults={
@@ -1535,16 +1478,7 @@ class MembershipStatsDashboardTests(TestCase):
             },
         )
 
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
         MembershipType.objects.update_or_create(
             code="committee",
             defaults={
@@ -1602,16 +1536,7 @@ class MembershipStatsDashboardTests(TestCase):
                 "sort_order": 0,
             },
         )
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "group_cn": "almalinux-individual",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
+        ensure_membership_type("individual")
 
         Membership.objects.update_or_create(
             target_username="badcode",
