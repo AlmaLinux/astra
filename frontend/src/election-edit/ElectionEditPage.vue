@@ -411,7 +411,7 @@ function onFormChange(event: Event): void {
 
 function onFormSubmit(event: Event): void {
   // The compose card's save/save-as modals have their own forms, whose submits bubble here.
-  if (event.target === formEl.value && validateForm(formEl.value)) {
+  if (event.target === formEl.value && formEl.value !== null && validateForm(formEl.value)) {
     void requestSave();
   }
 }
