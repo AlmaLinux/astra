@@ -8,6 +8,7 @@ from django.conf import settings
 from django.http import HttpRequest
 
 from core.freeipa.user import FreeIPAUser
+from core.logging_extras import current_exception_log_fields
 from core.rate_limit import allow_request, request_client_ip
 from core.views_utils import _normalize_str
 
@@ -31,7 +32,12 @@ def canonical_login_uid(identifier: object) -> str | None:
     """
     value = unicodedata.normalize("NFKC", _normalize_str(identifier)).lower()
     if "@" in value:
-        user = FreeIPAUser.find_by_email(value)
+        try:
+            user = FreeIPAUser.find_by_email(value)
+        except Exception:
+            # Fail closed: an unresolvable identifier is rejected, never sent to FreeIPA as typed.
+            logger.exception("Login identifier email lookup failed", extra=current_exception_log_fields())
+            return None
         if user is None:
             return None
         return _normalize_str(user.username).lower() or None

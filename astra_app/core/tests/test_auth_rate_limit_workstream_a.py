@@ -301,6 +301,34 @@ class PasswordGuessAliasTests(TestCase):
         self.assertEqual(response.status_code, 200)
         freeipa_login.assert_not_called()
 
+    def test_email_lookup_failure_is_rejected_without_a_freeipa_check_or_a_crash(self) -> None:
+        new_password = "N3w-Correct-Horse-Battery"
+        with (
+            patch("core.auth_throttle.FreeIPAUser.find_by_email", autospec=True, side_effect=RuntimeError("ipa down")),
+            patch("core.freeipa.auth_backend._get_freeipa_client", autospec=True) as freeipa_login,
+            patch("core.views_auth._build_freeipa_client", autospec=True) as build_client,
+            patch("core.views_auth.requests.Session", autospec=True) as session_class,
+        ):
+            login = Client().post(reverse("login"), data={"username": "alice@example.org", "password": "guess"})
+            expired = Client().post(
+                reverse("password-expired"),
+                data={
+                    "username": "alice@example.org",
+                    "current_password": "guess",
+                    "new_password": new_password,
+                    "confirm_new_password": new_password,
+                },
+            )
+            sync = Client().post(
+                reverse("otp-sync"),
+                data={"username": "alice@example.org", "password": "g", "first_code": "1", "second_code": "2"},
+            )
+
+        self.assertEqual([login.status_code, expired.status_code, sync.status_code], [200, 200, 200])
+        freeipa_login.assert_not_called()
+        build_client.return_value.change_password.assert_not_called()
+        session_class.return_value.post.assert_not_called()
+
     def test_username_outside_freeipa_uid_charset_is_rejected_without_a_freeipa_check(self) -> None:
         with patch("core.freeipa.auth_backend._get_freeipa_client", autospec=True) as freeipa_login:
             response = Client().post(reverse("login"), data={"username": "ali ce/../x", "password": "guess"})
