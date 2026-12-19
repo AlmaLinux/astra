@@ -3464,8 +3464,8 @@ class BaseCsvImportAdmin(ImportMixin, admin.ModelAdmin):
             failures += [f"selected row {line}: {error.error}" for line, errors in result.row_errors() for error in errors]
             failures += [f"selected row {invalid.number}: {invalid.error}" for invalid in result.invalid_rows]
             shown = "; ".join(failures[:5]) + ("; ..." if len(failures) > 5 else "")
-            # A transactional resource rolls everything back when any row fails.
-            rolled_back = self.resource_classes[0]._meta.use_transactions
+            # A transactional resource rolls everything back when a row errors (invalid rows are only skipped).
+            rolled_back = result.has_errors() and self.resource_classes[0]._meta.use_transactions
             messages.error(
                 request,
                 f"Import errors: {shown}. "
