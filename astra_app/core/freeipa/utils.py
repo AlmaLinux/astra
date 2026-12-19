@@ -225,12 +225,18 @@ def _raise_if_freeipa_failed(result: object, *, action: str, subject: str) -> No
     raise FreeIPAOperationFailed(f"FreeIPA {action} failed ({subject}): {details}")
 
 
+def normalize_freeipa_name(value: object) -> str:
+    """Canonical form of a FreeIPA user or group name: FreeIPA stores both lowercased."""
+    return str(value or "").strip().lower()
+
+
+# Keys are built from the canonical name so every casing reads, writes and invalidates one entry.
 def _user_cache_key(username: str) -> str:
-    return f'freeipa_user_{username}'
+    return f'freeipa_user_{normalize_freeipa_name(username)}'
 
 
 def _group_cache_key(cn: str) -> str:
-    return f'freeipa_group_{cn}'
+    return f'freeipa_group_{normalize_freeipa_name(cn)}'
 
 
 def _users_list_cache_key() -> str:
@@ -318,4 +324,5 @@ __all__ = [
     "_invalidate_group_cache",
     "_invalidate_agreement_cache",
     "_session_user_id_for_username",
+    "normalize_freeipa_name",
 ]

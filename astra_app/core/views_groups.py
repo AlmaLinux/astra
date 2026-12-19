@@ -18,6 +18,7 @@ from core.freeipa.circuit_breaker import freeipa_breaker
 from core.freeipa.exceptions import FreeIPAOperationFailed
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import DegradedFreeIPAUser, FreeIPAUser
+from core.freeipa.utils import normalize_freeipa_name
 from core.freeipa_directory import search_freeipa_groups, search_freeipa_users
 from core.logging_extras import exception_log_fields
 from core.permissions import ASTRA_ADD_ELECTION, has_any_membership_permission
@@ -32,7 +33,6 @@ from core.views_utils import (
     json_get_only,
     json_methods_only,
     json_post_only,
-    normalize_freeipa_name,
     request_data,
     url_template,
 )

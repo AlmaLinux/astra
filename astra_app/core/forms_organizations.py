@@ -7,9 +7,9 @@ from django.core.files.uploadedfile import UploadedFile
 from core.country_codes import is_valid_country_alpha2, normalize_country_alpha2
 from core.forms_base import StyledModelForm
 from core.freeipa.user import FreeIPAUser
+from core.freeipa.utils import normalize_freeipa_name
 from core.images import InvalidImageError, normalized_png
 from core.models import Organization
-from core.views_utils import normalize_freeipa_name
 
 
 def clean_representative_username(value: object, *, organization: Organization) -> str:

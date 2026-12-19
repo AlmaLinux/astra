@@ -25,6 +25,7 @@ from core.freeipa.utils import (
     _user_cache_key,
     _username_from_row,
     _users_list_cache_key,
+    normalize_freeipa_name,
 )
 from core.ipa_utils import bool_from_ipa
 from core.logging_extras import current_exception_log_fields
@@ -391,7 +392,9 @@ class FreeIPAUser(_FreeIPAClientMixin):
         """
         from django.core.cache import cache
 
-        if not username or not str(username).strip():
+        # FreeIPA names are case-insensitive; canonical here so tokens, logs and emails carry one spelling.
+        username = normalize_freeipa_name(username)
+        if not username:
             return None
 
         cache_key = _user_cache_key(username)

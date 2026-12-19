@@ -6,12 +6,13 @@ from django.templatetags.static import static
 from django.urls import reverse
 
 from core.build_info import get_build_sha
+from core.freeipa.utils import normalize_freeipa_name
 from core.membership import get_membership_review_badge_counts
 from core.models import AccountInvitation
 from core.permissions import (
     membership_review_permissions,
 )
-from core.views_utils import get_username, normalize_freeipa_name, url_template
+from core.views_utils import get_username, url_template
 
 
 def membership_review(request) -> dict[str, object]:

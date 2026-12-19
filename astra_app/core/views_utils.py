@@ -19,6 +19,7 @@ from django.urls import reverse
 
 from core.agreements import get_agreement_for_user, has_enabled_agreements
 from core.country_codes import country_code_status_from_user_data
+from core.freeipa.utils import normalize_freeipa_name
 from core.logging_extras import current_exception_log_fields
 from core.settings_tabs import (
     SETTINGS_TAB_REGISTRY,
@@ -156,11 +157,6 @@ def request_data(request: HttpRequest) -> Mapping[str, object]:
     except (UnicodeDecodeError, json.JSONDecodeError):
         return {}
     return data if isinstance(data, dict) else {}
-
-
-def normalize_freeipa_name(value: object) -> str:
-    """Canonical form of a FreeIPA user or group name: FreeIPA stores both lowercased."""
-    return str(value or "").strip().lower()
 
 
 def try_get_username_from_user(user: object) -> str:

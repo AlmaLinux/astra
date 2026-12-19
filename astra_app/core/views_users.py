@@ -20,7 +20,7 @@ from core.avatar_providers import resolve_avatar_urls_for_users
 from core.country_codes import country_code_status_from_user_data
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
-from core.freeipa.utils import _first_attr_ci, _get_attr_ci
+from core.freeipa.utils import _first_attr_ci, _get_attr_ci, normalize_freeipa_name
 from core.freeipa_directory import normalize_user_search_query, snapshot_freeipa_users, user_matches_search_query
 from core.ipa_user_attrs import _get_full_user, _split_list_field, _value_to_text
 from core.membership import MembershipPanelEntry, membership_panel
@@ -46,7 +46,6 @@ from core.views_utils import (
     get_username,
     json_error,
     json_get_only,
-    normalize_freeipa_name,
     settings_url,
     url_template,
 )

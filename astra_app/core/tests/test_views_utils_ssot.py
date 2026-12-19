@@ -10,12 +10,12 @@ from django.urls import reverse
 from django.utils.functional import SimpleLazyObject
 
 from core.agreements import AgreementForUser
+from core.freeipa.utils import normalize_freeipa_name
 from core.views_utils import (
     agreement_settings_url,
     block_action_without_coc,
     get_username,
     has_signed_coc,
-    normalize_freeipa_name,
     settings_context,
     settings_url,
     try_get_username_from_user,
