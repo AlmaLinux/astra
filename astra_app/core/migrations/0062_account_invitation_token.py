@@ -7,10 +7,6 @@ from django.core import signing
 from django.db import migrations, models
 
 
-def _make_signed_token_legacy(payload) -> str:
-    return signing.dumps(dict(payload), salt=settings.SECRET_KEY)
-
-
 def _backfill_invitation_tokens(apps, schema_editor) -> None:
     AccountInvitation = apps.get_model("core", "AccountInvitation")
     seen: set[str] = set()
@@ -24,10 +20,10 @@ def _backfill_invitation_tokens(apps, schema_editor) -> None:
         if token:
             payload["nonce"] = uuid.uuid4().hex
 
-        new_token = _make_signed_token_legacy(payload)
+        new_token = signing.dumps(payload, salt=settings.SECRET_KEY)
         while new_token in seen:
             payload["nonce"] = uuid.uuid4().hex
-            new_token = _make_signed_token_legacy(payload)
+            new_token = signing.dumps(payload, salt=settings.SECRET_KEY)
 
         invitation.invitation_token = new_token
         invitation.save(update_fields=["invitation_token"])

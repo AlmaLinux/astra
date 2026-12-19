@@ -59,6 +59,16 @@ class AccountInvitationReconcileTests(TestCase):
 
         self.assertIsNone(load_account_invitation_from_token(invitation.invitation_token))
 
+    def test_accepted_invitation_does_not_load(self) -> None:
+        invitation = AccountInvitation.objects.create(
+            email="accepted@example.com",
+            invited_by_username="committee",
+            accepted_at=timezone.now(),
+            accepted_username="alice",
+        )
+
+        self.assertIsNone(load_account_invitation_from_token(invitation.invitation_token))
+
     def test_invitation_expires_after_the_ttl_from_its_last_queued_send(self) -> None:
         ttl = datetime.timedelta(seconds=settings.ACCOUNT_INVITATION_TOKEN_TTL_SECONDS)
         now = timezone.now()

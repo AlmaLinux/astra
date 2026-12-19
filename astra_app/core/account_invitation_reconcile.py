@@ -12,7 +12,9 @@ from core.signals import send_on_commit
 
 
 def load_account_invitation_from_token(invitation_token: str) -> AccountInvitation | None:
-    """Look up a live invitation by its stored token (the bearer secret).
+    """Look up a pending invitation by its stored token (the bearer secret).
+
+    Dismissed and already accepted invitations do not resolve.
 
     Links expire ACCOUNT_INVITATION_TOKEN_TTL_SECONDS after the last queued send
     (or after creation, if none was recorded), so a resend renews them.
@@ -23,7 +25,9 @@ def load_account_invitation_from_token(invitation_token: str) -> AccountInvitati
 
     cutoff = timezone.now() - timedelta(seconds=settings.ACCOUNT_INVITATION_TOKEN_TTL_SECONDS)
     return (
-        AccountInvitation.objects.filter(invitation_token=normalized_token, dismissed_at__isnull=True)
+        AccountInvitation.objects.filter(
+            invitation_token=normalized_token, dismissed_at__isnull=True, accepted_at__isnull=True
+        )
         .annotate(
             link_issued_at=Coalesce(
                 Max("sends__sent_at", filter=Q(sends__result=AccountInvitationSend.Result.queued)),
