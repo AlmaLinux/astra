@@ -43,28 +43,6 @@ class ProfileFormValidationTests(SimpleTestCase):
         self.assertFalse(form.is_valid())
         self.assertIn("country_code", form.errors)
 
-    def test_givenname_profanity_like_value_is_allowed_when_validation_disabled(self):
-        form = ProfileForm(
-            data={
-                "givenname": "shit",
-                "sn": "User",
-                "country_code": "US",
-            }
-        )
-        self.assertTrue(form.is_valid(), form.errors)
-        self.assertEqual(form.cleaned_data["givenname"], "shit")
-
-    def test_sn_profanity_like_value_is_allowed_when_validation_disabled(self):
-        form = ProfileForm(
-            data={
-                "givenname": "Alice",
-                "sn": "shit",
-                "country_code": "US",
-            }
-        )
-        self.assertTrue(form.is_valid(), form.errors)
-        self.assertEqual(form.cleaned_data["sn"], "shit")
-
     def test_github_username_strips_at_and_validates(self):
         form = ProfileForm(
             data={

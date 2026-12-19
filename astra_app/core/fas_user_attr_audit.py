@@ -22,7 +22,6 @@ from core.forms_selfservice import (
 )
 from core.freeipa.utils import _first_attr_ci, _get_attr_ci
 from core.ipa_user_attrs import _value_to_text
-from core.profanity import validate_no_profanity_or_hate_speech
 from core.views_utils import _normalize_str
 
 
@@ -222,7 +221,6 @@ def audit_fas_user_attributes(
     if raw_rhbz:
         try:
             forms.EmailField(required=False, max_length=255).clean(raw_rhbz)
-            validate_no_profanity_or_hate_speech(raw_rhbz, field_label="Bugzilla email")
         except forms.ValidationError as exc:
             _add_invalid("fasRHBZEmail", raw_rhbz, str(exc))
 

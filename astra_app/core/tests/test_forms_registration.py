@@ -45,7 +45,7 @@ class RegistrationFormValidationTests(TestCase):
                 self.assertFalse(form.is_valid())
                 self.assertEqual(form.errors["username"], ["This username is reserved."])
 
-    def test_username_rejects_too_short_invalid_value_when_profanity_validation_disabled(self):
+    def test_username_rejects_too_short_value(self):
         form = RegistrationForm(
             data={
                 "username": "shit",
@@ -59,7 +59,7 @@ class RegistrationFormValidationTests(TestCase):
         self.assertFalse(form.is_valid())
         self.assertIn("username", form.errors)
 
-    def test_username_non_ascii_uses_username_validation_when_profanity_validation_disabled(self):
+    def test_username_non_ascii_fails_username_validation(self):
         form = RegistrationForm(
             data={
                 "username": "мразь",
@@ -72,79 +72,6 @@ class RegistrationFormValidationTests(TestCase):
 
         self.assertFalse(form.is_valid())
         self.assertIn("username", form.errors)
-        self.assertFalse(any("disallowed language" in message.lower() for message in form.errors["username"]))
-
-    def test_username_profanity_like_value_is_allowed_when_validation_disabled(self):
-        form = RegistrationForm(
-            data={
-                "username": "fuckputin",
-                "first_name": "Alice",
-                "last_name": "User",
-                "email": "alice@example.com",
-                "over_16": "on",
-            }
-        )
-
-        self.assertTrue(form.is_valid(), form.errors)
-        self.assertEqual(form.cleaned_data["username"], "fuckputin")
-
-    def test_first_name_profanity_like_value_is_allowed_when_validation_disabled(self):
-        form = RegistrationForm(
-            data={
-                "username": "alice",
-                "first_name": "shit",
-                "last_name": "User",
-                "email": "alice@example.com",
-                "over_16": "on",
-            }
-        )
-
-        self.assertTrue(form.is_valid(), form.errors)
-        self.assertEqual(form.cleaned_data["first_name"], "shit")
-
-    def test_last_name_profanity_like_value_is_allowed_when_validation_disabled(self):
-        form = RegistrationForm(
-            data={
-                "username": "alice",
-                "first_name": "Alice",
-                "last_name": "shit",
-                "email": "alice@example.com",
-                "over_16": "on",
-            }
-        )
-
-        self.assertTrue(form.is_valid(), form.errors)
-        self.assertEqual(form.cleaned_data["last_name"], "shit")
-
-    def test_email_profanity_like_value_is_allowed_when_validation_disabled(self):
-        form = RegistrationForm(
-            data={
-                "username": "alice",
-                "first_name": "Alice",
-                "last_name": "User",
-                "email": "shit@example.com",
-                "over_16": "on",
-            }
-        )
-
-        self.assertTrue(form.is_valid(), form.errors)
-        self.assertEqual(form.cleaned_data["email"], "shit@example.com")
-
-    def test_username_hate_speech_detector_is_skipped_when_validation_disabled(self):
-        with patch("core.profanity._detects_hate_speech", autospec=True, return_value=True) as detect_hate_speech:
-            form = RegistrationForm(
-                data={
-                    "username": "alice",
-                    "first_name": "Alice",
-                    "last_name": "User",
-                    "email": "alice@example.com",
-                    "over_16": "on",
-                }
-            )
-
-            self.assertTrue(form.is_valid(), form.errors)
-
-        detect_hate_speech.assert_not_called()
 
     def _unavailable_errors(self, username: str) -> list[str]:
         form = RegistrationForm(

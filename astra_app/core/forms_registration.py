@@ -9,7 +9,6 @@ from core.forms_security import (
     make_password_field,
 )
 from core.models import AccountDeletionRequest, MembershipLog, MembershipRequest
-from core.profanity import validate_no_profanity_or_hate_speech
 from core.views_utils import _normalize_str
 
 _USERNAME_RE = r"^[a-z0-9](?:[a-z0-9-]{3,30})[a-z0-9]$"  # length 5..32, no leading/trailing '-'
@@ -72,34 +71,16 @@ class RegistrationForm(StyledForm):
             or MembershipRequest.objects.filter(requested_username=username).exists()
         ):
             raise forms.ValidationError("This username is not available.")
-        return validate_no_profanity_or_hate_speech(username, field_label="Username")
+        return username
 
     def clean_email(self) -> str:
-        email = _normalize_str(self.cleaned_data.get("email")).lower()
-        return validate_no_profanity_or_hate_speech(email, field_label="Email address")
+        return _normalize_str(self.cleaned_data.get("email")).lower()
 
     def clean_first_name(self) -> str:
         return validate_person_name(self.cleaned_data.get("first_name"), field_label="First name")
 
     def clean_last_name(self) -> str:
         return validate_person_name(self.cleaned_data.get("last_name"), field_label="Last name")
-
-    def clean(self) -> dict[str, object]:
-        cleaned_data = super().clean()
-        for field_name, field_label in (
-            ("username", "Username"),
-            ("email", "Email address"),
-        ):
-            raw_value = _normalize_str(self.data.get(field_name))
-            if not raw_value:
-                continue
-            try:
-                validate_no_profanity_or_hate_speech(raw_value, field_label=field_label)
-            except forms.ValidationError as exc:
-                if field_name in self.errors:
-                    del self.errors[field_name]
-                self.add_error(field_name, exc)
-        return cleaned_data
 
 
 class ResendRegistrationEmailForm(StyledForm):

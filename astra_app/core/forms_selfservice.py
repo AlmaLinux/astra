@@ -22,7 +22,6 @@ from core.forms_security import (
 )
 from core.ipa_user_attrs import _split_list_field
 from core.models import AccountDeletionRequest, MembershipTerminationFeedback
-from core.profanity import validate_no_profanity_or_hate_speech
 from core.views_utils import _normalize_str
 
 # GitHub username rules (close enough for validation UX)
@@ -260,10 +259,7 @@ class FasProfileCleanMixin:
 
     def clean_fasRHBZEmail(self) -> str:
         # Matches freeipa-fas userfas.check_fasuser_attr and baseruserfas normalizer strip
-        value = _normalize_str(self.cleaned_data.get("fasRHBZEmail")).lower()
-        if not value:
-            return ""
-        return validate_no_profanity_or_hate_speech(value, field_label="Bugzilla email")
+        return _normalize_str(self.cleaned_data.get("fasRHBZEmail")).lower()
 
     def clean_fasGPGKeyId(self) -> str:
         return self._validate_gpg_key_ids(self.cleaned_data.get("fasGPGKeyId", ""))
@@ -423,8 +419,7 @@ class EmailsForm(FasProfileCleanMixin, StyledForm):
     fasRHBZEmail = forms.EmailField(label="Red Hat Bugzilla Email", required=False, max_length=255)
 
     def clean_mail(self):
-        value = _normalize_str(self.cleaned_data.get("mail")).lower()
-        return validate_no_profanity_or_hate_speech(value, field_label="Email address")
+        return _normalize_str(self.cleaned_data.get("mail")).lower()
 
 
 class PrivacySettingsForm(StyledForm):

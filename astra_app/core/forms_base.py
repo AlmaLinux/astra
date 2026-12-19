@@ -10,7 +10,6 @@ from django import forms
 from django.forms.boundfield import BoundField
 from django.utils.safestring import SafeString
 
-from core.profanity import validate_no_profanity_or_hate_speech
 from core.views_utils import _normalize_str
 
 _NAME_FORBIDDEN_CHARS = frozenset("/:@<>")
@@ -25,7 +24,7 @@ def validate_person_name(value: object, *, field_label: str) -> str:
     cleaned = _normalize_str(value)
     if _NAME_FORBIDDEN_CHARS.intersection(cleaned):
         raise forms.ValidationError(f"{field_label} cannot contain any of / : @ < >")
-    return validate_no_profanity_or_hate_speech(cleaned, field_label=field_label)
+    return cleaned
 
 
 class _StyledBoundField(BoundField):

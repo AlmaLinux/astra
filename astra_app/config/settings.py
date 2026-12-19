@@ -286,17 +286,6 @@ if _sentry_dsn:
 # Configure in devel via SELF_SERVICE_ADDRESS_COUNTRY_ATTR=fasstatusnote
 SELF_SERVICE_ADDRESS_COUNTRY_ATTR = _env_str("SELF_SERVICE_ADDRESS_COUNTRY_ATTR", default="c")
 
-VALX_PROFANITY_WORDS_FILE = Path(
-    _env_str("VALX_PROFANITY_WORDS_FILE", default=str(BASE_DIR / "core" / "data" / "custom_profanity.txt"))
-)
-VALX_PROFANITY_ALLOWLIST_FILE = Path(
-    _env_str(
-        "VALX_PROFANITY_ALLOWLIST_FILE",
-        default=str(BASE_DIR / "core" / "data" / "profanity_allowlist.txt"),
-    )
-)
-VALX_PROFANITY_VALIDATION_ENABLED = _env_bool("VALX_PROFANITY_VALIDATION_ENABLED", default=False)
-
 # FreeIPA FAS agreement CN used for the Community Code of Conduct.
 COMMUNITY_CODE_OF_CONDUCT_AGREEMENT_CN = "AlmaLinux Community Code of Conduct"
 
