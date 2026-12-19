@@ -105,6 +105,23 @@ class TestSettingsProductionRequirements(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("PUBLIC_BASE_URL must use https", result.stderr)
 
+    def test_e2e_mode_is_refused_outside_debug(self) -> None:
+        # The fake FreeIPA backend accepts published passwords, so it must never run in production.
+        result = _run_settings(
+            "print('unexpected')", ASTRA_E2E_MODE="True", ASTRA_E2E_FAKE_FREEIPA_ENABLED="True"
+        )
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("ASTRA_E2E_MODE requires DEBUG=True", result.stderr)
+
+    def test_e2e_mode_is_allowed_in_debug(self) -> None:
+        result = _run_settings(
+            "print(settings.ASTRA_E2E_MODE)", DEBUG="1", ASTRA_E2E_MODE="True", ASTRA_E2E_FAKE_FREEIPA_ENABLED="True"
+        )
+
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        self.assertEqual(result.stdout.strip().splitlines()[-1], "True")
+
     def test_migrate_does_not_require_public_base_url(self) -> None:
         result = _run_settings("print('ok')", drop=("PUBLIC_BASE_URL",), argv=("manage.py", "migrate"))
 

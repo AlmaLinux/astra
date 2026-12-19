@@ -1166,6 +1166,10 @@ AUTHENTICATION_BACKENDS = [
 ]
 ASTRA_E2E_MODE = _env_bool("ASTRA_E2E_MODE", default=False)
 ASTRA_E2E_FAKE_FREEIPA_ENABLED = _env_bool("ASTRA_E2E_FAKE_FREEIPA_ENABLED", default=False)
+# The fake FreeIPA registry accepts published passwords (including an admin), and the E2E reset
+# commands rewrite database state, so neither may ever be switched on in production.
+if ASTRA_E2E_MODE and not DEBUG:
+    raise ImproperlyConfigured("ASTRA_E2E_MODE requires DEBUG=True.")
 if ASTRA_E2E_FAKE_FREEIPA_ENABLED and not ASTRA_E2E_MODE:
     raise ImproperlyConfigured("ASTRA_E2E_FAKE_FREEIPA_ENABLED requires ASTRA_E2E_MODE=True.")
 
