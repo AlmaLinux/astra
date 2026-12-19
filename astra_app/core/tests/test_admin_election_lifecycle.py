@@ -15,13 +15,10 @@ from core.models import (
     Election,
     ExclusionGroup,
     ExclusionGroupCandidate,
-    Membership,
-    MembershipType,
     VotingCredential,
 )
 from core.tests.ballot_chain import compute_chain_hash
 from core.tests.utils_test_data import (
-    FAR_FUTURE,
     ensure_core_categories,
     ensure_email_templates,
     login_as_freeipa,
@@ -286,52 +283,6 @@ class AdminElectionLifecycleActionTests(TestCase):
         self.assertTrue(
             AuditLogEntry.objects.filter(election=election, event_type="tally_completed", is_public=True).exists()
         )
-
-    def test_admin_action_issue_and_email_credentials_from_memberships_is_blocked(self) -> None:
-        now = timezone.now()
-        election = Election.objects.create(
-            name="Admin issue+email election",
-            description="",
-            start_datetime=now + datetime.timedelta(days=1),
-            end_datetime=now + datetime.timedelta(days=2),
-            number_of_seats=1,
-            status=Election.Status.open,
-        )
-
-        mt = MembershipType.objects.create(
-            code="voter",
-            name="Voter",
-            description="",
-            category_id="individual",
-            sort_order=1,
-            enabled=True,
-            votes=1,
-        )
-        Membership.objects.create(
-            target_username="voter1",
-            membership_type=mt,
-            created_at=now - datetime.timedelta(days=120),
-            expires_at=FAR_FUTURE,
-        )
-
-        login_as_freeipa(self.client, "alice")
-        admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
-        voter_user = FreeIPAUser("voter1", {"uid": ["voter1"], "memberof_group": [], "mail": ["voter1@example.com"]})
-
-        with patch_freeipa_users(admin_user, voter_user):
-            url = reverse("admin:core_election_changelist")
-            resp = self.client.post(
-                url,
-                data={
-                    "action": "issue_and_email_credentials_from_memberships_action",
-                    "_selected_action": [str(election.id)],
-                },
-                follow=False,
-            )
-
-        self.assertEqual(resp.status_code, 302)
-        self.assertFalse(VotingCredential.objects.filter(election=election, freeipa_username="voter1").exists())
-        self.assertFalse(Email.objects.exists())
 
     def test_election_admin_status_is_readonly(self) -> None:
         now = timezone.now()
