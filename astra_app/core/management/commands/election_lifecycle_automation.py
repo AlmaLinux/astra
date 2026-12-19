@@ -3,7 +3,7 @@ import logging
 from typing import override
 
 from django.conf import settings
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
@@ -36,8 +36,8 @@ class Command(BaseCommand):
         if not settings.ELECTION_LIFECYCLE_AUTOMATION_ENABLED:
             logger.info("election_lifecycle_automation: disabled")
             # Attestation is independent of the opt-in transitions, so it still runs.
-            if not dry_run:
-                self._attest(verbosity=verbosity)
+            if not dry_run and not self._attest(verbosity=verbosity):
+                raise CommandError("election_lifecycle_automation: attestation sweep failed")
             return
 
         now = timezone.now()
@@ -53,6 +53,8 @@ class Command(BaseCommand):
         ).values("id", "name", "end_datetime"))
         self.stdout.write(f"Due automatic starts: {len(due_starts)}")
         self.stdout.write(f"Due automatic ends: {len(due_ends)}")
+        # Collected so one bad election never stalls the others, yet the run still exits non-zero.
+        failures: list[str] = []
         for due_start in due_starts:
             election_id = int(due_start["id"])
             name = str(due_start["name"])
@@ -80,6 +82,7 @@ class Command(BaseCommand):
                             f"start {result['status']}{suffix}."
                         )
             except Exception:
+                failures.append(f"start of election {election_id}")
                 logger.exception(
                     "election_lifecycle_automation: start failed election_id=%s",
                     election_id,
@@ -100,6 +103,7 @@ class Command(BaseCommand):
                         f"Election {election_id} ({name}): scheduled end: {scheduled_for.isoformat()}; {outcome}."
                     )
             except Exception:
+                failures.append(f"end of election {election_id}")
                 logger.exception(
                     "election_lifecycle_automation: end failed election_id=%s",
                     election_id,
@@ -114,8 +118,11 @@ class Command(BaseCommand):
             self.stdout.write(f"No election lifecycle actions are due as of {now.isoformat()}.")
 
         # Last, so a Rekor outage cannot delay the transitions above.
-        if not dry_run:
-            self._attest(verbosity=verbosity)
+        if not dry_run and not self._attest(verbosity=verbosity):
+            failures.append("attestation sweep")
+
+        if failures:
+            raise CommandError(f"election_lifecycle_automation: failed: {', '.join(failures)}")
 
     def _report_failed_start(self, *, election_id: int, scheduled_for: datetime.datetime, reason: str) -> None:
         """Log every failed attempt, but record and announce a schedule's failure only once.
@@ -145,17 +152,18 @@ class Command(BaseCommand):
                     reason=reason,
                 )
 
-    def _attest(self, *, verbosity: int) -> None:
-        """Write the daily chain head checkpoints, then retry every unattested audit entry."""
+    def _attest(self, *, verbosity: int) -> bool:
+        """Write the daily chain head checkpoints, then retry every unattested audit entry; False if the sweep failed."""
         try:
             checkpoints = record_chain_head_checkpoints()
             attested = attest_pending_entries()
         except Exception:
             logger.exception("election_lifecycle_automation: attestation sweep failed", extra=current_exception_log_fields())
             self.stderr.write("Attestation sweep failed; see logs.")
-            return
+            return False
         if verbosity >= 2:
             self.stdout.write(f"Chain head checkpoints written: {checkpoints}; entries attested: {attested}")
+        return True
 
     def _process_due_end(self, *, election_id: int, now: datetime.datetime, dry_run: bool) -> str:
         election = Election.objects.filter(pk=election_id).first()
@@ -172,24 +180,23 @@ class Command(BaseCommand):
             if election.status != Election.Status.open or not election.auto_end_enabled or election.end_datetime > now:
                 return "skipped because it is no longer due"
             quorum = election_quorum_status(election=election)
-            if not bool(quorum["quorum_required"]) or bool(quorum["quorum_met"]):
-                election.auto_end_enabled = False
-                election.save(update_fields=["auto_end_enabled", "updated_at"])
-                close_election(
+            if bool(quorum["quorum_required"]) and not bool(quorum["quorum_met"]):
+                try:
+                    with transaction.atomic():
+                        ElectionAutoEndDeferral.objects.create(election=election, scheduled_for=election.end_datetime)
+                except IntegrityError:
+                    return "already deferred for unmet quorum"
+                AuditLogEntry.objects.create(
                     election=election,
-                    actor="operations_hourly",
-                    scheduled_for=election.end_datetime,
+                    event_type="election_auto_end_deferred_quorum",
+                    payload={"scheduled_for": election.end_datetime.isoformat(), **quorum},
+                    is_public=False,
                 )
-                return "closed automatically"
-            try:
-                with transaction.atomic():
-                    ElectionAutoEndDeferral.objects.create(election=election, scheduled_for=election.end_datetime)
-            except IntegrityError:
-                return "already deferred for unmet quorum"
-            AuditLogEntry.objects.create(
-                election=election,
-                event_type="election_auto_end_deferred_quorum",
-                payload={"scheduled_for": election.end_datetime.isoformat(), **quorum},
-                is_public=False,
-            )
-            return "deferred for unmet quorum"
+                return "deferred for unmet quorum"
+
+        # Outside the lock transaction: if close_election fails, the election_close_failed entry it
+        # writes would be rolled back with that transaction. close_election locks and re-checks the
+        # election itself, and the opt-in stays on until it succeeds so the next run retries.
+        close_election(election=election, actor="operations_hourly", scheduled_for=election.end_datetime)
+        Election.objects.filter(pk=election_id).update(auto_end_enabled=False)
+        return "closed automatically"
