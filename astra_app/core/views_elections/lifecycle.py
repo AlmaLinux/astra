@@ -16,7 +16,12 @@ from core.mail_runs import MailRunActive
 from core.models import Election, ElectionRoll, MailRunKind, VotingCredential
 from core.permissions import ASTRA_ADD_ELECTION, json_permission_required
 from core.rate_limit import allow_request
-from core.templated_email import bulk_save_emails, placeholderize_empty_values, sendable_email_templates
+from core.templated_email import (
+    bulk_save_emails,
+    placeholderize_empty_values,
+    sendable_email_templates,
+    validate_election_email_html,
+)
 from core.views_elections._helpers import (
     CREDENTIAL_EMAIL_SECRET_VARIABLES,
     _election_email_preview_context,
@@ -89,6 +94,10 @@ def _send_mail_credentials_result(*, request: HttpRequest, election: Election, d
     subject_template = str(data.get("subject_template") or "").strip() or None
     html_template = str(data.get("html_template") or "").strip() or None
     text_template = str(data.get("text_template") or "").strip() or None
+    try:
+        validate_election_email_html(html_template or "")
+    except ValueError as exc:
+        return ElectionCredentialResendResult(success=False, status_code=400, message=str(exc))
 
     include_credentials = election.status == Election.Status.open
 

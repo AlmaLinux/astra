@@ -10,7 +10,7 @@ from core.forms_base import StyledForm, StyledModelForm
 from core.freeipa.exceptions import FreeIPAMisconfiguredError, FreeIPAUnavailableError
 from core.freeipa.group import get_freeipa_group_for_elections
 from core.models import Candidate, Election, ExclusionGroup
-from core.templated_email import validate_email_template_sources
+from core.templated_email import validate_election_email_html, validate_email_template_sources
 
 _DATETIME_LOCAL_INPUT_FORMATS: list[str] = [
     "%Y-%m-%dT%H:%M",
@@ -197,6 +197,7 @@ class ElectionVotingEmailForm(StyledForm):
                 html_content=cleaned_data["html_content"],
                 text_content=cleaned_data["text_content"],
             )
+            validate_election_email_html(cleaned_data["html_content"])
         except ValueError as exc:
             raise forms.ValidationError(str(exc)) from exc
         return cleaned_data

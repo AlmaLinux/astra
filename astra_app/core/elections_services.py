@@ -69,7 +69,12 @@ from core.models import (
 from core.public_urls import build_public_absolute_url
 from core.rate_limit import clear_rate_limit
 from core.signals import send_on_commit
-from core.templated_email import MailPriority, queue_composed_email, queue_templated_email
+from core.templated_email import (
+    MailPriority,
+    queue_composed_email,
+    queue_templated_email,
+    validate_election_email_html,
+)
 
 ELECTION_TALLY_ALGORITHM_NAME = "Meek STV (High-Precision Variant)"
 # 2.0: exact fit and elimination respect exclusion group caps (083); reference Meek quota and
@@ -1341,6 +1346,11 @@ def open_election_for_start(*, election_id: int, scheduled: bool = True, actor: 
             election=election, max_elected__gt=election.number_of_seats
         ).values_list("name", flat=True)
     )
+    # Snapshots saved before the save check existed are sent to every voter here.
+    try:
+        validate_election_email_html(election.voting_email_html)
+    except ValueError as exc:
+        definition_errors.append(str(exc))
     if definition_errors:
         return ElectionStartOpenResult(status="invalid", reasons=tuple(definition_errors))
 

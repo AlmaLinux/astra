@@ -761,6 +761,37 @@ def validate_email_template_sources(*, name: str, subject: str, html_content: st
         raise ValueError(f"Template error: {exc}") from exc
 
 
+# Anything a mail client fetches on its own. Only `{% inline_image %}` (an attached image) is safe.
+_AUTO_FETCHED_TAG_PATTERN = re.compile(r"<\s*(?:link|iframe|script|object|embed|video|audio|source|meta|base)\b", re.I)
+_AUTO_FETCHED_URL_PATTERN = re.compile(
+    r"""(?:\b(?:src|srcset|background|poster)\s*=|\burl\(|@import\b)\s*(?!["']?\s*\{%-?\s*inline_image\b)""", re.I
+)
+# Values that identify a voter: placed in a tag attribute they build a link carrying them away.
+_IDENTIFYING_VARIABLES = ("credential_public_id", "username", "email")
+_IDENTIFYING_ATTRIBUTE_PATTERN = re.compile(
+    rf"<[^>]*\{{\{{[^}}]*\b(?:{'|'.join(_IDENTIFYING_VARIABLES)})\b", re.I
+)
+
+
+def validate_election_email_html(html_content: str) -> None:
+    """Reject election email HTML that could tell the sender which voters opened the email.
+
+    A remote image, stylesheet or link carrying the voter's username or credential reports who has
+    not voted yet (and, with the credential, which ballot is theirs once the election is closed).
+    The body may still show those values as text.
+    """
+
+    if (
+        _AUTO_FETCHED_TAG_PATTERN.search(html_content)
+        or _AUTO_FETCHED_URL_PATTERN.search(html_content)
+        or _IDENTIFYING_ATTRIBUTE_PATTERN.search(html_content)
+    ):
+        raise ValueError(
+            "Election emails cannot load remote resources or put the voter's username, email or credential "
+            "in a tag attribute: that could report who has opened the email. Use {% inline_image %} for images."
+        )
+
+
 def render_templated_email_preview(*, subject: str, html_content: str, text_content: str, context: Mapping[str, object]) -> dict[str, str]:
     subject = validate_email_subject(subject)
     # Nested loops and large literals cost render time in proportion to the source, so bound it.
