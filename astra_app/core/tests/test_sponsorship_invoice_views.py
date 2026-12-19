@@ -63,7 +63,49 @@ class SponsorshipInvoiceViewTests(SponsorshipInvoiceTestMixin, TestCase):
 
         key = self._invoice_key(membership, InvoiceTerm.renewal)
         default_storage.save(key, ContentFile(b"%PDF-stored"))
-        self.assertEqual(self._api_invoice()["url"], default_storage.url(key))
+        self.assertEqual(
+            self._api_invoice()["url"],
+            reverse("organization-sponsorship-invoice", args=[self.organization.pk, invoice_number(membership, InvoiceTerm.renewal)]),
+        )
+
+    def _download(self, membership: Membership):
+        return self.client.get(self._invoice_path(membership, InvoiceTerm.renewal))
+
+    def test_representative_downloads_the_stored_invoice(self) -> None:
+        membership = self._membership_expiring_in(30)
+        default_storage.save(self._invoice_key(membership, InvoiceTerm.renewal), ContentFile(b"%PDF-stored"))
+        login_as_freeipa(self.client, "rep1")
+
+        response = self._download(membership)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(b"".join(response.streaming_content), b"%PDF-stored")
+        self.assertEqual(response["Content-Type"], "application/pdf")
+        self.assertIn(self._invoice_filename(membership, InvoiceTerm.renewal), response["Content-Disposition"])
+
+    def test_committee_downloads_the_stored_invoice(self) -> None:
+        membership = self._membership_expiring_in(30)
+        default_storage.save(self._invoice_key(membership, InvoiceTerm.renewal), ContentFile(b"%PDF-stored"))
+        login_as_freeipa(self.client, "committee")
+
+        self.assertEqual(self._download(membership).status_code, 200)
+
+    def test_other_users_and_former_representatives_cannot_download_the_invoice(self) -> None:
+        membership = self._membership_expiring_in(30)
+        default_storage.save(self._invoice_key(membership, InvoiceTerm.renewal), ContentFile(b"%PDF-stored"))
+        self.organization.representative = "someone-else"
+        self.organization.save(update_fields=["representative"])
+
+        for username in ("stranger", "rep1"):
+            with self.subTest(username=username):
+                login_as_freeipa(self.client, username)
+                self.assertEqual(self._download(membership).status_code, 404)
+
+    def test_download_of_an_invoice_that_was_never_stored_is_404(self) -> None:
+        membership = self._membership_expiring_in(30)
+        login_as_freeipa(self.client, "rep1")
+
+        self.assertEqual(self._download(membership).status_code, 404)
 
     def test_representative_gets_no_invoice_outside_the_renewal_window(self) -> None:
         self._membership_expiring_in(200)

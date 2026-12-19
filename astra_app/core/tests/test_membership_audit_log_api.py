@@ -2,7 +2,6 @@ import datetime
 from unittest.mock import patch
 
 from django.conf import settings
-from django.core.files.storage import default_storage
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -414,7 +413,6 @@ class MembershipAuditLogApiTests(TestCase):
         self.assertNotIn("answer_html", row["request"]["responses"][0])
 
     def test_membership_audit_log_detail_api_links_generated_invoices(self) -> None:
-        from core.sponsorship_invoices import invoice_storage_key
 
         gold, _ = MembershipType.objects.update_or_create(
             code="gold",
@@ -451,8 +449,8 @@ class MembershipAuditLogApiTests(TestCase):
             {
                 MembershipLog.Action.invoice_regenerated: {
                     "number": "0001-2026-123456",
-                    # Storage URLs can't be built by the UI, so the API hands it over like the org page does.
-                    "url": default_storage.url(invoice_storage_key(org, "0001-2026-123456")),
+                    # The authenticated download route, never a bucket URL.
+                    "url": reverse("organization-sponsorship-invoice", args=[org.pk, "0001-2026-123456"]),
                 },
                 MembershipLog.Action.requested: None,
             },

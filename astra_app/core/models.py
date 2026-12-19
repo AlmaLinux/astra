@@ -32,8 +32,8 @@ def privacy_reason_cleanup_due_at(*, reference_time: datetime.datetime | None = 
 
 
 def generate_invoice_token() -> str:
-    # Invoices live in a public bucket, so this random path segment is what keeps
-    # one sponsor from fetching another sponsor's invoices.
+    # Invoice links mailed before invoices were served through Astra point straight at the
+    # (public) bucket, so this random path segment still keeps sponsors from each other's PDFs.
     return secrets.token_urlsafe(24)
 
 

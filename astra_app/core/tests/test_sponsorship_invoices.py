@@ -85,6 +85,17 @@ class SponsorshipInvoiceTestMixin:
 
         return invoice_storage_key(membership.target_organization, invoice_number(membership, term))
 
+    def _invoice_path(self, membership: Membership, term: InvoiceTerm) -> str:
+        """The authenticated Astra download route, the only link handed out for new invoices."""
+        from django.urls import reverse
+
+        from core.sponsorship_invoices import invoice_number
+
+        return reverse(
+            "organization-sponsorship-invoice",
+            args=[membership.target_organization_id, invoice_number(membership, term)],
+        )
+
     def _invoice_filename(self, membership: Membership, term: InvoiceTerm) -> str:
         from core.sponsorship_invoices import invoice_filename, invoice_number
 
@@ -274,7 +285,7 @@ class SponsorshipInvoiceModuleTests(SponsorshipInvoiceTestMixin, TestCase):
         from core.membership_notes_timeline import _render_note_content
         from core.membership_request_workflow import create_approved_membership_request
         from core.models import MembershipLog, Note
-        from core.sponsorship_invoices import get_or_create_invoice_pdf, invoice_number, invoice_storage_key
+        from core.sponsorship_invoices import get_or_create_invoice_pdf, invoice_number
 
         term_request = create_approved_membership_request(
             actor_username="committee",
@@ -284,7 +295,7 @@ class SponsorshipInvoiceModuleTests(SponsorshipInvoiceTestMixin, TestCase):
         )
         membership = self._membership(expires_at=datetime.datetime(2026, 11, 18, 23, 59, 59, tzinfo=datetime.UTC))
         number = invoice_number(membership, InvoiceTerm.renewal)
-        url = default_storage.url(invoice_storage_key(self.organization, number))
+        url = self._invoice_path(membership, InvoiceTerm.renewal)
 
         with patch("core.sponsorship_invoices.render_invoice_pdf", return_value=b"%PDF"):
             get_or_create_invoice_pdf(membership, InvoiceTerm.renewal, actor_username=CUSTOS)
@@ -517,7 +528,7 @@ class SponsorshipInvoiceNotificationTests(SponsorshipInvoiceTestMixin, TestCase)
         with attachments[0].file.open("rb") as attached:
             self.assertEqual(attached.read(), b"%PDF-invoice")
 
-        expected_url = default_storage.url(self._invoice_key(membership, InvoiceTerm.renewal))
+        expected_url = f"{settings.PUBLIC_BASE_URL}{self._invoice_path(membership, InvoiceTerm.renewal)}"
         self.assertEqual(email.context["invoice_url"], expected_url)
         self.assertEqual(email.context["invoice_number"], invoice_number(membership, InvoiceTerm.renewal))
         self.assertIn(expected_url, email.message)
@@ -657,7 +668,10 @@ class SponsorshipWelcomeInvoiceTests(SponsorshipInvoiceTestMixin, TestCase):
         self.assertEqual(email.to, ["rep1@example.com"])
         self.assertEqual([attachment.name for attachment in email.attachments.all()], [self._invoice_filename(membership, InvoiceTerm.current)])
         self.assertEqual(email.context["invoice_number"], invoice_number(membership, InvoiceTerm.current))
-        self.assertEqual(email.context["invoice_url"], default_storage.url(self._invoice_key(membership, InvoiceTerm.current)))
+        self.assertEqual(
+            email.context["invoice_url"],
+            f"{settings.PUBLIC_BASE_URL}{self._invoice_path(membership, InvoiceTerm.current)}",
+        )
         self.assertEqual(email.cc, ["billing@example.com"])
         self.assertEqual(
             self._invoice_logs(),
@@ -737,7 +751,10 @@ class SponsorshipWelcomeInvoiceTests(SponsorshipInvoiceTestMixin, TestCase):
         self.assertEqual(attachment.name, self._invoice_filename(membership, InvoiceTerm.current))
         self.assertEqual(send_mail["cc"], ["billing@example.com"])
         self.assertEqual(send_mail["context"]["invoice_number"], invoice_number(membership, InvoiceTerm.current))
-        self.assertEqual(send_mail["context"]["invoice_url"], default_storage.url(attachment.key))
+        self.assertEqual(
+            send_mail["context"]["invoice_url"],
+            f"{settings.PUBLIC_BASE_URL}{self._invoice_path(membership, InvoiceTerm.current)}",
+        )
         [log] = self._invoice_logs()
         self.assertEqual(log["actor_username"], "committee")
 

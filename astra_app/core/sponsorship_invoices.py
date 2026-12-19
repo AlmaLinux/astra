@@ -20,6 +20,7 @@ from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.db import transaction
 from django.template.loader import render_to_string
+from django.urls import reverse
 from django.utils import timezone
 from weasyprint import HTML
 from weasyprint.urls import URLFetcher, URLFetcherResponse
@@ -31,6 +32,7 @@ from core.membership import term_membership_request
 from core.membership_dues import discount_percent, effective_dues_usd
 from core.membership_notes import add_note
 from core.models import Membership, MembershipLog, Organization
+from core.public_urls import build_public_absolute_url
 from core.storage import INVOICE_STORAGE_DIR
 
 logger = logging.getLogger(__name__)
@@ -89,6 +91,14 @@ def invoice_storage_key(organization: Organization, number: str) -> str:
     # Keyed by the number, so a changed bill never reuses a stale PDF, and the
     # membership log can find the PDF from the number alone after the term ends.
     return f"{INVOICE_STORAGE_DIR}/{organization.invoice_token}/{invoice_filename(number)}"
+
+
+def invoice_download_path(organization: Organization, number: str) -> str:
+    """The authenticated Astra route serving the stored PDF; the only link handed out for invoices.
+
+    The storage key stays as it was, so links sent before this route existed keep working.
+    """
+    return reverse("organization-sponsorship-invoice", args=[organization.pk, number])
 
 
 def read_payment_details() -> str:
@@ -227,7 +237,7 @@ def get_or_create_invoice_pdf(
                 membership_request=term_request,
                 username=actor_username,
                 content=(
-                    f"Invoice [{number}]({default_storage.url(key)}) for ${amount_due:,} "
+                    f"Invoice [{number}]({invoice_download_path(membership.target_organization, number)}) for ${amount_due:,} "
                     f"(term {term_start.isoformat()} to {term_end.isoformat()}) "
                     f"{'regenerated' if regenerate else 'generated'}."
                 ),
@@ -287,7 +297,10 @@ def invoice_email_parts(
     return InvoiceEmailParts(
         cc=cc,
         context={
-            "invoice_url": default_storage.url(key),
+            # Empty without PUBLIC_BASE_URL, which hides the template's link block; the PDF is attached anyway.
+            "invoice_url": build_public_absolute_url(
+                invoice_download_path(membership.target_organization, number), on_missing="empty"
+            ),
             "invoice_number": number,
         },
         pdf=pdf,

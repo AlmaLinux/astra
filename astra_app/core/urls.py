@@ -34,6 +34,11 @@ urlpatterns = [
     path("organizations/claim/<str:token>/", views_organizations.organization_claim, name="organization-claim"),
     path("organization/<int:organization_id>/", views_organizations.organization_detail, name="organization-detail"),
     path(
+        "organization/<int:organization_id>/invoice/<str:number>/",
+        views_organizations.organization_sponsorship_invoice,
+        name="organization-sponsorship-invoice",
+    ),
+    path(
         "organization/<int:organization_id>/membership/request/",
         views_membership.membership_request,
         name="organization-membership-request",

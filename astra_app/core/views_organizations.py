@@ -8,7 +8,7 @@ from django.core import signing
 from django.core.files.storage import default_storage
 from django.db import IntegrityError, transaction
 from django.db.models import Exists, OuterRef, Q, QuerySet
-from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
+from django.http import FileResponse, Http404, HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
 from django.utils import timezone
@@ -67,7 +67,9 @@ from core.signals import send_on_commit
 from core.sponsorship_invoices import (
     InvoiceTerm,
     get_or_create_invoice_pdf,
+    invoice_download_path,
     invoice_eligible,
+    invoice_filename,
     invoice_number,
     invoice_storage_key,
 )
@@ -305,11 +307,29 @@ def _serialize_sponsorship_invoice(
     if term is None:
         return None
     number = invoice_number(membership, term)
-    key = invoice_storage_key(organization, number)
     return {
         "number": number,
-        "url": default_storage.url(key) if default_storage.exists(key) else None,
+        "url": (
+            invoice_download_path(organization, number)
+            if default_storage.exists(invoice_storage_key(organization, number))
+            else None
+        ),
     }
+
+
+@require_GET
+def organization_sponsorship_invoice(request: HttpRequest, organization_id: int, number: str) -> FileResponse:
+    """Stream a stored invoice PDF to anyone who may see the organization.
+
+    Missing organizations, invoices and denied viewers all answer 404 so none leaks which exist.
+    """
+    organization = get_object_or_404(Organization, pk=organization_id)
+    _require_organization_access(request, organization)
+    try:
+        stored = default_storage.open(invoice_storage_key(organization, number), "rb")
+    except FileNotFoundError as exc:
+        raise Http404 from exc
+    return FileResponse(stored, as_attachment=True, filename=invoice_filename(number), content_type="application/pdf")
 
 
 def _require_organization_access(request: HttpRequest, organization: Organization) -> None:

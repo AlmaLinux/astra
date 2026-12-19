@@ -9,7 +9,6 @@ from enum import StrEnum
 
 from django.conf import settings
 from django.core.cache import cache
-from django.core.files.storage import default_storage
 from django.db.models import Count, Q
 from django.db.models.functions import TruncDay, TruncMonth, TruncWeek
 from django.http import HttpRequest, HttpResponse, JsonResponse
@@ -31,7 +30,7 @@ from core.permissions import (
     page_permission_required_any,
 )
 from core.public_urls import build_public_absolute_url
-from core.sponsorship_invoices import invoice_storage_key
+from core.sponsorship_invoices import invoice_download_path
 from core.views_utils import (
     DataTablesOrder,
     _normalize_str,
@@ -355,7 +354,7 @@ def _serialize_membership_audit_log_row(log: MembershipLog) -> dict[str, object]
             "number": log.invoice_number,
             # The PDF lives under the organization's token, so it's unreachable once the org is deleted.
             "url": (
-                default_storage.url(invoice_storage_key(log.target_organization, log.invoice_number))
+                invoice_download_path(log.target_organization, log.invoice_number)
                 if log.target_organization is not None
                 else None
             ),
