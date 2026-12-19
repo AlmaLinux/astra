@@ -1,9 +1,15 @@
 import { computed, onBeforeUnmount, ref, type ComputedRef, type Ref } from "vue";
 
-import { getJson } from "../shared/http";
+import { errorMessage, getJson, HttpError } from "../shared/http";
 import type { MailProgress, MailProgressResponse } from "./types";
 
 const POLL_INTERVAL_MS = 1000;
+const MAX_BACKOFF_MS = 30_000;
+// With the backoff above, nine failures in a row span about 2.5 minutes, longer than the 2 minutes
+// after which the server itself reports an abandoned run as stalled (PROGRESS_STALE_SECONDS in
+// core/mail_progress.py).
+const MAX_CONSECUTIVE_FAILURES = 9;
+const LOST_CONTACT_MESSAGE = "Lost contact with the server. The delivery may still be running; check the sent emails before retrying.";
 
 export interface MailProgressTracker {
   progress: Ref<MailProgress | null>;
@@ -39,31 +45,54 @@ export function useMailProgress(progressApiUrl: string, onExpired: () => void): 
   const finished = computed(() => progress.value !== null && progress.value.state !== "running");
   const failed = computed(() => progress.value !== null && (progress.value.state === "failed" || progress.value.state === "stalled"));
 
+  let consecutiveFailures = 0;
+
   function schedulePoll(): void {
     if (finished.value) {
       return;
     }
-    pollTimer = window.setTimeout(poll, POLL_INTERVAL_MS);
+    // Back off while the server is unreachable (1 s, 2 s, 4 s ... capped).
+    const delay = Math.min(POLL_INTERVAL_MS * 2 ** consecutiveFailures, MAX_BACKOFF_MS);
+    pollTimer = window.setTimeout(poll, delay);
+  }
+
+  // Ends the wait without a server verdict: shown like a stalled run so the operator can leave
+  // the dialog. The run itself carries on server-side.
+  function giveUp(message: string): void {
+    if (progress.value !== null) {
+      progress.value = { ...progress.value, state: "stalled", message };
+    }
   }
 
   async function poll(): Promise<void> {
     try {
       const payload = await getJson<MailProgressResponse>(progressApiUrl);
+      consecutiveFailures = 0;
       if (payload.mail_progress == null) {
         // The progress record expired; the run is no longer observable.
         onExpired();
         return;
       }
       progress.value = payload.mail_progress;
-    } catch {
-      // A dropped poll is not fatal: keep polling, and the stalled state on the
-      // server side ends the wait if delivery really did stop.
+    } catch (error) {
+      // Access answers never recover by waiting (the session expired, the permission was revoked,
+      // the run is gone).
+      if (error instanceof HttpError && [401, 403, 404].includes(error.status)) {
+        giveUp(errorMessage(error, LOST_CONTACT_MESSAGE));
+        return;
+      }
+      consecutiveFailures += 1;
+      if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+        giveUp(LOST_CONTACT_MESSAGE);
+        return;
+      }
     }
     schedulePoll();
   }
 
   function track(initial: MailProgress): void {
     progress.value = initial;
+    consecutiveFailures = 0;
     schedulePoll();
   }
 

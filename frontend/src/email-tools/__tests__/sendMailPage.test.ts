@@ -479,6 +479,31 @@ describe("SendMailPage", () => {
     expect(wrapper.get("[data-mail-progress-counts]").text()).toContain("2 skipped");
   });
 
+  it("tells the operator why tracking stopped and lets them leave when polling is refused", async () => {
+    vi.useFakeTimers();
+    const running = {
+      state: "running" as const,
+      total: 1200, processed: 300, emailed: 298, skipped: 2, failures: 0, message: "", updated_at: 0,
+    };
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, mail_progress: running })))
+      .mockResolvedValue(new Response(JSON.stringify({ ok: false, error: "Permission denied." }), { status: 403 })));
+
+    try {
+      const wrapper = mount(SendMailForm, { props: { bootstrap, payload: initialPayload } });
+      await flushPromises();
+      expect(wrapper.get("[data-mail-progress-continue]").attributes("disabled")).toBeDefined();
+
+      await vi.advanceTimersByTimeAsync(1000);
+      await flushPromises();
+
+      expect(wrapper.get(".modal-body").text()).toContain("Permission denied.");
+      expect(wrapper.get("[data-mail-progress-continue]").attributes("disabled")).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("shows no progress dialog when the operator has no run in flight", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ok: true, mail_progress: null }), { status: 200 })));
 
