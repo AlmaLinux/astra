@@ -126,6 +126,34 @@ describe("ElectionVotePage", () => {
     expect(wrapper.find('#election-ranking-error').exists()).toBe(false);
   });
 
+  it.each([
+    ["has passed", "2026-04-10T10:00:00+00:00", true],
+    ["is still ahead", "2999-04-10T10:00:00+00:00", false],
+  ])("says voting is still open only when the end date %s", async (_label, endDatetime, shown) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({
+      election: {
+        id: 1,
+        name: "Board election",
+        start_datetime: "2026-04-01T10:00:00+00:00",
+        end_datetime: endDatetime,
+        can_submit_vote: true,
+        voter_votes: 2,
+      },
+      vote_weight_breakdown: [],
+      candidates: [{ id: 11, username: "alice", full_name: "Alice User" }],
+    }))));
+    const wrapper = mount(ElectionVotePage, { props: { bootstrap } });
+    await flushPromises();
+    await flushPromises();
+
+    const notice = wrapper.find("[data-election-deadline-passed]");
+    expect(notice.exists()).toBe(shown);
+    if (shown) {
+      expect(notice.text()).toContain("Voting was scheduled to end at 2026-04-10 10:00 UTC");
+      expect(notice.text()).toContain("is still open");
+    }
+  });
+
   it("names a candidate without a distinct full name by username only", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({
       election: {

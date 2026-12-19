@@ -43,6 +43,7 @@ const availableCandidates = computed(() =>
   candidates.value.filter((candidate) => !ranking.value.some((rankedCandidate) => rankedCandidate.id === candidate.id)),
 );
 const hasReceipt = computed(() => ballotHash.value !== "");
+const deadlinePassed = computed(() => election.value !== null && new Date(election.value.end_datetime) < new Date());
 const hasRankingInput = computed(() => ranking.value.length > 0 || rankingUsernameFallback.value.trim() !== "");
 
 // Why the ballot can't be submitted yet, or "" when it can.
@@ -218,6 +219,11 @@ onMounted(async () => {
                 Voting window: {{ formatUtcDateTime(election.start_datetime) }} → {{ formatUtcDateTime(election.end_datetime) }}
                 <br />
                 Note: Election administrators may extend the end date if quorum is not reached.
+              </div>
+              <!-- The API serves open elections only, and a manager closes them: the end date alone does not. -->
+              <div v-if="deadlinePassed" class="alert alert-warning" role="status" data-election-deadline-passed>
+                Voting was scheduled to end at {{ formatUtcDateTime(election.end_datetime) }} and is still open.
+                Ballots are accepted until an election administrator concludes the election.
               </div>
 
               <form id="election-vote-form" method="post" :action="props.bootstrap.submitApiUrl" :data-verify-url="props.bootstrap.verifyUrl" @submit.prevent="submitVote">
