@@ -893,15 +893,17 @@ def organization_edit_api(request: HttpRequest, organization_id: int) -> JsonRes
     actor_username = get_username(request)
     persisted_organization = updated_org
 
+    def persist_edited_organization(locked_organization: Organization) -> None:
+        # Copy only what the form changed: the loaded row may be stale, and a blind save would
+        # overwrite a concurrent representative change or claim.
+        for field_name in changed_fields:
+            if field_name == "representative":
+                continue
+            setattr(locked_organization, field_name, getattr(updated_org, field_name))
+        locked_organization.save()
+
     try:
         if "representative" in form.fields:
-            def persist_edited_organization(locked_organization: Organization) -> None:
-                for field_name in changed_fields:
-                    if field_name == "representative":
-                        continue
-                    setattr(locked_organization, field_name, getattr(updated_org, field_name))
-                locked_organization.save()
-
             persisted_organization = apply_organization_representative_transition(
                 organization_id=organization.pk,
                 new_representative=form.cleaned_data["representative"],
@@ -910,7 +912,11 @@ def organization_edit_api(request: HttpRequest, organization_id: int) -> JsonRes
                 persist_changes=persist_edited_organization,
             )
         else:
-            updated_org.save()
+            with transaction.atomic():
+                persisted_organization = Organization.objects.select_for_update().get(pk=organization.pk)
+                # The actor may have lost the representative role since the first check.
+                _require_organization_edit_access(request, persisted_organization)
+                persist_edited_organization(persisted_organization)
     except IntegrityError:
         form.add_error("representative", "That user is already the representative of another organization.")
         return form_errors_response(form)

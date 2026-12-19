@@ -8,6 +8,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 from django.urls import reverse
 
+from core.forms_organizations import OrganizationEditForm
 from core.freeipa.user import FreeIPAUser
 from core.membership import FreeIPARepresentativeSyncError, FreeIPARepresentativeSyncJournal
 from core.models import MembershipLog, MembershipRequest, MembershipType, Note, Organization
@@ -287,6 +288,40 @@ class OrganizationEditApiTests(OrganizationFormApiTestCase):
         self.assertEqual(self.organization.business_contact_email, "hello@almalinux.org")
         self.assertEqual(self.organization.billing_notes, "PO: 123\nAttn: Accounts payable")
         self.assertEqual(self.organization.representative, "bob")
+
+    def _edit_while_organization_changes(self, username: str, **concurrent_changes: str):
+        """Post an edit, applying *concurrent_changes* to the row between the view's load and its save."""
+        real_is_valid = OrganizationEditForm.is_valid
+
+        def is_valid_after_concurrent_write(form: OrganizationEditForm) -> bool:
+            Organization.objects.filter(pk=self.organization.pk).update(**concurrent_changes)
+            return real_is_valid(form)
+
+        login_as_freeipa(self.client, username)
+        with patch.object(OrganizationEditForm, "is_valid", autospec=True, side_effect=is_valid_after_concurrent_write):
+            return self._edit(self.organization, _valid_payload(name="Edited Name"))
+
+    def test_edit_without_representative_field_keeps_a_concurrent_claim(self) -> None:
+        self.organization.representative = ""
+        self.organization.claim_secret = "old-secret"
+        self.organization.save()
+        grant_permission("reviewer", ASTRA_ADD_MEMBERSHIP)
+
+        response = self._edit_while_organization_changes("reviewer", representative="carol", claim_secret="rotated")
+
+        self.assertEqual(response.status_code, 200)
+        self.organization.refresh_from_db()
+        self.assertEqual(self.organization.name, "Edited Name")
+        self.assertEqual(self.organization.representative, "carol")
+        self.assertEqual(self.organization.claim_secret, "rotated")
+
+    def test_edit_by_a_representative_who_was_just_replaced_changes_nothing(self) -> None:
+        response = self._edit_while_organization_changes("bob", representative="carol")
+
+        self.assertEqual(response.status_code, 404)
+        self.organization.refresh_from_db()
+        self.assertEqual(self.organization.name, "AlmaLinux")
+        self.assertEqual(self.organization.representative, "carol")
 
     def test_country_change_is_normalized_and_signalled(self) -> None:
         login_as_freeipa(self.client, "bob")
