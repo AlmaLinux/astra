@@ -3,6 +3,7 @@ import { computed, nextTick, ref, watch } from "vue";
 
 import { buildChatLink } from "../shared/chatLinks";
 import ConfirmModal from "../shared/components/ConfirmModal.vue";
+import ExternalLink from "../shared/components/ExternalLink.vue";
 import GuardedButton from "../shared/components/GuardedButton.vue";
 import RemoteSelect from "../shared/components/RemoteSelect.vue";
 import SearchInput from "../shared/components/SearchInput.vue";
@@ -525,7 +526,7 @@ function confirmModalBody(): string {
 
               <li v-if="groupInfo.fas_url" class="list-group-item d-flex justify-content-between align-items-center">
                 <strong class="profile-attr-label" title="URL"><i class="fas fa-link"></i> URL</strong>
-                <div class="profile-attr-value text-end"><a :href="groupInfo.fas_url" rel="noopener" target="_blank">{{ groupInfo.fas_url }}</a></div>
+                <div class="profile-attr-value text-end"><ExternalLink :url="groupInfo.fas_url" new-tab /></div>
               </li>
 
               <li v-if="groupInfo.fas_mailing_list" class="list-group-item d-flex justify-content-between align-items-center">
@@ -545,7 +546,7 @@ function confirmModalBody(): string {
 
               <li v-if="groupInfo.fas_discussion_url" class="list-group-item d-flex justify-content-between align-items-center">
                 <strong class="profile-attr-label" title="Discussion URL"><i class="far fa-comment-dots"></i> Discussion</strong>
-                <div class="profile-attr-value text-end"><a :href="groupInfo.fas_discussion_url" rel="noopener" target="_blank">{{ groupInfo.fas_discussion_url }}</a></div>
+                <div class="profile-attr-value text-end"><ExternalLink :url="groupInfo.fas_discussion_url" new-tab /></div>
               </li>
 
               <li v-if="groupInfo.required_agreements.length" class="list-group-item d-flex justify-content-between">

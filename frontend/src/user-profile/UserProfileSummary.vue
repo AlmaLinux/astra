@@ -2,6 +2,7 @@
 import { computed } from "vue";
 
 import { buildChatLink, type ChatLinkConfig } from "../shared/chatLinks";
+import { safeExternalHref } from "../shared/externalLinks";
 import type { UserProfileSummaryBootstrap } from "./types";
 
 const props = defineProps<{
@@ -37,37 +38,6 @@ function hostForUrl(url: string): string {
       return new URL(`https://${value}`).hostname.toLowerCase().replace(/\.$/, "");
     } catch {
       return "";
-    }
-  }
-}
-
-function safeExternalHref(url: string): string | null {
-  const value = String(url || "").trim();
-  if (!value) {
-    return null;
-  }
-
-  if (value.startsWith("//")) {
-    try {
-      const parsed = new URL(`https:${value}`);
-      return parsed.hostname ? `https:${value}` : null;
-    } catch {
-      return null;
-    }
-  }
-
-  try {
-    const parsed = new URL(value);
-    if ((parsed.protocol === "http:" || parsed.protocol === "https:") && parsed.hostname) {
-      return value;
-    }
-    return null;
-  } catch {
-    try {
-      const parsed = new URL(`https://${value}`);
-      return parsed.hostname ? `https://${value}` : null;
-    } catch {
-      return null;
     }
   }
 }

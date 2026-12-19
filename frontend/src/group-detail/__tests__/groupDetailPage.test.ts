@@ -184,6 +184,44 @@ describe("GroupDetailPage", () => {
     expect(wrapper.find('a[href="not a channel"]').exists()).toBe(false);
   });
 
+  it("shows non-http group URLs as text, never as links", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input) => {
+      const url = String(input);
+      if (url.includes("/info")) {
+        return new Response(
+          JSON.stringify({
+            group: {
+              cn: "infra",
+              description: "Infrastructure",
+              fas_url: "javascript:alert(1)",
+              fas_mailing_list: "",
+              fas_discussion_url: "data:text/html,hi",
+              fas_irc_channels: [],
+              member_count: 2,
+              is_member: true,
+              is_sponsor: true,
+              sponsor_groups: [],
+              required_agreements: [],
+              unsigned_usernames: [],
+            },
+          }),
+        );
+      }
+      if (url.includes("/leaders")) {
+        return new Response(JSON.stringify({ leaders: { items: [], pagination: { count: 0, page: 1, num_pages: 1, page_size: 30 } } }));
+      }
+      return new Response(JSON.stringify({ members: { q: "", items: [], pagination: { count: 0, page: 1, num_pages: 1, page_size: 30 } } }));
+    }));
+
+    const wrapper = mount(GroupDetailPage, { props: { bootstrap } });
+    await flushPromises();
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("javascript:alert(1)");
+    expect(wrapper.text()).toContain("data:text/html,hi");
+    expect(wrapper.findAll("a").filter((link) => /^(javascript|data):/.test(link.attributes("href") ?? ""))).toHaveLength(0);
+  });
+
   it("shows the recursive group member count in the header instead of the current direct-members page count", async () => {
     const fetchMock = vi.fn(async (input) => {
       const url = String(input);

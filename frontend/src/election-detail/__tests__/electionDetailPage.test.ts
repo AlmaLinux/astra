@@ -647,6 +647,44 @@ describe("ElectionDetailSummaryPage", () => {
     );
   });
 
+  it("shows a non-http election or candidate URL as text, never as a link", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input) === bootstrap.infoApiUrl) {
+        return new Response(JSON.stringify({ election: openElection({ url: "javascript:alert(1)" }) }));
+      }
+      return new Response(
+        JSON.stringify({
+          candidates: {
+            ...emptyCandidatesResponse.candidates,
+            items: [
+              {
+                id: 1,
+                username: "alice",
+                full_name: "Alice Example",
+                avatar_url: "",
+                description: "",
+                url: "javascript:alert(2)",
+                nominated_by: "bob",
+                nominator_kind: "user",
+                nominator_name: "Bob Example",
+              },
+            ],
+          },
+        }),
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const wrapper = mount(ElectionDetailSummaryPage, { props: { bootstrap } });
+    await flushPromises();
+    await flushPromises();
+
+    // The candidate list is teleported into the page shell, outside the wrapper.
+    expect(wrapper.text()).toContain("javascript:alert(1)");
+    expect(document.body.textContent).toContain("javascript:alert(2)");
+    expect(document.querySelectorAll('a[href^="javascript:"]')).toHaveLength(0);
+  });
+
   it("loads the election once for the summary and the actions", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       if (String(input) === bootstrap.infoApiUrl) {

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from "vue";
 
+import ExternalLink from "../shared/components/ExternalLink.vue";
 import { postForm } from "../shared/http";
 import { organizationDetailUrl } from "../shared/urlTemplates";
 import type { OrganizationClaimBootstrap, OrganizationClaimResponse, OrganizationClaimState } from "./types";
@@ -63,7 +64,7 @@ async function claim(): Promise<void> {
 
                 <dt class="col-sm-4">Website</dt>
                 <dd class="col-sm-8">
-                  <a v-if="bootstrap.organizationWebsite" :href="bootstrap.organizationWebsite" rel="noopener noreferrer">{{ bootstrap.organizationWebsite }}</a>
+                  <ExternalLink v-if="bootstrap.organizationWebsite" :url="bootstrap.organizationWebsite" />
                   <template v-else>Not provided.</template>
                 </dd>
 

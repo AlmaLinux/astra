@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from "vue";
 
 import ConfirmModal from "../shared/components/ConfirmModal.vue";
+import ExternalLink from "../shared/components/ExternalLink.vue";
 import MembershipCard from "../shared/components/MembershipCard.vue";
 import MembershipEntryItem, {
   type MembershipEntryManagement,
@@ -207,7 +208,7 @@ onMounted(async () => {
               <div>
                 <div class="h4 mb-1">{{ payload.organization.name }}</div>
                 <div v-if="payload.organization.website" class="text-muted small">
-                  <a :href="payload.organization.website" rel="noopener noreferrer">{{ payload.organization.website }}</a>
+                  <ExternalLink :url="payload.organization.website" />
                 </div>
               </div>
             </div>
@@ -278,7 +279,7 @@ onMounted(async () => {
                     </div>
 
                     <div v-if="payload.organization.website" class="small">
-                      <a :href="payload.organization.website" rel="noopener noreferrer">{{ payload.organization.website }}</a>
+                      <ExternalLink :url="payload.organization.website" />
                     </div>
                     <div v-else class="text-muted">Not provided.</div>
                   </div>

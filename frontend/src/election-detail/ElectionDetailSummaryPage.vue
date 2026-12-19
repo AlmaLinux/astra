@@ -4,6 +4,7 @@ import { nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { electionStatusLabel } from "../elections/types";
 import { getChartConstructor } from "../shared/browserGlobals";
 import { seriesColor } from "../shared/chartPalette";
+import ExternalLink from "../shared/components/ExternalLink.vue";
 import UserNameLink from "../shared/components/UserNameLink.vue";
 import { useLatestRequest } from "../shared/composables/useLatestRequest";
 import { shiftIsoDay } from "../shared/dateFormatting";
@@ -248,7 +249,7 @@ onBeforeUnmount(() => {
             <p v-if="election.description">{{ election.description }}</p>
 
             <p v-if="election.url" class="mb-2">
-              <a :href="election.url" target="_blank" rel="noopener noreferrer">{{ election.url }}</a>
+              <ExternalLink :url="election.url" new-tab />
             </p>
           </div>
         </div>
@@ -349,7 +350,7 @@ onBeforeUnmount(() => {
                       </p>
 
                       <p v-if="candidate.url" class="mb-2">
-                        <a :href="candidate.url" target="_blank" rel="noopener noreferrer">{{ candidate.url }}</a>
+                        <ExternalLink :url="candidate.url" new-tab />
                       </p>
 
                       <hr class="candidate-card-divider" />
