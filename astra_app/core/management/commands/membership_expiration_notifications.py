@@ -9,6 +9,7 @@ from django.utils import timezone
 
 from core import signals as astra_signals
 from core.freeipa.user import FreeIPAUser
+from core.logging_extras import current_exception_log_fields
 from core.membership import get_expiring_memberships, memberships_with_open_request
 from core.membership_notifications import (
     log_membership_notification_outcome,
@@ -52,6 +53,7 @@ class Command(BaseCommand):
 
         queued = 0
         skipped = 0
+        failed = 0
         due_memberships: list[tuple[Membership, int]] = []
         for membership in expiring_memberships:
             days_until = (membership.expires_at.astimezone(datetime.UTC).date() - today_utc).days
@@ -71,7 +73,16 @@ class Command(BaseCommand):
                 continue
 
             template = settings.MEMBERSHIP_EXPIRING_SOON_EMAIL_TEMPLATE_NAME
-            fu = FreeIPAUser.get(membership.target_username, respect_privacy=False)
+            try:
+                fu = FreeIPAUser.get(membership.target_username, respect_privacy=False)
+            except Exception:
+                failed += 1
+                logger.exception(
+                    "membership_expiration_notifications: FreeIPA lookup failed user=%s",
+                    membership.target_username,
+                    extra=current_exception_log_fields(),
+                )
+                continue
             if fu is None or not fu.email:
                 continue
 
@@ -126,7 +137,7 @@ class Command(BaseCommand):
                     sponsor_notified=True,
                 )
 
-        summary = f"Queued {queued} email(s); skipped {skipped}."
+        summary = f"Queued {queued} email(s); skipped {skipped}; failed {failed}."
         if dry_run:
             logger.info("[dry-run] %s", summary)
         else:

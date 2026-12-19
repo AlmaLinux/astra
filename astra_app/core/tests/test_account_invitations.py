@@ -1,9 +1,10 @@
 import datetime
 import importlib
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.parse import quote
 
+import requests
 from django.conf import settings
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
@@ -18,6 +19,7 @@ from core.account_invitations import (
     _build_invitation_email_context,
     find_account_invitation_matches,
     parse_invitation_csv,
+    refresh_accepted_invitations,
 )
 from core.freeipa.user import FreeIPAEmailIndex, FreeIPAUser
 from core.models import AccountInvitation, AccountInvitationSend, FreeIPAPermissionGrant, Organization
@@ -63,6 +65,24 @@ class AccountInvitationFreeIPAServiceTests(TestCase):
             usernames = find_account_invitation_matches("team@example.com")
 
         self.assertEqual(usernames, ["alice", "bob"])
+
+    def test_accepted_invitation_stays_accepted_when_the_freeipa_lookup_fails(self) -> None:
+        invitation = AccountInvitation.objects.create(
+            email="claimed@example.com",
+            invited_by_username="committee",
+            accepted_at=timezone.now(),
+            freeipa_matched_usernames=["claimeduser"],
+        )
+        client = Mock()
+        client.user_show.side_effect = requests.exceptions.Timeout("read timed out")
+        client.user_find.side_effect = requests.exceptions.Timeout("read timed out")
+
+        with patch("core.freeipa.user.FreeIPAUser.get_client", autospec=True, return_value=client):
+            refresh_accepted_invitations(accepted=[invitation], now=timezone.now())
+
+        invitation.refresh_from_db()
+        self.assertIsNotNone(invitation.accepted_at)
+        self.assertEqual(invitation.freeipa_matched_usernames, ["claimeduser"])
 
     def test_parse_invitation_csv_supports_cr_separated_rows_with_multiline_notes(self) -> None:
         rows = parse_invitation_csv(

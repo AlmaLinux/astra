@@ -8,6 +8,7 @@ from django.utils import timezone
 
 from core import signals as astra_signals
 from core.freeipa.user import FreeIPAUser
+from core.logging_extras import current_exception_log_fields
 from core.membership import FreeIPAMissingUserPolicy, revoke_membership_group_access
 from core.membership_notifications import (
     log_membership_notification_outcome,
@@ -84,12 +85,24 @@ class Command(BaseCommand):
                 )
                 continue
 
-            fu = FreeIPAUser.get(membership.target_username, respect_privacy=False)
             logger.info(
                 "membership_expired_cleanup: processing expired membership user=%s membership_type=%s",
                 membership.target_username,
                 membership.membership_type_id,
             )
+            try:
+                fu = FreeIPAUser.get(membership.target_username, respect_privacy=False)
+            except Exception:
+                # Not knowing whether the user exists must never end the membership: keep the row so the
+                # next run retries, instead of leaving the user in the group with no membership record.
+                failed += 1
+                logger.exception(
+                    "membership_expired_cleanup_failure user=%s membership_type=%s reason=freeipa_lookup_failed",
+                    membership.target_username,
+                    membership.membership_type_id,
+                    extra=current_exception_log_fields(),
+                )
+                continue
             if fu is None:
                 logger.debug(
                     "membership_expired_cleanup_freeipa_user_missing user=%s membership_type=%s group_cn=%s",
@@ -193,8 +206,10 @@ class Command(BaseCommand):
                 rep_username,
             )
 
-            rep = FreeIPAUser.get(rep_username, respect_privacy=False) if group_cn and rep_username else None
             if dry_run:
+                # A lookup error here ends the dry run with a traceback, which tells the operator FreeIPA is down;
+                # real runs go through revoke_membership_group_access, which reports it as a failed cleanup.
+                rep = FreeIPAUser.get(rep_username, respect_privacy=False) if group_cn and rep_username else None
                 # The same outcome as the treat_as_error policy below: a representative
                 # missing from FreeIPA blocks the cleanup.
                 removal_failed = bool(group_cn and rep_username and rep is None)

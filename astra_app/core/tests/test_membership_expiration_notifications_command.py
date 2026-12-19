@@ -2,6 +2,7 @@
 import datetime
 from unittest.mock import Mock, patch
 
+import requests
 from django.conf import settings
 from django.core.management import call_command
 from django.test import TestCase
@@ -125,6 +126,52 @@ class MembershipExpirationNotificationsCommandTests(TestCase):
         self.assertIn("last_name", ctx)
         self.assertIn("full_name", ctx)
         self.assertNotIn("displayname", ctx)
+
+    def test_command_continues_with_the_next_member_when_a_freeipa_lookup_fails(self) -> None:
+        MembershipType.objects.update_or_create(
+            code="individual",
+            defaults={
+                "name": "Individual",
+                "group_cn": "almalinux-individual",
+                "category_id": "individual",
+                "sort_order": 0,
+                "enabled": True,
+            },
+        )
+        frozen_now = datetime.datetime(2026, 1, 1, 12, tzinfo=datetime.UTC)
+        bob = FreeIPAUser("bob", {"uid": ["bob"], "givenname": ["Bob"], "sn": ["User"], "mail": ["bob@example.com"]})
+
+        def fake_get(username: str, **_kwargs: object) -> FreeIPAUser:
+            if username == "alice":
+                raise requests.exceptions.Timeout("read timed out")
+            return bob
+
+        with patch("django.utils.timezone.now", return_value=frozen_now):
+            expires_on_utc = timezone.now().astimezone(datetime.UTC).date() + datetime.timedelta(
+                days=settings.MEMBERSHIP_EXPIRING_SOON_DAYS // 2
+            )
+            for username in ("alice", "bob"):
+                self._create_membership_log_with_side_effects(
+                    actor_username="reviewer",
+                    target_username=username,
+                    membership_type_id="individual",
+                    action=MembershipLog.Action.approved,
+                    expires_at=datetime.datetime.combine(expires_on_utc, datetime.time(23, 59, 59), tzinfo=datetime.UTC),
+                )
+
+            with (
+                patch("core.freeipa.user.FreeIPAUser.get", side_effect=fake_get),
+                self.assertLogs("core.management.commands.membership_expiration_notifications", level="INFO") as logs,
+            ):
+                call_command("membership_expiration_notifications")
+
+        from post_office.models import Email
+
+        self.assertTrue(Email.objects.filter(to="bob@example.com").exists())
+        self.assertTrue(
+            any("failed 1." in line for line in logs.output),
+            f"Expected the failed lookup in the summary, got: {logs.output}",
+        )
 
     def test_dry_run_does_not_queue_expiring_soon_email(self) -> None:
         MembershipType.objects.update_or_create(

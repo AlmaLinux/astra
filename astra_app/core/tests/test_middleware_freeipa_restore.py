@@ -1,8 +1,9 @@
 
 import re
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+import requests
 from django.contrib.auth.models import AnonymousUser
 from django.contrib.sessions.middleware import SessionMiddleware
 from django.core.cache import cache
@@ -117,6 +118,19 @@ class FreeIPAMiddlewareRestoreTests(TestCase):
         self._login_session(request, "alice")
 
         with patch("core.middleware.FreeIPAUser.get", autospec=True, side_effect=FreeIPAUnavailableError("down")):
+            user = FreeIPAAuthenticationMiddleware(lambda req: req.user)(request)
+
+        self.assertIsInstance(user, DegradedFreeIPAUser)
+        self.assertEqual(request.session[SESSION_USERNAME_KEY], "alice")
+
+    def test_user_lookup_timeout_keeps_degraded_user_instead_of_logging_the_user_out(self):
+        request = self._add_session(RequestFactory().get("/"))
+        self._login_session(request, "alice")
+        client = Mock()
+        client.user_show.side_effect = requests.exceptions.Timeout("read timed out")
+        client.user_find.side_effect = requests.exceptions.Timeout("read timed out")
+
+        with patch("core.freeipa.user.FreeIPAUser.get_client", autospec=True, return_value=client):
             user = FreeIPAAuthenticationMiddleware(lambda req: req.user)(request)
 
         self.assertIsInstance(user, DegradedFreeIPAUser)

@@ -2,6 +2,7 @@
 import datetime
 from unittest.mock import Mock, patch
 
+import requests
 from django.conf import settings
 from django.core.management import call_command
 from django.test import TestCase
@@ -224,6 +225,53 @@ class MembershipExpiredCleanupCommandTests(TestCase):
         self.assertTrue(
             any("Removed 1 membership(s)" in line for line in logs.output),
             f"Expected a cleanup summary log, got: {logs.output}",
+        )
+
+    def test_command_keeps_row_and_counts_failure_when_freeipa_lookup_fails(self) -> None:
+        MembershipType.objects.update_or_create(
+            code="individual",
+            defaults={
+                "name": "Individual",
+                "group_cn": "almalinux-individual",
+                "category_id": "individual",
+                "sort_order": 0,
+                "enabled": True,
+            },
+        )
+        frozen_now = datetime.datetime(2026, 1, 1, 12, tzinfo=datetime.UTC)
+        with patch("django.utils.timezone.now", return_value=frozen_now):
+            for username in ("alice", "bob"):
+                self._create_membership_log_with_side_effects(
+                    actor_username="reviewer",
+                    target_username=username,
+                    membership_type_id="individual",
+                    action=MembershipLog.Action.approved,
+                    expires_at=timezone.now() - datetime.timedelta(days=1),
+                )
+
+        # A timeout on one member must not delete their row, and must not stop the run for the next one.
+        bob = FreeIPAUser("bob", {"uid": ["bob"], "mail": ["bob@example.com"], "fasTimezone": ["UTC"]})
+
+        def fake_get(username: str, **_kwargs: object) -> FreeIPAUser:
+            if username == "alice":
+                raise requests.exceptions.Timeout("read timed out")
+            return bob
+
+        with (
+            patch("core.freeipa.user.FreeIPAUser.get", side_effect=fake_get),
+            patch(
+                "core.management.commands.membership_expired_cleanup.revoke_membership_group_access",
+                return_value=True,
+            ),
+            self.assertLogs("core.management.commands.membership_expired_cleanup", level="INFO") as logs,
+        ):
+            call_command("membership_expired_cleanup")
+
+        self.assertTrue(Membership.objects.filter(target_username="alice", membership_type_id="individual").exists())
+        self.assertFalse(Membership.objects.filter(target_username="bob", membership_type_id="individual").exists())
+        self.assertTrue(
+            any("Removed 1 membership(s)" in line and "failed 1." in line for line in logs.output),
+            f"Expected one removal and one failure in the summary, got: {logs.output}",
         )
 
     def test_command_skips_user_cleanup_when_same_category_request_is_pending(self) -> None:

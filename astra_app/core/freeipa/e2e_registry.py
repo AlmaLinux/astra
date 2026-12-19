@@ -439,7 +439,8 @@ class E2EFreeIPAClient:
     def user_show(self, username: str, **kwargs: object) -> dict[str, object]:
         user = _registry_user(username)
         if user is None:
-            raise exceptions.BadRequest("user not found")
+            # Real FreeIPA answers a missing user with NotFound; FreeIPAUser.get relies on that to tell it from a failure.
+            raise exceptions.NotFound("user not found")
         return {"result": user}
 
     def user_find(self, **kwargs: object) -> dict[str, object]:

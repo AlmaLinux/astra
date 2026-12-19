@@ -252,20 +252,15 @@ class FreeIPAGroup(_FreeIPAClientMixin):
         if cached_data is not None:
             return cls(cn, cached_data)
 
-        try:
-            result = _with_freeipa_service_client_retry(
-                cls.get_client,
-                lambda client: client.group_find(o_cn=cn, o_all=True, o_no_members=False),
-            )
-            if result['count'] > 0:
-                group_data = result['result'][0]
-                cache.set(cache_key, group_data)
-                return cls(cn, group_data)
-        except Exception as e:
-            logger.exception(
-                f"Failed to get group cn={cn}: {e}",
-                extra=current_exception_log_fields(),
-            )
+        # Failures propagate (the retry helper logs them): only an empty result means the group is missing.
+        result = _with_freeipa_service_client_retry(
+            cls.get_client,
+            lambda client: client.group_find(o_cn=cn, o_all=True, o_no_members=False),
+        )
+        if result['count'] > 0:
+            group_data = result['result'][0]
+            cache.set(cache_key, group_data)
+            return cls(cn, group_data)
         return None
 
     @classmethod

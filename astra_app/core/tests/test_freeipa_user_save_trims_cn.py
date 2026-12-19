@@ -20,6 +20,9 @@ class FreeIPAUserSaveTrimsCnTests(TestCase):
                 captured.update(updates)
                 return {"result": {"uid": ["sej7278"]}}
 
+            def user_show(self, _username: str, **_kwargs: object) -> dict[str, object]:
+                return {"result": {"uid": ["sej7278"]}}
+
         def _fake_retry(_get_client, fn):
             return fn(_FakeClient())
 

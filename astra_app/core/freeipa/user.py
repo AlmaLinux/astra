@@ -352,35 +352,22 @@ class FreeIPAUser(_FreeIPAClientMixin):
 
         Prefer user_show (returns full attribute set including custom schema
         like Fedora's FAS fields). Fallback to user_find if needed.
+
+        Returns None only when FreeIPA says the user does not exist; any other failure (timeout,
+        5xx, malformed reply) propagates so callers cannot mistake an outage for a missing user.
         """
         # FreeIPA treats an empty option as absent, so user_find(o_uid="") could return an arbitrary user.
         if not username:
             return None
 
-        def _try(label: str, fn):
-            try:
-                return fn()
-            except exceptions.Unauthorized:
-                raise
-            except TypeError:
-                raise
-            except exceptions.FreeIPAError as e:
-                logger.debug("FreeIPA call failed label=%s username=%s error=%s", label, username, e)
-                return None
-            except Exception:
-                logger.exception(
-                    "FreeIPA call failed (unexpected) label=%s username=%s",
-                    label,
-                    username,
-                    extra=current_exception_log_fields(),
-                )
-                return None
+        try:
+            res = client.user_show(username, o_all=True, o_no_members=False)
+            if res and 'result' in res:
+                return res['result']
+        except exceptions.NotFound:
+            logger.debug("FreeIPA user_show found no user username=%s", username)
 
-        res = _try("user_show(username)", lambda: client.user_show(username, o_all=True, o_no_members=False))
-        if res and 'result' in res:
-            return res['result']
-
-        res = _try("user_find(o_uid=...)", lambda: client.user_find(o_uid=username, o_all=True, o_no_members=False))
+        res = client.user_find(o_uid=username, o_all=True, o_no_members=False)
         if res and res.get('count', 0) > 0:
             return res['result'][0]
         return None
