@@ -289,6 +289,39 @@ class OrganizationEditApiTests(OrganizationFormApiTestCase):
         self.assertEqual(self.organization.billing_notes, "PO: 123\nAttn: Accounts payable")
         self.assertEqual(self.organization.representative, "bob")
 
+    def test_committee_edit_without_a_representative_key_keeps_the_representative(self) -> None:
+        grant_permission("reviewer", ASTRA_CHANGE_MEMBERSHIP)
+        login_as_freeipa(self.client, "reviewer")
+
+        with patch("core.organization_representative_transition.sync_organization_representative_groups") as sync_mock:
+            response = self._edit(self.organization, _valid_payload(name="Renamed"))
+
+        self.assertEqual(response.status_code, 200)
+        self.organization.refresh_from_db()
+        self.assertEqual(self.organization.name, "Renamed")
+        self.assertEqual(self.organization.representative, "bob")
+        sync_mock.assert_not_called()
+
+    def test_changing_the_representative_retires_an_old_claim_link(self) -> None:
+        from core.organization_claim import make_organization_claim_token
+
+        grant_permission("reviewer", ASTRA_CHANGE_MEMBERSHIP)
+        unclaimed = Organization.objects.create(name="Unclaimed Org", business_contact_email="c@example.com")
+        token = make_organization_claim_token(unclaimed)
+        login_as_freeipa(self.client, "reviewer")
+        for representative in ("carol", ""):
+            response = self._edit(unclaimed, {**_valid_payload(name="Unclaimed Org"), "representative": representative})
+            self.assertEqual(response.status_code, 200)
+        unclaimed.refresh_from_db()
+        self.assertEqual(unclaimed.status, Organization.Status.unclaimed)
+
+        login_as_freeipa(self.client, "alice")
+        with patch("core.views_organizations.block_action_without_country_code", return_value=None):
+            response = self.client.post(reverse("api-organization-claim", args=[token]))
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json(), {"ok": False, "state": "invalid"})
+
     def _edit_while_organization_changes(self, username: str, **concurrent_changes: str):
         """Post an edit, applying *concurrent_changes* to the row between the view's load and its save."""
         real_is_valid = OrganizationEditForm.is_valid

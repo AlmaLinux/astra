@@ -116,8 +116,9 @@ class OrganizationEditForm(StyledModelForm):
             }
         )
 
-        if not self.can_select_representatives:
-            # Representative is defaulted to the creator; only membership admins can change.
+        if not self.can_select_representatives or (self.instance.pk and self.is_bound and "representative" not in self.data):
+            # Representative is defaulted to the creator; only membership admins can change. An edit
+            # that doesn't post the key (a partial post) keeps it rather than clearing it.
             del self.fields["representative"]
         else:
             # Not a model field, so ModelForm doesn't take its initial value from the instance.

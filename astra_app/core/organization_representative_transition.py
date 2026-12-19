@@ -1,4 +1,5 @@
 import logging
+import secrets
 from collections.abc import Callable
 
 from django.db import transaction
@@ -96,6 +97,10 @@ def apply_organization_representative_transition(
             changed = old_representative != new_representative
 
             locked_organization.representative = new_representative
+            if changed:
+                # Retires any claim link emailed earlier, which would otherwise work again if the
+                # representative is later cleared.
+                locked_organization.claim_secret = secrets.token_urlsafe(32)
 
             if changed and had_active_groups:
                 try:

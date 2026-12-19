@@ -1,5 +1,4 @@
 import logging
-import secrets
 from collections.abc import Collection
 from functools import partial
 
@@ -212,11 +211,10 @@ def organization_claim_api(request: HttpRequest, token: str) -> JsonResponse:
             if locked_organization.claim_secret != claim_secret:
                 return JsonResponse({"ok": False, "state": "invalid"}, status=400)
 
-            rotated_claim_secret = secrets.token_urlsafe(32)
             accepted_invitation_ids: list[int] = []
 
             def persist_claimed_organization(transition_organization: Organization) -> None:
-                transition_organization.claim_secret = rotated_claim_secret
+                # The transition has already rotated the claim secret.
                 transition_organization.save()
 
                 pending_invitations = AccountInvitation.objects.filter(
