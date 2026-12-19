@@ -2,9 +2,11 @@
 import { computed, nextTick, onBeforeUnmount, ref } from "vue";
 
 import {
+  auditEventBody,
   auditEventIcon,
   auditEventTitle,
   auditJumpLinks,
+  rekorEntryUrl,
   type ElectionAuditBootstrap,
   type ElectionAuditItem,
   type ElectionAuditLogResponse,
@@ -258,12 +260,16 @@ onBeforeUnmount(() => {
               <dt class="col-sm-5">Votes cast</dt>
               <dd class="col-sm-7">{{ summary?.votes_cast ?? 0 }}</dd>
               <dt class="col-sm-5">Counting method</dt>
-              <dd class="col-sm-7">{{ bootstrap.algorithmName || "Unknown" }}</dd>
+              <dd class="col-sm-7">{{ bootstrap.algorithmName }}</dd>
               <dt class="col-sm-5">Algorithm version</dt>
-              <dd class="col-sm-7">{{ bootstrap.algorithmVersion || "1.0" }}</dd>
+              <dd class="col-sm-7">{{ bootstrap.algorithmVersion }}</dd>
+              <template v-if="bootstrap.algorithmTieTolerance">
+                <dt class="col-sm-5">Tie tolerance</dt>
+                <dd class="col-sm-7">{{ bootstrap.algorithmTieTolerance }}</dd>
+              </template>
               <dt class="col-sm-5">Specification</dt>
-              <dd class="col-sm-7"><a :href="bootstrap.algorithmUrl">Election algorithm</a></dd>
-              <dt class="col-sm-5">Quota (final)</dt>
+              <dd class="col-sm-7"><a :href="bootstrap.algorithmUrl">Election algorithm, version {{ bootstrap.algorithmVersion }}</a></dd>
+              <dt class="col-sm-5" title="The quota is recalculated at every step; this is the last one.">Quota (final)</dt>
               <dd class="col-sm-7">{{ formatNumber4(summary?.quota) }}</dd>
             </dl>
 
@@ -325,6 +331,7 @@ onBeforeUnmount(() => {
                     <h3 class="timeline-header">{{ auditEventTitle(item) }}</h3>
                     <div class="timeline-body">
                       <template v-if="item.event_type === 'tally_round'">
+                        <p v-if="payloadValue(item, 'quota')" class="mb-2"><strong>Quota at this step:</strong> {{ formatNumber4(payloadValue(item, "quota")) }}</p>
                         <p v-if="item.summary_text" class="mb-2">
                           <template v-for="(line, lineIndex) in textLines(item.summary_text)" :key="`summary-${lineIndex}`">
                             {{ line }}<br v-if="lineIndex < textLines(item.summary_text).length - 1">
@@ -362,8 +369,20 @@ onBeforeUnmount(() => {
                           <code class="ms-2" :title="payloadValue(item, 'genesis_chain_hash')">{{ shortHash(payloadValue(item, "genesis_chain_hash")) }}</code>
                           <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-1 ms-2 js-copy-hash" :data-hash="payloadValue(item, 'genesis_chain_hash')" aria-label="Copy genesis chain head" title="Copy genesis chain head" @click="copyText(payloadValue(item, 'genesis_chain_hash'))"><i class="fas fa-copy" aria-hidden="true"></i></button>
                         </p>
+                        <dl v-if="payloadValue(item, 'config_manifest_sha256')" class="row mb-2">
+                          <dt class="col-sm-5">Chain version</dt>
+                          <dd class="col-sm-7">{{ payloadValue(item, "chain_version") }}</dd>
+                          <dt class="col-sm-5">Configuration digest</dt>
+                          <dd class="col-sm-7">
+                            <code :title="payloadValue(item, 'config_manifest_sha256')">{{ shortHash(payloadValue(item, "config_manifest_sha256")) }}</code>
+                            <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-1 ms-2 js-copy-hash" :data-hash="payloadValue(item, 'config_manifest_sha256')" aria-label="Copy configuration digest" title="Copy configuration digest" @click="copyText(payloadValue(item, 'config_manifest_sha256'))"><i class="fas fa-copy" aria-hidden="true"></i></button>
+                          </dd>
+                          <dt class="col-sm-5">Seats / quorum</dt>
+                          <dd class="col-sm-7">{{ payloadValue(item, "number_of_seats") }} / {{ payloadValue(item, "quorum") }}%</dd>
+                        </dl>
                         <template v-if="payloadCandidates(item).length > 0">
-                          <p class="mb-1"><strong>Candidates (tie-break order):</strong></p>
+                          <p class="mb-1"><strong>Candidates and tie-break identifiers:</strong></p>
+                          <p class="text-muted mb-1" style="font-size:0.85em;">Used only when a tie remains after the other tie-break rules: the higher identifier is elected first, the lower one is eliminated first.</p>
                           <table class="table table-sm table-borderless mb-2" style="font-size:0.85em;">
                             <thead><tr><th>Username</th><th>ID</th><th>Tie-break UUID</th></tr></thead>
                             <tbody>
@@ -375,6 +394,14 @@ onBeforeUnmount(() => {
                             </tbody>
                           </table>
                         </template>
+                      </template>
+
+                      <template v-else-if="item.event_type === 'chain_head_checkpoint'">
+                        <p class="mb-2">
+                          <strong>Chain head at {{ formatTime(item.timestamp) }} UTC:</strong>
+                          <code class="ms-2" :title="payloadValue(item, 'chain_head')">{{ shortHash(payloadValue(item, "chain_head")) }}</code>
+                          <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-1 ms-2 js-copy-hash" :data-hash="payloadValue(item, 'chain_head')" aria-label="Copy chain head" title="Copy chain head" @click="copyText(payloadValue(item, 'chain_head'))"><i class="fas fa-copy" aria-hidden="true"></i></button>
+                        </p>
                       </template>
 
                       <template v-else-if="item.event_type === 'election_closed'">
@@ -423,6 +450,7 @@ onBeforeUnmount(() => {
                       </template>
 
                       <template v-else>
+                        <p v-if="auditEventBody(item)" class="mb-2">{{ auditEventBody(item) }}</p>
                         <p v-if="item.summary_text" class="mb-2">
                           <template v-for="(line, lineIndex) in textLines(item.summary_text)" :key="`summary-${lineIndex}`">
                             {{ line }}<br v-if="lineIndex < textLines(item.summary_text).length - 1">
@@ -472,6 +500,14 @@ onBeforeUnmount(() => {
                           {{ winner.full_name }} (<a :href="userProfileUrl(winner.username)">{{ winner.username }}</a>)
                         </li>
                       </ul>
+                      <p v-if="item.rekor" class="mb-0 mt-2 text-muted" data-rekor-status>
+                        <template v-if="item.rekor.is_recorded">
+                          Recorded in Rekor<template v-if="item.rekor.integrated_time"> on {{ formatUtcDate(item.rekor.integrated_time) }}</template><template v-if="item.rekor.log_index !== null && item.rekor.log_index !== undefined">, entry
+                            <a v-if="rekorEntryUrl(item.rekor)" :href="rekorEntryUrl(item.rekor)" target="_blank" rel="noopener noreferrer">{{ item.rekor.log_index }}</a>
+                            <template v-else>{{ item.rekor.log_index }}</template></template>.
+                        </template>
+                        <template v-else>Not yet recorded in Rekor.</template>
+                      </p>
                     </div>
                   </div>
                   </div>

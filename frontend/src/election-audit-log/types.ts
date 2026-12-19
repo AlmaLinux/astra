@@ -16,6 +16,8 @@ export interface ElectionAuditBootstrap {
   numberOfSeats: number;
   algorithmName: string;
   algorithmVersion: string;
+  // "" when the rules have no tie tolerance (results counted with version 1.0).
+  algorithmTieTolerance: string;
 }
 
 export interface ElectionAuditRoundRow {
@@ -28,6 +30,14 @@ export interface ElectionAuditRoundRow {
   is_eliminated: boolean;
 }
 
+export interface ElectionAuditRekor {
+  is_recorded: boolean;
+  log_id?: string;
+  endpoint?: string | null;
+  log_index?: number | null;
+  integrated_time?: string | null;
+}
+
 export interface ElectionAuditItem {
   timestamp: string | null;
   event_type: string;
@@ -38,6 +48,8 @@ export interface ElectionAuditItem {
   audit_text?: string;
   round_rows?: ElectionAuditRoundRow[];
   elected_users?: UserSummary[];
+  // Present for the event types that are attested to Rekor.
+  rekor?: ElectionAuditRekor;
 }
 
 export interface ElectionAuditLogResponse {
@@ -58,7 +70,48 @@ const EVENT_PRESENTATION: Record<string, { title: string; icon: string }> = {
   election_anonymized: { title: "Election anonymized", icon: "fas fa-user-secret text-bg-dark" },
   tally_round: { title: "Tally round", icon: "fas fa-calculator text-bg-info" },
   tally_completed: { title: "Tally completed", icon: "fas fa-flag-checkered text-bg-success" },
+  rekor_attestation_disabled: { title: "Not recorded in the public log", icon: "fas fa-unlink text-bg-warning" },
+  rekor_attestation_failed: { title: "Public log attempt failed", icon: "fas fa-exclamation-triangle text-bg-warning" },
+  election_credentials_delivered: { title: "Credential emails delivered", icon: "fas fa-envelope text-bg-secondary" },
+  election_auto_start_failed: { title: "Automatic start refused", icon: "fas fa-exclamation-triangle text-bg-danger" },
+  election_auto_end_deferred_quorum: {
+    title: "Automatic end deferred: quorum not met",
+    icon: "fas fa-hourglass-half text-bg-warning",
+  },
+  election_close_failed: { title: "Close failed", icon: "fas fa-exclamation-triangle text-bg-danger" },
+  tally_failed: { title: "Tally failed", icon: "fas fa-exclamation-triangle text-bg-danger" },
+  election_hidden: { title: "Election hidden from users", icon: "fas fa-eye-slash text-bg-dark" },
 };
+
+// One-line explanations of the events that carry no data of their own, or whose data is a few counts.
+const REKOR_NOTE_ENTRY = "Download the audit log (JSON) to see which entries are recorded.";
+
+/** The sentence a simple event shows in the timeline, or "" when the event has a body of its own. */
+export function auditEventBody(item: ElectionAuditItem): string {
+  const payload = item.payload;
+  switch (item.event_type) {
+    case "rekor_attestation_disabled":
+      return "Recording to the public transparency log (Rekor) was not configured when this election started. Its audit log and ballots can be checked against each other, but not against an independent record.";
+    case "rekor_attestation_failed":
+      return `An attempt to record an entry in the public transparency log (Rekor) failed. Astra retries every hour. ${REKOR_NOTE_ENTRY}`;
+    case "election_credentials_delivered":
+      return `${payload.eligible_voters} eligible voters, ${payload.emailed} emailed, ${payload.skipped} skipped, ${payload.failures} failed.`;
+    case "election_auto_start_failed":
+      return String(payload.reason ?? "");
+    case "election_auto_end_deferred_quorum":
+      return `The scheduled end passed, but the quorum of ${payload.quorum_percent}% was not met, so voting stays open.`;
+    case "election_close_failed":
+    case "tally_failed":
+      return String(payload.error ?? "");
+    default:
+      return "";
+  }
+}
+
+/** The Rekor entry's address, or "" when the export does not say which log or entry. */
+export function rekorEntryUrl(rekor: ElectionAuditRekor): string {
+  return rekor.endpoint && rekor.log_id ? `${rekor.endpoint}/api/v1/log/entries/${rekor.log_id}` : "";
+}
 
 export function auditEventIcon(item: ElectionAuditItem): string {
   return EVENT_PRESENTATION[item.event_type]?.icon ?? "fas fa-info-circle text-bg-secondary";
@@ -132,6 +185,7 @@ export function readElectionAuditBootstrap(root: HTMLElement): ElectionAuditBoot
   const endDatetime = readDatasetString(root.dataset.electionAuditEndDatetime);
   const algorithmName = readDatasetString(root.dataset.electionAuditAlgorithmName);
   const algorithmVersion = readDatasetString(root.dataset.electionAuditAlgorithmVersion);
+  const algorithmTieTolerance = readDatasetString(root.dataset.electionAuditAlgorithmTieTolerance);
   const numberOfSeats = Number.parseInt(String(root.dataset.electionAuditNumberOfSeats || "0"), 10);
 
   if (!apiUrl || !summaryApiUrl || !detailUrl || !algorithmUrl || !publicBallotsUrl || !publicAuditUrl || !name) {
@@ -152,5 +206,6 @@ export function readElectionAuditBootstrap(root: HTMLElement): ElectionAuditBoot
     numberOfSeats: Number.isNaN(numberOfSeats) ? 0 : numberOfSeats,
     algorithmName,
     algorithmVersion,
+    algorithmTieTolerance,
   };
 }

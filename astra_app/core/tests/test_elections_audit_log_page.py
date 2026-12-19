@@ -88,6 +88,46 @@ class ElectionAuditLogPageTests(TestCase):
         self.assertContains(resp, reverse("api-election-audit-log", args=[election.id]))
         self.assertContains(resp, reverse("api-election-audit-summary", args=[election.id]))
 
+    def _shell(self, election: Election) -> str:
+        login_as_freeipa(self.client, "viewer")
+        viewer = FreeIPAUser("viewer", {"uid": ["viewer"], "memberof_group": []})
+        with patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer):
+            return self.client.get(reverse("election-audit-log", args=[election.id])).content.decode()
+
+    def _closed_election(self, **fields: object) -> Election:
+        now = timezone.now()
+        return Election.objects.create(
+            name="Versioned audit log",
+            description="",
+            start_datetime=now - datetime.timedelta(days=2),
+            end_datetime=now - datetime.timedelta(days=1),
+            number_of_seats=1,
+            **fields,
+        )
+
+    def test_a_closed_untallied_election_shows_the_rules_it_will_be_counted_with(self) -> None:
+        # tally_result is empty until the tally, which used to make the page claim "Unknown" and 1.0.
+        html = self._shell(self._closed_election(status=Election.Status.closed))
+
+        self.assertIn(f'data-election-audit-algorithm-name="{elections_services.ELECTION_TALLY_ALGORITHM_NAME}"', html)
+        self.assertIn(
+            f'data-election-audit-algorithm-version="{elections_services.ELECTION_TALLY_ALGORITHM_VERSION}"', html
+        )
+        self.assertIn(
+            reverse("election-algorithm-version", args=[elections_services.ELECTION_TALLY_ALGORITHM_VERSION]), html
+        )
+
+    def test_a_tally_without_a_stored_version_links_the_1_0_page_and_has_no_tie_tolerance(self) -> None:
+        election = self._closed_election(
+            status=Election.Status.tallied, tally_result={"elected": [], "algorithm": {"name": "Meek STV"}}
+        )
+
+        html = self._shell(election)
+
+        self.assertIn('data-election-audit-algorithm-version="1.0"', html)
+        self.assertIn('data-election-audit-algorithm-tie-tolerance=""', html)
+        self.assertIn(reverse("election-algorithm-version", args=["1.0"]), html)
+
     def test_audit_log_api_returns_timeline_with_tally_rounds(self) -> None:
         login_as_freeipa(self.client, "viewer")
 
@@ -517,6 +557,110 @@ class ElectionAuditLogPageTests(TestCase):
         anonymized = next(item for item in events if item["event_type"] == "election_anonymized")
         self.assertEqual(anonymized["payload"]["credentials_affected"], 5)
         self.assertEqual(anonymized["payload"]["emails_scrubbed"], 10)
+
+    def _timeline(self, election: Election, *, manager: bool) -> dict[str, dict[str, object]]:
+        """The audit log API's items by event type (each type is written once in these tests)."""
+        username = "admin" if manager else "viewer"
+        login_as_freeipa(self.client, username)
+        if manager:
+            grant_permission(username, ASTRA_ADD_ELECTION)
+        user = FreeIPAUser(username, {"uid": [username], "memberof_group": []})
+        with patch("core.freeipa.user.FreeIPAUser.get", return_value=user):
+            response = self.client.get(
+                reverse("api-election-audit-log", args=[election.id]), HTTP_ACCEPT="application/json"
+            )
+        self.assertEqual(response.status_code, 200)
+        return {item["event_type"]: item for item in response.json()["audit_log"]["items"]}
+
+    def test_audit_log_api_serves_the_payload_of_every_event_the_page_shows(self) -> None:
+        election = self._closed_election(status=Election.Status.closed)
+        manifest = {"number_of_seats": 1, "quorum": 20}
+        for event_type, payload, is_public in (
+            ("chain_head_checkpoint", {"chain_head": "c" * 64}, True),
+            (
+                "election_started",
+                {
+                    "genesis_chain_hash": "g" * 64,
+                    "chain_version": 2,
+                    "config_manifest_sha256": "d" * 64,
+                    "config_manifest": manifest,
+                    "candidates": [],
+                },
+                True,
+            ),
+            ("rekor_attestation_disabled", {}, True),
+            ("rekor_attestation_failed", {"error_type": "Timeout"}, True),
+            ("election_credentials_delivered", {"eligible_voters": 9, "emailed": 7, "skipped": 1, "failures": 1}, False),
+            ("election_auto_start_failed", {"scheduled_for": "2026-01-01T00:00:00+00:00", "reason": "no candidates"}, False),
+            ("election_close_failed", {"error": "boom", "error_type": "ElectionError"}, False),
+            ("tally_failed", {"error": "bust", "error_type": "ElectionError"}, False),
+            ("election_hidden", {"actor": "admin", "previous_status": "closed"}, False),
+            ("tally_round", {"round": 1, "iteration": 1, "quota": "2.5", "retained_totals": {}}, True),
+        ):
+            AuditLogEntry.objects.create(election=election, event_type=event_type, payload=payload, is_public=is_public)
+
+        manager_view = self._timeline(election, manager=True)
+
+        self.assertEqual(manager_view["chain_head_checkpoint"]["payload"], {"chain_head": "c" * 64})
+        started = manager_view["election_started"]["payload"]
+        self.assertEqual(
+            {key: started[key] for key in ("chain_version", "config_manifest_sha256", "number_of_seats", "quorum")},
+            {"chain_version": 2, "config_manifest_sha256": "d" * 64, "number_of_seats": 1, "quorum": 20},
+        )
+        self.assertNotIn("config_manifest", started)
+        self.assertEqual(
+            manager_view["election_credentials_delivered"]["payload"],
+            {"eligible_voters": 9, "emailed": 7, "skipped": 1, "failures": 1},
+        )
+        self.assertEqual(
+            manager_view["election_auto_start_failed"]["payload"],
+            {"scheduled_for": "2026-01-01T00:00:00+00:00", "reason": "no candidates"},
+        )
+        for event_type in ("election_close_failed", "tally_failed"):
+            self.assertEqual(manager_view[event_type]["payload"]["error"], "boom" if "close" in event_type else "bust")
+        self.assertEqual(manager_view["tally_round"]["payload"]["quota"], "2.5")
+        self.assertIn("election_hidden", manager_view)
+
+        public_view = self._timeline(election, manager=False)
+        for private in (
+            "election_credentials_delivered",
+            "election_auto_start_failed",
+            "election_close_failed",
+            "tally_failed",
+            "election_hidden",
+        ):
+            self.assertNotIn(private, public_view)
+        # Only the event name goes out for the failed attempt: its error type stays out of the public log.
+        self.assertEqual(public_view["rekor_attestation_failed"]["payload"], {})
+
+    def test_audit_log_api_says_which_attested_entries_are_recorded_in_rekor(self) -> None:
+        election = self._closed_election(status=Election.Status.closed)
+        recorded = AuditLogEntry.objects.create(
+            election=election, event_type="election_started", payload={}, is_public=True
+        )
+        AuditLogEntry.objects.filter(pk=recorded.pk).update(
+            rekor_log_id="uuid-1",
+            rekor_endpoint="https://rekor.example",
+            rekor_log_index=77,
+            rekor_integrated_time=datetime.datetime(2026, 1, 2, 3, 4, 5, tzinfo=datetime.UTC),
+        )
+        AuditLogEntry.objects.create(election=election, event_type="election_closed", payload={}, is_public=True)
+        AuditLogEntry.objects.create(election=election, event_type="election_anonymized", payload={}, is_public=True)
+
+        timeline = self._timeline(election, manager=False)
+
+        self.assertEqual(
+            timeline["election_started"]["rekor"],
+            {
+                "is_recorded": True,
+                "log_id": "uuid-1",
+                "endpoint": "https://rekor.example",
+                "log_index": 77,
+                "integrated_time": "2026-01-02T03:04:05+00:00",
+            },
+        )
+        self.assertEqual(timeline["election_closed"]["rekor"], {"is_recorded": False})
+        self.assertNotIn("rekor", timeline["election_anonymized"])
 
     def test_audit_log_hides_quorum_reached_for_non_managers(self) -> None:
         login_as_freeipa(self.client, "viewer")

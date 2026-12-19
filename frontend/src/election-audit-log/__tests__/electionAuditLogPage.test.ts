@@ -32,7 +32,7 @@ const bootstrap: ElectionAuditBootstrap = {
   apiUrl: "/api/v1/elections/1/audit-log",
   summaryApiUrl: "/api/v1/elections/1/audit-summary",
   detailUrl: "/elections/1/",
-  algorithmUrl: "/elections/algorithm/",
+  algorithmUrl: "/elections/algorithm/1.0/",
   publicBallotsUrl: "/elections/1/public/ballots.json",
   publicAuditUrl: "/elections/1/public/audit.json",
   name: "Board election",
@@ -42,6 +42,7 @@ const bootstrap: ElectionAuditBootstrap = {
   numberOfSeats: 2,
   algorithmName: "Meek STV",
   algorithmVersion: "1.0",
+  algorithmTieTolerance: "",
 };
 
 describe("ElectionAuditLogPage", () => {
@@ -124,7 +125,7 @@ describe("ElectionAuditLogPage", () => {
     expect(wrapper.findAll(".time-label").map((label) => label.text())).toEqual(["Apr 11, 2026", "Apr 10, 2026"]);
     expect(wrapper.text()).toContain("Tally completed");
     expect(wrapper.text()).toContain("Genesis chain head:");
-    expect(wrapper.text()).toContain("Candidates (tie-break order):");
+    expect(wrapper.text()).toContain("Candidates and tie-break identifiers:");
     expect(wrapper.text()).toContain("00000000-0000-0000-0000-000000000001");
     expect(wrapper.text()).toContain("12 ballots submitted.");
     expect(wrapper.find('a[href="/elections/1/"]').exists()).toBe(true);
@@ -253,7 +254,8 @@ describe("ElectionAuditLogPage", () => {
     await flushPromises();
 
     expect(wrapper.text()).toContain("2026-04-01 10:00 UTC → 2026-04-10 10:00 UTC");
-    expect(wrapper.find('a[href="/elections/algorithm/"]').exists()).toBe(true);
+    expect(wrapper.find('a[href="/elections/algorithm/1.0/"]').exists()).toBe(true);
+    expect(wrapper.text()).not.toContain("Tie tolerance");
     expect(wrapper.text()).toContain("No elected list was recorded.");
     expect(wrapper.find('a[href="/elections/1/audit/"]').text()).toBe("Newer");
     expect(wrapper.find('a[href="/elections/1/audit/?page=3"]').text()).toBe("Load older");
@@ -281,6 +283,59 @@ describe("ElectionAuditLogPage", () => {
     expect(wrapper.text()).toContain("Could not copy to the clipboard. Select the text and copy it manually.");
     expect(wrapper.find('a[href="#timeline-top"]').text()).toBe("Back to top");
     expect(wrapper.find("i.timeline-icon.fas.fa-clock.text-bg-secondary").exists()).toBe(true);
+  });
+
+  it("shows what each attested entry, checkpoint and Rekor row says, and the rules' tie tolerance", async () => {
+    const rekor = { is_recorded: true, log_id: "uuid-1", endpoint: "https://rekor.example", log_index: 77, integrated_time: "2026-04-10T10:00:05+00:00" };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL | Request) => {
+        if (String(url).includes("audit-summary")) {
+          return new Response(JSON.stringify({ summary: { ballots_cast: 0, votes_cast: 0, quota: null, empty_seats: 0, tally_elected_users: [], sankey_flows: [], sankey_elected_nodes: [], sankey_eliminated_nodes: [] } }));
+        }
+        return new Response(
+          JSON.stringify({
+            audit_log: {
+              items: [
+                { timestamp: "2026-04-12T09:00:00+00:00", event_type: "rekor_attestation_failed", payload: {} },
+                { timestamp: "2026-04-11T12:00:00+00:00", event_type: "chain_head_checkpoint", payload: { chain_head: "abcdef0123456789abcdef0123456789" }, rekor: { is_recorded: false } },
+                { timestamp: "2026-04-10T10:30:00+00:00", event_type: "tally_round", payload: { round: 1, iteration: 1, quota: "2.5" }, round_rows: [] },
+                { timestamp: "2026-04-10T10:00:00+00:00", event_type: "election_started", payload: { chain_version: 2, config_manifest_sha256: "d".repeat(64), number_of_seats: 2, quorum: 20, candidates: [] }, rekor },
+                { timestamp: "2026-04-10T09:00:00+00:00", event_type: "rekor_attestation_disabled", payload: {} },
+              ],
+              pagination: { count: 5, page: 1, num_pages: 1, page_size: 60 },
+            },
+          }),
+        );
+      }),
+    );
+
+    const wrapper = mount(ElectionAuditLogPage, {
+      props: { bootstrap: { ...bootstrap, algorithmVersion: "2.0", algorithmTieTolerance: "0.000001" } },
+      attachTo: document.body,
+    });
+
+    await flushPromises();
+    await flushPromises();
+
+    const text = wrapper.text();
+    expect(text).toContain("Tie tolerance");
+    expect(text).toContain("0.000001");
+    // The two Rekor rows have a title and a sentence instead of a raw event name and an empty box.
+    expect(text).toContain("Public log attempt failed");
+    expect(text).toContain("Not recorded in the public log");
+    expect(text).toContain("was not configured when this election started");
+    expect(text).not.toContain("rekor attestation");
+    expect(text).toContain("Chain head at 12:00:00 UTC");
+    expect(wrapper.find('button[title="Copy chain head"]').exists()).toBe(true);
+    expect(text).toContain("Quota at this step: 2.5000");
+    expect(text).toContain("Configuration digest");
+    expect(text).toContain("2 / 20%");
+    // Recorded entries link to the Rekor entry; an attested type without one says so.
+    const link = wrapper.find('[data-rekor-status] a[href="https://rekor.example/api/v1/log/entries/uuid-1"]');
+    expect(link.text()).toBe("77");
+    expect(text).toContain("Recorded in Rekor on Apr 10, 2026, entry 77.");
+    expect(text).toContain("Not yet recorded in Rekor.");
   });
 
   it("renders the legacy tally-completed Sankey chart container when flow data exists", async () => {

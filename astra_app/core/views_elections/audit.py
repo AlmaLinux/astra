@@ -16,6 +16,7 @@ from core import elections_services
 from core.api_pagination import paginate
 from core.elections_sankey import build_sankey_flows
 from core.elections_services import candidate_username_by_id_map
+from core.elections_timestamping import ATTESTED_EVENT_TYPES
 from core.models import AuditLogEntry, Ballot, Election
 from core.permissions import ASTRA_ADD_ELECTION
 from core.views_elections._helpers import (
@@ -96,6 +97,13 @@ def _serialize_audit_log_payload_for_api(
                     serialized[key] = payload[key]
             if "genesis_chain_hash" in payload:
                 serialized["genesis_chain_hash"] = payload["genesis_chain_hash"]
+            if isinstance(payload.get("config_manifest"), dict):
+                # What the attested start commits to; the full manifest is in the JSON export.
+                manifest = payload["config_manifest"]
+                serialized["chain_version"] = payload.get("chain_version")
+                serialized["config_manifest_sha256"] = payload.get("config_manifest_sha256")
+                serialized["number_of_seats"] = manifest.get("number_of_seats")
+                serialized["quorum"] = manifest.get("quorum")
             candidates = payload.get("candidates")
             if isinstance(candidates, list):
                 serialized["candidates"] = [
@@ -123,14 +131,36 @@ def _serialize_audit_log_payload_for_api(
             return serialized
         case "election_auto_end_deferred_quorum" if can_manage_elections:
             return {key: payload[key] for key in ("scheduled_for", "quorum_percent") if key in payload}
+        case "election_credentials_delivered" if can_manage_elections:
+            return {key: payload[key] for key in ("eligible_voters", "emailed", "skipped", "failures") if key in payload}
+        case "election_auto_start_failed" if can_manage_elections:
+            return {key: payload[key] for key in ("scheduled_for", "reason") if key in payload}
+        case "election_close_failed" | "tally_failed" if can_manage_elections:
+            return {key: payload[key] for key in ("error", "error_type") if key in payload}
         case "election_anonymized":
             allowed_keys = {"credentials_affected", "emails_scrubbed", "scrub_anomaly"}
             return {key: payload[key] for key in allowed_keys if key in payload}
         case "tally_round":
-            # Numbers the round in the timeline.
-            return {key: payload[key] for key in ("round", "iteration") if isinstance(payload.get(key), int)}
+            # Numbers the round in the timeline; the quota is recalculated at every step.
+            serialized = {key: payload[key] for key in ("round", "iteration") if isinstance(payload.get(key), int)}
+            if "quota" in payload:
+                serialized["quota"] = str(payload["quota"])
+            return serialized
         case _:
             return {}
+
+
+def _rekor_status(entry: AuditLogEntry) -> dict[str, object]:
+    """Whether an attested-type entry is recorded in Rekor; the page builds the entry link from these."""
+    if not entry.rekor_log_id:
+        return {"is_recorded": False}
+    return {
+        "is_recorded": True,
+        "log_id": entry.rekor_log_id,
+        "endpoint": entry.rekor_endpoint,
+        "log_index": entry.rekor_log_index,
+        "integrated_time": entry.rekor_integrated_time.isoformat() if entry.rekor_integrated_time else None,
+    }
 
 
 def _by_candidate_id(value: object) -> dict[int, str]:
@@ -209,7 +239,15 @@ def _audit_log_page(
     # need them, so the timeline is built from the few payload keys that order and mark the rounds.
     entries = list(
         audit_qs.exclude(event_type="ballot_submitted")
-        .only("id", "timestamp", "event_type")
+        .only(
+            "id",
+            "timestamp",
+            "event_type",
+            "rekor_log_id",
+            "rekor_endpoint",
+            "rekor_log_index",
+            "rekor_integrated_time",
+        )
         .annotate(
             round_number=KeyTransform("round", "payload"),
             iteration_number=KeyTransform("iteration", "payload"),
@@ -280,6 +318,8 @@ def _audit_log_page(
                 can_manage_elections=can_manage_elections,
             ),
         }
+        if event_type in ATTESTED_EVENT_TYPES:
+            event["rekor"] = _rekor_status(item)
         if event_type == "tally_round":
             event["round_rows"] = _tally_round_rows(
                 payload,
@@ -347,6 +387,7 @@ def election_audit_log(request, election_id: int):
         {
             "election": election,
             "number_of_seats": elections_services.election_count_config(election=election)["number_of_seats"],
+            "algorithm": elections_services.election_algorithm(election=election),
         },
     )
 
