@@ -8,7 +8,6 @@ from django.urls import reverse
 from django.utils import timezone
 
 from core.freeipa.user import FreeIPAUser
-from core.membership_log_side_effects import apply_membership_log_side_effects
 from core.models import FreeIPAPermissionGrant
 from core.permissions import (
     ASTRA_ADD_MEMBERSHIP,
@@ -18,6 +17,7 @@ from core.permissions import (
     ASTRA_VIEW_USER_DIRECTORY,
 )
 from core.tests.utils_test_data import (
+    create_membership_log_with_side_effects,
     ensure_core_categories,
     ensure_email_templates,
     grant_permission,
@@ -74,13 +74,6 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
                 country_attr: ["US"],
             },
         )
-
-    def _create_membership_log_with_side_effects(self, **kwargs):
-        from core.models import MembershipLog
-
-        log = MembershipLog.objects.create(**kwargs)
-        apply_membership_log_side_effects(log=log)
-        return log
 
     def _audit_log_datatables_query(self, *, start: int = 0, length: int = 50) -> dict[str, str]:
         return {
@@ -185,7 +178,7 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
             },
         )
 
-        self._create_membership_log_with_side_effects(
+        create_membership_log_with_side_effects(
             actor_username="reviewer",
             target_username="alice",
             membership_type_id="individual",
@@ -278,14 +271,14 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
         )
 
         now = timezone.now()
-        self._create_membership_log_with_side_effects(
+        create_membership_log_with_side_effects(
             actor_username="reviewer",
             target_username="alice",
             membership_type_id="individual",
             action=MembershipLog.Action.approved,
             expires_at=now + datetime.timedelta(days=200),
         )
-        self._create_membership_log_with_side_effects(
+        create_membership_log_with_side_effects(
             actor_username="reviewer",
             target_username="alice",
             membership_type_id="individual",
@@ -314,7 +307,7 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
             },
         )
 
-        self._create_membership_log_with_side_effects(
+        create_membership_log_with_side_effects(
             actor_username="reviewer",
             target_username="alice",
             membership_type_id="individual",
@@ -712,7 +705,7 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
             },
         )
 
-        self._create_membership_log_with_side_effects(
+        create_membership_log_with_side_effects(
             actor_username="reviewer",
             target_username="alice",
             membership_type_id="individual",
@@ -757,7 +750,7 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
             },
         )
 
-        self._create_membership_log_with_side_effects(
+        create_membership_log_with_side_effects(
             actor_username="reviewer",
             target_username="alice",
             membership_type_id="individual",
@@ -918,7 +911,7 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
 
         base_time = timezone.now()
         for i in range(51):
-            self._create_membership_log_with_side_effects(
+            create_membership_log_with_side_effects(
                 actor_username="reviewer",
                 target_username=f"user{i}",
                 membership_type=mt,
@@ -970,7 +963,7 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
             },
         )
 
-        self._create_membership_log_with_side_effects(
+        create_membership_log_with_side_effects(
             actor_username="reviewer",
             target_username="alice",
             membership_type_id="individual",
@@ -1071,7 +1064,7 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
 
         now = timezone.now()
         # Membership expires in 50 days — within the "expiring soon" window.
-        self._create_membership_log_with_side_effects(
+        create_membership_log_with_side_effects(
             actor_username="reviewer",
             target_username="alice",
             membership_type_id="individual",
@@ -1116,7 +1109,7 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
         )
 
         now = timezone.now()
-        self._create_membership_log_with_side_effects(
+        create_membership_log_with_side_effects(
             actor_username="reviewer",
             target_username="alice",
             membership_type_id="individual",
@@ -1170,7 +1163,7 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
         )
 
         now = timezone.now()
-        self._create_membership_log_with_side_effects(
+        create_membership_log_with_side_effects(
             actor_username="reviewer",
             target_username="alice",
             membership_type_id="individual",
@@ -1216,7 +1209,7 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
         )
 
         expires_at_utc = timezone.now() + datetime.timedelta(days=2)
-        self._create_membership_log_with_side_effects(
+        create_membership_log_with_side_effects(
             actor_username="reviewer",
             target_username="alice",
             membership_type_id="individual",
@@ -1279,7 +1272,7 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
 
         # Alice holds active, non-expiring memberships in both categories.
         for mt_code, group_cn in [("individual", "almalinux-individual"), ("mirror", "almalinux-mirror")]:
-            self._create_membership_log_with_side_effects(
+            create_membership_log_with_side_effects(
                 actor_username="reviewer",
                 target_username="alice",
                 membership_type_id=mt_code,
@@ -1378,7 +1371,7 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
             },
         )
 
-        self._create_membership_log_with_side_effects(
+        create_membership_log_with_side_effects(
             actor_username="reviewer",
             target_username="alice",
             membership_type_id="individual",

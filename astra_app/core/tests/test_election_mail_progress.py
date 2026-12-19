@@ -1,7 +1,6 @@
 import datetime
 import json
 import time
-from collections.abc import Callable
 from dataclasses import asdict
 from unittest.mock import patch
 
@@ -28,14 +27,10 @@ from core.tests.utils_test_data import (
     grant_permission,
     login_as_freeipa,
     patch_freeipa_users,
+    run_inline,
 )
 
 VOTER_USERNAMES = ["voter1", "voter2", "voter3", "alice", "nominator"]
-
-
-def _run_inline(target: Callable[[], None], *, name: str) -> None:
-    """Stand-in for the delivery thread so tests stay on the test connection."""
-    target()
 
 
 @override_settings(ELECTION_ELIGIBILITY_MIN_MEMBERSHIP_AGE_DAYS=1)
@@ -95,7 +90,7 @@ class ElectionStartProgressApiTests(TestCase):
         with (
             patch_freeipa_users(*self.users),
             patch("core.freeipa.user.FreeIPAUser.warm_user_cache"),
-            patch("core.mail_progress._spawn", side_effect=_run_inline),
+            patch("core.mail_progress._spawn", side_effect=run_inline),
         ):
             response = self.client.post(reverse("api-election-start", args=[self.election.id]))
         self.assertEqual(response.status_code, 200)
@@ -171,7 +166,7 @@ class ElectionStartProgressApiTests(TestCase):
     def test_failed_delivery_is_reported_without_reverting_the_open_election(self) -> None:
         with (
             patch_freeipa_users(*self.users),
-            patch("core.mail_progress._spawn", side_effect=_run_inline),
+            patch("core.mail_progress._spawn", side_effect=run_inline),
             patch(
                 "core.elections_services.complete_election_start",
                 side_effect=RuntimeError("delivery exploded"),
@@ -227,7 +222,7 @@ class ElectionReminderProgressApiTests(TestCase):
         with (
             patch("core.freeipa.user.FreeIPAUser.get", side_effect=self._get_user),
             patch("core.freeipa.user.FreeIPAUser.warm_user_cache"),
-            patch("core.mail_progress._spawn", side_effect=_run_inline),
+            patch("core.mail_progress._spawn", side_effect=run_inline),
             patch("core.elections_services.send_voting_credential_email", autospec=True, return_value=None),
         ):
             response = self.client.post(

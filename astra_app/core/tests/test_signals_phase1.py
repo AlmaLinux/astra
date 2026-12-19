@@ -42,6 +42,7 @@ from core.tests.utils_test_data import (
     ensure_email_templates,
     grant_permission,
     login_as_freeipa,
+    run_inline,
 )
 from core.tokens import election_genesis_chain_hash
 
@@ -176,14 +177,11 @@ class Phase1ElectionSignalTests(TestCase):
 
         signal_module = importlib.import_module("core.signals")
 
-        def _run_inline(target, *, name: str) -> None:
-            target()
-
         with (
             patch("core.freeipa.user.FreeIPAUser.get") as freeipa_get,
             patch("core.freeipa.user.FreeIPAUser.warm_user_cache"),
             patch("core.elections_services.timezone.now", return_value=started_at),
-            patch("core.mail_progress._spawn", side_effect=_run_inline),
+            patch("core.mail_progress._spawn", side_effect=run_inline),
             patch("post_office.models.Email.dispatch"),
             patch.object(signal_module.election_opened, "send", autospec=True) as send_mock,
             self.captureOnCommitCallbacks(execute=True),

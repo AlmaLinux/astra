@@ -36,6 +36,7 @@ from core.tests.utils_test_data import (
     login_as_freeipa,
     login_as_live_freeipa,
     patch_freeipa_users,
+    run_inline,
 )
 from core.tokens import election_genesis_chain_hash
 from core.views_elections.vote import _parse_vote_payload
@@ -1396,12 +1397,9 @@ class ElectionsApiTests(TestCase):
                 {"uid": [username], "mail": [f"{username}@example.com"], "memberof_group": []},
             )
 
-        def _run_inline(target, *, name: str) -> None:
-            target()
-
         with (
             patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
-            patch("core.mail_progress._spawn", side_effect=_run_inline),
+            patch("core.mail_progress._spawn", side_effect=run_inline),
             patch(
                 "core.elections_services.send_voting_credential_email",
                 autospec=True,
@@ -1533,12 +1531,9 @@ class ElectionsApiTests(TestCase):
                 {"uid": [username], "mail": [f"{username}@example.com"], "memberof_group": []},
             )
 
-        def _run_inline(target, *, name: str) -> None:
-            target()
-
         with (
             patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
-            patch("core.mail_progress._spawn", side_effect=_run_inline),
+            patch("core.mail_progress._spawn", side_effect=run_inline),
             patch(
                 "core.elections_services.send_voting_credential_email",
                 autospec=True,

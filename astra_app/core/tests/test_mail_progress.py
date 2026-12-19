@@ -22,12 +22,7 @@ from core.models import (
     VotingCredential,
 )
 from core.permissions import ASTRA_ADD_ELECTION, ASTRA_ADD_MEMBERSHIP, ASTRA_ADD_SEND_MAIL
-from core.tests.utils_test_data import grant_permission, login_as_freeipa
-
-
-def _run_inline(target, *, name: str) -> None:
-    """Stand-in for the delivery thread so these tests stay synchronous."""
-    target()
+from core.tests.utils_test_data import grant_permission, login_as_freeipa, run_inline
 
 
 class MailDeliveryTests(TestCase):
@@ -159,7 +154,7 @@ class SendMailProgressTests(TestCase):
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=self.reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
-            patch("core.mail_progress._spawn", side_effect=_run_inline),
+            patch("core.mail_progress._spawn", side_effect=run_inline),
             patch("core.views_send_mail.queue_composed_email") as queue_mock,
         ):
             response = self.client.post(
@@ -224,7 +219,7 @@ class InvitationResendProgressTests(TestCase):
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=self.committee),
-            patch("core.mail_progress._spawn", side_effect=_run_inline),
+            patch("core.mail_progress._spawn", side_effect=run_inline),
             patch("core.account_invitations.queue_templated_email", return_value=None),
         ):
             response = self.client.post(
@@ -256,7 +251,7 @@ class InvitationResendProgressTests(TestCase):
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=self.committee),
-            patch("core.mail_progress._spawn", side_effect=_run_inline),
+            patch("core.mail_progress._spawn", side_effect=run_inline),
             patch(
                 "core.account_invitations.queue_templated_email",
                 side_effect=[None, RuntimeError("queue failed")],
@@ -384,7 +379,7 @@ class InterruptedStartRecoveryTests(TestCase):
         with (
             patch("core.freeipa.user.FreeIPAUser.get", side_effect=self._get_user),
             patch("core.freeipa.user.FreeIPAUser.warm_user_cache"),
-            patch("core.mail_progress._spawn", side_effect=_run_inline),
+            patch("core.mail_progress._spawn", side_effect=run_inline),
             patch("core.elections_services.send_voting_credential_email", autospec=True, return_value=None) as send_mock,
         ):
             response = self.client.post(
@@ -455,7 +450,7 @@ class InterruptedStartRecoveryTests(TestCase):
         with (
             patch("core.freeipa.user.FreeIPAUser.get", side_effect=self._get_user),
             patch("core.freeipa.user.FreeIPAUser.warm_user_cache"),
-            patch("core.mail_progress._spawn", side_effect=_run_inline),
+            patch("core.mail_progress._spawn", side_effect=run_inline),
             patch("core.elections_services.send_voting_credential_email", autospec=True, return_value=None) as send_mock,
             self.captureOnCommitCallbacks(execute=True),
         ):
@@ -483,7 +478,7 @@ class InterruptedStartRecoveryTests(TestCase):
         with (
             patch("core.freeipa.user.FreeIPAUser.get", side_effect=self._get_user),
             patch("core.freeipa.user.FreeIPAUser.warm_user_cache"),
-            patch("core.mail_progress._spawn", side_effect=_run_inline),
+            patch("core.mail_progress._spawn", side_effect=run_inline),
             patch("core.elections_services.send_voting_credential_email", autospec=True, return_value=None),
         ):
             self.client.post(reverse("api-election-complete-start", args=[self.election.id]))

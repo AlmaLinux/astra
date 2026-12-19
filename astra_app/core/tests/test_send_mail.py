@@ -14,7 +14,7 @@ from core.freeipa.user import FreeIPAUser
 from core.mail_progress import MailRunKind, MailRunProgress
 from core.models import AccountInvitation, AccountInvitationSend, FreeIPAPermissionGrant, Organization
 from core.permissions import ASTRA_ADD_SEND_MAIL
-from core.tests.utils_test_data import grant_permission, login_as_freeipa, patch_freeipa_users
+from core.tests.utils_test_data import grant_permission, login_as_freeipa, patch_freeipa_users, run_inline
 from core.views_send_mail import _CSV_SESSION_KEY, _PREVIEW_CONTEXT_SESSION_KEY, SendMailForm, _parse_csv_upload
 
 
@@ -47,14 +47,9 @@ class SendMailUrlHelperTests(SimpleTestCase):
         self.assertEqual(query["action_status"], ["approved"])
 
 
-def _run_inline(target, *, name: str) -> None:
-    """Stand-in for the delivery thread so these request tests stay synchronous."""
-    target()
-
-
 def _deliver_send_mail_inline(test_case) -> None:
     """Run Send Mail delivery on the test connection instead of a worker thread."""
-    patcher = patch("core.mail_progress._spawn", side_effect=_run_inline)
+    patcher = patch("core.mail_progress._spawn", side_effect=run_inline)
     patcher.start()
     test_case.addCleanup(patcher.stop)
 

@@ -1,5 +1,4 @@
 import datetime
-from collections.abc import Callable
 from typing import Any
 from unittest.mock import patch
 
@@ -28,14 +27,10 @@ from core.tests.utils_test_data import (
     grant_permission,
     login_as_freeipa,
     patch_freeipa_users,
+    run_inline,
 )
 
 ADMIN_USER = FreeIPAUser("admin", {"uid": ["admin"], "memberof_group": []})
-
-
-def _run_inline(target: Callable[[], None], *, name: str) -> None:
-    """Stand-in for the credential delivery thread so tests stay synchronous."""
-    target()
 
 
 @override_settings(ELECTION_ELIGIBILITY_MIN_MEMBERSHIP_AGE_DAYS=1)
@@ -112,7 +107,7 @@ class ElectionStartLifecycleTests(TestCase):
         with (
             patch_freeipa_users(ADMIN_USER, voter_user),
             patch("core.freeipa.user.FreeIPAUser.warm_user_cache"),
-            patch("core.mail_progress._spawn", side_effect=_run_inline),
+            patch("core.mail_progress._spawn", side_effect=run_inline),
             patch("core.elections_services.timezone.now", return_value=started_at),
             patch(
                 "core.elections_services.send_voting_credential_email",
@@ -163,7 +158,7 @@ class ElectionStartLifecycleTests(TestCase):
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=ADMIN_USER),
             patch("core.freeipa.user.FreeIPAUser.warm_user_cache"),
-            patch("core.mail_progress._spawn", side_effect=_run_inline),
+            patch("core.mail_progress._spawn", side_effect=run_inline),
         ):
             response = self._start(election)
 
@@ -301,7 +296,7 @@ class ElectionStartLifecycleTests(TestCase):
             self._committee_group_patch(member_usernames=[]),
             patch("core.freeipa.user.FreeIPAUser.get", return_value=ADMIN_USER),
             patch("core.freeipa.user.FreeIPAUser.warm_user_cache"),
-            patch("core.mail_progress._spawn", side_effect=_run_inline),
+            patch("core.mail_progress._spawn", side_effect=run_inline),
         ):
             response = self._start(election)
 
