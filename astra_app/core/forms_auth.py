@@ -13,6 +13,7 @@ from core.auth_throttle import (
 from core.forms_base import StyledForm, _StyledFormMixin
 from core.forms_security import (
     PasswordConfirmationMixin,
+    apply_freeipa_min_length,
     make_otp_field,
     make_password_confirmation_field,
     make_password_field,
@@ -126,20 +127,19 @@ class PasswordResetSetForm(PasswordConfirmationMixin, StyledForm):
 
     password = make_password_field(
         label="New password",
-        min_length=6,
         max_length=122,
     )
     password_confirm = make_password_confirmation_field(
         label="Confirm new password",
-        min_length=6,
         max_length=122,
     )
     otp = make_otp_field(
         autocomplete="off",
     )
 
-    def __init__(self, *args, require_otp: bool = False, **kwargs):
+    def __init__(self, *args, require_otp: bool = False, username: str | None = None, **kwargs):
         super().__init__(*args, **kwargs)
+        apply_freeipa_min_length(self, "password", "password_confirm", username=username)
         if require_otp:
             self.fields["otp"].required = True
             self.fields["otp"].help_text = "Required for accounts with two-factor authentication enabled."

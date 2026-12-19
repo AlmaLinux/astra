@@ -152,9 +152,10 @@ class AuthPasswordFormsConsolidationTests(TestCase):
         self.assertTrue(issubclass(PasswordResetSetForm, PasswordConfirmationMixin))
 
     def test_password_reset_set_form_uses_shared_field_primitives(self) -> None:
-        form = PasswordResetSetForm()
-        expected_password = make_password_field(label="New password", min_length=6, max_length=122)
-        expected_confirm = make_password_confirmation_field(label="Confirm new password", min_length=6, max_length=122)
+        with patch("core.forms_security.password_min_length", autospec=True, return_value=8):
+            form = PasswordResetSetForm()
+        expected_password = make_password_field(label="New password", min_length=8, max_length=122)
+        expected_confirm = make_password_confirmation_field(label="Confirm new password", min_length=8, max_length=122)
         expected_otp = make_otp_field(
             help_text="Only required if your account has two-factor authentication enabled.",
             autocomplete="off",

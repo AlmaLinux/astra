@@ -34,7 +34,7 @@ from core.form_payloads import TEXT_INPUT_ATTRS, form_field_payload, form_payloa
 from core.freeipa.client import _build_freeipa_client, _with_freeipa_service_client_retry
 from core.freeipa.user import FreeIPAUser
 from core.logging_extras import exception_log_fields
-from core.rate_limit import allow_request, claim_once, request_client_ip
+from core.rate_limit import allow_request, claim_once, release_claim, request_client_ip
 from core.tokens import make_password_reset_token, read_password_reset_token
 from core.views_utils import _normalize_str, get_username
 
@@ -338,6 +338,31 @@ def _password_reset_confirm_post_error(
     return None
 
 
+def _reissue_password_reset_token(
+    *,
+    username: str,
+    user_email: str,
+    token: dict[str, object],
+    token_claim_key: str,
+) -> str:
+    """Return a link that works after a failed attempt that may have changed the password.
+
+    A link is bound to the password's last-change stamp and is single use. When the stamp moved
+    (the temp password was set), the new stamp makes a fresh link; when it did not, the old link
+    is released so it can be used again.
+    """
+    refreshed = find_user_for_password_reset(username)
+    refreshed_lpc = normalize_last_password_change(refreshed.last_password_change) if refreshed else ""
+    if refreshed_lpc == normalize_last_password_change(token.get("lpc")):
+        release_claim(token_claim_key)
+
+    payload = {"u": username, "e": user_email, "lpc": refreshed_lpc}
+    invitation_token = _normalize_str(token.get("i"))
+    if invitation_token:
+        payload["i"] = invitation_token
+    return make_password_reset_token(payload)
+
+
 def _auth_log_extra(
     *,
     event: str,
@@ -590,7 +615,7 @@ def password_reset_confirm(request: HttpRequest) -> HttpResponse:
 
     has_otp = bool(state["has_otp"])
 
-    form = PasswordResetSetForm(request.POST or None, require_otp=has_otp)
+    form = PasswordResetSetForm(request.POST or None, require_otp=has_otp, username=username)
     if request.method == "POST" and form.is_valid():
         new_password = form.cleaned_data["password"]
         otp = _normalize_str(form.cleaned_data.get("otp")) or None
@@ -646,28 +671,7 @@ def password_reset_confirm(request: HttpRequest) -> HttpResponse:
         except exceptions.PWChangeInvalidPassword:
             # Most commonly: wrong/missing OTP for OTP-enabled accounts. FreeIPA's lockout counts it.
             record_password_failure(request, username)
-            # Changing the temp password updates the user's password-change timestamp,
-            # which invalidates the token; regenerate so the user can retry.
-            refreshed = find_user_for_password_reset(username)
-            refreshed_lpc = _normalize_str(refreshed.last_password_change) if refreshed else ""
-            next_token_payload = {
-                "u": username,
-                "e": user_email,
-                "lpc": refreshed_lpc,
-            }
-            invitation_token = _normalize_str(token.get("i"))
-            if invitation_token:
-                next_token_payload["i"] = invitation_token
-
-            next_token = make_password_reset_token(next_token_payload)
             form.add_error("otp" if has_otp else None, "Incorrect value.")
-            return _render_password_reset_confirm_page(
-                request,
-                username=username,
-                token_string=next_token,
-                has_otp=has_otp,
-                form=form,
-            )
         except exceptions.FreeIPAError as error:
             logger.exception(
                 "Password reset failed username=%s",
@@ -727,6 +731,15 @@ def password_reset_confirm(request: HttpRequest) -> HttpResponse:
             messages.success(request, "Password updated. Please log in.")
             logger.info("Password reset confirm completed username=%s", username)
             return redirect("login")
+
+        # Every failure above may have replaced the password with the temp one, which moves the
+        # stamp the link is bound to; hand back a link that still works for the retry.
+        token_string = _reissue_password_reset_token(
+            username=username,
+            user_email=user_email,
+            token=token,
+            token_claim_key=token_claim_key,
+        )
 
     return _render_password_reset_confirm_page(
         request,

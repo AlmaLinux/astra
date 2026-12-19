@@ -205,17 +205,28 @@ class PasswordSetFormConsolidationTests(SimpleTestCase):
     def test_password_set_form_uses_shared_password_confirmation_mixin(self) -> None:
         self.assertTrue(issubclass(PasswordSetForm, PasswordConfirmationMixin))
 
+    def test_password_set_form_enforces_the_freeipa_minimum_length(self) -> None:
+        with patch("core.forms_security.password_min_length", autospec=True, return_value=8):
+            form = PasswordSetForm(data={"password": "Sh0rt!7", "password_confirm": "Sh0rt!7"})
+            self.assertFalse(form.is_valid())
+            self.assertIn("password", form.errors)
+            self.assertEqual(form.fields["password"].widget.attrs["minlength"], "8")
+
+            form = PasswordSetForm(data={"password": "Longer!8", "password_confirm": "Longer!8"})
+            self.assertTrue(form.is_valid(), form.errors)
+
     def test_password_set_form_uses_shared_password_field_definitions(self) -> None:
-        form = PasswordSetForm()
+        with patch("core.forms_security.password_min_length", autospec=True, return_value=8):
+            form = PasswordSetForm()
         expected_password = make_password_field(
             label="Password",
-            min_length=6,
+            min_length=8,
             max_length=122,
             help_text="Choose a strong password.",
         )
         expected_confirm = make_password_confirmation_field(
             label="Confirm password",
-            min_length=6,
+            min_length=8,
             max_length=122,
         )
 

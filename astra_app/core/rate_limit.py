@@ -111,6 +111,11 @@ def is_claimed(key: str) -> bool:
     return RateLimitCounter.objects.filter(key=key, window_ends__gt=timezone.now()).exists()
 
 
+def release_claim(key: str) -> None:
+    """Free a marker set by `claim_once`, for work that failed before it had any effect."""
+    RateLimitCounter.objects.filter(key=key).delete()
+
+
 def claim_once(key: str, *, ttl_seconds: int) -> bool:
     """Atomically claim a single-use marker; False if it is already claimed and still live."""
     now = timezone.now()

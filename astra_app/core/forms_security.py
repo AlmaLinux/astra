@@ -1,8 +1,10 @@
 from typing import override
 
 from django import forms
+from django.core.validators import MinLengthValidator
 
 from core.form_validators import clean_password_confirm
+from core.freeipa.password_policy import password_min_length
 
 
 def make_password_field(
@@ -45,6 +47,22 @@ def make_password_confirmation_field(
         help_text=help_text,
         autocomplete=autocomplete,
     )
+
+
+def apply_freeipa_min_length(form: forms.Form, *field_names: str, username: str | None = None) -> None:
+    """Make `field_names` enforce FreeIPA's minimum password length (also reflected in the widget).
+
+    Rejecting a short password here means it never reaches FreeIPA, where a policy rejection
+    comes too late for flows that have already changed the account's password.
+    """
+    min_length = password_min_length(username)
+    if not min_length:
+        return
+    for name in field_names:
+        field = form.fields[name]
+        field.min_length = min_length
+        field.validators.append(MinLengthValidator(min_length))
+        field.widget.attrs["minlength"] = str(min_length)
 
 
 def make_otp_field(

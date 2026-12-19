@@ -1374,6 +1374,73 @@ class PasswordResetConfirmThrottleTests(TestCase):
         self.assertEqual(backend.change_password.call_count, 2)
 
 
+@override_settings(PASSWORD_RESET_TOKEN_TTL_SECONDS=60 * 60, AUTH_RATE_LIMIT_PASSWORD_RESET_LIMIT=50)
+class PasswordResetConfirmFailureRecoveryTests(TestCase):
+    def _retry_after(self, error: Exception, *, invitation: AccountInvitation | None = None) -> None:
+        backend = _ResetBackend("alice")
+        backend.change_password.side_effect = [error, True]
+        client = Client()
+        extra = {"i": str(invitation.invitation_token)} if invitation else {}
+        token = backend.token("alice", **extra)
+        find_patch, svc_patch, pw_patch = backend.patches()
+        with find_patch, svc_patch, pw_patch, patch("core.views_auth.send_password_reset_success_email"):
+            first = _post_confirm(client, token)
+            self.assertEqual(first.status_code, 200)
+            retry_token = first.context["token"]
+            self.assertNotEqual(retry_token, token)
+            if invitation:
+                self.assertEqual(read_password_reset_token(retry_token).get("i"), str(invitation.invitation_token))
+
+            second = _post_confirm(client, retry_token)
+
+        self.assertEqual(second.status_code, 302)
+        self.assertEqual(second["Location"], "/login/")
+        self.assertEqual(backend.change_password.call_count, 2)
+
+    def test_policy_rejection_hands_back_a_usable_token(self) -> None:
+        self._retry_after(exceptions.PWChangePolicyError())
+
+    def test_freeipa_error_hands_back_a_usable_token(self) -> None:
+        self._retry_after(exceptions.FreeIPAError())
+
+    def test_unexpected_error_hands_back_a_usable_token(self) -> None:
+        self._retry_after(RuntimeError("boom"))
+
+    def test_regenerated_token_keeps_the_invitation(self) -> None:
+        invitation = AccountInvitation.objects.create(
+            email="invitee@example.com", full_name="Invitee", invited_by_username="committee"
+        )
+        self._retry_after(exceptions.PWChangePolicyError(), invitation=invitation)
+
+    def test_failed_temp_password_write_releases_the_link(self) -> None:
+        backend = _ResetBackend("alice")
+        backend.user_mod.side_effect = [exceptions.FreeIPAError(), {"result": {}}]
+        backend.change_password.side_effect = [True]
+        client = Client()
+        token = backend.token("alice")
+        find_patch, svc_patch, pw_patch = backend.patches()
+        with find_patch, svc_patch, pw_patch, patch("core.views_auth.send_password_reset_success_email"):
+            first = _post_confirm(client, token)
+            second = _post_confirm(client, first.context["token"])
+
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(second.status_code, 302)
+        self.assertEqual(second["Location"], "/login/")
+        self.assertEqual(backend.user_mod.call_count, 2)
+
+    def test_password_below_the_freeipa_minimum_is_rejected_before_any_password_write(self) -> None:
+        backend = _ResetBackend("alice", min_length=8)
+        client = Client()
+        find_patch, svc_patch, pw_patch = backend.patches()
+        with find_patch, svc_patch, pw_patch:
+            response = _post_confirm(client, backend.token("alice"), password="Sh0rt!7")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("password", response.context["form"].errors)
+        backend.user_mod.assert_not_called()
+        backend.change_password.assert_not_called()
+
+
 @override_settings(
     AUTH_RATE_LIMIT_PASSWORD_RESET_LIMIT=5,
     AUTH_RATE_LIMIT_PASSWORD_RESET_WINDOW_SECONDS=300,

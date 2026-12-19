@@ -3,7 +3,12 @@ from django import forms
 from django.utils.safestring import mark_safe
 
 from core.forms_base import StyledForm, validate_person_name
-from core.forms_security import PasswordConfirmationMixin, make_password_confirmation_field, make_password_field
+from core.forms_security import (
+    PasswordConfirmationMixin,
+    apply_freeipa_min_length,
+    make_password_confirmation_field,
+    make_password_field,
+)
 from core.models import AccountDeletionRequest, MembershipLog, MembershipRequest
 from core.profanity import validate_no_profanity_or_hate_speech
 from core.views_utils import _normalize_str
@@ -108,12 +113,14 @@ class PasswordSetForm(PasswordConfirmationMixin, StyledForm):
 
     password = make_password_field(
         label="Password",
-        min_length=6,
         max_length=122,
         help_text="Choose a strong password.",
     )
     password_confirm = make_password_confirmation_field(
         label="Confirm password",
-        min_length=6,
         max_length=122,
     )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        apply_freeipa_min_length(self, "password", "password_confirm")
