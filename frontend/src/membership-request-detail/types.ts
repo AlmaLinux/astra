@@ -86,7 +86,7 @@ export interface MembershipRequestDetailPayload {
     contact: MembershipRequestSendMail | null;
     dues:MembershipRequestDues | null;
     actions: {
-      can_request_info: boolean;
+      can_send_mail: boolean;
       show_on_hold_approve: boolean;
       can_set_dues: boolean;
     };

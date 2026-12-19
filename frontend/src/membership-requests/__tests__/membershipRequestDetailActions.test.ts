@@ -16,7 +16,6 @@ describe("MembershipRequestDetailActions", () => {
         rejectUrl: "/api/v1/membership/request/42/reject",
         rfiUrl: "/api/v1/membership/request/42/rfi",
         ignoreUrl: "/api/v1/membership/request/42/ignore",
-        canRequestInfo: true,
         showOnHoldApprove: false,
       },
       global: {
@@ -54,7 +53,6 @@ describe("MembershipRequestDetailActions", () => {
         rejectUrl: "/api/v1/membership/request/42/reject",
         rfiUrl: "/api/v1/membership/request/42/rfi",
         ignoreUrl: "/api/v1/membership/request/42/ignore",
-        canRequestInfo: false,
         showOnHoldApprove: false,
       },
       global: {
@@ -77,7 +75,6 @@ describe("MembershipRequestDetailActions", () => {
         rejectUrl: "/api/v1/membership/request/42/reject",
         rfiUrl: "/api/v1/membership/request/42/rfi",
         ignoreUrl: "/api/v1/membership/request/42/ignore",
-        canRequestInfo: false,
         showOnHoldApprove: true,
       },
       global: {
@@ -103,7 +100,6 @@ describe("MembershipRequestDetailActions", () => {
         rfiUrl: "/api/v1/membership/request/42/rfi",
         ignoreUrl: "/api/v1/membership/request/42/ignore",
         sendMailUrl: "/email-tools/send-mail/",
-        canRequestInfo: true,
         showOnHoldApprove: false,
       },
       global: {
@@ -126,5 +122,33 @@ describe("MembershipRequestDetailActions", () => {
       await wrapper.findAll("button").find((button) => button.text() === label)!.trigger("click");
       expect(wrapper.get(".modal-stub").text()).toBe(url);
     }
+  });
+
+  it("offers RFI without a custom email when Send Mail is unavailable", async () => {
+    const wrapper = mount(MembershipRequestDetailActions, {
+      props: {
+        requestId: 42,
+        requestStatus: "pending",
+        membershipTypeName: "Sponsor",
+        requestTarget: "sponsor@example.com",
+        approveUrl: "/api/v1/membership/request/42/approve",
+        approveOnHoldUrl: "/api/v1/membership/request/42/approve-on-hold",
+        rejectUrl: "/api/v1/membership/request/42/reject",
+        rfiUrl: "/api/v1/membership/request/42/rfi",
+        ignoreUrl: "/api/v1/membership/request/42/ignore",
+        showOnHoldApprove: false,
+      },
+      global: {
+        stubs: {
+          MembershipRequestActionModal: {
+            props: ["action"],
+            template: '<div class="modal-stub">{{ action ? action.sendMailUrl || "none" : "" }}</div>',
+          },
+        },
+      },
+    });
+
+    await wrapper.findAll("button").find((button) => button.text() === "RFI")!.trigger("click");
+    expect(wrapper.get(".modal-stub").text()).toBe("none");
   });
 });

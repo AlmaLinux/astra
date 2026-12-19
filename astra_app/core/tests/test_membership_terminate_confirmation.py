@@ -100,3 +100,16 @@ class TerminateConfirmationTests(MembershipDuesTestMixin, TestCase):
 
         self.assertEqual(response.status_code, 403)
         self.assertTrue(Membership.objects.filter(pk=membership.pk).exists())
+
+    def test_termination_also_needs_the_change_permission(self) -> None:
+        # Mirrors the UI's can_manage rule (change and delete).
+        membership = self._individual_membership("rep1")
+        grant_permission("deleter", ASTRA_DELETE_MEMBERSHIP)
+        with patch_freeipa_users(FreeIPAUser("deleter", {"uid": ["deleter"], "memberof_group": []})):
+            login_as_freeipa(self.client, "deleter")
+            response = self.client.post(
+                reverse("api-membership-terminate", args=[membership.pk]), data={"confirm": "rep1"}
+            )
+
+        self.assertEqual(response.status_code, 403)
+        self.assertTrue(Membership.objects.filter(pk=membership.pk).exists())

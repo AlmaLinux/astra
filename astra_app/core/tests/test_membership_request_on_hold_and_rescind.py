@@ -1035,7 +1035,7 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         self.assertEqual(
             payload["committee"]["actions"],
             {
-                "can_request_info": True,
+                "can_send_mail": True,
                 "show_on_hold_approve": True,
                 "can_set_dues": True,
             },

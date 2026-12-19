@@ -20,7 +20,6 @@ export interface MembershipRequestsBootstrap {
   noteAddTemplate: string;
   noteSummaryTemplate: string;
   noteDetailTemplate: string;
-  canRequestInfo: boolean;
   canSetDues: boolean;
 }
 
@@ -253,7 +252,7 @@ export function readMembershipRequestsBootstrap(root: HTMLElement): MembershipRe
     membershipRequestNoteAddTemplate,
     membershipRequestNoteSummaryTemplate,
     membershipRequestNoteDetailTemplate,
-    membershipRequestsCanRequestInfo,
+    membershipRequestsCanSendMail,
     membershipRequestsCanSetDues,
   } = root.dataset;
 
@@ -286,11 +285,11 @@ export function readMembershipRequestsBootstrap(root: HTMLElement): MembershipRe
     rejectTemplate: membershipRequestRejectTemplate,
     requestInfoTemplate: membershipRequestRfiTemplate,
     ignoreTemplate: membershipRequestIgnoreTemplate,
-    sendMailUrl: membershipRequestsSendMailUrl,
+    // Without permission to send mail there is no custom email option, only the standard emails.
+    sendMailUrl: readDatasetBoolean(membershipRequestsCanSendMail) ? membershipRequestsSendMailUrl : undefined,
     noteAddTemplate: membershipRequestNoteAddTemplate,
     noteSummaryTemplate: membershipRequestNoteSummaryTemplate,
     noteDetailTemplate: membershipRequestNoteDetailTemplate,
-    canRequestInfo: readDatasetBoolean(membershipRequestsCanRequestInfo),
     canSetDues: readDatasetBoolean(membershipRequestsCanSetDues),
   };
 }

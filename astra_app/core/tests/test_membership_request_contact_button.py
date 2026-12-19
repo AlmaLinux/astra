@@ -53,11 +53,11 @@ class MembershipRequestRfiButtonTests(TestCase):
         self.assertContains(resp, 'data-membership-request-detail-root=""')
         rfi_url = reverse("api-membership-request-rfi", args=[req.pk])
         self.assertContains(resp, f'data-membership-request-detail-rfi-url="{rfi_url}"')
-        self.assertTrue(payload["committee"]["actions"]["can_request_info"])
+        self.assertTrue(payload["committee"]["actions"]["can_send_mail"])
         self.assertEqual(
             payload["committee"]["actions"],
             {
-                "can_request_info": True,
+                "can_send_mail": True,
                 "show_on_hold_approve": False,
                 "can_set_dues": True,
             },
@@ -98,7 +98,30 @@ class MembershipRequestRfiButtonTests(TestCase):
         )
         self.assertEqual(payload["request"]["id"], req.pk)
         self.assertEqual(payload["request"]["status"], "pending")
-        self.assertTrue(payload["committee"]["actions"]["can_request_info"])
+        self.assertTrue(payload["committee"]["actions"]["can_send_mail"])
+
+    def test_rfi_needs_only_add_membership_and_withholds_the_custom_email_handoff_without_send_mail(self) -> None:
+        MembershipType.objects.update_or_create(
+            code="individual",
+            defaults={"name": "Individual", "group_cn": "almalinux-individual", "category_id": "individual", "enabled": True},
+        )
+        req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
+        for perm in (ASTRA_ADD_MEMBERSHIP, ASTRA_VIEW_MEMBERSHIP):
+            grant_permission("plainreviewer", perm)
+        plain = FreeIPAUser("plainreviewer", {"uid": ["plainreviewer"], "mail": ["p@example.com"], "memberof_group": []})
+        alice = FreeIPAUser("alice", {"uid": ["alice"], "mail": ["alice@example.com"], "memberof_group": []})
+
+        login_as_freeipa(self.client, "plainreviewer")
+        with patch_freeipa_users(plain, alice), patch("core.membership_request_workflow.queue_templated_email"):
+            payload = self._detail_payload(req.pk)
+            response = self.client.post(
+                reverse("api-membership-request-rfi", args=[req.pk]), data={"rfi_message": "More details, please."}
+            )
+
+        self.assertFalse(payload["committee"]["actions"]["can_send_mail"])
+        self.assertEqual(response.status_code, 200)
+        req.refresh_from_db()
+        self.assertEqual(req.status, MembershipRequest.Status.on_hold)
 
     def test_contact_button_links_to_send_mail_for_user_request(self) -> None:
         MembershipType.objects.update_or_create(
@@ -166,11 +189,11 @@ class MembershipRequestRfiButtonTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         rfi_url = reverse("api-membership-request-rfi", args=[req.pk])
         payload = resp.json()
-        self.assertTrue(payload["committee"]["actions"]["can_request_info"])
+        self.assertTrue(payload["committee"]["actions"]["can_send_mail"])
         self.assertEqual(
             payload["committee"]["actions"],
             {
-                "can_request_info": True,
+                "can_send_mail": True,
                 "show_on_hold_approve": False,
                 "can_set_dues": True,
             },

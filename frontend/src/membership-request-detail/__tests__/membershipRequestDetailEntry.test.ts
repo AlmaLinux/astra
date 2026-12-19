@@ -46,7 +46,7 @@ describe("mountMembershipRequestDetailPage", () => {
         committee: {
           reopen: { show: false },
           actions: {
-            can_request_info: false,
+            can_send_mail: false,
             show_on_hold_approve: false,
           },
         },

@@ -21,7 +21,6 @@ const bootstrap: MembershipRequestsBootstrap = {
   noteAddTemplate: "/membership/requests/__request_id__/notes/add/",
   noteSummaryTemplate: "/api/v1/membership/notes/__request_id__/summary",
   noteDetailTemplate: "/api/v1/membership/notes/__request_id__",
-  canRequestInfo: true,
 };
 
 function buildRow(status: "pending" | "on_hold"): MembershipRequestRow {

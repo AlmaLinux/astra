@@ -14,9 +14,8 @@ const props = defineProps<{
   rejectUrl: string;
   rfiUrl: string;
   ignoreUrl: string;
-  // Send Mail, for actions taken with a custom email instead of the standard one.
+  // Send Mail, for actions taken with a custom email instead of the standard one; unset without permission to send mail.
   sendMailUrl?: string;
-  canRequestInfo: boolean;
   showOnHoldApprove: boolean;
   // Only for approvers who may set dues.
   dues?: MembershipRequestDues | null;
@@ -86,7 +85,7 @@ function onActionSuccess(payload: MembershipActionSuccessEventDetail): void {
     >Reject</button>
 
     <button
-      v-if="requestStatus === 'pending' && canRequestInfo"
+      v-if="requestStatus === 'pending'"
       type="button"
       class="btn btn-sm btn-outline-primary"
       title="Request information and put on hold"

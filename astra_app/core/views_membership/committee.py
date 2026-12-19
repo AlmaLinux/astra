@@ -216,7 +216,7 @@ def membership_requests(request: HttpRequest) -> HttpResponse:
                 "api-membership-request-notes-summary", pk="request_id"
             ),
             "membership_request_note_detail_template": url_template("api-membership-request-notes", pk="request_id"),
-            "membership_requests_can_request_info": request.user.has_perm(ASTRA_ADD_SEND_MAIL),
+            "membership_requests_can_send_mail": request.user.has_perm(ASTRA_ADD_SEND_MAIL),
             "membership_requests_can_set_dues": request.user.has_perm(ASTRA_CHANGE_MEMBERSHIP),
         },
     )
@@ -483,7 +483,7 @@ def membership_request_detail_committee_payload(
         "contact": contact,
         "dues": request_dues_payloads([req]).get(req.pk),
         "actions": {
-            "can_request_info": request.user.has_perm(ASTRA_ADD_SEND_MAIL),
+            "can_send_mail": request.user.has_perm(ASTRA_ADD_SEND_MAIL),
             "show_on_hold_approve": req.status == MembershipRequest.Status.on_hold and request.user.has_perm(ASTRA_ADD_MEMBERSHIP),
             "can_set_dues": request.user.has_perm(ASTRA_CHANGE_MEMBERSHIP),
         },

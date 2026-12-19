@@ -129,7 +129,7 @@ class MembershipRequestDetailApiTests(TestCase):
         self.assertEqual(
             payload["committee"]["actions"],
             {
-                "can_request_info": True,
+                "can_send_mail": True,
                 "show_on_hold_approve": False,
                 "can_set_dues": True,
             },

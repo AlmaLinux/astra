@@ -67,7 +67,7 @@ function openAction(
       @click="openAction('reject', bootstrap.rejectTemplate, true)"
     >Reject</button>
     <button
-      v-if="row.status === 'pending' && bootstrap.canRequestInfo"
+      v-if="row.status === 'pending'"
       type="button"
       class="btn btn-sm btn-outline-primary"
       title="Request information and put on hold"

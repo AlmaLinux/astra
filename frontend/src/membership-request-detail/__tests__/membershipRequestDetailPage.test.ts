@@ -71,7 +71,7 @@ describe("MembershipRequestDetailPage", () => {
             committee: {
               reopen: { show: false },
               actions: {
-                can_request_info: true,
+                can_send_mail: true,
                 show_on_hold_approve: false,
               },
             },
@@ -120,7 +120,7 @@ describe("MembershipRequestDetailPage", () => {
               reopen: { show: true },
               compliance_warning: { country_code: "IR", country_label: "Iran" },
               actions: {
-                can_request_info: true,
+                can_send_mail: true,
                 show_on_hold_approve: false,
               },
             },
@@ -147,7 +147,7 @@ describe("MembershipRequestDetailPage", () => {
               reopen: { show: false },
               compliance_warning: { country_code: "IR", country_label: "Iran" },
               actions: {
-                can_request_info: true,
+                can_send_mail: true,
                 show_on_hold_approve: false,
               },
             },
@@ -217,7 +217,7 @@ describe("MembershipRequestDetailPage", () => {
             committee: {
               reopen: { show: true },
               actions: {
-                can_request_info: false,
+                can_send_mail: false,
                 show_on_hold_approve: false,
               },
             },
@@ -272,7 +272,7 @@ describe("MembershipRequestDetailPage", () => {
             committee: {
               reopen: { show: true },
               actions: {
-                can_request_info: true,
+                can_send_mail: true,
                 show_on_hold_approve: false,
               },
             },
@@ -297,7 +297,7 @@ describe("MembershipRequestDetailPage", () => {
             committee: {
               reopen: { show: false },
               actions: {
-                can_request_info: true,
+                can_send_mail: true,
                 show_on_hold_approve: false,
               },
             },
@@ -366,7 +366,7 @@ describe("MembershipRequestDetailPage", () => {
               attachments: [],
             },
             actions: {
-              can_request_info: true,
+              can_send_mail: true,
               show_on_hold_approve: false,
             },
           },
@@ -385,7 +385,7 @@ describe("MembershipRequestDetailPage", () => {
           },
           MembershipRequestDetailActions: {
             template: '<div data-test="actions-card" :data-approve-url="approveUrl" :data-reject-url="rejectUrl" :data-rfi-url="rfiUrl" :data-ignore-url="ignoreUrl"></div>',
-            props: ["approveUrl", "approveOnHoldUrl", "rejectUrl", "rfiUrl", "ignoreUrl", "requestId", "requestStatus", "membershipTypeName", "requestTarget", "canRequestInfo", "showOnHoldApprove"],
+            props: ["approveUrl", "approveOnHoldUrl", "rejectUrl", "rfiUrl", "ignoreUrl", "requestId", "requestStatus", "membershipTypeName", "requestTarget","showOnHoldApprove"],
           },
         },
       },
@@ -437,7 +437,7 @@ describe("MembershipRequestDetailPage", () => {
             reopen: { show: false },
             compliance_warning: { country_code: "IR", country_label: "Iran" },
             actions: {
-              can_request_info: true,
+              can_send_mail: true,
               show_on_hold_approve: false,
             },
           },
@@ -493,7 +493,7 @@ describe("MembershipRequestDetailPage", () => {
           reopen: { show: false },
           compliance_warning: null,
           dues: { default_usd: 20000, current_usd: 0 },
-          actions: { can_request_info: true, show_on_hold_approve: false, can_set_dues: canSetDues },
+          actions: { can_send_mail: true, show_on_hold_approve: false, can_set_dues: canSetDues },
         },
       }))));
 
@@ -586,7 +586,7 @@ describe("MembershipRequestDetailPage", () => {
           committee: {
             reopen: { show: false },
             actions: {
-              can_request_info: false,
+              can_send_mail: false,
               show_on_hold_approve: true,
             },
           },
@@ -743,7 +743,7 @@ describe("MembershipRequestDetailPage", () => {
         membership_type: { name: "Gold" },
         responses: [],
       },
-      committee: { reopen: { show: false }, actions: { can_request_info: true, show_on_hold_approve: false } },
+      committee: { reopen: { show: false }, actions: { can_send_mail: true, show_on_hold_approve: false } },
     })));
     vi.stubGlobal("fetch", fetchMock);
 

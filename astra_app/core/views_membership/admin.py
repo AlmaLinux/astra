@@ -181,6 +181,7 @@ def _load_committee_membership(membership_id: int) -> Membership | JsonResponse:
 
 @json_post_only
 @json_permission_required(ASTRA_CHANGE_MEMBERSHIP)
+@json_permission_required(ASTRA_DELETE_MEMBERSHIP)  # Managing needs both, as in permissions.py's membership_can_manage.
 def membership_update_api(request: HttpRequest, membership_id: int) -> JsonResponse:
     """Save the manage membership dialog: the expiry and, for sponsorships on paid tiers, the dues.
 
@@ -234,7 +235,8 @@ def membership_update_api(request: HttpRequest, membership_id: int) -> JsonRespo
 
 
 @json_post_only
-@json_permission_required(ASTRA_DELETE_MEMBERSHIP)
+@json_permission_required(ASTRA_CHANGE_MEMBERSHIP)
+@json_permission_required(ASTRA_DELETE_MEMBERSHIP)  # Managing needs both, as in permissions.py's membership_can_manage.
 def membership_terminate_api(request: HttpRequest, membership_id: int) -> JsonResponse:
     membership = _load_committee_membership(membership_id)
     if isinstance(membership, JsonResponse):

@@ -101,6 +101,20 @@ class MembershipDuesViewTests(MembershipDuesTestMixin, TestCase):
                 self.assertEqual(response.status_code, 403)
                 self.assertIsNone(self._membership().dues_usd)
 
+    def test_managing_a_membership_needs_both_change_and_delete_permission(self) -> None:
+        # Mirrors the UI's can_manage rule, so a half grant can't do through a POST what the dialog hides.
+        self._active_gold()
+        for username, permission in (("changer", ASTRA_CHANGE_MEMBERSHIP), ("deleter", ASTRA_DELETE_MEMBERSHIP)):
+            grant_permission(username, permission)
+            with self.subTest(username=username), patch_freeipa_users(
+                FreeIPAUser(username, {"uid": [username], "mail": [f"{username}@example.com"], "memberof_group": []})
+            ):
+                login_as_freeipa(self.client, username)
+                response = self._save(expires_on="2027-01-31", dues_usd="0", dues_reason="Trying my luck")
+                self.assertEqual(response.status_code, 403)
+                self.assertIsNone(self._membership().dues_usd)
+                self.assertEqual(MembershipLog.objects.filter(actor_username=username).count(), 0)
+
     def test_expiry_and_dues_are_saved_together_each_with_its_own_reason(self) -> None:
         self._active_gold()
         login_as_freeipa(self.client, "committee")

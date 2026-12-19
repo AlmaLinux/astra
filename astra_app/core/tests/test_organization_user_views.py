@@ -1894,6 +1894,7 @@ class OrganizationUserViewsTests(TestCase):
         )
 
         grant_permission("reviewer", ASTRA_CHANGE_MEMBERSHIP)
+        grant_permission("reviewer", ASTRA_DELETE_MEMBERSHIP)
 
         reviewer = FreeIPAUser(
             "reviewer",
@@ -1943,6 +1944,7 @@ class OrganizationUserViewsTests(TestCase):
         )
 
         grant_permission("reviewer", ASTRA_CHANGE_MEMBERSHIP)
+        grant_permission("reviewer", ASTRA_DELETE_MEMBERSHIP)
 
         login_as_freeipa(self.client, "reviewer")
 
@@ -2056,6 +2058,7 @@ class OrganizationUserViewsTests(TestCase):
         )
 
         grant_permission("reviewer", ASTRA_CHANGE_MEMBERSHIP)
+        grant_permission("reviewer", ASTRA_DELETE_MEMBERSHIP)
 
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "mail": ["reviewer@example.com"], "memberof_group": [], "c": ["US"]})
         login_as_freeipa(self.client, "reviewer")
