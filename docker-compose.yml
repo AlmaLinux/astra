@@ -8,6 +8,11 @@ services:
       - POSTGRES_PASSWORD=postgres
     volumes:
       - postgres_data2:/var/lib/postgresql
+    # Rootless podman runs scheduled healthchecks from systemd user timers at oom_score_adj 200.
+    # Docker compose sends 0, which crun writes into every exec; lowering the score is denied
+    # (EACCES), so every timer-driven check fails and `up` stalls on "unhealthy". Pinning 200
+    # keeps the exec write legal from both the timers and an interactive shell.
+    oom_score_adj: 200
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres"]
       interval: 5s
@@ -38,6 +43,7 @@ services:
       - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"
     volumes:
       - minio_data:/data
+    oom_score_adj: 200 # see db
     healthcheck:
       test: ["CMD", "curl", "-f", "http://127.0.0.1:9000/minio/health/live"]
       interval: 5s
@@ -74,6 +80,7 @@ services:
     extra_hosts:
       - "ipa.tinystage.test:${FREEIPA_HOST_IP:-192.168.121.86}"
       - "kerberos.tinystage.test:${FREEIPA_HOST_IP:-192.168.121.86}"
+    oom_score_adj: 200 # see db
     healthcheck:
       test:
         [
