@@ -252,7 +252,7 @@ class ClassifiedInvitationRow:
     full_name: str
     note: str
     status: str
-    # Why a row is invalid or existing, as a code the UI words: missing_email, invalid_email,
+    # Why a row is invalid or existing, as a code the UI words: missing_email, invalid_email, too_long,
     # duplicate_email, has_account or accepted_invitation; empty for new and resend rows.
     reason: str
     freeipa_usernames: list[str]
@@ -286,6 +286,13 @@ def classify_invitation_upload_rows(
         elif normalized in seen:
             status = "duplicate"
             reason = "duplicate_email"
+        elif any(
+            len(value) > AccountInvitation._meta.get_field(field).max_length
+            for field, value in (("email", normalized), ("full_name", full_name))
+        ):
+            # The database would reject the row mid-send, after earlier rows were already queued.
+            status = "invalid"
+            reason = "too_long"
         else:
             seen.add(normalized)
             try:

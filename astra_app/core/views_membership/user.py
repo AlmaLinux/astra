@@ -6,6 +6,7 @@ from typing import Literal
 from django import forms
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.db import connection, transaction
 from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -26,7 +27,14 @@ from core.membership_request_workflow import (
 from core.membership_requests_datatables import resolve_requested_by
 from core.membership_response_display import membership_request_response_items
 from core.membership_response_normalization import normalize_membership_request_responses
-from core.models import Membership, MembershipLog, MembershipRequest, MembershipType, Organization
+from core.models import (
+    Membership,
+    MembershipLog,
+    MembershipRequest,
+    MembershipType,
+    MembershipTypeCategory,
+    Organization,
+)
 from core.permissions import ASTRA_ADD_MEMBERSHIP, has_any_membership_permission, membership_review_permissions
 from core.views_membership.committee import membership_request_detail_committee_payload
 from core.views_utils import (
@@ -310,6 +318,33 @@ def membership_request(request: HttpRequest, organization_id: int | None = None)
     )
 
 
+def _existing_open_request(
+    *, category: MembershipTypeCategory, requested_username: str, organization: Organization | None
+) -> MembershipRequest | None:
+    """The target's open request in *category*, the one-open-request-per-category rule."""
+    return (
+        MembershipRequest.objects.open()
+        .filter(
+            membership_type__category=category,
+            requested_username=requested_username,
+            requested_organization=organization,
+        )
+        .order_by("-requested_at", "-pk")
+        .first()
+    )
+
+
+def _already_pending_response(existing_request: MembershipRequest) -> JsonResponse:
+    return JsonResponse(
+        {
+            "ok": False,
+            "error": "A membership request is already pending for that category.",
+            "existing_request_id": existing_request.pk,
+        },
+        status=409,
+    )
+
+
 @json_post_only
 def membership_request_submit_api(request: HttpRequest, organization_id: int | None = None) -> JsonResponse:
     access_context = _load_membership_request_create_access_context(request, organization_id=organization_id)
@@ -328,24 +363,11 @@ def membership_request_submit_api(request: HttpRequest, organization_id: int | N
         .first()
     )
     if posted_type is not None:
-        existing_request = (
-            MembershipRequest.objects.open().filter(
-                membership_type__category=posted_type.category,
-                requested_username=requested_username,
-                requested_organization=organization,
-            )
-            .order_by("-requested_at", "-pk")
-            .first()
+        existing_request = _existing_open_request(
+            category=posted_type.category, requested_username=requested_username, organization=organization
         )
         if existing_request is not None:
-            return JsonResponse(
-                {
-                    "ok": False,
-                    "error": "A membership request is already pending for that category.",
-                    "existing_request_id": existing_request.pk,
-                },
-                status=409,
-            )
+            return _already_pending_response(existing_request)
 
     form = MembershipRequestForm(request.POST, username=access_context.target_username, organization=organization)
     if not form.is_valid():
@@ -359,19 +381,37 @@ def membership_request_submit_api(request: HttpRequest, organization_id: int | N
         form.add_error("membership_type", "That membership type is not currently linked to a group.")
         return form_errors_response(form)
 
-    membership_request = MembershipRequest.objects.create(
-        requested_username=requested_username,
-        requested_organization=organization,
-        membership_type=membership_type,
-        status=MembershipRequest.Status.pending,
-        responses=form.responses(),
-    )
-    record_membership_request_created(
-        membership_request=membership_request,
-        actor_username=access_context.username,
-        send_submitted_email=True,
-    )
-    return JsonResponse({"ok": True, "id": membership_request.pk})
+    with transaction.atomic():
+        # The check above ran unlocked and the unique constraints are per type, not per category,
+        # so concurrent submits are serialised per target and category and the check repeated.
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                [f"membership_request:{requested_username}:{organization.pk if organization else ''}:{category.pk}"],
+            )
+        existing_request = _existing_open_request(
+            category=category, requested_username=requested_username, organization=organization
+        )
+        if existing_request is not None:
+            return _already_pending_response(existing_request)
+
+        membership_request = MembershipRequest.objects.create(
+            requested_username=requested_username,
+            requested_organization=organization,
+            membership_type=membership_type,
+            status=MembershipRequest.Status.pending,
+            responses=form.responses(),
+        )
+        email_error = record_membership_request_created(
+            membership_request=membership_request,
+            actor_username=access_context.username,
+            send_submitted_email=True,
+        )
+
+    payload: dict[str, object] = {"ok": True, "id": membership_request.pk}
+    if email_error is not None:
+        payload["warning"] = "Your request was submitted, but the confirmation email could not be sent."
+    return JsonResponse(payload)
 
 
 @cache_control(private=True, no_cache=True)

@@ -105,8 +105,6 @@ def change_membership_dues(*, membership: Membership, dues_usd: int, reason: str
         membership_type=membership.membership_type,
         target_organization=membership.target_organization,
     )
-    if term_request is None:
-        raise ValueError(f"Organization {membership.target_organization_id} has no approved request for its sponsorship.")
 
     with transaction.atomic():
         log = MembershipLog.create_for_dues_change(
@@ -117,15 +115,17 @@ def change_membership_dues(*, membership: Membership, dues_usd: int, reason: str
             expires_at=membership.expires_at,
             dues_usd=new_dues_usd,
         )
-        record_dues_change(
-            organization=membership.target_organization,
-            membership_type=membership.membership_type,
-            old_dues_usd=old_dues_usd,
-            new_dues_usd=dues_usd,
-            reason=reason,
-            actor_username=actor_username,
-            membership_request=term_request,
-        )
+        # A membership granted outside the workflow may have no request to hold the committee note.
+        if term_request is not None:
+            record_dues_change(
+                organization=membership.target_organization,
+                membership_type=membership.membership_type,
+                old_dues_usd=old_dues_usd,
+                new_dues_usd=dues_usd,
+                reason=reason,
+                actor_username=actor_username,
+                membership_request=term_request,
+            )
     return log
 
 

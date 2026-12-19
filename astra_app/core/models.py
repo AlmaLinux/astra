@@ -1123,7 +1123,7 @@ class MembershipLog(MembershipTargetMixin, models.Model):
         actor_username: str,
         membership_type: MembershipType,
         target_organization: Organization,
-        membership_request: MembershipRequest,
+        membership_request: MembershipRequest | None,
         expires_at: datetime.datetime,
         dues_usd: int | None,
     ) -> MembershipLog:

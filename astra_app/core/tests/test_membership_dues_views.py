@@ -4,6 +4,7 @@ from unittest.mock import patch
 from django.core.cache import cache
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from core.freeipa.user import FreeIPAUser
 from core.models import Membership, MembershipLog, MembershipRequest, Note, Organization
@@ -100,6 +101,21 @@ class MembershipDuesViewTests(MembershipDuesTestMixin, TestCase):
                 response = self._save(dues_usd="0", dues_reason="Trying my luck")
                 self.assertEqual(response.status_code, 403)
                 self.assertIsNone(self._membership().dues_usd)
+
+    def test_dues_of_a_sponsorship_granted_outside_the_request_workflow_can_be_changed(self) -> None:
+        Membership.objects.create(
+            target_organization=self.organization,
+            membership_type=self.gold,
+            expires_at=timezone.now() + datetime.timedelta(days=30),
+        )
+        login_as_freeipa(self.client, "committee")
+
+        response = self._save(dues_usd="0", dues_reason="Hosts our CI runners")
+
+        self.assertEqual(response.json(), {"ok": True, "changed": True})
+        self.assertEqual(self._membership().dues_usd, 0)
+        self.assertEqual(self._logs(MembershipLog.Action.dues_changed), 1)
+        self.assertEqual(self._dues_notes(), [])
 
     def test_managing_a_membership_needs_both_change_and_delete_permission(self) -> None:
         # Mirrors the UI's can_manage rule, so a half grant can't do through a POST what the dialog hides.

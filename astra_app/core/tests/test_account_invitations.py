@@ -529,6 +529,28 @@ class AccountInvitationViewsTests(TestCase):
         self.assertEqual(kwargs["context"].get("membership_committee_email"), settings.MEMBERSHIP_COMMITTEE_EMAIL)
         self.assertEqual(kwargs.get("reply_to"), [settings.MEMBERSHIP_COMMITTEE_EMAIL])
 
+    def test_account_invitations_rows_too_long_for_the_database_are_invalid_not_a_failed_send(self) -> None:
+        login_as_freeipa(self.client, "committee")
+        long_name = "N" * 300
+        long_email = f"{'a' * 250}@example.com"
+
+        with (
+            patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[]),
+            patch("core.freeipa.user.FreeIPAUser.find_usernames_by_email", return_value=[]),
+            patch("core.account_invitations.queue_templated_email", return_value=SimpleNamespace(id=1)),
+        ):
+            preview = self._upload(
+                f"email,full_name\n{long_email},Ok\nlongname@example.com,{long_name}\nfine@example.com,Fine\n".encode()
+            )
+            send_resp = self._send()
+
+        self.assertEqual([row["status"] for row in preview.json()["rows"]], ["invalid", "invalid", "new"])
+        self.assertEqual({row["reason"] for row in preview.json()["rows"][:2]}, {"too_long"})
+        self.assertEqual(send_resp.status_code, 200)
+        self.assertEqual(send_resp.json()["invalid"], 2)
+        self.assertEqual(list(AccountInvitation.objects.values_list("email", flat=True)), ["fine@example.com"])
+
     def test_account_invitations_send_consumes_the_preview(self) -> None:
         login_as_freeipa(self.client, "committee")
 

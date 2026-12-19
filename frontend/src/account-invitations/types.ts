@@ -74,7 +74,7 @@ export interface InvitationPreviewRow {
   note: string;
   status: InvitationPreviewStatus;
   /** Why a row is invalid, duplicate or existing; empty for new and resend rows. */
-  reason: "" | "missing_email" | "invalid_email" | "duplicate_email" | "has_account" | "accepted_invitation";
+  reason: "" | "missing_email" | "invalid_email" | "too_long" | "duplicate_email" | "has_account" | "accepted_invitation";
   freeipa_usernames: string[];
 }
 

@@ -771,8 +771,12 @@ def record_membership_request_created(
     membership_request: MembershipRequest,
     actor_username: str,
     send_submitted_email: bool,
-) -> None:
-    """Record the initial request audit log and optionally email the requester."""
+) -> Exception | None:
+    """Record the initial request audit log and optionally email the requester.
+
+    Returns the email failure, if any, once everything else is recorded: the request exists
+    either way, so the caller decides how to tell the requester.
+    """
 
     membership_type = membership_request.membership_type
     log_prefix = "record_membership_request_created"
@@ -794,7 +798,7 @@ def record_membership_request_created(
             log_prefix=log_prefix,
         )
 
-    # An email failure must not lose the audit log or the signals, so it is re-raised last.
+    # An email failure must not lose the audit log or the signals, so it is returned last.
     email_error: Exception | None = None
     sent_email = None
     if send_submitted_email:
@@ -832,8 +836,7 @@ def record_membership_request_created(
         organization_signal=astra_signals.organization_membership_request_submitted,
     )
 
-    if email_error is not None:
-        raise email_error
+    return email_error
 
 
 @transaction.atomic

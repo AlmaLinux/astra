@@ -667,12 +667,15 @@ def membership_request_reject_api(request: HttpRequest, pk: int) -> JsonResponse
         return json_error("Invalid rejection reason.", status=400)
 
     reason = form.cleaned_data["reason"]
-    _log, email_error = reject_membership_request(
-        membership_request=req,
-        actor_username=get_username(request),
-        rejection_reason=reason,
-        send_rejected_email=not custom_email,
-    )
+    try:
+        _log, email_error = reject_membership_request(
+            membership_request=req,
+            actor_username=get_username(request),
+            rejection_reason=reason,
+            send_rejected_email=not custom_email,
+        )
+    except ValidationError as exc:
+        return json_error(exc.messages[0], status=400)
 
     payload: dict[str, object] = {
         "ok": True,
@@ -751,7 +754,10 @@ def membership_request_ignore_api(request: HttpRequest, pk: int) -> JsonResponse
         return req_or_error
 
     req = req_or_error
-    ignore_membership_request(membership_request=req, actor_username=get_username(request))
+    try:
+        ignore_membership_request(membership_request=req, actor_username=get_username(request))
+    except ValidationError as exc:
+        return json_error(exc.messages[0], status=400)
 
     return JsonResponse({"ok": True, "message": f"Ignored request for {_membership_action_target_label(req)}."})
 

@@ -5,6 +5,7 @@ from unittest.mock import patch
 from urllib.parse import quote_plus
 
 from django.conf import settings
+from django.http import HttpResponse
 from django.test import TestCase, TransactionTestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -214,6 +215,64 @@ class MembershipRequestsFlowTests(TestCase):
                 "existing_request_id": existing.pk,
             },
         )
+        self.assertEqual(MembershipRequest.objects.count(), 1)
+
+    def _alice_submits_individual_request(self) -> HttpResponse:
+        MembershipType.objects.update_or_create(
+            code="individual",
+            defaults={"name": "Individual", "group_cn": "almalinux-individual", "category_id": "individual", "enabled": True},
+        )
+        alice = FreeIPAUser(
+            "alice",
+            {
+                "uid": ["alice"],
+                "givenname": ["Alice"],
+                "sn": ["User"],
+                "mail": ["alice@example.com"],
+                "fasstatusnote": ["US"],
+                "memberof_group": [],
+            },
+        )
+        login_as_freeipa(self.client, "alice")
+        with (
+            patch("core.freeipa.user.FreeIPAUser.get", return_value=alice),
+            patch("core.views_membership.user.block_action_without_coc", return_value=None),
+            patch("core.views_membership.user.block_action_without_country_code", return_value=None),
+            patch("core.membership_request_workflow.queue_templated_email", side_effect=RuntimeError("SES is down")),
+        ):
+            return self.client.post(
+                reverse("api-membership-request-submit"),
+                data={"membership_type": "individual", "q_contributions": "Packaging."},
+            )
+
+    def test_submit_succeeds_with_a_warning_when_the_confirmation_email_fails(self) -> None:
+        resp = self._alice_submits_individual_request()
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(MembershipRequest.objects.count(), 1)
+        self.assertEqual(resp.json()["id"], MembershipRequest.objects.get().pk)
+        self.assertTrue(resp.json()["warning"])
+
+    def test_a_concurrent_duplicate_that_passed_the_first_check_is_still_a_409(self) -> None:
+        # Two submits both pass the unlocked pre-check; the one that gets the lock second sees the first's row.
+        from core.views_membership import user as user_views
+
+        existing_check = user_views._existing_open_request
+        calls = iter([None])
+        MembershipType.objects.update_or_create(
+            code="individual",
+            defaults={"name": "Individual", "group_cn": "almalinux-individual", "category_id": "individual", "enabled": True},
+        )
+        existing = MembershipRequest.objects.create(
+            requested_username="alice", membership_type_id="individual", status=MembershipRequest.Status.pending
+        )
+        with patch.object(
+            user_views, "_existing_open_request", side_effect=lambda **kwargs: next(calls, None) or existing_check(**kwargs)
+        ):
+            resp = self._alice_submits_individual_request()
+
+        self.assertEqual(resp.status_code, 409)
+        self.assertEqual(resp.json()["existing_request_id"], existing.pk)
         self.assertEqual(MembershipRequest.objects.count(), 1)
 
     def test_user_membership_request_duplicate_is_reported_even_when_the_answers_are_invalid(self) -> None:
@@ -896,6 +955,30 @@ class MembershipRequestsFlowTests(TestCase):
         _, kwargs = send_mock.call_args
         self.assertEqual(kwargs["recipients"], ["alice@example.com"])
         self.assertEqual(kwargs["template_name"], "membership-request-approved-individual")
+
+    def test_rejecting_or_ignoring_a_request_decided_in_the_meantime_is_a_400(self) -> None:
+        # A stale page: a colleague approved the request after this reviewer loaded the queue.
+        MembershipType.objects.update_or_create(
+            code="individual",
+            defaults={"name": "Individual", "group_cn": "almalinux-individual", "category_id": "individual", "enabled": True},
+        )
+        req = MembershipRequest.objects.create(
+            requested_username="alice", membership_type_id="individual", status=MembershipRequest.Status.approved
+        )
+        grant_permission("reviewer", ASTRA_ADD_MEMBERSHIP)
+        grant_permission("reviewer", ASTRA_VIEW_MEMBERSHIP)
+        reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "mail": ["reviewer@example.com"], "memberof_group": []})
+        login_as_freeipa(self.client, "reviewer")
+
+        with patch_freeipa_users(reviewer):
+            for route, data in (("api-membership-request-reject", {"reason": "No"}), ("api-membership-request-ignore", {})):
+                with self.subTest(route=route):
+                    resp = self.client.post(reverse(route, args=[req.pk]), data=data)
+                    self.assertEqual(resp.status_code, 400)
+                    self.assertIn("Only pending or on-hold requests", resp.json()["error"])
+
+        req.refresh_from_db()
+        self.assertEqual(req.status, MembershipRequest.Status.approved)
 
     def test_approval_warns_the_approver_when_the_freeipa_group_add_fails(self) -> None:
         MembershipType.objects.update_or_create(

@@ -39,6 +39,7 @@ const REASON_LABELS: Record<InvitationPreviewRow["reason"], string> = {
   "": "",
   missing_email: "Missing email",
   invalid_email: "Invalid email",
+  too_long: "Email or name is too long",
   duplicate_email: "Duplicate email in upload",
   has_account: "Already has an account",
   accepted_invitation: "Accepted invitation",
