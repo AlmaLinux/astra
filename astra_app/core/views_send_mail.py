@@ -5,7 +5,7 @@ import logging
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, override
 
 from django import forms
 from django.conf import settings
@@ -329,6 +329,22 @@ def _parse_email_list(raw: str) -> list[str]:
     return emails
 
 
+class _DirectoryGroupField(forms.ChoiceField):
+    """Accepts any existing group, so a POST never has to list the whole directory to build choices."""
+
+    @override
+    def valid_value(self, value: str) -> bool:
+        return FreeIPAGroup.get(value) is not None
+
+
+class _DirectoryUsersField(forms.MultipleChoiceField):
+    """Accepts any existing username; see _DirectoryGroupField."""
+
+    @override
+    def valid_value(self, value: str) -> bool:
+        return FreeIPAUser.get(value) is not None
+
+
 class SendMailForm(StyledForm):
     RECIPIENT_MODE_GROUP = "group"
     RECIPIENT_MODE_USERS = "users"
@@ -345,9 +361,9 @@ class SendMailForm(StyledForm):
         ],
     )
 
-    group_cn = forms.ChoiceField(required=False, choices=[], widget=forms.Select(attrs={"class": "form-select"}))
+    group_cn = _DirectoryGroupField(required=False, choices=[], widget=forms.Select(attrs={"class": "form-select"}))
 
-    user_usernames = forms.MultipleChoiceField(
+    user_usernames = _DirectoryUsersField(
         required=False,
         choices=[],
         widget=forms.SelectMultiple(attrs={"class": "form-select alx-select2", "multiple": "multiple"}),
@@ -852,12 +868,7 @@ def send_mail(request: HttpRequest) -> HttpResponse:
 
 
 def _bound_send_mail_form(request: HttpRequest) -> SendMailForm:
-    return SendMailForm(
-        request.POST,
-        request.FILES,
-        group_choices=_group_select_choices(),
-        user_choices=_user_select_choices(),
-    )
+    return SendMailForm(request.POST, request.FILES)
 
 
 def _recipients_from_form(request: HttpRequest, form_data: dict[str, Any]) -> tuple[RecipientPreview, list[dict[str, str]]]:

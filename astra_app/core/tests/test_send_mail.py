@@ -287,6 +287,40 @@ class SendMailTests(TestCase):
         # Template previews render against the first recipient from now on.
         self.assertEqual(self.client.session[_PREVIEW_CONTEXT_SESSION_KEY]["full_name"], "Alice User")
 
+    def test_recipient_posts_validate_names_without_listing_the_directory(self) -> None:
+        login_as_freeipa(self.client, "reviewer")
+        reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
+        alice = FreeIPAUser("alice", {"uid": ["alice"], "mail": ["alice@example.com"], "memberof_group": []})
+
+        class _FakeGroup:
+            cn = "example-group"
+            description = ""
+
+            def member_usernames_recursive(self) -> set[str]:
+                return {"alice"}
+
+        def _get_group(cn: str) -> _FakeGroup | None:
+            return _FakeGroup() if cn == "example-group" else None
+
+        with (
+            patch_freeipa_users(reviewer, alice),
+            patch("core.freeipa.group.FreeIPAGroup.get", side_effect=_get_group),
+            patch("core.freeipa.group.FreeIPAGroup.all", side_effect=AssertionError("listed every group")),
+            patch("core.views_send_mail._user_select_choices", side_effect=AssertionError("built every user choice")),
+        ):
+            url =reverse("api-send-mail-recipients")
+            known_group = self.client.post(url, data={"recipient_mode": "group", "group_cn": "example-group"})
+            unknown_group = self.client.post(url, data={"recipient_mode": "group", "group_cn": "nope"})
+            known_user = self.client.post(url, data={"recipient_mode": "users", "user_usernames": ["alice"]})
+            unknown_user = self.client.post(url, data={"recipient_mode": "users", "user_usernames": ["nobody"]})
+
+        self.assertEqual(known_group.status_code, 200)
+        self.assertEqual(known_user.status_code, 200)
+        self.assertEqual(unknown_group.status_code, 400)
+        self.assertIn("group_cn", unknown_group.json()["errors"])
+        self.assertEqual(unknown_user.status_code, 400)
+        self.assertIn("user_usernames", unknown_user.json()["errors"])
+
     def test_recipients_api_reports_why_no_recipients_were_loaded(self) -> None:
         login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
