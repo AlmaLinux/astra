@@ -316,7 +316,7 @@ class MembershipRequestForm(StyledForm):
         return out
 
 
-class MembershipRejectForm(forms.Form):
+class MembershipRejectForm(StyledForm):
     reason = forms.CharField(
         required=False,
         max_length=MEMBERSHIP_LONG_TEXT_MAX_LENGTH,
@@ -387,7 +387,7 @@ class MembershipRequestUpdateResponsesForm(StyledForm):
         return normalize_membership_request_responses(responses=raw_responses).as_responses()
 
 
-class MembershipUpdateExpiryForm(forms.Form):
+class MembershipUpdateExpiryForm(StyledForm):
     expires_on = forms.DateField(required=True, widget=forms.DateInput(attrs={"type": "date"}))
     # Becomes the committee note recorded with the change.
     expiration_reason = forms.CharField(required=False, max_length=MEMBERSHIP_LONG_TEXT_MAX_LENGTH, widget=forms.Textarea)

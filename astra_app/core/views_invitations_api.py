@@ -31,6 +31,7 @@ from core.account_invitations import (
 )
 from core.api_pagination import paginate
 from core.form_payloads import form_errors_response
+from core.forms_base import StyledForm
 from core.freeipa.user import FreeIPAEmailIndex
 from core.logging_extras import current_exception_log_fields
 from core.mail_runs import MailRunActive
@@ -146,7 +147,7 @@ def account_invitations_accepted_detail_api(request: HttpRequest) -> JsonRespons
     return _invitations_page_response(request, queryset)
 
 
-class AccountInvitationUploadForm(forms.Form):
+class AccountInvitationUploadForm(StyledForm):
     csv_file = forms.FileField()
 
     def clean_csv_file(self) -> list[dict[str, str]]:

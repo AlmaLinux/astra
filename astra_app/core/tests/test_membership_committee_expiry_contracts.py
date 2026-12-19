@@ -14,6 +14,7 @@ from core.models import (
     MembershipRequest,
     MembershipType,
     MembershipTypeCategory,
+    Note,
     Organization,
 )
 from core.permissions import (
@@ -276,6 +277,41 @@ class MembershipCommitteeExpiryContractTests(TestCase):
         )
         self.assertEqual(actions, [MembershipLog.Action.expiry_changed])
         remove_from_group.assert_not_called()
+
+    def test_expiry_reason_textarea_line_breaks_are_stored_as_lf(self) -> None:
+        membership_type = self._create_membership_type(
+            code="individual",
+            category_id="individual",
+            group_cn="almalinux-individual",
+        )
+        target = Membership.objects.create(
+            target_username="alice",
+            membership_type=membership_type,
+            expires_at=timezone.now() + datetime.timedelta(days=30),
+        )
+        # The reason is kept as a note on the request that granted the current term.
+        MembershipRequest.objects.create(
+            requested_username="alice", membership_type=membership_type, status=MembershipRequest.Status.approved
+        )
+        grant_permission("reviewer", ASTRA_CHANGE_MEMBERSHIP)
+        grant_permission("reviewer", ASTRA_DELETE_MEMBERSHIP)
+        login_as_freeipa(self.client, "reviewer")
+        reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "mail": ["reviewer@example.com"], "memberof_group": []})
+        alice = FreeIPAUser("alice", {"uid": ["alice"], "mail": ["alice@example.com"], "memberof_group": []})
+
+        with patch_freeipa_users(reviewer, alice):
+            response = self.client.post(
+                reverse("api-membership-update", args=[target.pk]),
+                data={
+                    "expires_on": (timezone.now() + datetime.timedelta(days=10)).astimezone(datetime.UTC).date().isoformat(),
+                    # Browsers submit textarea line breaks as CRLF.
+                    "expiration_reason": "first line\r\nsecond line",
+                },
+            )
+
+        self.assertEqual(response.json(), {"ok": True, "changed": True})
+        note = Note.objects.get(action__type="expiry_changed")
+        self.assertEqual(note.content, "first line\nsecond line")
 
     def test_org_expiry_today_utc_is_accepted_and_does_not_force_termination(self) -> None:
         gold = self._create_membership_type(code="gold", category_id="sponsorship", group_cn="sponsor-group")

@@ -77,6 +77,23 @@ class MembershipReasonEmailUnescapingTests(TestCase):
         self.assertNotIn("&#x27;", str(email.message or ""))
         self.assertNotIn("&#x27;", str(email.html_message or ""))
 
+    def test_rejection_reason_textarea_line_breaks_are_stored_as_lf(self) -> None:
+        from core.models import MembershipLog
+
+        ensure_membership_type("individual")
+        req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
+        login_as_freeipa(self.client, "reviewer")
+
+        resp = self.client.post(
+            reverse("api-membership-request-reject", args=[req.pk]),
+            # Browsers submit textarea line breaks as CRLF.
+            data={"reason": "first line\r\nsecond line"},
+        )
+
+        self.assertEqual(resp.status_code, 200)
+        log = MembershipLog.objects.get(membership_request=req, action=MembershipLog.Action.rejected)
+        self.assertEqual(log.rejection_reason, "first line\nsecond line")
+
     def test_rejection_reason_is_not_html_entity_escaped_in_email_bodies(self) -> None:
         from post_office.models import Email
 
