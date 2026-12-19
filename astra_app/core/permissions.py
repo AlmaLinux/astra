@@ -14,6 +14,10 @@ ASTRA_DELETE_MEMBERSHIP = "astra.delete_membership"
 ASTRA_VIEW_MEMBERSHIP = "astra.view_membership"
 
 ASTRA_ADD_SEND_MAIL = "astra.add_sendmail"
+# System templates (those named in settings) render login links and voting credentials, so
+# rewriting them is stronger than sending mail. Superusers hold it implicitly; nobody is granted
+# it by default.
+ASTRA_CHANGE_SYSTEM_EMAIL_TEMPLATE = "astra.change_system_email_template"
 
 ASTRA_ADD_ELECTION = "astra.add_election"
 

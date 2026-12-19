@@ -23,6 +23,7 @@ from post_office.utils import create_attachments
 
 from core.email_context import system_email_context
 from core.logging_extras import current_exception_log_fields
+from core.rate_limit import allow_request
 from core.views_utils import json_error
 
 _VAR_PATTERN = re.compile(r"{{\s*([A-Za-z0-9_]+)")
@@ -44,6 +45,8 @@ _INLINE_IMAGE_TAG_REWRITE_PATTERN = re.compile(
 _INLINE_IMAGE_CID_PATTERN = re.compile(r"cid:([0-9a-f]{32})")
 
 _MAX_INLINE_IMAGE_BYTES: int = 10 * 1024 * 1024
+
+_MAX_TEMPLATE_SOURCE_CHARS: int = 100_000
 
 logger = logging.getLogger(__name__)
 
@@ -747,6 +750,9 @@ def validate_email_template_sources(*, name: str, subject: str, html_content: st
 
 def render_templated_email_preview(*, subject: str, html_content: str, text_content: str, context: Mapping[str, object]) -> dict[str, str]:
     subject = validate_email_subject(subject)
+    # Nested loops and large literals cost render time in proportion to the source, so bound it.
+    if max(len(subject), len(html_content), len(text_content)) > _MAX_TEMPLATE_SOURCE_CHARS:
+        raise ValueError(f"Template sources are limited to {_MAX_TEMPLATE_SOURCE_CHARS:,} characters each.")
     html_content = preview_rewrite_inline_image_tags_to_urls(html_content)
     text_content = preview_drop_inline_image_tags(text_content)
     sources = (subject, html_content, text_content)
@@ -779,8 +785,17 @@ def render_templated_email_preview_response(*, request: HttpRequest, context: Ma
     """Render preview from request.POST and return a JSON response.
 
     This keeps view code focused on gathering context. Rendering and template
-    error handling (syntax errors surfaced as 400s) is centralized here.
+    error handling (syntax errors surfaced as 400s) is centralized here. Every email
+    preview endpoint goes through it, so the per-user throttle lives here too.
     """
+
+    if not allow_request(
+        scope="email.preview",
+        key_parts=[request.user.get_username()],
+        limit=settings.EMAIL_PREVIEW_RATE_LIMIT_LIMIT,
+        window_seconds=settings.EMAIL_PREVIEW_RATE_LIMIT_WINDOW_SECONDS,
+    ):
+        return json_error("Too many previews. Please wait a moment and try again.", status=429)
 
     try:
         return JsonResponse(

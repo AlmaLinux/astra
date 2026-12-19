@@ -29,7 +29,7 @@ class _AdminShadowUserProxy:
         return str(self._base_user)
 
 
-def _get_or_create_shadow_user_id(username: str, *, is_staff: bool, is_superuser: bool) -> int | None:
+def get_or_create_shadow_user_id(username: str, *, is_staff: bool, is_superuser: bool) -> int | None:
     """Return DB user id for username, creating a minimal shadow row if needed."""
 
     UserModel = get_user_model()
@@ -107,7 +107,7 @@ class AdminShadowUserLogEntryMiddleware:
             if not username:
                 return self.get_response(request)
 
-            shadow_user_id = _get_or_create_shadow_user_id(
+            shadow_user_id = get_or_create_shadow_user_id(
                 username,
                 is_staff=bool(getattr(user, "is_staff", False)),
                 is_superuser=bool(getattr(user, "is_superuser", False)),

@@ -7,7 +7,7 @@ from post_office.models import EmailTemplate
 
 from core.freeipa.user import FreeIPAUser
 from core.models import FreeIPAPermissionGrant, MembershipType
-from core.permissions import ASTRA_ADD_SEND_MAIL
+from core.permissions import ASTRA_ADD_SEND_MAIL, ASTRA_CHANGE_SYSTEM_EMAIL_TEMPLATE
 from core.tests.utils_test_data import ensure_core_categories, grant_permission, login_as_freeipa, patch_freeipa_users
 
 
@@ -420,6 +420,7 @@ class EmailTemplatesUiTests(TestCase):
 
         login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
+        grant_permission("reviewer", ASTRA_CHANGE_SYSTEM_EMAIL_TEMPLATE)
 
         locked_name = settings.MEMBERSHIP_REQUEST_RFI_EMAIL_TEMPLATE_NAME
         tpl, _ = EmailTemplate.objects.update_or_create(

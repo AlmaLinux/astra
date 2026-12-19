@@ -11,7 +11,7 @@ from post_office.models import EmailTemplate
 
 from core.freeipa.user import FreeIPAUser
 from core.models import FreeIPAPermissionGrant
-from core.permissions import ASTRA_ADD_SEND_MAIL
+from core.permissions import ASTRA_ADD_SEND_MAIL, ASTRA_CHANGE_SYSTEM_EMAIL_TEMPLATE
 from core.tests.utils_test_data import grant_permission, login_as_freeipa, patch_freeipa_users
 
 _LOGO_URL = "http://localhost:9000/astra-media/mail-images/logo.png"
@@ -207,6 +207,8 @@ class EmailTemplateSaveValidationTests(TestCase):
             ASTRA_ADD_SEND_MAIL,
             principal_type=FreeIPAPermissionGrant.PrincipalType.group,
         )
+        # The layout is a system template.
+        grant_permission("reviewer", ASTRA_CHANGE_SYSTEM_EMAIL_TEMPLATE)
         login_as_freeipa(self.client, "reviewer")
         self.reviewer = FreeIPAUser(
             "reviewer",

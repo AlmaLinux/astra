@@ -1,7 +1,10 @@
+import difflib
 from typing import Any, override
 
 from django import forms
+from django.contrib.admin.models import ADDITION, CHANGE, DELETION, LogEntry
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.db.models.deletion import ProtectedError
 from django.http import HttpRequest, JsonResponse
 from django.shortcuts import get_object_or_404, render
@@ -11,15 +14,18 @@ from post_office.models import EmailTemplate
 
 from core.form_payloads import form_errors_response, form_payload
 from core.forms_base import StyledForm
+from core.middleware_admin_log import get_or_create_shadow_user_id
 from core.permissions import (
     ASTRA_ADD_ELECTION,
     ASTRA_ADD_SEND_MAIL,
+    ASTRA_CHANGE_SYSTEM_EMAIL_TEMPLATE,
     json_permission_required,
     json_permission_required_any,
     page_permission_required_any,
 )
 from core.templated_email import (
     EMAIL_LAYOUT_CHILD_HTML,
+    configured_email_template_names,
     locked_email_template_names,
     placeholder_context_from_sources,
     render_templated_email_preview,
@@ -57,6 +63,43 @@ def _preview_and_variables(
     return rendered_preview, available_variables
 
 _MANAGE_TEMPLATE_PERMISSIONS: frozenset[str] = frozenset({ASTRA_ADD_ELECTION, ASTRA_ADD_SEND_MAIL})
+
+
+def _audited_fields(template: EmailTemplate) -> dict[str, str]:
+    return {
+        "name": template.name,
+        "description": template.description or "",
+        "subject": template.subject or "",
+        "content": template.content or "",
+        "html_content": template.html_content or "",
+    }
+
+
+def _audit_template_change(
+    request: HttpRequest, template: EmailTemplate, action_flag: int, *, before: dict[str, str], after: dict[str, str]
+) -> None:
+    """Record who changed which template and how, as a Django admin history entry.
+
+    Template edits can leak every link and credential the template renders, and without a
+    record an edit could be reverted unseen. The message holds a diff of each changed field.
+    """
+    message = "\n".join(
+        line
+        for field, new_value in after.items()
+        if before[field] != new_value
+        for line in (
+            f"{field}:",
+            *difflib.unified_diff(before[field].splitlines(), new_value.splitlines(), lineterm="", n=0),
+        )
+        if not line.startswith(("---", "+++", "@@"))
+    )
+    user = request.user
+    user_id = get_or_create_shadow_user_id(
+        user.get_username(), is_staff=user.is_staff, is_superuser=user.is_superuser
+    )
+    if user_id is None:
+        raise RuntimeError("Cannot record the template change: no audit user.")
+    LogEntry.objects.log_actions(user_id, [template], action_flag, message)
 
 
 class EmailTemplateManageForm(StyledForm):
@@ -212,6 +255,15 @@ def email_template_edit_api(request: HttpRequest, template_id: int | None = None
     if template_id is not None and template is None:
         return json_error("Template not found.", status=404)
 
+    # Checked before validation so a refused user learns nothing about the template. The posted
+    # name counts too: renaming onto a system name would take the system template's place.
+    posted_name = str(request.POST.get("name") or "").strip()
+    system_names = configured_email_template_names()
+    if (
+        (template is not None and template.name in system_names) or posted_name in system_names
+    ) and not request.user.has_perm(ASTRA_CHANGE_SYSTEM_EMAIL_TEMPLATE):
+        return json_error("Editing system email templates needs the system email template permission.", status=403)
+
     is_locked = template is not None and template.name in locked_email_template_names()
     data = request.POST.copy()
     if template is not None:
@@ -230,8 +282,7 @@ def email_template_edit_api(request: HttpRequest, template_id: int | None = None
     same_name = EmailTemplate.objects.filter(name=name)
     if template is not None:
         same_name = same_name.exclude(pk=template.pk)
-    requested_name = str(request.POST.get("name") or "").strip()
-    if is_locked and requested_name and requested_name != template.name:
+    if is_locked and posted_name and posted_name != template.name:
         form.add_error(
             "name",
             "This template is referenced by the app configuration and cannot be renamed."
@@ -243,12 +294,18 @@ def email_template_edit_api(request: HttpRequest, template_id: int | None = None
         return form_errors_response(form)
 
     template = template or EmailTemplate()
+    before = _audited_fields(template)
     template.name = name
     template.description = form.cleaned_data["description"]
     template.subject = form.cleaned_data["subject"]
     template.content = form.cleaned_data["text_content"]
     template.html_content = form.cleaned_data["html_content"]
-    template.save()
+    is_new = template.pk is None
+    with transaction.atomic():
+        template.save()
+        _audit_template_change(
+            request, template, ADDITION if is_new else CHANGE, before=before, after=_audited_fields(template)
+        )
     return JsonResponse({"ok": True, "id": template.pk, "name": template.name})
 
 
@@ -267,7 +324,12 @@ def email_template_delete_api(request: HttpRequest, template_id: int) -> JsonRes
         )
 
     try:
-        template.delete()
+        with transaction.atomic():
+            # Logged first: delete() clears the pk the entry points at.
+            _audit_template_change(
+                request, template, DELETION, before=_audited_fields(template), after=_audited_fields(EmailTemplate())
+            )
+            template.delete()
     except ProtectedError:
         return json_error("This template is in use and cannot be deleted.", status=400)
     return JsonResponse({"ok": True})

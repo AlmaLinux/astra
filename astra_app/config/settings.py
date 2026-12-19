@@ -404,23 +404,19 @@ TEMPLATES = [
     {
         # django-post-office inline images require the PostOfficeTemplates engine.
         # See: https://github.com/ui/django-post_office#inlined-images
+        # Operators edit these templates, and they render login links and voting credentials,
+        # so the backend strips tags and filters that read files, dump the context or allocate
+        # unbounded output. Only the libraries listed here can be `{% load %}`ed.
         'NAME': 'post_office',
-        'BACKEND': 'post_office.template.backends.post_office.PostOfficeTemplates',
+        'BACKEND': 'core.restricted_template_engine.RestrictedPostOfficeTemplates',
         'DIRS': [],
         'OPTIONS': {
             # EmailTemplateLoader lets templates `{% extends %}` other EmailTemplate
-            # rows (the shared email layout). It is left out of the cache so
-            # layout edits take effect immediately.
-            'loaders': [
-                (
-                    'django.template.loaders.cached.Loader',
-                    [
-                        'django.template.loaders.filesystem.Loader',
-                        'django.template.loaders.app_directories.Loader',
-                    ],
-                ),
-                'core.templated_email.EmailTemplateLoader',
-            ],
+            # rows (the shared email layout), and is the only loader so `{% extends %}`
+            # cannot reach the app's own page templates. It is uncached so layout edits
+            # take effect immediately.
+            'loaders': ['core.templated_email.EmailTemplateLoader'],
+            'libraries': {'post_office': 'post_office.templatetags.post_office'},
             'context_processors': [
                 'django.contrib.auth.context_processors.auth',
                 'django.template.context_processors.debug',
@@ -663,7 +659,13 @@ AUTH_RATE_LIMIT_VALIDATION_MAIL_WINDOW_SECONDS = _env_int(
 IMAGE_UPLOAD_MAX_BYTES = _env_int("IMAGE_UPLOAD_MAX_BYTES", default=5 * 1024 * 1024)
 IMAGE_UPLOAD_MAX_PIXELS = _env_int("IMAGE_UPLOAD_MAX_PIXELS", default=1024 * 1024)
 
-AVATAR_UPLOAD_RATE_LIMIT_LIMIT = _env_int("AVATAR_UPLOAD_RATE_LIMIT_LIMIT", default=10)
+# Email template previews per user and window. The editors refresh the preview as the operator
+# types (a request every few hundred milliseconds at most), and each one renders arbitrary
+# operator-written template source.
+EMAIL_PREVIEW_RATE_LIMIT_LIMIT = _env_int("EMAIL_PREVIEW_RATE_LIMIT_LIMIT", default=300)
+EMAIL_PREVIEW_RATE_LIMIT_WINDOW_SECONDS = _env_int("EMAIL_PREVIEW_RATE_LIMIT_WINDOW_SECONDS", default=60)
+
+AVATAR_UPLOAD_RATE_LIMIT_LIMIT =_env_int("AVATAR_UPLOAD_RATE_LIMIT_LIMIT", default=10)
 AVATAR_UPLOAD_RATE_LIMIT_WINDOW_SECONDS = _env_int("AVATAR_UPLOAD_RATE_LIMIT_WINDOW_SECONDS", default=60 * 60)
 
 # Other users' profiles a logged-in account may open per window; slows bulk harvesting of
