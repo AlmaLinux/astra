@@ -421,7 +421,9 @@ class Command(E2EResetCommand):
                 "ranking": [candidate.id for candidate in closed_candidates],
                 "weight": 1,
                 "nonce": "1" * 32,
-                "created_at": _dt(year=2026, month=3, day=5, hour=12),
+                # Midnight, because closing truncates Ballot.created_at to the date and the
+                # reconcile check compares it exactly.
+                "created_at": _dt(year=2026, month=3, day=5, hour=0),
                 "previous_chain_hash": election_genesis_chain_hash(election.id),
             },
         )
@@ -438,7 +440,7 @@ class Command(E2EResetCommand):
                 "ranking": [tallied_candidates[1].id, tallied_candidates[0].id],
                 "weight": 1,
                 "nonce": "2" * 32,
-                "created_at": _dt(year=2026, month=2, day=5, hour=12),
+                "created_at": _dt(year=2026, month=2, day=5, hour=0),
                 "previous_chain_hash": election_genesis_chain_hash(election.id),
             },
             {
@@ -446,7 +448,7 @@ class Command(E2EResetCommand):
                 "ranking": [tallied_candidates[0].id, tallied_candidates[1].id],
                 "weight": 1,
                 "nonce": "3" * 32,
-                "created_at": _dt(year=2026, month=2, day=6, hour=12),
+                "created_at": _dt(year=2026, month=2, day=6, hour=0),
                 "previous_chain_hash": _ballot_chain_hash_for_seed(
                     previous_chain_hash=election_genesis_chain_hash(election.id),
                     election_id=election.id,
@@ -461,7 +463,7 @@ class Command(E2EResetCommand):
                 "ranking": [tallied_candidates[0].id],
                 "weight": 1,
                 "nonce": "4" * 32,
-                "created_at": _dt(year=2026, month=2, day=6, hour=13),
+                "created_at": _dt(year=2026, month=2, day=6, hour=0),
                 "previous_chain_hash": _ballot_chain_hash_for_seed(
                     previous_chain_hash=_ballot_chain_hash_for_seed(
                         previous_chain_hash=election_genesis_chain_hash(election.id),
@@ -732,7 +734,7 @@ class Command(E2EResetCommand):
                 election=closed_election,
                 credential_public_id=closed_credential.public_id,
                 ranking=[candidate.id for candidate in closed_candidates],
-                submitted_at=_dt(year=2026, month=3, day=5, hour=12),
+                submitted_at=closed_ballot_definitions[0]["created_at"],
                 nonce="1" * 32,
             )
             self._upsert_seed_quorum_reached_audit_entry(
@@ -745,21 +747,21 @@ class Command(E2EResetCommand):
                 election=tallied_election,
                 credential_public_id=tallied_credential_one.public_id,
                 ranking=[tallied_candidates[1].id, tallied_candidates[0].id],
-                submitted_at=_dt(year=2026, month=2, day=5, hour=12),
+                submitted_at=tallied_ballot_definitions[0]["created_at"],
                 nonce="2" * 32,
             )
             self._submit_seed_ballot(
                 election=tallied_election,
                 credential_public_id=tallied_credential_one.public_id,
                 ranking=[tallied_candidates[0].id, tallied_candidates[1].id],
-                submitted_at=_dt(year=2026, month=2, day=6, hour=12),
+                submitted_at=tallied_ballot_definitions[1]["created_at"],
                 nonce="3" * 32,
             )
             self._submit_seed_ballot(
                 election=tallied_election,
                 credential_public_id=tallied_credential_two.public_id,
                 ranking=[tallied_candidates[0].id],
-                submitted_at=_dt(year=2026, month=2, day=6, hour=13),
+                submitted_at=tallied_ballot_definitions[2]["created_at"],
                 nonce="4" * 32,
             )
             self._upsert_seed_quorum_reached_audit_entry(

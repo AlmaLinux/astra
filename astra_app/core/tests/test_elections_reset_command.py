@@ -438,9 +438,9 @@ class ElectionsResetCommandTests(TestCase):
                 .values_list("timestamp", flat=True)
             ),
             [
-                _dt(year=2026, month=2, day=5, hour=12),
-                _dt(year=2026, month=2, day=6, hour=12),
-                _dt(year=2026, month=2, day=6, hour=13),
+                _dt(year=2026, month=2, day=5, hour=0),
+                _dt(year=2026, month=2, day=6, hour=0),
+                _dt(year=2026, month=2, day=6, hour=0),
             ],
         )
 
@@ -488,9 +488,9 @@ class ElectionsResetCommandTests(TestCase):
                 .values_list("timestamp", flat=True)
             ),
             [
-                _dt(year=2026, month=2, day=5, hour=12),
-                _dt(year=2026, month=2, day=6, hour=12),
-                _dt(year=2026, month=2, day=6, hour=13),
+                _dt(year=2026, month=2, day=5, hour=0),
+                _dt(year=2026, month=2, day=6, hour=0),
+                _dt(year=2026, month=2, day=6, hour=0),
             ],
         )
         self.assertGreater(
@@ -536,7 +536,7 @@ class ElectionsResetCommandTests(TestCase):
                 .order_by("timestamp", "id")
                 .values_list("timestamp", flat=True)
             ),
-            [_dt(year=2026, month=3, day=5, hour=12)],
+            [_dt(year=2026, month=3, day=5, hour=0)],
         )
         self.assertEqual(
             list(
@@ -544,7 +544,7 @@ class ElectionsResetCommandTests(TestCase):
                 .order_by("timestamp", "id")
                 .values_list("timestamp", flat=True)
             ),
-            [_dt(year=2026, month=2, day=5, hour=12)],
+            [_dt(year=2026, month=2, day=5, hour=0)],
         )
         self.assertLess(
             AuditLogEntry.objects.get(election=reconverged_closed_election, event_type="quorum_reached").timestamp,
