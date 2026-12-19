@@ -200,7 +200,7 @@ class BallotVerificationPageTests(TestCase):
             credential_public_id="cred-1",
             ranking=[c2.id],
             weight=1,
-            previous_chain_hash=election_genesis_chain_hash(election.id),
+            previous_chain_hash=ballot1.chain_hash,
             created_at=created_at2,
             superseded_by=ballot1,
         )

@@ -74,11 +74,11 @@ class DropDerivedColumnsMigrationTests(TransactionTestCase):
             name="Board", start_datetime=NOW, end_datetime=NOW + datetime.timedelta(days=1),
         )
         ballot_model = apps.get_model("core", "Ballot")
-        ballot_fields = {"election": election, "credential_public_id": "cred", "previous_chain_hash": "0", "chain_hash": "0"}
-        first = ballot_model.objects.create(ballot_hash="first", is_counted=True, **ballot_fields)
+        ballot_fields = {"election": election, "credential_public_id": "cred", "chain_hash": "0"}
+        first = ballot_model.objects.create(ballot_hash="first", previous_chain_hash="0", is_counted=True, **ballot_fields)
         # Mirror submit_ballot(): the deferred supersession trigger checks the final state at commit.
         with transaction.atomic():
-            second = ballot_model.objects.create(ballot_hash="second", superseded_by=first, is_counted=False, **ballot_fields)
+            second = ballot_model.objects.create(ballot_hash="second", previous_chain_hash="first", superseded_by=first, is_counted=False, **ballot_fields)
             ballot_model.objects.filter(pk=first.pk).update(superseded_by=second, is_counted=False)
             ballot_model.objects.filter(pk=second.pk).update(superseded_by=None, is_counted=True)
         self.ballot_pks = (first.pk, second.pk)

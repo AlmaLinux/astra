@@ -240,15 +240,17 @@ class ElectionQuorumStatusTests(TestCase):
             weight=weight,
             nonce="0" * 32,
         )
-        genesis_hash = election_genesis_chain_hash(election.id)
-        chain_hash = compute_chain_hash(previous_chain_hash=genesis_hash, ballot_hash=ballot_hash)
+        previous_chain_hash = Ballot.objects.latest_chain_head_hash_for_election(election=election) or (
+            election_genesis_chain_hash(election.id)
+        )
+        chain_hash = compute_chain_hash(previous_chain_hash=previous_chain_hash, ballot_hash=ballot_hash)
         Ballot.objects.create(
             election=election,
             credential_public_id=credential_public_id,
             ranking=[],
             weight=weight,
             ballot_hash=ballot_hash,
-            previous_chain_hash=genesis_hash,
+            previous_chain_hash=previous_chain_hash,
             chain_hash=chain_hash,
         )
 
