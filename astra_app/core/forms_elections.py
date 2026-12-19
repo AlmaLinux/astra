@@ -3,7 +3,7 @@ from typing import override
 
 from django import forms
 from django.conf import settings
-from django.forms import modelformset_factory
+from django.forms import BaseModelFormSet, modelformset_factory
 from django.utils import timezone
 
 from core.forms_base import StyledForm, StyledModelForm
@@ -184,6 +184,42 @@ class ElectionVotingEmailForm(StyledForm):
     )
 
 
+class _UniqueRowsFormSet(BaseModelFormSet):
+    """Rejects two live rows with the same value in `unique_field`.
+
+    `election` is not a form field, so the model's (election, field) unique constraints are
+    invisible to formset validation and a duplicate would only fail as an IntegrityError mid-save.
+    """
+
+    unique_field: str
+    duplicate_message: str
+
+    @override
+    def clean(self) -> None:
+        super().clean()
+        seen: set[str] = set()
+        for form in self.forms:
+            # Rows that failed validation or were removed don't count; an empty extra row has no value.
+            if not hasattr(form, "cleaned_data") or form.cleaned_data.get("DELETE"):
+                continue
+            value = form.cleaned_data.get(self.unique_field)
+            if not value:
+                continue
+            if value in seen:
+                raise forms.ValidationError(self.duplicate_message, code="duplicate")
+            seen.add(value)
+
+
+class _UniqueCandidatesFormSet(_UniqueRowsFormSet):
+    unique_field = "freeipa_username"
+    duplicate_message = "Each candidate can only be listed once."
+
+
+class _UniqueGroupsFormSet(_UniqueRowsFormSet):
+    unique_field = "name"
+    duplicate_message = "Each exclusion group name can only be used once."
+
+
 class CandidateWizardForm(StyledModelForm):
     freeipa_username = forms.ChoiceField(required=True, choices=[], widget=forms.Select(attrs={"class": "form-select alx-select2"}))
     nominated_by = forms.ChoiceField(required=True, choices=[], widget=forms.Select(attrs={"class": "form-select alx-select2"}))
@@ -217,6 +253,7 @@ class CandidateWizardForm(StyledModelForm):
 CandidateWizardFormSet = modelformset_factory(
     Candidate,
     form=CandidateWizardForm,
+    formset=_UniqueCandidatesFormSet,
     can_delete=True,
     extra=1,
 )
@@ -250,6 +287,7 @@ class ExclusionGroupWizardForm(StyledModelForm):
 ExclusionGroupWizardFormSet = modelformset_factory(
     ExclusionGroup,
     form=ExclusionGroupWizardForm,
+    formset=_UniqueGroupsFormSet,
     can_delete=True,
     extra=1,
 )

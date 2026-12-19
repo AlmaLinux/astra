@@ -618,6 +618,131 @@ class ElectionDraftSaveAndDeleteTests(_ElectionEditTestCase):
         self.assertEqual(Candidate.objects.count(), 0)
         self.assertFalse(Election.objects.filter(name="Invalid self nomination").exists())
 
+    def test_save_does_not_overwrite_an_election_started_while_it_was_being_validated(self) -> None:
+        self._login_as_manager()
+        election = self._draft(name="Racing draft", auto_start_enabled=True)
+
+        def _start_meanwhile(**kwargs: object) -> CandidateValidationResult:
+            # The slow eligibility check is where a concurrent start lands.
+            Election.objects.filter(pk=election.pk).update(status=Election.Status.open, auto_start_enabled=False)
+            return _ALL_VALID
+
+        with patch(
+            "core.views_elections.edit.elections_eligibility.validate_candidates_for_election",
+            side_effect=_start_meanwhile,
+        ):
+            resp = self._save(
+                election.id,
+                _save_data(
+                    name="Renamed by the stale save",
+                    start_datetime=_local(election.start_datetime),
+                    end_datetime=_local(election.end_datetime),
+                    number_of_seats="1",
+                    quorum="10",
+                    candidates=[{"id": "", "freeipa_username": "alice", "nominated_by": "bob", "description": "", "url": ""}],
+                ),
+            )
+
+        self.assertEqual(resp.status_code, 400)
+        self.assertFalse(resp.json()["ok"])
+        election.refresh_from_db()
+        self.assertEqual(election.status, Election.Status.open)
+        self.assertFalse(election.auto_start_enabled)
+        self.assertEqual(election.name, "Racing draft")
+        self.assertFalse(Candidate.objects.filter(election=election).exists())
+
+    def test_delete_refuses_an_election_started_after_it_was_loaded(self) -> None:
+        self._login_as_manager()
+        election = self._draft()
+        loaded_as_draft = Election.objects.get(pk=election.pk)
+        Election.objects.filter(pk=election.pk).update(status=Election.Status.open)
+
+        with patch("core.views_elections.edit._get_active_election", return_value=loaded_as_draft):
+            resp = self.client.post(reverse("api-election-delete-draft", args=[election.id]))
+
+        self.assertEqual(resp.status_code, 400)
+        self.assertTrue(Election.objects.filter(pk=election.pk).exists())
+
+    def test_save_rejects_duplicate_candidates_without_changing_stored_rows(self) -> None:
+        self._login_as_manager()
+        election = self._draft()
+        alice = Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="bob")
+
+        with patch(
+            "core.views_elections.edit.elections_eligibility.validate_candidates_for_election",
+            return_value=_ALL_VALID,
+        ):
+            resp = self._save(
+                election.id,
+                _save_data(
+                    name="Renamed",
+                    start_datetime=_local(election.start_datetime),
+                    end_datetime=_local(election.end_datetime),
+                    number_of_seats="1",
+                    quorum="10",
+                    candidates=[
+                        {"id": str(alice.id), "freeipa_username": "alice", "nominated_by": "bob", "description": "", "url": ""},
+                        {"id": "", "freeipa_username": "alice", "nominated_by": "bob", "description": "", "url": ""},
+                    ],
+                ),
+            )
+
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(resp.json()["errors"]["__all__"], ["Each candidate can only be listed once."])
+        election.refresh_from_db()
+        self.assertEqual(election.name, "Draft")
+        self.assertEqual(Candidate.objects.filter(election=election).count(), 1)
+
+    def test_save_rejects_duplicate_exclusion_group_names(self) -> None:
+        self._login_as_manager()
+        election = self._draft()
+
+        resp = self._save(
+            election.id,
+            _save_data(
+                name="Renamed",
+                start_datetime=_local(election.start_datetime),
+                end_datetime=_local(election.end_datetime),
+                number_of_seats="1",
+                quorum="10",
+                groups=[
+                    {"id": "", "name": "Employees", "max_elected": "1"},
+                    {"id": "", "name": "Employees", "max_elected": "2"},
+                ],
+            ),
+        )
+
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(resp.json()["errors"]["__all__"], ["Each exclusion group name can only be used once."])
+        self.assertFalse(ExclusionGroup.objects.filter(election=election).exists())
+
+    def test_save_allows_re_adding_a_candidate_removed_in_the_same_save(self) -> None:
+        self._login_as_manager()
+        election = self._draft()
+        alice = Candidate.objects.create(election=election, freeipa_username="alice", nominated_by="bob")
+
+        with patch(
+            "core.views_elections.edit.elections_eligibility.validate_candidates_for_election",
+            return_value=_ALL_VALID,
+        ):
+            resp = self._save(
+                election.id,
+                _save_data(
+                    name="Draft",
+                    start_datetime=_local(election.start_datetime),
+                    end_datetime=_local(election.end_datetime),
+                    number_of_seats="1",
+                    quorum="10",
+                    candidates=[
+                        {"id": str(alice.id), "freeipa_username": "alice", "nominated_by": "bob", "description": "", "url": "", "DELETE": "on"},
+                        {"id": "", "freeipa_username": "alice", "nominated_by": "bob", "description": "", "url": ""},
+                    ],
+                ),
+            )
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(Candidate.objects.filter(election=election, freeipa_username="alice").count(), 1)
+
     def test_save_removes_deleted_rows_and_links_group_candidates(self) -> None:
         self._login_as_manager()
         election = self._draft()

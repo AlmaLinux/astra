@@ -3,6 +3,7 @@
 import datetime
 
 from django.conf import settings
+from django.db import transaction
 from django.forms import BaseForm, BaseModelFormSet
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import redirect, render
@@ -33,6 +34,8 @@ from core.views_elections._helpers import _get_active_election
 from core.views_utils import json_error, json_get_only, json_post_only, url_template
 
 _NOT_DRAFT_ERROR = "Only draft elections can be edited."
+_DETAILS_FIELDS = list(ElectionDetailsForm.Meta.fields)
+_EMAIL_FIELDS = ["voting_email_template", "voting_email_subject", "voting_email_html", "voting_email_text"]
 
 
 def _editable_election(election_id: int) -> Election | None:
@@ -284,13 +287,23 @@ def election_save_draft_api(request: HttpRequest, election_id: int) -> JsonRespo
             eligibility_error = str(exc)
         # A draft needs a name (reported by the details form); other details may be incomplete.
         if eligible and draft.name:
-            draft.status = Election.Status.draft
             # Saving an existing draft may keep its previously saved email (the
             # operator's answer when they changed the template selection).
+            update_fields = _DETAILS_FIELDS
             if election is None or request.POST.get("email_save_mode") != "keep_existing":
                 _apply_email(draft, email_form)
-            draft.save()
-            _save_candidates_and_groups(draft, candidate_formset, group_formset)
+                update_fields = [*update_fields, *_EMAIL_FIELDS]
+            with transaction.atomic():
+                if election is None:
+                    draft.save()
+                else:
+                    # The eligibility walk above is slow, so a start or delete may have landed
+                    # meanwhile. Re-check under a row lock, and write only the editor's own
+                    # columns so nothing a concurrent writer set (status, automation) is reverted.
+                    if not Election.objects.select_for_update().filter(pk=election.pk, status=Election.Status.draft).exists():
+                        return json_error(_NOT_DRAFT_ERROR, status=400)
+                    draft.save(update_fields=[*update_fields, "updated_at"])
+                _save_candidates_and_groups(draft, candidate_formset, group_formset)
             return JsonResponse({"ok": True, "election": {"id": draft.id}})
 
     errors = form_errors(details_form) | form_errors(email_form)
@@ -314,7 +327,9 @@ def election_save_draft_api(request: HttpRequest, election_id: int) -> JsonRespo
 @json_permission_required(ASTRA_ADD_ELECTION)
 def election_delete_draft_api(request: HttpRequest, election_id: int) -> JsonResponse:
     election = _get_active_election(election_id)
-    if election.status != Election.Status.draft:
-        return json_error("Only draft elections can be deleted.", status=400)
-    election.delete()
+    with transaction.atomic():
+        # Re-read under a row lock so an election started since it was loaded isn't deleted.
+        if not Election.objects.select_for_update().filter(pk=election.pk, status=Election.Status.draft).exists():
+            return json_error("Only draft elections can be deleted.", status=400)
+        election.delete()
     return JsonResponse({"ok": True})
