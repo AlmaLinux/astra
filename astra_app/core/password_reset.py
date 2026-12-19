@@ -7,7 +7,8 @@ from django.urls import reverse
 
 from core.email_context import token_email_context, user_email_context
 from core.freeipa.user import FreeIPAUser
-from core.logging_extras import current_exception_log_fields
+from core.freeipa.utils import normalize_freeipa_name
+from core.logging_extras import auth_log_extra, current_exception_log_fields
 from core.templated_email import queue_templated_email
 from core.tokens import make_password_reset_token
 from core.views_utils import _normalize_str
@@ -95,6 +96,30 @@ def send_password_reset_success_email(*, request: HttpRequest, username: str, em
 
 
 def find_user_for_password_reset(identifier: str) -> FreeIPAUser | None:
+    """The account an emailed reset may act on, or None.
+
+    The request, confirm and OTP-retry paths all come through here, so refusing an account here
+    also kills links issued before it became ineligible. Admins and the filtered (service) accounts
+    recover through another admin: control of one mailbox must not be enough to take them over.
+    """
+    user = _lookup_user_for_password_reset(identifier)
+    if user is None:
+        return None
+    if user.is_superuser or normalize_freeipa_name(user.username) in settings.FREEIPA_FILTERED_USERNAMES:
+        logger.info(
+            "Password reset refused for ineligible account username=%s",
+            user.username,
+            extra=auth_log_extra(
+                event="astra.auth.password_reset.ineligible_account",
+                outcome="refused",
+                username=user.username,
+            ),
+        )
+        return None
+    return user
+
+
+def _lookup_user_for_password_reset(identifier: str) -> FreeIPAUser | None:
     value = _normalize_str(identifier)
     if not value:
         logger.debug("Password reset lookup skipped: empty identifier")

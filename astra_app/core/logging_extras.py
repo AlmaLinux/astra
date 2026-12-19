@@ -25,6 +25,28 @@ def exception_log_fields(error: BaseException) -> dict[str, str]:
     }
 
 
+def auth_log_extra(
+    *,
+    event: str,
+    outcome: str,
+    username: str | None = None,
+    endpoint: str | None = None,
+    error: BaseException | None = None,
+) -> dict[str, str]:
+    payload: dict[str, str] = {
+        "event": event,
+        "component": "auth",
+        "outcome": outcome,
+    }
+    if username:
+        payload["username"] = username
+    if endpoint:
+        payload["endpoint"] = endpoint
+    if error is not None:
+        payload.update(exception_log_fields(error))
+    return payload
+
+
 def current_exception_log_fields() -> dict[str, str]:
     """Return structured error fields for the current exception.
 

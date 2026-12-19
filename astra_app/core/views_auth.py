@@ -35,7 +35,7 @@ from core.form_payloads import TEXT_INPUT_ATTRS, form_field_payload, form_payloa
 from core.freeipa.client import _build_freeipa_client, _with_freeipa_service_client_retry
 from core.freeipa.user import FreeIPAUser
 from core.freeipa.utils import _invalidate_user_cache
-from core.logging_extras import exception_log_fields
+from core.logging_extras import auth_log_extra
 from core.rate_limit import allow_request, claim_once, release_claim, request_client_ip
 from core.tokens import make_password_reset_token, read_password_reset_token
 from core.views_utils import _normalize_str, get_username
@@ -365,28 +365,6 @@ def _reissue_password_reset_token(
     return make_password_reset_token(payload)
 
 
-def _auth_log_extra(
-    *,
-    event: str,
-    outcome: str,
-    username: str | None = None,
-    endpoint: str | None = None,
-    error: BaseException | None = None,
-) -> dict[str, str]:
-    payload: dict[str, str] = {
-        "event": event,
-        "component": "auth",
-        "outcome": outcome,
-    }
-    if username:
-        payload["username"] = username
-    if endpoint:
-        payload["endpoint"] = endpoint
-    if error is not None:
-        payload.update(exception_log_fields(error))
-    return payload
-
-
 class FreeIPALoginView(auth_views.LoginView):
     """LoginView that can redirect / message based on FreeIPA backend signals."""
 
@@ -425,7 +403,7 @@ class FreeIPALoginView(auth_views.LoginView):
             logger.info(
                 "Login failed username=%s reason=rate_limited",
                 submitted_username,
-                extra=_auth_log_extra(
+                extra=auth_log_extra(
                     event="astra.auth.login.failed",
                     outcome="rate_limited",
                     username=submitted_username or None,
@@ -441,7 +419,7 @@ class FreeIPALoginView(auth_views.LoginView):
             logger.info(
                 "Login failed username=%s reason=password_expired",
                 submitted_username,
-                extra=_auth_log_extra(
+                extra=auth_log_extra(
                     event="astra.auth.login.failed",
                     outcome="password_expired",
                     username=submitted_username or None,
@@ -457,7 +435,7 @@ class FreeIPALoginView(auth_views.LoginView):
                 "Login failed username=%s reason=%s",
                 submitted_username,
                 outcome,
-                extra=_auth_log_extra(
+                extra=auth_log_extra(
                     event="astra.auth.login.failed",
                     outcome=outcome,
                     username=submitted_username or None,
@@ -470,7 +448,7 @@ class FreeIPALoginView(auth_views.LoginView):
             logger.warning(
                 "Login failed username=%s reason=invalid_credentials",
                 submitted_username,
-                extra=_auth_log_extra(
+                extra=auth_log_extra(
                     event="astra.auth.login.failed",
                     outcome="invalid_credentials",
                     username=submitted_username or None,
@@ -566,7 +544,7 @@ def password_reset_request(request: HttpRequest) -> HttpResponse:
                     logger.exception(
                         "Password reset email send failed username=%s",
                         username,
-                        extra=_auth_log_extra(
+                        extra=auth_log_extra(
                             event="astra.auth.password_reset.email_send_failed",
                             outcome="error",
                             username=username,
@@ -682,7 +660,7 @@ def password_reset_confirm(request: HttpRequest) -> HttpResponse:
             logger.exception(
                 "Password reset failed username=%s",
                 username,
-                extra=_auth_log_extra(
+                extra=auth_log_extra(
                     event="astra.auth.password_reset.freeipa_error",
                     outcome="error",
                     username=username,
@@ -695,7 +673,7 @@ def password_reset_confirm(request: HttpRequest) -> HttpResponse:
             logger.exception(
                 "Password reset failed (unexpected) username=%s",
                 username,
-                extra=_auth_log_extra(
+                extra=auth_log_extra(
                     event="astra.auth.password_reset.unexpected_error",
                     outcome="error",
                     username=username,
@@ -728,7 +706,7 @@ def password_reset_confirm(request: HttpRequest) -> HttpResponse:
                 logger.exception(
                     "Password reset success email send failed username=%s",
                     username,
-                    extra=_auth_log_extra(
+                    extra=auth_log_extra(
                         event="astra.auth.password_reset.success_email_send_failed",
                         outcome="error",
                         username=username,
@@ -827,7 +805,7 @@ def password_expired(request: HttpRequest) -> HttpResponse:
                 "password_expired: FreeIPA error username=%s error=%s",
                 username,
                 error,
-                extra=_auth_log_extra(
+                extra=auth_log_extra(
                     event="astra.auth.password_expired.freeipa_error",
                     outcome="error",
                     username=username,
@@ -840,7 +818,7 @@ def password_expired(request: HttpRequest) -> HttpResponse:
             logger.exception(
                 "password_expired: unexpected error username=%s",
                 username,
-                extra=_auth_log_extra(
+                extra=auth_log_extra(
                     event="astra.auth.password_expired.unexpected_error",
                     outcome="error",
                     username=username,
@@ -924,7 +902,7 @@ def otp_sync(request: HttpRequest) -> HttpResponse:
             logger.exception(
                 "otp_sync: unexpected error username=%s",
                 username,
-                extra=_auth_log_extra(
+                extra=auth_log_extra(
                     event="astra.auth.otp_sync.unexpected_error",
                     outcome="error",
                     username=username,

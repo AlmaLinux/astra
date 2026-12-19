@@ -75,6 +75,7 @@ class PasswordResetFlowTests(TestCase):
             first_name="Alice",
             last_name="User",
             full_name="Alice User",
+            is_superuser=False,
         )
 
         with (
@@ -117,6 +118,7 @@ class PasswordResetFlowTests(TestCase):
             first_name="Alice",
             last_name="User",
             full_name="Alice User",
+            is_superuser=False,
         )
 
         with (
@@ -160,6 +162,7 @@ class PasswordResetFlowTests(TestCase):
             first_name="Alice",
             last_name="User",
             full_name="Alice User",
+            is_superuser=False,
         )
 
         with (
@@ -207,6 +210,7 @@ class PasswordResetFlowTests(TestCase):
             first_name="Alice",
             last_name="User",
             full_name="Alice User",
+            is_superuser=False,
         )
 
         with (
@@ -244,6 +248,7 @@ class PasswordResetFlowTests(TestCase):
             first_name="Alice",
             last_name="User",
             full_name="Alice User",
+            is_superuser=False,
         )
 
         with (
@@ -276,6 +281,7 @@ class PasswordResetFlowTests(TestCase):
             first_name="Alice",
             last_name="User",
             full_name="Alice User",
+            is_superuser=False,
         )
         canonical_user = SimpleNamespace(
             username="alice",
@@ -284,6 +290,7 @@ class PasswordResetFlowTests(TestCase):
             first_name="Alice",
             last_name="User",
             full_name="Alice User",
+            is_superuser=False,
         )
         otp_lookup_client = SimpleNamespace(otptoken_find=lambda **_kwargs: {"result": []})
 
@@ -327,6 +334,7 @@ class PasswordResetFlowTests(TestCase):
             first_name="Alice",
             last_name="User",
             full_name="Alice User",
+            is_superuser=False,
         )
 
         with (
@@ -354,6 +362,7 @@ class PasswordResetFlowTests(TestCase):
             first_name="Alice",
             last_name="User",
             full_name="Alice User",
+            is_superuser=False,
         )
 
         with (
@@ -382,6 +391,7 @@ class PasswordResetFlowTests(TestCase):
             first_name="Alice",
             last_name="User",
             full_name="Alice User",
+            is_superuser=False,
         )
         canonical_user = SimpleNamespace(
             username="alice",
@@ -390,6 +400,7 @@ class PasswordResetFlowTests(TestCase):
             first_name="Alice",
             last_name="User",
             full_name="Alice User",
+            is_superuser=False,
         )
         otp_lookup_client = SimpleNamespace(otptoken_find=lambda **_kwargs: {"result": []})
 
@@ -437,6 +448,7 @@ class PasswordResetFlowTests(TestCase):
             first_name="Alice",
             last_name="User",
             full_name="Alice User",
+            is_superuser=False,
         )
 
         with (
@@ -473,6 +485,7 @@ class PasswordResetFlowTests(TestCase):
             first_name="Alice",
             last_name="User",
             full_name="Alice User",
+            is_superuser=False,
         )
         otp_lookup_client = SimpleNamespace(otptoken_find=lambda **_kwargs: {"result": []})
 
@@ -502,6 +515,7 @@ class PasswordResetFlowTests(TestCase):
             first_name="Alice",
             last_name="User",
             full_name="Alice User",
+            is_superuser=False,
         )
         svc_client = SimpleNamespace(
             user_mod=lambda *_args, **_kwargs: {"result": {"uid": ["alice"]}},
@@ -546,6 +560,7 @@ class PasswordResetFlowTests(TestCase):
             first_name="Alice",
             last_name="User",
             full_name="Alice User",
+            is_superuser=False,
         )
 
         with (
@@ -587,6 +602,7 @@ class PasswordResetFlowTests(TestCase):
             first_name="Alice",
             last_name="User",
             full_name="Alice User",
+            is_superuser=False,
         )
 
         with patch("core.views_auth.find_user_for_password_reset", autospec=True, return_value=current_user):
@@ -618,6 +634,7 @@ class PasswordResetFlowTests(TestCase):
             first_name="Alice",
             last_name="User",
             full_name="Alice User",
+            is_superuser=False,
         )
         otp_lookup_client = SimpleNamespace(otptoken_find=lambda **_kwargs: {"result": []})
 
@@ -671,6 +688,7 @@ class PasswordResetFlowTests(TestCase):
             first_name="Alice",
             last_name="User",
             full_name="Alice User",
+            is_superuser=False,
         )
         otp_lookup_client = SimpleNamespace(otptoken_find=Mock(return_value={"result": []}))
 
@@ -720,6 +738,7 @@ class PasswordResetFlowTests(TestCase):
             first_name="Alice",
             last_name="User",
             full_name="Alice User",
+            is_superuser=False,
         )
         otp_lookup_client = SimpleNamespace(otptoken_find=Mock(return_value={"result": []}))
 
@@ -772,6 +791,7 @@ class PasswordResetFlowTests(TestCase):
             first_name="Alice",
             last_name="User",
             full_name="Alice User",
+            is_superuser=False,
         )
 
         with (
@@ -843,6 +863,7 @@ class PasswordResetFlowTests(TestCase):
             first_name="Alice",
             last_name="User",
             full_name="Alice User",
+            is_superuser=False,
         )
         svc_client = SimpleNamespace(
             user_mod=Mock(return_value={"result": {"uid": ["alice"]}}),
@@ -911,6 +932,7 @@ class PasswordResetFlowTests(TestCase):
             first_name="Alice",
             last_name="User",
             full_name="Alice User",
+            is_superuser=False,
         )
         svc_client = SimpleNamespace(
             user_mod=Mock(return_value={"result": {"uid": ["alice"]}}),
@@ -987,6 +1009,7 @@ class PasswordResetFlowTests(TestCase):
             first_name="Alice",
             last_name="User",
             full_name="Alice User",
+            is_superuser=False,
         )
 
         svc_client = SimpleNamespace(
@@ -1043,6 +1066,7 @@ class PasswordResetFlowTests(TestCase):
             first_name="Alice",
             last_name="User",
             full_name="Alice User",
+            is_superuser=False,
         )
         refreshed_user = SimpleNamespace(
             username="alice",
@@ -1051,6 +1075,7 @@ class PasswordResetFlowTests(TestCase):
             first_name="Alice",
             last_name="User",
             full_name="Alice User",
+            is_superuser=False,
         )
 
         svc_client = SimpleNamespace(
@@ -1282,6 +1307,7 @@ def _user(username: str, *, lpc: str = "", email: str | None = None) -> SimpleNa
         first_name=username.title(),
         last_name="User",
         full_name=f"{username.title()} User",
+        is_superuser=False,
     )
 
 
@@ -1458,6 +1484,61 @@ class PasswordResetConfirmFailureRecoveryTests(TestCase):
                 self.assertIn("password", response.context["form"].errors)
                 backend.user_mod.assert_not_called()
                 backend.change_password.assert_not_called()
+
+
+@override_settings(
+    DEFAULT_FROM_EMAIL="noreply@example.com",
+    FREEIPA_FILTERED_USERNAMES=frozenset({"admin", "svc"}),
+)
+class PasswordResetIneligibleAccountTests(TestCase):
+    def _request_reset(self, identifier: str, user: SimpleNamespace | None, *, by_email: bool = False):
+        with (
+            patch("core.password_reset.FreeIPAUser.find_by_email", autospec=True, return_value=user if by_email else None),
+            patch("core.password_reset.FreeIPAUser.get", autospec=True, return_value=user),
+            patch("core.password_reset.queue_templated_email", autospec=True) as queue_email_mock,
+        ):
+            response = self.client.post(reverse("password-reset"), data={"username_or_email": identifier})
+        messages = [m.message for m in get_messages(self.client.get(response["Location"]).wsgi_request)]
+        return response, messages, queue_email_mock
+
+    def test_admin_and_service_accounts_get_the_same_answer_as_unknown_ones_and_no_email(self) -> None:
+        _unknown_response, unknown_messages, _ = self._request_reset("nobody", None)
+        ineligible = {
+            "admins-group member": _user("root-ish"),
+            "filtered username": _user("svc"),
+        }
+        ineligible["admins-group member"].is_superuser = True
+        for label, user in ineligible.items():
+            for identifier, by_email in ((user.username, False), (user.email, True)):
+                with self.subTest(account=label, identifier=identifier):
+                    response, messages, queue_email_mock = self._request_reset(identifier, user, by_email=by_email)
+
+                    self.assertEqual(response.status_code, 302)
+                    self.assertEqual(response["Location"], "/login/")
+                    self.assertEqual(messages, unknown_messages)
+                    queue_email_mock.assert_not_called()
+
+    def test_regular_accounts_still_get_the_email(self) -> None:
+        response, _messages, queue_email_mock = self._request_reset("alice", _user("alice"))
+
+        self.assertEqual(response.status_code, 302)
+        queue_email_mock.assert_called_once()
+
+    def test_token_issued_before_the_account_became_ineligible_is_rejected(self) -> None:
+        admin = _user("alice", lpc="0")
+        token = make_password_reset_token({"u": "alice", "e": admin.email, "lpc": "0"})
+        admin.is_superuser = True
+        svc = SimpleNamespace(user_mod=Mock(), otptoken_find=Mock(return_value={"result": []}))
+
+        with (
+            patch("core.password_reset.FreeIPAUser.get", autospec=True, return_value=admin),
+            patch("core.freeipa.user.FreeIPAUser.get_client", autospec=True, return_value=svc),
+        ):
+            response = _post_confirm(Client(), token)
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], reverse("password-reset"))
+        svc.user_mod.assert_not_called()
 
 
 @override_settings(
