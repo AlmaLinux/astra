@@ -26,7 +26,7 @@
     "e2e:wave1": "playwright test e2e/auth --project=chromium",
     "e2e:install": "playwright install chromium",
     "test": "vitest run",
-    "typecheck": "vue-tsc --noEmit && tsc --noEmit -p tsconfig.playwright.json",
+    "typecheck": "vue-tsc --noEmit && tsc --noEmit -p tsconfig.playwright.json && tsc --noEmit -p tsconfig.node.json",
     "test:watch": "vitest"
   },
   "dependencies": {
