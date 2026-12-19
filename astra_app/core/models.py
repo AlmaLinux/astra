@@ -1517,7 +1517,7 @@ class Election(models.Model):
 
     @override
     def delete(self, *args, **kwargs) -> tuple[int, dict[str, int]]:
-        # The UI soft-deletes (status=deleted); a started election's rows are the audit trail.
+        # The admin soft-deletes (status=deleted); a started election's rows are the audit trail.
         with transaction.atomic():
             _require_draft_elections({self.pk}, action="delete", lock=True)
             return super().delete(*args, **kwargs)

@@ -56,9 +56,9 @@ from core.csv_import_utils import (
     sanitize_csv_cell,
 )
 from core.elections_services import (
-    START_TRANSITION_CREDENTIAL_ISSUANCE_ERROR,
     ElectionError,
     close_election,
+    hide_election,
     tally_election,
 )
 from core.email_context import user_email_context
@@ -2470,10 +2470,9 @@ class ElectionAdmin(admin.ModelAdmin):
     search_fields = ("name",)
     inlines = (CandidateInline,)
     actions = (
-        "issue_credentials_from_memberships_action",
-        "issue_and_email_credentials_from_memberships_action",
         "close_elections_action",
         "tally_elections_action",
+        "hide_elections_from_users_action",
     )
     # Results, artefacts and the chain root are written by the lifecycle code, never by hand.
     readonly_fields = (
@@ -2503,7 +2502,7 @@ class ElectionAdmin(admin.ModelAdmin):
 
     @override
     def has_delete_permission(self, request: HttpRequest, obj: Election | None = None) -> bool:
-        # The UI soft-deletes (status=deleted); a started election's rows are the audit trail.
+        # A started election's rows are the audit trail; "Hide election(s) from users" is its soft delete.
         return not _is_started(obj) and super().has_delete_permission(request, obj)
 
     @override
@@ -2512,28 +2511,6 @@ class ElectionAdmin(admin.ModelAdmin):
         # A bulk delete is a queryset delete: it would skip the started-election check.
         actions.pop("delete_selected", None)
         return actions
-
-    def issue_credentials_from_memberships_action(self, request: HttpRequest, queryset) -> None:
-        for election in queryset:
-            self.message_user(
-                request,
-                f"{election}: {START_TRANSITION_CREDENTIAL_ISSUANCE_ERROR}",
-                level=messages.ERROR,
-            )
-
-    issue_credentials_from_memberships_action.short_description = "Issue credentials from memberships"  # type: ignore[attr-defined]
-
-    def issue_and_email_credentials_from_memberships_action(self, request: HttpRequest, queryset) -> None:
-        for election in queryset:
-            self.message_user(
-                request,
-                f"{election}: {START_TRANSITION_CREDENTIAL_ISSUANCE_ERROR}",
-                level=messages.ERROR,
-            )
-
-    issue_and_email_credentials_from_memberships_action.short_description = (
-        "Issue credentials from memberships and email voters"
-    )  # type: ignore[attr-defined]
 
     def _run_election_action(self, request: HttpRequest, queryset, *, action_fn: Callable, success_verb: str) -> None:
         """Shared boilerplate for election admin actions that apply a function per election."""
@@ -2555,6 +2532,13 @@ class ElectionAdmin(admin.ModelAdmin):
         self._run_election_action(request, queryset, action_fn=tally_election, success_verb="tallied")
 
     tally_elections_action.short_description = "Tally election(s)"  # type: ignore[attr-defined]
+
+    def hide_elections_from_users_action(self, request: HttpRequest, queryset) -> None:
+        self._run_election_action(
+            request, queryset, action_fn=hide_election, success_verb="hidden from users (all stored data is kept)"
+        )
+
+    hide_elections_from_users_action.short_description = "Hide election(s) from users"  # type: ignore[attr-defined]
 
 
 @admin.register(Candidate)

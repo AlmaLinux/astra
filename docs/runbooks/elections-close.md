@@ -65,18 +65,16 @@ The private `election_anonymized` audit event (visible only to admins) records:
    - Read the consequences carefully.
    - If quorum is unmet, tick the quorum confirmation. It applies to the close and, unless you skip the tally, to the tally too.
    - If you want to close but not tally immediately, select the "Close election, but do not tally votes" option.
-   - Complete the typed confirmation requirement (type the election ID or name).
+   - Complete the typed confirmation requirement (type the election name exactly; the ID is not accepted).
 3. Submit the form.
-4. Confirm you see a success message:
-   - "Election closed." (if you skipped tally)
-   - "Election closed and tallied." (if tally ran)
+4. The page refreshes. If the tally failed, an "Election closed" dialog first explains why (see failure case B).
 
 ### 3) Confirm close completed
 1. Refresh the election detail page.
 2. Confirm status is now `closed` (or `tallied` if tally ran).
 3. Confirm the audit log becomes available:
    - Click `View audit log`.
-   - Look for public events including "Election closed" and "Election anonymized".
+   - Look for the public "Election closed" event. Election managers also see the private "Election anonymized" event, which is not shown to other viewers.
 4. Confirm the public ballots file exists: `/elections/<id>/public/ballots.json` redirects to the stored file
    (it is written right after the close commits; ballots are final at close). If it serves JSON directly instead,
    the storage write failed; the file is retried at tally, or run `manage.py regenerate_election_artifacts <id>`.
@@ -89,7 +87,7 @@ If you closed by mistake:
 1. Stop and document what happened (time, who acted, why).
 2. Inform stakeholders that the election was closed in error.
 3. Create a new election to re-run voting, and communicate clearly that the prior election is invalid.
-4. Keep the original election and audit log intact for transparency.
+4. Keep the original election and audit log intact for transparency. If the election must disappear from the site, use the Django admin action `Hide election(s) from users` on a closed or tallied election. It only changes the status to `deleted`: the ballots, credentials, stored files and audit log are kept, and a private `election_hidden` audit event records who did it. A hidden election returns 404 everywhere, including its public ballots and audit exports and the ballot receipt check. Elections cannot be hard-deleted once started.
 
 ## Failure handling
 
@@ -106,7 +104,7 @@ Actions:
 4. If it fails again, stop and escalate.
 
 ### B) Close succeeded, but tally failed
-The UI will show: "Election closed, but tally failed: ..."
+The UI will show an "Election closed" dialog: "The election was closed, but the tally failed: ..."
 
 Actions:
 An election with no ballots is closed but never tallied ("The election has no ballots"); that is expected, and confirmation does not override it.

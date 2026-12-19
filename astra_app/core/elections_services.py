@@ -1183,6 +1183,30 @@ def _record_election_failure(*, election: Election, event_type: str, exc: Except
         )
 
 
+def hide_election(*, election: Election, actor: str) -> None:
+    """Hide an election from every user-facing page and API (the ``deleted`` status).
+
+    Nothing is removed: ballots, credentials, stored artefacts and the audit log stay, so the
+    count remains verifiable and the hiding is reversible by a database edit. An open election
+    is refused because hiding it would strand voters mid-vote with no close or tally.
+    """
+    with transaction.atomic():
+        election = Election.objects.select_for_update().get(pk=election.pk)
+        if election.status == Election.Status.deleted:
+            raise ElectionError("election is already hidden")
+        if election.status == Election.Status.open:
+            raise ElectionError("Close the election before hiding it")
+        previous_status = election.status
+        election.status = Election.Status.deleted
+        election.save(update_fields=["status"])
+        AuditLogEntry.objects.create(
+            election=election,
+            event_type="election_hidden",
+            payload={"actor": actor, "previous_status": previous_status},
+            is_public=False,
+        )
+
+
 def close_election(
     *,
     election: Election,

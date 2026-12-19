@@ -8,7 +8,7 @@ from django.shortcuts import render
 from django.views.decorators.http import require_GET
 
 from core.elections_services import candidate_username_by_id_map
-from core.models import Ballot
+from core.models import Ballot, Election
 from core.rate_limit import allow_request, request_client_ip
 from core.views_utils import json_error, json_post_only, request_data, url_template
 
@@ -66,6 +66,8 @@ def ballot_verify_api(request: HttpRequest) -> JsonResponse:
             "election__config_manifest",
         )
         .filter(ballot_hash=receipt)
+        # A hidden election must not surface here either, even to the voter who holds its receipt.
+        .exclude(election__status=Election.Status.deleted)
         .first()
         if payload["is_valid_receipt"]
         else None
