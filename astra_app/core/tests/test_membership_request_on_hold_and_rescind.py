@@ -373,7 +373,11 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         self.assertEqual(kwargs["template_name"], settings.MEMBERSHIP_REQUEST_RFI_EMAIL_TEMPLATE_NAME)
         self.assertIn("rfi_message", kwargs["context"])
         self.assertIn("application_url", kwargs["context"])
-        self.assertTrue(kwargs["context"]["application_url"].endswith(reverse("membership-request-detail", args=[req.pk])))
+        # The request came in on "testserver"; links always use the configured public origin.
+        self.assertEqual(
+            kwargs["context"]["application_url"],
+            f"{settings.PUBLIC_BASE_URL}{reverse('membership-request-detail', args=[req.pk])}",
+        )
 
     def test_committee_rfi_is_idempotent_for_on_hold(self) -> None:
         from core.models import MembershipLog

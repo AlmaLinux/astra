@@ -1,6 +1,7 @@
 
 from unittest.mock import patch
 
+from django.conf import settings
 from django.contrib.admin.models import ADDITION, LogEntry
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
@@ -179,7 +180,7 @@ class AdminOrganizationCRUDTests(TestCase):
             )
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "/organizations/claim/")
+        self.assertContains(response, f"{settings.PUBLIC_BASE_URL}/organizations/claim/")
 
     def test_admin_change_representative_transfers_active_sponsorship_groups(self) -> None:
         from core.models import Membership, MembershipLog, MembershipType, Organization

@@ -1345,7 +1345,6 @@ class ElectionsApiTests(TestCase):
         self.assertEqual(payload["recipient_count"], 1)
         self.assertNotIn("redirect_url", payload)
         send_mock.assert_called_once_with(
-            request=ANY,
             election=election,
             username="alice",
             email="alice@example.com",
@@ -1706,7 +1705,6 @@ class ElectionsApiTests(TestCase):
         self.assertTrue(payload["ok"])
 
         send_mock.assert_called_once_with(
-            request=ANY,
             election=election,
             username="alice",
             email="alice@example.com",

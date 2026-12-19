@@ -26,6 +26,7 @@ from core.freeipa.stageuser import stage_creation_timestamp
 from core.freeipa.user import FreeIPAUser
 from core.freeipa.utils import _invalidate_users_list_cache
 from core.logging_extras import exception_log_fields
+from core.public_urls import build_public_absolute_url
 from core.rate_limit import allow_request, allow_validation_mail_to, request_client_ip
 from core.templated_email import queue_templated_email
 from core.views_auth import PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY
@@ -157,7 +158,6 @@ def _load_registration_stage_data(
 
 
 def _send_registration_email(
-    request: HttpRequest,
     *,
     username: str,
     email: str,
@@ -179,9 +179,8 @@ def _send_registration_email(
             "first_name": first_name,
             "last_name": last_name,
             "full_name": f"{first_name} {last_name}".strip() or username,
-            "confirm_url": request.build_absolute_uri(reverse("register-confirm")) + f"?username={quote(username)}",
+            "confirm_url": build_public_absolute_url(reverse("register-confirm")) + f"?username={quote(username)}",
             **token_email_context(
-                request=request,
                 url_name="register-activate",
                 url_key="activate_url",
                 token=make_registration_activation_token(payload),
@@ -479,7 +478,6 @@ def register(request: HttpRequest) -> HttpResponse:
 
         try:
             _send_registration_email(
-                request,
                 username=username,
                 email=email,
                 first_name=first_name,
@@ -588,7 +586,6 @@ def confirm(request: HttpRequest) -> HttpResponse:
             invitation_token = pending_invitation_token
         try:
             _send_registration_email(
-                request,
                 username=username,
                 email=(email or ""),
                 first_name=(first_name or ""),

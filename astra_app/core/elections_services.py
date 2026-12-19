@@ -12,7 +12,6 @@ from django.core.serializers.json import DjangoJSONEncoder
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Q, QuerySet, Sum
 from django.db.models.functions import TruncDay
-from django.http import HttpRequest
 from django.urls import reverse
 from django.utils import timezone
 from post_office.models import Email, EmailTemplate
@@ -329,34 +328,27 @@ def _sanitize_ranking(*, election: Election, ranking: list[int]) -> list[int]:
     return ranking
 
 
-def election_vote_url(*, request: HttpRequest | None, election: Election) -> str:
-    rel = reverse("election-vote", args=[election.id])
-    if request is not None:
-        return request.build_absolute_uri(rel)
-    return build_public_absolute_url(rel, on_missing="relative")
+def election_vote_url(*, election: Election) -> str:
+    return build_public_absolute_url(reverse("election-vote", args=[election.id]), on_missing="relative")
 
 
 def election_vote_url_with_credential_fragment(
     *,
-    request: HttpRequest | None,
     election: Election,
     credential_public_id: str,
 ) -> str:
     # Use a URL fragment so the credential is not sent to the server in the
     # request line, access logs, or Referer headers.
-    return election_vote_url(request=request, election=election) + f"#credential={quote(credential_public_id)}"
+    return election_vote_url(election=election) + f"#credential={quote(credential_public_id)}"
 
 
-def ballot_verify_url(*, request: HttpRequest | None, ballot_hash: str) -> str:
+def ballot_verify_url(*, ballot_hash: str) -> str:
     rel = reverse("ballot-verify") + f"?receipt={quote(ballot_hash)}"
-    if request is not None:
-        return request.build_absolute_uri(rel)
     return build_public_absolute_url(rel, on_missing="relative")
 
 
 def send_vote_receipt_email(
     *,
-    request: HttpRequest | None,
     election: Election,
     username: str,
     email: str,
@@ -373,7 +365,7 @@ def send_vote_receipt_email(
         "weight": receipt.ballot.weight,
         "previous_chain_hash": receipt.ballot.previous_chain_hash,
         "chain_hash": receipt.ballot.chain_hash,
-        "verify_url": ballot_verify_url(request=request, ballot_hash=receipt.ballot.ballot_hash),
+        "verify_url": ballot_verify_url(ballot_hash=receipt.ballot.ballot_hash),
     }
 
     context = _json_safe(context)
@@ -389,7 +381,6 @@ def send_vote_receipt_email(
 
 def send_voting_credential_email(
     *,
-    request: HttpRequest | None,
     election: Election,
     username: str,
     email: str,
@@ -403,7 +394,6 @@ def send_voting_credential_email(
     commit: bool = True,
 ) -> Email | None:
     context = build_voting_credential_email_context(
-        request=request,
         election=election,
         username=username,
         credential_public_id=credential_public_id,
@@ -448,7 +438,6 @@ def send_voting_credential_email(
 
 def build_voting_credential_email_context(
     *,
-    request: HttpRequest | None,
     election: Election,
     username: str,
     credential_public_id: str,
@@ -466,12 +455,8 @@ def build_voting_credential_email_context(
         **election_committee_email_context(),
         **_election_email_context(election=election, tz_name=tz_name),
         "credential_public_id": credential_public_id,
-        "vote_url": election_vote_url(
-            request=request,
-            election=election,
-        ),
+        "vote_url": election_vote_url(election=election),
         "vote_url_with_credential_fragment": election_vote_url_with_credential_fragment(
-            request=request,
             election=election,
             credential_public_id=credential_public_id,
         ),
@@ -1251,7 +1236,6 @@ def deliver_election_emails(
     *,
     election: Election,
     recipients: Sequence[ElectionEmailRecipient],
-    request: HttpRequest | None = None,
     subject_template: str | None = None,
     html_template: str | None = None,
     text_template: str | None = None,
@@ -1263,7 +1247,6 @@ def deliver_election_emails(
 
     def prepare(recipient: ElectionEmailRecipient) -> Email | None:
         return send_voting_credential_email(
-            request=request,
             election=election,
             username=recipient.username,
             email=recipient.email,
@@ -1415,7 +1398,6 @@ def complete_interrupted_start(
     *,
     election: Election,
     actor: str = "",
-    request: HttpRequest | None = None,
     on_progress: Callable[[MailDelivery], None] | None = None,
 ) -> MailDelivery:
     """Finish a start that stopped part way, without repeating any of its work.
@@ -1429,7 +1411,6 @@ def complete_interrupted_start(
     delivery = deliver_election_emails(
         election=election,
         recipients=recipients,
-        request=request,
         subject_template=subject,
         html_template=html,
         text_template=text,
@@ -1462,7 +1443,6 @@ def deliver_start_credential_emails(
     *,
     election: Election,
     credentials: Sequence[VotingCredential],
-    request: HttpRequest | None = None,
     on_progress: Callable[[MailDelivery], None] | None = None,
 ) -> MailDelivery:
     """Queue one voting credential email per issued credential."""
@@ -1475,7 +1455,6 @@ def deliver_start_credential_emails(
     return deliver_election_emails(
         election=election,
         recipients=recipients,
-        request=request,
         subject_template=election.voting_email_subject if use_snapshot else None,
         html_template=election.voting_email_html if use_snapshot else None,
         text_template=election.voting_email_text if use_snapshot else None,

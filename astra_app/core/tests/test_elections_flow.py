@@ -423,7 +423,6 @@ class ElectionCredentialIssuanceAndAnonymizationTests(TestCase):
         from post_office.models import Email
 
         send_voting_credential_email(
-            request=None,
             election=self.election,
             username="voter1",
             email="voter1@example.com",
@@ -446,7 +445,6 @@ class ElectionCredentialIssuanceAndAnonymizationTests(TestCase):
         from post_office.models import Email
 
         send_voting_credential_email(
-            request=None,
             election=self.election,
             username="voter1",
             email="voter1@example.com",
@@ -1692,7 +1690,6 @@ class ElectionEmailTimezoneTests(TestCase):
         receipt = BallotReceipt(ballot=ballot, nonce="n" * 32)
 
         send_vote_receipt_email(
-            request=None,
             election=election,
             username="voter1",
             email="voter1@example.com",
@@ -1737,7 +1734,6 @@ class ElectionEmailTimezoneTests(TestCase):
         )
 
         send_voting_credential_email(
-            request=None,
             election=election,
             username="voter1",
             email="voter1@example.com",
@@ -1997,6 +1993,8 @@ class ElectionVoteEndpointTests(TestCase):
         self.assertEqual(ctx.get("chain_hash"), payload.get("chain_hash"))
         self.assertEqual(ctx.get("weight"), 2)
         self.assertIn(str(payload.get("ballot_hash") or ""), str(ctx.get("verify_url") or ""))
+        # The request came in on "testserver"; links always use the configured public origin.
+        self.assertTrue(str(ctx.get("verify_url")).startswith(f"{settings.PUBLIC_BASE_URL}/"))
         self.assertNotIn("ranking", ctx)
 
     def test_vote_submit_uses_request_user_context_for_receipt_without_extra_lookup(self) -> None:

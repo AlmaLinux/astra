@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from urllib.parse import quote, unquote
 
+from django.conf import settings
 from django.contrib.messages import get_messages
 from django.core.cache import cache
 from django.test import Client, TestCase, override_settings
@@ -100,9 +101,9 @@ class PasswordResetFlowTests(TestCase):
         self.assertIn("full_name", ctx)
         self.assertNotIn("displayname", ctx)
         reset_url = ctx.get("reset_url", "")
-        self.assertTrue(reset_url.startswith("http://testserver/"))
+        # The request came in on "testserver"; links always use the configured public origin.
+        self.assertTrue(reset_url.startswith(f"{settings.PUBLIC_BASE_URL}/"))
         self.assertIn("/password-reset/confirm/?token=", reset_url)
-
         follow = client.get(resp["Location"])
         msgs = [m.message for m in get_messages(follow.wsgi_request)]
         self.assertTrue(any("email" in m.lower() and "password" in m.lower() for m in msgs))
@@ -904,11 +905,7 @@ class PasswordResetFlowTests(TestCase):
         self.assertEqual(second_post["Location"], reverse("password-reset"))
         self.assertEqual(svc_client.user_mod.call_count, 1)
         self.assertEqual(pw_client.change_password.call_count, 1)
-        send_success_email_mock.assert_called_once_with(
-            request=first_post.wsgi_request,
-            username="alice",
-            email="alice@example.com",
-        )
+        send_success_email_mock.assert_called_once_with(username="alice", email="alice@example.com")
 
     @override_settings(
         PASSWORD_RESET_TOKEN_TTL_SECONDS=60 * 60,
@@ -1157,7 +1154,7 @@ class AdminPasswordResetEmailTests(TestCase):
         self.assertIn("last_name", ctx)
         self.assertIn("full_name", ctx)
         self.assertNotIn("displayname", ctx)
-        self.assertTrue((ctx.get("reset_url") or "").startswith("http://testserver/"))
+        self.assertTrue((ctx.get("reset_url") or "").startswith(f"{settings.PUBLIC_BASE_URL}/"))
 
     def test_admin_change_form_shows_password_reset_and_disable_otp_tools(self):
         login_as_freeipa(self.client, "alice")
@@ -1270,8 +1267,6 @@ class PasswordResetEmailPrivacyTests(TestCase):
     """The reset mails go to the user themselves, from anonymous requests where no viewer is set."""
 
     def test_private_user_keeps_their_name_in_both_reset_emails(self) -> None:
-        from django.test import RequestFactory
-
         from core.freeipa.client import clear_current_viewer_username
         from core.password_reset import send_password_reset_email, send_password_reset_success_email
 
@@ -1283,20 +1278,27 @@ class PasswordResetEmailPrivacyTests(TestCase):
             "mail": ["bob@example.org"],
             "fasIsPrivate": ["TRUE"],
         }
-        request = RequestFactory().get("/password-reset/")
         with (
             patch("django.core.cache.cache.get", return_value=private_data),
             patch("core.password_reset.queue_templated_email") as queue_mock,
         ):
-            send_password_reset_email(
-                request=request, username="bob", email="bob@example.org", last_password_change="x"
-            )
-            send_password_reset_success_email(request=request, username="bob", email="bob@example.org")
+            send_password_reset_email(username="bob", email="bob@example.org", last_password_change="x")
+            send_password_reset_success_email(username="bob", email="bob@example.org")
 
         self.assertEqual(queue_mock.call_count, 2)
         for call in queue_mock.call_args_list:
             self.assertEqual(call.kwargs["context"]["first_name"], "Bob")
             self.assertEqual(call.kwargs["context"]["full_name"], "Bob Builder")
+
+
+class PasswordResetSuccessEmailLinkTests(TestCase):
+    def test_success_email_links_to_the_public_login_page(self) -> None:
+        from core.password_reset import send_password_reset_success_email
+
+        with patch("core.password_reset.queue_templated_email") as queue_mock:
+            send_password_reset_success_email(username="bob", email="bob@example.org")
+
+        self.assertEqual(queue_mock.call_args.kwargs["context"]["login_url"], f"{settings.PUBLIC_BASE_URL}/login/")
 
 
 def _user(username: str, *, lpc: str = "", email: str | None = None) -> SimpleNamespace:

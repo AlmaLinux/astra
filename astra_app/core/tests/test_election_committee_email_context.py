@@ -27,7 +27,6 @@ class ElectionCommitteeEmailContextTests(TestCase):
 
     def test_voting_credential_email_includes_committee_context_and_reply_to(self) -> None:
         queued_email = send_voting_credential_email(
-            request=None,
             election=self.election,
             username="alice",
             email="alice@example.com",
@@ -54,7 +53,6 @@ class ElectionCommitteeEmailContextTests(TestCase):
 
         with patch("core.elections_services.queue_templated_email") as queue_mail:
             send_vote_receipt_email(
-                request=None,
                 election=self.election,
                 username="alice",
                 email="alice@example.com",

@@ -562,7 +562,7 @@ def _election_fields(kwargs: dict[str, object]) -> list[dict[str, object]]:
     if election is not None:
         fields.append({"title": "Election", "value": election.name, "short": True})
         fields.append({"title": "Election ID", "value": str(election.pk), "short": True})
-        fields.append({"title": "Vote URL", "value": election_vote_url(request=None, election=election), "short": False})
+        fields.append({"title": "Vote URL", "value": election_vote_url(election=election), "short": False})
     fields.append({"title": "Actor", "value": actor, "short": True})
 
     if "previous_end_datetime" in kwargs:
@@ -930,7 +930,7 @@ def _election_template_context(event_key: str, kwargs: dict[str, object]) -> dic
         "election_name": election.name,
         "election_end_datetime": election.end_datetime,
         "election_url": _election_detail_url(election.pk),
-        "election_vote_url": election_vote_url(request=None, election=election),
+        "election_vote_url": election_vote_url(election=election),
     }
     if event_key == "election_closed":
         context["election_final_chain_hash"] = (

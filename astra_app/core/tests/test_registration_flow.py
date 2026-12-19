@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 from urllib.parse import unquote
 
 import requests
+from django.conf import settings
 from django.contrib.messages import get_messages
 from django.core.cache import cache
 from django.test import Client, TestCase, override_settings
@@ -158,7 +159,11 @@ class RegistrationFlowTests(TestCase):
 
         self.assertEqual(response.status_code, 302)
 
-        activate_url = queue_email_mock.call_args.kwargs.get("context", {}).get("activate_url", "")
+        email_context = queue_email_mock.call_args.kwargs.get("context", {})
+        activate_url = email_context.get("activate_url", "")
+        # The request came in on "testserver"; links always use the configured public origin.
+        self.assertTrue(activate_url.startswith(f"{settings.PUBLIC_BASE_URL}/"), msg=activate_url)
+        self.assertTrue(email_context["confirm_url"].startswith(f"{settings.PUBLIC_BASE_URL}/"))
         token_match = re.search(r"token=([^\s&]+)", activate_url)
         self.assertIsNotNone(token_match)
         assert token_match is not None

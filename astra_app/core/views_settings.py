@@ -191,7 +191,6 @@ def _apply_attr_changes(
 
 
 def _send_email_validation_email(
-    request: HttpRequest,
     *,
     username: str,
     name: str,
@@ -209,7 +208,6 @@ def _send_email_validation_email(
             "attr": attr,
             "email_to_validate": email_to_validate,
             **token_email_context(
-                request=request,
                 url_name="settings-email-validate",
                 url_key="validate_url",
                 token=make_settings_email_validation_token({"u": username, "a": attr, "v": email_to_validate}),
@@ -1120,7 +1118,7 @@ def settings_emails_api(request: HttpRequest) -> JsonResponse:
         # New addresses only reach FreeIPA once their owner follows the emailed validation link.
         for attr, address in pending_validations:
             _send_email_validation_email(
-                request, username=username, name=fu.full_name, attr=attr, email_to_validate=address,
+                username=username, name=fu.full_name, attr=attr, email_to_validate=address,
             )
     except Exception as error:
         return _update_failed_response(error, label="email settings", username=username)

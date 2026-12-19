@@ -54,7 +54,6 @@ class ElectionPrivacyTest(TestCase):
         )
 
         send_voting_credential_email(
-            request=None,
             election=self.election,
             username=username,
             email=email_addr,
@@ -77,7 +76,6 @@ class ElectionPrivacyTest(TestCase):
         )
 
         send_vote_receipt_email(
-            request=None,
             election=self.election,
             username=username,
             email=email_addr,

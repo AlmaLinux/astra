@@ -122,7 +122,7 @@ def _build_claim_invitation_context(
                     "invitation_action": "org_claim",
                     "invitation_org_id": str(organization.pk),
                     "organization_name": organization.name,
-                    "claim_url": build_organization_claim_url(organization=organization, request=request),
+                    "claim_url": build_organization_claim_url(organization=organization),
                 },
                 reply_to=settings.MEMBERSHIP_COMMITTEE_EMAIL,
             )

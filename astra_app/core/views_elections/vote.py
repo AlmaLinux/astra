@@ -174,7 +174,6 @@ def election_vote_submit(request, election_id: int):
         tz_name = receipt_user.timezone if isinstance(receipt_user, FreeIPAUser) else None
         try:
             elections_services.send_vote_receipt_email(
-                request=request,
                 election=election,
                 username=username,
                 email=voter_email,

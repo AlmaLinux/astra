@@ -62,6 +62,7 @@ from core.permissions import (
     membership_review_permissions,
     page_permission_required_any,
 )
+from core.public_urls import build_public_absolute_url
 from core.sponsorship_invoices import InvoiceTerm, invoice_email_parts
 from core.views_utils import (
     DataTablesOrder,
@@ -720,7 +721,7 @@ def membership_request_rfi_api(request: HttpRequest, pk: int) -> JsonResponse:
     rfi_message = str(data.get("rfi_message") or "").strip()
     if too_long := _too_long_error("Message", rfi_message):
         return too_long
-    application_url = request.build_absolute_uri(reverse("membership-request-detail", args=[req.pk]))
+    application_url = build_public_absolute_url(reverse("membership-request-detail", args=[req.pk]))
     try:
         _log, email_error = put_membership_request_on_hold(
             membership_request=req,

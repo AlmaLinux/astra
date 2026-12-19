@@ -268,7 +268,6 @@ class ElectionDetailAdminControlsTests(_CoreCategoriesTestCase):
 
         self.assertEqual(resp.status_code, 200)
         send_mock.assert_called_once_with(
-            request=ANY,
             election=election,
             username="alice",
             email="alice@example.com",

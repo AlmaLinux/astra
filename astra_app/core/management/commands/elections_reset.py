@@ -1114,7 +1114,6 @@ class Command(E2EResetCommand):
             if not username:
                 continue
             send_voting_credential_email(
-                request=None,
                 election=election,
                 username=username,
                 email=f"{username}@example.test",

@@ -2,13 +2,13 @@ import logging
 import re
 
 from django.conf import settings
-from django.http import HttpRequest
 from django.urls import reverse
 
 from core.email_context import token_email_context, user_email_context
 from core.freeipa.user import FreeIPAUser
 from core.freeipa.utils import normalize_freeipa_name
 from core.logging_extras import auth_log_extra, current_exception_log_fields
+from core.public_urls import build_public_absolute_url
 from core.templated_email import queue_templated_email
 from core.tokens import make_password_reset_token
 from core.views_utils import _normalize_str
@@ -49,7 +49,6 @@ def normalize_last_password_change(value: object) -> str:
 
 def send_password_reset_email(
     *,
-    request: HttpRequest,
     username: str,
     email: str,
     last_password_change: str,
@@ -73,7 +72,6 @@ def send_password_reset_email(
         context={
             **user_email_context(username=username, respect_privacy=False),
             **token_email_context(
-                request=request,
                 url_name="password-reset-confirm",
                 url_key="reset_url",
                 token=make_password_reset_token(token_payload),
@@ -83,14 +81,14 @@ def send_password_reset_email(
     )
 
 
-def send_password_reset_success_email(*, request: HttpRequest, username: str, email: str) -> None:
+def send_password_reset_success_email(*, username: str, email: str) -> None:
     queue_templated_email(
         recipients=[email],
         sender=settings.DEFAULT_FROM_EMAIL,
         template_name=settings.PASSWORD_RESET_SUCCESS_EMAIL_TEMPLATE_NAME,
         context={
             **user_email_context(username=username, respect_privacy=False),
-            "login_url": request.build_absolute_uri(reverse("login")),
+            "login_url": build_public_absolute_url(reverse("login")),
         },
     )
 

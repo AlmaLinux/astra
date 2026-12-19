@@ -452,7 +452,8 @@ class OrganizationUserViewsTests(TestCase):
         self.assertEqual(query.get("invitation_org_id"), [str(organization.pk)])
         self.assertEqual(query.get("organization_name"), ["Unclaimed Org"])
         self.assertEqual(len(query.get("claim_url", [])), 1)
-        self.assertIn("/organizations/claim/", query["claim_url"][0])
+        # The request came in on "testserver"; links always use the configured public origin.
+        self.assertTrue(query["claim_url"][0].startswith(f"{settings.PUBLIC_BASE_URL}/organizations/claim/"))
 
         self.assertContains(
             response,

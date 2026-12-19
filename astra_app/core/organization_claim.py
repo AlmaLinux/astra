@@ -1,7 +1,6 @@
 from dataclasses import dataclass
 
 from django.core import signing
-from django.http import HttpRequest
 from django.urls import reverse
 
 from core.models import Organization
@@ -30,12 +29,9 @@ def make_organization_claim_token(organization: Organization) -> str:
     )
 
 
-def build_organization_claim_url(*, organization: Organization, request: HttpRequest | None = None) -> str:
+def build_organization_claim_url(*, organization: Organization) -> str:
     token = make_organization_claim_token(organization)
-    path = reverse("organization-claim", args=[token])
-    if request is not None:
-        return request.build_absolute_uri(path)
-    return build_public_absolute_url(path, on_missing="raise")
+    return build_public_absolute_url(reverse("organization-claim", args=[token]))
 
 
 def read_organization_claim_token(token: str) -> OrganizationClaimTokenPayload:

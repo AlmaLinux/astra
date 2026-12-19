@@ -170,7 +170,6 @@ def _send_mail_credentials_result(*, request: HttpRequest, election: Election, d
         return elections_services.deliver_election_emails(
             election=election,
             recipients=recipients,
-            request=request,
             subject_template=subject_template,
             html_template=html_template,
             text_template=text_template,
@@ -441,7 +440,6 @@ def election_complete_start_api(request: HttpRequest, election_id: int) -> JsonR
         deliver=lambda report: elections_services.complete_interrupted_start(
             election=election,
             actor=actor,
-            request=request,
             on_progress=report,
         ),
     )

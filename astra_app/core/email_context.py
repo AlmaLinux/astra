@@ -6,7 +6,6 @@ from urllib.parse import quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django.conf import settings
-from django.http import HttpRequest
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.safestring import SafeString, mark_safe
@@ -139,7 +138,6 @@ def format_email_datetime(dt: datetime.datetime | None, tz_name: str | None = No
 
 def token_email_context(
     *,
-    request: HttpRequest,
     url_name: str,
     url_key: str,
     token: str,
@@ -148,7 +146,7 @@ def token_email_context(
     """The link and expiry variables for an emailed single-use token link."""
     valid_until = timezone.now() + datetime.timedelta(seconds=ttl_seconds)
     return {
-        url_key: request.build_absolute_uri(reverse(url_name)) + f"?token={quote(token)}",
+        url_key: build_public_absolute_url(reverse(url_name)) + f"?token={quote(token)}",
         "ttl_minutes": max(1, int((ttl_seconds + 59) / 60)),
         # Date and time, as the expiry can roll into the next day.
         "valid_until_utc": format_email_datetime(valid_until),

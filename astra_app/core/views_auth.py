@@ -532,7 +532,6 @@ def password_reset_request(request: HttpRequest) -> HttpResponse:
             ):
                 try:
                     send_password_reset_email(
-                        request=request,
                         username=username,
                         email=email,
                         last_password_change=last_password_change,
@@ -702,7 +701,7 @@ def password_reset_confirm(request: HttpRequest) -> HttpResponse:
             request.session.pop(PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY, None)
 
             try:
-                send_password_reset_success_email(request=request, username=username, email=user_email)
+                send_password_reset_success_email(username=username, email=user_email)
             except Exception as error:
                 logger.exception(
                     "Password reset success email send failed username=%s",

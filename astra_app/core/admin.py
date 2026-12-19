@@ -97,7 +97,7 @@ from core.membership_csv_import import (
     MembershipCSVImportResource,
 )
 from core.membership_request_workflow import grant_direct_membership, update_direct_membership_dates
-from core.organization_claim import make_organization_claim_token
+from core.organization_claim import build_organization_claim_url
 from core.organization_csv_import import (
     COLUMN_FALLBACK_NORMS,
     ENRICHED_CACHE_KEY_PREFIX,
@@ -1329,7 +1329,6 @@ class IPAUserAdmin(FreeIPAModelAdmin):
             freeipa = FreeIPAUser.get(username)
             last_password_change = _normalize_str(freeipa.last_password_change) if freeipa else ""
             send_password_reset_email(
-                request=request,
                 username=username,
                 email=email,
                 last_password_change=last_password_change,
@@ -3963,8 +3962,7 @@ class OrganizationAdmin(admin.ModelAdmin):
             return
 
         for organization in unclaimed_orgs:
-            token = make_organization_claim_token(organization)
-            claim_url = request.build_absolute_uri(reverse("organization-claim", args=[token]))
+            claim_url = build_organization_claim_url(organization=organization)
             self.message_user(request, f"{organization.name}: {claim_url}", level=messages.INFO)
 
 

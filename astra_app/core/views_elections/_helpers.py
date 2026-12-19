@@ -124,7 +124,7 @@ def _election_email_preview_context(
         **election_committee_email_context(),
         **elections_services._election_email_context(election=election),
         # An unsaved election has no vote page yet; id 0 stands in so the URL can be shown.
-        "vote_url": elections_services.election_vote_url(request=request, election=Election(id=election.id or 0)),
+        "vote_url": elections_services.election_vote_url(election=Election(id=election.id or 0)),
     }
 
     # Credential variables are only relevant while the election is open (or not yet saved, so
