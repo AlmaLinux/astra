@@ -78,10 +78,14 @@ def _election_reference_datetime(*, election: Election) -> datetime.datetime:
     return reference_datetime
 
 
+def _utc_date(value: datetime.datetime) -> datetime.date:
+    """The UTC calendar day: eligibility counts UTC days, whatever timezone a viewer has active."""
+    return value.astimezone(datetime.UTC).date()
+
+
 def _membership_age_cutoff(*, reference_datetime: datetime.datetime) -> datetime.datetime:
     """Return midnight UTC on the last eligible membership-start date."""
-    reference_utc = reference_datetime.astimezone(datetime.UTC)
-    cutoff_date = reference_utc.date() - datetime.timedelta(
+    cutoff_date = _utc_date(reference_datetime) - datetime.timedelta(
         days=int(settings.ELECTION_ELIGIBILITY_MIN_MEMBERSHIP_AGE_DAYS)
     )
     return datetime.datetime.combine(cutoff_date, datetime.time.min, tzinfo=datetime.UTC)
@@ -91,11 +95,7 @@ def _membership_is_old_enough(*, created_at: datetime.datetime | None, cutoff: d
     if created_at is None:
         return False
 
-    created_at_utc_day = datetime.datetime.combine(
-        created_at.astimezone(datetime.UTC).date(),
-        datetime.time.min,
-        tzinfo=datetime.UTC,
-    )
+    created_at_utc_day = datetime.datetime.combine(_utc_date(created_at), datetime.time.min, tzinfo=datetime.UTC)
     return created_at_utc_day <= cutoff
 
 
@@ -498,8 +498,8 @@ def ineligible_voters_with_reasons(*, election: Election) -> list[IneligibleVote
         electorate = {u.username.lower() for u in snapshot_freeipa_users() if u.username}
 
     min_age_days = int(settings.ELECTION_ELIGIBILITY_MIN_MEMBERSHIP_AGE_DAYS)
-    election_start_day = timezone.localtime(election.start_datetime).date()
-    reference_day = timezone.localtime(reference_datetime).date()
+    election_start_day = _utc_date(election.start_datetime)
+    reference_day = _utc_date(reference_datetime)
 
     result: list[IneligibleVoter] = []
     for username in sorted(electorate):
@@ -515,7 +515,7 @@ def ineligible_voters_with_reasons(*, election: Election) -> list[IneligibleVote
         if facts is None:
             reason = "no_membership"
         else:
-            term_start_day = timezone.localtime(facts.term_start_at).date()
+            term_start_day = _utc_date(facts.term_start_at)
             term_start_date = term_start_day.isoformat()
             days_at_start = (election_start_day - term_start_day).days
             if not facts.has_active_vote_eligible_at_reference:

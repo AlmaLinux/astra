@@ -2,8 +2,10 @@
 
 import datetime
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 from django.test import TestCase, override_settings
+from django.utils import timezone
 
 from core.elections_eligibility import ineligible_voters_with_reasons
 from core.models import Election, Membership, MembershipType, Organization
@@ -126,6 +128,41 @@ class IneligibleVotersWithReasonsTests(TestCase):
         self.assertEqual(entry["reason"], "too_new")
         self.assertIsInstance(entry["days_short"], int)
         self.assertGreater(entry["days_short"], 0)
+
+    def test_dates_follow_the_utc_rule_whatever_timezone_the_viewer_has_active(self) -> None:
+        """The eligibility rule counts UTC days, so a viewer's timezone must not move the reported dates."""
+        election = Election.objects.create(
+            name="Early election",
+            description="",
+            start_datetime=datetime.datetime(2026, 2, 19, 5, 0, 0, tzinfo=datetime.UTC),
+            end_datetime=datetime.datetime(2026, 4, 1, 12, 0, 0, tzinfo=datetime.UTC),
+            number_of_seats=1,
+            status=Election.Status.open,
+        )
+        # 03:00 UTC on Feb 18 is still Feb 17 in Honolulu, and the election start is Feb 18 there.
+        Membership.objects.create(
+            target_username="newbie",
+            membership_type=self._make_voter_type(),
+            created_at=datetime.datetime(2026, 2, 18, 3, 0, 0, tzinfo=datetime.UTC),
+            expires_at=datetime.datetime(2027, 3, 1, 12, 0, 0, tzinfo=datetime.UTC),
+        )
+
+        def ineligible_as_seen_from(zone: str) -> list[dict[str, object]]:
+            with (
+                timezone.override(ZoneInfo(zone)),
+                patch(
+                    "core.elections_eligibility.snapshot_freeipa_users",
+                    return_value=[self._snapshot_user("newbie")],
+                    create=True,
+                ),
+            ):
+                return [dict(entry) for entry in ineligible_voters_with_reasons(election=election)]
+
+        utc_view = ineligible_as_seen_from("UTC")
+        self.assertEqual(utc_view[0]["term_start_date"], "2026-02-18")
+        self.assertEqual(utc_view[0]["election_start_date"], "2026-02-19")
+        self.assertEqual(utc_view[0]["days_at_start"], 1)
+        self.assertEqual(utc_view, ineligible_as_seen_from("Pacific/Honolulu"))
 
     def test_eligible_user_not_in_results(self) -> None:
         """Users who are eligible should NOT appear in ineligible list."""
