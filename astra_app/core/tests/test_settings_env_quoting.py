@@ -8,6 +8,7 @@ _BASE_ENV = {
     "DEBUG": "0",
     "SECRET_KEY": "test-secret-key-not-insecure-37-chars",
     "ALLOWED_HOSTS": "example.com",
+    "PUBLIC_BASE_URL": "https://example.com",
     "FREEIPA_SERVICE_PASSWORD": "password",
     "AWS_STORAGE_BUCKET_NAME": "astra-media",
     "AWS_S3_DOMAIN": "http://localhost:9000",

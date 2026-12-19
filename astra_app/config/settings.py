@@ -328,6 +328,10 @@ if not DEBUG and not _ALLOW_MISSING_RUNTIME_SECRETS:
             "SECRET_KEY value is too weak."
         )
 
+# Previous keys for rotation: django.core.signing links and session auth hashes accept them.
+# Sessions still end on rotation (the FreeIPA session-user id HMAC uses SECRET_KEY directly).
+SECRET_KEY_FALLBACKS = _env_list("SECRET_KEY_FALLBACKS", default=[])
+
 _dev_allowed_hosts = ["localhost", "127.0.0.1", "[::1]"]
 ALLOWED_HOSTS = _env_list("ALLOWED_HOSTS", default=_dev_allowed_hosts if DEBUG else [])
 if not DEBUG and not _ALLOW_MISSING_RUNTIME_SECRETS and not ALLOWED_HOSTS:
@@ -444,7 +448,7 @@ WSGI_APPLICATION = 'config.wsgi.application'
 
 _database_url = _env_str("DATABASE_URL", default=None)
 if not _database_url:
-    # In containerized environments (ECS), it's common to inject the database password
+    # In containerized environments, it's common to inject the database password
     # as a dedicated secret env var rather than embedding it in DATABASE_URL.
     db_host = _env_str("DATABASE_HOST", default=None)
     if db_host:
@@ -463,12 +467,23 @@ if not _database_url:
         pass_enc = quote(db_password, safe="")
         name_enc = quote(db_name, safe="")
         _database_url = f"postgres://{user_enc}:{pass_enc}@{db_host}:{db_port}/{name_enc}"
+    elif not DEBUG and not _ALLOW_MISSING_RUNTIME_SECRETS:
+        # Like SECRET_KEY: never fall back to the dev database outside DEBUG.
+        raise ImproperlyConfigured("DATABASE_URL or DATABASE_HOST must be set in production.")
 
 DATABASES = {
     "default": _parse_database_url(
         (_database_url or "postgres://postgres:postgres@db:5432/almalinux_members").strip()
     )
 }
+# libpq's own default (prefer) silently accepts an unencrypted connection. `require` encrypts
+# without checking the server certificate; use `verify-full` plus DATABASE_SSLROOTCERT (the RDS
+# CA bundle) once that bundle is available to the app. Options in DATABASE_URL win.
+_database_options = DATABASES["default"].setdefault("OPTIONS", {})
+_database_options.setdefault("sslmode", _env_str("DATABASE_SSLMODE", default="prefer" if DEBUG else "require"))
+_database_sslrootcert = _env_str("DATABASE_SSLROOTCERT", default=None)
+if _database_sslrootcert:
+    _database_options.setdefault("sslrootcert", _database_sslrootcert)
 
 # Admin sidebar sections by task rather than by Django app, listed first; other models keep
 # their app's section.
@@ -532,6 +547,13 @@ DEFAULT_FROM_EMAIL = _env_str("DEFAULT_FROM_EMAIL", default="AlmaLinux Accounts 
 # Public base URL used for absolute links in email (cron jobs don't have a request
 # context). Example: https://accounts.almalinux.org
 PUBLIC_BASE_URL = _env_str("PUBLIC_BASE_URL", default="http://localhost:8000")
+if not DEBUG and not _ALLOW_MISSING_RUNTIME_SECRETS:
+    # Emails (password reset, activation, ballot verification) link to this origin, so a
+    # forgotten value must stop the deploy instead of mailing localhost links.
+    if "PUBLIC_BASE_URL" not in os.environ:
+        raise ImproperlyConfigured("PUBLIC_BASE_URL must be set in production.")
+    if not PUBLIC_BASE_URL.startswith("https://"):
+        raise ImproperlyConfigured("PUBLIC_BASE_URL must use https:// in production.")
 
 # Elections
 ELECTION_ELIGIBILITY_MIN_MEMBERSHIP_AGE_DAYS = _env_int(
@@ -955,8 +977,7 @@ if not DEBUG:
     SECURE_CONTENT_TYPE_NOSNIFF = True
     SECURE_REFERRER_POLICY = _env_str("SECURE_REFERRER_POLICY", default="same-origin")
 
-    # Start with a short HSTS TTL (5 min); ramp up to 31536000 in production once verified.
-    SECURE_HSTS_SECONDS = _env_int("SECURE_HSTS_SECONDS", default=300)
+    SECURE_HSTS_SECONDS = _env_int("SECURE_HSTS_SECONDS", default=31536000)
     SECURE_HSTS_INCLUDE_SUBDOMAINS = _env_bool("SECURE_HSTS_INCLUDE_SUBDOMAINS", default=False)
     SECURE_HSTS_PRELOAD = _env_bool("SECURE_HSTS_PRELOAD", default=False)
 

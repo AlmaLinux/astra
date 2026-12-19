@@ -14,6 +14,7 @@ class TestSettingsDatabaseEnvFallback(unittest.TestCase):
                 "DEBUG": "0",
                 "SECRET_KEY": "test-secret-key-not-insecure-37-chars",
                 "ALLOWED_HOSTS": "example.com",
+                "PUBLIC_BASE_URL": "https://example.com",
                 "FREEIPA_SERVICE_PASSWORD": "password",
                 "AWS_STORAGE_BUCKET_NAME": "astra-media",
                 "AWS_S3_DOMAIN": "http://localhost:9000",
@@ -60,7 +61,7 @@ class TestSettingsDatabaseEnvFallback(unittest.TestCase):
 
     def test_database_host_env_vars_used_without_database_url(self) -> None:
         # Validate that settings can be configured via discrete DATABASE_* env vars,
-        # which is important for ECS where DATABASE_PASSWORD is injected as a secret.
+        # which is important for container platforms where DATABASE_PASSWORD is injected as a secret.
         env = os.environ.copy()
         env.pop("DATABASE_URL", None)
         env.update(
@@ -68,6 +69,7 @@ class TestSettingsDatabaseEnvFallback(unittest.TestCase):
                 "DEBUG": "0",
                 "SECRET_KEY": "test-secret-key-not-insecure-37-chars",
                 "ALLOWED_HOSTS": "example.com",
+                "PUBLIC_BASE_URL": "https://example.com",
                 "FREEIPA_SERVICE_PASSWORD": "password",
                 "AWS_STORAGE_BUCKET_NAME": "astra-media",
                 "AWS_S3_DOMAIN": "http://localhost:9000",

@@ -1,0 +1,140 @@
+import subprocess
+import sys
+import textwrap
+import unittest
+from pathlib import Path
+
+_PROJECT_DIR = Path(__file__).resolve().parents[2]
+
+_PRODUCTION_ENV = {
+    "DEBUG": "0",
+    "SECRET_KEY": "test-secret-key-not-insecure-37-chars",
+    "ALLOWED_HOSTS": "example.com",
+    "PUBLIC_BASE_URL": "https://example.com",
+    "FREEIPA_SERVICE_PASSWORD": "password",
+    "AWS_STORAGE_BUCKET_NAME": "astra-media",
+    "AWS_S3_DOMAIN": "http://localhost:9000",
+    "DATABASE_HOST": "db.example.internal",
+    "DATABASE_PORT": "5432",
+    "DATABASE_NAME": "astra",
+    "DATABASE_USER": "astra",
+    "DATABASE_PASSWORD": "supersecret",
+}
+
+
+def _run_settings(
+    body: str,
+    *,
+    drop: tuple[str, ...] = (),
+    argv: tuple[str, ...] = ("gunicorn", "config.wsgi:application"),
+    **env_overrides: str,
+) -> subprocess.CompletedProcess[str]:
+    """Import the settings in a fresh interpreter with a production-like env, then run `body`."""
+    env = {**_PRODUCTION_ENV, **env_overrides}
+    for name in drop:
+        env.pop(name, None)
+    code = textwrap.dedent(
+        f"""
+        import sys
+
+        sys.path.insert(0, {str(_PROJECT_DIR)!r})
+        sys.argv = {list(argv)!r}
+        import config.settings as settings
+        """
+    ).strip()
+    return subprocess.run(
+        [sys.executable, "-c", f"{code}\n{textwrap.dedent(body).strip()}"],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+class TestSettingsProductionRequirements(unittest.TestCase):
+    def test_database_config_is_required_outside_debug(self) -> None:
+        result = _run_settings("print('unexpected')", drop=("DATABASE_HOST",))
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("DATABASE_URL or DATABASE_HOST must be set in production", result.stderr)
+
+    def test_database_host_path_enforces_tls_outside_debug(self) -> None:
+        result = _run_settings("print(settings.DATABASES['default']['OPTIONS'])")
+
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        self.assertEqual(result.stdout.strip().splitlines()[-1], "{'sslmode': 'require'}")
+
+    def test_database_sslmode_and_root_cert_come_from_env(self) -> None:
+        result = _run_settings(
+            "print(settings.DATABASES['default']['OPTIONS'])",
+            DATABASE_SSLMODE="verify-full",
+            DATABASE_SSLROOTCERT="/etc/ssl/rds.pem",
+        )
+
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        self.assertEqual(
+            result.stdout.strip().splitlines()[-1],
+            "{'sslmode': 'verify-full', 'sslrootcert': '/etc/ssl/rds.pem'}",
+        )
+
+    def test_database_url_query_overrides_sslmode_default(self) -> None:
+        result = _run_settings(
+            "print(settings.DATABASES['default']['OPTIONS'])",
+            drop=("DATABASE_HOST",),
+            DATABASE_URL="postgres://u:p@db.example.internal:5432/astra?sslmode=verify-ca",
+        )
+
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        self.assertEqual(result.stdout.strip().splitlines()[-1], "{'sslmode': 'verify-ca'}")
+
+    def test_hsts_defaults_to_one_year(self) -> None:
+        result = _run_settings("print(settings.SECURE_HSTS_SECONDS)")
+
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        self.assertEqual(result.stdout.strip().splitlines()[-1], "31536000")
+
+    def test_public_base_url_is_required_outside_debug(self) -> None:
+        result = _run_settings("print('unexpected')", drop=("PUBLIC_BASE_URL",))
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("PUBLIC_BASE_URL must be set in production", result.stderr)
+
+    def test_public_base_url_must_be_https_outside_debug(self) -> None:
+        result = _run_settings("print('unexpected')", PUBLIC_BASE_URL="http://example.com")
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("PUBLIC_BASE_URL must use https", result.stderr)
+
+    def test_migrate_does_not_require_public_base_url(self) -> None:
+        result = _run_settings("print('ok')", drop=("PUBLIC_BASE_URL",), argv=("manage.py", "migrate"))
+
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+
+    def test_tokens_signed_with_a_previous_secret_key_still_validate(self) -> None:
+        sign = _run_settings(
+            """
+            import django
+            django.setup()
+            from core.tokens import make_password_reset_token
+            print(make_password_reset_token({"u": "alice"}))
+            """,
+            SECRET_KEY="the-previous-secret-key-is-long-enough",
+            DJANGO_SETTINGS_MODULE="config.settings",
+        )
+        self.assertEqual(sign.returncode, 0, msg=sign.stderr)
+        token = sign.stdout.strip().splitlines()[-1]
+
+        read = _run_settings(
+            f"""
+            import django
+            django.setup()
+            from core.tokens import read_password_reset_token
+            print(read_password_reset_token({token!r}))
+            """,
+            SECRET_KEY="the-rotated-secret-key-is-long-enough-too",
+            SECRET_KEY_FALLBACKS="the-previous-secret-key-is-long-enough",
+            DJANGO_SETTINGS_MODULE="config.settings",
+        )
+
+        self.assertEqual(read.returncode, 0, msg=read.stderr)
+        self.assertEqual(read.stdout.strip().splitlines()[-1], "{'u': 'alice'}")
