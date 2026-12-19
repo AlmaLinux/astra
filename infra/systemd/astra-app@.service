@@ -9,6 +9,9 @@ StandardError=null
 Type=notify
 NotifyAccess=all
 EnvironmentFile=/etc/astra/astra.env
+# The digest deployed by deploy-prod.sh / rollback-prod.sh. Loaded second so its APP_IMAGE
+# overrides the channel tag in astra.env; absent until the first scripted deploy.
+EnvironmentFile=-/etc/astra/app-image.env
 TimeoutStartSec=600
 ExecStartPre=-/usr/bin/podman rm -f astra-app-%i
 ExecStart=/usr/bin/podman run --rm --log-driver=journald --sdnotify=container --name astra-app-%i --env-file /etc/astra/astra.env -v /etc/astra/rekor-signing-key.pem:/etc/astra/rekor-signing-key.pem:ro -v /etc/astra/invoices:/etc/astra/invoices:ro -p 127.0.0.1:800%i:8000 ${APP_IMAGE}

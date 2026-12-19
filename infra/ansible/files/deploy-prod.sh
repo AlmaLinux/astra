@@ -1,74 +1,13 @@
 #!/usr/bin/env bash
+# Usage: deploy-prod.sh [image]
+# Pull the channel image (APP_IMAGE in astra.env), or the given image, migrate, then restart the
+# app instances one at a time. The deployed digest goes to app-image.env, never to astra.env.
 set -euo pipefail
 
-ENV_FILE="/etc/astra/astra.env"
-LAST_IMAGE_FILE="/etc/astra/last_app_image"
+# shellcheck source=astra-deploy-lib.sh
+source "$(dirname "$0")/astra-deploy-lib.sh"
 
-if [[ ! -f "$ENV_FILE" ]]; then
-  echo "Missing $ENV_FILE" >&2
-  exit 1
-fi
-
-# Read the two keys the way podman --env-file does (literal text after the first "=",
-# last assignment wins) instead of sourcing the file, which would require valid shell.
-env_value() {
-  sed -n "s/^$1=//p" "$ENV_FILE" | tail -n 1
-}
-APP_IMAGE=$(env_value APP_IMAGE)
-PUBLIC_BASE_URL=$(env_value PUBLIC_BASE_URL)
-
-if [[ -z "$APP_IMAGE" ]]; then
-  echo "APP_IMAGE is not set in $ENV_FILE" >&2
-  exit 1
-fi
-
-wait_for_unit() {
-  local unit="$1"
-  local timeout="${2:-300}"
-  local elapsed=0
-
-  while ! systemctl is-active --quiet "$unit"; do
-    if (( elapsed >= timeout )); then
-      systemctl status "$unit" --no-pager
-      echo "Timed out waiting for $unit" >&2
-      exit 1
-    fi
-    sleep 2
-    elapsed=$((elapsed + 2))
-  done
-}
-
-# Django rejects Hosts outside ALLOWED_HOSTS, so probe with the public hostname.
-probe_host="${PUBLIC_BASE_URL#*://}"
-probe_host="${probe_host%%/*}"
-probe_host="${probe_host:-localhost}"
-
-# systemd reports the unit active as soon as the gunicorn arbiter is up, which
-# is before the workers have loaded Django. Wait until the instance actually
-# answers before taking the other one down.
-wait_until_serving() {
-  local port="$1"
-  local timeout="${2:-300}"
-  local elapsed=0
-
-  until curl -fs -o /dev/null --max-time 5 \
-      -H "Host: ${probe_host}" -H "X-Forwarded-Proto: https" \
-      "http://127.0.0.1:${port}/readyz"; do
-    if (( elapsed >= timeout )); then
-      echo "Timed out waiting for 127.0.0.1:${port}/readyz" >&2
-      exit 1
-    fi
-    sleep 2
-    elapsed=$((elapsed + 2))
-  done
-}
-
-restart_instance() {
-  local i="$1"
-  systemctl restart "astra-app@${i}.service"
-  wait_for_unit "astra-app@${i}.service"
-  wait_until_serving "800${i}"
-}
+target="${1:-$channel_image}"
 
 current_digest=""
 current_image_id=""
@@ -81,25 +20,36 @@ for container_name in astra-app-1 astra-app-2; do
   fi
 done
 
+repo_digest_format='{{if .RepoDigests}}{{index .RepoDigests 0}}{{end}}'
 if [[ -n "$current_image_id" ]]; then
-  current_digest=$(podman image inspect "$current_image_id" --format '{{if .RepoDigests}}{{index .RepoDigests 0}}{{end}}')
-elif podman image inspect "$APP_IMAGE" >/dev/null 2>&1; then
-  current_digest=$(podman image inspect "$APP_IMAGE" --format '{{if .RepoDigests}}{{index .RepoDigests 0}}{{end}}')
-fi
-if [[ -n "$current_digest" ]]; then
-  echo "$current_digest" > "$LAST_IMAGE_FILE"
+  current_digest=$(podman image inspect "$current_image_id" --format "$repo_digest_format")
+elif podman image inspect "$(deployed_image)" >/dev/null 2>&1; then
+  current_digest=$(podman image inspect "$(deployed_image)" --format "$repo_digest_format")
 fi
 
-podman pull "$APP_IMAGE"
+podman pull "$target"
+new_digest=$(podman image inspect "$target" --format "$repo_digest_format")
+if [[ -z "$new_digest" ]]; then
+  echo "Could not resolve $target to a digest" >&2
+  exit 1
+fi
+
+# Re-running a deploy (a retry, or the same image again) must not overwrite the rollback
+# target with the image that is already running.
+if [[ "$new_digest" == "$current_digest" ]]; then
+  echo "$new_digest is already running; keeping the rollback marker."
+elif [[ -n "$current_digest" ]]; then
+  # Snapshot the schema before migrating so rollback-prod.sh can warn about newer migrations.
+  migrations=$(applied_migrations "$new_digest")
+  echo "$current_digest" > "$LAST_IMAGE_FILE"
+  echo "$migrations" > "$LAST_MIGRATIONS_FILE"
+fi
 
 migration_container="astra-migrate-$(date +%s)"
-if ! podman run --rm --name "$migration_container" --env-file "$ENV_FILE" "$APP_IMAGE" migrate.sh; then
+if ! podman run --rm --name "$migration_container" --env-file "$ENV_FILE" "$new_digest" migrate.sh; then
   echo "Migration failed; containers were not restarted." >&2
   exit 1
 fi
 
-restart_instance 1
-# Give Caddy's passive health check (fail_duration 5s) time to forget
-# instance 1's failures before instance 2 goes down.
-sleep 10
-restart_instance 2
+set_deployed_image "$new_digest"
+"$(dirname "$0")/astra-rolling-restart.sh"

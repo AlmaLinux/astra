@@ -44,14 +44,14 @@
       - astra-operations-weekly.timer
       - astra-send-queued-mail.timer
   handlers:
-    - name: Restart astra services
+    # One instance at a time, waiting for /readyz in between, so env changes don't take the site down.
+    - name: Restart astra apps
+      ansible.builtin.command: /usr/local/bin/astra-rolling-restart.sh
+    # Only for changes to Caddy's own unit or image: a restart drops every connection.
+    - name: Restart Caddy
       ansible.builtin.systemd:
-        name: "{{ item }}"
+        name: astra-caddy.service
         state: restarted
-      loop:
-        - astra-app@1.service
-        - astra-app@2.service
-        - astra-caddy.service
     # Swaps Caddy's config in place via its admin API (see ExecReload in
     # astra-caddy.service), so Caddyfile changes don't drop connections.
     - name: Reload Caddy
@@ -129,6 +129,7 @@
         owner: root
         group: root
         mode: "0644"
+      notify: Restart astra apps
 
     - name: Install systemd unit for Caddy
       ansible.builtin.copy:
@@ -137,7 +138,7 @@
         owner: root
         group: root
         mode: "0644"
-      notify: Restart astra services
+      notify: Restart Caddy
 
     - name: Install Caddyfile
       ansible.builtin.template:
@@ -178,7 +179,7 @@
         path: /etc/astra/caddy.env
         regexp: '^CADDY_IMAGE='
         line: "CADDY_IMAGE={{ (caddy_image_value if '/' in caddy_image_value else 'docker.io/library/' ~ caddy_image_value) }}"
-      notify: Restart astra services
+      notify: Restart Caddy
       when: caddy_image_value | length > 0
 
     - name: Ensure DJANGO_SETTINGS_MODULE is set
@@ -192,14 +193,14 @@
         path: /etc/astra/astra.env
         regexp: '^DJANGO_AUTO_MIGRATE='
         line: "DJANGO_AUTO_MIGRATE={{ '1' if django_auto_migrate_value else '0' }}"
-      notify: Restart astra services
+      notify: Restart astra apps
 
     - name: Ensure DJANGO_MIGRATE_RETRIES is set
       ansible.builtin.lineinfile:
         path: /etc/astra/astra.env
         regexp: '^DJANGO_MIGRATE_RETRIES='
         line: "DJANGO_MIGRATE_RETRIES={{ django_migrate_retries_value }}"
-      notify: Restart astra services
+      notify: Restart astra apps
 
     - name: Validate database variables when database_host is provided
       ansible.builtin.assert:
@@ -215,7 +216,7 @@
         path: /etc/astra/astra.env
         regexp: '^DATABASE_URL='
         line: 'DATABASE_URL='
-      notify: Restart astra services
+      notify: Restart astra apps
       when: database_host_value | length > 0
 
     - name: Ensure DATABASE_HOST is set
@@ -223,7 +224,7 @@
         path: /etc/astra/astra.env
         regexp: '^DATABASE_HOST='
         line: "DATABASE_HOST={{ database_host_value }}"
-      notify: Restart astra services
+      notify: Restart astra apps
       when: database_host_value | length > 0
 
     - name: Ensure DATABASE_PORT is set
@@ -231,7 +232,7 @@
         path: /etc/astra/astra.env
         regexp: '^DATABASE_PORT='
         line: "DATABASE_PORT={{ database_port_value or '5432' }}"
-      notify: Restart astra services
+      notify: Restart astra apps
       when: database_host_value | length > 0
 
     - name: Ensure DATABASE_NAME is set
@@ -239,7 +240,7 @@
         path: /etc/astra/astra.env
         regexp: '^DATABASE_NAME='
         line: "DATABASE_NAME={{ database_name_value }}"
-      notify: Restart astra services
+      notify: Restart astra apps
       when: database_host_value | length > 0
 
     - name: Ensure DATABASE_USER is set
@@ -247,7 +248,7 @@
         path: /etc/astra/astra.env
         regexp: '^DATABASE_USER='
         line: "DATABASE_USER={{ database_user_value }}"
-      notify: Restart astra services
+      notify: Restart astra apps
       when: database_host_value | length > 0
 
     - name: Ensure DATABASE_PASSWORD is set
@@ -255,7 +256,7 @@
         path: /etc/astra/astra.env
         regexp: '^DATABASE_PASSWORD='
         line: "DATABASE_PASSWORD={{ database_password_value }}"
-      notify: Restart astra services
+      notify: Restart astra apps
       no_log: true
       when: database_host_value | length > 0
 
@@ -280,7 +281,7 @@
         path: /etc/astra/astra.env
         regexp: '^SECRET_KEY='
         line: "SECRET_KEY={{ secret_key_value }}"
-      notify: Restart astra services
+      notify: Restart astra apps
       no_log: true
       when: secret_key_value | length > 0
 
@@ -308,7 +309,7 @@
         path: /etc/astra/astra.env
         regexp: '^SECRET_KEY='
         line: "SECRET_KEY={{ _astra_secret_key_to_set }}"
-      notify: Restart astra services
+      notify: Restart astra apps
       no_log: true
       when: _astra_secret_key_to_set | length > 0
 
@@ -323,7 +324,7 @@
         path: /etc/astra/astra.env
         regexp: '^ALLOWED_HOSTS='
         line: "ALLOWED_HOSTS={{ allowed_hosts_value | join(',') }}"
-      notify: Restart astra services
+      notify: Restart astra apps
       when:
         - allowed_hosts_value | length > 0
 
@@ -346,7 +347,7 @@
             | unique
             | list
           ) | join(',') }}
-      notify: Restart astra services
+      notify: Restart astra apps
       when:
         - allowed_hosts_value | length == 0
         - _astra_allowed_hosts_line.rc != 0 or _astra_allowed_hosts_line.stdout == 'ALLOWED_HOSTS='
@@ -356,7 +357,7 @@
         path: /etc/astra/astra.env
         regexp: '^PUBLIC_BASE_URL='
         line: "PUBLIC_BASE_URL={{ public_base_url_value }}"
-      notify: Restart astra services
+      notify: Restart astra apps
       when: public_base_url_value | length > 0
 
     - name: Ensure DEFAULT_FROM_EMAIL is set
@@ -364,7 +365,7 @@
         path: /etc/astra/astra.env
         regexp: '^DEFAULT_FROM_EMAIL='
         line: "DEFAULT_FROM_EMAIL={{ default_from_email_value }}"
-      notify: Restart astra services
+      notify: Restart astra apps
       when: default_from_email_value | length > 0
 
     - name: Ensure FREEIPA_* settings are present when FreeIPA is configured
@@ -381,7 +382,7 @@
         path: /etc/astra/astra.env
         regexp: '^FREEIPA_HOST='
         line: "FREEIPA_HOST={{ freeipa_host_value }}"
-      notify: Restart astra services
+      notify: Restart astra apps
       when: freeipa_host_value | length > 0
 
     - name: Ensure FREEIPA_VERIFY_SSL is set
@@ -389,7 +390,7 @@
         path: /etc/astra/astra.env
         regexp: '^FREEIPA_VERIFY_SSL='
         line: "FREEIPA_VERIFY_SSL={{ '1' if freeipa_verify_ssl_value else '0' }}"
-      notify: Restart astra services
+      notify: Restart astra apps
       when: freeipa_host_value | length > 0
 
     - name: Ensure FREEIPA_SERVICE_USER is set
@@ -397,7 +398,7 @@
         path: /etc/astra/astra.env
         regexp: '^FREEIPA_SERVICE_USER='
         line: "FREEIPA_SERVICE_USER={{ freeipa_service_user_value }}"
-      notify: Restart astra services
+      notify: Restart astra apps
       when: freeipa_host_value | length > 0
 
     - name: Ensure FREEIPA_SERVICE_PASSWORD is set
@@ -405,7 +406,7 @@
         path: /etc/astra/astra.env
         regexp: '^FREEIPA_SERVICE_PASSWORD='
         line: "FREEIPA_SERVICE_PASSWORD={{ freeipa_service_password_value }}"
-      notify: Restart astra services
+      notify: Restart astra apps
       no_log: true
       when: freeipa_host_value | length > 0
 
@@ -448,6 +449,8 @@
         - deploy-prod.sh
         - rollback-prod.sh
         - deploy-prod-sha.sh
+        - astra-deploy-lib.sh
+        - astra-rolling-restart.sh
         - astra-manage.sh
 
     - name: Install scheduled-job systemd units

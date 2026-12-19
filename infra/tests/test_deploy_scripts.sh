@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# Exercises deploy-prod.sh, deploy-prod-sha.sh and rollback-prod.sh against stubbed
+# podman/systemctl/curl/sleep, with /etc/astra redirected to a scratch directory.
+# Run from anywhere: infra/tests/test_deploy_scripts.sh
+set -uo pipefail
+
+script_dir=$(cd "$(dirname "$0")" && pwd)
+files_dir="$script_dir/../ansible/files"
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+etc="$work/etc"
+stub_state="$work/state"
+mkdir -p "$etc" "$stub_state" "$work/bin"
+
+export ASTRA_ETC_DIR="$etc" STUB_STATE="$stub_state" PATH="$work/bin:$PATH"
+
+# podman stub, driven by files in $STUB_STATE:
+#   running_digest        digest of the image the running container uses (absent: none running)
+#   channel_digest        what a pulled tag resolves to
+#   migrations_applied    output of `showmigrations --plan` run against any image
+#   migrate_rc            exit code of `migrate.sh` (default 0)
+# Every invocation is appended to $STUB_STATE/podman.log.
+cat > "$work/bin/podman" <<'EOF'
+#!/usr/bin/env bash
+echo "podman $*" >> "$STUB_STATE/podman.log"
+case "$1 $2" in
+  "inspect astra-app-1")
+    [[ -f "$STUB_STATE/running_digest" ]] && echo "running-image-id" ;;
+  "image inspect")
+    if [[ "$3" == "running-image-id" ]]; then
+      cat "$STUB_STATE/running_digest"
+    elif [[ "$3" == *@* ]]; then
+      echo "$3"
+    else
+      cat "$STUB_STATE/channel_digest"
+    fi ;;
+  "pull "*) ;;
+  "run "*)
+    if [[ "$*" == *showmigrations* ]]; then
+      cat "$STUB_STATE/migrations_applied"
+    elif [[ "$*" == *migrate.sh* ]]; then
+      exit "$(cat "$STUB_STATE/migrate_rc" 2>/dev/null || echo 0)"
+    fi ;;
+  "inspect "*) exit 1 ;;
+esac
+EOF
+for tool in systemctl curl; do
+  printf '#!/usr/bin/env bash\necho "%s $*" >> "$STUB_STATE/%s.log"\n' "$tool" "$tool" > "$work/bin/$tool"
+done
+printf '#!/usr/bin/env bash\n' > "$work/bin/sleep"
+chmod +x "$work"/bin/*
+
+failed=0
+fail() { echo "FAIL: $*"; failed=1; }
+expect_eq() { [[ "$2" == "$3" ]] || fail "$1: got '$2', wanted '$3'"; }
+file_value() { cat "$etc/$1" 2>/dev/null || echo "<missing>"; }
+
+reset() {
+  rm -rf "$etc" "$stub_state"
+  mkdir -p "$etc" "$stub_state"
+  printf 'APP_IMAGE=ghcr.io/example/astra:latest\nPUBLIC_BASE_URL=https://accounts.example.org\nSECRET_KEY=x\n' > "$etc/astra.env"
+  echo "ghcr.io/example/astra@sha256:aaa" > "$stub_state/running_digest"
+  echo "ghcr.io/example/astra@sha256:bbb" > "$stub_state/channel_digest"
+  printf '[X]  core.0001_initial\n[X]  core.0002_more\n' > "$stub_state/migrations_applied"
+}
+env_before() { cat "$etc/astra.env"; }
+restart_order() { grep -o 'astra-app@[0-9]' "$stub_state/systemctl.log" | tr '\n' ' '; }
+
+echo "# deploy of a new image"
+reset
+before=$(env_before)
+"$files_dir/deploy-prod.sh" >/dev/null 2>&1 || fail "deploy exited non-zero"
+expect_eq "astra.env untouched" "$(env_before)" "$before"
+expect_eq "deployed digest" "$(file_value app-image.env)" "APP_IMAGE=ghcr.io/example/astra@sha256:bbb"
+expect_eq "rollback marker" "$(file_value last_app_image)" "ghcr.io/example/astra@sha256:aaa"
+expect_eq "migration snapshot" "$(file_value last_app_migrations)" "$(printf 'core.0001_initial\ncore.0002_more')"
+expect_eq "restart order" "$(restart_order)" "astra-app@1 astra-app@1 astra-app@2 astra-app@2 "
+
+echo "# running deploy again keeps the rollback marker"
+echo "ghcr.io/example/astra@sha256:bbb" > "$stub_state/running_digest"
+"$files_dir/deploy-prod.sh" >/dev/null 2>&1 || fail "second deploy exited non-zero"
+expect_eq "rollback marker after retry" "$(file_value last_app_image)" "ghcr.io/example/astra@sha256:aaa"
+
+echo "# rollback, then deploy latest picks up the channel again"
+printf '[X]  core.0001_initial\n[X]  core.0002_more\n[X]  core.0003_new\n' > "$stub_state/migrations_applied"
+"$files_dir/rollback-prod.sh" >/dev/null 2>&1 && fail "rollback over a new migration succeeded without --force"
+expect_eq "image unchanged after refused rollback" "$(file_value app-image.env)" "APP_IMAGE=ghcr.io/example/astra@sha256:bbb"
+"$files_dir/rollback-prod.sh" --force >/dev/null 2>&1 || fail "forced rollback exited non-zero"
+expect_eq "rolled back image" "$(file_value app-image.env)" "APP_IMAGE=ghcr.io/example/astra@sha256:aaa"
+expect_eq "astra.env still on the channel" "$(grep '^APP_IMAGE=' "$etc/astra.env")" "APP_IMAGE=ghcr.io/example/astra:latest"
+echo "ghcr.io/example/astra@sha256:ccc" > "$stub_state/channel_digest"
+echo "ghcr.io/example/astra@sha256:aaa" > "$stub_state/running_digest"
+: > "$stub_state/podman.log"
+"$files_dir/deploy-prod.sh" >/dev/null 2>&1 || fail "deploy after rollback exited non-zero"
+grep -q '^podman pull ghcr.io/example/astra:latest$' "$stub_state/podman.log" || fail "deploy did not pull the channel tag"
+expect_eq "deployed digest after rollback" "$(file_value app-image.env)" "APP_IMAGE=ghcr.io/example/astra@sha256:ccc"
+
+echo "# rollback without new migrations needs no --force"
+reset
+echo "ghcr.io/example/astra@sha256:zzz" > "$etc/last_app_image"
+printf 'core.0001_initial\ncore.0002_more\n' > "$etc/last_app_migrations"
+"$files_dir/rollback-prod.sh" >/dev/null 2>&1 || fail "rollback with an unchanged schema exited non-zero"
+expect_eq "rolled back image" "$(file_value app-image.env)" "APP_IMAGE=ghcr.io/example/astra@sha256:zzz"
+
+echo "# rollback without a migration snapshot needs --force"
+reset
+echo "ghcr.io/example/astra@sha256:zzz" > "$etc/last_app_image"
+"$files_dir/rollback-prod.sh" >/dev/null 2>&1 && fail "rollback without a snapshot succeeded without --force"
+
+echo "# deploy by digest"
+reset
+hex=$(printf 'e%.0s' {1..64})
+"$files_dir/deploy-prod-sha.sh" "$hex" >/dev/null 2>&1 || fail "deploy-prod-sha exited non-zero"
+expect_eq "digest deploy" "$(file_value app-image.env)" "APP_IMAGE=ghcr.io/example/astra@sha256:$hex"
+expect_eq "astra.env still on the channel" "$(grep '^APP_IMAGE=' "$etc/astra.env")" "APP_IMAGE=ghcr.io/example/astra:latest"
+
+echo "# failed migration restarts nothing and keeps the deployed image"
+reset
+echo 1 > "$stub_state/migrate_rc"
+"$files_dir/deploy-prod.sh" >/dev/null 2>&1 && fail "deploy succeeded although migrate failed"
+[[ ! -f "$stub_state/systemctl.log" ]] || fail "containers restarted after a failed migration"
+expect_eq "no image recorded" "$(file_value app-image.env)" "<missing>"
+
+exit "$failed"

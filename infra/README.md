@@ -144,8 +144,10 @@ embargoed while the list was broken.
 After updating the env file on the host:
 
 ```bash
-sudo systemctl restart astra-app@1.service astra-app@2.service astra-caddy.service
+sudo /usr/local/bin/astra-rolling-restart.sh
 ```
+
+Caddy only needs a restart when its unit or `CADDY_IMAGE` changes; Caddyfile changes reload in place.
 
 ## Sponsorship invoice payment details
 
@@ -173,10 +175,40 @@ purpose, expect one "changed" alert the next morning.
 
 Ansible installs the following scripts:
 
-- `/usr/local/bin/deploy-prod.sh` (pull latest image, run migrations, restart app instances in order)
-- `/usr/local/bin/rollback-prod.sh` (roll back to the previous digest stored in `/etc/astra/last_app_image`)
+- `/usr/local/bin/deploy-prod.sh` (pull the `APP_IMAGE` channel from `astra.env`, run migrations, restart app instances in order)
+- `/usr/local/bin/rollback-prod.sh [--force]` (roll back to the previous digest stored in `/etc/astra/last_app_image`; see "Rollback and the database" below)
 - `/usr/local/bin/deploy-prod-sha.sh <sha256|sha256:hash|image@sha256:hash>` (deploy a specific digest)
+- `/usr/local/bin/astra-rolling-restart.sh` (restart `astra-app@1`, wait for `/readyz`, then `@2`; also run by the Ansible handler when `astra.env` changes, so Caddy is not restarted)
 - `/usr/local/bin/astra-manage.sh <command> [args]` (run `manage.py` in whichever app container is running)
+
+`APP_IMAGE` in `astra.env` is the deploy channel (a tag such as `ghcr.io/almalinux/astra:latest`) and is
+never rewritten by the scripts. Each deploy, digest deploy or rollback records the digest it deploys in
+`/etc/astra/app-image.env`, which `astra-app@.service` loads after `astra.env` so it wins. "Deploy latest"
+therefore always follows the channel, even after a rollback. To change the channel, edit `astra.env` (or
+pass `app_image` to Ansible) and run `deploy-prod.sh`. `deploy-prod.sh` keeps `/etc/astra/last_app_image`
+(and `last_app_migrations`) pointing at the image that was running before the latest deploy, and leaves
+them alone when the image is already running, so a retry does not erase the way back.
+
+### Rollback and the database
+
+`rollback-prod.sh` only swaps the image; it never touches the schema. Each deploy that changes the image
+saves the applied migrations to `/etc/astra/last_app_migrations`. Before rolling back, the script lists
+the migrations applied since then and stops unless you pass `--force` (it also stops when no snapshot
+exists, as on a host whose last deploy predates the snapshot). If the list is empty the old code runs on
+the same schema and the rollback needs no flag.
+
+When migrations are listed, the old code may fail or corrupt data on the newer schema. Either:
+
+- restore the database first: Aurora point-in-time restore (new cluster, then point `DATABASE_HOST` at it)
+  or a manual snapshot taken before the deploy, then rollback; or
+- if every listed migration is additive (new tables or nullable columns), `--force` is usually safe, but
+  check each one in the repo first.
+
+Take a manual Aurora snapshot before any deploy that includes migrations; the host has no AWS
+credentials, so the deploy scripts can't do it.
+
+Script tests (stubbed podman/systemctl, no host needed): `infra/tests/test_deploy_scripts.sh`. The
+`docker/migrate.sh` retry test must run inside the app image, see `infra/tests/test_migrate_retries.sh`.
 
 ## Scheduled jobs
 
