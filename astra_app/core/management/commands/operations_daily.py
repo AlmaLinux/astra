@@ -13,13 +13,14 @@ class Command(OperationsCommand):
 
     @override
     def jobs(self, *, force: bool, dry_run: bool) -> OperationJobs:
-        # clearsessions and cleanup_mail have no dry-run mode, so a dry run must not call them.
+        # clearsessions and the mail cleanups have no dry-run mode, so a dry run must not call them.
         housekeeping: OperationJobs = (
             ()
             if dry_run
             else (
                 ("clearsessions", {}),
                 ("cleanup_mail", {"days": settings.MAIL_RETENTION_DAYS, "delete_attachments": True}),
+                ("cleanup_mail_runs", {"days": settings.MAIL_RETENTION_DAYS}),
             )
         )
         return (

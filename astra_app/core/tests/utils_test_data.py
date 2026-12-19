@@ -1,9 +1,10 @@
 import datetime
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import MagicMock, _patch, patch
 
 from django.conf import settings
@@ -16,6 +17,7 @@ from django.http import HttpRequest
 from django.test import Client, override_settings
 from post_office.models import EmailTemplate
 
+from core import mail_runs
 from core.freeipa.auth_backend import (
     SESSION_CREDENTIAL_FINGERPRINT_KEY,
     SESSION_USERNAME_KEY,
@@ -23,6 +25,7 @@ from core.freeipa.auth_backend import (
 )
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
+from core.mail_runner import process_mail_runs
 from core.membership_log_side_effects import apply_membership_log_side_effects
 from core.models import (
     Candidate,
@@ -30,6 +33,7 @@ from core.models import (
     ExclusionGroup,
     ExclusionGroupCandidate,
     FreeIPAPermissionGrant,
+    MailRun,
     MembershipLog,
     MembershipType,
     MembershipTypeCategory,
@@ -128,9 +132,16 @@ def request_with_session[R: HttpRequest](request: R, *, messages: bool = True) -
     return request
 
 
-def run_inline(target: Callable[[], None], *, name: str) -> None:
-    """Stand-in for `core.mail_progress._spawn`: run the delivery on the test connection, synchronously."""
-    target()
+def deliver_mail_runs_inline() -> _patch:
+    """Stand-in for the process_mail_runs timer: deliver each bulk run as soon as it is recorded."""
+    start = mail_runs.start
+
+    def start_and_deliver(**kwargs: Any) -> MailRun:
+        run = start(**kwargs)
+        process_mail_runs()
+        return run
+
+    return patch("core.mail_runs.start", side_effect=start_and_deliver)
 
 
 def create_membership_log_with_side_effects(**kwargs: object) -> MembershipLog:

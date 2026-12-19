@@ -1,0 +1,273 @@
+"""Deliver persisted bulk email runs (see ``core.mail_runs``).
+
+Each pass takes one batch of pending recipients per unfinished run, renders it
+and commits the emails together with the recipients' new state, so a process
+that dies at any point leaves every recipient either emailed or still pending.
+The next pass, in any process, carries on from there.
+"""
+
+import datetime
+import logging
+import time
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from types import SimpleNamespace
+
+from django.conf import settings
+from django.db import transaction
+from django.utils import timezone
+from post_office.models import Attachment, Email
+
+from core.account_invitations import _send_account_invitation_email
+from core.elections_services import (
+    record_election_started,
+    resolve_election_email_recipients,
+    send_voting_credential_email,
+)
+from core.logging_extras import current_exception_log_fields
+from core.mail_runs import MailRunProgress, progress_of
+from core.membership_notes import add_note
+from core.models import (
+    AccountInvitation,
+    Election,
+    MailRun,
+    MailRunKind,
+    MailRunRecipient,
+    MembershipRequest,
+    VotingCredential,
+)
+from core.templated_email import bulk_run, bulk_save_emails, queue_composed_email
+
+logger = logging.getLogger(__name__)
+
+# Emails are rendered and persisted in batches so that progress is observable
+# (and memory bounded) for a large recipient list. It can never be finer than
+# what has actually been written to the mail queue.
+MAIL_BATCH_SIZE = 10
+
+# One pass gives up after this long and leaves the rest to the next timer tick,
+# so a huge run never trips the service's start timeout.
+MAX_RUNTIME_SECONDS = 600
+
+
+class MailRecipientSkipped(Exception):
+    """The recipient cannot be emailed (for instance, no address); the run carries on."""
+
+
+class MailRecipientFailed(Exception):
+    """The recipient's email could not be queued; the run carries on."""
+
+
+type PrepareRecipient = Callable[[MailRunRecipient], Email | None]
+
+
+@dataclass(frozen=True, slots=True)
+class MailRunHandler:
+    """What one kind of run does that the others don't."""
+
+    # Does the per-batch setup, then returns what renders one recipient's unsaved
+    # Email, or None when preparing it sent the mail itself.
+    prepare_batch: Callable[[MailRun, Sequence[MailRunRecipient]], PrepareRecipient]
+    # Runs in the batch's transaction, once the emails have ids.
+    after_batch: Callable[[MailRun, Sequence[MailRunRecipient]], None] | None = None
+    # Runs exactly once, in the transaction that finishes the run.
+    finish: Callable[[MailRun, MailRunProgress], None] | None = None
+
+
+def _prepare_send_mail(run: MailRun, rows: Sequence[MailRunRecipient]) -> PrepareRecipient:
+    spec = run.spec
+
+    def prepare(row: MailRunRecipient) -> Email:
+        context = row.recipient["context"]
+        if not context.get("email"):
+            raise MailRecipientSkipped
+        email = queue_composed_email(
+            recipients=[context["email"]],
+            sender=settings.DEFAULT_FROM_EMAIL,
+            subject_source=spec["subject"],
+            text_source=spec["text_content"],
+            html_source=spec["html_content"],
+            context=context,
+            cc=spec["cc"],
+            bcc=spec["bcc"],
+            reply_to=spec["reply_to"],
+            priority="low",
+            commit=False,
+        )
+        # Makes the mail store attributable to the sender even after log rotation.
+        email.context = {"send_mail_actor": run.actor}
+        return email if isinstance(email, Email) else None
+
+    return prepare
+
+
+def _add_send_mail_notes(run: MailRun, rows: Sequence[MailRunRecipient]) -> None:
+    """Note the membership request's custom email on its target's timeline."""
+    noted = [row for row in rows if row.recipient["note"] and row.email_id is not None]
+    if not noted:
+        return
+    membership_request = MembershipRequest.objects.filter(pk=run.spec["membership_request_id"]).first()
+    if membership_request is None:
+        return
+    for row in noted:
+        try:
+            add_note(
+                membership_request=membership_request,
+                username=run.actor,
+                action={"type": "contacted", "kind": run.spec["email_kind"], "email_id": row.email_id},
+            )
+        except Exception:
+            logger.exception(
+                "Send mail email-note failed membership_request_id=%s",
+                membership_request.pk,
+                extra=current_exception_log_fields(),
+            )
+
+
+def _prepare_invitation_resend(run: MailRun, rows: Sequence[MailRunRecipient]) -> PrepareRecipient:
+    invitations = AccountInvitation.objects.in_bulk(row.recipient["invitation_id"] for row in rows)
+    now = timezone.now()
+
+    def prepare(row: MailRunRecipient) -> None:
+        invitation = invitations.get(row.recipient["invitation_id"])
+        if invitation is None:
+            raise MailRecipientSkipped
+        result = _send_account_invitation_email(
+            invitation=invitation,
+            actor_username=run.actor,
+            template_name=invitation.email_template_name,
+            now=now,
+        )
+        if result != "queued":
+            # The helper already recorded the failed send; surface it in the run totals.
+            raise MailRecipientFailed(result)
+        # The helper queued the email itself.
+
+    return prepare
+
+
+def _prepare_election_email(run: MailRun, rows: Sequence[MailRunRecipient]) -> PrepareRecipient:
+    spec = run.spec
+    election = Election.objects.get(pk=int(run.scope))
+    usernames = [row.recipient["username"] for row in rows]
+    # The secret credential is looked up at render time rather than stored with the run, so
+    # nothing here outlives the anonymization at close. A closed election has no credentials
+    # left to look up, and its resend carries none.
+    targets: Sequence[object]
+    if spec["include_credentials"]:
+        targets = list(
+            VotingCredential.objects.filter(election=election, freeipa_username__in=usernames).only(
+                "freeipa_username", "public_id"
+            )
+        )
+    else:
+        targets = [SimpleNamespace(freeipa_username=username, public_id="") for username in usernames]
+    resolved, _unresolved = resolve_election_email_recipients(targets=targets)
+    recipients = {recipient.username: recipient for recipient in resolved}
+
+    def prepare(row: MailRunRecipient) -> Email | None:
+        recipient = recipients.get(row.recipient["username"])
+        if recipient is None:
+            raise MailRecipientSkipped
+        return send_voting_credential_email(
+            election=election,
+            username=recipient.username,
+            email=recipient.email,
+            credential_public_id=recipient.credential_public_id,
+            tz_name=recipient.tz_name,
+            user=recipient.user,
+            subject_template=spec["subject_template"],
+            html_template=spec["html_template"],
+            text_template=spec["text_template"],
+            include_credentials=spec["include_credentials"],
+            priority=spec["priority"],
+            commit=False,
+        )
+
+    return prepare
+
+
+def _record_election_start(run: MailRun, progress: MailRunProgress) -> None:
+    record_election_started(
+        election=Election.objects.get(pk=int(run.scope)),
+        delivery=progress,
+        scheduled=run.spec["scheduled"],
+        opened_at=datetime.datetime.fromisoformat(run.spec["opened_at"]),
+        actor=run.actor,
+    )
+
+
+HANDLERS: dict[MailRunKind, MailRunHandler] = {
+    MailRunKind.send_mail: MailRunHandler(_prepare_send_mail, after_batch=_add_send_mail_notes),
+    MailRunKind.invitation_resend: MailRunHandler(_prepare_invitation_resend),
+    MailRunKind.election_start: MailRunHandler(_prepare_election_email, finish=_record_election_start),
+    MailRunKind.election_reminder: MailRunHandler(_prepare_election_email),
+}
+
+
+def _deliver_batch(run: MailRun, handler: MailRunHandler, rows: Sequence[MailRunRecipient]) -> None:
+    attachments = Attachment.objects.filter(pk__in=run.spec.get("attachment_ids", []))
+    queued: list[tuple[MailRunRecipient, Email]] = []
+    # The memo reads each inline image and layout once per batch instead of once per recipient.
+    with bulk_run():
+        prepare = handler.prepare_batch(run, rows)
+        for row in rows:
+            try:
+                # A savepoint, so a database error in one recipient doesn't poison the batch.
+                with transaction.atomic():
+                    email = prepare(row)
+            except MailRecipientSkipped:
+                row.state = MailRunRecipient.State.skipped
+                continue
+            except Exception:
+                logger.exception("mail run %s: preparing an email failed", run.pk, extra=current_exception_log_fields())
+                row.state = MailRunRecipient.State.failed
+                continue
+            row.state = MailRunRecipient.State.queued
+            if email is not None:
+                queued.append((row, email))
+        bulk_save_emails([email for _row, email in queued], attachments=list(attachments))
+    for row, email in queued:
+        row.email = email
+    MailRunRecipient.objects.bulk_update(rows, ["state", "email"])
+    if handler.after_batch is not None:
+        handler.after_batch(run, rows)
+
+
+def _process_batch(run_id: int) -> bool:
+    """Advance one run by a batch, or finish it. False when there is nothing to do right now."""
+    with transaction.atomic():
+        # Skipping a locked run leaves it to the pass that holds it.
+        run = MailRun.objects.select_for_update(skip_locked=True).filter(pk=run_id, finished_at__isnull=True).first()
+        if run is None:
+            return False
+        handler = HANDLERS[MailRunKind(run.kind)]
+        rows = list(run.recipients.filter(state=MailRunRecipient.State.pending).order_by("pk")[:MAIL_BATCH_SIZE])
+        if rows:
+            _deliver_batch(run, handler, rows)
+            return True
+
+        run.finished_at = timezone.now()
+        run.save(update_fields=["finished_at"])
+        if handler.finish is not None:
+            handler.finish(run, progress_of(run))
+        return True
+
+
+def deliver_one_round() -> bool:
+    """Give every unfinished run one batch, so a long run never starves a short one. False when idle."""
+    progressed = False
+    for run_id in MailRun.objects.filter(finished_at__isnull=True).order_by("pk").values_list("pk", flat=True):
+        try:
+            progressed |= _process_batch(run_id)
+        except Exception:
+            # Left unfinished, so the next pass retries it.
+            logger.exception("mail run %s: processing failed", run_id, extra=current_exception_log_fields())
+    return progressed
+
+
+def process_mail_runs(*, max_seconds: float = MAX_RUNTIME_SECONDS) -> None:
+    """Deliver every unfinished run until none has work left or the time budget is spent."""
+    deadline = time.monotonic() + max_seconds
+    while time.monotonic() < deadline and deliver_one_round():
+        pass

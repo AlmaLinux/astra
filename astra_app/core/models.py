@@ -2030,6 +2030,68 @@ class RateLimitCounter(models.Model):
     window_ends = models.DateTimeField(db_index=True)
 
 
+class MailRunKind(models.TextChoices):
+    """Which bulk email run a MailRun is.
+
+    Election runs are scoped by election id; the others by operator username.
+    """
+
+    election_start = "start"
+    election_reminder = "reminder"
+    send_mail = "send_mail"
+    invitation_resend = "invitation_resend"
+
+
+class MailRun(models.Model):
+    """One operator-triggered bulk email run, persisted so it survives restarts.
+
+    The request only inserts the run and its recipient rows; ``process_mail_runs``
+    renders the mail in committed batches and resumes whatever a restart cut
+    short. The row doubles as the audit record of who sent what to whom.
+    """
+
+    kind = models.CharField(max_length=32, choices=MailRunKind.choices)
+    scope = models.CharField(max_length=150)
+    actor = models.CharField(max_length=150, blank=True)
+    # Everything the runner needs besides the recipient: templates, priority, attachments...
+    spec = models.JSONField(default=dict)
+    created_at = models.DateTimeField(auto_now_add=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+    # Set once the operator has seen the outcome, so the UI stops offering it.
+    acknowledged_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            # Two live runs of one kind and scope would share a progress bar and double-send.
+            models.UniqueConstraint(
+                fields=["kind", "scope"],
+                condition=Q(finished_at__isnull=True),
+                name="mail_run_one_active_per_scope",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.kind} run {self.pk} ({self.scope})"
+
+
+class MailRunRecipient(models.Model):
+    class State(models.TextChoices):
+        pending = "pending"
+        queued = "queued"
+        skipped = "skipped"
+        failed = "failed"
+
+    run = models.ForeignKey(MailRun, on_delete=models.CASCADE, related_name="recipients")
+    # Per-kind payload: the template context, a username, an invitation id.
+    recipient = models.JSONField(default=dict)
+    state = models.CharField(max_length=8, choices=State.choices, default=State.pending)
+    # Emails of election runs are deleted when the election closes.
+    email = models.ForeignKey(PostOfficeEmail, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+
+    class Meta:
+        indexes = [models.Index(fields=["run", "state"], name="mail_run_recipient_state")]
+
+
 class MembershipCSVImportLink(MembershipType):
     """Admin sidebar link for the one-time membership CSV importer.
 
