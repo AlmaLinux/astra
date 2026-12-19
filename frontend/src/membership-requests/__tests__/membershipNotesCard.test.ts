@@ -559,4 +559,48 @@ describe("MembershipNotesCard", () => {
     expect(bubbles[0]?.find('a[href="/user/bob/"]').text()).toBe("bob");
     expect(bubbles[1]?.findAll("a").map((link) => link.attributes("href"))).toEqual(["/user/bob/"]);
   });
+
+  it("posts a note once however often the buttons are clicked while the request is pending", async () => {
+    let finishPost: ((value: Response) => void) | undefined;
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        return new Promise<Response>((resolve) => {
+          finishPost = resolve;
+        });
+      }
+      if (String(input).endsWith("/summary")) {
+        return Promise.resolve(new Response(JSON.stringify({ note_count: 0, approvals: 0, disapprovals: 0, current_user_vote: null })));
+      }
+      return Promise.resolve(new Response(JSON.stringify({ groups: [], avatar_urls: {} })));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const wrapper = mount(MembershipNotesCard, {
+      props: {
+        requestId: 12,
+        summaryUrl: "/api/v1/membership/notes/12/summary",
+        detailUrl: "/api/v1/membership/notes/12",
+        addUrl: "/membership/requests/12/notes/add/",
+        canWrite: true,
+        initialOpen: true,
+      },
+    });
+    await flushPromises();
+
+    await wrapper.get('textarea[name="message"]').setValue("Once only");
+    await wrapper.get('button[data-note-action="message"]').trigger("click");
+    await wrapper.get('textarea[name="message"]').trigger("keydown", { key: "Enter", ctrlKey: true });
+    await wrapper.get('button[data-note-action="vote_approve"]').trigger("click");
+
+    const posts = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "POST");
+    expect(posts()).toHaveLength(1);
+    expect(wrapper.get('button[data-note-action="message"]').attributes("disabled")).toBeDefined();
+    expect(wrapper.get('button[data-note-action="vote_approve"]').attributes("disabled")).toBeDefined();
+    expect(wrapper.get('button[data-note-action="vote_disapprove"]').attributes("disabled")).toBeDefined();
+
+    finishPost?.(new Response(JSON.stringify({ ok: true })));
+    await flushPromises();
+    await flushPromises();
+
+    expect(wrapper.get('button[data-note-action="vote_approve"]').attributes("disabled")).toBeUndefined();
+  });
 });

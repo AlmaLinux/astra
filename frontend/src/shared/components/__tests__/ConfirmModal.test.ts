@@ -47,4 +47,26 @@ describe("ConfirmModal", () => {
     expect(wrapper.emitted("done")).toBeUndefined();
     expect(wrapper.emitted("close")).toBeUndefined();
   });
+
+  it("cannot be cancelled or dismissed while its action is being posted", async () => {
+    // A closed modal would drop the `done` emit and leave the page stale after the action applied.
+    let finishPost: ((value: Response) => void) | undefined;
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => {
+      finishPost = resolve;
+    })));
+
+    const wrapper = mount(ConfirmModal, {
+      props: { title: "Delete?", confirmLabel: "Delete", confirmTestId: "confirm", actionUrl: "/api/v1/thing/delete" },
+    });
+    await confirmButton(wrapper).trigger("click");
+
+    expect(wrapper.get(".modal-footer .btn-secondary").attributes("disabled")).toBeDefined();
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(wrapper.emitted("close")).toBeUndefined();
+    expect(wrapper.find(".btn-close").exists()).toBe(false);
+
+    finishPost?.(new Response(JSON.stringify({ ok: true })));
+    await flushPromises();
+    expect(wrapper.emitted("done")).toHaveLength(1);
+  });
 });

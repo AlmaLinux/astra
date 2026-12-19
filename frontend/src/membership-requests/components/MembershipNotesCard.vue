@@ -42,6 +42,7 @@ const {
   isSummaryUnavailable,
   error,
   postError,
+  isPosting,
   noteCount,
   fetchSummary,
   fetchDetails,
@@ -336,6 +337,7 @@ function membershipRequestHref(group: NoteGroup): string {
               aria-label="Send note"
               wrapper-class="d-flex"
               :blocked-reason="canSubmitMessage ? '' : 'Write a note first.'"
+              :busy="isPosting"
               title="Send (Ctrl+Enter)"
               @click.prevent="submit('message')"
             >
@@ -347,6 +349,7 @@ function membershipRequestHref(group: NoteGroup): string {
               type="button"
               class="btn btn-outline-secondary btn-sm flex-fill py-1"
               data-note-action="vote_approve"
+              :disabled="isPosting"
               title="Vote to approve"
               aria-label="Vote approve"
               @click="submit('vote_approve')"
@@ -357,6 +360,7 @@ function membershipRequestHref(group: NoteGroup): string {
               type="button"
               class="btn btn-outline-secondary btn-sm flex-fill py-1"
               data-note-action="vote_disapprove"
+              :disabled="isPosting"
               title="Vote to disapprove"
               aria-label="Vote disapprove"
               @click="submit('vote_disapprove')"

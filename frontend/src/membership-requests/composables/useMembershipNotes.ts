@@ -22,6 +22,7 @@ export function useMembershipNotes(options: UseMembershipNotesOptions) {
   const isSummaryUnavailable = ref(false);
   const error = ref("");
   const postError = ref("");
+  const isPosting = ref(false);
 
   async function fetchSummary(): Promise<void> {
     isSummaryLoading.value = true;
@@ -56,19 +57,28 @@ export function useMembershipNotes(options: UseMembershipNotesOptions) {
   }
 
   async function postNote(noteAction: string, message: string): Promise<void> {
+    // The message is only cleared after the round trip, so a repeated click would post it twice.
+    if (isPosting.value) {
+      return;
+    }
+    isPosting.value = true;
     postError.value = "";
     const body = new URLSearchParams({ note_action: noteAction, message });
     if (options.targetType && options.target) {
       body.set("target_type", options.targetType);
       body.set("target", options.target);
     }
-    const result = await postForm(options.addUrl, body, "Failed to add note.");
-    if (!result.ok) {
-      postError.value = result.error || "Failed to add note.";
-      return;
+    try {
+      const result = await postForm(options.addUrl, body, "Failed to add note.");
+      if (!result.ok) {
+        postError.value = result.error || "Failed to add note.";
+        return;
+      }
+      await Promise.all([fetchSummary(), fetchDetails({ force: true })]);
+      isOpen.value = true;
+    } finally {
+      isPosting.value = false;
     }
-    await Promise.all([fetchSummary(), fetchDetails({ force: true })]);
-    isOpen.value = true;
   }
 
   const noteCount = computed(() => summary.value?.note_count ?? 0);
@@ -87,6 +97,7 @@ export function useMembershipNotes(options: UseMembershipNotesOptions) {
     isDetailsLoading,
     error,
     postError,
+    isPosting,
     noteCount,
     fetchSummary,
     fetchDetails,

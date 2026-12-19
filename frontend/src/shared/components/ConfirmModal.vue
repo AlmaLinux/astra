@@ -66,11 +66,17 @@ async function onConfirm(): Promise<void> {
 </script>
 
 <template>
-  <VueModal :id="id" :title="title" footer-class="justify-content-between" @close="emit('close')">
+  <VueModal :id="id" :title="title" footer-class="justify-content-between" :dismissible="!posting && !busy" @close="emit('close')">
     <div v-if="postError || error" class="alert alert-danger" role="alert">{{ postError || error }}</div>
     <slot />
     <template #footer>
-      <button type="button" class="btn btn-secondary" title="Close dialog without applying changes" @click="emit('close')">Cancel</button>
+      <button
+        type="button"
+        class="btn btn-secondary"
+        title="Close dialog without applying changes"
+        :disabled="posting || busy"
+        @click="emit('close')"
+      >Cancel</button>
       <button
         :id="confirmId"
         type="button"
