@@ -1743,18 +1743,9 @@ class MirrorMembershipValidationTests(TestCase):
         self.assertFalse(Note.objects.filter(membership_request=membership_request, username=CUSTOS).exists())
         self.assertIn("dry-run", command_output.lower())
         self.assertIn(str(membership_request.pk), command_output)
-        self.assertGreaterEqual(bound_get_mock.call_count, 3)
-        self.assertGreaterEqual(get_mock.call_count, 3)
-
-        bound_urls = [mock_call.args[0] for mock_call in bound_get_mock.call_args_list]
-        self.assertIn("https://mirror.example.org", bound_urls)
-        self.assertIn("https://mirror.example.org/TIME", bound_urls)
-        self.assertIn("https://mirror.example.org/almalinux/TIME", bound_urls)
-
-        requested_urls = [mock_call.args[0] for mock_call in get_mock.call_args_list]
-        self.assertIn(self._mirror_network_lookup_url("mirror.example.org"), requested_urls)
-        self.assertIn("https://github.com/AlmaLinux/mirrors/pull/123", requested_urls)
-        self.assertIn("https://github.com/AlmaLinux/mirrors/pull/123.diff", requested_urls)
+        # The mirror URL is user-supplied, so a dry run never makes an outbound request.
+        bound_get_mock.assert_not_called()
+        get_mock.assert_not_called()
 
     def test_command_force_processes_retryable_row_before_next_run(self) -> None:
         membership_request = self._create_user_request()

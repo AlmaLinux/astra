@@ -67,6 +67,26 @@ class MembershipMirrorValidationCommandTests(TestCase):
             "\n".join(logs.output),
         )
 
+    def test_dry_run_lists_due_rows_without_fetching_the_mirror(self) -> None:
+        membership_request = self._create_mirror_request(username="carol")
+        MirrorMembershipValidation.objects.create(
+            membership_request=membership_request,
+            status=MirrorMembershipValidation.Status.pending,
+            answer_fingerprint="a",
+            next_run_at=timezone.now() - datetime.timedelta(hours=1),
+        )
+
+        with (
+            patch(
+                "core.management.commands.membership_mirror_validation.run_validation", autospec=True
+            ) as run_validation,
+            self.assertLogs("core.management.commands.membership_mirror_validation", level="INFO") as logs,
+        ):
+            call_command("membership_mirror_validation", "--dry-run")
+
+        run_validation.assert_not_called()
+        self.assertIn(f"dry-run: would validate request {membership_request.pk}", "\n".join(logs.output))
+
     def test_fix_creates_validation_row_for_missing_open_request(self) -> None:
         membership_request = self._create_mirror_request(username="bob")
         self.assertFalse(MirrorMembershipValidation.objects.filter(membership_request=membership_request).exists())

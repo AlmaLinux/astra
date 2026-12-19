@@ -13,5 +13,6 @@ class Command(OperationsCommand):
             # (it only logs). The command refuses --fix together with --dry-run.
             ("membership_mirror_validation", {"force": force, "dry_run": dry_run, "fix": not dry_run}),
             ("election_lifecycle_automation", {"dry_run": dry_run}),
-            ("purge_rate_limit_counters", {}),
+            # No dry-run mode, so a dry run must not call it.
+            *(() if dry_run else (("purge_rate_limit_counters", {}),)),
         )

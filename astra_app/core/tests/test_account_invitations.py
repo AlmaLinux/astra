@@ -20,6 +20,7 @@ from core.account_invitations import (
     find_account_invitation_matches,
     parse_invitation_csv,
     refresh_accepted_invitations,
+    refresh_account_invitations,
 )
 from core.freeipa.user import FreeIPAEmailIndex, FreeIPAUser
 from core.models import AccountInvitation, AccountInvitationSend, FreeIPAPermissionGrant, Organization
@@ -81,11 +82,24 @@ class AccountInvitationFreeIPAServiceTests(TestCase):
         client.user_find.side_effect = requests.exceptions.Timeout("read timed out")
 
         with patch("core.freeipa.user.FreeIPAUser.get_client", autospec=True, return_value=client):
-            refresh_accepted_invitations(accepted=[invitation], now=timezone.now())
+            _, _, failed = refresh_accepted_invitations(accepted=[invitation], now=timezone.now())
 
+        self.assertEqual(failed, 1)
         invitation.refresh_from_db()
         self.assertIsNotNone(invitation.accepted_at)
         self.assertEqual(invitation.freeipa_matched_usernames, ["claimeduser"])
+
+    def test_refresh_reports_a_failed_lookup_and_leaves_the_invitation_unchecked(self) -> None:
+        invitation = AccountInvitation.objects.create(email="pending@example.com", invited_by_username="committee")
+        client = Mock()
+        client.user_find.side_effect = requests.exceptions.Timeout("read timed out")
+
+        with patch("core.freeipa.user.FreeIPAUser.get_client", autospec=True, return_value=client):
+            summary = refresh_account_invitations(actor_username="system", now=timezone.now())
+
+        self.assertEqual(summary.failed, 1)
+        invitation.refresh_from_db()
+        self.assertIsNone(invitation.freeipa_last_checked_at)
 
     def test_accepted_refresh_checks_all_usernames_in_one_freeipa_batch(self) -> None:
         invitations = [
@@ -104,10 +118,10 @@ class AccountInvitationFreeIPAServiceTests(TestCase):
             patch("core.freeipa.user.FreeIPAUser.get_many", return_value=existing) as get_many,
             patch("core.freeipa.user.FreeIPAUser.get", side_effect=AssertionError("per-user lookup")),
         ):
-            updated, checked = refresh_accepted_invitations(accepted=invitations, now=timezone.now())
+            updated, checked, failed = refresh_accepted_invitations(accepted=invitations, now=timezone.now())
 
         get_many.assert_called_once()
-        self.assertEqual((updated, checked), (1, 5))
+        self.assertEqual((updated, checked, failed), (1, 5, 0))
         invitations[3].refresh_from_db()
         self.assertEqual(invitations[3].freeipa_matched_usernames, ["shared"])
         invitations[0].refresh_from_db()
@@ -908,7 +922,7 @@ class AccountInvitationViewsTests(TestCase):
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()),
             patch("core.account_invitations.find_account_invitation_matches", return_value=["pendinguser"]),
-            patch("core.account_invitations.confirm_existing_usernames", return_value=(["pendinguser"], True)),
+            patch("core.account_invitations.confirm_existing_usernames", return_value=["pendinguser"]),
             patch.object(signal_module.account_invitation_accepted, "send", autospec=True) as send_mock,
             self.captureOnCommitCallbacks(execute=True),
         ):
@@ -965,9 +979,9 @@ class AccountInvitationViewsTests(TestCase):
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()),
-            patch("core.account_invitations.confirm_existing_usernames", return_value=([], True)),
+            patch("core.account_invitations.confirm_existing_usernames", return_value=[]),
         ):
-            resp = self.client.post(reverse("api-account-invitations-refresh"))
+            resp =self.client.post(reverse("api-account-invitations-refresh"))
 
         self.assertEqual(resp.status_code, 200)
         invitation.refresh_from_db()
@@ -989,7 +1003,7 @@ class AccountInvitationViewsTests(TestCase):
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()),
-            patch("core.account_invitations.confirm_existing_usernames", return_value=([], True)),
+            patch("core.account_invitations.confirm_existing_usernames", return_value=[]),
             patch.object(signal_module.account_invitation_accepted, "send", autospec=True) as send_mock,
         ):
             response = self.client.post(reverse("api-account-invitations-refresh"))

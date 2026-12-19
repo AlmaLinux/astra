@@ -1,7 +1,8 @@
 import datetime
 from io import StringIO
-from unittest.mock import call, patch
+from unittest.mock import Mock, call, patch
 
+import requests
 from django.contrib.sessions.models import Session
 from django.core.management import call_command
 from django.core.management.base import CommandError
@@ -10,12 +11,14 @@ from django.utils import timezone
 from post_office.models import STATUS as PostOfficeStatus
 from post_office.models import Email
 
-from core import mail_runs
+from core import elections_services, mail_runs
+from core import signals as astra_signals
 from core.freeipa.user import FreeIPAUser
 from core.mail_runner import process_mail_runs
 from core.membership_notes import CUSTOS
 from core.mirror_membership_validation import ValidationOutcome
 from core.models import (
+    AccountInvitation,
     AuditLogEntry,
     Candidate,
     Election,
@@ -74,7 +77,7 @@ class OperationsDailyCommandTests(TestCase):
                 call("freeipa_team_leads_sync", dry_run=False),
                 call("selfservice_lifecycle_cleanup", dry_run=False),
                 call("stageuser_cleanup", dry_run=False),
-                call("account_invitations_refresh"),
+                call("account_invitations_refresh", dry_run=False),
                 call("send_mail_attachments_cleanup", dry_run=False),
                 call("clearsessions"),
                 call("cleanup_mail", days=500, delete_attachments=True),
@@ -102,7 +105,7 @@ class OperationsDailyCommandTests(TestCase):
                 call("freeipa_team_leads_sync", dry_run=False),
                 call("selfservice_lifecycle_cleanup", dry_run=False),
                 call("stageuser_cleanup", dry_run=False),
-                call("account_invitations_refresh"),
+                call("account_invitations_refresh", dry_run=False),
                 call("send_mail_attachments_cleanup", dry_run=False),
                 call("clearsessions"),
                 call("cleanup_mail", days=500, delete_attachments=True),
@@ -126,7 +129,7 @@ class OperationsDailyCommandTests(TestCase):
                 call("freeipa_team_leads_sync", dry_run=True),
                 call("selfservice_lifecycle_cleanup", dry_run=True),
                 call("stageuser_cleanup", dry_run=True),
-                call("account_invitations_refresh"),
+                call("account_invitations_refresh", dry_run=True),
                 call("send_mail_attachments_cleanup", dry_run=True),
                 # clearsessions and cleanup_mail have no dry-run mode, so they are skipped.
             ],
@@ -139,6 +142,36 @@ class OperationsDailyCommandTests(TestCase):
 
         self.assertIn(call("cleanup_mail", days=700, delete_attachments=True), cc.mock_calls)
         self.assertIn(call("cleanup_mail_runs", days=700), cc.mock_calls)
+
+    def test_dry_run_leaves_invitations_and_signals_alone(self) -> None:
+        invitation = AccountInvitation.objects.create(email="pending@example.com", invited_by_username="committee")
+
+        with (
+            patch("core.freeipa.user.FreeIPAUser.find_usernames_by_email", return_value=["pendinguser"]),
+            patch("core.freeipa.user.FreeIPAUser.get_many", return_value={"pendinguser": object()}),
+            patch.object(astra_signals.account_invitation_accepted, "send", autospec=True) as send_mock,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            call_command("account_invitations_refresh", "--dry-run")
+            self.assertIsNone(AccountInvitation.objects.get(pk=invitation.pk).accepted_at)
+            send_mock.assert_not_called()
+
+            call_command("account_invitations_refresh")
+
+        invitation.refresh_from_db()
+        self.assertIsNotNone(invitation.accepted_at)
+        send_mock.assert_called_once()
+
+    def test_failed_invitation_refresh_fails_the_command(self) -> None:
+        AccountInvitation.objects.create(email="pending@example.com", invited_by_username="committee")
+        client = Mock()
+        client.user_find.side_effect = requests.exceptions.Timeout("read timed out")
+
+        with (
+            patch("core.freeipa.user.FreeIPAUser.get_client", autospec=True, return_value=client),
+            self.assertRaises(CommandError),
+        ):
+            call_command("account_invitations_refresh")
 
     def test_housekeeping_removes_expired_sessions_and_old_mail_only(self) -> None:
         now = timezone.now()
@@ -398,6 +431,90 @@ class OperationsHourlyCommandTests(TestCase):
         self.assertEqual(election.status, Election.Status.closed)
         self.assertFalse(election.auto_end_enabled)
 
+    def _due_end_election(self, name: str) -> Election:
+        now = timezone.now()
+        election = Election.objects.create(
+            name=name,
+            description="",
+            start_datetime=now - datetime.timedelta(days=1),
+            end_datetime=now - datetime.timedelta(hours=1),
+            number_of_seats=1,
+            quorum=0,
+            status=Election.Status.open,
+        )
+        Election.objects.filter(pk=election.pk).update(auto_end_enabled=True)
+        return election
+
+    def test_a_failed_automatic_close_keeps_its_audit_entry_retries_and_fails_the_command(self) -> None:
+        election = self._due_end_election("Unclosable")
+
+        with (
+            patch("core.elections_services.anonymize_election", side_effect=RuntimeError("boom")),
+            self.assertLogs("core.management.commands.election_lifecycle_automation", level="ERROR"),
+            self.assertRaises(CommandError),
+        ):
+            call_command("election_lifecycle_automation")
+
+        failure = AuditLogEntry.objects.get(election=election, event_type="election_close_failed")
+        self.assertEqual(failure.payload["actor"], "operations_hourly")
+        election.refresh_from_db()
+        self.assertEqual(election.status, Election.Status.open)
+        # Still opted in, so the next hourly run tries again.
+        self.assertTrue(election.auto_end_enabled)
+
+    def test_a_failing_election_does_not_stop_the_others_but_fails_the_command(self) -> None:
+        failing = self._due_end_election("Unclosable")
+        healthy = self._due_end_election("Closable")
+        real_close = elections_services.close_election
+
+        def _close(*, election: Election, **kwargs: object) -> None:
+            if election.pk == failing.pk:
+                raise RuntimeError("boom")
+            real_close(election=election, **kwargs)
+
+        with (
+            patch("core.management.commands.election_lifecycle_automation.close_election", side_effect=_close),
+            self.assertLogs("core.management.commands.election_lifecycle_automation", level="ERROR"),
+            self.assertRaises(CommandError),
+        ):
+            call_command("election_lifecycle_automation")
+
+        healthy.refresh_from_db()
+        self.assertEqual(healthy.status, Election.Status.closed)
+
+    def test_a_crashing_automatic_start_fails_the_command(self) -> None:
+        scheduled_for = timezone.now() - datetime.timedelta(hours=1)
+        Election.objects.create(
+            name="Crashing start",
+            description="",
+            start_datetime=scheduled_for,
+            end_datetime=scheduled_for + datetime.timedelta(days=3),
+            number_of_seats=1,
+            status=Election.Status.draft,
+            auto_start_enabled=True,
+        )
+
+        with (
+            patch(
+                "core.management.commands.election_lifecycle_automation.start_scheduled_election",
+                side_effect=RuntimeError("boom"),
+            ),
+            self.assertLogs("core.management.commands.election_lifecycle_automation", level="ERROR"),
+            self.assertRaises(CommandError),
+        ):
+            call_command("election_lifecycle_automation")
+
+    def test_a_failed_attestation_sweep_fails_the_command(self) -> None:
+        with (
+            patch(
+                "core.management.commands.election_lifecycle_automation.attest_pending_entries",
+                side_effect=RuntimeError("Rekor is down"),
+            ),
+            self.assertLogs("core.management.commands.election_lifecycle_automation", level="ERROR"),
+            self.assertRaises(CommandError),
+        ):
+            call_command("election_lifecycle_automation")
+
     def test_command_runs_hourly_jobs(self) -> None:
         with (
             patch("core.operations.call_command") as cc,
@@ -444,7 +561,7 @@ class OperationsHourlyCommandTests(TestCase):
             [
                 call("membership_mirror_validation", force=False, dry_run=True, fix=False),
                 call("election_lifecycle_automation", dry_run=True),
-                call("purge_rate_limit_counters"),
+                # purge_rate_limit_counters has no dry-run mode, so it is skipped.
             ],
         )
 
