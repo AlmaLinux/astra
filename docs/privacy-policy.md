@@ -1,6 +1,6 @@
 # AlmaLinux Accounts Privacy Policy
 
-*Last updated: 2026-01-28*
+*Last updated: 2026-12-19*
 
 This Privacy Policy explains how **AlmaLinux Accounts** (known internally as Astra) collects, uses, shares, and protects personal data.
 
@@ -9,8 +9,8 @@ This policy applies to AlmaLinux Accounts. It does not cover third-party sites l
 ### Key points
 
 - **Public by default:** Some profile information may be visible to other users (and in some contexts to the public). You can enable a “private profile” to reduce what others can see.
-- **Data minimization:** We collect the minimum location data we need. For compliance checks, this is a country code (not a full postal address).
-- **Retention:** We retain your personal data until you delete your account.
+- **Data minimization:** We collect the minimum location data we need. For compliance checks, this is a country code (not a postal address). Only organization profiles carry a full address.
+- **Retention:** We retain your personal data until you delete your account, apart from the shorter periods and exceptions listed under “How long we keep data”.
 - **Privacy contact:** privacy@almalinux.org
 
 ## Who we are
@@ -69,7 +69,7 @@ AlmaLinux Accounts uses a combination of (1) a directory and authentication syst
 
 AlmaLinux Accounts collects a country code (ISO 3166-1 alpha-2) when needed for embargo/sanctions compliance checks. In particular, a valid country code is required when you submit a membership request.
 
-We do not collect or store postal address details for individual members. Organization profiles store the organization's address (street, city, state/province, postal/ZIP code and country).
+We do not collect or store postal address details for individual members. Organization profiles store the organization's billing address (street, city, state/province, postal/ZIP code and country), which is printed on sponsorship invoices.
 
 ### Keys and security data
 
@@ -90,8 +90,12 @@ AlmaLinux Accounts supports membership applications and organizational sponsorsh
 - Organization records, including:
   - Organization representative username
   - Website and branding information (including uploaded logos)
-  - Contact details for business, PR/marketing, and technical contacts
+  - Contact details (name, email address, phone number) for business, PR/marketing, and technical contacts
+  - The billing address and billing notes (for example, a purchase order number) used on invoices
   - Additional information you provide (free-form text)
+- Sponsorship invoices (PDF), generated from the organization record. They are stored in the object storage described below and sent by email to the organization's representative, with the business contact in copy.
+
+Administrators can also import memberships and organizations from CSV files. An uploaded file is kept on our server for about a day, between the preview and the confirmation, and then deleted. When an imported organization row gives a full address as a single text field, that text is sent to a public geocoding service (see “How we share personal data”) to split it into street, city and so on.
 
 ### Election and voting data
 
@@ -99,10 +103,15 @@ If you participate in elections run through AlmaLinux Accounts, the system may p
 
 - Eligibility information (based on membership/sponsorship status)
 - Candidate nominations (candidate username and who nominated them)
-- Voting credentials (used to authenticate a ballot submission)
+- Voting credentials (used to authenticate a ballot submission), each with the vote weight of your membership and the sponsorships you represent
+- The list of accounts that were eligible to vote
 - Ballots (your vote rankings) and audit data used to verify election integrity
 
-**Vote anonymity:** AlmaLinux Accounts is designed to remove the stored link between a voting credential and your account after an election (see “How long we keep data” below).
+**Vote anonymity:** AlmaLinux Accounts is designed to remove the stored link between a voting credential and your account when an election closes (see “How long we keep data” below). This has limits you should know about:
+
+- Each ballot keeps the identifier of the credential it was cast with. The published ballots do not contain it, but anyone who holds your credential (for example, a copy of the credential email, or access to your mailbox) can find your ballots.
+- Ballots are published with their vote weight. If few voters carry a given weight, a ballot may be attributable to its voter.
+- Database backups taken before the election closed still hold the link between accounts and credentials until they expire.
 
 ### Email data
 
@@ -112,7 +121,8 @@ For reliability and administration, the AlmaLinux Accounts email queue stores:
 
 - Recipient email address
 - Email subject and content
-- The template name and the workflow details used to create the message (which can include personal data). For example, a membership email may include your username and membership status.
+- The template name and a short list of workflow details used to create the message (for example, your username, the membership type or the election it relates to)
+- Records of bulk mailings (such as election start and reminder emails): which mailing ran and for which recipients
 
 ### Technical data
 
@@ -124,12 +134,17 @@ When you use AlmaLinux Accounts, our systems necessarily process some technical 
 - Error reports and server logs (which may include your username and, in some cases, your email address if it appears in the request)
 - Performance traces and recordings of your browsing session (page content and interactions) collected by our error-tracking provider, described below
 - Session identifiers and security-related cookies
+- Counts of failed sign-in attempts per account, per client address and per browser, used to slow down password guessing
+
+The access log (one line per request, with your IP address, the page requested and your username when signed in) is kept on our own servers and is not sent to other services. Password-reset, invitation, activation, claim, credential and receipt secrets in page addresses are removed from it.
 
 ### Cookies and similar technologies
 
 AlmaLinux Accounts uses cookies and similar technologies to keep you signed in and help protect the service (for example, to prevent cross-site request forgery).
 
 - **Essential cookies:** If you disable cookies, AlmaLinux Accounts may not work correctly (and you may not be able to log in).
+- **Sign-in device cookie:** after you sign in, AlmaLinux Accounts sets a cookie named `astra_device_` followed by a short code derived from your username. It lasts 90 days and is not readable by scripts on the page. It holds your username and a marker of your last password change, signed so it cannot be forged. It lets you keep signing in from this browser while someone else's wrong password guesses have temporarily blocked your account. Changing your password makes every such cookie stop working.
+- **Display preference:** your light/dark colour mode choice is stored in your browser's local storage.
 - **No ads-based tracking:** AlmaLinux Accounts does not use cookies for advertising.
 
 ## How we use personal data
@@ -167,15 +182,18 @@ AlmaLinux Accounts relies on service providers to run the service:
 - **Email delivery (AWS SES):** email messages are delivered via Amazon Simple Email Service (SES) in production.
 - **Email delivery status events:** we may receive email delivery status events (for example, bounces and complaints) to help us monitor deliverability. These events may include your email address and delivery status information.
 - **Email queueing (django-post-office):** email messages and related metadata are stored in the AlmaLinux Accounts database for delivery and administration.
-- **Avatar services (Gravatar/LibRAvatar):** if enabled, AlmaLinux Accounts may query avatar providers using an email-derived hash to display a profile image. If you enable the "private profile" setting, your avatar is instead requested from Gravatar using a hash of your username, which is already public, and Gravatar is told to ignore any photo registered for it. Your browser still contacts Gravatar to load that image.
-- **Error tracking and monitoring (Sentry, sentry.io):** when something goes wrong, or to measure performance, AlmaLinux Accounts sends Sentry error reports, performance traces and recordings of browser sessions (the pages you view, their text and your interactions; text you type into form fields is masked, and pages where you enter passwords or one-time codes are not recorded). These can include your username, IP address, browser details, the addresses of the pages you visit and request data. Passwords, one-time codes and link tokens are removed before sending. If you use the feedback form, your message and any screenshot you choose to attach are sent as well. Sentry keeps this data for a limited period set in our Sentry project.
-- **File/object storage:** uploaded media (such as organization logos) may be stored in an S3-compatible object storage system.
+- **Avatar services (Gravatar/Libravatar):** if you have not uploaded a picture, AlmaLinux Accounts shows the image these services hold for a hash of your email address, and the browsers of the people viewing your profile or name fetch it from them. The hash is not salted, so anyone who knows or guesses your email address can check it against the hash. If you enable the “private profile” setting, your email address is never used for this: your avatar is instead requested from Gravatar using a hash of your username, which is already public, and Gravatar is told to ignore any photo registered for it. Your browser still contacts Gravatar to load that image.
+- **Error tracking and monitoring (Sentry, sentry.io):** when something goes wrong, or to measure performance, AlmaLinux Accounts sends Sentry error reports, performance traces and profiles, and recordings of browser sessions. We currently record every browser session, not only the ones with errors. A recording shows the pages you view, their text and your interactions; text you type into form fields is masked, and pages where you enter passwords, one-time codes, voting credentials or ballot receipts are not recorded. These reports can include your username, IP address, browser details, the addresses of the pages you visit and request data. Passwords, one-time codes and link tokens are removed before sending. If you use the feedback form, your message, the name and email address you enter and any screenshot you choose to attach are sent as well. Sentry keeps this data for a limited period set in our Sentry project.
+- **Geocoding (Photon, photon.komoot.io):** when an administrator imports organizations from a CSV file whose rows give a full address as one text field, that address is sent to the public Photon geocoding service to split it into street, city and so on. No other data is sent with it.
+- **Chat notifications (Mattermost):** administrators can configure webhooks that post notifications about events to a Mattermost chat server, for example a new membership request, an expiring sponsorship, a deletion request or an election result. Depending on the event, the message can include usernames, names, organization names and links to pages in AlmaLinux Accounts. Message templates can only use a fixed list of plain fields (for example an organization's name, website and country, never its contacts or address).
+- **Election transparency log (Rekor):** when election attestation is enabled, the start, any extension, the daily checkpoints, the close and the result of an election are recorded in a public Rekor transparency log. Only a SHA-256 digest of each entry, its signature and our signing public key are sent, not the entry itself, but the log is public and entries in it cannot be deleted or altered.
+- **File/object storage:** uploaded media (such as profile pictures and organization logos) and generated sponsorship invoices may be stored in an S3-compatible object storage system.
 
 ### Other users and public outputs
 
 - **User profiles and groups:** AlmaLinux Accounts may display your profile and group affiliations to other users, depending on your settings.
 - **Private profiles:** if you enable the “private profile” setting, AlmaLinux Accounts is designed to redact key details from other users.
-- **Elections:** election processes may publish auditable artifacts (for example, anonymized ballots and public audit log entries) so the community can verify results.
+- **Elections:** election processes publish auditable artifacts so the community can verify results: every ballot with its ranking, vote weight and hashes (but not your username or credential), and the public audit log, which names the candidates. See “Vote anonymity” above for what these do and do not hide.
 
 ### Legal and safety disclosures
 
@@ -191,7 +209,7 @@ AlmaLinux Accounts operators and service providers may process data in countries
 
 ## How long we keep data
 
-We retain your personal data until you delete your account.
+We retain your personal data until you delete your account, except for the shorter periods listed below.
 
 Because AlmaLinux Accounts stores data in both FreeIPA and the AlmaLinux Accounts application database, account deletion can involve multiple systems. If you request account deletion, we will take steps to remove or disable your account and delete personal data associated with it.
 
@@ -203,13 +221,17 @@ In limited cases, some data may be retained after account deletion where it is n
 - Comply with legal obligations
 - Preserve the integrity of elections and published election results
 
+Hiding an election removes it from every page, but its ballots, credentials, audit log and published files stay. Anything recorded in the public Rekor transparency log (see above) cannot be deleted by us.
+
 Where possible, we aim to retain only what is necessary and to minimize what can identify you.
 
 ### Verified retention behaviors in AlmaLinux Accounts
 
 - **Membership and sponsorship expiry cleanup:** certain expired membership and sponsorship records are removed as part of scheduled cleanup processes.
-- **Election vote anonymization:** after an election closes, AlmaLinux Accounts removes the stored link between a voter account and their voting credential.
-- **Election-related email scrubbing:** AlmaLinux Accounts deletes stored email queue records related to a given election.
+- **Election vote anonymization:** when an election closes, AlmaLinux Accounts removes the stored link between a voter account and their voting credential, and reduces the exact time of each ballot (and of the matching private audit entries) to its date.
+- **Election-related email scrubbing:** when an election closes, AlmaLinux Accounts deletes the stored credential and vote-receipt emails for that election and empties the recipient lists of its start and reminder mailings.
+- **Email retention:** the email queue, with its delivery logs and attachments, and the records of bulk mailings are deleted once they are more than 500 days old.
+- **Import files:** uploaded CSV files are deleted after about a day.
 
 ### Backups and logs
 
