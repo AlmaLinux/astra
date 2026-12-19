@@ -53,3 +53,13 @@ fi
 
 set_deployed_image "$new_digest"
 "$(dirname "$0")/astra-rolling-restart.sh"
+
+# CADDY_IMAGE is pinned by digest, so a bump committed to caddy.env only takes effect once pulled
+# and restarted. Caddy is restarted only when the pulled image differs from the running one.
+if [[ -f "$ETC_DIR/caddy.env" ]]; then
+  caddy_image=$(env_value "$ETC_DIR/caddy.env" CADDY_IMAGE)
+  podman pull "$caddy_image"
+  if [[ "$(podman image inspect "$caddy_image" --format '{{.Id}}')" != "$(podman inspect astra-caddy --format '{{.Image}}' 2>/dev/null || true)" ]]; then
+    systemctl restart astra-caddy.service
+  fi
+fi

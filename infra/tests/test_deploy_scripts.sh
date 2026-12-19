@@ -20,6 +20,8 @@ export ASTRA_ETC_DIR="$etc" STUB_STATE="$stub_state" PATH="$work/bin:$PATH"
 #   channel_digest        what a pulled tag resolves to
 #   migrations_applied    output of `showmigrations --plan` run against any image
 #   migrate_rc            exit code of `migrate.sh` (default 0)
+#   caddy_image_id        id of the image CADDY_IMAGE resolves to after a pull
+#   caddy_running_id      id of the image the running astra-caddy container uses (absent: not running)
 # Every invocation is appended to $STUB_STATE/podman.log.
 cat > "$work/bin/podman" <<'EOF'
 #!/usr/bin/env bash
@@ -27,8 +29,12 @@ echo "podman $*" >> "$STUB_STATE/podman.log"
 case "$1 $2" in
   "inspect astra-app-1")
     [[ -f "$STUB_STATE/running_digest" ]] && echo "running-image-id" ;;
+  "inspect astra-caddy")
+    [[ -f "$STUB_STATE/caddy_running_id" ]] && cat "$STUB_STATE/caddy_running_id" || exit 1 ;;
   "image inspect")
-    if [[ "$3" == "running-image-id" ]]; then
+    if [[ "$*" == *'{{.Id}}'* ]]; then
+      cat "$STUB_STATE/caddy_image_id"
+    elif [[ "$3" == "running-image-id" ]]; then
       cat "$STUB_STATE/running_digest"
     elif [[ "$3" == *@* ]]; then
       echo "$3"
@@ -76,6 +82,24 @@ expect_eq "deployed digest" "$(file_value app-image.env)" "APP_IMAGE=ghcr.io/exa
 expect_eq "rollback marker" "$(file_value last_app_image)" "ghcr.io/example/astra@sha256:aaa"
 expect_eq "migration snapshot" "$(file_value last_app_migrations)" "$(printf 'core.0001_initial\ncore.0002_more')"
 expect_eq "restart order" "$(restart_order)" "astra-app@1 astra-app@1 astra-app@2 astra-app@2 "
+
+echo "# deploy pulls Caddy and restarts it only when its image changed"
+reset
+echo "CADDY_IMAGE=docker.io/library/caddy:2.11.9@sha256:ccc" > "$etc/caddy.env"
+echo "caddy-id-1" > "$stub_state/caddy_image_id"
+echo "caddy-id-1" > "$stub_state/caddy_running_id"
+"$files_dir/deploy-prod.sh" >/dev/null 2>&1 || fail "deploy with an unchanged Caddy exited non-zero"
+grep -q '^podman pull docker.io/library/caddy:2.11.9@sha256:ccc$' "$stub_state/podman.log" || fail "deploy did not pull CADDY_IMAGE"
+grep -q 'astra-caddy' "$stub_state/systemctl.log" && fail "Caddy restarted although its image did not change"
+reset
+echo "CADDY_IMAGE=docker.io/library/caddy:2.11.9@sha256:ddd" > "$etc/caddy.env"
+echo "caddy-id-2" > "$stub_state/caddy_image_id"
+echo "caddy-id-1" > "$stub_state/caddy_running_id"
+"$files_dir/deploy-prod.sh" >/dev/null 2>&1 || fail "deploy with a new Caddy image exited non-zero"
+grep -q 'systemctl restart astra-caddy.service' "$stub_state/systemctl.log" || fail "Caddy not restarted for a new image"
+reset
+"$files_dir/deploy-prod.sh" >/dev/null 2>&1 || fail "deploy without caddy.env exited non-zero"
+grep -q 'caddy' "$stub_state/podman.log" && fail "Caddy handled although caddy.env is missing"
 
 echo "# running deploy again keeps the rollback marker"
 echo "ghcr.io/example/astra@sha256:bbb" > "$stub_state/running_digest"

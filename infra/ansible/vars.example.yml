@@ -7,7 +7,7 @@
 # ansible-vault, not in a file in the repo. If secret_key is not set, the playbook generates one.
 
 app_image: ghcr.io/almalinux/astra:latest      # the deploy channel; deploy-prod.sh follows it
-caddy_image: docker.io/library/caddy:2
+caddy_image: docker.io/library/caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
 
 public_base_url: https://accounts.example.org
 default_from_email: "Astra <noreply@example.org>"
