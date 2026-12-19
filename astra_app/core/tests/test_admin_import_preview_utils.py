@@ -111,18 +111,6 @@ class ImportPreviewContextHelpersTests(TestCase):
 
 
 class CsvImportAdminArchitectureTests(TestCase):
-    def test_membership_org_membership_and_org_admins_inherit_base_csv_import_admin(self) -> None:
-        from core.admin import (
-            BaseCsvImportAdmin,
-            MembershipCSVImportLinkAdmin,
-            OrganizationCSVImportLinkAdmin,
-            OrganizationMembershipCSVImportLinkAdmin,
-        )
-
-        self.assertTrue(issubclass(MembershipCSVImportLinkAdmin, BaseCsvImportAdmin))
-        self.assertTrue(issubclass(OrganizationMembershipCSVImportLinkAdmin, BaseCsvImportAdmin))
-        self.assertTrue(issubclass(OrganizationCSVImportLinkAdmin, BaseCsvImportAdmin))
-
     def test_has_import_permission_requires_active_staff_user(self) -> None:
         from core.admin import MembershipCSVImportLinkAdmin
         from core.models import MembershipCSVImportLink

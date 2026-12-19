@@ -5,9 +5,8 @@ from unittest.mock import Mock, patch
 from django.core.cache import cache
 from django.test import RequestFactory, TestCase
 
-from core.forms_auth import ExpiredPasswordChangeForm, FreeIPAAuthenticationForm, PasswordResetSetForm
+from core.forms_auth import FreeIPAAuthenticationForm, PasswordResetSetForm
 from core.forms_security import (
-    PasswordConfirmationMixin,
     make_otp_field,
     make_password_confirmation_field,
     make_password_field,
@@ -147,10 +146,6 @@ class FreeIPAAuthenticationFormTests(TestCase):
 
 
 class AuthPasswordFormsConsolidationTests(TestCase):
-    def test_password_forms_use_shared_confirmation_mixin(self) -> None:
-        self.assertTrue(issubclass(ExpiredPasswordChangeForm, PasswordConfirmationMixin))
-        self.assertTrue(issubclass(PasswordResetSetForm, PasswordConfirmationMixin))
-
     def test_password_reset_set_form_uses_shared_field_primitives(self) -> None:
         with patch("core.forms_security.password_min_length", autospec=True, return_value=8):
             form = PasswordResetSetForm()

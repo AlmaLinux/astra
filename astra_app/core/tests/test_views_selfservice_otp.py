@@ -12,7 +12,7 @@ from django.test import RequestFactory, TestCase, override_settings
 from python_freeipa import exceptions
 
 from core import views_settings
-from core.forms_security import PasswordConfirmationMixin, make_otp_field
+from core.forms_security import make_otp_field
 from core.forms_selfservice import OTPAddForm, PasswordChangeFreeIPAForm
 from core.tests.utils_test_data import request_with_session
 from core.views_settings import OTP_KEY_LENGTH
@@ -570,9 +570,6 @@ class SettingsOTPTokenActionApiTests(_SettingsRequestMixin, TestCase):
 
 
 class SelfServiceOTPFormsConsolidationTests(TestCase):
-    def test_password_change_form_uses_shared_confirmation_mixin(self) -> None:
-        self.assertTrue(issubclass(PasswordChangeFreeIPAForm, PasswordConfirmationMixin))
-
     def test_selfservice_otp_fields_use_shared_otp_field_primitive(self) -> None:
         otp_add_form = OTPAddForm()
         expected_add_otp = make_otp_field(

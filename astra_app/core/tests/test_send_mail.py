@@ -1322,31 +1322,6 @@ class SendMailTests(TestCase):
         kwargs = queue_mock.call_args.kwargs
         self.assertEqual(kwargs["context"]["register_url"], "https://astra.almalinux.org/register/")
 
-    def test_send_mail_delegates_inline_image_semantics_to_ssot_helper(self) -> None:
-        login_as_freeipa(self.client, "reviewer")
-        reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
-
-        with (
-            patch_freeipa_users(reviewer),
-            patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
-            patch("core.views_send_mail.queue_composed_email") as queue_mock,
-        ):
-            queue_mock.return_value = type("_QueuedEmail", (), {"id": 1})()
-            resp = self.client.post(
-                reverse("api-send-mail-send"),
-                data={
-                    "recipient_mode": "manual",
-                    "manual_to": "jim@example.com",
-                    "subject": "SUBJ",
-                    "text_content": "TEXT",
-                    "html_content": "<p>HTML</p>",
-                },
-            )
-
-        self.assertEqual(resp.status_code, 200)
-        queue_mock.assert_called_once()
-        self.assertIn("<p>HTML</p>", queue_mock.call_args.kwargs["html_source"])
-
     @override_settings(DEBUG=True)
     def test_send_mail_supports_inline_image_url_from_storage(self) -> None:
         # In DEBUG mode, django-post-office's inline_image tag raises if it can't

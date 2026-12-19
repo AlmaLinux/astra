@@ -29,7 +29,18 @@ class MembershipReviewBadgeLogicTests(TestCase):
         cache.clear()
         super().tearDown()
 
-    def test_context_processor_uses_shared_badge_count_owner(self) -> None:
+    def test_context_processor_shows_review_counts_to_committee_member(self) -> None:
+        MembershipRequest.objects.create(
+            requested_username="alice",
+            membership_type_id="individual",
+            status=MembershipRequest.Status.pending,
+        )
+        for username in ("bob", "carol"):
+            MembershipRequest.objects.create(
+                requested_username=username,
+                membership_type_id="individual",
+                status=MembershipRequest.Status.on_hold,
+            )
         AccountInvitation.objects.create(
             email="accepted@example.com",
             full_name="Accepted User",
@@ -51,19 +62,12 @@ class MembershipReviewBadgeLogicTests(TestCase):
         request = rf.get("/")
         request.session = {"_freeipa_username": reviewer.username}
 
-        with (
-            patch(
-                "core.context_processors.get_membership_review_badge_counts",
-                return_value={"pending_count": 1, "on_hold_count": 2},
-            ) as badge_counts_mock,
-        ):
-            request.user = reviewer
-            ctx = membership_review(request)
+        request.user = reviewer
+        ctx = membership_review(request)
 
         self.assertEqual(ctx["membership_requests_pending_count"], 1)
         self.assertEqual(ctx["membership_requests_on_hold_count"], 2)
         self.assertEqual(ctx["account_invitations_accepted_count"], 1)
-        badge_counts_mock.assert_called_once_with()
 
     def test_shared_badge_count_owner_counts_workflow_state_rows_and_caches_without_freeipa_lookups(self) -> None:
         from core.membership import get_membership_review_badge_counts

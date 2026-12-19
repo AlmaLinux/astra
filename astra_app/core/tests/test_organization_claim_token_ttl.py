@@ -1,5 +1,7 @@
+import time
 from unittest.mock import patch
 
+from django.core import signing
 from django.test import SimpleTestCase, override_settings
 
 from core.tokens import make_organization_claim_token, read_organization_claim_token
@@ -7,11 +9,14 @@ from core.tokens import make_organization_claim_token, read_organization_claim_t
 
 class OrganizationClaimTokenTtlTests(SimpleTestCase):
     @override_settings(ORGANIZATION_CLAIM_TOKEN_TTL_SECONDS=1234)
-    def test_read_organization_claim_token_uses_configured_ttl(self) -> None:
+    def test_claim_token_is_valid_until_the_configured_ttl_then_expires(self) -> None:
         payload = {"org_id": 42, "claim_secret": "secret-value"}
         token = make_organization_claim_token(payload)
+        issued_at = time.time()
 
-        with patch("core.tokens.signing.loads", return_value=dict(payload)) as loads_mock:
-            self.assertEqual(read_organization_claim_token(token), dict(payload))
+        with patch("django.core.signing.time.time", return_value=issued_at + 1200):
+            self.assertEqual(read_organization_claim_token(token), payload)
 
-        self.assertEqual(loads_mock.call_args.kwargs["max_age"], 1234)
+        with patch("django.core.signing.time.time", return_value=issued_at + 1300):
+            with self.assertRaises(signing.SignatureExpired):
+                read_organization_claim_token(token)

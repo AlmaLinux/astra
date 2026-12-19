@@ -682,28 +682,6 @@ class MeekTieBreakEndToEndTests(TestCase):
         self.assertTrue(resolved)
         self.assertEqual(resolved[0].get("rule"), 4)
 
-    def test_tally_meek_resolves_tie_by_rule_1_prior_round_totals(self) -> None:
-        # Skip: Rule 1 (prior round totals) end-to-end scenarios are exceedingly rare.
-        # For a tie resolved by rule 1, candidates must have:
-        # 1. Identical retained totals in current iteration (causing the tie)
-        # 2. Different prior round totals (so rule 1 can resolve)
-        # 3. Identical current support totals (so rule 2 doesn't resolve first)
-        #
-        # In Meek STV, condition #1 is nearly impossible after iteration 1 due to
-        # iterative convergence creating decimal differences. In iteration 1, all prior
-        # totals are 0, so condition #2 cannot be met. Systematic search of thousands
-        # of ballot configurations found no examples.
-        #
-        # Rule 1 logic IS tested in `test_tie_break_rule_1_resolves` unit test.
-        self.skipTest("Rule 1 end-to-end scenarios are not engineerable with simple ballot sets")
-
-    def test_tally_meek_rule_2_is_not_observable_in_current_implementation(self) -> None:
-        # At present, tie groups are formed only when retained totals are exactly equal, and for
-        # non-elected candidates retained totals equal incoming totals. That makes rule 2 (current
-        # support totals) effectively unable to resolve a tie end-to-end. We still have unit tests
-        # covering rule-2 narration in `MeekTieBreakSummaryTests`.
-        self.skipTest("Rule 2 resolution is not observable end-to-end with current tie semantics.")
-
     def test_tally_meek_resolves_tie_by_rule_3_first_preferences(self) -> None:
         from core.elections_meek import tally_meek
 

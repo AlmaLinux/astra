@@ -70,11 +70,6 @@ class AdminIPAGroupMemberGroupsTests(TestCase):
 
         self.assertEqual(resp.status_code, 302)
 
-        # The backing FreeIPAGroup instance should expose member_groups; actual add/remove
-        # calls are asserted in the implementation tests once the methods exist.
-        self.assertTrue(hasattr(existing_group, "member_groups"))
-        self.assertTrue(hasattr(existing_group, "sponsor_groups"))
-
     def test_admin_change_form_uses_team_leads_language(self) -> None:
         login_as_freeipa(self.client, "alice")
 

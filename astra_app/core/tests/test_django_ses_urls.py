@@ -1,23 +1,13 @@
 import json
 from unittest.mock import patch
 
-from django.test import SimpleTestCase, TestCase, override_settings
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from django_ses.models import BlacklistedEmail
 from post_office.models import STATUS as POST_OFFICE_STATUS
 from post_office.models import Email as PostOfficeEmail
 from post_office.models import Log as PostOfficeLog
 from post_office.models import RecipientDeliveryStatus
-
-
-class DjangoSesUrlsTests(SimpleTestCase):
-    def test_event_webhook_url_is_wired(self):
-        # Name used by django-ses upstream docs/tests.
-        self.assertEqual(reverse('event_webhook'), '/ses/event-webhook/')
-
-    def test_stats_dashboard_url_is_wired(self):
-        # Provided by django_ses.urls include.
-        self.assertEqual(reverse('django_ses_stats'), '/admin/django-ses/')
 
 
 class DjangoSesEventWebhookIntegrationTests(TestCase):

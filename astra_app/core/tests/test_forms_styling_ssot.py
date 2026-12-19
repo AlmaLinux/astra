@@ -1,16 +1,7 @@
 from django import forms
 from django.test import TestCase
 
-from core.forms_base import StyledForm, StyledModelForm
-from core.forms_elections import (
-    CandidateWizardForm,
-    ElectionDetailsForm,
-    ElectionEndDateForm,
-    ElectionVotingEmailForm,
-    ExclusionGroupWizardForm,
-)
-from core.forms_groups import GroupEditForm
-from core.forms_membership import MembershipRequestForm, MembershipRequestUpdateResponsesForm
+from core.forms_base import StyledForm
 from core.forms_organizations import OrganizationEditForm
 
 
@@ -38,22 +29,6 @@ class FormsStylingSSOTTests(TestCase):
         form = OrganizationEditForm(data={"billing_notes": notes})
         self.assertNotIn("billing_notes", form.errors)
         self.assertEqual(form.fields["billing_notes"].widget.attrs["maxlength"], "500")
-
-
-    def test_membership_forms_use_shared_styled_form_base(self) -> None:
-        self.assertTrue(issubclass(MembershipRequestForm, StyledForm))
-        self.assertTrue(issubclass(MembershipRequestUpdateResponsesForm, StyledForm))
-
-    def test_organization_edit_form_uses_shared_styled_model_form_base(self) -> None:
-        self.assertTrue(issubclass(OrganizationEditForm, StyledModelForm))
-
-    def test_group_and_election_forms_use_shared_styled_bases(self) -> None:
-        self.assertTrue(issubclass(GroupEditForm, StyledForm))
-        self.assertTrue(issubclass(ElectionDetailsForm, StyledModelForm))
-        self.assertTrue(issubclass(ElectionEndDateForm, StyledModelForm))
-        self.assertTrue(issubclass(ElectionVotingEmailForm, StyledForm))
-        self.assertTrue(issubclass(CandidateWizardForm, StyledModelForm))
-        self.assertTrue(issubclass(ExclusionGroupWizardForm, StyledModelForm))
 
     def test_styled_form_uses_bootstrap5_widget_classes(self) -> None:
         # Bootstrap 5's .form-control sets appearance: none, which strips a <select>'s

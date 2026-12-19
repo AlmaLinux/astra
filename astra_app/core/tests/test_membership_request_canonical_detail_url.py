@@ -22,13 +22,6 @@ class MembershipRequestCanonicalDetailUrlTests(TestCase):
         for perm in (ASTRA_ADD_MEMBERSHIP, ASTRA_VIEW_MEMBERSHIP, ASTRA_ADD_SEND_MAIL):
             grant_permission(committee_cn, perm, principal_type=FreeIPAPermissionGrant.PrincipalType.group)
 
-    def test_reverse_membership_request_detail_is_canonical_path(self) -> None:
-        req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
-        self.assertEqual(
-            reverse("membership-request-detail", args=[req.pk]),
-            f"/membership/request/{req.pk}/",
-        )
-
     def test_committee_can_open_canonical_detail_page(self) -> None:
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
 

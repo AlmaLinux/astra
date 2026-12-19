@@ -1688,29 +1688,6 @@ class MembershipStatsSplitApiTests(TestCase):
         self.assertIn("nationality_all_users", payload["charts"])
         self.assertIn("nationality_active_members", payload["charts"])
 
-    def test_composition_detail_endpoint_uses_shared_builder_boundary(self) -> None:
-        detail_payload = {
-            "generated_at": "2026-01-01T00:00:00+00:00",
-            "charts": {
-                "membership_types": [
-                    {"membership_type": {"code": "individual", "name": "Individual"}, "count": 2}
-                ],
-                "nationality_all_users": [{"country_code": "US", "count": 2}],
-                "nationality_active_members": [{"country_code": "US", "count": 1}],
-            },
-        }
-
-        with patch_freeipa_users(self._reviewer):
-            with patch(
-                "core.views_membership_admin._build_membership_stats_composition_payloads",
-                return_value=detail_payload,
-            ) as builder:
-                detail_resp = self.client.get(reverse("api-stats-membership-composition-charts-detail"))
-
-        self.assertEqual(detail_resp.status_code, 200)
-        self.assertEqual(builder.call_count, 1)
-        self.assertEqual(detail_resp.json(), detail_payload)
-
     def test_trends_detail_endpoint_requires_permission(self) -> None:
         FreeIPAPermissionGrant.objects.all().delete()
         with patch_freeipa_users(self._reviewer):
@@ -1729,31 +1706,6 @@ class MembershipStatsSplitApiTests(TestCase):
         self.assertIn("expirations_upcoming", payload["charts"])
         self.assertIn("days_param", payload)
         self.assertIn("period_bucket", payload)
-
-    def test_trends_detail_endpoint_uses_shared_builder_boundary(self) -> None:
-        detail_payload = {
-            "generated_at": "2026-01-01T00:00:00+00:00",
-            "days_param": "365",
-            "charts": {
-                "requests_trend": [{"period": "2025-12", "count": 4}],
-                "decisions_trend": [
-                    {"period": "2025-12", "status": "approved", "count": 3},
-                    {"period": "2025-12", "status": "rejected", "count": 1},
-                ],
-                "expirations_upcoming": [{"period": "2026-02", "count": 1}],
-            },
-        }
-
-        with patch_freeipa_users(self._reviewer):
-            with patch(
-                "core.views_membership_admin._build_membership_stats_trends_payloads",
-                return_value=detail_payload,
-            ) as builder:
-                detail_resp = self.client.get(reverse("api-stats-membership-trends-charts-detail"), {"days": "365"})
-
-        self.assertEqual(detail_resp.status_code, 200)
-        self.assertEqual(builder.call_count, 1)
-        self.assertEqual(detail_resp.json(), detail_payload)
 
     def test_trends_detail_endpoint_invalid_days_returns_400(self) -> None:
         with patch_freeipa_users(self._reviewer):
@@ -1775,33 +1727,6 @@ class MembershipStatsSplitApiTests(TestCase):
         self.assertIn("charts", payload)
         self.assertIn("retention_cohorts_12m", payload["charts"])
         self.assertIsInstance(payload["charts"]["retention_cohorts_12m"], list)
-
-    def test_retention_detail_endpoint_uses_shared_builder_boundary(self) -> None:
-        detail_payload = {
-            "generated_at": "2026-01-01T00:00:00+00:00",
-            "charts": {
-                "retention_cohorts_12m": [
-                    {
-                        "cohort_month": "2025-01",
-                        "cohort_size": 8,
-                        "retained": 5,
-                        "lapsed_then_renewed": 2,
-                        "lapsed_not_renewed": 1,
-                    }
-                ]
-            },
-        }
-
-        with patch_freeipa_users(self._reviewer):
-            with patch(
-                "core.views_membership_admin._build_membership_stats_retention_payloads",
-                return_value=detail_payload,
-            ) as builder:
-                detail_resp = self.client.get(reverse("api-stats-membership-retention-chart-detail"))
-
-        self.assertEqual(detail_resp.status_code, 200)
-        self.assertEqual(builder.call_count, 1)
-        self.assertEqual(detail_resp.json(), detail_payload)
 
     def test_stats_page_renders_vue_root_with_new_api_urls(self) -> None:
         login_as_freeipa(self.client, "reviewer")

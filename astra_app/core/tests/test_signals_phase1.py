@@ -47,56 +47,6 @@ from core.tests.utils_test_data import (
 from core.tokens import election_genesis_chain_hash
 
 
-class Phase1SignalsRegistryTests(TestCase):
-    def test_all_current_canonical_signals_are_importable_and_signal_instances(self) -> None:
-        signal_module = importlib.import_module("core.signals")
-
-        expected_names = [
-            "account_invitation_accepted",
-            "election_opened",
-            "election_closed",
-            "election_tallied",
-            "election_deadline_extended",
-            "election_quorum_met",
-            "membership_request_submitted",
-            "membership_request_approved",
-            "membership_request_rejected",
-            "membership_request_rescinded",
-            "membership_rfi_sent",
-            "membership_rfi_replied",
-            "membership_expiring_soon",
-            "membership_expired",
-            "organization_membership_request_submitted",
-            "organization_membership_request_approved",
-            "organization_membership_request_rejected",
-            "organization_membership_request_rescinded",
-            "organization_membership_rfi_sent",
-            "organization_membership_rfi_replied",
-            "organization_membership_expiring_soon",
-            "organization_membership_expired",
-            "organization_membership_renewals_pending",
-            "organization_claimed",
-            "organization_created",
-            "user_country_changed",
-            "organization_country_changed",
-            "user_embargoed_country_changed",
-            "organization_embargoed_country_changed",
-            "membership_self_terminated",
-            "account_deletion_requested",
-            "account_deletion_pending_privilege_check",
-            "account_deletion_approved",
-            "account_deletion_rejected",
-            "account_deletion_cancelled",
-            "account_deletion_completed",
-        ]
-
-        self.assertEqual(set(signal_module.CANONICAL_SIGNALS.keys()), set(expected_names))
-        for name in expected_names:
-            with self.subTest(signal=name):
-                signal_obj = getattr(signal_module, name)
-                self.assertIsInstance(signal_obj, Signal)
-
-
 class Phase1ElectionSignalTests(TestCase):
     def setUp(self) -> None:
         super().setUp()

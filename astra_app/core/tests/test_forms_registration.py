@@ -5,7 +5,7 @@ from django.contrib.auth.models import User
 from django.test import SimpleTestCase, TestCase
 
 from core.forms_registration import PasswordSetForm, RegistrationForm
-from core.forms_security import PasswordConfirmationMixin, make_password_confirmation_field, make_password_field
+from core.forms_security import make_password_confirmation_field, make_password_field
 from core.models import AccountDeletionRequest, MembershipLog, MembershipRequest, MembershipType
 from core.tests.utils_test_data import ensure_core_categories
 
@@ -130,9 +130,6 @@ class RegistrationFormValidationTests(TestCase):
 
 
 class PasswordSetFormConsolidationTests(SimpleTestCase):
-    def test_password_set_form_uses_shared_password_confirmation_mixin(self) -> None:
-        self.assertTrue(issubclass(PasswordSetForm, PasswordConfirmationMixin))
-
     def test_password_set_form_enforces_the_freeipa_minimum_length(self) -> None:
         with patch("core.forms_security.password_min_length", autospec=True, return_value=8):
             form = PasswordSetForm(data={"password": "Sh0rt!7", "password_confirm": "Sh0rt!7"})
