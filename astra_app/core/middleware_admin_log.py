@@ -92,7 +92,8 @@ class AdminShadowUserLogEntryMiddleware:
                 return self.get_response(request)
 
             user = getattr(request, "user", None)
-            if not getattr(user, "is_authenticated", False):
+            # Non-staff users cannot write LogEntry rows, so they get no DB row.
+            if not getattr(user, "is_authenticated", False) or not getattr(user, "is_staff", False):
                 return self.get_response(request)
 
             # If it's already a DB-backed auth user instance, nothing to do.

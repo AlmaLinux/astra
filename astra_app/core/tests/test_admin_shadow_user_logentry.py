@@ -37,7 +37,8 @@ class AdminShadowUserLogEntryTests(TestCase):
         # Import inside the test so this file cleanly shows the failure before the feature exists.
         from core.middleware_admin_log import AdminShadowUserLogEntryMiddleware
 
-        user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": []})
+        user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
+        self.assertTrue(user.is_staff)
 
         request = self.factory.get("/admin/")
         request.user = user
@@ -57,3 +58,15 @@ class AdminShadowUserLogEntryTests(TestCase):
         )
 
         self.assertEqual(entry.user_id, request.user.pk)
+
+    def test_non_staff_user_requesting_admin_gets_no_shadow_row(self):
+        from core.middleware_admin_log import AdminShadowUserLogEntryMiddleware
+
+        user = FreeIPAUser("mallory", {"uid": ["mallory"], "memberof_group": []})
+        self.assertFalse(user.is_staff)
+
+        request = self.factory.get("/admin/")
+        request.user = user
+        AdminShadowUserLogEntryMiddleware(lambda req: HttpResponse("ok"))(request)
+
+        self.assertFalse(get_user_model().objects.filter(username="mallory").exists())
