@@ -28,6 +28,15 @@ MAIL_ATTACHMENTS_UPLOAD_DIR = "send-mail-attachments"
 # Every recipient's copy carries the files; stay well under SES's 40 MB message limit
 # once base64 encoding is accounted for.
 MAIL_ATTACHMENTS_MAX_TOTAL_BYTES = 20 * 1024 * 1024
+# Documents and images; sponsorship invoices are PDFs.
+MAIL_ATTACHMENT_EXTENSIONS = frozenset(
+    {
+        ".pdf", ".txt", ".csv", ".rtf", ".ics",
+        ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
+        ".odt", ".ods", ".odp",
+        ".png", ".jpg", ".jpeg", ".gif", ".webp",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -66,6 +75,11 @@ def validate_mail_attachments(attachments: list[MailAttachment]) -> None:
     if sum(attachment.size for attachment in attachments) > MAIL_ATTACHMENTS_MAX_TOTAL_BYTES:
         limit_mb = MAIL_ATTACHMENTS_MAX_TOTAL_BYTES // (1024 * 1024)
         raise ValueError(f"Attachments are too large: the total limit is {limit_mb} MB.")
+    # Judged by file name: the browser-supplied content type is attacker-controlled. Macro-enabled
+    # Office formats, scripts, archives and HTML are left out on purpose.
+    for attachment in attachments:
+        if PurePosixPath(attachment.name).suffix.lower() not in MAIL_ATTACHMENT_EXTENSIONS:
+            raise ValueError(f"{attachment.name} can't be attached: this file type is not allowed.")
     # post_office keys attachments by filename, so a duplicate would silently replace another.
     names = [attachment.name for attachment in attachments]
     if len(set(names)) != len(names):

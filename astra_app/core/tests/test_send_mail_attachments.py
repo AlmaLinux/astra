@@ -102,6 +102,38 @@ class SendMailAttachmentTests(TestCase):
         self.assertIn("too large", response.json()["error"])
         store_mock.assert_not_called()
 
+    def test_executables_and_archives_are_refused_without_storing(self) -> None:
+        for name in ("setup.exe", "run.SH", "bundle.zip", "macro.docm", "page.html", "noextension"):
+            with self.subTest(name=name), patch("core.mail_attachments.store_uploaded_mail_attachment") as store_mock:
+                response = self._upload(SimpleUploadedFile(name, b"x", content_type="application/pdf"))
+
+                self.assertEqual(response.status_code, 400)
+                self.assertIn(name, response.json()["error"])
+                store_mock.assert_not_called()
+
+    def test_documents_and_images_can_be_uploaded(self) -> None:
+        names = ["Invoice.PDF", "minutes.docx", "budget.xlsx", "logo.png", "photo.jpeg", "list.csv"]
+
+        response = self._upload(*(SimpleUploadedFile(name, b"x") for name in names))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([attachment["name"] for attachment in response.json()["attachments"]], names)
+
+    def test_pre_attached_invoice_pdf_is_sent_to_every_recipient(self) -> None:
+        from core.mail_attachments import MailAttachment
+        from core.sponsorship_invoices import invoice_filename
+
+        pdf = b"%PDF-invoice"
+        key = "invoices/tok/invoice.pdf"
+        default_storage.save(key, ContentFile(pdf))
+        name = invoice_filename("INV-2026-0001")
+        token = MailAttachment(key=key, name=name, mimetype="application/pdf", size=len(pdf)).to_token()
+
+        self.assertEqual(self._send(attachment=[token]).json(), {"ok": True, "sent": 2})
+
+        for email in Email.objects.filter(subject="Hello"):
+            self.assertEqual([attachment.name for attachment in email.attachments.all()], [name])
+
     def test_upload_requires_send_mail_permission(self) -> None:
         login_as_freeipa(self.client, "stranger")
         stranger = FreeIPAUser("stranger", {"uid": ["stranger"], "memberof_group": []})
