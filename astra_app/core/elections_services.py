@@ -776,7 +776,6 @@ def anonymize_election(*, election: Election) -> dict[str, int]:
       legacy composed credential emails (matched by vote-path + credential
       fragment in message body).
     - Vote-submit throttle rows for each credential holder.
-
     - ``Ballot.created_at``: truncated to the UTC date.
 
     What is NOT scrubbed:

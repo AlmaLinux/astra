@@ -1369,7 +1369,10 @@ def settings_otp_confirm_api(request: HttpRequest) -> JsonResponse:
     return JsonResponse({"ok": True})
 
 
-def _otp_token_action_form[F: forms.Form](request: HttpRequest, form_class: type[F]) -> F | JsonResponse:
+def _otp_token_action_form[F: forms.Form](
+    request: HttpRequest, form_class: type[F], *, protects_last_token_verb: str | None = None
+) -> F | JsonResponse:
+    """Validate a token action; `protects_last_token_verb` ("delete"/"disable") refuses it for the last enabled token."""
     form = form_class(request.POST)
     if not form.is_valid():
         return form_errors_response(form)
@@ -1378,19 +1381,27 @@ def _otp_token_action_form[F: forms.Form](request: HttpRequest, form_class: type
         return blocked
 
     # The actions run as the service account, which may change anyone's tokens.
-    owned_token_ids = {
-        str(_first_attr_ci(token, "ipatokenuniqueid", "") or "").strip()
-        for token in FreeIPAUser.otp_tokens(get_username(request))
-    }
+    tokens = FreeIPAUser.otp_tokens(get_username(request))
+    owned_token_ids = {str(_first_attr_ci(token, "ipatokenuniqueid", "") or "").strip() for token in tokens}
     if form.cleaned_data["token"] not in owned_token_ids:
         return json_error("Token not found.", status=404)
     if isinstance(form, ReauthForm) and (reauth_error := _reauthenticate(request, form)) is not None:
         return reauth_error
+
+    # FreeIPA's own last-token guard never fires for the service account, so enforce it here.
+    if protects_last_token_verb:
+        enabled_token_ids = {
+            str(_first_attr_ci(token, "ipatokenuniqueid", "") or "").strip()
+            for token in tokens
+            if not bool_from_ipa(token.get("ipatokendisabled"))
+        }
+        if enabled_token_ids == {form.cleaned_data["token"]}:
+            return json_error(f"Sorry, you cannot {protects_last_token_verb} your last active token.", status=400)
     return form
 
 
 def _otp_toggle(request: HttpRequest, *, disable: bool) -> JsonResponse:
-    form = _otp_token_action_form(request, OTPTokenActionForm)
+    form = _otp_token_action_form(request, OTPTokenActionForm, protects_last_token_verb="disable" if disable else None)
     if isinstance(form, JsonResponse):
         return form
 
@@ -1420,7 +1431,7 @@ def settings_otp_disable_api(request: HttpRequest) -> JsonResponse:
 
 @json_post_only
 def settings_otp_delete_api(request: HttpRequest) -> JsonResponse:
-    form = _otp_token_action_form(request, OTPTokenActionForm)
+    form = _otp_token_action_form(request, OTPTokenActionForm, protects_last_token_verb="delete")
     if isinstance(form, JsonResponse):
         return form
 
@@ -1428,10 +1439,6 @@ def settings_otp_delete_api(request: HttpRequest) -> JsonResponse:
         _with_freeipa_service_client_retry(
             FreeIPAUser.get_client, lambda client: client.otptoken_del(a_ipatokenuniqueid=form.cleaned_data["token"])
         )
-    except exceptions.BadRequest as error:
-        if "can't delete last active token" in str(error).lower():
-            return json_error("Sorry, you cannot delete your last active token.", status=400)
-        return json_error("Cannot delete the token.", status=502)
     except exceptions.FreeIPAError:
         return json_error("Cannot delete the token.", status=502)
     send_account_security_notice(username=get_username(request), change="An OTP token on your account was deleted.")

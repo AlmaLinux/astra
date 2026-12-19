@@ -308,7 +308,9 @@ class SettingsOTPTokenActionApiTests(_SettingsRequestMixin, TestCase):
         del_error: Exception | None = None,
         password: str | None = "pw",
         reauth_error: Exception | None = None,
+        tokens: tuple[tuple[str, bool], ...] = (("t1", False),),
     ):
+        """`tokens` is the user's tokens as (id, disabled) pairs."""
         request = self._post(data if password is None else {"password": password, **data})
         fake_user = _fake_freeipa_user(with_country=with_country)
         with (
@@ -319,7 +321,11 @@ class SettingsOTPTokenActionApiTests(_SettingsRequestMixin, TestCase):
         ):
             self.reauth_client = reauth_client
             self.client_mock = get_client.return_value
-            self.client_mock.otptoken_find.return_value = {"result": [{"ipatokenuniqueid": ["t1"]}]}
+            self.client_mock.otptoken_find.return_value = {
+                "result": [
+                    {"ipatokenuniqueid": [token_id], "ipatokendisabled": [disabled]} for token_id, disabled in tokens
+                ]
+            }
             self.client_mock.otptoken_mod.side_effect = mod_error
             self.client_mock.otptoken_del.side_effect = del_error
             return view(request)
@@ -357,7 +363,7 @@ class SettingsOTPTokenActionApiTests(_SettingsRequestMixin, TestCase):
             (views_settings.settings_otp_disable_api, True),
         ):
             with self.subTest(view=view.__name__):
-                response = self._call(view, {"token": "t1"})
+                response = self._call(view, {"token": "t1"}, tokens=(("t1", not disabled), ("t2", False)))
 
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(self._json(response), {"ok": True})
@@ -376,36 +382,63 @@ class SettingsOTPTokenActionApiTests(_SettingsRequestMixin, TestCase):
                     view,
                     {"token": "t1"},
                     mod_error=exceptions.FreeIPAError("ipa says no", 500),
+                    tokens=(("t1", verb == "enable"), ("t2", False)),
                 )
 
                 self.assertEqual(response.status_code, 502)
                 self.assertEqual(self._json(response), {"ok": False, "error": f"Cannot {verb} the token. ipa says no"})
 
     def test_delete_removes_token(self):
-        response = self._call(views_settings.settings_otp_delete_api, {"token": "t1"})
+        response = self._call(
+            views_settings.settings_otp_delete_api, {"token": "t1"}, tokens=(("t1", False), ("t2", False))
+        )
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self._json(response), {"ok": True})
         self.client_mock.otptoken_del.assert_called_once_with(a_ipatokenuniqueid="t1")
 
-    def test_delete_refuses_last_active_token(self):
-        response = self._call(
-            views_settings.settings_otp_delete_api,
-            {"token": "t1"},
-            del_error=exceptions.BadRequest("Can't delete last active token", 400),
-        )
+    def test_delete_and_disable_refuse_the_last_enabled_token(self):
+        # FreeIPA's own guard never fires for the service account, so Astra must enforce it.
+        for view, verb in (
+            (views_settings.settings_otp_delete_api, "delete"),
+            (views_settings.settings_otp_disable_api, "disable"),
+        ):
+            # A disabled second token does not count as a way to still log in with 2FA.
+            for tokens in ((("t1", False),), (("t1", False), ("t2", True))):
+                with self.subTest(view=view.__name__, tokens=tokens):
+                    response = self._call(view, {"token": "t1"}, tokens=tokens)
 
-        self.assertEqual(response.status_code, 400)
-        self.assertEqual(
-            self._json(response),
-            {"ok": False, "error": "Sorry, you cannot delete your last active token."},
+                    self.assertEqual(response.status_code, 400)
+                    self.assertEqual(
+                        self._json(response),
+                        {"ok": False, "error": f"Sorry, you cannot {verb} your last active token."},
+                    )
+                    self.client_mock.otptoken_del.assert_not_called()
+                    self.client_mock.otptoken_mod.assert_not_called()
+
+    def test_disabled_token_can_be_deleted_even_when_no_token_is_enabled(self):
+        for tokens in ((("t1", True),), (("t1", True), ("t2", False))):
+            with self.subTest(tokens=tokens):
+                response = self._call(views_settings.settings_otp_delete_api, {"token": "t1"}, tokens=tokens)
+
+                self.assertEqual(response.status_code, 200)
+                self.client_mock.otptoken_del.assert_called_once_with(a_ipatokenuniqueid="t1")
+
+    def test_last_token_guard_does_not_apply_to_enable_and_rename(self):
+        response = self._call(views_settings.settings_otp_enable_api, {"token": "t1"}, tokens=(("t1", True),))
+        self.assertEqual(response.status_code, 200)
+
+        response = self._call(
+            views_settings.settings_otp_rename_api, {"token": "t1", "description": "laptop"}, password=None
         )
+        self.assertEqual(response.status_code, 200)
 
     def test_delete_reports_freeipa_failure(self):
         response = self._call(
             views_settings.settings_otp_delete_api,
             {"token": "t1"},
             del_error=exceptions.FreeIPAError("boom", 500),
+            tokens=(("t1", False), ("t2", False)),
         )
 
         self.assertEqual(response.status_code, 502)
@@ -439,7 +472,11 @@ class SettingsOTPTokenActionApiTests(_SettingsRequestMixin, TestCase):
                 self.client_mock.otptoken_del.assert_not_called()
 
     def test_token_action_reauthentication_appends_the_current_otp_to_the_password(self):
-        response = self._call(views_settings.settings_otp_disable_api, {"token": "t1", "otp": "123456"})
+        response = self._call(
+            views_settings.settings_otp_disable_api,
+            {"token": "t1", "otp": "123456"},
+            tokens=(("t1", False), ("t2", False)),
+        )
 
         self.assertEqual(response.status_code, 200)
         self.reauth_client.assert_called_once_with("alice", "pw123456")

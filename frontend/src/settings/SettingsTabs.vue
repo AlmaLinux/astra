@@ -104,6 +104,11 @@ const accountDeletionStatusLabels: Record<string, string> = {
 };
 
 const tabs = computed(() => payload.value.tabs);
+// The server refuses to disable or delete the last enabled token, so don't offer it.
+const lastEnabledTokenId = computed(() => {
+  const enabled = payload.value.security.otpTokens.filter((token) => !token.disabled);
+  return enabled.length === 1 ? enabled[0].uniqueId : null;
+});
 const hasAgreementsTab = computed(() => tabs.value.includes("agreements") && payload.value.agreements !== undefined);
 
 function findField(form: SettingsForm, name: string): SettingsField | null {
@@ -733,9 +738,12 @@ onMounted(initEnhancements);
                       <div class="font-monospace">{{ token.uniqueId }}</div>
                     </div>
                     <div class="col-auto">
-                      <button v-if="!token.disabled" type="button" class="btn btn-sm btn-outline-secondary" title="Disable this token" @click="askOtpTokenAction('disable', token)">Disable</button>
-                      <button v-else type="button" class="btn btn-sm btn-outline-secondary" title="Enable this token" @click="askOtpTokenAction('enable', token)">Enable</button>
-                      <button type="button" class="btn btn-sm btn-outline-danger ms-1" title="Delete this token" @click="askOtpTokenAction('delete', token)"><i class="fa fa-trash"></i></button>
+                      <template v-if="token.uniqueId !== lastEnabledTokenId">
+                        <button v-if="!token.disabled" type="button" class="btn btn-sm btn-outline-secondary" title="Disable this token" @click="askOtpTokenAction('disable', token)">Disable</button>
+                        <button v-else type="button" class="btn btn-sm btn-outline-secondary" title="Enable this token" @click="askOtpTokenAction('enable', token)">Enable</button>
+                        <button type="button" class="btn btn-sm btn-outline-danger ms-1" title="Delete this token" @click="askOtpTokenAction('delete', token)"><i class="fa fa-trash"></i></button>
+                      </template>
+                      <small v-else class="text-muted">Your only active token can't be disabled or deleted.</small>
                     </div>
                   </div>
                 </div>

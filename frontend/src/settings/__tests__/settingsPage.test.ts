@@ -39,7 +39,10 @@ const detailApiPayload = {
     otp_add: { form: { is_bound: false, non_field_errors: [], fields: [] } },
     otp_confirm: { form: { is_bound: false, non_field_errors: [], fields: [] } },
     otp_token_action: { form: { is_bound: false, non_field_errors: [], fields: [] } },
-    otp_tokens: [{ description: "Phone", unique_id: "token-9", disabled: false }],
+    otp_tokens: [
+      { description: "Phone", unique_id: "token-9", disabled: false },
+      { description: "Key", unique_id: "token-10", disabled: false },
+    ],
   },
   privacy: { form: { is_bound: false, non_field_errors: [], fields: [] }, active_deletion_request: { status: "pending_review" }, privacy_warnings: [] },
   membership: { active_memberships: [], history: [] },
@@ -346,7 +349,14 @@ describe("SettingsTabs", () => {
     const fetchMock = stubFetch([{ ok: true }], [{ ok: true }], [{ ok: false, error: "Sorry, you cannot delete your last active token." }, 400]);
     const wrapper = mountWith({
       activeTab: "security",
-      security: { ...buildPayload().security, usingOtp: true, otpTokens: [{ description: "Laptop", uniqueId: "token-1", disabled: false }] },
+      security: {
+        ...buildPayload().security,
+        usingOtp: true,
+        otpTokens: [
+          { description: "Laptop", uniqueId: "token-1", disabled: false },
+          { description: "Phone", uniqueId: "token-2", disabled: false },
+        ],
+      },
     });
 
     await wrapper.get('button[title="Rename this token"]').trigger("click");
@@ -380,6 +390,25 @@ describe("SettingsTabs", () => {
     expect(fetchMock.mock.calls.some(([url]) => url === "/api/v1/settings/otp/delete")).toBe(true);
     // A refused action stays in the modal as its error.
     expect(wrapper.get("#otp-token-action-modal").text()).toContain("Sorry, you cannot delete your last active token.");
+  });
+
+  it("offers no disable or delete for the only enabled OTP token", () => {
+    const wrapper = mountWith({
+      activeTab: "security",
+      security: {
+        ...buildPayload().security,
+        usingOtp: true,
+        otpTokens: [
+          { description: "Laptop", uniqueId: "token-1", disabled: false },
+          { description: "Old phone", uniqueId: "token-2", disabled: true },
+        ],
+      },
+    });
+
+    // The disabled token keeps Enable and Delete; the last enabled one has neither Disable nor Delete.
+    expect(wrapper.findAll('button[title="Disable this token"]')).toHaveLength(0);
+    expect(wrapper.findAll('button[title="Delete this token"]')).toHaveLength(1);
+    expect(wrapper.findAll('button[title="Enable this token"]')).toHaveLength(1);
   });
 
   it("keeps the OTP token action modal open with the password error when re-authentication fails", async () => {

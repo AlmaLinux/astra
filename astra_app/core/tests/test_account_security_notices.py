@@ -152,7 +152,11 @@ class SettingsChangeNoticeTests(_SettingsRequestMixin, TestCase):
                     _captured_notices() as queued,
                     patch("core.views_settings._get_full_user", autospec=True, return_value=fu),
                     patch("core.views_settings.FreeIPAUser.get_client", autospec=True) as get_client,
-                    patch("core.views_settings.FreeIPAUser.otp_tokens", autospec=True, return_value=[{"ipatokenuniqueid": ["t1"]}]),
+                    patch(
+                        "core.views_settings.FreeIPAUser.otp_tokens",
+                        autospec=True,
+                        return_value=[{"ipatokenuniqueid": ["t1"]}, {"ipatokenuniqueid": ["t2"]}],
+                    ),
                     patch("core.views_settings._get_freeipa_client", autospec=True),
                 ):
                     response = view(self._post({"token": "t1", "password": "pw"}))
