@@ -68,6 +68,10 @@ class SelfServiceSettingsPagesTests(TestCase):
         )
         self._agreements_enabled_patcher.start()
         self.addCleanup(self._agreements_enabled_patcher.stop)
+        # These tests are about the view, not about FreeIPA's minimum password length.
+        min_length_patcher = patch("core.forms_security.password_min_length", autospec=True, return_value=None)
+        min_length_patcher.start()
+        self.addCleanup(min_length_patcher.stop)
 
     def _add_session_and_messages(self, request):
         SessionMiddleware(lambda r: None).process_request(request)
@@ -925,6 +929,26 @@ class SelfServiceSettingsPagesTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(_json(response), {"ok": True})
         mocked_client.change_password.assert_called_once_with("alice", "newpw", "oldpw", otp=None)
+
+    @override_settings(FREEIPA_HOST="ipa.test", FREEIPA_VERIFY_SSL=False)
+    def test_settings_password_api_rejects_weak_passwords_before_calling_freeipa(self):
+        fake_user = SimpleNamespace(username="alice", email="alice@example.com", _user_data={"fasstatusnote": ["US"]})
+        for weak in ("password", "12345678", "alice123"):
+            with self.subTest(password=weak):
+                request = self._api_post(
+                    "/api/v1/settings/password",
+                    {"current_password": "oldpw", "new_password": weak, "confirm_new_password": weak},
+                )
+                with (
+                    patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user),
+                    patch("core.freeipa.user.FreeIPAUser.get", return_value=FreeIPAUser("alice", {"uid": ["alice"]})),
+                    patch("core.views_settings._build_freeipa_client", autospec=True) as mocked_build,
+                ):
+                    response = views_settings.settings_password_api(request)
+
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("new_password", _json(response)["errors"])
+                mocked_build.return_value.change_password.assert_not_called()
 
     @override_settings(FREEIPA_HOST="ipa.test", FREEIPA_VERIFY_SSL=False, AUTH_RATE_LIMIT_LOGIN_LIMIT=3)
     def test_settings_password_api_shares_the_login_password_guess_budget(self):

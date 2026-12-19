@@ -5,6 +5,7 @@ from urllib.parse import quote
 
 from django.conf import settings
 from django.contrib import messages
+from django.contrib.auth.models import User
 from django.core import signing
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
@@ -672,7 +673,9 @@ def activate(request: HttpRequest) -> HttpResponse:
         messages.warning(request, "The username and the email address don't match the token you used, please register again.")
         return redirect("register")
 
-    form = PasswordSetForm(request.POST or None)
+    form = PasswordSetForm(
+        request.POST or None, password_user=User(username=username, email=_normalize_str(user_email))
+    )
 
     if request.method == "POST" and form.is_valid():
         password = form.cleaned_data["password"]

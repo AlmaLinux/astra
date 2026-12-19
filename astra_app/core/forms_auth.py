@@ -1,6 +1,9 @@
 
+from typing import override
+
 from django import forms
 from django.contrib.auth.forms import AuthenticationForm
+from django.contrib.auth.models import User
 
 from core.auth_throttle import (
     RATE_LIMITED_ERROR_CODE,
@@ -13,7 +16,6 @@ from core.auth_throttle import (
 from core.forms_base import StyledForm, _StyledFormMixin
 from core.forms_security import (
     PasswordConfirmationMixin,
-    apply_freeipa_min_length,
     make_otp_field,
     make_password_confirmation_field,
     make_password_field,
@@ -89,6 +91,12 @@ class ExpiredPasswordChangeForm(PasswordConfirmationMixin, StyledForm):
     new_password = make_password_field(label="New Password")
     confirm_new_password = make_password_confirmation_field(label="Confirm New Password")
 
+    @override
+    def clean(self) -> dict[str, object]:
+        # The account is only known once the user has typed its username.
+        self.password_user = User(username=self.cleaned_data.get("username", ""))
+        return super().clean()
+
 
 class SyncTokenForm(StyledForm):
     """Noggin-style OTP token sync form.
@@ -137,9 +145,8 @@ class PasswordResetSetForm(PasswordConfirmationMixin, StyledForm):
         autocomplete="off",
     )
 
-    def __init__(self, *args, require_otp: bool = False, username: str | None = None, **kwargs):
+    def __init__(self, *args, require_otp: bool = False, **kwargs):
         super().__init__(*args, **kwargs)
-        apply_freeipa_min_length(self, "password", "password_confirm", username=username)
         if require_otp:
             self.fields["otp"].required = True
             self.fields["otp"].help_text = "Required for accounts with two-factor authentication enabled."

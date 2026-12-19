@@ -14,6 +14,13 @@ from core.views_auth import password_expired
 
 
 class PasswordExpiredViewTests(TestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        # These tests are about the view, not about FreeIPA's minimum password length.
+        min_length_patcher = patch("core.forms_security.password_min_length", autospec=True, return_value=None)
+        min_length_patcher.start()
+        self.addCleanup(min_length_patcher.stop)
+
     def test_get_renders_vue_shell_contract(self) -> None:
         response = self.client.get(reverse("password-expired"))
 
@@ -81,6 +88,24 @@ class PasswordExpiredViewTests(TestCase):
 
         msgs = [m.message for m in get_messages(request)]
         self.assertIn("Password changed. Please log in.", msgs)
+
+    def test_weak_new_passwords_are_rejected_before_calling_freeipa(self) -> None:
+        for weak in ("password", "12345678", "alice123"):
+            with self.subTest(password=weak):
+                with patch("core.views_auth._build_freeipa_client", autospec=True) as mocked_build:
+                    response = self.client.post(
+                        reverse("password-expired"),
+                        {
+                            "username": "alice",
+                            "current_password": "oldpw",
+                            "new_password": weak,
+                            "confirm_new_password": weak,
+                        },
+                    )
+
+                self.assertEqual(response.status_code, 200)
+                self.assertIn("new_password", response.context["form"].errors)
+                mocked_build.return_value.change_password.assert_not_called()
 
     def test_policy_error_shows_form_error(self):
         factory = RequestFactory()

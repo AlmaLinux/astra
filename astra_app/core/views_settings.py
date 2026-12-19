@@ -14,6 +14,7 @@ import qrcode
 import requests
 from django import forms
 from django.conf import settings
+from django.contrib.auth.models import User
 from django.core import signing
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
@@ -827,7 +828,7 @@ def _build_settings_payload(request: HttpRequest, *, fu: FreeIPAUser) -> dict[st
         "keys": {"form": _serialize_settings_form(form=KeysForm(initial=_keys_initial(data)))},
         "security": {
             "using_otp": bool(otp_tokens),
-            "password": {"form": _serialize_settings_form(form=PasswordChangeFreeIPAForm())},
+            "password": {"form": _serialize_settings_form(form=PasswordChangeFreeIPAForm(password_user=User(username=username)))},
             "otp_add": {"form": _serialize_settings_form(form=OTPAddForm(prefix="add"))},
             "otp_confirm": {"form": _serialize_settings_form(form=OTPConfirmForm(prefix="confirm"))},
             "otp_token_action": {"form": _serialize_settings_form(form=OTPTokenActionForm())},
@@ -1203,7 +1204,10 @@ def settings_password_api(request: HttpRequest) -> JsonResponse:
     if isinstance(fu, JsonResponse):
         return fu
 
-    password_form = PasswordChangeFreeIPAForm(request.POST)
+    username = get_username(request)
+    password_form = PasswordChangeFreeIPAForm(
+        request.POST, password_user=User(username=username, email=request.user.email)
+    )
     if not password_form.is_valid():
         return form_errors_response(password_form)
 
@@ -1211,7 +1215,6 @@ def settings_password_api(request: HttpRequest) -> JsonResponse:
     if blocked is not None:
         return blocked
 
-    username = get_username(request)
     throttled = _password_recheck_throttle_error(request, username)
     if throttled is not None:
         return throttled

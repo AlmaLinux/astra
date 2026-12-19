@@ -5,7 +5,6 @@ from django.utils.safestring import mark_safe
 from core.forms_base import StyledForm, validate_person_name
 from core.forms_security import (
     PasswordConfirmationMixin,
-    apply_freeipa_min_length,
     make_password_confirmation_field,
     make_password_field,
 )
@@ -121,6 +120,3 @@ class PasswordSetForm(PasswordConfirmationMixin, StyledForm):
         max_length=122,
     )
 
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        apply_freeipa_min_length(self, "password", "password_confirm")

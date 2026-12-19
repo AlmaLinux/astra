@@ -1445,6 +1445,20 @@ class PasswordResetConfirmFailureRecoveryTests(TestCase):
         backend.user_mod.assert_not_called()
         backend.change_password.assert_not_called()
 
+    def test_weak_passwords_are_rejected_before_any_password_write(self) -> None:
+        for weak in ("password", "12345678", "alice123"):
+            with self.subTest(password=weak):
+                backend = _ResetBackend("alice")
+                client = Client()
+                find_patch, svc_patch, pw_patch = backend.patches()
+                with find_patch, svc_patch, pw_patch:
+                    response = _post_confirm(client, backend.token("alice"), password=weak)
+
+                self.assertEqual(response.status_code, 200)
+                self.assertIn("password", response.context["form"].errors)
+                backend.user_mod.assert_not_called()
+                backend.change_password.assert_not_called()
+
 
 @override_settings(
     AUTH_RATE_LIMIT_PASSWORD_RESET_LIMIT=5,

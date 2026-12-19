@@ -9,6 +9,7 @@ import requests
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import views as auth_views
+from django.contrib.auth.models import User
 from django.core import signing
 from django.forms.forms import NON_FIELD_ERRORS
 from django.http import HttpRequest, HttpResponse
@@ -616,7 +617,11 @@ def password_reset_confirm(request: HttpRequest) -> HttpResponse:
 
     has_otp = bool(state["has_otp"])
 
-    form = PasswordResetSetForm(request.POST or None, require_otp=has_otp, username=username)
+    form = PasswordResetSetForm(
+        request.POST or None,
+        require_otp=has_otp,
+        password_user=User(username=username, email=user_email),
+    )
     if request.method == "POST" and form.is_valid():
         new_password = form.cleaned_data["password"]
         otp = _normalize_str(form.cleaned_data.get("otp")) or None

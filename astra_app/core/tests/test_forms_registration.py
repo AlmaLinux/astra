@@ -1,6 +1,7 @@
 
 from unittest.mock import patch
 
+from django.contrib.auth.models import User
 from django.test import SimpleTestCase, TestCase
 
 from core.forms_registration import PasswordSetForm, RegistrationForm
@@ -213,6 +214,21 @@ class PasswordSetFormConsolidationTests(SimpleTestCase):
             self.assertEqual(form.fields["password"].widget.attrs["minlength"], "8")
 
             form = PasswordSetForm(data={"password": "Longer!8", "password_confirm": "Longer!8"})
+            self.assertTrue(form.is_valid(), form.errors)
+
+    def test_password_set_form_rejects_weak_passwords(self) -> None:
+        user = User(username="alice-smith", email="alice@example.com")
+        with patch("core.forms_security.password_min_length", autospec=True, return_value=8):
+            for weak in ("password", "12345678", "alice-smith", "alice-smith1"):
+                with self.subTest(password=weak):
+                    form = PasswordSetForm(
+                        data={"password": weak, "password_confirm": weak}, password_user=user
+                    )
+                    self.assertFalse(form.is_valid())
+                    self.assertIn("password", form.errors)
+
+            strong = "t7#Kw9!zQm2v"
+            form = PasswordSetForm(data={"password": strong, "password_confirm": strong}, password_user=user)
             self.assertTrue(form.is_valid(), form.errors)
 
     def test_password_set_form_uses_shared_password_field_definitions(self) -> None:
