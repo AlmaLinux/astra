@@ -2,9 +2,8 @@
 """
 Verify the Rekor attestations in public-audit.json.
 
-Get this script from the repository (https://github.com/AlmaLinux/astra, astra_app/core/static/), not from
-the site whose election you are auditing, and compare its SHA-256 with the one in the release notes of the
-release you deploy (see "Verification scripts" in docs/runbooks/meek-stv-elections.md).
+Get this script from the repository (https://github.com/AlmaLinux/astra, astra_app/core/static/) at the
+commit the site runs, not from the site whose election you are auditing.
 
 What it checks, for every attested event:
   1. The canonical message recomputed from the exported event hashes to the digest in the export

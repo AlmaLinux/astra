@@ -717,7 +717,8 @@ class ChainScriptTests(SimpleTestCase):
             "election_id": ELECTION_ID,
             "ballot_receipt_code": row.get("ballot_hash", ""),
             "previous_ledger_hash": row.get("previous_chain_hash", ""),
-            "current_ledger_hash": published.head,
+            "final_chain_head": published.head,
+            "my_current_ledger_hash": row.get("chain_hash", ""),
             "my_ranking": ",".join(row.get("ranking", [])),
             "my_weight": row.get("weight"),
         }
@@ -741,6 +742,25 @@ class ChainScriptTests(SimpleTestCase):
     def test_untampered_pair_and_receipt_verify(self) -> None:
         code, out = self._verify()
         self.assertEqual(code, 0, out)
+
+    def test_the_current_ledger_hash_of_a_receipt_is_checked_against_the_voters_own_row(self) -> None:
+        # The receipt's "current ledger hash" is the voter's own chain hash, not the election's final head.
+        self.assertNotEqual(self.published.ballots[0]["chain_hash"], self.published.head)
+        code, out = self._verify(ballot=0)
+        self.assertEqual(code, 0, out)
+
+        code, out = self._verify(my_current_ledger_hash="f" * 64)
+        self.assertEqual(code, 1)
+        self.assertIn("current ledger hash", out)
+
+    def test_a_wrong_final_chain_head_fails_and_an_empty_receipt_hash_is_reported_as_not_checked(self) -> None:
+        code, out = self._verify(final_chain_head="e" * 64)
+        self.assertEqual(code, 1)
+        self.assertIn("final chain head", out)
+
+        code, out = self._verify(my_current_ledger_hash="")
+        self.assertEqual(code, 4)
+        self.assertIn("Not checked", out)
 
     def test_every_voter_in_the_chain_can_verify_their_own_row(self) -> None:
         for ballot in range(3):
@@ -858,7 +878,8 @@ class ChainScriptTests(SimpleTestCase):
                 election_id=ELECTION_ID,
                 ballot_receipt_code=self.published.ballots[0]["ballot_hash"],
                 previous_ledger_hash="",
-                current_ledger_hash="",
+                final_chain_head="",
+                my_current_ledger_hash="",
                 my_ranking="bob,alice",
                 my_weight=1,
             )
@@ -1029,7 +1050,8 @@ class ChainScriptTests(SimpleTestCase):
                 election_id=ELECTION_ID,
                 ballot_receipt_code="0" * 64,
                 previous_ledger_hash="",
-                current_ledger_hash="",
+                final_chain_head="",
+                my_current_ledger_hash="",
                 my_ranking="alice",
                 my_weight=1,
             )

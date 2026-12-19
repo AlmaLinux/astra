@@ -237,7 +237,8 @@ class ElectionChainStartTests(TestCase):
                 election_id=election.id,
                 ballot_receipt_code=ballot.ballot_hash,
                 previous_ledger_hash=ballot.previous_chain_hash,
-                current_ledger_hash=ballot.chain_hash,
+                final_chain_head=ballot.chain_hash,
+                my_current_ledger_hash=ballot.chain_hash,
                 my_ranking="bob,alice",
                 my_weight=1,
             )

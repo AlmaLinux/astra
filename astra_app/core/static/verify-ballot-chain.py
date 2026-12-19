@@ -2,9 +2,8 @@
 """
 Verify the public ballot chain and your own ballot (local check).
 
-Get this script from the repository (https://github.com/AlmaLinux/astra, astra_app/core/static/), not from
-the site whose election you are auditing, and compare its SHA-256 with the one in the release notes of the
-release you deploy (see "Verification scripts" in docs/runbooks/meek-stv-elections.md).
+Get this script from the repository (https://github.com/AlmaLinux/astra, astra_app/core/static/) at the
+commit the site runs, not from the site whose election you are auditing.
 
 Needs public-ballots.json and public-audit.json, both downloaded from the election, next to this script.
 It does not contact any server.
@@ -47,16 +46,19 @@ Whatever was not checked is printed before the script exits, whatever the exit c
 from __future__ import annotations
 
 # ===== YOUR BALLOT DETAILS =====
-# Copy/paste these values from the same labels shown in the Astra UI and email.
+# Copy/paste these values from your vote receipt email and the election's pages.
 
 # Find this on the ballot verification page for the election, or on the election page URL/export.
 election_id = 1
 # Ballot receipt code: find this in the vote receipt email or on the ballot verification page.
 ballot_receipt_code = "your-ballot-receipt-code"
-# Previous ledger hash: find this in the vote receipt email or in Advanced receipt info on the ballot verification page.
-previous_ledger_hash = "previous-ledger-hash-from-receipt"  # Optional
-# Current ledger hash: find this on the election page after the election closes, or leave empty.
-current_ledger_hash = "current-ledger-hash-from-election-page"  # Optional
+# Previous ledger hash: find this in the vote receipt email. Optional.
+previous_ledger_hash = ""
+# Current ledger hash from your vote receipt (your own row's chain hash). Optional: with it, the check of
+# your row also covers its ranking, weight and the receipt it replaces, in elections of chain version 2.
+my_current_ledger_hash = ""
+# Final chain head: shown in the "Election closed" entry of the election's audit log page. Optional.
+final_chain_head = ""
 # Your vote is secret, so the server cannot tell you what it stored: enter your own ranking here, as the
 # comma-separated candidate usernames in your order of preference, and the weight on your receipt.
 my_ranking = ""  # for example "alice,bob"
@@ -353,7 +355,8 @@ def verify_chain(
     election_id: int,
     ballot_receipt_code: str,
     previous_ledger_hash: str,
-    current_ledger_hash: str,
+    my_current_ledger_hash: str,
+    final_chain_head: str,
     my_ranking: str,
     my_weight: int | None,
 ) -> int:
@@ -380,8 +383,8 @@ def verify_chain(
         fail("the export has no genesis_hash or chain_head")
     if export.get("chain_version") == 1 and genesis != compute_genesis_hash(election_id):
         fail("the genesis hash is not the original election genesis for a version 1 chain")
-    if current_ledger_hash.strip() and current_ledger_hash.strip() != expected_head:
-        fail(f"current ledger hash mismatch: election page={current_ledger_hash} export={expected_head}")
+    if final_chain_head.strip() and final_chain_head.strip() != expected_head:
+        fail(f"final chain head mismatch: audit log page={final_chain_head} export={expected_head}")
 
     manifest: dict[str, object] | None = None
     if audit_data is None:
@@ -440,6 +443,14 @@ def verify_chain(
                 "your previous ledger hash does not match the export: "
                 f"receipt={previous_ledger_hash} export={your_row.get('previous_chain_hash')}"
             )
+        if my_current_ledger_hash.strip():
+            if your_row.get("chain_hash") != my_current_ledger_hash.strip():
+                fail(
+                    "your current ledger hash does not match the export: "
+                    f"receipt={my_current_ledger_hash} export={your_row.get('chain_hash')}"
+                )
+        else:
+            unchecked.append("my_current_ledger_hash not entered: your row's chain hash was not compared with your receipt")
         if not your_row.get("is_counted") or your_row.get("superseded_by"):
             fail("this ballot is not the one counted for you (it was superseded); check your latest receipt")
         wanted_ranking = [name.strip() for name in my_ranking.split(",") if name.strip()]
@@ -470,7 +481,7 @@ def verify_chain(
         return EXIT_INCOMPLETE
     print("✓ Chain integrity verified: genesis → head is a single, complete path, anchored to the attested start and close")
     print(f"  Genesis hash: {genesis}")
-    print(f"  Current ledger hash: {expected_head}")
+    print(f"  Final chain head: {expected_head}")
     if not auditor_mode:
         print("  Your ballot is the one counted for you, with the ranking and weight you entered.")
     return 0
@@ -497,7 +508,8 @@ def main() -> int:
         election_id=election_id,
         ballot_receipt_code=ballot_receipt_code,
         previous_ledger_hash=previous_ledger_hash,
-        current_ledger_hash=current_ledger_hash,
+        my_current_ledger_hash=my_current_ledger_hash,
+        final_chain_head=final_chain_head,
         my_ranking=my_ranking,
         my_weight=my_weight,
     )

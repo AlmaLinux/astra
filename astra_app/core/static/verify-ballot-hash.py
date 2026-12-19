@@ -11,8 +11,8 @@ This script runs locally and does not contact the election server.
 
 Algorithm: SHA-256 hash of JSON payload (same as astra_app/core/models.py Ballot.compute_hash)
 
-Source-of-truth (stable permalink):
-- Ballot.compute_hash: https://github.com/AlmaLinux/astra/blob/8806e7916ec58df46a7d9f333a2e50baac31bdb7/astra_app/core/models.py
+Source of truth: Ballot.compute_hash in astra_app/core/models.py of https://github.com/AlmaLinux/astra
+(get this script from the repository at the commit the site runs, not from the site whose election you are auditing).
 """
 
 # ===== YOUR BALLOT DETAILS =====

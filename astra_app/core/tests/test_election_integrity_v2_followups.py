@@ -87,7 +87,8 @@ class SupersessionIsChainedTests(_StartedElectionCase):
                 election_id=election.id,
                 ballot_receipt_code="",
                 previous_ledger_hash="",
-                current_ledger_hash="",
+                final_chain_head="",
+                my_current_ledger_hash="",
                 my_ranking="",
                 my_weight=None,
             )
