@@ -1,11 +1,12 @@
 
-from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.contrib.sessions.middleware import SessionMiddleware
 from django.test import TestCase
 
 from core import views_users
+from core.freeipa.group import FreeIPAGroup
+from core.freeipa.user import FreeIPAUser
 
 
 class GroupsSponsorsAndAgreementsTests(TestCase):
@@ -15,19 +16,15 @@ class GroupsSponsorsAndAgreementsTests(TestCase):
         return request
 
     def test_profile_groups_include_role_with_sponsor_precedence(self):
-        fu = SimpleNamespace(
-            username="alice",
-            is_authenticated=True,
-            get_username=lambda: "alice",
-            groups_list=["g1", "g2"],
-            timezone="",
-            _user_data={},
-            email="a@example.org",
-            get_full_name=lambda: "Alice User",
+        fu = FreeIPAUser(
+            "alice",
+            {"uid": ["alice"], "mail": ["a@example.org"], "displayname": ["Alice User"], "memberof_group": ["g1", "g2"]},
         )
 
-        g1 = SimpleNamespace(cn="g1", fas_group=True, members=["alice"], sponsors=[])
-        g2 = SimpleNamespace(cn="g2", fas_group=True, members=["alice"], sponsors=["alice"])
+        g1 = FreeIPAGroup("g1", {"member_user": ["alice"], "objectclass": ["fasgroup"]})
+        g2 = FreeIPAGroup(
+            "g2", {"member_user": ["alice"], "membermanager_user": ["alice"], "objectclass": ["fasgroup"]}
+        )
 
         with patch("core.views_users.FreeIPAGroup.all", autospec=True, return_value=[g1, g2]):
             with patch("core.views_users.has_enabled_agreements", autospec=True, return_value=False):

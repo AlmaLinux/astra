@@ -806,10 +806,8 @@ def _freeipa_group_names(*, fas_only: bool = False) -> list[str]:
     """Return sorted FreeIPA group CN list, optionally restricted to FAS groups."""
     groups = FreeIPAGroup.all()
     if fas_only:
-        return sorted(
-            {getattr(g, "cn", "") for g in groups if getattr(g, "cn", "") and bool(getattr(g, "fas_group", False))}
-        )
-    return sorted({getattr(g, "cn", "") for g in groups if getattr(g, "cn", "")})
+        return sorted({g.cn for g in groups if g.cn and g.fas_group})
+    return sorted({g.cn for g in groups if g.cn})
 
 
 def _freeipa_attr_value_to_text(value: object) -> str:
@@ -924,11 +922,10 @@ class IPAUserBaseForm(FreeIPAFormMixin, FasProfileCleanMixin, forms.ModelForm):
         self.fields["groups"].choices = [(name, name) for name in group_names]
 
         # Username is immutable in FreeIPA.
-        if self.instance and getattr(self.instance, "username", None):
+        username = self.instance.username
+        if username:
             self.fields["username"].disabled = True
 
-        username = getattr(self.instance, "username", None)
-        if username:
             freeipa = FreeIPAUser.get(username)
             if freeipa:
                 data = freeipa._user_data
@@ -1070,11 +1067,9 @@ class IPAGroupForm(FreeIPAFormMixin, forms.ModelForm):
         self.fields["sponsor_groups"].choices = [(g, g) for g in group_names]
 
         # Renames rewrite local references too, so they go through the dedicated rename view.
-        if self.instance and getattr(self.instance, "cn", None):
-            self.fields["cn"].disabled = True
-
-        cn = getattr(self.instance, "cn", None)
+        cn = self.instance.cn
         if cn:
+            self.fields["cn"].disabled = True
             freeipa = FreeIPAGroup.get(cn)
             if freeipa:
                 self.initial.setdefault("description", freeipa.description or "")
@@ -1087,11 +1082,11 @@ class IPAGroupForm(FreeIPAFormMixin, forms.ModelForm):
                 _merge_user_choices(self.fields["sponsors"], current_sponsors, usernames, users_by_username)
                 self.initial.setdefault("sponsors", current_sponsors)
 
-                current_member_groups = sorted(getattr(freeipa, "member_groups", []) or [])
+                current_member_groups = sorted(freeipa.member_groups)
                 _merge_group_choices(self.fields["member_groups"], current_member_groups, group_names)
                 self.initial.setdefault("member_groups", current_member_groups)
 
-                current_sponsor_groups = sorted(getattr(freeipa, "sponsor_groups", []) or [])
+                current_sponsor_groups = sorted(freeipa.sponsor_groups)
                 _merge_group_choices(self.fields["sponsor_groups"], current_sponsor_groups, group_names)
                 self.initial.setdefault("sponsor_groups", current_sponsor_groups)
                 self.initial.setdefault("fas_url", freeipa.fas_url or "")
@@ -1153,11 +1148,9 @@ class IPAFASAgreementForm(FreeIPAFormMixin, forms.ModelForm):
         self.fields["users"].choices = user_choices_from_users(usernames, users_by_username=users_by_username)
 
         # Agreement name is immutable in FreeIPA.
-        if self.instance and getattr(self.instance, "cn", None):
-            self.fields["cn"].disabled = True
-
-        cn = getattr(self.instance, "cn", None)
+        cn = self.instance.cn
         if cn:
+            self.fields["cn"].disabled = True
             freeipa = FreeIPAFASAgreement.get(cn)
             if freeipa:
                 self.initial.setdefault("description", freeipa.description)
@@ -1316,8 +1309,8 @@ class IPAUserAdmin(FreeIPAModelAdmin):
         if not self.has_change_permission(request, obj=obj):
             raise PermissionDenied
 
-        email = _normalize_str(getattr(obj, "email", ""))
-        username = _normalize_str(getattr(obj, "username", ""))
+        email = _normalize_str(obj.email)
+        username = _normalize_str(obj.username)
 
         if request.method != "POST" or not request.POST.get("post"):
             return HttpResponseRedirect(reverse("admin:auth_ipauser_change", args=[object_id]))
@@ -1413,7 +1406,7 @@ class IPAUserAdmin(FreeIPAModelAdmin):
     def save_model(self, request, obj, form, change):
         # The add view never calls get_queryset, so lift privacy redaction here too.
         clear_current_viewer_username()
-        username = form.cleaned_data.get("username") or getattr(obj, "username", None)
+        username = form.cleaned_data.get("username") or obj.username
         if not username:
             return
 
@@ -1803,7 +1796,7 @@ class IPAGroupAdmin(FreeIPAModelAdmin):
 
     @override
     def save_model(self, request, obj, form, change):
-        cn = form.cleaned_data.get("cn") or getattr(obj, "cn", None)
+        cn = form.cleaned_data.get("cn") or obj.cn
         if not cn:
             return
 
@@ -3284,18 +3277,16 @@ class BaseCsvImportAdmin(ImportMixin, admin.ModelAdmin):
 
     @override
     def process_dataset(self, dataset: Any, confirm_form: forms.Form, request: HttpRequest, **kwargs: Any) -> Any:
-        cleaned_data = getattr(confirm_form, "cleaned_data", None)
-        selected_raw = cleaned_data.get("selected_row_numbers") if isinstance(cleaned_data, dict) else ""
+        selected_raw: str = confirm_form.cleaned_data.get("selected_row_numbers") or ""
         selected_numbers: list[int] = []
-        if isinstance(selected_raw, str):
-            for part in selected_raw.split(","):
-                part = part.strip()
-                if not part:
-                    continue
-                try:
-                    selected_numbers.append(int(part))
-                except ValueError:
-                    continue
+        for part in selected_raw.split(","):
+            part = part.strip()
+            if not part:
+                continue
+            try:
+                selected_numbers.append(int(part))
+            except ValueError:
+                continue
 
         if not selected_numbers:
             return super().process_dataset(dataset, confirm_form, request, **kwargs)
@@ -3335,7 +3326,7 @@ class BaseCsvImportAdmin(ImportMixin, admin.ModelAdmin):
             import_file = InMemoryUploadedFile(
                 file=io.BytesIO(normalized),
                 field_name=None,
-                name=getattr(import_file, "name", "import.csv"),
+                name=import_file.name,
                 content_type="text/csv",
                 size=len(normalized),
                 charset="utf-8",

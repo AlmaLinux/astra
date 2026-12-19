@@ -6,7 +6,7 @@ import logging
 import secrets
 import uuid
 import warnings
-from typing import ClassVar, Literal, Self, override
+from typing import TYPE_CHECKING, ClassVar, Literal, Self, override
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -23,6 +23,11 @@ from core.membership_log_side_effects import apply_membership_log_side_effects
 from core.membership_targets import MembershipTargetIdentity, MembershipTargetKind, MembershipTargetMixin
 from core.signals import CANONICAL_SIGNALS
 from core.tokens import make_account_invitation_token
+
+if TYPE_CHECKING:
+    from core.freeipa.agreement import FreeIPAFASAgreement
+    from core.freeipa.group import FreeIPAGroup
+    from core.freeipa.user import FreeIPAUser
 
 logger = logging.getLogger(__name__)
 
@@ -69,8 +74,7 @@ class IPAUser(models.Model):
         return self.username
 
     @classmethod
-    def from_freeipa(cls, user) -> IPAUser:
-        # `user` is a core.backends.FreeIPAUser
+    def from_freeipa(cls, user: FreeIPAUser) -> IPAUser:
         return cls(
             username=user.username,
             first_name=user.first_name or "",
@@ -78,8 +82,8 @@ class IPAUser(models.Model):
             displayname=user.displayname or "",
             email=user.email or "",
             fasstatusnote=user.fasstatusnote or "",
-            is_active=bool(getattr(user, "is_active", True)),
-            is_staff=bool(getattr(user, "is_staff", False)),
+            is_active=user.is_active,
+            is_staff=user.is_staff,
         )
 
 
@@ -102,15 +106,15 @@ class IPAGroup(models.Model):
         return self.cn
 
     @classmethod
-    def from_freeipa(cls, group) -> IPAGroup:
-        # `group` is a core.backends.FreeIPAGroup
+    def from_freeipa(cls, group: FreeIPAGroup) -> IPAGroup:
+        # The FAS URL/mailing list attributes are None when the group entry lacks them.
         return cls(
             cn=group.cn,
-            description=getattr(group, "description", "") or "",
-            fas_url=getattr(group, "fas_url", "") or "",
-            fas_mailing_list=getattr(group, "fas_mailing_list", "") or "",
-            fas_discussion_url=getattr(group, "fas_discussion_url", "") or "",
-            fas_group=getattr(group, "fas_group", False),
+            description=group.description,
+            fas_url=group.fas_url or "",
+            fas_mailing_list=group.fas_mailing_list or "",
+            fas_discussion_url=group.fas_discussion_url or "",
+            fas_group=group.fas_group,
         )
 
 
@@ -131,15 +135,8 @@ class IPAFASAgreement(models.Model):
         return self.cn
 
     @classmethod
-    def from_freeipa(cls, agreement) -> IPAFASAgreement:
-        # `agreement` is a core.backends.FreeIPAFASAgreement
-        # Coerce to concrete types so the Django admin list display doesn't
-        # receive MagicMock values from tests or partial stubs.
-        return cls(
-            cn=agreement.cn,
-            description=str(getattr(agreement, "description", "") or ""),
-            enabled=bool(getattr(agreement, "enabled", True)),
-        )
+    def from_freeipa(cls, agreement: FreeIPAFASAgreement) -> IPAFASAgreement:
+        return cls(cn=agreement.cn, description=agreement.description, enabled=agreement.enabled)
 
 
 class MembershipTypeCategory(models.Model):

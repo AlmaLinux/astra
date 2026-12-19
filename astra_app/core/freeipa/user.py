@@ -41,11 +41,8 @@ class _FreeIPAPK:
     attname = 'username'
     name = 'username'
 
-    def value_to_string(self, obj):
-        username = getattr(obj, 'username', None)
-        if username:
-            return str(_session_user_id_for_username(username))
-        return str(getattr(obj, 'pk', ''))
+    def value_to_string(self, obj: FreeIPAUser | DegradedFreeIPAUser) -> str:
+        return str(_session_user_id_for_username(obj.username))
 
 
 class _FreeIPAMeta:

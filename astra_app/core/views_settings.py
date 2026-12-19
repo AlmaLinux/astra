@@ -777,7 +777,7 @@ def _build_settings_payload(request: HttpRequest, *, fu: FreeIPAUser) -> dict[st
         show_agreements_tab = False
 
     if show_agreements_tab:
-        user_groups = fu.groups_list if hasattr(fu, "groups_list") else []
+        user_groups = fu.groups_list
         try:
             agreements = list_agreements_for_user(
                 username,
@@ -1275,7 +1275,7 @@ def settings_agreement_sign_api(request: HttpRequest) -> JsonResponse:
     shared_agreement = get_agreement_for_user(
         username,
         cn,
-        user_groups=fu.groups_list if hasattr(fu, "groups_list") else [],
+        user_groups=fu.groups_list,
     )
     if shared_agreement is not None and shared_agreement.signed:
         return already_signed

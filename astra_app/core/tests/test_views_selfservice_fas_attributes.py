@@ -22,6 +22,7 @@ class _DummyFreeIPAUser:
     first_name: str = ""
     last_name: str = ""
     email: str = ""
+    fas_is_private: bool = False
     _user_data: dict | None = None
     groups_list: list[str] = field(default_factory=list)
 

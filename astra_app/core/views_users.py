@@ -308,8 +308,7 @@ def _profile_context_for_user(
         for action in account_setup_required_actions
     )
 
-    # Test helpers and some stubs use user-like objects without this attribute.
-    profile_is_private = fu.fas_is_private if hasattr(fu, "fas_is_private") else False
+    profile_is_private = fu.fas_is_private
     show_membership_card = (not profile_is_private) or is_self or viewer_is_membership_committee
 
     profile_email = fu.email

@@ -13,6 +13,8 @@ from core import views_settings, views_users, views_utils
 from core.agreements import AgreementForUser
 from core.freeipa.agreement import FreeIPAFASAgreement
 from core.freeipa.exceptions import FreeIPAOperationFailed
+from core.freeipa.group import FreeIPAGroup
+from core.freeipa.user import FreeIPAUser
 
 
 class AgreementsSelfServiceTests(TestCase):
@@ -39,15 +41,9 @@ class AgreementsSelfServiceTests(TestCase):
         request = factory.get(reverse("api-user-profile-detail", args=["alice"]))
         request.user = self._auth_user("alice")
 
-        fu = SimpleNamespace(
-            username="alice",
-            email="a@example.org",
-            is_authenticated=True,
-            get_username=lambda: "alice",
-            get_full_name=lambda: "Alice User",
-            groups_list=[],
-            timezone="",
-            _user_data={"uid": ["alice"], "givenname": ["Alice"], "sn": ["User"]},
+        fu = FreeIPAUser(
+            "alice",
+            {"uid": ["alice"], "mail": ["a@example.org"], "givenname": ["Alice"], "sn": ["User"]},
         )
 
         agreements = [
@@ -98,34 +94,22 @@ class AgreementsSelfServiceTests(TestCase):
         request = factory.get(reverse("api-user-profile-detail", args=["alice"]))
         request.user = self._auth_user("alice")
 
-        fu = SimpleNamespace(
-            username="alice",
-            email="",
-            is_authenticated=True,
-            get_username=lambda: "alice",
-            get_full_name=lambda: "Alice User",
-            groups_list=["packagers"],
-            timezone="",
-            _user_data={"uid": ["alice"], "givenname": ["Alice"], "sn": ["User"]},
+        fu = FreeIPAUser(
+            "alice",
+            {"uid": ["alice"], "givenname": ["Alice"], "sn": ["User"], "memberof_group": ["packagers"]},
         )
 
         # This agreement gates the 'packagers' group and the user has not signed it.
-        agreement_summary = SimpleNamespace(
-            cn="cla",
-            enabled=True,
-            groups=["packagers"],
-            users=[],
-            description="CLA text",
-        )
-        agreement_full = SimpleNamespace(
-            cn="cla",
-            enabled=True,
-            groups=["packagers"],
-            users=[],
-            description="CLA text",
-        )
+        agreement_data = {
+            "cn": ["cla"],
+            "ipaenabledflag": ["TRUE"],
+            "member_group": ["packagers"],
+            "description": ["CLA text"],
+        }
+        agreement_summary = FreeIPAFASAgreement("cla", agreement_data)
+        agreement_full = FreeIPAFASAgreement("cla", agreement_data)
 
-        fas_group = SimpleNamespace(cn="packagers", fas_group=True, sponsors=[])
+        fas_group = FreeIPAGroup("packagers", {"objectclass": ["fasgroup"]})
 
         with (
             patch("core.views_users._get_full_user", autospec=True, return_value=fu),

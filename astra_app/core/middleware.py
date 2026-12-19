@@ -108,7 +108,7 @@ def _wants_json_response(request) -> bool:
 def _get_freeipa_or_default_user(request):
     # Prefer Django's standard session-based user restoration first.
     user = django_get_user(request)
-    if getattr(user, "is_authenticated", False):
+    if user.is_authenticated:
         return user
 
     # If this is a FreeIPA session, we store the username directly so it survives reloads.
