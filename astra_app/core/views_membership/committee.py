@@ -105,7 +105,7 @@ GROUP_SYNC_FAILED_WARNING = (
 )
 
 
-def _custom_email_recipient_for_request(membership_request: MembershipRequest) -> tuple[str, str] | None:
+def custom_email_recipient_for_request(membership_request: MembershipRequest) -> tuple[str, str] | None:
     """Return (Send Mail type, to) for a membership-request custom email.
 
     For org requests, prefer the representative when it resolves
@@ -173,7 +173,7 @@ def _action_response_with_custom_email(
     attachment_tokens: Sequence[str] = (),
 ) -> JsonResponse:
     """Answer an action taken without its standard email with what Send Mail needs to write a custom one."""
-    recipient = _custom_email_recipient_for_request(membership_request)
+    recipient = custom_email_recipient_for_request(membership_request)
     if recipient is None:
         # The action is done either way, so the committee only needs to know no email can follow.
         payload["warning"] = " ".join(
@@ -471,7 +471,7 @@ def membership_request_detail_committee_payload(
     # The Contact button's Send Mail handoff.
     contact: dict[str, object] | None = None
     if request.user.has_perm(ASTRA_ADD_SEND_MAIL):
-        recipient = _custom_email_recipient_for_request(req)
+        recipient = custom_email_recipient_for_request(req)
         if recipient is not None:
             contact = _send_mail_handoff(recipient, template_name="", context={"membership_request_id": str(req.pk)})
 

@@ -43,6 +43,7 @@ from core.permissions import (
     ASTRA_ADD_SEND_MAIL,
     has_any_membership_permission,
     json_permission_required,
+    membership_review_permissions,
     page_permission_required_any,
 )
 from core.rate_limit import allow_request
@@ -54,6 +55,7 @@ from core.templated_email import (
 )
 from core.user_helpers import try_get_user
 from core.user_labels import user_choice
+from core.views_membership.committee import custom_email_recipient_for_request
 from core.views_utils import get_username, json_error, json_get_only, json_post_only, url_template
 
 logger = logging.getLogger(__name__)
@@ -896,6 +898,14 @@ def send_mail_recipients_api(request: HttpRequest) -> JsonResponse:
     return JsonResponse({"ok": True, "recipient_preview": _serialize_recipient_preview(preview=preview)})
 
 
+def _is_note_recipient(recipient: dict[str, str], target: tuple[str, str]) -> bool:
+    """Whether *recipient* is the (Send Mail type, to) a membership request's custom email goes to."""
+    mode, to = target
+    if mode == SendMailForm.RECIPIENT_MODE_USERS:
+        return recipient.get("username") == to
+    return recipient["email"].lower() == to.lower()
+
+
 @json_post_only
 @json_permission_required(ASTRA_ADD_SEND_MAIL)
 def send_mail_send_api(request: HttpRequest) -> JsonResponse:
@@ -937,9 +947,12 @@ def send_mail_send_api(request: HttpRequest) -> JsonResponse:
         return JsonResponse({"ok": True, "sent": 1})
 
     raw_request_id = str(form_data["extra_context_json"].get("membership_request_id") or "").strip()
+    # The id is client-supplied context, so notes need the same permission as the committee's own
+    # notes and are only added to mail that reaches the request's target.
     membership_request = None
-    if raw_request_id.isdigit():
+    if raw_request_id.isdigit() and membership_review_permissions(request.user)["membership_can_write"]:
         membership_request = MembershipRequest.objects.filter(pk=int(raw_request_id)).first()
+    note_recipient = custom_email_recipient_for_request(membership_request) if membership_request else None
 
     # Sent from Send Mail after a membership decision (see send_mail_url's action_status).
     action_status = str(request.POST.get("action_status") or "").strip().lower()
@@ -984,7 +997,7 @@ def send_mail_send_api(request: HttpRequest) -> JsonResponse:
             commit=False,
         )
 
-        if membership_request is not None:
+        if note_recipient is not None and _is_note_recipient(recipient, note_recipient):
             deferred_note_emails.append(queued_email)
         return queued_email if isinstance(queued_email, Email) else None
 
