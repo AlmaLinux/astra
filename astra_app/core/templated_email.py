@@ -53,6 +53,13 @@ _MAX_TEMPLATE_SOURCE_CHARS: int = 100_000
 
 logger = logging.getLogger(__name__)
 
+# The only Email.context keys ever read back (de-duplication and election scrubs). Everything
+# else in a render context (reset/activation links, invitation tokens, vote receipts) is
+# secret-bearing and must not outlive the send. Migration 0134 holds a frozen copy of this set.
+PERSISTED_CONTEXT_KEYS = frozenset(
+    {"membership_type_code", "organization_id", "account_deletion_request_id", "election_id", "username"}
+)
+
 # Shared layout that other templates `{% extends %}`. Not configurable: existing
 # templates reference this name literally.
 EMAIL_LAYOUT_TEMPLATE_NAME = "email-layout"
@@ -391,7 +398,9 @@ def queue_templated_email(
     # Email.template: post_office re-renders template+context at delivery, which
     # would discard this rendering (staged inline images, inlined CSS, system context).
     try:
-        email.context = {**dict(context), "template_name": template_name}
+        email.context = {k: v for k, v in context.items() if k in PERSISTED_CONTEXT_KEYS} | {
+            "template_name": template_name
+        }
         if commit:
             email.save(update_fields=["context"])
     except Exception:
