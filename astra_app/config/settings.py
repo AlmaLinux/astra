@@ -934,6 +934,8 @@ MAIL_RUN_MAX_FAILED_PASSES = _env_int("MAIL_RUN_MAX_FAILED_PASSES", default=20)
 POST_OFFICE = {
     'DEFAULT_PRIORITY': 'now' if DEBUG else 'medium',
     'MESSAGE_ID_ENABLED': True,
+    # Otherwise post_office puts the container's hostname in every Message-ID.
+    'MESSAGE_ID_FQDN': urlsplit(PUBLIC_BASE_URL).hostname,
     'LOG_LEVEL': 2,
     # Ties go to the oldest mail, so a long run drains in the order it was queued.
     'SENDING_ORDER': ['-priority', 'created'],
