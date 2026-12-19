@@ -10,9 +10,9 @@ from django.utils import timezone
 from post_office.models import STATUS as PostOfficeStatus
 from post_office.models import Email
 
-from core import mail_progress
+from core import mail_runs
 from core.freeipa.user import FreeIPAUser
-from core.mail_progress import MailRunKind
+from core.mail_runner import process_mail_runs
 from core.membership_notes import CUSTOS
 from core.mirror_membership_validation import ValidationOutcome
 from core.models import (
@@ -20,6 +20,7 @@ from core.models import (
     Candidate,
     Election,
     ElectionRoll,
+    MailRunKind,
     Membership,
     MembershipRequest,
     MembershipType,
@@ -77,6 +78,7 @@ class OperationsDailyCommandTests(TestCase):
                 call("send_mail_attachments_cleanup", dry_run=False),
                 call("clearsessions"),
                 call("cleanup_mail", days=500, delete_attachments=True),
+                call("cleanup_mail_runs", days=500),
             ],
         )
         self.assertTrue(
@@ -104,6 +106,7 @@ class OperationsDailyCommandTests(TestCase):
                 call("send_mail_attachments_cleanup", dry_run=False),
                 call("clearsessions"),
                 call("cleanup_mail", days=500, delete_attachments=True),
+                call("cleanup_mail_runs", days=500),
             ],
         )
 
@@ -135,6 +138,7 @@ class OperationsDailyCommandTests(TestCase):
             call_command("operations_daily")
 
         self.assertIn(call("cleanup_mail", days=700, delete_attachments=True), cc.mock_calls)
+        self.assertIn(call("cleanup_mail_runs", days=700), cc.mock_calls)
 
     def test_housekeeping_removes_expired_sessions_and_old_mail_only(self) -> None:
         now = timezone.now()
@@ -240,11 +244,7 @@ class OperationsHourlyCommandTests(TestCase):
 
     @override_settings(ELECTION_ELIGIBILITY_MIN_MEMBERSHIP_AGE_DAYS=1)
     def test_election_lifecycle_automation_starts_a_due_election_end_to_end(self) -> None:
-        """The cron path opens, issues and emails without any progress record.
-
-        Progress reporting exists for operators watching a browser; an automatic
-        start has nobody watching, so it runs synchronously in the command.
-        """
+        """The cron path opens and issues; the runner then emails every voter and records the start."""
         now = timezone.now()
         scheduled_for = now - datetime.timedelta(hours=1)
         election = Election.objects.create(
@@ -288,12 +288,15 @@ class OperationsHourlyCommandTests(TestCase):
         with (
             patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
             patch("core.freeipa.user.FreeIPAUser.warm_user_cache"),
-            patch("core.elections_services.send_voting_credential_email", autospec=True, return_value=None) as send_mock,
-            patch("core.mail_progress._spawn", side_effect=AssertionError("automatic starts must not spawn a delivery thread")),
+            patch("core.mail_runner.send_voting_credential_email", autospec=True, return_value=None) as send_mock,
         ):
             call_command("election_lifecycle_automation", verbosity=2, stdout=output)
 
-        self.assertIn("start started", output.getvalue())
+            self.assertIn("start started", output.getvalue())
+            # Opening alone owes the electorate its emails but records nothing yet.
+            self.assertEqual(send_mock.call_count, 0)
+            self.assertFalse(AuditLogEntry.objects.filter(election=election, event_type="election_started").exists())
+            process_mail_runs()
 
         election.refresh_from_db()
         self.assertEqual(election.status, Election.Status.open)
@@ -310,8 +313,7 @@ class OperationsHourlyCommandTests(TestCase):
         self.assertEqual(audit.payload["emailed"], 4)
         self.assertEqual(audit.payload["failures"], 0)
 
-        # No operator is watching, so no progress record is kept.
-        self.assertIsNone(mail_progress.read(scope=str(election.id), kind=MailRunKind.election_start))
+        self.assertEqual(mail_runs.read(scope=str(election.id), kind=MailRunKind.election_start).state, "done")
 
     @override_settings(ELECTION_ELIGIBILITY_MIN_MEMBERSHIP_AGE_DAYS=1)
     def test_election_lifecycle_automation_does_not_restart_an_open_election(self) -> None:

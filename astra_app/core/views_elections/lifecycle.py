@@ -1,5 +1,6 @@
 """Election lifecycle actions: credential re-send, conclude, extend end date."""
-from collections.abc import Callable, Mapping
+import logging
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 
 from django.conf import settings
@@ -7,15 +8,15 @@ from django.db import transaction
 from django.http import HttpRequest, JsonResponse
 from post_office.models import EmailTemplate
 
-from core import elections_services, mail_progress
+from core import elections_services, mail_runs
 from core.elections_services import ElectionError
 from core.forms_elections import ElectionEndDateForm
-from core.mail_delivery import MailDelivery
-from core.mail_progress import MailRunKind
-from core.models import Election, ElectionRoll, VotingCredential
+from core.logging_extras import current_exception_log_fields
+from core.mail_runs import MailRunActive
+from core.models import Election, ElectionRoll, MailRunKind, VotingCredential
 from core.permissions import ASTRA_ADD_ELECTION, json_permission_required
 from core.rate_limit import allow_request
-from core.templated_email import placeholderize_empty_values, sendable_email_templates
+from core.templated_email import bulk_save_emails, placeholderize_empty_values, sendable_email_templates
 from core.views_elections._helpers import (
     CREDENTIAL_EMAIL_SECRET_VARIABLES,
     _election_email_preview_context,
@@ -29,6 +30,8 @@ from core.views_utils import (
     request_data,
     typed_confirmation_matches,
 )
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -156,7 +159,7 @@ def _send_mail_credentials_result(*, request: HttpRequest, election: Election, d
             for username in eligible_usernames
         ]
 
-    recipients, skipped = elections_services.resolve_election_email_recipients(targets=credential_list)
+    recipients, _skipped = elections_services.resolve_election_email_recipients(targets=credential_list)
     if not recipients:
         return ElectionCredentialResendResult(
             success=False,
@@ -165,30 +168,30 @@ def _send_mail_credentials_result(*, request: HttpRequest, election: Election, d
         )
 
     email_kind = "voting credential email" if include_credentials else "email"
-
-    def deliver(on_progress: Callable[[MailDelivery], None] | None) -> MailDelivery:
-        return elections_services.deliver_election_emails(
-            election=election,
-            recipients=recipients,
-            subject_template=subject_template,
-            html_template=html_template,
-            text_template=text_template,
-            include_credentials=include_credentials,
-            # A reminder to the whole electorate must not delay credentials or other mail.
-            priority="high" if target_username else "low",
-            skipped=skipped,
-            on_progress=on_progress,
-        )
-
-    # Emailing a whole electorate takes minutes, so it runs off the request and
-    # reports progress; a single recipient is fast enough to answer inline.
+    # Emailing a whole electorate takes minutes, so the runner does it off the
+    # request and reports progress; a single recipient is fast enough to answer inline.
     if not target_username:
-        mail_progress.deliver_in_background(
-            scope=str(election.id),
-            kind=MailRunKind.election_reminder,
-            total=len(recipients) + skipped,
-            deliver=deliver,
-        )
+        try:
+            mail_runs.start(
+                kind=MailRunKind.election_reminder,
+                scope=str(election.id),
+                actor=admin_username,
+                spec=elections_services.election_email_spec(
+                    subject_template=subject_template,
+                    html_template=html_template,
+                    text_template=text_template,
+                    include_credentials=include_credentials,
+                    # A reminder to the whole electorate must not delay credentials or other mail.
+                    priority="low",
+                ),
+                recipients=[{"username": target.freeipa_username} for target in credential_list],
+            )
+        except MailRunActive:
+            return ElectionCredentialResendResult(
+                success=False,
+                status_code=409,
+                message="A reminder for this election is still being sent.",
+            )
         in_progress_message = f"Sending {email_kind}s to {len(recipients)} recipients."
         return ElectionCredentialResendResult(
             success=True,
@@ -198,33 +201,38 @@ def _send_mail_credentials_result(*, request: HttpRequest, election: Election, d
             in_progress=True,
         )
 
-    delivery = deliver(None)
-
-    if delivery.emailed == 0 and delivery.failures > 0:
+    (recipient,) = recipients
+    try:
+        queued = elections_services.send_voting_credential_email(
+            election=election,
+            username=recipient.username,
+            email=recipient.email,
+            credential_public_id=recipient.credential_public_id,
+            tz_name=recipient.tz_name,
+            user=recipient.user,
+            subject_template=subject_template,
+            html_template=html_template,
+            text_template=text_template,
+            include_credentials=include_credentials,
+            priority="high",
+            commit=False,
+        )
+        # Saved through the bulk path so inline images are linked, as in a run.
+        if queued is not None:
+            bulk_save_emails([queued])
+    except Exception:
+        logger.exception("election email: queueing a single email failed", extra=current_exception_log_fields())
         return ElectionCredentialResendResult(
             success=False,
             status_code=400,
-            message=_failure_message(delivery.failures),
-        )
-
-    recipient_label = "recipient" if delivery.emailed == 1 else "recipients"
-    success_message = f"Queued {email_kind} for {delivery.emailed} {recipient_label}."
-
-    if delivery.failures > 0:
-        failure_message = _failure_message(delivery.failures)
-        return ElectionCredentialResendResult(
-            success=True,
-            status_code=200,
-            message=f"{success_message} {failure_message}",
-            recipient_count=delivery.emailed,
-            error_message=failure_message,
+            message=_failure_message(1),
         )
 
     return ElectionCredentialResendResult(
         success=True,
         status_code=200,
-        message=success_message,
-        recipient_count=delivery.emailed,
+        message=f"Queued {email_kind} for 1 recipient.",
+        recipient_count=1,
     )
 
 
@@ -340,7 +348,7 @@ def election_auto_end_api(request: HttpRequest, election_id: int) -> JsonRespons
 
 
 def _mail_progress_payload(*, election_id: int, kind: MailRunKind) -> dict[str, object] | None:
-    progress = mail_progress.read(scope=str(election_id), kind=kind)
+    progress = mail_runs.read(scope=str(election_id), kind=kind)
     return asdict(progress) if progress is not None else None
 
 
@@ -364,7 +372,11 @@ def election_start_preview_api(request: HttpRequest, election_id: int) -> JsonRe
 @json_post_only
 @json_permission_required(ASTRA_ADD_ELECTION)
 def election_start_api(request: HttpRequest, election_id: int) -> JsonResponse:
-    opened = elections_services.open_election_for_start(election_id=election_id, scheduled=False)
+    opened = elections_services.open_election_for_start(
+        election_id=election_id,
+        scheduled=False,
+        actor=get_username(request) or "",
+    )
     election = _get_active_election(election_id)
 
     # A repeated click on a start that is already under way (or finished) is a
@@ -379,20 +391,6 @@ def election_start_api(request: HttpRequest, election_id: int) -> JsonResponse:
             status=400,
         )
 
-    opened_at = opened.opened_at
-    actor = get_username(request) or ""
-    mail_progress.deliver_in_background(
-        scope=str(election_id),
-        kind=MailRunKind.election_start,
-        total=opened.credential_count,
-        deliver=lambda report: elections_services.complete_election_start(
-            election_id=election_id,
-            scheduled=False,
-            opened_at=opened_at,
-            actor=actor,
-            on_progress=report,
-        ),
-    )
     return JsonResponse(_start_payload(election=election))
 
 
@@ -410,50 +408,6 @@ def election_mail_progress_api(request: HttpRequest, election_id: int) -> JsonRe
             "ok": True,
             "election": {"id": election.id, "status": election.status},
             "mail_progress": _mail_progress_payload(election_id=election.id, kind=MailRunKind(raw_kind)),
-        }
-    )
-
-
-@json_post_only
-@json_permission_required(ASTRA_ADD_ELECTION)
-def election_complete_start_api(request: HttpRequest, election_id: int) -> JsonResponse:
-    """Finish a start that was interrupted, repeating none of the work it did."""
-    election = _get_active_election(election_id)
-    if election.status != Election.Status.open:
-        return json_error("Only an open election can have its start completed.", status=400)
-
-    state = elections_services.interrupted_start(election=election)
-    if not state.is_interrupted:
-        return json_error("This election's start already finished.", status=400)
-
-    if not allow_request(
-        scope="elections.credential_resend",
-        key_parts=[str(election.id), get_username(request)],
-        limit=settings.ELECTION_RATE_LIMIT_CREDENTIAL_RESEND_LIMIT,
-        window_seconds=settings.ELECTION_RATE_LIMIT_CREDENTIAL_RESEND_WINDOW_SECONDS,
-    ):
-        return json_error("Too many attempts. Please try again later.", status=429)
-
-    actor = get_username(request) or ""
-    mail_progress.deliver_in_background(
-        scope=str(election.id),
-        kind=MailRunKind.election_reminder,
-        total=state.missing_email_count,
-        deliver=lambda report: elections_services.complete_interrupted_start(
-            election=election,
-            actor=actor,
-            on_progress=report,
-        ),
-    )
-
-    return JsonResponse(
-        {
-            "ok": True,
-            "recipient_count": state.missing_email_count,
-            "mail_progress": _mail_progress_payload(
-                election_id=election.id,
-                kind=MailRunKind.election_reminder,
-            ),
         }
     )
 

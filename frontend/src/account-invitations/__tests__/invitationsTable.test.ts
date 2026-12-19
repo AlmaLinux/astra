@@ -235,7 +235,7 @@ describe("InvitationsTable", () => {
   it("follows the background run when resending invitations in bulk", async () => {
     const running = {
       state: "running" as const,
-      total: 40, processed: 10, emailed: 10, skipped: 0, failures: 0, message: "", updated_at: 0,
+      total: 40, processed: 10, emailed: 10, skipped: 0, failures: 0, message: "",
     };
     const fetchMock = vi.fn(async () => new Response(
       JSON.stringify({ ok: true, message: "Resending 40 invitation(s)", mail_progress: running }),
@@ -270,7 +270,7 @@ describe("InvitationsTable", () => {
   it("reports the invitations a bulk resend failed to queue", async () => {
     const done = {
       state: "done" as const,
-      total: 40, processed: 40, emailed: 37, skipped: 0, failures: 3, message: "", updated_at: 0,
+      total: 40, processed: 40, emailed: 37, skipped: 0, failures: 3, message: "",
     };
     vi.stubGlobal("fetch", vi.fn(async () => new Response(
       JSON.stringify({ ok: true, message: "Resending 40 invitation(s)", mail_progress: done }),

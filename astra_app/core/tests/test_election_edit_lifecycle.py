@@ -24,11 +24,11 @@ from core.models import (
 from core.permissions import ASTRA_ADD_ELECTION
 from core.tests.utils_test_data import (
     FAR_FUTURE,
+    deliver_mail_runs_inline,
     ensure_core_categories,
     grant_permission,
     login_as_freeipa,
     patch_freeipa_users,
-    run_inline,
     seed_row,
 )
 
@@ -109,10 +109,10 @@ class ElectionStartLifecycleTests(TestCase):
         with (
             patch_freeipa_users(ADMIN_USER, voter_user),
             patch("core.freeipa.user.FreeIPAUser.warm_user_cache"),
-            patch("core.mail_progress._spawn", side_effect=run_inline),
+            deliver_mail_runs_inline(),
             patch("core.elections_services.timezone.now", return_value=started_at),
             patch(
-                "core.elections_services.send_voting_credential_email",
+                "core.mail_runner.send_voting_credential_email",
                 autospec=True,
                 return_value=None,
             ) as send_credential_email_mock,
@@ -160,7 +160,7 @@ class ElectionStartLifecycleTests(TestCase):
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=ADMIN_USER),
             patch("core.freeipa.user.FreeIPAUser.warm_user_cache"),
-            patch("core.mail_progress._spawn", side_effect=run_inline),
+            deliver_mail_runs_inline(),
         ):
             response = self._start(election)
 
@@ -330,7 +330,7 @@ class ElectionStartLifecycleTests(TestCase):
             self._committee_group_patch(member_usernames=[]),
             patch("core.freeipa.user.FreeIPAUser.get", return_value=ADMIN_USER),
             patch("core.freeipa.user.FreeIPAUser.warm_user_cache"),
-            patch("core.mail_progress._spawn", side_effect=run_inline),
+            deliver_mail_runs_inline(),
         ):
             response = self._start(election)
 

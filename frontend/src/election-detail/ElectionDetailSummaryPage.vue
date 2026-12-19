@@ -15,7 +15,6 @@ import { buildRouteUrl, readPageParam, routeQuery, syncHistory } from "../shared
 import { userProfileUrl } from "../shared/urlTemplates";
 import { userLabel } from "../shared/userLabel";
 import ElectionActionCard from "./ElectionActionCard.vue";
-import ElectionInterruptedStartWarning from "./ElectionInterruptedStartWarning.vue";
 import ElectionTurnoutSummary from "./ElectionTurnoutSummary.vue";
 import EligibleVotersGrid from "./EligibleVotersGrid.vue";
 import {
@@ -245,16 +244,6 @@ onBeforeUnmount(() => {
           </div>
         </div>
       </div>
-
-      <Teleport v-if="bootstrap.manage" to="[data-election-detail-interrupted-start]">
-        <ElectionInterruptedStartWarning
-          v-if="election.interrupted_start"
-          :missing-count="election.interrupted_start.missing_email_count"
-          :start-recorded="election.interrupted_start.start_recorded"
-          :complete-api-url="bootstrap.manage.completeStartApiUrl"
-          :progress-api-url="bootstrap.manage.reminderProgressApiUrl"
-        />
-      </Teleport>
 
       <Teleport to="[data-election-detail-actions]">
         <ElectionActionCard :bootstrap="bootstrap" :election="election" @refresh="load" @update="applyUpdate" />

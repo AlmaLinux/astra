@@ -56,8 +56,8 @@ Once started, the number of seats, quorum, eligible group, candidates (usernames
 ### 2) Start the election
 1. Open the election detail page and, in the Actions card, click "Start election". (The edit page offers the same action.)
 2. Review the "Start election?" preview, then click "Start election & send credentials".
-3. Wait for the progress dialog to report "Election started" and the credential emails as queued.
-4. If the dialog reports failed or stalled emails, or an interrupted start warning appears on the detail page, do not ignore it.
+3. Wait for the progress dialog to report "Election started" and the credential emails as queued. The election opens and records every voter to email in one step; the mail runner (`process_mail_runs`, every few seconds) then queues the emails and finally writes the `election_started` audit entry. A deploy or restart only pauses it; the next tick carries on from the voters still pending, so you never need to re-trigger a start.
+4. If the dialog reports failed emails, do not ignore it. If it stays at 0% for more than a minute, check that the `astra-process-mail-runs.timer` is running (`systemctl list-timers 'astra-*'`).
 
 ### 3) Verify the election opened
 1. Open the election detail page.

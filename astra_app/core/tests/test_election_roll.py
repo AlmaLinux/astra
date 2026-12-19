@@ -19,6 +19,7 @@ from core.models import (
 from core.permissions import ASTRA_ADD_ELECTION
 from core.tests.utils_test_data import (
     FAR_FUTURE,
+    deliver_mail_runs_inline,
     ensure_core_categories,
     grant_permission,
     login_as_freeipa,
@@ -258,7 +259,8 @@ class ElectionRollSendEmailTests(_CoreCategoriesTestCase):
 
         with (
             patch_freeipa_users(alice, admin_user),
-            patch("core.elections_services.send_voting_credential_email") as mock_send,
+            deliver_mail_runs_inline(),
+            patch("core.mail_runner.send_voting_credential_email") as mock_send,
         ):
             resp = self.client.post(
                 reverse("api-election-send-mail-credentials", args=[election.id]),

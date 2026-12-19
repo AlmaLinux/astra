@@ -27,6 +27,8 @@ from core.models import (
     Election,
     ElectionRoll,
     ExclusionGroup,
+    MailRun,
+    MailRunKind,
     Membership,
     VotingCredential,
 )
@@ -44,7 +46,6 @@ MANAGER_OPEN_ALIAS: Final[str] = "manager_open_election"
 DETAIL_OPEN_ALIAS: Final[str] = "detail_open_election"
 DETAIL_TALLIED_ALIAS: Final[str] = "detail_tallied_election"
 LARGE_START_ALIAS: Final[str] = "large_start_election"
-PARTIAL_DELIVERY_ALIAS: Final[str] = "partial_delivery_election"
 
 CLOSED_RECEIPT_ALIAS: Final[str] = "verify_closed_receipt"
 TALLIED_RECEIPT_ALIAS: Final[str] = "verify_tallied_receipt"
@@ -57,9 +58,6 @@ DRAFT_ELECTION_NAME: Final[str] = "Wave 6 Draft Election"
 MANAGER_OPEN_ELECTION_NAME: Final[str] = "Wave 6 Manager Open Election"
 TALLIED_ELECTION_NAME: Final[str] = "Wave 6 Tallied Election"
 LARGE_START_ELECTION_NAME: Final[str] = "Wave 6 Large Start Election"
-PARTIAL_DELIVERY_ELECTION_NAME: Final[str] = "Wave 6 Partial Credential Delivery Election"
-# Voters deliberately left unemailed so the interrupted-delivery warning shows.
-PARTIAL_DELIVERY_MISSING_COUNT: Final[int] = 1
 
 MANAGER_ELIGIBLE_USERNAME: Final[str] = MANAGER_USERNAME
 CANDIDATE_ONE_USERNAME: Final[str] = "regular18"
@@ -332,23 +330,6 @@ class Command(E2EResetCommand):
                 },
             ),
             (
-                PARTIAL_DELIVERY_ALIAS,
-                {
-                    "name": PARTIAL_DELIVERY_ELECTION_NAME,
-                    "description": "Wave 6 interrupted credential delivery coverage.",
-                    "url": "",
-                    "start_datetime": _dt(year=2026, month=4, day=2, hour=10),
-                    "end_datetime": _dt(year=2026, month=4, day=12, hour=10),
-                    "number_of_seats": 1,
-                    "eligible_group_cn": ELECTIONS_ELIGIBLE_GROUP_CN,
-                    "status": Election.Status.draft,
-                    "tally_result": {},
-                    "voting_email_subject": "Wave 6 partial delivery credential",
-                    "voting_email_html": "<p>Hello {{ username }}, vote at {{ vote_url_with_credential_fragment }}.</p>",
-                    "voting_email_text": "Hello {{ username }}, vote at {{ vote_url_with_credential_fragment }}.",
-                },
-            ),
-            (
                 DETAIL_TALLIED_ALIAS,
                 {
                     "name": TALLIED_ELECTION_NAME,
@@ -520,18 +501,6 @@ class Command(E2EResetCommand):
         self._upsert_candidates(election=draft_election, definitions=())
         self._upsert_candidates(election=manager_open_election, definitions=())
 
-        partial_delivery_election = elections_by_alias[PARTIAL_DELIVERY_ALIAS]
-        self._upsert_candidates(
-            election=partial_delivery_election,
-            definitions=(
-                {
-                    "username": CANDIDATE_ONE_USERNAME,
-                    "nominated_by": CANDIDATE_TWO_USERNAME,
-                    "description": "Partial delivery coverage candidate.",
-                },
-            ),
-        )
-
         large_start_election = elections_by_alias[LARGE_START_ALIAS]
         self._upsert_candidates(
             election=large_start_election,
@@ -546,9 +515,8 @@ class Command(E2EResetCommand):
         # Starting this election is the point of its scenario, so every reset has
         # to hand it back as an unstarted draft with no credential mail pending.
         scrub_election_emails(election=large_start_election)
-        # Credential emails are re-seeded below, so start from a clean slate and
-        # keep the delivery gap each election reports deterministic.
-        for seeded in (open_election, manager_open_election, partial_delivery_election):
+        # Credential emails are re-seeded below, so start from a clean slate.
+        for seeded in (open_election, manager_open_election):
             scrub_election_emails(election=seeded)
         open_candidate_definitions = (
             {"username": "alice", "nominated_by": "regular21", "description": "Platform continuity candidate."},
@@ -604,7 +572,6 @@ class Command(E2EResetCommand):
                 draft_election,
                 manager_open_election,
                 large_start_election,
-                partial_delivery_election,
             ]
         ).delete()
         employees_group.candidates.set([tallied_candidates[0], tallied_candidates[1]])
@@ -617,7 +584,6 @@ class Command(E2EResetCommand):
                 manager_open_election,
                 tallied_election,
                 large_start_election,
-                partial_delivery_election,
             )
         )
 
@@ -641,37 +607,14 @@ class Command(E2EResetCommand):
                 "wave6-manager-open-candidate-two-credential",
             ),
         )
-        partial_delivery_credentials = self._start_seed_election(
-            election=partial_delivery_election,
-            actor=MANAGER_USERNAME,
-            started_at=_dt(year=2026, month=4, day=2, hour=10),
-            credential_public_ids=(
-                "wave6-partial-manager-credential",
-                "wave6-partial-candidate-one-credential",
-                "wave6-partial-candidate-two-credential",
-            ),
-        )
 
-        # Seeded starts issue credentials without emailing anyone, which the app
-        # correctly reports as an unfinished delivery. Queue the credential
-        # emails these elections would really have sent...
+        # Seeded starts issue credentials without emailing anyone; queue the
+        # credential emails these elections would really have sent.
         for seeded, seeded_credentials in (
             (open_election, open_credentials),
             (manager_open_election, manager_open_credentials),
         ):
             self._queue_seed_credential_emails(election=seeded, credentials=seeded_credentials)
-
-        # ...and leave this one looking exactly like a start that was killed part
-        # way: some voters never emailed, and the start never recorded, so it was
-        # never announced either.
-        self._queue_seed_credential_emails(
-            election=partial_delivery_election,
-            credentials=partial_delivery_credentials[:-PARTIAL_DELIVERY_MISSING_COUNT],
-        )
-        AuditLogEntry.objects.filter(
-            election=partial_delivery_election,
-            event_type="election_started",
-        ).delete()
         if closed_preserved:
             closed_credentials = self._replay_append_only_seed_election(
                 election=closed_election,
@@ -806,7 +749,6 @@ class Command(E2EResetCommand):
             DETAIL_OPEN_ALIAS: self._election_payload(open_election, route_name="election-detail"),
             DETAIL_TALLIED_ALIAS: self._election_payload(tallied_election, route_name="election-detail"),
             LARGE_START_ALIAS: self._election_payload(large_start_election, route_name="election-edit"),
-            PARTIAL_DELIVERY_ALIAS: self._election_payload(partial_delivery_election, route_name="election-detail"),
         }
 
         return {
@@ -818,7 +760,6 @@ class Command(E2EResetCommand):
             },
             "elections": elections_payload,
             "large_electorate_size": LARGE_ELECTORATE_SIZE,
-            "partial_delivery_missing_count": PARTIAL_DELIVERY_MISSING_COUNT,
             "receipts": {
                 CLOSED_RECEIPT_ALIAS: {
                     "ballot_hash": _ballot_hash_for_seed(
@@ -867,7 +808,6 @@ class Command(E2EResetCommand):
                 "edit_draft": elections_payload[DRAFT_MANAGER_ALIAS]["route"],
                 "edit_large_start": elections_payload[LARGE_START_ALIAS]["route"],
                 "detail_large_start": reverse("election-detail", args=[large_start_election.id]),
-                "detail_partial_delivery": elections_payload[PARTIAL_DELIVERY_ALIAS]["route"],
                 "open_detail": elections_payload[DETAIL_OPEN_ALIAS]["route"],
                 "open_vote": reverse("election-vote", args=[open_election.id]),
                 "tallied_detail": elections_payload[DETAIL_TALLIED_ALIAS]["route"],
@@ -939,12 +879,6 @@ class Command(E2EResetCommand):
                     "aliases": [LARGE_START_ALIAS],
                     "destructive": True,
                     "route_target": elections_payload[LARGE_START_ALIAS]["route"],
-                },
-                "elections-complete-interrupted-credential-delivery": {
-                    "actor": MANAGER_USERNAME,
-                    "aliases": [PARTIAL_DELIVERY_ALIAS],
-                    "destructive": True,
-                    "route_target": elections_payload[PARTIAL_DELIVERY_ALIAS]["route"],
                 },
                 "elections-remind-large-electorate-progress": {
                     "actor": MANAGER_USERNAME,
@@ -1049,6 +983,11 @@ class Command(E2EResetCommand):
             VotingCredential.objects.filter(election=election).delete()
             ElectionRoll.objects.filter(election=election).delete()
             AuditLogEntry.objects.filter(election=election).delete()
+            # A leftover run would block (or double-send) the next start or reminder.
+            MailRun.objects.filter(
+                kind__in=[MailRunKind.election_start, MailRunKind.election_reminder],
+                scope=str(election.pk),
+            ).delete()
             Election.objects.filter(pk=election.pk).update(
                 status=Election.Status.draft,
                 tally_result={},

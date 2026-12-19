@@ -12,7 +12,6 @@ const running: MailProgress = {
   skipped: 0,
   failures: 0,
   message: "",
-  updated_at: 1,
 };
 
 const ok = (mailProgress: MailProgress | null) => new Response(JSON.stringify({ ok: true, mail_progress: mailProgress }));

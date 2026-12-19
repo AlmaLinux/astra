@@ -33,12 +33,12 @@ from core.permissions import ASTRA_ADD_ELECTION
 from core.tests.ballot_chain import compute_chain_hash
 from core.tests.utils_test_data import (
     FAR_FUTURE,
+    deliver_mail_runs_inline,
     ensure_core_categories,
     grant_permission,
     login_as_freeipa,
     login_as_live_freeipa,
     patch_freeipa_users,
-    run_inline,
     seed_row,
 )
 from core.tokens import election_genesis_chain_hash
@@ -1440,9 +1440,9 @@ class ElectionsApiTests(TestCase):
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
-            patch("core.mail_progress._spawn", side_effect=run_inline),
+            deliver_mail_runs_inline(),
             patch(
-                "core.elections_services.send_voting_credential_email",
+                "core.mail_runner.send_voting_credential_email",
                 autospec=True,
                 side_effect=[None, RuntimeError("queue failed")],
             ) as send_mock,
@@ -1572,9 +1572,9 @@ class ElectionsApiTests(TestCase):
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
-            patch("core.mail_progress._spawn", side_effect=run_inline),
+            deliver_mail_runs_inline(),
             patch(
-                "core.elections_services.send_voting_credential_email",
+                "core.mail_runner.send_voting_credential_email",
                 autospec=True,
                 return_value=None,
             ) as send_mock,

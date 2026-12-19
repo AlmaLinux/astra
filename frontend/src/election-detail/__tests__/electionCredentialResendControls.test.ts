@@ -208,7 +208,7 @@ describe("ElectionCredentialResendControls", () => {
 
   it("reports background progress when reminding every eligible voter", async () => {
     const running: ElectionMailProgress = {
-      state: "running", total: 260, processed: 40, emailed: 40, skipped: 0, failures: 0, message: "", updated_at: 0,
+      state: "running", total: 260, processed: 40, emailed: 40, skipped: 0, failures: 0, message: "",
     };
     const done: ElectionMailProgress = { ...running, state: "done", processed: 260, emailed: 258, skipped: 2 };
     const fetchMock = vi.fn((url: string) => {
@@ -243,7 +243,7 @@ describe("ElectionCredentialResendControls", () => {
 
   it("summarizes the run once the operator acknowledges it", async () => {
     const done: ElectionMailProgress = {
-      state: "done", total: 260, processed: 260, emailed: 258, skipped: 2, failures: 0, message: "", updated_at: 0,
+      state: "done", total: 260, processed: 260, emailed: 258, skipped: 2, failures: 0, message: "",
     };
     const fetchMock = vi.fn((url: string) => {
       if (url.includes("credential-email-template")) {
@@ -300,7 +300,7 @@ describe("ElectionCredentialResendControls", () => {
 
   it("keeps the failures in the run summary instead of reporting plain success", async () => {
     const wrapper = await acknowledgeBulkRun({
-      state: "done", total: 260, processed: 260, emailed: 255, skipped: 2, failures: 3, message: "", updated_at: 0,
+      state: "done", total: 260, processed: 260, emailed: 255, skipped: 2, failures: 3, message: "",
     });
 
     expect(wrapper.find(".alert-success").exists()).toBe(false);
@@ -312,7 +312,7 @@ describe("ElectionCredentialResendControls", () => {
   it("reports a run that stopped early as incomplete", async () => {
     const wrapper = await acknowledgeBulkRun({
       state: "stalled", total: 260, processed: 120, emailed: 120, skipped: 0, failures: 0,
-      message: "Email delivery stopped before it finished. Some recipients were not emailed.", updated_at: 0,
+      message: "Email delivery stopped before it finished. Some recipients were not emailed.",
     });
 
     expect(wrapper.find(".alert-success").exists()).toBe(false);

@@ -5,14 +5,17 @@ from django.test import TestCase
 from django.utils import timezone
 from post_office.models import Email, EmailTemplate
 
+from core import mail_runs
 from core.elections_services import (
     close_election,
-    deliver_start_credential_emails,
+    election_email_spec,
     send_vote_receipt_email,
     send_voting_credential_email,
     submit_ballot,
 )
-from core.models import Election, VotingCredential
+from core.mail_runner import process_mail_runs
+from core.mail_runs import MailRunProgress
+from core.models import Election, MailRunKind, VotingCredential
 
 
 class ElectionPrivacyTest(TestCase):
@@ -101,7 +104,9 @@ class ElectionPrivacyTest(TestCase):
         self.assertEqual(emails_after_close.count(), 0)
 
     def test_credential_delivery_uses_delivery_safe_privacy_override(self) -> None:
-        credential = type("_Cred", (), {"freeipa_username": "alice", "public_id": "cred-1"})()
+        VotingCredential.objects.create(
+            election=self.election, public_id="cred-1", freeipa_username="alice", weight=1
+        )
         private_user = type(
             "_User",
             (),
@@ -120,16 +125,29 @@ class ElectionPrivacyTest(TestCase):
             patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get),
             patch("core.freeipa.user.FreeIPAUser.warm_user_cache"),
             patch(
-                "core.elections_services.send_voting_credential_email",
+                "core.mail_runner.send_voting_credential_email",
                 autospec=True,
                 return_value=None,
             ) as send_mock,
         ):
-            delivery = deliver_start_credential_emails(election=self.election, credentials=[credential])
+            mail_runs.start(
+                kind=MailRunKind.election_reminder,
+                scope=str(self.election.id),
+                actor="admin",
+                spec=election_email_spec(
+                    subject_template=None,
+                    html_template=None,
+                    text_template=None,
+                    include_credentials=True,
+                    priority="high",
+                ),
+                recipients=[{"username": "alice"}],
+            )
+            process_mail_runs()
 
         self.assertEqual(
-            (delivery.total, delivery.emailed, delivery.skipped, delivery.failures),
-            (1, 1, 0, 0),
+            mail_runs.read(scope=str(self.election.id), kind=MailRunKind.election_reminder),
+            MailRunProgress(state="done", total=1, processed=1, emailed=1, skipped=0, failures=0),
         )
         send_mock.assert_called_once()
         self.assertEqual(send_mock.call_args.kwargs["email"], "alice@example.com")

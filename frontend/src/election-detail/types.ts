@@ -56,13 +56,6 @@ export interface ElectionInfoPayload {
   // Sent to election managers only.
   auto_start_enabled?: boolean;
   auto_end_enabled?: boolean;
-  // Null unless an open election's start stopped before emailing every voter or recording itself.
-  interrupted_start?: ElectionInterruptedStart | null;
-}
-
-export interface ElectionInterruptedStart {
-  missing_email_count: number;
-  start_recorded: boolean;
 }
 
 export interface ElectionInfoResponse {
@@ -129,7 +122,6 @@ export interface ElectionManageUrls extends ElectionStartAutomationBootstrap {
   concludeApiUrl: string;
   autoEndApiUrl: string;
   tallyApiUrl: string;
-  completeStartApiUrl: string;
   reminderProgressApiUrl: string;
   eligibleVotersApiUrl: string;
   ineligibleVotersApiUrl: string;
@@ -233,7 +225,6 @@ function readElectionManageUrls(root: HTMLElement): ElectionManageUrls | null {
     startPreviewApiUrl: readDatasetString(root.dataset.electionStartPreviewApiUrl),
     startProgressApiUrl: readDatasetString(root.dataset.electionStartProgressApiUrl),
     autoStartApiUrl: readDatasetString(root.dataset.electionAutoStartApiUrl),
-    completeStartApiUrl: readDatasetString(root.dataset.electionCompleteStartApiUrl),
     reminderProgressApiUrl: readDatasetString(root.dataset.electionReminderProgressApiUrl),
     eligibleVotersApiUrl: readDatasetString(root.dataset.electionEligibleVotersApiUrl),
     ineligibleVotersApiUrl: readDatasetString(root.dataset.electionIneligibleVotersApiUrl),

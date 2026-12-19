@@ -13,7 +13,6 @@ const urls: ElectionManageUrls = {
   startPreviewApiUrl: "/api/v1/elections/1/start-preview",
   startProgressApiUrl: "/api/v1/elections/1/mail-progress?kind=start",
   autoStartApiUrl: "/api/v1/elections/1/auto-start",
-  completeStartApiUrl: "/api/v1/elections/1/complete-start",
   reminderProgressApiUrl: "/api/v1/elections/1/mail-progress?kind=reminder",
   eligibleVotersApiUrl: "/api/v1/elections/1/eligible-voters",
   ineligibleVotersApiUrl: "/api/v1/elections/1/ineligible-voters",

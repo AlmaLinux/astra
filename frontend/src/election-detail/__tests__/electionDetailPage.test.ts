@@ -65,7 +65,6 @@ const manage: ElectionManageUrls = {
   startPreviewApiUrl: "/api/v1/elections/1/start-preview",
   startProgressApiUrl: "/api/v1/elections/1/mail-progress?kind=start",
   autoStartApiUrl: "/api/v1/elections/1/auto-start",
-  completeStartApiUrl: "/api/v1/elections/1/complete-start",
   reminderProgressApiUrl: "/api/v1/elections/1/mail-progress?kind=reminder",
   eligibleVotersApiUrl: "/api/v1/elections/1/eligible-voters",
   ineligibleVotersApiUrl: "/api/v1/elections/1/ineligible-voters",
@@ -141,7 +140,6 @@ describe("ElectionDetailSummaryPage", () => {
 
   beforeEach(() => {
     document.body.innerHTML = [
-      "<div data-election-detail-interrupted-start></div>",
       "<div data-test-mount-root></div>",
       "<div data-election-detail-actions></div>",
       '<div class="row" data-election-detail-wide-sections></div>',
@@ -167,8 +165,8 @@ describe("ElectionDetailSummaryPage", () => {
   it("starts the election and updates the page in place", async () => {
     const fetchMock = stubManagerFetch(
       [
-        openElection({ status: "draft", auto_start_enabled: false, auto_end_enabled: false, interrupted_start: null }),
-        openElection({ auto_start_enabled: false, auto_end_enabled: false, interrupted_start: null }),
+        openElection({ status: "draft", auto_start_enabled: false, auto_end_enabled: false }),
+        openElection({ auto_start_enabled: false, auto_end_enabled: false }),
       ],
       {
         [manage.startPreviewApiUrl]: {
@@ -177,7 +175,7 @@ describe("ElectionDetailSummaryPage", () => {
         },
         [manage.startApiUrl]: {
           ok: true,
-          mail_progress: { state: "done", total: 2, processed: 2, emailed: 2, skipped: 0, failures: 0, message: "", updated_at: 0 },
+          mail_progress: { state: "done", total: 2, processed: 2, emailed: 2, skipped: 0, failures: 0, message: "" },
         },
       },
     );
@@ -206,8 +204,8 @@ describe("ElectionDetailSummaryPage", () => {
   it("concludes the election and updates the page in place", async () => {
     const fetchMock = stubManagerFetch(
       [
-        openElection({ auto_start_enabled: false, auto_end_enabled: false, interrupted_start: null }),
-        openElection({ status: "closed", election_is_finished: true, auto_start_enabled: false, auto_end_enabled: false, interrupted_start: null }),
+        openElection({ auto_start_enabled: false, auto_end_enabled: false }),
+        openElection({ status: "closed", election_is_finished: true, auto_start_enabled: false, auto_end_enabled: false }),
       ],
       { [manage.concludeApiUrl]: { ok: true, election: { id: 1, status: "closed" }, tally_error: null } },
     );
@@ -226,8 +224,8 @@ describe("ElectionDetailSummaryPage", () => {
   it("shows why the tally failed after concluding, and updates the page once the manager continues", async () => {
     const fetchMock = stubManagerFetch(
       [
-        openElection({ auto_start_enabled: false, auto_end_enabled: false, interrupted_start: null }),
-        openElection({ status: "closed", election_is_finished: true, auto_start_enabled: false, auto_end_enabled: false, interrupted_start: null }),
+        openElection({ auto_start_enabled: false, auto_end_enabled: false }),
+        openElection({ status: "closed", election_is_finished: true, auto_start_enabled: false, auto_end_enabled: false }),
       ],
       { [manage.concludeApiUrl]: { ok: true, election: { id: 1, status: "closed" }, tally_error: "Quorum was not met." } },
     );
@@ -253,14 +251,13 @@ describe("ElectionDetailSummaryPage", () => {
   it("tallies the election and updates the page in place", async () => {
     const fetchMock = stubManagerFetch(
       [
-        openElection({ status: "closed", election_is_finished: true, auto_start_enabled: false, auto_end_enabled: false, interrupted_start: null }),
+        openElection({ status: "closed", election_is_finished: true, auto_start_enabled: false, auto_end_enabled: false }),
         openElection({
           status: "tallied",
           election_is_finished: true,
           tally_winners: [{ username: "alice", full_name: "Alice Example" }],
           auto_start_enabled: false,
           auto_end_enabled: false,
-          interrupted_start: null,
         }),
       ],
       { [manage.tallyApiUrl]: { ok: true, election: { id: 1, status: "tallied" } } },
@@ -275,18 +272,6 @@ describe("ElectionDetailSummaryPage", () => {
     expect(infoCallCount(fetchMock)).toBe(2);
     expect(wrapper.text()).toContain("Tallied");
     expect(document.querySelector("[data-election-detail-wide-sections]")?.textContent).toContain("Alice Example");
-  });
-
-  it("warns election managers about a start that did not finish", async () => {
-    stubManagerFetch(
-      [openElection({ auto_start_enabled: false, auto_end_enabled: false, interrupted_start: { missing_email_count: 3, start_recorded: true } })],
-      {},
-    );
-    await mountManagerPage();
-
-    const warning = document.querySelector("[data-election-detail-interrupted-start]");
-    expect(warning?.textContent).toContain("This election's start did not finish");
-    expect(warning?.textContent).toContain("email 3 eligible voters their voting credentials");
   });
 
   it("loads and renders summary, winners, and candidates", async () => {

@@ -38,11 +38,11 @@ from core.signals import send_on_commit
 from core.tests.ballot_chain import compute_chain_hash
 from core.tests.utils_test_data import (
     FAR_FUTURE,
+    deliver_mail_runs_inline,
     ensure_core_categories,
     ensure_email_templates,
     grant_permission,
     login_as_freeipa,
-    run_inline,
     seed_row,
 )
 from core.tokens import election_genesis_chain_hash
@@ -132,7 +132,7 @@ class ElectionSignalTests(TestCase):
             patch("core.freeipa.user.FreeIPAUser.get") as freeipa_get,
             patch("core.freeipa.user.FreeIPAUser.warm_user_cache"),
             patch("core.elections_services.timezone.now", return_value=started_at),
-            patch("core.mail_progress._spawn", side_effect=run_inline),
+            deliver_mail_runs_inline(),
             patch("post_office.models.Email.dispatch"),
             patch.object(signal_module.election_opened, "send", autospec=True) as send_mock,
             self.captureOnCommitCallbacks(execute=True),

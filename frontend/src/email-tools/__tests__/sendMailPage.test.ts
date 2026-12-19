@@ -490,7 +490,7 @@ describe("SendMailPage", () => {
   it("adopts a delivery already running for this operator and reports its progress", async () => {
     const running = {
       state: "running" as const,
-      total: 1200, processed: 300, emailed: 298, skipped: 2, failures: 0, message: "", updated_at: 0,
+      total: 1200, processed: 300, emailed: 298, skipped: 2, failures: 0, message: "",
     };
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ok: true, mail_progress: running }), { status: 200 })));
 
@@ -506,7 +506,7 @@ describe("SendMailPage", () => {
     vi.useFakeTimers();
     const running = {
       state: "running" as const,
-      total: 1200, processed: 300, emailed: 298, skipped: 2, failures: 0, message: "", updated_at: 0,
+      total: 1200, processed: 300, emailed: 298, skipped: 2, failures: 0, message: "",
     };
     vi.stubGlobal("fetch", vi.fn()
       .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, mail_progress: running })))
@@ -539,7 +539,7 @@ describe("SendMailPage", () => {
   it("acknowledges a finished run so it stops being reported", async () => {
     const done = {
       state: "done" as const,
-      total: 1200, processed: 1200, emailed: 1200, skipped: 0, failures: 0, message: "", updated_at: 0,
+      total: 1200, processed: 1200, emailed: 1200, skipped: 0, failures: 0, message: "",
     };
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true, mail_progress: done }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);

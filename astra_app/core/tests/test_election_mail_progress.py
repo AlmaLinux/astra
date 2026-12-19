@@ -1,7 +1,5 @@
 import datetime
 import json
-import time
-from dataclasses import asdict
 from unittest.mock import patch
 
 from django.core.cache import cache
@@ -10,13 +8,16 @@ from django.urls import reverse
 from django.utils import timezone
 from post_office.models import PRIORITY, Email
 
-from core import elections_services, mail_delivery, mail_progress
-from core.cache_tools import state_cache
+from core import mail_runner, mail_runs
+from core.elections_services import election_email_spec
 from core.freeipa.user import FreeIPAUser
-from core.mail_progress import MailRunKind, MailRunProgress, MailRunState
+from core.mail_runner import process_mail_runs
+from core.mail_runs import MailRunProgress
 from core.models import (
+    AuditLogEntry,
     Candidate,
     Election,
+    MailRunKind,
     Membership,
     MembershipType,
     VotingCredential,
@@ -24,11 +25,11 @@ from core.models import (
 from core.permissions import ASTRA_ADD_ELECTION
 from core.tests.utils_test_data import (
     FAR_FUTURE,
+    deliver_mail_runs_inline,
     ensure_core_categories,
     grant_permission,
     login_as_freeipa,
     patch_freeipa_users,
-    run_inline,
     seed_row,
 )
 
@@ -88,15 +89,21 @@ class ElectionStartProgressApiTests(TestCase):
             ),
         ]
 
-    def _start(self) -> dict[str, object]:
+    def _start(self, *, deliver: bool = True) -> dict[str, object]:
         with (
             patch_freeipa_users(*self.users),
             patch("core.freeipa.user.FreeIPAUser.warm_user_cache"),
-            patch("core.mail_progress._spawn", side_effect=run_inline),
         ):
-            response = self.client.post(reverse("api-election-start", args=[self.election.id]))
+            if deliver:
+                with deliver_mail_runs_inline():
+                    response = self.client.post(reverse("api-election-start", args=[self.election.id]))
+            else:
+                response = self.client.post(reverse("api-election-start", args=[self.election.id]))
         self.assertEqual(response.status_code, 200)
         return response.json()
+
+    def _started_entries(self) -> int:
+        return AuditLogEntry.objects.filter(election=self.election, event_type="election_started").count()
 
     def test_start_opens_election_and_reports_completed_delivery(self) -> None:
         payload = self._start()
@@ -107,7 +114,7 @@ class ElectionStartProgressApiTests(TestCase):
         self.assertEqual(VotingCredential.objects.filter(election=self.election).count(), len(VOTER_USERNAMES))
 
         progress = payload["mail_progress"]
-        self.assertEqual(progress["state"], MailRunState.done)
+        self.assertEqual(progress["state"], "done")
         self.assertEqual(progress["total"], len(VOTER_USERNAMES))
         self.assertEqual(progress["processed"], len(VOTER_USERNAMES))
         self.assertEqual(progress["emailed"], len(VOTER_USERNAMES))
@@ -118,6 +125,62 @@ class ElectionStartProgressApiTests(TestCase):
             self.assertTrue(Email.objects.filter(to=[f"{username}@example.com"]).exists())
         # Credentials must not queue behind a newsletter.
         self.assertEqual(set(Email.objects.values_list("priority", flat=True)), {PRIORITY.high})
+        self.assertEqual(self._started_entries(), 1)
+
+    def test_start_owes_its_emails_from_the_moment_the_election_opens(self) -> None:
+        payload = self._start(deliver=False)
+
+        self.election.refresh_from_db()
+        self.assertEqual(self.election.status, Election.Status.open)
+        self.assertEqual(payload["mail_progress"]["state"], "running")
+        self.assertEqual(payload["mail_progress"]["total"], len(VOTER_USERNAMES))
+        self.assertEqual(payload["mail_progress"]["processed"], 0)
+        # Nothing is announced or audited until every voter has been handled.
+        self.assertEqual(self._started_entries(), 0)
+        self.assertFalse(Email.objects.exists())
+
+    def test_a_run_cut_short_resumes_without_emailing_anyone_twice_or_recording_the_start_twice(self) -> None:
+        self._start(deliver=False)
+        save_emails = mail_runner.bulk_save_emails
+        calls = 0
+
+        def die_on_the_second_batch(*args: object, **kwargs: object) -> None:
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise RuntimeError("the worker went away")
+            save_emails(*args, **kwargs)
+
+        with (
+            patch_freeipa_users(*self.users),
+            patch("core.freeipa.user.FreeIPAUser.warm_user_cache"),
+            patch("core.mail_runner.MAIL_BATCH_SIZE", 2),
+            patch("core.mail_runner.bulk_save_emails", side_effect=die_on_the_second_batch),
+        ):
+            process_mail_runs()
+
+            interrupted = mail_runs.read(scope=str(self.election.id), kind=MailRunKind.election_start)
+            self.assertEqual((interrupted.state, interrupted.processed, interrupted.emailed), ("running", 2, 2))
+            self.assertEqual(self._started_entries(), 0)
+
+            process_mail_runs()
+
+        finished = mail_runs.read(scope=str(self.election.id), kind=MailRunKind.election_start)
+        self.assertEqual((finished.state, finished.processed, finished.emailed), ("done", 5, 5))
+        for username in VOTER_USERNAMES:
+            self.assertEqual(Email.objects.filter(to=[f"{username}@example.com"]).count(), 1)
+        self.assertEqual(self._started_entries(), 1)
+
+    def test_a_voter_without_an_address_is_skipped_and_counted_in_the_start_record(self) -> None:
+        self.users = [user for user in self.users if user.username != "voter3"]
+
+        self._start()
+
+        entry = AuditLogEntry.objects.get(election=self.election, event_type="election_started")
+        self.assertEqual(
+            (entry.payload["eligible_voters"], entry.payload["emailed"], entry.payload["skipped"]),
+            (len(VOTER_USERNAMES), len(VOTER_USERNAMES) - 1, 1),
+        )
 
     def test_starting_an_already_started_election_changes_nothing(self) -> None:
         self._start()
@@ -129,22 +192,19 @@ class ElectionStartProgressApiTests(TestCase):
         self.assertEqual(second["election"]["status"], Election.Status.open)
         self.assertEqual(Email.objects.count(), emails_after_first_start)
         self.assertEqual(VotingCredential.objects.filter(election=self.election).count(), len(VOTER_USERNAMES))
+        self.assertEqual(self._started_entries(), 1)
 
     def test_start_progress_endpoint_reports_a_running_delivery(self) -> None:
-        mail_progress.write(
-            scope=str(self.election.id),
-            kind=MailRunKind.election_start,
-            progress=MailRunProgress(total=100, processed=40, emailed=38, skipped=2),
-        )
+        self._start(deliver=False)
 
         with patch_freeipa_users(*self.users):
             response = self.client.get(reverse("api-election-mail-progress", args=[self.election.id]) + "?kind=start")
 
         self.assertEqual(response.status_code, 200)
         progress = response.json()["mail_progress"]
-        self.assertEqual(progress["state"], MailRunState.running)
-        self.assertEqual(progress["processed"], 40)
-        self.assertEqual(progress["total"], 100)
+        self.assertEqual(progress["state"], "running")
+        self.assertEqual(progress["processed"], 0)
+        self.assertEqual(progress["total"], len(VOTER_USERNAMES))
 
     def test_start_progress_endpoint_reports_no_delivery_when_none_ran(self) -> None:
         with patch_freeipa_users(*self.users):
@@ -152,39 +212,19 @@ class ElectionStartProgressApiTests(TestCase):
 
         self.assertIsNone(response.json()["mail_progress"])
 
-    def test_abandoned_delivery_is_reported_as_stalled(self) -> None:
-        stale = MailRunProgress(total=100, processed=40)
-        stale.updated_at = time.time() - mail_progress.PROGRESS_STALE_SECONDS - 1
-        state_cache.set(
-            mail_progress._cache_key(str(self.election.id), MailRunKind.election_start),
-            asdict(stale),
-            mail_progress.PROGRESS_TTL_SECONDS,
-        )
+    def test_a_pass_that_blows_up_leaves_the_election_open_and_the_run_waiting_for_the_next_pass(self) -> None:
+        self._start(deliver=False)
 
-        progress = mail_progress.read(scope=str(self.election.id), kind=MailRunKind.election_start)
-
-        self.assertIsNotNone(progress)
-        self.assertEqual(progress.state, MailRunState.stalled)
-        self.assertEqual(progress.message, mail_progress.STALLED_MESSAGE)
-
-    def test_failed_delivery_is_reported_without_reverting_the_open_election(self) -> None:
         with (
             patch_freeipa_users(*self.users),
-            patch("core.mail_progress._spawn", side_effect=run_inline),
-            patch(
-                "core.elections_services.complete_election_start",
-                side_effect=RuntimeError("delivery exploded"),
-            ),
+            patch("core.mail_runner._deliver_batch", side_effect=RuntimeError("delivery exploded")),
         ):
-            response = self.client.post(reverse("api-election-start", args=[self.election.id]))
-
-        self.assertEqual(response.status_code, 200)
-        progress = response.json()["mail_progress"]
-        self.assertEqual(progress["state"], MailRunState.failed)
-        self.assertEqual(progress["message"], mail_progress.FAILED_MESSAGE)
+            process_mail_runs()
 
         self.election.refresh_from_db()
         self.assertEqual(self.election.status, Election.Status.open)
+        progress = mail_runs.read(scope=str(self.election.id), kind=MailRunKind.election_start)
+        self.assertEqual((progress.state, progress.processed), ("running", 0))
 
 
 class ElectionReminderProgressApiTests(TestCase):
@@ -222,21 +262,23 @@ class ElectionReminderProgressApiTests(TestCase):
             {"uid": [username], "memberof_group": [], "mail": [f"{username}@example.com"]},
         )
 
-    def _send(self, body: dict[str, object]) -> dict[str, object]:
+    def _send(self, body: dict[str, object], *, expected_status: int = 200) -> dict[str, object]:
+        # One mock for both the runner (whole electorate) and the inline single send.
         with (
             patch("core.freeipa.user.FreeIPAUser.get", side_effect=self._get_user),
             patch("core.freeipa.user.FreeIPAUser.warm_user_cache"),
-            patch("core.mail_progress._spawn", side_effect=run_inline),
+            deliver_mail_runs_inline(),
             patch(
-                "core.elections_services.send_voting_credential_email", autospec=True, return_value=None
+                "core.mail_runner.send_voting_credential_email", autospec=True, return_value=None
             ) as self.credential_mail_mock,
+            patch("core.elections_services.send_voting_credential_email", self.credential_mail_mock),
         ):
             response = self.client.post(
                 reverse("api-election-send-mail-credentials", args=[self.election.id]),
                 data=json.dumps(body),
                 content_type="application/json",
             )
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, expected_status)
         return response.json()
 
     def test_reminding_everyone_reports_delivery_progress(self) -> None:
@@ -244,7 +286,7 @@ class ElectionReminderProgressApiTests(TestCase):
 
         self.assertTrue(payload["ok"])
         progress = payload["mail_progress"]
-        self.assertEqual(progress["state"], MailRunState.done)
+        self.assertEqual(progress["state"], "done")
         self.assertEqual(progress["total"], 3)
         self.assertEqual(progress["emailed"], 3)
 
@@ -259,18 +301,40 @@ class ElectionReminderProgressApiTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["mail_progress"]["emailed"], 3)
 
-    def test_reminder_and_start_progress_do_not_overwrite_each_other(self) -> None:
-        mail_progress.write(
+    def test_a_second_reminder_is_refused_while_the_first_is_still_being_sent(self) -> None:
+        mail_runs.start(
+            kind=MailRunKind.election_reminder,
             scope=str(self.election.id),
+            actor="admin",
+            spec=election_email_spec(
+                subject_template=None, html_template=None, text_template=None, include_credentials=True, priority="low"
+            ),
+            recipients=[{"username": "voter0"}],
+        )
+
+        with patch("core.freeipa.user.FreeIPAUser.get", side_effect=self._get_user):
+            response = self.client.post(
+                reverse("api-election-send-mail-credentials", args=[self.election.id]),
+                data=json.dumps({}),
+                content_type="application/json",
+            )
+
+        self.assertEqual(response.status_code, 409)
+
+    def test_reminder_and_start_progress_do_not_overwrite_each_other(self) -> None:
+        mail_runs.start(
             kind=MailRunKind.election_start,
-            progress=MailRunProgress(state=MailRunState.done, total=999, processed=999, emailed=999),
+            scope=str(self.election.id),
+            actor="admin",
+            spec={},
+            recipients=[{"username": "someone"}],
         )
 
         self._send({})
 
-        start = mail_progress.read(scope=str(self.election.id), kind=MailRunKind.election_start)
-        reminder = mail_progress.read(scope=str(self.election.id), kind=MailRunKind.election_reminder)
-        self.assertEqual(start.emailed, 999)
+        start = mail_runs.read(scope=str(self.election.id), kind=MailRunKind.election_start)
+        reminder = mail_runs.read(scope=str(self.election.id), kind=MailRunKind.election_reminder)
+        self.assertEqual((start.state, start.total), ("running", 1))
         self.assertEqual(reminder.emailed, 3)
 
     def test_reminding_everyone_queues_at_low_priority_but_one_voter_at_high(self) -> None:
@@ -287,7 +351,36 @@ class ElectionReminderProgressApiTests(TestCase):
 
         self.assertEqual(payload["message"], "Queued voting credential email for 1 recipient.")
         self.assertNotIn("mail_progress", payload)
-        self.assertIsNone(mail_progress.read(scope=str(self.election.id), kind=MailRunKind.election_reminder))
+        self.assertIsNone(mail_runs.read(scope=str(self.election.id), kind=MailRunKind.election_reminder))
+
+    def test_unreachable_voters_are_counted_against_the_same_total(self) -> None:
+        reachable = self._get_user("voter0")
+
+        with (
+            patch_freeipa_users(reachable),
+            patch("core.freeipa.user.FreeIPAUser.warm_user_cache"),
+            patch("core.mail_runner.send_voting_credential_email", autospec=True, return_value=None),
+        ):
+            mail_runs.start(
+                kind=MailRunKind.election_reminder,
+                scope=str(self.election.id),
+                actor="admin",
+                spec=election_email_spec(
+                    subject_template=None,
+                    html_template=None,
+                    text_template=None,
+                    include_credentials=True,
+                    priority="low",
+                ),
+                recipients=[{"username": f"voter{index}"} for index in range(3)],
+            )
+            process_mail_runs()
+
+        # The bar still counts every voter the operator set out to email.
+        self.assertEqual(
+            mail_runs.read(scope=str(self.election.id), kind=MailRunKind.election_reminder),
+            MailRunProgress(state="done", total=3, processed=3, emailed=1, skipped=2, failures=0),
+        )
 
     def test_unknown_progress_kind_is_rejected(self) -> None:
         with patch("core.freeipa.user.FreeIPAUser.get", side_effect=self._get_user):
@@ -296,84 +389,3 @@ class ElectionReminderProgressApiTests(TestCase):
             )
 
         self.assertEqual(response.status_code, 400)
-
-
-class ElectionMailDeliveryProgressTests(TestCase):
-    """The delivery loop reports progress once per batch it has persisted."""
-
-    def setUp(self) -> None:
-        super().setUp()
-        now = timezone.now()
-        self.election = Election.objects.create(
-            name="Batched delivery election",
-            description="",
-            url="",
-            start_datetime=now,
-            end_datetime=now + datetime.timedelta(days=1),
-            number_of_seats=1,
-            status=Election.Status.open,
-            voting_email_subject="Hello {{ username }}",
-            voting_email_html="<p>Hi {{ username }}</p>",
-            voting_email_text="Hi {{ username }}",
-        )
-
-    def test_progress_is_reported_once_per_persisted_batch(self) -> None:
-        recipient_count = mail_delivery.MAIL_BATCH_SIZE + 2
-        recipients = [
-            elections_services.ElectionEmailRecipient(
-                username=f"voter{index}",
-                email=f"voter{index}@example.com",
-                credential_public_id=f"cred-{index}",
-            )
-            for index in range(recipient_count)
-        ]
-        reports: list[mail_delivery.MailDelivery] = []
-
-        with patch(
-            "core.elections_services.send_voting_credential_email",
-            autospec=True,
-            return_value=None,
-        ):
-            delivery = elections_services.deliver_election_emails(
-                election=self.election,
-                recipients=recipients,
-                on_progress=reports.append,
-            )
-
-        self.assertEqual(len(reports), 2)
-        self.assertEqual(reports[0].processed, mail_delivery.MAIL_BATCH_SIZE)
-        self.assertEqual(reports[-1].processed, recipient_count)
-        self.assertEqual(delivery.total, recipient_count)
-        self.assertEqual(delivery.emailed, recipient_count)
-        self.assertEqual(delivery.failures, 0)
-
-    def test_unreachable_voters_are_counted_against_the_same_total(self) -> None:
-        credentials = [
-            VotingCredential.objects.create(
-                election=self.election,
-                public_id=VotingCredential.generate_public_id(),
-                freeipa_username=f"voter{index}",
-                weight=1,
-            )
-            for index in range(3)
-        ]
-        reachable = FreeIPAUser(
-            "voter0",
-            {"uid": ["voter0"], "memberof_group": [], "mail": ["voter0@example.com"]},
-        )
-
-        with (
-            patch_freeipa_users(reachable),
-            patch("core.freeipa.user.FreeIPAUser.warm_user_cache"),
-            patch("core.elections_services.send_voting_credential_email", autospec=True, return_value=None),
-        ):
-            delivery = elections_services.deliver_start_credential_emails(
-                election=self.election,
-                credentials=credentials,
-            )
-
-        # The bar still counts every voter the operator set out to email.
-        self.assertEqual(delivery.total, 3)
-        self.assertEqual(delivery.processed, 3)
-        self.assertEqual(delivery.emailed, 1)
-        self.assertEqual(delivery.skipped, 2)

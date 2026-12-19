@@ -51,15 +51,11 @@
 {% block content %}
   {% comment %}
     One Vue app renders the summary and teleports the actions card body, the wide sections and,
-    for election managers, the interrupted-start warning and the voter lists. Everything follows
+    for election managers, the voter lists. Everything follows
     the election API's status, so lifecycle actions update the page in place: nothing here may
     depend on the status. Only election managers get the management URLs.
     The public artifact routes redirect to the stored files once the tally has written them.
   {% endcomment %}
-  {% if can_manage_elections %}
-    <div data-election-detail-interrupted-start></div>
-  {% endif %}
-
   <div class="row">
     <div class="col-lg-8">
       <div
@@ -80,7 +76,6 @@
           data-election-start-preview-api-url="{% url 'api-election-start-preview' election.id %}"
           data-election-start-progress-api-url="{% url 'api-election-mail-progress' election.id %}?kind=start"
           data-election-auto-start-api-url="{% url 'api-election-auto-start' election.id %}"
-          data-election-complete-start-api-url="{% url 'api-election-complete-start' election.id %}"
           data-election-reminder-progress-api-url="{% url 'api-election-mail-progress' election.id %}?kind=reminder"
           data-election-eligible-voters-api-url="{% url 'api-election-detail-eligible-voters' election.id %}"
           data-election-ineligible-voters-api-url="{% url 'api-election-detail-ineligible-voters' election.id %}"

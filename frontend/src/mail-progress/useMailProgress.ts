@@ -5,11 +5,9 @@ import type { MailProgress, MailProgressResponse } from "./types";
 
 const POLL_INTERVAL_MS = 1000;
 const MAX_BACKOFF_MS = 30_000;
-// With the backoff above, nine failures in a row span about 2.5 minutes, longer than the 2 minutes
-// after which the server itself reports an abandoned run as stalled (PROGRESS_STALE_SECONDS in
-// core/mail_progress.py).
+// With the backoff above, nine failures in a row span about 2.5 minutes of an unreachable server.
 const MAX_CONSECUTIVE_FAILURES = 9;
-const LOST_CONTACT_MESSAGE = "Lost contact with the server. The delivery may still be running; check the sent emails before retrying.";
+const LOST_CONTACT_MESSAGE = "Lost contact with the server. The delivery carries on regardless; reopen this page to follow it.";
 
 export interface MailProgressTracker {
   progress: Ref<MailProgress | null>;
@@ -43,7 +41,7 @@ export function useMailProgress(progressApiUrl: string, onExpired: () => void): 
   });
 
   const finished = computed(() => progress.value !== null && progress.value.state !== "running");
-  const failed = computed(() => progress.value !== null && (progress.value.state === "failed" || progress.value.state === "stalled"));
+  const failed = computed(() => progress.value !== null && progress.value.state === "stalled");
 
   let consecutiveFailures = 0;
 

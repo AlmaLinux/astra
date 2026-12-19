@@ -119,17 +119,6 @@ def _serialize_election_detail_page_payload(
     if can_manage_elections:
         payload["auto_start_enabled"] = election.auto_start_enabled
         payload["auto_end_enabled"] = election.auto_end_enabled
-        # A start that stopped half way leaves voters unemailed, or the election
-        # unrecorded and unannounced; surface that rather than letting it pass silently.
-        interrupted_start = None
-        if election.status == Election.Status.open:
-            state = elections_services.interrupted_start(election=election)
-            if state.is_interrupted:
-                interrupted_start = {
-                    "missing_email_count": state.missing_email_count,
-                    "start_recorded": state.start_recorded,
-                }
-        payload["interrupted_start"] = interrupted_start
     return payload
 
 

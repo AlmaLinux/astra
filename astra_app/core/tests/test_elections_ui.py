@@ -180,18 +180,12 @@ class ElectionsDetailShellTests(TestCase):
         )
         admin = FreeIPAUser("admin", {"uid": ["admin"], "memberof_group": []})
 
-        with (
-            patch_freeipa_users(admin),
-            patch("core.views_elections.detail.elections_services.interrupted_start") as interrupted_start,
-        ):
+        with patch_freeipa_users(admin):
             resp = self.client.get(reverse("election-detail", args=[election.id]))
 
         self.assertEqual(resp.status_code, 200)
-        interrupted_start.assert_not_called()
         # Every section the election can reach once started is already wired up on the draft's page.
         self.assertContains(resp, reverse("api-election-send-mail-credentials", args=[election.id]))
-        self.assertContains(resp, reverse("api-election-complete-start", args=[election.id]))
         self.assertContains(resp, "core/vendor/codemirror/codemirror.min.js")
         self.assertContains(resp, "core/js/templated_email.js")
         self.assertNotContains(resp, "data-election-status")
-        self.assertNotContains(resp, "data-election-interrupted-start-root")

@@ -2,7 +2,7 @@ import datetime
 import json
 import logging
 import secrets
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from urllib.parse import quote
 
@@ -17,6 +17,7 @@ from django.urls import reverse
 from django.utils import timezone
 from post_office.models import Email, EmailTemplate
 
+from core import mail_runs
 from core import signals as astra_signals
 from core.election_nominators import parse_nominator_identifier
 from core.elections_eligibility import (
@@ -35,7 +36,7 @@ from core.email_context import (
 from core.forms_elections import EXCLUSION_GROUP_CAP_ERROR, is_self_nomination
 from core.freeipa.user import DegradedFreeIPAUser, FreeIPAUser
 from core.logging_extras import current_exception_log_fields
-from core.mail_delivery import MailDelivery, deliver_in_batches
+from core.mail_runs import MailRunProgress
 from core.models import (
     AuditLogEntry,
     Ballot,
@@ -43,6 +44,7 @@ from core.models import (
     Election,
     ExclusionGroup,
     ExclusionGroupCandidate,
+    MailRunKind,
     Organization,
     VotingCredential,
 )
@@ -1168,12 +1170,14 @@ def _start_validation_reasons(
 
 
 @transaction.atomic
-def open_election_for_start(*, election_id: int, scheduled: bool = True) -> ElectionStartOpenResult:
+def open_election_for_start(*, election_id: int, scheduled: bool = True, actor: str = "") -> ElectionStartOpenResult:
     """Validate a draft election, issue its voting credentials and open it.
 
-    Credential emails are deliberately *not* queued here: delivery takes one
-    rendered email per voter and must run outside this transaction so that
-    ``complete_election_start`` can report progress to concurrent readers.
+    Credential emails are deliberately *not* rendered here: that takes one
+    email per voter. Instead the transaction records a mail run with every
+    voter in it, so a start can never open the election without owing its
+    emails; the runner delivers them and then records the start
+    (``record_election_started``) exactly once.
     """
     election = Election.objects.select_for_update().get(pk=election_id)
     now = timezone.now()
@@ -1251,6 +1255,30 @@ def open_election_for_start(*, election_id: int, scheduled: bool = True) -> Elec
     election.status = Election.Status.open
     election.auto_start_enabled = False
     election.save(update_fields=["status", "auto_start_enabled", "updated_at"])
+
+    # The snapshot is what the election was configured with; without one the default template applies.
+    use_snapshot = bool(
+        election.voting_email_subject.strip()
+        or election.voting_email_html.strip()
+        or election.voting_email_text.strip()
+    )
+    mail_runs.start(
+        kind=MailRunKind.election_start,
+        scope=str(election.id),
+        actor=actor,
+        spec={
+            **election_email_spec(
+                subject_template=election.voting_email_subject if use_snapshot else None,
+                html_template=election.voting_email_html if use_snapshot else None,
+                text_template=election.voting_email_text if use_snapshot else None,
+                include_credentials=True,
+                priority="high",
+            ),
+            "scheduled": scheduled,
+            "opened_at": now.isoformat(),
+        },
+        recipients=[{"username": credential.freeipa_username} for credential in credentials],
+    )
     return ElectionStartOpenResult(status="opened", credential_count=len(credentials), opened_at=now)
 
 
@@ -1313,133 +1341,25 @@ def resolve_election_email_recipients(
     return recipients, skipped
 
 
-def deliver_election_emails(
+def election_email_spec(
     *,
-    election: Election,
-    recipients: Sequence[ElectionEmailRecipient],
-    subject_template: str | None = None,
-    html_template: str | None = None,
-    text_template: str | None = None,
-    include_credentials: bool = True,
-    priority: MailPriority = "high",
-    skipped: int = 0,
-    on_progress: Callable[[MailDelivery], None] | None = None,
-) -> MailDelivery:
-    """Render and queue one personalized election email per recipient."""
+    subject_template: str | None,
+    html_template: str | None,
+    text_template: str | None,
+    include_credentials: bool,
+    priority: MailPriority,
+) -> dict[str, object]:
+    """What the mail runner needs to render an election run's emails (see ``core.mail_runner``).
 
-    def prepare(recipient: ElectionEmailRecipient) -> Email | None:
-        return send_voting_credential_email(
-            election=election,
-            username=recipient.username,
-            email=recipient.email,
-            credential_public_id=recipient.credential_public_id if include_credentials else "",
-            tz_name=recipient.tz_name,
-            user=recipient.user,
-            subject_template=subject_template,
-            html_template=html_template,
-            text_template=text_template,
-            include_credentials=include_credentials,
-            priority=priority,
-            commit=False,
-        )
-
-    return deliver_in_batches(
-        items=recipients,
-        prepare=prepare,
-        skipped=skipped,
-        on_progress=on_progress,
-    )
-
-
-@dataclass(frozen=True, slots=True)
-class InterruptedStart:
-    """What an election start still owes after the run that should have done it.
-
-    A start issues credentials, emails every voter, then records and announces
-    itself. Anything that kills the process part way leaves one or both of the
-    last two steps undone.
+    A template of None means the default credential template.
     """
-
-    credential_count: int
-    emailed_count: int
-    start_recorded: bool
-
-    @property
-    def missing_email_count(self) -> int:
-        return max(self.credential_count - self.emailed_count, 0)
-
-    @property
-    def is_interrupted(self) -> bool:
-        return self.missing_email_count > 0 or not self.start_recorded
-
-
-def credential_emails_queued_for(*, election: Election) -> Q:
-    """Match every credential email queued for this election."""
-    return Q(context__election_id=election.id)
-
-
-def interrupted_start(*, election: Election) -> InterruptedStart:
-    """Report what this election's start still owes.
-
-    Cheap enough to compute on a page render: it compares the issued credentials
-    against the distinct recipients already emailed, without resolving anyone
-    through FreeIPA. Repeat sends to the same voter are not double counted, so a
-    reminder run can never mask a start that stopped half way.
-    """
-    credential_count = (
-        VotingCredential.objects.filter(election=election)
-        .exclude(freeipa_username__isnull=True)
-        .exclude(freeipa_username="")
-        .count()
-    )
-    emailed_count = (
-        Email.objects.filter(credential_emails_queued_for(election=election))
-        .values("to")
-        .distinct()
-        .count()
-    )
-    start_recorded = AuditLogEntry.objects.filter(election=election, event_type="election_started").exists()
-    return InterruptedStart(
-        credential_count=credential_count,
-        emailed_count=emailed_count,
-        start_recorded=start_recorded,
-    )
-
-
-def unemailed_credential_recipients(
-    *,
-    election: Election,
-) -> tuple[list[ElectionEmailRecipient], int]:
-    """Resolve only the voters whose credential email was never queued.
-
-    Matches on the username recorded with each queued email, falling back to the
-    address for emails queued before that was recorded.
-    """
-    queued = Email.objects.filter(credential_emails_queued_for(election=election)).values_list("context", "to")
-    emailed_usernames: set[str] = set()
-    emailed_addresses: set[str] = set()
-    for context, recipients in queued:
-        username = str((context or {}).get("username") or "").strip()
-        if username:
-            emailed_usernames.add(username.lower())
-        emailed_addresses.update(str(address).strip().lower() for address in (recipients or []) if address)
-
-    credentials = list(
-        VotingCredential.objects.filter(election=election)
-        .exclude(freeipa_username__isnull=True)
-        .exclude(freeipa_username="")
-        .only("public_id", "freeipa_username")
-    )
-    pending = [
-        credential
-        for credential in credentials
-        if credential.freeipa_username.lower() not in emailed_usernames
-    ]
-
-    recipients, skipped = resolve_election_email_recipients(targets=pending)
-    return [
-        recipient for recipient in recipients if recipient.email.strip().lower() not in emailed_addresses
-    ], skipped
+    return {
+        "subject_template": subject_template,
+        "html_template": html_template,
+        "text_template": text_template,
+        "include_credentials": include_credentials,
+        "priority": priority,
+    }
 
 
 def resolve_election_email_template(*, election: Election) -> tuple[str, str, str]:
@@ -1477,120 +1397,19 @@ def resolve_election_email_template(*, election: Election) -> tuple[str, str, st
     return ("", "", "")
 
 
-def complete_interrupted_start(
-    *,
-    election: Election,
-    actor: str = "",
-    on_progress: Callable[[MailDelivery], None] | None = None,
-) -> MailDelivery:
-    """Finish a start that stopped part way, without repeating any of its work.
-
-    Emails only the voters who were missed, then records and announces the start
-    if the interrupted run never got that far. Safe to run again: a start that is
-    already complete delivers nothing and records nothing.
-    """
-    recipients, skipped = unemailed_credential_recipients(election=election)
-    subject, html, text = resolve_election_email_template(election=election)
-    delivery = deliver_election_emails(
-        election=election,
-        recipients=recipients,
-        subject_template=subject,
-        html_template=html,
-        text_template=text,
-        skipped=skipped,
-        on_progress=on_progress,
-    )
-
-    state = interrupted_start(election=election)
-    if not state.start_recorded:
-        # Nothing announced this election when it opened, so announce it now and
-        # report the electorate as a whole rather than just this repair run.
-        record_election_started(
-            election=election,
-            delivery=MailDelivery(
-                total=state.credential_count,
-                processed=state.credential_count,
-                emailed=state.emailed_count,
-                skipped=delivery.skipped,
-                failures=delivery.failures,
-            ),
-            scheduled=False,
-            opened_at=election.start_datetime,
-            actor=actor,
-            recovered=True,
-        )
-    return delivery
-
-
-def deliver_start_credential_emails(
-    *,
-    election: Election,
-    credentials: Sequence[VotingCredential],
-    on_progress: Callable[[MailDelivery], None] | None = None,
-) -> MailDelivery:
-    """Queue one voting credential email per issued credential."""
-    recipients, skipped = resolve_election_email_recipients(targets=credentials)
-    use_snapshot = bool(
-        election.voting_email_subject.strip()
-        or election.voting_email_html.strip()
-        or election.voting_email_text.strip()
-    )
-    return deliver_election_emails(
-        election=election,
-        recipients=recipients,
-        subject_template=election.voting_email_subject if use_snapshot else None,
-        html_template=election.voting_email_html if use_snapshot else None,
-        text_template=election.voting_email_text if use_snapshot else None,
-        skipped=skipped,
-        on_progress=on_progress,
-    )
-
-
-def complete_election_start(
-    *,
-    election_id: int,
-    scheduled: bool,
-    opened_at: datetime.datetime,
-    actor: str = "",
-    on_progress: Callable[[MailDelivery], None] | None = None,
-) -> MailDelivery:
-    """Deliver credential emails for a just-opened election and record the start.
-
-    Runs outside the opening transaction so delivery progress is visible to
-    other requests while it is still going.
-    """
-    election = Election.objects.get(pk=election_id)
-    credentials = list(VotingCredential.objects.filter(election=election).only("public_id", "freeipa_username"))
-    delivery = deliver_start_credential_emails(
-        election=election,
-        credentials=credentials,
-        on_progress=on_progress,
-    )
-
-    record_election_started(
-        election=election,
-        delivery=delivery,
-        scheduled=scheduled,
-        opened_at=opened_at,
-        actor=actor,
-    )
-    return delivery
-
-
 def record_election_started(
     *,
     election: Election,
-    delivery: MailDelivery,
+    delivery: MailRunProgress,
     scheduled: bool,
     opened_at: datetime.datetime,
     actor: str = "",
-    recovered: bool = False,
 ) -> None:
     """Write the public ``election_started`` entry and announce the open election.
 
-    The attestation and the ``election_opened`` signal hang off this entry, so an
-    election whose start was interrupted before this ran is neither audited nor
-    announced until it is recorded.
+    The attestation and the ``election_opened`` signal hang off this entry. The
+    mail runner calls this in the transaction that finishes the start run, so it
+    happens once, and only after every voter has been handled.
     """
     payload: dict[str, object] = {
         "eligible_voters": delivery.total,
@@ -1607,9 +1426,6 @@ def record_election_started(
         "scheduled_for": election.start_datetime.isoformat() if scheduled else None,
         "transitioned_at": opened_at.isoformat(),
     }
-    if recovered:
-        # The audit log must not imply this was recorded as the start happened.
-        payload["recovered"] = True
 
     with transaction.atomic():
         audit_entry = AuditLogEntry.objects.create(
@@ -1629,26 +1445,19 @@ def record_election_started(
 
 
 def start_scheduled_election(*, election_id: int, scheduled: bool = True) -> dict[str, int | str]:
-    """Open one due opted-in draft election and queue its credential email."""
-    opened = open_election_for_start(election_id=election_id, scheduled=scheduled)
+    """Open one due opted-in draft election; the mail runner then emails its voters and records the start."""
+    opened = open_election_for_start(
+        election_id=election_id,
+        scheduled=scheduled,
+        actor="operations_hourly" if scheduled else "",
+    )
     if opened.status != "opened":
         result: dict[str, int | str] = {"status": opened.status}
         if opened.reasons:
             result["reason"] = "; ".join(opened.reasons)
         return result
 
-    delivery = complete_election_start(
-        election_id=election_id,
-        scheduled=scheduled,
-        opened_at=opened.opened_at,
-        actor="operations_hourly" if scheduled else "",
-    )
-    return {
-        "status": "started",
-        "emailed": delivery.emailed,
-        "skipped": delivery.skipped,
-        "failures": delivery.failures,
-    }
+    return {"status": "started", "recipients": opened.credential_count}
 
 
 def issue_credentials_at_start_transition_for_scheduled_election(*, election: Election) -> list[VotingCredential]:
