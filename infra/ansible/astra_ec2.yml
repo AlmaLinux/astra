@@ -112,15 +112,8 @@
         # Holds payment-details.txt for sponsorship invoices; created by hand so
         # bank details never pass through the repo or the app.
         - /etc/astra/invoices
+        # Caddy runs as root without DAC_OVERRIDE (see astra-caddy.service), so root must own it.
         - /var/lib/caddy
-
-    - name: Ensure Caddy data directory is writable by the container
-      ansible.builtin.file:
-        path: /var/lib/caddy
-        state: directory
-        owner: "1000"
-        group: "1000"
-        mode: "0755"
 
     - name: Install systemd unit for app
       ansible.builtin.copy:

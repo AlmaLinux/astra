@@ -42,6 +42,35 @@ Ansible installs podman and writes systemd units from `infra/systemd`:
 - `astra-app@.service` runs two app instances (ports `8001` + `8002`) with `sdnotify=container`.
 - `astra-caddy.service` runs Caddy and load-balances to `127.0.0.1:8001` and `127.0.0.1:8002`.
 
+### Container hardening
+
+Both units run podman as root (rootless is not planned) with `--cap-drop=ALL` (Caddy adds back
+`NET_BIND_SERVICE`), `--security-opt=no-new-privileges`, `--read-only`, `--pids-limit` and
+`--memory`/`--cpus` limits. The app image runs as the fixed uid 10001 and contains no compilers, git, node
+or test suite. Podman keeps `/tmp` writable as a tmpfs under `--read-only`; Caddy gets a tmpfs `/config`
+and writes `/data` (`/var/lib/caddy`) only. Memory caps are 2 GiB per app instance (observed peak: about
+650 MB) and 512 MiB for Caddy (observed: 174 MB); revisit them if the instance size changes.
+
+Host steps when moving an existing host to the hardened units and image (before the first deploy that
+has them, or the app can't read its mounts and Caddy can't write `/data`):
+
+```bash
+# The app runs as uid 10001 and reads these through bind mounts.
+sudo chown root:10001 /etc/astra/rekor-signing-key.pem && sudo chmod 0640 /etc/astra/rekor-signing-key.pem
+sudo chown root:10001 /etc/astra/invoices /etc/astra/invoices/payment-details.txt
+sudo chmod 0750 /etc/astra/invoices && sudo chmod 0640 /etc/astra/invoices/payment-details.txt
+# Caddy keeps root but drops DAC_OVERRIDE, so root must own its data directory (older Ansible
+# runs gave it to uid 1000).
+sudo chown -R root:root /var/lib/caddy
+sudo systemctl daemon-reload
+```
+
+The production units mount `payment-details.txt` directly instead of the `invoices/` directory; give
+whichever path the unit mounts the same owner and mode. Then restart (`astra-rolling-restart.sh`, and
+`sudo systemctl restart astra-caddy.service`). Check afterwards: `sudo podman exec astra-app-1 id -u`
+prints 10001, `sudo podman exec astra-app-1 python manage.py check` lists no `core.W002`, and
+`sudo podman logs astra-caddy` shows no permission errors.
+
 ## Edge limits (Caddy and gunicorn)
 
 Each app instance runs gunicorn's threaded worker (`gunicorn.conf.py`: 2 workers x 4 threads, so 16
@@ -131,6 +160,63 @@ sudo /usr/local/bin/astra-rolling-restart.sh
 
 Caddy only needs a restart when its unit or `CADDY_IMAGE` changes; Caddyfile changes reload in place.
 
+### Caddy image updates
+
+`CADDY_IMAGE` in `caddy.env` is pinned by digest (`docker.io/library/caddy:<version>@sha256:...`).
+`deploy-prod.sh` pulls it after the app restart and restarts Caddy only when the pulled image differs from
+the running one, so a deploy applies a bump. To bump: pick the new version, take the digest of the
+multi-arch index with `skopeo inspect --format '{{.Digest}}' docker://docker.io/library/caddy:<version>`,
+update `infra/systemd/caddy.env`, `caddy.env.example` and `caddy_image` in `infra/ansible/vars.example.yml`,
+set the same value in `/etc/astra/caddy.env` on the host (Ansible does it when `caddy_image` is passed), and
+run `deploy-prod.sh`.
+
+## Image signatures
+
+CI signs every pushed image digest with cosign (`.github/workflows/deploy.yml`), and podman on the host
+refuses to pull `ghcr.io/almalinux/astra` unless a valid signature exists, so a tampered or unbuilt
+image can't be deployed. It uses a key pair rather than keyless signing: podman's `policy.json` can only
+match a Fulcio identity by e-mail address, and a GitHub Actions identity is a workflow URL. cosign 3 has
+to be told to write the layout podman reads (a `sha256-<digest>.sig` tag); the workflow sets those flags.
+The whole chain (cosign 3 signing, `policy.json`, `registries.d`) was checked against a local registry
+with `skopeo copy`: the signed image copied, an unsigned one was rejected.
+
+One-time setup, in this order (the first publish after the workflow change fails at the signing step
+until the secrets exist, and a host with the policy rejects every unsigned image):
+
+1. Generate the key pair on a trusted machine: `cosign generate-key-pair` (set a password).
+2. Add the repository secrets `COSIGN_PRIVATE_KEY` (the contents of `cosign.key`) and `COSIGN_PASSWORD`.
+   Keep `cosign.key` out of the repo; commit `cosign.pub` as `infra/cosign.pub`.
+3. Let CI publish one image (the `sha256-<digest>.sig` tag appears next to it in GHCR).
+4. On the host, install the key and the policy. Keep the existing entries of `/etc/containers/policy.json`
+   (the Red Hat registries) and add one for the app image under `transports.docker`:
+
+   ```bash
+   sudo install -m 0644 infra/cosign.pub /etc/containers/astra-cosign.pub
+   sudo tee /etc/containers/registries.d/astra.yaml <<'EOF'
+   docker:
+     ghcr.io/almalinux/astra:
+       use-sigstore-attachments: true
+   EOF
+   ```
+
+   ```json
+   "ghcr.io/almalinux/astra": [
+     {
+       "type": "sigstoreSigned",
+       "keyPath": "/etc/containers/astra-cosign.pub",
+       "signedIdentity": {"type": "matchRepository"}
+     }
+   ]
+   ```
+
+5. `sudo podman pull ghcr.io/almalinux/astra:latest` must now succeed for a signed image, and
+   `sudo podman pull ghcr.io/almalinux/astra:<an older, unsigned tag>` must fail with "A signature was
+   required, but no signature exists". `deploy-prod.sh` and `deploy-prod-sha.sh` pull through podman, so they
+   are covered; so is the migration container and `astra-manage.sh`, which use the already pulled image.
+
+To rotate the key, generate a new pair, update the secrets and `/etc/containers/astra-cosign.pub`, and re-sign
+the image you want to keep (`cosign sign` with the same flags as the workflow) before pulling again.
+
 ## Sponsorship invoice payment details
 
 Sponsorship invoices print the bank/payment instructions from a plain-text file on the host, so they
@@ -157,7 +243,7 @@ purpose, expect one "changed" alert the next morning.
 
 Ansible installs the following scripts:
 
-- `/usr/local/bin/deploy-prod.sh` (pull the `APP_IMAGE` channel from `astra.env`, run migrations, restart app instances in order)
+- `/usr/local/bin/deploy-prod.sh` (pull the `APP_IMAGE` channel from `astra.env`, run migrations, restart app instances in order, then pull `CADDY_IMAGE` and restart Caddy if it changed)
 - `/usr/local/bin/rollback-prod.sh [--force]` (roll back to the previous digest stored in `/etc/astra/last_app_image`; see "Rollback and the database" below)
 - `/usr/local/bin/deploy-prod-sha.sh <sha256|sha256:hash|image@sha256:hash>` (deploy a specific digest)
 - `/usr/local/bin/astra-rolling-restart.sh` (restart `astra-app@1`, wait for `/readyz`, then `@2`; also run by the Ansible handler when `astra.env` changes, so Caddy is not restarted)
