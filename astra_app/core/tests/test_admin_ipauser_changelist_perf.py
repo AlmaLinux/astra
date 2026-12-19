@@ -7,45 +7,42 @@ from core.freeipa.user import FreeIPAUser
 from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 
 
-class _DummyUserFindClient:
-    def __init__(self, result: dict[str, object]) -> None:
-        self.result = result
-        self.calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
-
-    def user_find(self, *args: object, **kwargs: object) -> dict[str, object]:
-        self.calls.append((args, kwargs))
-        return self.result
-
-
-class AdminIPAUserChangelistPerformanceTests(TestCase):
-    def test_changelist_uses_server_side_user_find_without_loading_all_users(self) -> None:
+class AdminIPAUserChangelistTests(TestCase):
+    def _get(self, url: str, *, users: list[FreeIPAUser]) -> object:
         login_as_freeipa(self.client, "alice")
-
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
-        client = _DummyUserFindClient(
-            {
-                "result": [
-                    {
-                        "uid": ["bob"],
-                        "displayname": ["Bob Example"],
-                        "givenname": ["Bob"],
-                        "sn": ["Example"],
-                        "mail": ["bob@example.org"],
-                    }
-                ]
-            }
-        )
-
         with (
-            patch_freeipa_users(admin_user),
-            patch("core.admin.FreeIPAUser.get_client", return_value=client),
-            patch(
-                "core.admin.FreeIPAUser.all",
-                side_effect=AssertionError("admin changelist should not load the full FreeIPA directory"),
-            ),
+            patch_freeipa_users(admin_user, *users),
+            patch("core.admin.FreeIPAUser.all", return_value=users),
+            patch("core.admin.FreeIPAUser.get_client", side_effect=AssertionError("no per-page user_find")),
         ):
-            response = self.client.get(reverse("admin:auth_ipauser_changelist"))
+            return self.client.get(url)
 
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "bob")
-        self.assertEqual(len(client.calls), 1)
+    def _users(self, count: int) -> list[FreeIPAUser]:
+        return [
+            FreeIPAUser(f"user{i:03d}", {"uid": [f"user{i:03d}"], "mail": [f"user{i:03d}@example.org"]})
+            for i in range(count)
+        ]
+
+    def test_changelist_paginates_the_full_cached_listing(self) -> None:
+        users = self._users(150)
+
+        first = self._get(reverse("admin:auth_ipauser_changelist"), users=users)
+        second = self._get(f"{reverse('admin:auth_ipauser_changelist')}?p=2", users=users)
+
+        self.assertContains(first, "user000")
+        self.assertNotContains(first, "user149")
+        self.assertContains(first, "?p=2")
+        self.assertContains(second, "user149")
+        self.assertNotContains(second, "user000")
+
+    def test_changelist_search_filters_the_listing(self) -> None:
+        response = self._get(f"{reverse('admin:auth_ipauser_changelist')}?q=user042", users=self._users(150))
+
+        self.assertContains(response, "user042")
+        self.assertNotContains(response, "user041")
+
+    def test_out_of_range_page_does_not_crash(self) -> None:
+        response = self._get(f"{reverse('admin:auth_ipauser_changelist')}?p=100000", users=self._users(150))
+
+        self.assertEqual(response.status_code, 302)

@@ -17,7 +17,6 @@ from django.contrib.admin.utils import flatten_fieldsets, model_ngettext, unquot
 from django.contrib.auth.models import Group as DjangoGroup
 from django.contrib.auth.models import User as DjangoUser
 from django.contrib.contenttypes.models import ContentType
-from django.core.cache import cache
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.files.uploadedfile import InMemoryUploadedFile
 from django.db import IntegrityError, models, transaction
@@ -77,7 +76,6 @@ from core.freeipa.exceptions import FreeIPAOperationFailed
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
 from core.freeipa.utils import (
-    _directory_user_rows,
     _first_attr_ci,
     _get_attr_ci,
     _invalidate_agreement_cache,
@@ -1277,7 +1275,6 @@ class IPAUserAdmin(FreeIPAModelAdmin):
     readonly_fields = ("displayname", "fasstatusnote", "is_staff")
     change_form_template = "admin/core/ipauser/change_form.html"
     change_list_template = "admin/core/ipauser/change_list.html"
-    freeipa_directory_search_cache_ttl_seconds = 30
 
     @override
     def delete_model(self, request, obj) -> None:
@@ -1290,65 +1287,8 @@ class IPAUserAdmin(FreeIPAModelAdmin):
         # users through here; admins must see private profiles unredacted for the
         # rest of the request. The middleware clears the viewer when it ends.
         clear_current_viewer_username()
-
-        search_term = str(request.GET.get("q") or "").strip()
-        page_raw = str(request.GET.get("p") or "0").strip()
-        page_index = int(page_raw) if page_raw.isdigit() else 0
-        if page_index < 0:
-            page_index = 0
-
-        per_page = int(self.list_per_page)
-        if search_term:
-            fetch_limit = per_page
-        else:
-            fetch_limit = per_page * (page_index + 1)
-
-        cache_key = (
-            "admin_ipauser_changelist:"
-            f"q={search_term.lower()}"
-            f":p={page_index}"
-            f":pp={per_page}"
-            f":limit={fetch_limit}"
-        )
-
-        cached = cache.get(cache_key)
-        if isinstance(cached, list):
-            users = cached
-        else:
-            result = _with_freeipa_service_client_retry(
-                FreeIPAUser.get_client,
-                lambda client: client.user_find(
-                    a_criteria=search_term or None,
-                    o_all=True,
-                    o_no_members=False,
-                    o_sizelimit=fetch_limit,
-                    o_timelimit=0,
-                ),
-            )
-            raw_rows = result.get("result") if isinstance(result, dict) else []
-            users = [FreeIPAUser(username, row) for username, row in _directory_user_rows(raw_rows)]
-            cache.set(
-                cache_key,
-                users,
-                timeout=self.freeipa_directory_search_cache_ttl_seconds,
-            )
-
-        items = [self.model.from_freeipa(user) for user in users]
-        items.sort(key=lambda user: str(user.username).lower())
-
-        if not search_term and page_index > 0:
-            start = page_index * per_page
-            end = start + per_page
-            items = items[start:end]
-        elif search_term:
-            items = items[:per_page]
-
-        return _ListBackedQuerySet(self.model, items)
-
-    @override
-    def get_search_results(self, request, queryset, search_term):
-        # get_queryset already searched server-side (user_find criteria).
-        return queryset, False
+        # The cached full listing: Django paginates and searches it in memory.
+        return super().get_queryset(request)
 
     @override
     def changeform_view(self, request, object_id=None, form_url="", extra_context=None) -> Any:
