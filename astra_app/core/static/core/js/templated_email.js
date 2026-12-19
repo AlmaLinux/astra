@@ -771,16 +771,6 @@
     return compose.container.querySelector('[data-compose-preview="' + String(kind) + '"]');
   }
 
-  function supportsSrcdoc(iframe) {
-    // Some older browsers don't support srcdoc; keep a fallback so preview
-    // updates never break the rest of the widget.
-    try {
-      return iframe && ('srcdoc' in iframe);
-    } catch (_e) {
-      return false;
-    }
-  }
-
   function wrapHtmlForIframe(html) {
     var body = String(html || '');
 
@@ -806,7 +796,11 @@
   }
 
   function wrapTextForIframe(text) {
-    var body = String(text || '');
+    // Escaped: the text body is shown literally, as the Vue ComposeCard does.
+    var body = String(text || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
     return (
       '<!doctype html>' +
       '<html>' +
@@ -831,14 +825,7 @@
     }
     if (existing) return existing;
 
-    var iframe = null;
-    try {
-      iframe = document.createElement('iframe');
-    } catch (_e1) {
-      iframe = null;
-    }
-    if (!iframe) return null;
-
+    var iframe = document.createElement('iframe');
     iframe.setAttribute('data-compose-preview-iframe', '1');
     iframe.setAttribute('title', 'Rendered HTML preview');
     // Sandbox to prevent preview HTML from affecting the parent page.
@@ -868,30 +855,7 @@
     if (!box) return;
 
     var iframe = ensurePreviewIframe(box);
-    if (!iframe) {
-      // Last-resort fallback: preserve existing behavior.
-      box.innerHTML = html || '<span class="text-muted">No preview yet.</span>';
-      return;
-    }
-
-    var content = html || '<span class="text-muted">No preview yet.</span>';
-    var doc = wrapHtmlForIframe(content);
-
-    if (supportsSrcdoc(iframe)) {
-      iframe.srcdoc = doc;
-      return;
-    }
-
-    // Fallback for browsers without srcdoc.
-    try {
-      var w = iframe.contentWindow;
-      if (!w || !w.document) throw new Error('no document');
-      w.document.open();
-      w.document.write(doc);
-      w.document.close();
-    } catch (_e) {
-      box.innerHTML = content;
-    }
+    iframe.srcdoc = wrapHtmlForIframe(html || '<span class="text-muted">No preview yet.</span>');
   }
 
   function setPreviewText(compose, text) {
@@ -899,28 +863,7 @@
     if (!box) return;
 
     var iframe = ensurePreviewIframe(box);
-    if (!iframe) {
-      box.textContent = text || 'No preview yet.';
-      return;
-    }
-
-    var content = text || 'No preview yet.';
-    var doc = wrapTextForIframe(content);
-
-    if (supportsSrcdoc(iframe)) {
-      iframe.srcdoc = doc;
-      return;
-    }
-
-    try {
-      var w = iframe.contentWindow;
-      if (!w || !w.document) throw new Error('no document');
-      w.document.open();
-      w.document.write(doc);
-      w.document.close();
-    } catch (_e) {
-      box.textContent = content;
-    }
+    iframe.srcdoc = wrapTextForIframe(text || 'No preview yet.');
   }
 
   function getPreviewUrl(compose) {

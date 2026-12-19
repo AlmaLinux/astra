@@ -264,6 +264,37 @@ describe("templated email compose", () => {
     expect(document.querySelector<HTMLIFrameElement>('[data-compose-preview="text"] iframe')?.srcdoc).toContain("Rendered text");
   });
 
+  it("shows markup in the text preview literally instead of interpreting it", async () => {
+    vi.useFakeTimers();
+    document.body.innerHTML = `
+      <div class="templated-email-compose" data-templated-email-compose data-compose-preview-url="/elections/1/email/render-preview/">
+        <input name="subject" value="Subject">
+        <textarea name="html_content">HTML</textarea>
+        <textarea name="text_content">Text</textarea>
+        <div data-compose-preview="html"><iframe data-compose-preview-iframe="1"></iframe></div>
+        <div data-compose-preview="text"><iframe data-compose-preview-iframe="1"></iframe></div>
+      </div>
+    `;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ html: "<p>HTML</p>", text: "<b>x</b> & more" }),
+      }),
+    );
+
+    loadTemplatedEmailComposeScript();
+
+    document
+      .querySelector<HTMLTextAreaElement>('textarea[name="text_content"]')
+      ?.dispatchEvent(new Event("input", { bubbles: true }));
+    await vi.advanceTimersByTimeAsync(50);
+
+    const srcdoc = document.querySelector<HTMLIFrameElement>('[data-compose-preview="text"] iframe')?.srcdoc;
+    expect(srcdoc).toContain("&lt;b&gt;x&lt;/b&gt; &amp; more");
+    expect(srcdoc).not.toContain("<b>x</b>");
+  });
+
   it("highlights Django tags and comments as well as variables in both editors", () => {
     type Overlay = { token: (stream: unknown, state?: unknown) => string | null };
     type Stream = { pos: number; start: number; eol: () => boolean; current: () => string };
