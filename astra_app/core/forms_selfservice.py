@@ -22,7 +22,7 @@ from core.forms_security import (
 )
 from core.ipa_user_attrs import _split_list_field
 from core.models import AccountDeletionRequest, MembershipTerminationFeedback
-from core.views_utils import _normalize_str
+from core.text import normalize_str
 
 # GitHub username rules (close enough for validation UX)
 _GITHUB_USERNAME_RE = re.compile(r"^(?!-)(?!.*--)[A-Za-z0-9-]{1,39}(?<!-)$")
@@ -34,7 +34,7 @@ _GITLAB_USERNAME_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,253}[A-Za-z0-
 def _normalize_profile_handle(value: object, *, expected_host: str) -> str:
     """Normalize a profile input to a handle when a full URL is provided."""
 
-    raw = _normalize_str(value)
+    raw = normalize_str(value)
     if not raw:
         return ""
 
@@ -66,7 +66,7 @@ def normalize_locale_tag(value: object) -> str:
     accepting underscore inputs.
     """
 
-    v = _normalize_str(value)
+    v = normalize_str(value)
     if not v:
         return ""
 
@@ -125,7 +125,7 @@ def get_locale_options() -> list[str]:
     candidates: set[str] = set()
 
     def _add(raw: str):
-        v = _normalize_str(raw)
+        v = normalize_str(raw)
         if not v:
             return
         # Normalize common forms; strip encoding and modifiers for concise suggestions.
@@ -146,7 +146,7 @@ def get_locale_options() -> list[str]:
 def _is_valid_locale_code(value: str) -> bool:
     # Use Python's locale alias registry. This is not the same as "installed locales",
     # but it is an official reference source and avoids hardcoding.
-    v = _normalize_str(value)
+    v = normalize_str(value)
     if not v:
         return True
 
@@ -236,7 +236,7 @@ class FasProfileCleanMixin:
 
     def clean_fasTimezone(self) -> str:
         # Matches baseruserfas: Str("fastimezone?", maxlength=64)
-        value = _normalize_str(self.cleaned_data.get("fasTimezone"))
+        value = normalize_str(self.cleaned_data.get("fasTimezone"))
         if len(value) > 64:
             raise forms.ValidationError("Timezone must be at most 64 characters")
         if value and value not in _get_timezones():
@@ -259,7 +259,7 @@ class FasProfileCleanMixin:
 
     def clean_fasRHBZEmail(self) -> str:
         # Matches freeipa-fas userfas.check_fasuser_attr and baseruserfas normalizer strip
-        return _normalize_str(self.cleaned_data.get("fasRHBZEmail")).lower()
+        return normalize_str(self.cleaned_data.get("fasRHBZEmail")).lower()
 
     def clean_fasGPGKeyId(self) -> str:
         return self._validate_gpg_key_ids(self.cleaned_data.get("fasGPGKeyId", ""))
@@ -381,10 +381,10 @@ class ProfileForm(FasProfileCleanMixin, StyledForm):
                 # can run.
                 if name == "fasLocale":
                     return normalize_locale_tag(self.data.get(name))
-                return _normalize_str(self.data.get(name))
+                return normalize_str(self.data.get(name))
             if name == "fasLocale":
                 return normalize_locale_tag(self.initial.get(name))
-            return _normalize_str(self.initial.get(name))
+            return normalize_str(self.initial.get(name))
 
         def _choices(options: list[str], *, current: str) -> list[tuple[str, str]]:
             out: list[tuple[str, str]] = [("", "—")]
@@ -419,7 +419,7 @@ class EmailsForm(FasProfileCleanMixin, StyledForm):
     fasRHBZEmail = forms.EmailField(label="Red Hat Bugzilla Email", required=False, max_length=255)
 
     def clean_mail(self):
-        return _normalize_str(self.cleaned_data.get("mail")).lower()
+        return normalize_str(self.cleaned_data.get("mail")).lower()
 
 
 class PrivacySettingsForm(StyledForm):
@@ -450,7 +450,7 @@ class MembershipTerminationForm(StyledForm):
     )
 
     def clean_reason_text(self) -> str:
-        return _normalize_str(self.cleaned_data.get("reason_text"))
+        return normalize_str(self.cleaned_data.get("reason_text"))
 
 
 class AccountDeletionRequestForm(StyledForm):
@@ -474,7 +474,7 @@ class AccountDeletionRequestForm(StyledForm):
     )
 
     def clean_reason_text(self) -> str:
-        return _normalize_str(self.cleaned_data.get("reason_text"))
+        return normalize_str(self.cleaned_data.get("reason_text"))
 
 
 class KeysForm(FasProfileCleanMixin, StyledForm):
@@ -526,7 +526,7 @@ class OTPConfirmForm(StyledForm):
         self._secret = secret
 
     def clean_code(self) -> str:
-        code = _normalize_str(self.cleaned_data.get("code"))
+        code = normalize_str(self.cleaned_data.get("code"))
         if self._secret is None or not pyotp.TOTP(self._secret).verify(code, valid_window=1):
             raise forms.ValidationError("The code is wrong, please try again.")
         return code

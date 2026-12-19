@@ -28,8 +28,9 @@ from core.logging_extras import exception_log_fields
 from core.public_urls import build_public_absolute_url
 from core.rate_limit import allow_request, allow_validation_mail_to, request_client_ip
 from core.templated_email import queue_templated_email
+from core.text import normalize_str
 from core.views_auth import PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY
-from core.views_utils import _normalize_str, json_anonymous_only, json_error, json_methods_only, request_data
+from core.views_utils import json_anonymous_only, json_error, json_methods_only, request_data
 
 from .forms_registration import PasswordSetForm, RegistrationForm, ResendRegistrationEmailForm
 from .tokens import make_registration_activation_token, read_registration_activation_token
@@ -72,9 +73,9 @@ def _registration_freeipa_log_extra(
         "retry_outcome": retry_outcome,
     }
 
-    request_id = _normalize_str(request.META.get("HTTP_X_REQUEST_ID"))
+    request_id = normalize_str(request.META.get("HTTP_X_REQUEST_ID"))
     if not request_id:
-        request_id = _normalize_str(request.headers.get("X-Request-ID"))
+        request_id = normalize_str(request.headers.get("X-Request-ID"))
     if request_id:
         log_payload["request_id"] = request_id
 
@@ -165,9 +166,8 @@ def _send_registration_email(
     invitation_token: str | None = None,
 ) -> None:
     payload = {"u": username, "e": email}
-    normalized_invitation_token = _normalize_str(invitation_token)
-    if normalized_invitation_token:
-        payload["i"] = normalized_invitation_token
+    if invitation_token:
+        payload["i"] = invitation_token
     queue_templated_email(
         recipients=[email],
         sender=settings.DEFAULT_FROM_EMAIL,
@@ -191,7 +191,7 @@ def _send_registration_email(
 
 
 def _load_registration_invitation_token(request: HttpRequest) -> str:
-    invite_token = _normalize_str(request.GET.get("invite"))
+    invite_token = normalize_str(request.GET.get("invite"))
     invitation_token = ""
     if invite_token:
         invitation = load_account_invitation_from_token(invite_token)
@@ -199,7 +199,7 @@ def _load_registration_invitation_token(request: HttpRequest) -> str:
             request.session[PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY] = invite_token
             invitation_token = invite_token
     if not invitation_token:
-        session_invite_token = _normalize_str(request.session.get(PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY))
+        session_invite_token = normalize_str(request.session.get(PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY))
         if session_invite_token and load_account_invitation_from_token(session_invite_token) is not None:
             invitation_token = session_invite_token
     return invitation_token
@@ -240,7 +240,7 @@ def register_api(request: HttpRequest) -> HttpResponse:
             endpoint="register",
             limit=limit,
             window_seconds=window_seconds,
-            subject=_normalize_str(data.get("username")).lower() or _normalize_str(data.get("email")).lower(),
+            subject=normalize_str(data.get("username")).lower() or normalize_str(data.get("email")).lower(),
         )
         return form_errors_response(form, status=429)
 
@@ -249,7 +249,7 @@ def register_api(request: HttpRequest) -> HttpResponse:
         first_name = form.cleaned_data["first_name"].strip()
         last_name = form.cleaned_data["last_name"].strip()
         email = form.cleaned_data["email"]
-        invitation_token = _normalize_str(form.cleaned_data.get("invitation_token"))
+        invitation_token = form.cleaned_data["invitation_token"]
 
         common_name = f"{first_name} {last_name}".strip() or username
 
@@ -406,7 +406,7 @@ def register_api(request: HttpRequest) -> HttpResponse:
 @json_methods_only("GET", "POST")
 @json_anonymous_only
 def confirm_api(request: HttpRequest) -> HttpResponse:
-    username = _normalize_str(request.GET.get("username"))
+    username = normalize_str(request.GET.get("username"))
     if not username:
         return json_error("No username provided", status=400)
 
@@ -487,7 +487,7 @@ def confirm_api(request: HttpRequest) -> HttpResponse:
             return JsonResponse({"ok": True})
 
         invitation_token = None
-        pending_invitation_token = _normalize_str(request.session.get(PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY))
+        pending_invitation_token = normalize_str(request.session.get(PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY))
         if pending_invitation_token and load_account_invitation_from_token(pending_invitation_token) is not None:
             invitation_token = pending_invitation_token
         try:
@@ -514,7 +514,7 @@ def confirm_api(request: HttpRequest) -> HttpResponse:
 @json_methods_only("GET", "POST")
 @json_anonymous_only
 def activate_api(request: HttpRequest) -> HttpResponse:
-    token_string = _normalize_str(request.GET.get("token"))
+    token_string = normalize_str(request.GET.get("token"))
     if not token_string:
         return json_error("No token provided, please check your email validation link.", status=400)
 
@@ -525,9 +525,9 @@ def activate_api(request: HttpRequest) -> HttpResponse:
     except signing.BadSignature:
         return json_error("The token is invalid, please register again.", status=400)
 
-    username = _normalize_str(token.get("u"))
-    token_email = _normalize_str(token.get("e")).lower()
-    invitation_token = _normalize_str(token.get("i"))
+    username = normalize_str(token.get("u"))
+    token_email = normalize_str(token.get("e")).lower()
+    invitation_token = normalize_str(token.get("i"))
 
     # One valid link can be replayed endlessly, each time costing a stage-user lookup.
     cost_error = freeipa_cost_budget_error(
@@ -566,7 +566,7 @@ def activate_api(request: HttpRequest) -> HttpResponse:
             user_email = (raw[0] if raw else None)
         else:
             user_email = raw
-    if _normalize_str(user_email).lower() != token_email:
+    if normalize_str(user_email).lower() != token_email:
         logger.error(
             "Registration token email mismatch username=%s token_email=%s user_email=%s",
             username,
@@ -577,7 +577,7 @@ def activate_api(request: HttpRequest) -> HttpResponse:
 
     form = PasswordSetForm(
         request_data(request) if request.method == "POST" else None,
-        password_user=User(username=username, email=_normalize_str(user_email)),
+        password_user=User(username=username, email=normalize_str(user_email)),
     )
     if request.method == "GET":
         return JsonResponse({"username": username, "form": _serialize_registration_form(form=form)})

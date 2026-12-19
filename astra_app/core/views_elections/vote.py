@@ -22,6 +22,7 @@ from core.freeipa.user import DegradedFreeIPAUser, FreeIPAUser
 from core.logging_extras import current_exception_log_fields
 from core.models import Election, VotingCredential
 from core.rate_limit import allow_request
+from core.text import normalize_str
 from core.views_elections._helpers import (
     _get_active_election,
     _load_candidate_users,
@@ -49,12 +50,12 @@ def _vote_blocked(request) -> BlockedAction | None:
 
 def _parse_vote_payload(request, *, election: Election) -> tuple[str, list[int]]:
     data = request_data(request)
-    credential_public_id = str(data.get("credential_public_id") or "").strip()
+    credential_public_id = normalize_str(data.get("credential_public_id"))
     ranking_raw = data.get("ranking")
     if isinstance(ranking_raw, str):
         ranking_raw = ranking_raw.strip()
     if not ranking_raw:
-        ranking_raw = str(data.get("ranking_usernames") or "").strip()
+        ranking_raw = normalize_str(data.get("ranking_usernames"))
 
     if not credential_public_id:
         raise ValueError("credential_public_id is required")

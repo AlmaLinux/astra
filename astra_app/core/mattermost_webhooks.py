@@ -44,6 +44,7 @@ from core.public_urls import build_public_absolute_url
 from core.restricted_template_engine import restrict_engine
 from core.signal_receivers import connect_once, safe_receiver
 from core.signals import CANONICAL_SIGNALS
+from core.text import normalize_str
 
 logger = logging.getLogger("core.mattermost_webhooks")
 _URL_RE = re.compile(r"https?://\S+")
@@ -788,9 +789,9 @@ def _default_payload(event_key: str, kwargs: dict[str, object]) -> dict[str, obj
     elif event_key == "membership_self_terminated":
         text = "Membership self-terminated"
         actor = kwargs.get("actor") or "system"
-        disp_username = str(kwargs.get("username") or "").strip()
-        membership_type_code = str(kwargs.get("membership_type_code") or "").strip()
-        membership_type_name = str(kwargs.get("membership_type_name") or "").strip()
+        disp_username = str(kwargs.get("username") or "")
+        membership_type_code = str(kwargs.get("membership_type_code") or "")
+        membership_type_name = str(kwargs.get("membership_type_name") or "")
         fields = []
         if disp_username:
             fields.append({"title": "Username", "value": disp_username, "short": True})
@@ -812,9 +813,9 @@ def _default_payload(event_key: str, kwargs: dict[str, object]) -> dict[str, obj
     elif event_key in _ACCOUNT_DELETION_EVENTS:
         text = _ACCOUNT_DELETION_EVENT_TEXT.get(event_key, _event_title(event_key))
         actor = kwargs.get("actor") or "system"
-        request_id = str(kwargs.get("account_deletion_request_id") or "").strip()
-        disp_username = str(kwargs.get("username") or "").strip()
-        status = str(kwargs.get("account_deletion_status") or "").strip()
+        request_id = str(kwargs.get("account_deletion_request_id") or "")
+        disp_username = str(kwargs.get("username") or "")
+        status = str(kwargs.get("account_deletion_status") or "")
         manual_review_required = kwargs.get("account_deletion_manual_review_required")
         blocker_codes = kwargs.get("account_deletion_blocker_codes") or []
         fields = []
@@ -839,8 +840,8 @@ def _default_payload(event_key: str, kwargs: dict[str, object]) -> dict[str, obj
             else "Organization country changed"
         )
         fields = _organization_fields(kwargs)
-        old_country = str(kwargs.get("old_country") or "").strip()
-        new_country = str(kwargs.get("new_country") or "").strip()
+        old_country = str(kwargs.get("old_country") or "")
+        new_country = str(kwargs.get("new_country") or "")
         if old_country:
             fields.append({"title": "Old country", "value": old_country, "short": True})
         if new_country:
@@ -852,9 +853,9 @@ def _default_payload(event_key: str, kwargs: dict[str, object]) -> dict[str, obj
             else "User country changed"
         )
         actor = kwargs.get("actor") or "system"
-        disp_username = str(kwargs.get("username") or "").strip()
-        old_country = str(kwargs.get("old_country") or "").strip()
-        new_country = str(kwargs.get("new_country") or "").strip()
+        disp_username = str(kwargs.get("username") or "")
+        old_country = str(kwargs.get("old_country") or "")
+        new_country = str(kwargs.get("new_country") or "")
         fields = []
         if disp_username:
             fields.append({"title": "Username", "value": disp_username, "short": True})
@@ -877,11 +878,11 @@ def _default_payload(event_key: str, kwargs: dict[str, object]) -> dict[str, obj
         if account_invitation is not None and account_invitation.email:
             title = f"Account invitation {account_invitation.email}"
     elif event_key == "membership_self_terminated":
-        membership_type_name = str(kwargs.get("membership_type_name") or "").strip()
+        membership_type_name = str(kwargs.get("membership_type_name") or "")
         if membership_type_name:
             title = f"Membership {membership_type_name}"
     elif event_key in _ACCOUNT_DELETION_EVENTS:
-        request_id = str(kwargs.get("account_deletion_request_id") or "").strip()
+        request_id = str(kwargs.get("account_deletion_request_id") or "")
         if request_id:
             title = f"Deletion request {request_id}"
     elif event_key in _SPONSORSHIP_EXPIRY_EVENTS:
@@ -975,7 +976,7 @@ def _extract_tallied_winner_usernames(tally_result: object) -> list[str]:
 
         if isinstance(item, dict):
             for key in ("freeipa_username", "username", "name"):
-                candidate_name = str(item.get(key) or "").strip()
+                candidate_name = normalize_str(item.get(key))
                 if candidate_name:
                     winners.append(candidate_name)
                     break
@@ -1283,13 +1284,11 @@ def _apply_default_identity(payload: dict[str, object]) -> dict[str, object]:
     outbound_payload = dict(payload)
 
     default_username = settings.MATTERMOST_WEBHOOK_DEFAULT_USERNAME
-    current_username = str(outbound_payload.get("username") or "").strip()
-    if default_username and not current_username:
+    if default_username and not normalize_str(outbound_payload.get("username")):
         outbound_payload["username"] = default_username
 
-    current_icon = str(outbound_payload.get("icon_url") or "").strip()
     default_icon = _default_icon_url()
-    if default_icon and not current_icon:
+    if default_icon and not normalize_str(outbound_payload.get("icon_url")):
         outbound_payload["icon_url"] = default_icon
 
     return outbound_payload

@@ -6,7 +6,7 @@ import requests
 from django.conf import settings
 from django.core.cache import cache
 
-from core.views_utils import _normalize_str
+from core.text import normalize_str
 
 logger = logging.getLogger(__name__)
 
@@ -59,7 +59,7 @@ def decompose_full_address_with_photon(
     *,
     timeout_seconds: int | None = None,
 ) -> dict[str, str]:
-    query = _normalize_str(full_address)
+    query = normalize_str(full_address)
     if not query:
         return {}
 

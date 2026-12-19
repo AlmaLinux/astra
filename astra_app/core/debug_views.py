@@ -11,7 +11,7 @@ from core import signals as astra_signals
 from core.cache_tools import inspect_default_cache
 from core.elections_meek import tally_meek
 from core.elections_sankey import build_sankey_flows
-from core.views_utils import _normalize_str
+from core.text import normalize_str
 
 
 @require_GET
@@ -22,15 +22,15 @@ def cache_debug_view(request):
     This runs inside the live Django process, so it can see LocMemCache keys.
     """
 
-    max_chars = _normalize_str(request.GET.get("max_chars", "4000"))
+    max_chars = normalize_str(request.GET.get("max_chars", "4000"))
     try:
         max_chars_i = int(max_chars)
     except ValueError:
         max_chars_i = 4000
     max_chars_i = max(0, min(max_chars_i, 50000))
 
-    prefix = _normalize_str(request.GET.get("prefix")) or None
-    key = _normalize_str(request.GET.get("key")) or None
+    prefix = normalize_str(request.GET.get("prefix")) or None
+    key = normalize_str(request.GET.get("key")) or None
 
     payload: dict[str, Any] = inspect_default_cache(prefix=prefix, key=key, max_chars=max_chars_i)
 
@@ -57,13 +57,13 @@ def _wikipedia_example() -> tuple[int, list[dict[str, object]], list[dict[str, o
         {"weight": 3, "ranking": [16, 14, 15]},
     ]
     votes_cast = sum(int(ballot.get("weight") or 0) for ballot in ballots)
-    candidate_name_by_id = {int(c["id"]): str(c.get("name") or "").strip() for c in candidates}
+    candidate_name_by_id = {int(c["id"]): normalize_str(c.get("name")) for c in candidates}
     return 3, candidates, ballots, votes_cast, candidate_name_by_id, []
 
 @require_GET
 @user_passes_test(lambda u: bool(u.is_superuser), login_url="/admin/login/")
 def sankey_debug_view(request: HttpRequest) -> HttpResponse:
-    example = _normalize_str(request.GET.get("example") or "wikipedia") or "wikipedia"
+    example = normalize_str(request.GET.get("example") or "wikipedia") or "wikipedia"
     if example != "wikipedia":
         return HttpResponseBadRequest("Unknown sankey example")
 
@@ -83,8 +83,8 @@ def sankey_debug_view(request: HttpRequest) -> HttpResponse:
             if not isinstance(round_data, dict):
                 continue
             round_label = f"Tally round {idx}"
-            summary_text = str(round_data.get("summary_text") or "").strip()
-            audit_text = str(round_data.get("audit_text") or "").strip()
+            summary_text = normalize_str(round_data.get("summary_text"))
+            audit_text = normalize_str(round_data.get("audit_text"))
 
             retained_totals_obj = round_data.get("retained_totals")
             retention_factors_obj = round_data.get("retention_factors")
@@ -189,7 +189,7 @@ def signals_log_debug_view(request: HttpRequest) -> HttpResponse:
 def signals_send_debug_view(request: HttpRequest) -> JsonResponse:
     """Manually dispatch a debug signal by canonical event key."""
 
-    event_key = _normalize_str(request.POST.get("event_key"))
+    event_key = normalize_str(request.POST.get("event_key"))
     signal = astra_signals.CANONICAL_SIGNALS.get(event_key)
     if signal is None:
         return JsonResponse(
@@ -198,7 +198,7 @@ def signals_send_debug_view(request: HttpRequest) -> JsonResponse:
         )
 
     extra_kwargs: dict[str, Any] = {}
-    kwargs_json_raw = (request.POST.get("kwargs_json") or "").strip()
+    kwargs_json_raw = normalize_str(request.POST.get("kwargs_json"))
     if kwargs_json_raw:
         try:
             parsed = json.loads(kwargs_json_raw)

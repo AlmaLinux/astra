@@ -9,6 +9,7 @@ from django.utils import timezone
 from core import signals as astra_signals
 from core.models import AccountInvitation, AccountInvitationSend
 from core.signals import send_on_commit
+from core.text import normalize_str
 
 
 def load_account_invitation_from_token(invitation_token: str) -> AccountInvitation | None:
@@ -19,7 +20,7 @@ def load_account_invitation_from_token(invitation_token: str) -> AccountInvitati
     Links expire ACCOUNT_INVITATION_TOKEN_TTL_SECONDS after the last queued send
     (or after creation, if none was recorded), so a resend renews them.
     """
-    normalized_token = str(invitation_token or "").strip()
+    normalized_token = normalize_str(invitation_token)
     if not normalized_token:
         return None
 

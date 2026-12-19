@@ -22,7 +22,7 @@ from core.forms_security import (
     make_password_field,
 )
 from core.freeipa.user import FreeIPAUser
-from core.views_utils import _normalize_str
+from core.text import normalize_str
 
 logger = logging.getLogger(__name__)
 
@@ -71,7 +71,7 @@ class FreeIPAAuthenticationForm(_StyledFormMixin, AuthenticationForm):
         if rate_limit_error is not None:
             raise forms.ValidationError(rate_limit_error[1], code=RATE_LIMITED_ERROR_CODE)
 
-        otp = _normalize_str(self.cleaned_data.get("otp"))
+        otp = normalize_str(self.cleaned_data.get("otp"))
         if otp:
             # One request must cost exactly one FreeIPA password check, so decide up front whether
             # the OTP belongs on the password. A failed lookup is treated as "has tokens" (fail closed).
@@ -135,7 +135,7 @@ class PasswordResetRequestForm(StyledForm):
     )
 
     def clean_username_or_email(self) -> str:
-        return _normalize_str(self.cleaned_data.get("username_or_email"))
+        return normalize_str(self.cleaned_data.get("username_or_email"))
 
 
 class PasswordResetSetForm(PasswordConfirmationMixin, StyledForm):

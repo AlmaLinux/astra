@@ -5,13 +5,13 @@ from django.urls import reverse
 
 from core.models import Organization
 from core.public_urls import build_public_absolute_url
+from core.text import normalize_str
 from core.tokens import (
     make_organization_claim_token as _make_organization_claim_token_payload,
 )
 from core.tokens import (
     read_organization_claim_token as _read_organization_claim_token_payload,
 )
-from core.views_utils import _normalize_str
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,11 +37,11 @@ def build_organization_claim_url(*, organization: Organization) -> str:
 def read_organization_claim_token(token: str) -> OrganizationClaimTokenPayload:
     payload = _read_organization_claim_token_payload(token)
 
-    organization_id_raw = _normalize_str(payload.get("org_id"))
+    organization_id_raw = normalize_str(payload.get("org_id"))
     if not organization_id_raw.isdigit():
         raise signing.BadSignature("Missing organization id")
 
-    claim_secret = _normalize_str(payload.get("claim_secret"))
+    claim_secret = normalize_str(payload.get("claim_secret"))
     if not claim_secret:
         raise signing.BadSignature("Missing claim secret")
 

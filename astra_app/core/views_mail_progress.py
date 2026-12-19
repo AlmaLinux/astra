@@ -13,6 +13,7 @@ from django.http import HttpRequest, JsonResponse
 from core import mail_runs
 from core.models import MailRunKind
 from core.permissions import ASTRA_ADD_MEMBERSHIP, ASTRA_ADD_SEND_MAIL
+from core.text import normalize_str
 from core.views_utils import get_username, json_error, json_get_only, json_post_only
 
 # Each personal run kind is readable by whoever is allowed to start it.
@@ -23,7 +24,7 @@ RUN_KIND_PERMISSIONS: dict[MailRunKind, str] = {
 
 
 def _resolve_run(request: HttpRequest) -> tuple[str, MailRunKind] | JsonResponse:
-    raw_kind = str(request.GET.get("kind") or request.POST.get("kind") or "").strip()
+    raw_kind = normalize_str(request.GET.get("kind") or request.POST.get("kind"))
     kind = next((candidate for candidate in RUN_KIND_PERMISSIONS if candidate == raw_kind), None)
     if kind is None:
         return json_error("Unknown email run.", status=400)

@@ -12,8 +12,8 @@ from core.freeipa.utils import normalize_freeipa_name
 from core.logging_extras import auth_log_extra, current_exception_log_fields
 from core.public_urls import build_public_absolute_url
 from core.templated_email import queue_templated_email
+from core.text import normalize_str
 from core.tokens import make_password_reset_token
-from core.views_utils import _normalize_str
 
 logger = logging.getLogger(__name__)
 
@@ -28,12 +28,12 @@ def normalize_last_password_change(value: object) -> str:
         return ""
 
     if isinstance(value, dict):
-        normalized_dict_dt = _normalize_str(value.get("__datetime__"))
+        normalized_dict_dt = normalize_str(value.get("__datetime__"))
         if normalized_dict_dt:
             return normalized_dict_dt
-        return _normalize_str(value)
+        return normalize_str(value)
 
-    normalized_value = _normalize_str(value)
+    normalized_value = normalize_str(value)
     if not normalized_value:
         return ""
 
@@ -42,7 +42,7 @@ def normalize_last_password_change(value: object) -> str:
 
     marker_match = _DATETIME_MARKER_DICT_REPR_PATTERN.fullmatch(normalized_value)
     if marker_match is not None:
-        normalized_marker_value = _normalize_str(marker_match.group("value"))
+        normalized_marker_value = normalize_str(marker_match.group("value"))
         if normalized_marker_value:
             return normalized_marker_value
 
@@ -63,7 +63,7 @@ def send_password_reset_email(
         "e": email,
         "lpc": canonical_last_password_change,
     }
-    normalized_invitation_token = _normalize_str(invitation_token)
+    normalized_invitation_token = normalize_str(invitation_token)
     if normalized_invitation_token:
         token_payload["i"] = normalized_invitation_token
 
@@ -123,7 +123,7 @@ def find_user_for_password_reset(identifier: str) -> FreeIPAUser | None:
 
 
 def _lookup_user_for_password_reset(identifier: str) -> FreeIPAUser | None:
-    value = _normalize_str(identifier)
+    value = normalize_str(identifier)
     if not value:
         logger.debug("Password reset lookup skipped: empty identifier")
         return None
@@ -144,8 +144,8 @@ def _lookup_user_for_password_reset(identifier: str) -> FreeIPAUser | None:
 
             # Canonicalize through username lookup so request-time lpc matches
             # the confirm-time source used by password_reset_confirm_api().
-            username = _normalize_str(user.username)
-            resolved_email = _normalize_str(user.email).lower()
+            username = normalize_str(user.username)
+            resolved_email = normalize_str(user.email).lower()
             logger.debug(
                 "Password reset lookup email result identifier=%s resolved_username=%s resolved_email=%s",
                 value,
@@ -171,8 +171,8 @@ def _lookup_user_for_password_reset(identifier: str) -> FreeIPAUser | None:
                 )
                 return None
 
-            canonical_username = _normalize_str(canonical_user.username)
-            canonical_email = _normalize_str(canonical_user.email).lower()
+            canonical_username = normalize_str(canonical_user.username)
+            canonical_email = normalize_str(canonical_user.email).lower()
             logger.debug(
                 "Password reset lookup success identifier_type=email identifier=%s "
                 "resolved_username=%s resolved_email=%s canonical_username=%s canonical_email=%s",
@@ -204,8 +204,8 @@ def _lookup_user_for_password_reset(identifier: str) -> FreeIPAUser | None:
             )
             return None
 
-        resolved_username = _normalize_str(user.username)
-        resolved_email = _normalize_str(user.email).lower()
+        resolved_username = normalize_str(user.username)
+        resolved_email = normalize_str(user.email).lower()
         logger.debug(
             "Password reset lookup success identifier_type=username identifier=%s "
             "resolved_username=%s resolved_email=%s",

@@ -31,8 +31,8 @@ from core.permissions import (
     page_permission_required_any,
 )
 from core.public_urls import build_public_absolute_url
+from core.text import normalize_str
 from core.views_utils import (
-    _normalize_str,
     json_error,
     json_get_only,
     parse_page_request,
@@ -247,9 +247,9 @@ def _parse_membership_audit_log_request(
 ) -> tuple[str, int, str, str, int | None]:
     page, page_size = parse_page_request(request, additional_allowed_params={"q", "username", "organization"})
 
-    q = _normalize_str(request.GET.get("q"))
-    username = _normalize_str(request.GET.get("username"))
-    raw_org = _normalize_str(request.GET.get("organization"))
+    q = normalize_str(request.GET.get("q"))
+    username = normalize_str(request.GET.get("username"))
+    raw_org = normalize_str(request.GET.get("organization"))
     organization_id = int(raw_org) if raw_org.isdigit() else None
     if raw_org and organization_id is None:
         raise ValueError("Invalid query parameters.")
@@ -382,9 +382,9 @@ def _serialize_membership_audit_log_row(log: MembershipLog) -> dict[str, object]
 @require_safe
 @page_permission_required_any(MEMBERSHIP_PERMISSIONS)
 def membership_audit_log(request: HttpRequest) -> HttpResponse:
-    q = _normalize_str(request.GET.get("q"))
-    username = _normalize_str(request.GET.get("username"))
-    raw_org = _normalize_str(request.GET.get("organization"))
+    q = normalize_str(request.GET.get("q"))
+    username = normalize_str(request.GET.get("username"))
+    raw_org = normalize_str(request.GET.get("organization"))
     organization_id = int(raw_org) if raw_org.isdigit() else None
 
     filter_label = ""
@@ -430,8 +430,8 @@ MEMBERSHIP_MINUTES_MAX_RANGE_DAYS = 550
 
 def _parse_membership_minutes_range(request: HttpRequest) -> tuple[datetime.date, datetime.date]:
     """Validate ?start=/?end= (YYYY-MM-DD). Raises ValueError on invalid input."""
-    raw_start = _normalize_str(request.GET.get("start"))
-    raw_end = _normalize_str(request.GET.get("end"))
+    raw_start = normalize_str(request.GET.get("start"))
+    raw_end = normalize_str(request.GET.get("end"))
     if not raw_start or not raw_end:
         raise ValueError("Both start and end dates are required.")
     try:
@@ -478,7 +478,7 @@ def membership_minutes_api(request: HttpRequest) -> JsonResponse:
 
 def _parse_membership_stats_days_param(request: HttpRequest) -> tuple[str, int | None]:
     """Validate ?days= query param. Raises ValueError on invalid input."""
-    days_param = _normalize_str(request.GET.get("days")) or MEMBERSHIP_STATS_DEFAULT_DAYS_PRESET
+    days_param = normalize_str(request.GET.get("days")) or MEMBERSHIP_STATS_DEFAULT_DAYS_PRESET
     if days_param not in MEMBERSHIP_STATS_ALLOWED_DAYS_PRESETS:
         raise ValueError("Invalid days parameter.")
     return days_param, MEMBERSHIP_STATS_ALLOWED_DAYS_PRESETS[days_param]
@@ -487,7 +487,7 @@ def _parse_membership_stats_days_param(request: HttpRequest) -> tuple[str, int |
 @require_safe
 @page_permission_required_any(MEMBERSHIP_PERMISSIONS)
 def membership_stats(request: HttpRequest) -> HttpResponse:
-    days = _normalize_str(request.GET.get("days")) or MEMBERSHIP_STATS_DEFAULT_DAYS_PRESET
+    days = normalize_str(request.GET.get("days")) or MEMBERSHIP_STATS_DEFAULT_DAYS_PRESET
     if days not in MEMBERSHIP_STATS_ALLOWED_DAYS_PRESETS:
         days = MEMBERSHIP_STATS_DEFAULT_DAYS_PRESET
 

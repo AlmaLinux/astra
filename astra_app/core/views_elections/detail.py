@@ -24,6 +24,7 @@ from core.models import (
     Election,
 )
 from core.permissions import ASTRA_ADD_ELECTION
+from core.text import normalize_str
 from core.user_helpers import user_list_items_for_usernames
 from core.views_elections._helpers import (
     _elected_candidate_display,
@@ -368,7 +369,7 @@ def election_detail_eligible_voters_api(request: HttpRequest, election_id: int) 
         return json_error("Permission denied.", status=403)
 
     try:
-        usernames = _eligible_voter_usernames(election=election, q=str(request.GET.get("q") or "").strip())
+        usernames = _eligible_voter_usernames(election=election, q=normalize_str(request.GET.get("q")))
     except ElectionEligibilityError as exc:
         return json_error(str(exc), status=exc.status_code)
     page_obj, pagination = paginate(usernames, request.GET.get("page"), 24)
@@ -403,7 +404,7 @@ def election_detail_ineligible_voters_api(request: HttpRequest, election_id: int
     except ElectionEligibilityError as exc:
         return json_error(str(exc), status=exc.status_code)
     # Ineligible usernames are already lowercase.
-    q = str(request.GET.get("q") or "").strip().lower()
+    q = normalize_str(request.GET.get("q")).lower()
     ineligible_voters = [voter for voter in ineligible_voters if q in voter["username"]]
     page_obj, pagination = paginate(ineligible_voters, request.GET.get("page"), 24)
 

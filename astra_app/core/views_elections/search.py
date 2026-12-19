@@ -13,6 +13,7 @@ from core.freeipa_directory import search_freeipa_groups
 from core.models import Election, Organization
 from core.permissions import ASTRA_ADD_ELECTION, json_permission_required
 from core.templated_email import render_templated_email_preview_response
+from core.text import normalize_str
 from core.user_helpers import full_names_by_username
 from core.views_elections._helpers import _election_email_preview_context, _get_active_election
 from core.views_utils import json_error, json_get_only, json_post_only
@@ -22,7 +23,7 @@ _SEARCH_LIMIT = 20
 
 def _parse_search_start_datetime(request: HttpRequest) -> datetime.datetime | None:
     """Parse start_datetime from GET params, defaulting to now. Returns None for invalid dates."""
-    raw = str(request.GET.get("start_datetime") or "").strip()
+    raw = normalize_str(request.GET.get("start_datetime"))
     if not raw:
         return timezone.now()
     return parse_datetime_local_value(raw)
@@ -97,7 +98,7 @@ def election_email_render_preview_api(request: HttpRequest, election_id: int) ->
     if election_id == 0:
         start_dt = parse_datetime_local_value(str(request.POST.get("start_datetime") or "")) or timezone.now()
         end_dt = parse_datetime_local_value(str(request.POST.get("end_datetime") or "")) or start_dt
-        number_of_seats_raw = str(request.POST.get("number_of_seats") or "").strip()
+        number_of_seats_raw = normalize_str(request.POST.get("number_of_seats"))
         try:
             number_of_seats = int(number_of_seats_raw)
         except ValueError:
@@ -135,7 +136,7 @@ def election_email_render_preview_api(request: HttpRequest, election_id: int) ->
         if end_dt is not None:
             election.end_datetime = end_dt
 
-        number_of_seats_raw = str(request.POST.get("number_of_seats") or "").strip()
+        number_of_seats_raw = normalize_str(request.POST.get("number_of_seats"))
         if number_of_seats_raw:
             try:
                 election.number_of_seats = int(number_of_seats_raw)
@@ -145,7 +146,7 @@ def election_email_render_preview_api(request: HttpRequest, election_id: int) ->
         if eligible_group_raw or "eligible_group_cn" in request.POST:
             election.eligible_group_cn = eligible_group_raw
 
-    preview_username = str(request.POST.get("preview_username") or "").strip() or None
+    preview_username = normalize_str(request.POST.get("preview_username")) or None
 
     context = _election_email_preview_context(
         request=request, election=election, preview_username=preview_username,
@@ -158,7 +159,7 @@ def election_email_render_preview_api(request: HttpRequest, election_id: int) ->
 @json_permission_required(ASTRA_ADD_ELECTION)
 def election_eligible_users_search_api(request: HttpRequest, election_id: int) -> JsonResponse:
     """Candidate picker search, or with count_only the size of the electorate."""
-    eligible_group_cn = str(request.GET.get("eligible_group_cn") or "").strip()
+    eligible_group_cn = normalize_str(request.GET.get("eligible_group_cn"))
 
     election = _resolve_election_for_search(
         request, election_id, extra_fields=("eligible_group_cn",),
@@ -172,7 +173,7 @@ def election_eligible_users_search_api(request: HttpRequest, election_id: int) -
     if "eligible_group_cn" in request.GET:
         group_override = eligible_group_cn
 
-    count_only = str(request.GET.get("count_only") or "").strip()
+    count_only = normalize_str(request.GET.get("count_only"))
     try:
         if count_only in {"1", "true", "True", "yes", "on"}:
             eligible_voters = elections_eligibility.eligible_voters_from_memberships(
@@ -188,7 +189,7 @@ def election_eligible_users_search_api(request: HttpRequest, election_id: int) -
     except ElectionEligibilityError as exc:
         return json_error(str(exc), status=exc.status_code)
 
-    q = str(request.GET.get("q") or "").strip()
+    q = normalize_str(request.GET.get("q"))
     return JsonResponse({"users": _user_search_results(eligible_usernames, q)})
 
 
@@ -212,7 +213,7 @@ def election_nomination_users_search_api(request: HttpRequest, election_id: int)
     except ElectionEligibilityError as exc:
         return json_error(str(exc), status=exc.status_code)
 
-    q = str(request.GET.get("q") or "").strip()
+    q = normalize_str(request.GET.get("q"))
     return JsonResponse(
         {
             "users": _user_search_results(eligible_usernames, q),
@@ -225,5 +226,5 @@ def election_nomination_users_search_api(request: HttpRequest, election_id: int)
 @json_permission_required(ASTRA_ADD_ELECTION)
 def election_eligible_groups_search_api(request: HttpRequest) -> JsonResponse:
     """Picker search for the group an election's electorate can be restricted to."""
-    groups = search_freeipa_groups(str(request.GET.get("q") or "").strip(), fas_only=False)[:_SEARCH_LIMIT]
+    groups = search_freeipa_groups(normalize_str(request.GET.get("q")),fas_only=False)[:_SEARCH_LIMIT]
     return JsonResponse({"groups": [{"cn": group.cn, "description": group.description} for group in groups]})

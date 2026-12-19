@@ -326,8 +326,8 @@ def _audit_log_page(
                 elected_ids=elected_by_round_id.get(item.id, set()),
                 candidate_username_by_id=candidate_username_by_id,
             )
-            event["summary_text"] = str(payload.get("summary_text") or "").strip()
-            event["audit_text"] = str(payload.get("audit_text") or "").strip()
+            event["summary_text"] = str(payload.get("summary_text") or "")
+            event["audit_text"] = str(payload.get("audit_text") or "")
         elif event_type == "tally_completed":
             event["elected_users"] = _elected_users(
                 _candidate_ids(payload.get("elected")),

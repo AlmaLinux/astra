@@ -10,7 +10,7 @@ from django import forms
 from django.forms.boundfield import BoundField
 from django.utils.safestring import SafeString
 
-from core.views_utils import _normalize_str
+from core.text import normalize_str
 
 _NAME_FORBIDDEN_CHARS = frozenset("/:@<>")
 
@@ -21,7 +21,7 @@ def validate_person_name(value: object, *, field_label: str) -> str:
     Without these characters a name cannot carry a link, an address or markup, which is
     what turns the greeting of an official mail into a lure.
     """
-    cleaned = _normalize_str(value)
+    cleaned = normalize_str(value)
     if _NAME_FORBIDDEN_CHARS.intersection(cleaned):
         raise forms.ValidationError(f"{field_label} cannot contain any of / : @ < >")
     return cleaned

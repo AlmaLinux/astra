@@ -10,6 +10,7 @@ from django.views.decorators.http import require_GET
 from core.elections_services import candidate_username_by_id_map, election_algorithm
 from core.models import Ballot, Election
 from core.rate_limit import allow_request, request_client_ip
+from core.text import normalize_str
 from core.views_utils import json_error, json_post_only, request_data, url_template
 
 _RECEIPT_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -31,7 +32,7 @@ def ballot_verify(request: HttpRequest) -> HttpResponse:
 def ballot_verify_api(request: HttpRequest) -> JsonResponse:
     # POST with the receipt in the body: a URL (query string) would put the voter's ballot hash
     # in access logs and error reports next to their identity.
-    receipt = str(request_data(request).get("receipt") or "").strip().lower()
+    receipt = normalize_str(request_data(request).get("receipt")).lower()
 
     payload: dict[str, object] = {
         "is_valid_receipt": bool(_RECEIPT_RE.fullmatch(receipt)),

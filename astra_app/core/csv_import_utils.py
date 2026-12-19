@@ -21,7 +21,7 @@ from tablib import Dataset
 from core.forms_membership import MembershipRequestForm
 from core.logging_extras import current_exception_log_fields
 from core.models import MembershipType, Organization
-from core.views_utils import _normalize_str
+from core.text import normalize_str
 
 logger = logging.getLogger(__name__)
 
@@ -128,7 +128,7 @@ def resolve_column_header(
     column_overrides: Mapping[str, str],
     *fallback_norms: str,
 ) -> str | None:
-    override = _normalize_str(column_overrides.get(field_name, ""))
+    override = normalize_str(column_overrides.get(field_name, ""))
     if override:
         if override in headers:
             return override
@@ -192,24 +192,24 @@ def unsanitize_csv_cell(value: str) -> str:
 
 
 def normalize_csv_email(value: object) -> str:
-    return _normalize_str(value).lower()
+    return normalize_str(value).lower()
 
 
 def normalize_csv_name(value: object) -> str:
     # casefold() provides stronger Unicode-insensitive matching than lower().
-    raw = _normalize_str(value).casefold()
+    raw = normalize_str(value).casefold()
     return "".join(ch for ch in raw if ch.isalnum())
 
 
 def parse_csv_bool(value: object) -> bool:
-    normalized = _normalize_str(value).lower()
+    normalized = normalize_str(value).lower()
     if not normalized:
         return False
     return normalized in {"1", "y", "yes", "true", "t", "active", "activemember", "active member"}
 
 
 def parse_csv_date(value: object) -> datetime.date | None:
-    raw = _normalize_str(value)
+    raw = normalize_str(value)
     if not raw:
         return None
 
@@ -435,7 +435,7 @@ class CSVImportResourceMixin:
 
     @staticmethod
     def _cell(row: Mapping[str, object], header: str) -> str:
-        return unsanitize_csv_cell(_normalize_str(row.get(header)))
+        return unsanitize_csv_cell(normalize_str(row.get(header)))
 
     def _row_value(self, row: Mapping[str, object], logical_name: str) -> str:
         header = self._resolved_headers.get(logical_name)

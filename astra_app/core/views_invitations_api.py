@@ -38,6 +38,7 @@ from core.mail_runs import MailRunActive
 from core.models import AccountInvitation, AccountInvitationSend, MailRunKind
 from core.permissions import ASTRA_ADD_MEMBERSHIP, json_permission_required
 from core.rate_limit import allow_request
+from core.text import normalize_str
 from core.views_utils import (
     get_username,
     json_error,
@@ -225,7 +226,7 @@ def account_invitations_send_api(request: HttpRequest) -> JsonResponse:
         return json_error("Invitation preview data is missing. Please upload the CSV again.", status=400)
     rows: list[dict[str, str]] = preview["rows"]
 
-    requested_template_name = str(request.POST.get("email_template") or "").strip()
+    requested_template_name = normalize_str(request.POST.get("email_template"))
     if requested_template_name == settings.ORG_CLAIM_INVITATION_EMAIL_TEMPLATE_NAME:
         return json_error("The organization claim template cannot be used for CSV bulk invitations.", status=400)
     template_name, template_error = resolve_invitation_template_selection(

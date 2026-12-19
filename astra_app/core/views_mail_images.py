@@ -14,6 +14,7 @@ from core.images import InvalidImageError, normalized_png
 from core.logging_extras import current_exception_log_fields
 from core.permissions import ASTRA_ADD_SEND_MAIL, json_permission_required, page_permission_required_any
 from core.templated_email import MAIL_IMAGES_DIR
+from core.text import normalize_str
 from core.views_utils import json_error, json_get_only, json_post_only
 
 logger = logging.getLogger(__name__)
@@ -22,7 +23,7 @@ _MAIL_IMAGES_PREFIX = f"{MAIL_IMAGES_DIR}/"
 
 
 def _normalize_relative_path(raw: str) -> str:
-    path = str(raw or "").strip().replace("\\", "/")
+    path = normalize_str(raw).replace("\\", "/")
     path = path.strip("/")
     if not path:
         return ""
@@ -48,7 +49,7 @@ def _join_under_prefix(*parts: str) -> str:
 
 def _store_uploaded_image(upload: UploadedFile, *, upload_path: str, overwrite: bool) -> str | None:
     """Store the picked file under the mail-images prefix; returns why it was refused, or None."""
-    filename = posixpath.basename(str(upload.name or "").strip())
+    filename = posixpath.basename(normalize_str(upload.name))
     if not filename:
         return "A file without a name was skipped."
 
@@ -102,7 +103,7 @@ def email_images_upload_api(request: HttpRequest) -> JsonResponse:
         return JsonResponse({"ok": False, "errors": {"file": [message]}}, status=400)
 
     refusal = _store_uploaded_image(
-        files[0], upload_path=upload_path, overwrite=str(request.POST.get("overwrite") or "").strip() == "1"
+        files[0], upload_path=upload_path, overwrite=normalize_str(request.POST.get("overwrite")) == "1"
     )
     if refusal is not None:
         return JsonResponse({"ok": False, "errors": {"file": [refusal]}}, status=400)
@@ -112,7 +113,7 @@ def email_images_upload_api(request: HttpRequest) -> JsonResponse:
 @json_post_only
 @json_permission_required(ASTRA_ADD_SEND_MAIL)
 def email_images_delete_api(request: HttpRequest) -> JsonResponse:
-    raw_key = str(request.POST.get("key") or "").strip().lstrip("/")
+    raw_key = normalize_str(request.POST.get("key")).lstrip("/")
     if not raw_key.startswith(_MAIL_IMAGES_PREFIX):
         return json_error("Invalid image key.", status=400)
 

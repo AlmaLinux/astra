@@ -20,8 +20,8 @@ from core.membership_notes_timeline import (
 )
 from core.membership_response_display import membership_request_response_items
 from core.models import Membership, MembershipLog, MembershipRequest, Note, Organization
+from core.text import normalize_str
 from core.user_helpers import try_get_many, try_get_user
-from core.views_utils import _normalize_str
 
 
 class MembershipRequestRow(TypedDict):
@@ -45,7 +45,7 @@ def resolve_requested_by(
     *,
     users_by_username: Mapping[str, FreeIPAUser] | None = None,
 ) -> tuple[str, bool]:
-    normalized_username = _normalize_str(username).lower()
+    normalized_username = normalize_str(username).lower()
     if not normalized_username:
         return "", False
     if users_by_username is not None:

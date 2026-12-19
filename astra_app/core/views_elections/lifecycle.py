@@ -23,6 +23,7 @@ from core.templated_email import (
     sendable_email_templates,
     validate_election_email_html,
 )
+from core.text import normalize_str
 from core.views_elections._helpers import (
     CREDENTIAL_EMAIL_SECRET_VARIABLES,
     _election_email_preview_context,
@@ -61,7 +62,7 @@ def _send_mail_credentials_result(*, request: HttpRequest, election: Election, d
             message="Emails can only be sent for open, closed, or tallied elections.",
         )
 
-    target_username = str(data.get("username") or "").strip()
+    target_username = normalize_str(data.get("username"))
     pending_voters_only = data.get("pending_voters_only") is True
     if pending_voters_only and election.status != Election.Status.open:
         return ElectionCredentialResendResult(
@@ -92,9 +93,9 @@ def _send_mail_credentials_result(*, request: HttpRequest, election: Election, d
         )
 
     # Optional custom template content from the compose modal.
-    subject_template = str(data.get("subject_template") or "").strip() or None
-    html_template = str(data.get("html_template") or "").strip() or None
-    text_template = str(data.get("text_template") or "").strip() or None
+    subject_template = normalize_str(data.get("subject_template")) or None
+    html_template = normalize_str(data.get("html_template")) or None
+    text_template = normalize_str(data.get("text_template")) or None
     try:
         validate_election_email_html(html_template or "")
     except ValueError as exc:
@@ -510,7 +511,7 @@ def election_credential_email_template_api(request: HttpRequest, election_id: in
     """
     election = _get_active_election(election_id) if election_id else Election(status=Election.Status.draft)
 
-    preview_username = str(request.GET.get("preview_username") or "").strip() or None
+    preview_username = normalize_str(request.GET.get("preview_username")) or None
 
     subject, html_content, text_content = elections_services.resolve_election_email_template(election=election)
 

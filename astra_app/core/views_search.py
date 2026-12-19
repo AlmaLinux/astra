@@ -2,12 +2,13 @@ from django.http import HttpRequest, JsonResponse
 
 from core.freeipa_directory import search_freeipa_groups, search_freeipa_users
 from core.permissions import can_view_user_directory, has_any_membership_permission
-from core.views_utils import _normalize_str, json_get_only
+from core.text import normalize_str
+from core.views_utils import json_get_only
 
 
 @json_get_only
 def global_search_api(request: HttpRequest) -> JsonResponse:
-    q = _normalize_str(request.GET.get("q"))
+    q = normalize_str(request.GET.get("q"))
     if not q:
         return JsonResponse({"users": [], "groups": []})
 

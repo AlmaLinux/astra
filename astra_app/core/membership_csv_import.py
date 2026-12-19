@@ -34,7 +34,7 @@ from core.membership_request_workflow import (
     update_direct_membership_dates,
 )
 from core.models import Membership, MembershipLog, MembershipRequest, MembershipType, Note
-from core.views_utils import _normalize_str
+from core.text import normalize_str
 
 logger = logging.getLogger(__name__)
 
@@ -63,7 +63,7 @@ _COLUMN_ALIASES: dict[str, tuple[str, ...]] = {
 
 
 def _membership_type_matches(value: str, membership_type: MembershipType) -> bool:
-    candidate = str(value or "").strip().lower()
+    candidate = normalize_str(value).lower()
     if not candidate:
         return True
 
@@ -286,7 +286,7 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
             )
         self._email_by_username = {}
         for user in users:
-            username = _normalize_str(user.username).lower()
+            username = normalize_str(user.username).lower()
             if not username:
                 continue
             self._email_by_username[username] = user.email

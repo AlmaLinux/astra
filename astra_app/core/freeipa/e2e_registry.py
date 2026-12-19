@@ -17,6 +17,7 @@ from core.freeipa.utils import (
     _invalidate_user_cache,
     _invalidate_users_list_cache,
 )
+from core.text import normalize_str
 
 E2E_FREEIPA_REGULAR_USERNAMES = tuple(f"regular{index:02d}" for index in range(1, 61))
 E2E_FREEIPA_USERNAMES = (*E2E_FREEIPA_REGULAR_USERNAMES, "regular", "admin")
@@ -276,7 +277,7 @@ class E2EFreeIPAClient:
             return {"count": len(agreements), "result": agreements}
 
         cn = _rpc_target(rpc_args)
-        description = str(rpc_params.get("description") or "").strip()
+        description = normalize_str(rpc_params.get("description"))
 
         if action == "add":
             agreement: dict[str, object] = {
@@ -306,7 +307,7 @@ class E2EFreeIPAClient:
         elif action in {"enable", "disable"}:
             agreement["ipaenabledflag"] = ["TRUE" if action == "enable" else "FALSE"]
         elif action in {"add_group", "remove_group"}:
-            group_cn = str(rpc_params.get("group") or "").strip()
+            group_cn = normalize_str(rpc_params.get("group"))
             groups = [value for value in cast(list[str], agreement.get("member_group", [])) if value != group_cn]
             if action == "add_group":
                 groups.append(group_cn)
@@ -384,7 +385,7 @@ class E2EFreeIPAClient:
         group_cn = cn.strip()
         group = _new_group(
             group_cn,
-            description=str(kwargs.get("o_description") or "").strip(),
+            description=normalize_str(kwargs.get("o_description")),
             fas_group=bool(kwargs.get("fasgroup")),
         )
         registry[group_cn] = group
@@ -392,7 +393,7 @@ class E2EFreeIPAClient:
         return {"result": group}
 
     def group_find(self, **kwargs: object) -> dict[str, object]:
-        group_cn = str(kwargs.get("o_cn") or "").strip().lower()
+        group_cn = normalize_str(kwargs.get("o_cn")).lower()
         groups = load_e2e_registry("groups")
         if group_cn:
             matches = [group for name, group in groups.items() if name.lower() == group_cn]
@@ -451,7 +452,7 @@ class E2EFreeIPAClient:
             matches = [user for user in users if user["uid"] == [username]]
             return {"count": len(matches), "result": matches}
 
-        email = str(kwargs.get("o_mail") or "").strip().lower()
+        email = normalize_str(kwargs.get("o_mail")).lower()
         if email:
             matches = [user for user in users if email in {value.lower() for value in cast(list[str], user["mail"])}]
             return {"count": len(matches), "result": matches}

@@ -24,6 +24,7 @@ from core.membership_constants import MembershipCategoryCode
 from core.membership_notes import CUSTOS, add_note
 from core.membership_response_normalization import normalize_membership_request_responses
 from core.models import MembershipRequest, MembershipType, MirrorMembershipValidation
+from core.text import normalize_str
 
 _HTTP_TIMEOUT_SECONDS = 5
 _MAX_ATTEMPTS = 3
@@ -621,7 +622,7 @@ def build_validation_debug_lines(*, result: dict[str, object]) -> list[str]:
 
 
 def _normalize_answer(*, spec: _QuestionSpec, value: str) -> str:
-    normalized = str(value or "").strip()
+    normalized = normalize_str(value)
     if not normalized:
         return ""
     if spec.answer_kind == _AnswerKind.url and spec.url_assume_scheme and "://" not in normalized:
@@ -962,7 +963,7 @@ def _validate_almalinux_mirror_network_registration(url: str) -> dict[str, objec
 
 
 def _normalize_http_url(url: str) -> str:
-    split = urlsplit(str(url or "").strip())
+    split = urlsplit(normalize_str(url))
     if split.scheme not in _ALLOWED_SCHEMES or not split.netloc:
         raise MalformedMirrorAnswerError(category="invalid_http_url")
     authority_error = http_url_authority_error(split.geturl())
@@ -972,7 +973,7 @@ def _normalize_http_url(url: str) -> str:
 
 
 def _normalize_github_reference(url: str) -> tuple[str, str]:
-    split = urlsplit(str(url or "").strip())
+    split = urlsplit(normalize_str(url))
     if split.scheme not in _ALLOWED_SCHEMES or split.hostname not in _GITHUB_HOSTS:
         raise GitHubValidationMalformedError(category="invalid_github_url")
 
@@ -1044,7 +1045,7 @@ def _replace_path(split: SplitResult, path: str) -> str:
 
 
 def _sanitize_http_url_for_storage(url: str, *, keep_path: bool = True) -> str:
-    normalized = str(url or "").strip()
+    normalized = normalize_str(url)
     if not normalized:
         return ""
     split = urlsplit(normalized)
@@ -1071,7 +1072,7 @@ def _sanitize_http_url_for_storage(url: str, *, keep_path: bool = True) -> str:
 
 
 def _sanitize_github_url_for_storage(url: str) -> str:
-    normalized = str(url or "").strip()
+    normalized = normalize_str(url)
     if not normalized:
         return ""
     try:
@@ -1086,7 +1087,7 @@ def _sanitize_timestamp_url_for_storage(url: str) -> str:
     if not origin_url:
         return origin_url
 
-    normalized_path = urlsplit(str(url or "").strip()).path.rstrip("/")
+    normalized_path = urlsplit(normalize_str(url)).path.rstrip("/")
     for prefix in ("",) + _TIMESTAMP_PATH_PREFIXES:
         path = _timestamp_candidate_path(prefix)
         if normalized_path == path:
@@ -1321,7 +1322,7 @@ def _debug_detail(result: dict[str, object]) -> str:
 
 
 def _debug_string(value: object) -> str:
-    return str(value or "").strip()
+    return normalize_str(value)
 
 
 def _debug_list(value: object) -> list[str]:

@@ -43,10 +43,10 @@ from core.freeipa.user import FreeIPAUser
 from core.freeipa.utils import _invalidate_user_cache
 from core.logging_extras import auth_log_extra
 from core.rate_limit import allow_request, claim_once, release_claim, request_client_ip
+from core.text import normalize_str
 from core.tokens import make_password_reset_token, read_password_reset_token
 from core.views_utils import (
     MSG_SERVICE_UNAVAILABLE,
-    _normalize_str,
     get_username,
     json_anonymous_only,
     json_error,
@@ -85,7 +85,7 @@ def _serialize_auth_recovery_form(
 
 def _load_password_reset_confirm_state(token_string: str) -> dict[str, object] | JsonResponse:
     """The verified link's details, or the JSON error that rejects it."""
-    normalized_token = _normalize_str(token_string)
+    normalized_token = normalize_str(token_string)
     if not normalized_token:
         logger.warning("Password reset confirm rejected: missing token")
         return json_error("No token provided.", status=400)
@@ -99,8 +99,8 @@ def _load_password_reset_confirm_state(token_string: str) -> dict[str, object] |
         logger.warning("Password reset confirm rejected: invalid token signature")
         return json_error("This password reset link is invalid. Please request a new one.", status=400)
 
-    username = _normalize_str(token.get("u"))
-    token_email = _normalize_str(token.get("e")).lower()
+    username = normalize_str(token.get("u"))
+    token_email = normalize_str(token.get("e")).lower()
     token_lpc = normalize_last_password_change(token.get("lpc"))
     logger.info(
         "Password reset confirm token parsed username=%s token_email=%s has_lpc=%s",
@@ -124,7 +124,7 @@ def _load_password_reset_confirm_state(token_string: str) -> dict[str, object] |
         )
         return json_error("This password reset link is invalid. Please request a new one.", status=400)
 
-    user_email = _normalize_str(user.email).lower()
+    user_email = normalize_str(user.email).lower()
     if token_email and user_email and token_email != user_email:
         logger.warning(
             "Password reset confirm rejected: token/user email mismatch username=%s token_email=%s user_email=%s",
@@ -200,7 +200,7 @@ def _password_reset_confirm_rate_limit_error(
     Only bounds lookups for one link: fresh links are minted after each failure, so the
     password-changing POST is charged per username and client by `_password_reset_confirm_post_error`.
     """
-    normalized_token = _normalize_str(token_string)
+    normalized_token = normalize_str(token_string)
     if not normalized_token:
         return None
 
@@ -261,7 +261,7 @@ def _reissue_password_reset_token(
         release_claim(token_claim_key)
 
     payload = {"u": username, "e": user_email, "lpc": refreshed_lpc}
-    invitation_token = _normalize_str(token.get("i"))
+    invitation_token = normalize_str(token.get("i"))
     if invitation_token:
         payload["i"] = invitation_token
     return make_password_reset_token(payload)
@@ -280,7 +280,7 @@ class FreeIPALoginView(auth_views.LoginView):
 
         invite_token = ""
         if request.method == "GET":
-            invite_token = _normalize_str(request.GET.get("invite"))
+            invite_token = normalize_str(request.GET.get("invite"))
         if invite_token and load_account_invitation_from_token(invite_token) is not None:
             request.session[PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY] = invite_token
         return super().dispatch(request, *args, **kwargs)
@@ -299,7 +299,7 @@ class FreeIPALoginView(auth_views.LoginView):
 
     def form_invalid(self, form) -> HttpResponse:
         request: HttpRequest = self.request
-        submitted_username = _normalize_str(request.POST.get("username")).lower()
+        submitted_username = normalize_str(request.POST.get("username")).lower()
 
         if form.has_error(NON_FIELD_ERRORS, code=RATE_LIMITED_ERROR_CODE):
             logger.info(
@@ -369,7 +369,7 @@ class FreeIPALoginView(auth_views.LoginView):
             last_password_change=normalize_last_password_change(user.last_password_change),
         )
 
-        invite_token = _normalize_str(
+        invite_token = normalize_str(
             self.request.POST.get("invite")
             or self.request.GET.get("invite")
             or self.request.session.get(PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY)
@@ -409,7 +409,7 @@ def password_reset_request_api(request: HttpRequest) -> HttpResponse:
         request,
         scope="auth.password_reset_request",
         key_parts=[request_client_ip(request)],
-        subject=_normalize_str(data.get("username_or_email")).lower(),
+        subject=normalize_str(data.get("username_or_email")).lower(),
     ) or freeipa_cost_budget_error(request, endpoint="password-reset", message=_PASSWORD_RESET_THROTTLED_MESSAGE):
         form.add_error(None, _PASSWORD_RESET_THROTTLED_MESSAGE)
         return form_errors_response(form, status=429)
@@ -418,10 +418,10 @@ def password_reset_request_api(request: HttpRequest) -> HttpResponse:
         identifier = form.cleaned_data["username_or_email"]
         user = find_user_for_password_reset(identifier)
         if user is not None:
-            username = _normalize_str(user.username)
-            email = _normalize_str(user.email)
+            username = normalize_str(user.username)
+            email = normalize_str(user.email)
             last_password_change = normalize_last_password_change(user.last_password_change)
-            pending_invitation_token = _normalize_str(
+            pending_invitation_token = normalize_str(
                 request.session.get(PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY)
             )
             if pending_invitation_token and load_account_invitation_from_token(pending_invitation_token) is None:
@@ -473,7 +473,7 @@ def _password_reset_confirm_rejection(form: PasswordResetSetForm, *, token_strin
 @json_methods_only("GET", "POST")
 @json_anonymous_only
 def password_reset_confirm_api(request: HttpRequest) -> HttpResponse:
-    token_string = _normalize_str(request.GET.get("token"))
+    token_string = normalize_str(request.GET.get("token"))
     rate_limit_error = _password_reset_confirm_rate_limit_error(request, token_string=token_string)
     if rate_limit_error is not None:
         return json_error(rate_limit_error[1], status=rate_limit_error[0])
@@ -512,7 +512,7 @@ def password_reset_confirm_api(request: HttpRequest) -> HttpResponse:
 
     if form.is_valid():
         new_password = form.cleaned_data["password"]
-        otp = _normalize_str(form.cleaned_data.get("otp")) or None
+        otp = form.cleaned_data["otp"] or None
 
         if has_otp and not otp:
             form.add_error("otp", "One-Time Password is required for this account.")
@@ -585,7 +585,7 @@ def password_reset_confirm_api(request: HttpRequest) -> HttpResponse:
         else:
             # Sessions are checked against this cached record's password date.
             _invalidate_user_cache(username)
-            invitation_token = _normalize_str(token.get("i"))
+            invitation_token = normalize_str(token.get("i"))
             if invitation_token:
                 invitation = load_account_invitation_from_token(invitation_token)
                 if invitation is not None:
@@ -645,7 +645,7 @@ def password_expired_api(request: HttpRequest) -> HttpResponse:
     if form.is_valid():
         username = form.cleaned_data["username"]
         current_password = form.cleaned_data["current_password"]
-        otp = _normalize_str(form.cleaned_data.get("otp")) or None
+        otp = form.cleaned_data["otp"] or None
         new_password = form.cleaned_data["new_password"]
 
         cost_error = freeipa_cost_budget_error(
@@ -753,7 +753,7 @@ def otp_sync_api(request: HttpRequest) -> HttpResponse:
         password = form.cleaned_data["password"]
         first_code = form.cleaned_data["first_code"]
         second_code = form.cleaned_data["second_code"]
-        token = _normalize_str(form.cleaned_data.get("token")) or None
+        token = form.cleaned_data["token"] or None
 
         cost_error = freeipa_cost_budget_error(
             request, endpoint="otp-sync", message="Too many OTP sync attempts. Please try again later."

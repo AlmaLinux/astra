@@ -37,11 +37,11 @@ from core.models import (
 )
 from core.permissions import ASTRA_ADD_MEMBERSHIP, has_any_membership_permission, membership_review_permissions
 from core.rate_limit import allow_request
+from core.text import normalize_str
 from core.user_helpers import try_get_user
 from core.views_membership.committee import membership_request_detail_committee_payload
 from core.views_utils import (
     BlockedAction,
-    _normalize_str,
     block_action_without_coc,
     block_action_without_country_code,
     get_username,
@@ -198,7 +198,7 @@ def _build_membership_request_get_form_payload(
     *,
     access_context: MembershipRequestCreateAccessContext,
 ) -> dict[str, object]:
-    prefill_membership_type = str(request.GET.get("membership_type") or "").strip()
+    prefill_membership_type = normalize_str(request.GET.get("membership_type"))
     organization = access_context.organization
     if access_context.is_org_request and not prefill_membership_type:
         prefill_membership_type = (
@@ -374,7 +374,7 @@ def membership_request_submit_api(request: HttpRequest, organization_id: int | N
     # gets wrong, so the requester is pointed at the request that already exists.
     posted_type = (
         MembershipType.objects.select_related("category")
-        .filter(pk=_normalize_str(request.POST.get("membership_type")))
+        .filter(pk=normalize_str(request.POST.get("membership_type")))
         .first()
     )
     if posted_type is not None:

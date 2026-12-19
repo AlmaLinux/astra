@@ -22,9 +22,9 @@ from core.permissions import (
     json_permission_required_any,
     page_permission_required_any,
 )
+from core.text import normalize_str
 from core.user_helpers import full_names_by_username
 from core.views_utils import (
-    _normalize_str,
     get_username,
     json_error,
     json_get_only,
@@ -130,7 +130,7 @@ def membership_sponsors_api(request: HttpRequest) -> JsonResponse:
     except ValueError as exc:
         return json_error(str(exc), status=400)
 
-    rows = _build_membership_sponsor_rows(q=_normalize_str(request.GET.get("q")))
+    rows = _build_membership_sponsor_rows(q=normalize_str(request.GET.get("q")))
     page_obj, pagination = paginate(rows, page, page_size)
     return JsonResponse({"data": list(page_obj), "pagination": pagination})
 
@@ -138,7 +138,7 @@ def membership_sponsors_api(request: HttpRequest) -> JsonResponse:
 @require_safe
 @page_permission_required_any(MEMBERSHIP_PERMISSIONS)
 def membership_sponsors_list(request: HttpRequest) -> HttpResponse:
-    initial_q = _normalize_str(request.GET.get("q"))
+    initial_q = normalize_str(request.GET.get("q"))
     return render(
         request,
         "core/sponsorship_list.html",

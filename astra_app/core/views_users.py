@@ -33,10 +33,10 @@ from core.permissions import (
     membership_review_permissions,
 )
 from core.rate_limit import allow_request, request_client_ip
+from core.text import normalize_str
 from core.user_helpers import user_list_items
 from core.views_membership.committee import membership_notes_bootstrap
 from core.views_utils import (
-    _normalize_str,
     agreement_settings_url,
     chat_link_bootstrap_context,
     get_username,
@@ -141,7 +141,7 @@ def _profile_context_for_user(
 
     def _as_list(value: object) -> list[str]:
         if isinstance(value, list):
-            return [str(v).strip() for v in value if _normalize_str(v)]
+            return [str(v).strip() for v in value if normalize_str(v)]
         if isinstance(value, str):
             s = value.strip()
             return [s] if s else []
@@ -556,7 +556,7 @@ def users(request: HttpRequest) -> HttpResponse:
 def users_api(request: HttpRequest) -> JsonResponse:
     # The snapshot is already sorted by username.
     users_list = snapshot_freeipa_users()
-    normalized_query = normalize_user_search_query(_normalize_str(request.GET.get("q")))
+    normalized_query = normalize_user_search_query(normalize_str(request.GET.get("q")))
     if normalized_query:
         users_list = [
             user

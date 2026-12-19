@@ -33,6 +33,7 @@ from core.freeipa.user import DegradedFreeIPAUser, FreeIPAUser
 from core.freeipa.utils import _invalidate_user_cache
 from core.logging_extras import exception_log_fields, redact_url_secrets
 from core.rate_limit import request_client_ip
+from core.text import normalize_str
 from core.views_utils import get_username, json_error, try_get_username_from_user
 
 logger = logging.getLogger(__name__)
@@ -51,7 +52,7 @@ def _response_body_size(response: HttpResponse | None) -> str:
     if response is None:
         return "-"
 
-    explicit_length = str(response.get("Content-Length") or "").strip()
+    explicit_length = normalize_str(response.get("Content-Length"))
     if explicit_length:
         return explicit_length
 
@@ -250,7 +251,7 @@ class SentryRequestContextMiddleware:
 
     def __call__(self, request):
         client_ip = request_client_ip(request) or None
-        request_id = str(request.META.get("HTTP_X_REQUEST_ID") or "").strip() or None
+        request_id = normalize_str(request.META.get("HTTP_X_REQUEST_ID")) or None
 
         user_id: str | None = None
         if request.user.is_authenticated:
@@ -322,11 +323,11 @@ class StructuredAccessLogMiddleware:
                 "duration_ms": duration_ms,
             }
 
-            request_query = redact_url_secrets(str(request.META.get("QUERY_STRING") or "").strip())
+            request_query = redact_url_secrets(normalize_str(request.META.get("QUERY_STRING")))
             if request_query:
                 extra["request_query"] = request_query
 
-            request_id = str(request.META.get("HTTP_X_REQUEST_ID") or "").strip()
+            request_id = normalize_str(request.META.get("HTTP_X_REQUEST_ID"))
             if request_id:
                 extra["request_id"] = request_id
 

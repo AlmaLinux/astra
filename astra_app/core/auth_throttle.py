@@ -13,8 +13,8 @@ from core.freeipa.user import FreeIPAUser
 from core.logging_extras import current_exception_log_fields
 from core.password_reset import normalize_last_password_change
 from core.rate_limit import _rate_limit_cache_key, allow_request, claim_once, is_claimed, request_client_ip
+from core.text import normalize_str
 from core.tokens import make_device_token, read_device_token
-from core.views_utils import _normalize_str
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +40,7 @@ def canonical_login_uid(identifier: object) -> str | None:
     spelling would otherwise get its own throttle bucket. Anything with an `@` must be an
     email of record: principals are never passed through.
     """
-    value = unicodedata.normalize("NFKC", _normalize_str(identifier)).lower()
+    value = unicodedata.normalize("NFKC", normalize_str(identifier)).lower()
     if "@" in value:
         try:
             user = FreeIPAUser.find_by_email(value)
@@ -50,7 +50,7 @@ def canonical_login_uid(identifier: object) -> str | None:
             return None
         if user is None:
             return None
-        return _normalize_str(user.username).lower() or None
+        return normalize_str(user.username).lower() or None
     return value if _FREEIPA_UID_RE.fullmatch(value) else None
 
 
@@ -295,9 +295,9 @@ def emit_rate_limit_denial_log(
         "window_seconds": window_seconds,
     }
 
-    request_id = _normalize_str(request.META.get("HTTP_X_REQUEST_ID"))
+    request_id = normalize_str(request.META.get("HTTP_X_REQUEST_ID"))
     if not request_id:
-        request_id = _normalize_str(request.headers.get("X-Request-ID"))
+        request_id = normalize_str(request.headers.get("X-Request-ID"))
     if request_id:
         log_payload["request_id"] = request_id
 

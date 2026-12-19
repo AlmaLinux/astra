@@ -5,7 +5,7 @@ from urllib.parse import urlparse
 from django.conf import settings
 
 from core.ipa_user_attrs import _split_list_field
-from core.views_utils import _normalize_str
+from core.text import normalize_str
 
 
 class ChatScheme(StrEnum):
@@ -91,7 +91,7 @@ def normalize_chat_channels_text(value: str, *, max_item_len: int = 64) -> str:
             default_server = _get_default_server(scheme) or ""
             default_team = _get_default_team() or ""
 
-            server = _normalize_str(parsed.netloc)
+            server = normalize_str(parsed.netloc)
             team = ""
 
             if scheme == ChatScheme.mattermost:
@@ -242,7 +242,7 @@ def normalize_chat_nicknames_text(value: str, *, max_item_len: int = 64, allow_i
         if scheme_raw in {s.value for s in ChatScheme}:
             scheme = ChatScheme(scheme_raw)
             path = parsed.path.lstrip("/")
-            netloc = _normalize_str(parsed.netloc)
+            netloc = normalize_str(parsed.netloc)
             if scheme == ChatScheme.mattermost:
                 parts = [p for p in path.split("/") if p]
                 if len(parts) >= 2:

@@ -35,6 +35,7 @@ from core.permissions import (
     json_permission_required,
     page_permission_required_any,
 )
+from core.text import normalize_str
 from core.user_helpers import full_names_by_username
 from core.views_elections._helpers import _get_active_election
 from core.views_utils import json_error, json_get_only, json_post_only, url_template
@@ -159,12 +160,12 @@ def _partial_draft(election: Election | None, details_form: ElectionDetailsForm)
     """
     data = details_form.data
     draft = election if election is not None else Election(status=Election.Status.draft)
-    draft.name = str(data.get("name") or "").strip()
+    draft.name = normalize_str(data.get("name"))
     draft.description = str(data.get("description") or "")
     if "url" not in details_form.errors:
         draft.url = details_form.cleaned_data["url"]
     if "eligible_group_cn" in data:
-        draft.eligible_group_cn = str(data.get("eligible_group_cn") or "").strip()
+        draft.eligible_group_cn = normalize_str(data.get("eligible_group_cn"))
 
     parsed_start = parse_datetime_local_value(str(data.get("start_datetime") or ""))
     parsed_end = parse_datetime_local_value(str(data.get("end_datetime") or ""))
@@ -173,14 +174,14 @@ def _partial_draft(election: Election | None, details_form: ElectionDetailsForm)
     draft.end_datetime = parsed_end or draft.start_datetime
 
     try:
-        number_of_seats = int(str(data.get("number_of_seats") or "").strip())
+        number_of_seats = int(str(data.get("number_of_seats") or ""))
     except ValueError:
         number_of_seats = 0
     if number_of_seats >= 1:
         draft.number_of_seats = number_of_seats
 
     try:
-        quorum = int(str(data.get("quorum") or "").strip())
+        quorum = int(str(data.get("quorum") or ""))
     except ValueError:
         quorum = -1
     if 0 <= quorum <= 100:

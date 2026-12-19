@@ -71,11 +71,11 @@ from core.sponsorship_invoices import (
     invoice_number,
     invoice_storage_key,
 )
+from core.text import normalize_str
 from core.user_helpers import try_get_user
 from core.views_membership.committee import membership_notes_bootstrap
 from core.views_utils import (
     BlockedAction,
-    _normalize_str,
     block_action_without_coc,
     block_action_without_country_code,
     get_username,
@@ -201,7 +201,7 @@ def organization_claim_api(request: HttpRequest, token: str) -> JsonResponse:
 
     try:
         claim_completed_at = timezone.now()
-        normalized_username = _normalize_str(username).lower()
+        normalized_username = normalize_str(username).lower()
         with transaction.atomic():
             locked_organization = Organization.objects.select_for_update().get(pk=organization.pk)
 
@@ -514,10 +514,10 @@ def organizations_api(request: HttpRequest) -> JsonResponse:
         else None
     )
 
-    q_sponsor = _normalize_str(request.GET.get("q_sponsor"))
-    q_mirror = _normalize_str(request.GET.get("q_mirror"))
-    page_sponsor = _normalize_str(request.GET.get("page_sponsor"))
-    page_mirror = _normalize_str(request.GET.get("page_mirror"))
+    q_sponsor = normalize_str(request.GET.get("q_sponsor"))
+    q_mirror = normalize_str(request.GET.get("q_mirror"))
+    page_sponsor = normalize_str(request.GET.get("page_sponsor"))
+    page_mirror = normalize_str(request.GET.get("page_mirror"))
 
     representative_matches_by_query: dict[str, set[str]] = {}
     if can_view_user_directory(request.user):
@@ -589,7 +589,7 @@ def organization_detail_page_api(request: HttpRequest, organization_id: int) -> 
     organization = get_object_or_404(Organization, pk=organization_id)
     _require_organization_access(request, organization)
 
-    representative_username = _normalize_str(organization.representative)
+    representative_username = organization.representative
     representative_full_name = ""
     if representative_username:
         representative_user = try_get_user(representative_username)
@@ -754,7 +754,7 @@ def organization_create_api(request: HttpRequest) -> JsonResponse:
 @json_get_only
 @json_permission_required_any({ASTRA_ADD_MEMBERSHIP, ASTRA_CHANGE_MEMBERSHIP})
 def organization_representatives_search_api(request: HttpRequest) -> HttpResponse:
-    q = _normalize_str(request.GET.get("q"))
+    q = normalize_str(request.GET.get("q"))
     if not q:
         return JsonResponse({"users": []})
 
@@ -762,7 +762,7 @@ def organization_representatives_search_api(request: HttpRequest) -> HttpRespons
         Organization.objects.exclude(representative="").values_list("representative", flat=True)
     )
 
-    organization_id = _normalize_str(request.GET.get("organization_id"))
+    organization_id = normalize_str(request.GET.get("organization_id"))
     if organization_id and organization_id.isdigit():
         org = Organization.objects.filter(pk=int(organization_id)).only("representative").first()
         if org is not None:

@@ -21,7 +21,7 @@ from core.csv_import_utils import (
 from core.freeipa.user import FreeIPAEmailIndex, FreeIPAUser
 from core.models import Organization
 from core.public_urls import build_public_absolute_url
-from core.views_utils import _normalize_str
+from core.text import normalize_str
 
 ENRICHED_CACHE_KEY_PREFIX = "organization-import-enriched"
 
@@ -65,7 +65,7 @@ _URL_FIELD = forms.URLField(required=True)
 
 
 def _is_phone_value_valid(value: str) -> bool:
-    raw = _normalize_str(value)
+    raw = normalize_str(value)
     if not raw:
         return False
     if len(raw) > 64:
@@ -166,7 +166,7 @@ class OrganizationCSVImportResource(OrganizationPreviewRowMixin, CSVImportResour
 
         self._email_index = FreeIPAEmailIndex()
         for user in self._email_index.users:
-            username = _normalize_str(user.username).lower()
+            username = normalize_str(user.username).lower()
             if not username:
                 continue
             self._username_cache[username] = user
@@ -179,13 +179,12 @@ class OrganizationCSVImportResource(OrganizationPreviewRowMixin, CSVImportResour
         self._duplicate_csv_keys = {key for key, count in counts.items() if count > 1}
 
         self._existing_org_keys = {
-            (str(name or "").strip().casefold(), normalize_country_alpha2(country_code or ""))
+            (name.strip().casefold(), normalize_country_alpha2(country_code or ""))
             for name, country_code in Organization.objects.values_list("name", "country_code")
         }
         self._existing_representatives = {
-            str(username or "").strip().lower()
+            username.lower()
             for username in Organization.objects.exclude(representative="").values_list("representative", flat=True)
-            if str(username or "").strip()
         }
 
     def _row_cache_key(self, row: Any) -> str:
@@ -282,7 +281,7 @@ class OrganizationCSVImportResource(OrganizationPreviewRowMixin, CSVImportResour
         if cached is not None:
             return cached
 
-        username_hint = _normalize_str(self._row_value(row, "representative_username")).lower()
+        username_hint = normalize_str(self._row_value(row, "representative_username")).lower()
         if username_hint:
             # Username hints have explicit precedence over email hints.
             if username_hint in self._username_cache:
@@ -291,8 +290,8 @@ class OrganizationCSVImportResource(OrganizationPreviewRowMixin, CSVImportResour
                 return suggestions
 
             user = FreeIPAUser.get(username_hint, respect_privacy=False)
-            if user is not None and _normalize_str(user.username):
-                normalized_username = _normalize_str(user.username).lower()
+            if user is not None and normalize_str(user.username):
+                normalized_username = normalize_str(user.username).lower()
                 self._username_lookup_cache[username_hint] = user
                 suggestions = [normalized_username]
                 self._suggested_usernames_cache[cache_key] = suggestions
@@ -327,7 +326,7 @@ class OrganizationCSVImportResource(OrganizationPreviewRowMixin, CSVImportResour
         # A blank choice is the admin's explicit "Unclaimed" and wins over any suggestion.
         row_key = self._row_key_for_selection(row)
         if row_key in self._representative_selections:
-            explicit = _normalize_str(self._representative_selections[row_key]).lower()
+            explicit = normalize_str(self._representative_selections[row_key]).lower()
             self._selected_representative_cache[cache_key] = explicit
             return explicit
 
@@ -483,8 +482,8 @@ class OrganizationCSVImportResource(OrganizationPreviewRowMixin, CSVImportResour
 
     def _populate_preview_fields(self, instance: Organization, row: Any) -> None:
         representative_hints = [
-            _normalize_str(self._row_value(row, "representative_username")),
-            _normalize_str(self._row_value(row, "representative_email")),
+            normalize_str(self._row_value(row, "representative_username")),
+            normalize_str(self._row_value(row, "representative_email")),
         ]
         representative_hints = [hint for hint in representative_hints if hint]
         suggestions = self._suggested_usernames_for_row(row)
@@ -616,5 +615,5 @@ def iter_representative_selection_items(post_items: Iterable[tuple[str, str]]) -
         row_key = key.removeprefix("representative_for_").strip()
         if row_key:
             # Blank is kept: it is the admin's explicit "Unclaimed".
-            mapping[row_key] = _normalize_str(value).lower()
+            mapping[row_key] = normalize_str(value).lower()
     return mapping

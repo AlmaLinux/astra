@@ -16,7 +16,7 @@ from core.freeipa.client import _with_freeipa_service_client_retry
 from core.freeipa.user import FreeIPAUser, _derived_name_attrs
 from core.freeipa.utils import _invalidate_user_cache, _invalidate_users_list_cache
 from core.logging_extras import exception_log_fields
-from core.views_utils import _normalize_str
+from core.text import normalize_str
 
 logger = logging.getLogger(__name__)
 
@@ -29,14 +29,14 @@ logger = logging.getLogger(__name__)
 def _value_to_text(value: object) -> str:
     if isinstance(value, list):
         # Prefer one-per-line for multi-valued attributes.
-        return "\n".join([str(v) for v in value if _normalize_str(v)])
-    return _normalize_str(value)
+        return "\n".join([str(v) for v in value if normalize_str(v)])
+    return normalize_str(value)
 
 
 def _value_to_csv(value: object) -> str:
     if isinstance(value, list):
-        return ", ".join([str(v).strip() for v in value if _normalize_str(v)])
-    s = _normalize_str(value)
+        return ", ".join([str(v).strip() for v in value if normalize_str(v)])
+    s = normalize_str(value)
     if "\n" in s:
         parts = [p.strip() for p in s.replace("\r", "").split("\n") if p.strip()]
         return ", ".join(parts)
@@ -70,8 +70,8 @@ def _add_change(
     if (updates is None) == (setattrs is None):
         raise ValueError("_add_change needs exactly one of updates or setattrs")
 
-    current_s = _normalize_str(current_value)
-    new_s = _normalize_str(new_value)
+    current_s = normalize_str(current_value)
+    new_s = normalize_str(new_value)
 
     if transform is not None and new_s:
         new_s = transform(new_s)
@@ -113,8 +113,8 @@ def _add_change_list_setattr(
     else:
         current_list = []
 
-    current_norm = sorted({_normalize_str(v) for v in current_list if _normalize_str(v)})
-    new_norm = sorted({_normalize_str(v) for v in (new_values or []) if _normalize_str(v)})
+    current_norm = sorted({normalize_str(v) for v in current_list if normalize_str(v)})
+    new_norm = sorted({normalize_str(v) for v in (new_values or []) if normalize_str(v)})
 
     if current_norm == new_norm:
         return

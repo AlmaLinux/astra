@@ -3,7 +3,7 @@ import logging
 from django.contrib.auth import get_user_model
 
 from core.logging_extras import current_exception_log_fields
-from core.views_utils import _normalize_str
+from core.text import normalize_str
 
 logger = logging.getLogger(__name__)
 
@@ -104,7 +104,7 @@ class AdminShadowUserLogEntryMiddleware:
             username = None
             if hasattr(user, "get_username"):
                 username = user.get_username()
-            username = _normalize_str(username) or _normalize_str(getattr(user, "username", None))
+            username = normalize_str(username) or normalize_str(getattr(user, "username", None))
             if not username:
                 return self.get_response(request)
 

@@ -24,12 +24,13 @@ from post_office.models import RecipientDeliveryStatus
 
 from core.logging_extras import current_exception_log_fields
 from core.models import SESEmailCorrelationAttempt
+from core.text import normalize_str
 
 logger = logging.getLogger(__name__)
 
 
 def _message_id_hash(raw_message_id: str | None) -> str | None:
-    raw_message_id = str(raw_message_id or "").strip()
+    raw_message_id = normalize_str(raw_message_id)
     if not raw_message_id:
         return None
 
@@ -46,9 +47,9 @@ def _first_recipient_domain(
     domains: set[str] = set()
     for recipient in recipients:
         if isinstance(recipient, dict):
-            email = str(recipient.get("emailAddress") or recipient.get("email") or "").strip()
+            email = normalize_str(recipient.get("emailAddress") or recipient.get("email"))
         else:
-            email = str(recipient or "").strip()
+            email = normalize_str(recipient)
         if "@" not in email:
             continue
         domain = email.rsplit("@", 1)[1].strip().lower()
@@ -64,7 +65,7 @@ def _provider_message_id(mail_obj: dict[str, Any] | None) -> str | None:
     if not isinstance(mail_obj, dict):
         return None
 
-    provider_message_id = str(mail_obj.get("messageId") or mail_obj.get("message_id") or "").strip()
+    provider_message_id = normalize_str(mail_obj.get("messageId") or mail_obj.get("message_id"))
     return provider_message_id or None
 
 
@@ -194,12 +195,12 @@ def _smtp_message_id(mail_obj: dict[str, Any] | None) -> str | None:
     if not isinstance(common_headers, dict):
         return None
 
-    smtp_message_id = str(common_headers.get("messageId") or "").strip()
+    smtp_message_id = normalize_str(common_headers.get("messageId"))
     return smtp_message_id or None
 
 
 def _smtp_message_id_candidates(smtp_message_id: str | None) -> tuple[str, ...]:
-    raw_smtp_message_id = str(smtp_message_id or "").strip()
+    raw_smtp_message_id = normalize_str(smtp_message_id)
     if not raw_smtp_message_id:
         return ()
 
@@ -227,7 +228,7 @@ def _bounce_delivery_status(bounce_obj: dict[str, Any] | None) -> int:
     if not isinstance(bounce_obj, dict):
         return RecipientDeliveryStatus.UNDETERMINED_BOUNCED
 
-    bounce_type = str(bounce_obj.get("bounceType") or "").strip().lower()
+    bounce_type = normalize_str(bounce_obj.get("bounceType")).lower()
     if bounce_type == "transient":
         return RecipientDeliveryStatus.SOFT_BOUNCED
     if bounce_type == "permanent":
@@ -323,17 +324,17 @@ def _matched_post_office_email(
 
 
 def _smtp_message_id_from_sent_message(message: DjangoEmailMessage) -> str | None:
-    smtp_message_id = str(message.extra_headers.get("Message-ID") or "").strip()
+    smtp_message_id = normalize_str(message.extra_headers.get("Message-ID"))
     return smtp_message_id or None
 
 
 def _provider_message_id_from_sent_message(message: DjangoEmailMessage) -> str | None:
-    provider_message_id = str(message.extra_headers.get("message_id") or "").strip()
+    provider_message_id = normalize_str(message.extra_headers.get("message_id"))
     return provider_message_id or None
 
 
 def _request_id_from_sent_message(message: DjangoEmailMessage) -> str | None:
-    request_id = str(message.extra_headers.get("request_id") or "").strip()
+    request_id = normalize_str(message.extra_headers.get("request_id"))
     return request_id or None
 
 

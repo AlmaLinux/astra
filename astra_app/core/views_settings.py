@@ -89,10 +89,10 @@ from core.rate_limit import allow_request, allow_validation_mail_to, claim_once,
 from core.settings_tabs import is_settings_tab
 from core.signals import membership_self_terminated, send_on_commit
 from core.templated_email import queue_templated_email
+from core.text import normalize_str
 from core.tokens import make_settings_email_validation_token, read_settings_email_validation_token
 from core.views_utils import (
     MSG_SERVICE_UNAVAILABLE,
-    _normalize_str,
     country_code_required_message,
     get_username,
     json_error,
@@ -329,7 +329,7 @@ def _form_invalid_values(form: forms.Form, *, max_value_length: int = 200) -> di
         else:
             raw_value = str(data.get(name, "") or "")
 
-        normalized = _normalize_str(raw_value)
+        normalized = normalize_str(raw_value)
         if len(normalized) > max_value_length:
             normalized = f"{normalized[: max_value_length - 3]}..."
         values[name] = normalized
@@ -370,16 +370,16 @@ def _build_country_only_profile_changes_from_invalid_form(
     if "__all__" in profile_form.errors:
         return None
 
-    old_country = str(profile_initial.get("country_code") or "").strip().upper()
+    old_country = normalize_str(profile_initial.get("country_code")).upper()
     new_country = normalize_country_alpha2(profile_form.data.get("country_code"))
     if not new_country or not is_valid_country_alpha2(new_country):
         return None
     if new_country == old_country:
         return None
 
-    if _normalize_str(profile_form.data.get("givenname")) != _normalize_str(profile_initial.get("givenname")):
+    if normalize_str(profile_form.data.get("givenname")) != normalize_str(profile_initial.get("givenname")):
         return None
-    if _normalize_str(profile_form.data.get("sn")) != _normalize_str(profile_initial.get("sn")):
+    if normalize_str(profile_form.data.get("sn")) != normalize_str(profile_initial.get("sn")):
         return None
 
     required_fields = {"givenname", "sn", "country_code"}
@@ -412,8 +412,8 @@ def _build_profile_changes(
     setattrs: list[str] = []
     delattrs: list[str] = []
 
-    old_country = str(profile_initial.get("country_code") or "").strip().upper()
-    new_country = str(profile_form.cleaned_data.get("country_code") or "").strip().upper()
+    old_country = normalize_str(profile_initial.get("country_code")).upper()
+    new_country = normalize_str(profile_form.cleaned_data.get("country_code")).upper()
 
     _add_change(
         updates=direct_updates, delattrs=delattrs,
@@ -516,10 +516,10 @@ def _build_emails_changes(
     delattrs: list[str] = []
     pending_validations: list[tuple[str, str]] = []
 
-    current_mail = _normalize_str(emails_initial.get("mail")).lower()
-    new_mail = _normalize_str(emails_form.cleaned_data["mail"]).lower()
-    current_rhbz = _normalize_str(emails_initial.get("fasRHBZEmail")).lower()
-    new_rhbz = _normalize_str(emails_form.cleaned_data["fasRHBZEmail"]).lower()
+    current_mail = normalize_str(emails_initial.get("mail")).lower()
+    new_mail = emails_form.cleaned_data["mail"].lower()
+    current_rhbz = normalize_str(emails_initial.get("fasRHBZEmail")).lower()
+    new_rhbz = emails_form.cleaned_data["fasRHBZEmail"].lower()
 
     if current_mail != new_mail and new_mail:
         if current_rhbz == new_mail and current_rhbz:
@@ -619,7 +619,7 @@ def _reauthenticate(request: HttpRequest, form: forms.Form, *, password_field: s
     if throttled is not None:
         return throttled
     # FreeIPA expects the current OTP appended to the password for OTP-enabled accounts.
-    password = form.cleaned_data[password_field] + _normalize_str(form.cleaned_data.get("otp"))
+    password = form.cleaned_data[password_field] + normalize_str(form.cleaned_data.get("otp"))
     try:
         _get_freeipa_client(username, password)
     except (exceptions.InvalidSessionPassword, exceptions.Unauthorized) as error:
@@ -688,9 +688,9 @@ def _load_settings_email_validation_state(request: HttpRequest, *, token_string:
     except signing.BadSignature:
         return json_error("The token is invalid, please request a new validation email.", status=400)
 
-    token_user = _normalize_str(token.get("u"))
-    attr = _normalize_str(token.get("a"))
-    value = _normalize_str(token.get("v")).lower()
+    token_user = normalize_str(token.get("u"))
+    attr = normalize_str(token.get("a"))
+    value = normalize_str(token.get("v")).lower()
 
     if token_user != username:
         return json_error("This token does not belong to you.", status=403)
@@ -705,7 +705,7 @@ def _load_settings_email_validation_state(request: HttpRequest, *, token_string:
 
     return {
         "username": username,
-        "old_email": _normalize_str(fu.email).lower(),
+        "old_email": normalize_str(fu.email).lower(),
         "token_string": token_string,
         "attr": attr,
         "value": value,
@@ -718,13 +718,13 @@ def _serialize_settings_form(*, form: forms.Form) -> dict[str, object]:
 
 def _requested_settings_view(request: HttpRequest) -> tuple[str, str, str | None]:
     """Return the (tab, highlight, agreement cn) a settings GET asks for, falling back to safe defaults."""
-    requested_tab = _normalize_str(request.GET.get("tab")) or "profile"
+    requested_tab = normalize_str(request.GET.get("tab")) or "profile"
     if not is_settings_tab(requested_tab):
         requested_tab = "profile"
-    highlight = _normalize_str(request.GET.get("highlight"))
+    highlight = normalize_str(request.GET.get("highlight"))
     if highlight != "country_code":
         highlight = ""
-    return requested_tab, highlight, _normalize_str(request.GET.get("agreement")) or None
+    return requested_tab, highlight, normalize_str(request.GET.get("agreement")) or None
 
 
 def _build_settings_payload(request: HttpRequest, *, fu: FreeIPAUser) -> dict[str, object]:
@@ -734,7 +734,7 @@ def _build_settings_payload(request: HttpRequest, *, fu: FreeIPAUser) -> dict[st
     username = get_username(request)
 
     email_is_blacklisted = False
-    current_email = str(_first_attr_ci(data, "mail", "") or "").strip()
+    current_email = normalize_str(_first_attr_ci(data, "mail", ""))
     if current_email:
         try:
             from django_ses.models import BlacklistedEmail
@@ -752,8 +752,8 @@ def _build_settings_payload(request: HttpRequest, *, fu: FreeIPAUser) -> dict[st
     otp_tokens = sorted(
         (
             {
-                "description": str(_first_attr_ci(token, "description", "") or "").strip(),
-                "unique_id": str(_first_attr_ci(token, "ipatokenuniqueid", "") or "").strip(),
+                "description": normalize_str(_first_attr_ci(token, "description", "")),
+                "unique_id": normalize_str(_first_attr_ci(token, "ipatokenuniqueid", "")),
                 "disabled": bool_from_ipa(token.get("ipatokendisabled")),
             }
             for token in raw_otp_tokens
@@ -964,7 +964,7 @@ def settings_email_validate(request: HttpRequest) -> HttpResponse:
 @cache_control(private=True, no_cache=True)
 @json_get_only
 def settings_email_validate_detail_api(request: HttpRequest) -> JsonResponse:
-    state = _load_settings_email_validation_state(request, token_string=_normalize_str(request.GET.get("token")))
+    state = _load_settings_email_validation_state(request, token_string=normalize_str(request.GET.get("token")))
     if isinstance(state, JsonResponse):
         return state
     return JsonResponse(
@@ -1122,8 +1122,8 @@ def settings_emails_api(request: HttpRequest) -> JsonResponse:
 
     # Only addresses applied right here (already verified ones); the others are announced once validated.
     if applied:
-        old_mail = _normalize_str(emails_form.initial.get("mail")).lower()
-        old_rhbz = _normalize_str(emails_form.initial.get("fasRHBZEmail")).lower()
+        old_mail = normalize_str(emails_form.initial.get("mail")).lower()
+        old_rhbz = normalize_str(emails_form.initial.get("fasRHBZEmail")).lower()
         if "o_mail" in direct_updates:
             send_email_change_notice(username=username, attr="mail", old=old_mail, new=direct_updates["o_mail"])
         if setattrs or delattrs:
@@ -1131,7 +1131,7 @@ def settings_emails_api(request: HttpRequest) -> JsonResponse:
                 username=username,
                 attr="fasRHBZEmail",
                 old=old_rhbz,
-                new=_normalize_str(emails_form.cleaned_data["fasRHBZEmail"]).lower(),
+                new=emails_form.cleaned_data["fasRHBZEmail"].lower(),
             )
 
     return JsonResponse(
@@ -1219,7 +1219,7 @@ def settings_password_api(request: HttpRequest) -> JsonResponse:
             username,
             password_form.cleaned_data["new_password"],
             password_form.cleaned_data["current_password"],
-            otp=_normalize_str(password_form.cleaned_data.get("otp")) or None,
+            otp=normalize_str(password_form.cleaned_data.get("otp")) or None,
         )
     except exceptions.PWChangePolicyError as error:
         logger.info("Password change rejected by policy username=%s error=%s", username, error)
@@ -1259,7 +1259,7 @@ def settings_agreement_sign_api(request: HttpRequest) -> JsonResponse:
     if isinstance(fu, JsonResponse):
         return fu
 
-    cn = _normalize_str(request.POST.get("cn"))
+    cn = normalize_str(request.POST.get("cn"))
     if not cn:
         return json_error("Agreement not found.", status=400)
     if not has_enabled_agreements():
@@ -1315,7 +1315,7 @@ def settings_otp_add_api(request: HttpRequest) -> JsonResponse:
     if (reauth_error := _reauthenticate(request, otp_add_form)) is not None:
         return reauth_error
 
-    description = _normalize_str(otp_add_form.cleaned_data.get("description"))
+    description = normalize_str(otp_add_form.cleaned_data.get("description"))
     secret = b32encode(os.urandom(OTP_KEY_LENGTH)).decode("ascii")
     # Held server-side so the confirm step can only enrol a secret issued after a successful re-authentication.
     request.session[_OTP_PENDING_SESSION_KEY] = {"secret": secret, "description": description, "issued_at": time.time()}
@@ -1380,7 +1380,7 @@ def _otp_token_action_form[F: forms.Form](
 
     # The actions run as the service account, which may change anyone's tokens.
     tokens = FreeIPAUser.otp_tokens(get_username(request))
-    owned_token_ids = {str(_first_attr_ci(token, "ipatokenuniqueid", "") or "").strip() for token in tokens}
+    owned_token_ids = {normalize_str(_first_attr_ci(token, "ipatokenuniqueid", "")) for token in tokens}
     if form.cleaned_data["token"] not in owned_token_ids:
         return json_error("Token not found.", status=404)
     if isinstance(form, ReauthForm) and (reauth_error := _reauthenticate(request, form)) is not None:
@@ -1389,7 +1389,7 @@ def _otp_token_action_form[F: forms.Form](
     # FreeIPA's own last-token guard never fires for the service account, so enforce it here.
     if protects_last_token_verb:
         enabled_token_ids = {
-            str(_first_attr_ci(token, "ipatokenuniqueid", "") or "").strip()
+            normalize_str(_first_attr_ci(token, "ipatokenuniqueid", ""))
             for token in tokens
             if not bool_from_ipa(token.get("ipatokendisabled"))
         }
@@ -1454,7 +1454,7 @@ def settings_otp_rename_api(request: HttpRequest) -> JsonResponse:
             FreeIPAUser.get_client,
             lambda client: client.otptoken_mod(
                 a_ipatokenuniqueid=form.cleaned_data["token"],
-                o_description=_normalize_str(form.cleaned_data.get("description")),
+                o_description=normalize_str(form.cleaned_data.get("description")),
             ),
         )
     except exceptions.BadRequest as error:
@@ -1679,7 +1679,7 @@ def settings_account_deletion_cancel_api(request: HttpRequest) -> JsonResponse:
 
 @json_post_only
 def settings_email_validate_api(request: HttpRequest) -> JsonResponse:
-    state = _load_settings_email_validation_state(request, token_string=_normalize_str(request.POST.get("token")))
+    state = _load_settings_email_validation_state(request, token_string=normalize_str(request.POST.get("token")))
     if isinstance(state, JsonResponse):
         return state
 

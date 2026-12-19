@@ -49,6 +49,7 @@ from core.templated_email import (
     render_templated_email_preview_response,
     sendable_email_templates,
 )
+from core.text import normalize_str
 from core.user_helpers import try_get_user
 from core.user_labels import user_choice
 from core.views_membership.committee import custom_email_recipient_for_request
@@ -153,10 +154,10 @@ def _extra_context_from_query(query: QueryDict) -> dict[str, str]:
 
     raw_items: list[tuple[str, str]] = []
     for key, values in query.lists():
-        skey = str(key or "").strip()
+        skey = normalize_str(key)
         if not skey or skey in reserved:
             continue
-        cleaned_values = [str(v or "").strip() for v in values]
+        cleaned_values = [normalize_str(v) for v in values]
         joined = ", ".join([v for v in cleaned_values if v])
         if not joined:
             continue
@@ -244,7 +245,7 @@ def _parse_csv_upload(file_obj) -> tuple[RecipientPreview, list[dict[str, str]],
     if not dict_reader.fieldnames:
         raise ValueError("CSV is empty.")
 
-    headers = [str(h or "").strip() for h in dict_reader.fieldnames]
+    headers = [normalize_str(h) for h in dict_reader.fieldnames]
     if not any(headers):
         raise ValueError("CSV header row is missing.")
 
@@ -265,7 +266,7 @@ def _parse_csv_upload(file_obj) -> tuple[RecipientPreview, list[dict[str, str]],
             var = header_to_var.get(str(header).strip())
             if not var:
                 continue
-            ctx[var] = str(value or "").strip()
+            ctx[var] = normalize_str(value)
 
         if not ctx.get("email", "").strip():
             continue
@@ -462,7 +463,7 @@ class SendMailForm(StyledForm):
         out: dict[str, str] = {}
         for k, v in parsed.items():
             key = _normalize_identifier(str(k))
-            value = str(v or "").strip()
+            value = normalize_str(v)
             if not value:
                 continue
             out[key] = value
@@ -738,9 +739,9 @@ def send_mail_detail_api(request: HttpRequest) -> JsonResponse:
     initial: dict[str, object] = {}
     selected_recipient_mode = ""
     extra_context = _extra_context_from_query(request.GET)
-    action_status = str(request.GET.get("action_status") or "").strip().lower()
+    action_status = normalize_str(request.GET.get("action_status")).lower()
 
-    template_key = str(request.GET.get("template") or "").strip()
+    template_key = normalize_str(request.GET.get("template"))
     selected_template: EmailTemplate | None = None
     if template_key:
         if template_key.isdigit():
@@ -760,8 +761,8 @@ def send_mail_detail_api(request: HttpRequest) -> JsonResponse:
                 }
             )
 
-    prefill_type = str(request.GET.get("type") or "").strip().lower()
-    to_raw = str(request.GET.get("to") or "").strip()
+    prefill_type = normalize_str(request.GET.get("type")).lower()
+    to_raw = normalize_str(request.GET.get("to"))
     prefill_usernames: list[str] = []
     if prefill_type == "csv":
         selected_recipient_mode = SendMailForm.RECIPIENT_MODE_CSV
@@ -779,23 +780,23 @@ def send_mail_detail_api(request: HttpRequest) -> JsonResponse:
     if selected_recipient_mode:
         initial["recipient_mode"] = selected_recipient_mode
 
-    cc_raw = str(request.GET.get("cc") or "").strip()
+    cc_raw = normalize_str(request.GET.get("cc"))
     if cc_raw:
         initial["cc"] = cc_raw
 
-    bcc_raw = str(request.GET.get("bcc") or "").strip()
+    bcc_raw = normalize_str(request.GET.get("bcc"))
     if bcc_raw:
         initial["bcc"] = bcc_raw
 
-    reply_to_raw = str(request.GET.get("reply_to") or "").strip()
+    reply_to_raw = normalize_str(request.GET.get("reply_to"))
     if reply_to_raw:
         initial["reply_to"] = reply_to_raw
 
-    invitation_action = str(request.GET.get("invitation_action") or "").strip().lower()
+    invitation_action = normalize_str(request.GET.get("invitation_action")).lower()
     if invitation_action:
         initial["invitation_action"] = invitation_action
 
-    invitation_org_id = str(request.GET.get("invitation_org_id") or "").strip()
+    invitation_org_id = normalize_str(request.GET.get("invitation_org_id"))
     if invitation_org_id:
         initial["invitation_org_id"] = invitation_org_id
 
@@ -947,7 +948,7 @@ def send_mail_send_api(request: HttpRequest) -> JsonResponse:
             return json_error(invitation_error, status=400)
         return JsonResponse({"ok": True, "sent": 1})
 
-    raw_request_id = str(form_data["extra_context_json"].get("membership_request_id") or "").strip()
+    raw_request_id = normalize_str(form_data["extra_context_json"].get("membership_request_id"))
     # The id is client-supplied context, so notes need the same permission as the committee's own
     # notes and are only added to mail that reaches the request's target.
     membership_request = None
@@ -956,7 +957,7 @@ def send_mail_send_api(request: HttpRequest) -> JsonResponse:
     note_recipient = custom_email_recipient_for_request(membership_request) if membership_request else None
 
     # Sent from Send Mail after a membership decision (see send_mail_url's action_status).
-    action_status = str(request.POST.get("action_status") or "").strip().lower()
+    action_status = normalize_str(request.POST.get("action_status")).lower()
     email_kind = ""
     if action_status in {"approved", "accepted"}:
         email_kind = "approved"

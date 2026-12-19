@@ -26,6 +26,7 @@ from core.settings_tabs import (
     is_settings_tab,
     normalize_settings_tab,
 )
+from core.text import normalize_str
 
 logger = logging.getLogger(__name__)
 
@@ -373,19 +374,13 @@ def block_action_without_coc(
     )
 
 
-def _normalize_str(value: object) -> str:
-    if value is None:
-        return ""
-    return str(value).strip()
-
-
 def typed_confirmation_matches(typed: object, expected: str) -> bool:
     """Whether a "type the name to confirm" value matches, ignoring case and surrounding spaces.
 
     Destructive actions check this server-side too: the disabled button is only a convenience.
     """
-    expected = _normalize_str(expected)
-    return bool(expected) and _normalize_str(typed).casefold() == expected.casefold()
+    expected = normalize_str(expected)
+    return bool(expected) and normalize_str(typed).casefold() == expected.casefold()
 
 
 MAX_PAGE_SIZE = 100

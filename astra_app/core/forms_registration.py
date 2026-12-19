@@ -9,7 +9,7 @@ from core.forms_security import (
     make_password_field,
 )
 from core.models import AccountDeletionRequest, MembershipLog, MembershipRequest
-from core.views_utils import _normalize_str
+from core.text import normalize_str
 
 _USERNAME_RE = r"^[a-z0-9](?:[a-z0-9-]{3,30})[a-z0-9]$"  # length 5..32, no leading/trailing '-'
 
@@ -57,7 +57,7 @@ class RegistrationForm(StyledForm):
     invitation_token = forms.CharField(required=False, widget=forms.HiddenInput())
 
     def clean_username(self) -> str:
-        username = _normalize_str(self.cleaned_data.get("username"))
+        username = normalize_str(self.cleaned_data.get("username"))
         if username != username.lower():
             raise forms.ValidationError("Mixed case is not allowed; use lowercase.")
         if username in _RESERVED_USERNAMES:
@@ -74,7 +74,7 @@ class RegistrationForm(StyledForm):
         return username
 
     def clean_email(self) -> str:
-        return _normalize_str(self.cleaned_data.get("email")).lower()
+        return normalize_str(self.cleaned_data.get("email")).lower()
 
     def clean_first_name(self) -> str:
         return validate_person_name(self.cleaned_data.get("first_name"), field_label="First name")

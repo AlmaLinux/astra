@@ -5,7 +5,7 @@ import os
 from django.conf import settings
 from django.utils.encoding import force_bytes
 
-from core.views_utils import _normalize_str
+from core.text import normalize_str
 
 
 def avatar_path_handler(
@@ -37,14 +37,14 @@ def avatar_path_handler(
             else:
                 username = str(getattr(user, "username", "") or "")
 
-    normalized = _normalize_str(username)
+    normalized = normalize_str(username)
     digest = hmac.new(
         force_bytes(settings.SECRET_KEY),
         force_bytes(normalized),
         hashlib.sha256,
     ).hexdigest()
 
-    resolved_ext = str(ext or "").strip().lower()
+    resolved_ext = normalize_str(ext).lower()
     if not resolved_ext and filename:
         _, file_ext = os.path.splitext(str(filename))
         resolved_ext = file_ext.lstrip(".").lower()

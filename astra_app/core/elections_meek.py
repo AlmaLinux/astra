@@ -267,7 +267,7 @@ def generate_meek_round_explanations(
         elim_str = _format_candidate_list([eliminated_cid], candidate_name_by_id=names)
 
         elim_tie_break = any(
-            str(tb.get("type") or "").strip() == "elimination" and tb.get("selected") == eliminated_cid
+            tb.get("type") == "elimination" and tb.get("selected") == eliminated_cid
             for tb in tie_breaks
             if isinstance(tb, Mapping)
         )
@@ -304,7 +304,7 @@ def generate_meek_round_explanations(
     elimination_emitted = False
 
     for tie_break in tie_breaks:
-        kind = str(tie_break.get("type") or "").strip()
+        kind = str(tie_break.get("type") or "")
         candidate_ids_obj = tie_break.get("candidate_ids")
         tied_candidate_ids: list[int] = (
             [int(x) for x in candidate_ids_obj] if isinstance(candidate_ids_obj, list) else []
@@ -399,7 +399,7 @@ def generate_meek_round_explanations(
                     election_sentences.append(
                         f"More candidates exceeded the quota than there were remaining seat{_plural_s(remaining_seats_before_iteration)}, so only {remaining_seats_before_iteration} could be elected this iteration."
                     )
-                    if any(str(tb.get("type") or "").strip() == "election_order" for tb in tie_breaks):
+                    if any(tb.get("type") == "election_order" for tb in tie_breaks):
                         election_sentences.append(
                             "When needed, deterministic tie-breaking rules decide which candidates over the quota are elected."
                         )
@@ -439,9 +439,9 @@ def generate_meek_round_explanations(
         excluded_ids_by_group: dict[str, list[int]] = {}
         triggered_by_by_group: dict[str, int] = {}
         for fx in forced_exclusions:
-            group_name = str(fx.get("group_name") or "").strip()
+            group_name = str(fx.get("group_name") or "")
             if not group_name:
-                group_name = str(fx.get("group_public_id") or "").strip()
+                group_name = str(fx.get("group_public_id") or "")
 
             candidate_id = fx.get("candidate_id")
             if not isinstance(candidate_id, int):

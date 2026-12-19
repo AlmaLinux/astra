@@ -33,6 +33,7 @@ from core.templated_email import (
     validate_email_subject,
     validate_email_template_sources,
 )
+from core.text import normalize_str
 from core.views_utils import json_error, json_get_only, json_post_only, url_template
 
 
@@ -259,7 +260,7 @@ def email_template_edit_api(request: HttpRequest, template_id: int | None = None
 
     # Checked before validation so a refused user learns nothing about the template. The posted
     # name counts too: renaming onto a system name would take the system template's place.
-    posted_name = str(request.POST.get("name") or "").strip()
+    posted_name = normalize_str(request.POST.get("name"))
     system_names = configured_email_template_names()
     if (
         (template is not None and template.name in system_names) or posted_name in system_names

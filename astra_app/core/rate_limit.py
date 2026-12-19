@@ -8,6 +8,7 @@ from django.http import HttpRequest
 from django.utils import timezone
 
 from core.models import RateLimitCounter
+from core.text import normalize_str
 
 _TABLE = connection.ops.quote_name(RateLimitCounter._meta.db_table)
 
@@ -25,7 +26,7 @@ def request_client_ip(request: HttpRequest) -> str:
         # A shorter header did not pass through all our proxies, so none of it is trustworthy.
         if len(forwarded_for) >= hops and forwarded_for[-hops]:
             return forwarded_for[-hops]
-    return str(request.META.get("REMOTE_ADDR") or "").strip()
+    return normalize_str(request.META.get("REMOTE_ADDR"))
 
 
 def _throttle_key_part(part: str) -> str:

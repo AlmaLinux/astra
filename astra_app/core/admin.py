@@ -134,8 +134,9 @@ from core.protected_resources import (
 )
 from core.signals import CANONICAL_SIGNALS
 from core.templated_email import queue_templated_email
+from core.text import normalize_str
 from core.user_labels import user_choice, user_choice_from_freeipa, user_choice_with_fallback, user_choices_from_users
-from core.views_utils import _normalize_str, get_username
+from core.views_utils import get_username
 
 from .listbacked_queryset import _ListBackedQuerySet
 from .models import (
@@ -1045,14 +1046,14 @@ class IPAUserBaseForm(FreeIPAFormMixin, FasProfileCleanMixin, forms.ModelForm):
 
                 # FAS attributes (only when editing an existing FreeIPA user).
                 self.initial.setdefault("fasPronoun", _value_to_csv(_get_attr_ci(data, "fasPronoun", [])))
-                self.initial.setdefault("fasLocale", _normalize_str(_first_attr_ci(data, "fasLocale", "")))
-                self.initial.setdefault("fasTimezone", _normalize_str(_first_attr_ci(data, "fasTimezone", "")))
+                self.initial.setdefault("fasLocale", normalize_str(_first_attr_ci(data, "fasLocale", "")))
+                self.initial.setdefault("fasTimezone", normalize_str(_first_attr_ci(data, "fasTimezone", "")))
                 self.initial.setdefault("fasWebsiteUrl", _value_to_text(_get_attr_ci(data, "fasWebsiteUrl", [])))
                 self.initial.setdefault("fasRssUrl", _value_to_text(_get_attr_ci(data, "fasRssUrl", [])))
                 self.initial.setdefault("fasIRCNick", _value_to_text(_get_attr_ci(data, "fasIRCNick", [])))
-                self.initial.setdefault("fasGitHubUsername", _normalize_str(_first_attr_ci(data, "fasGitHubUsername", "")))
-                self.initial.setdefault("fasGitLabUsername", _normalize_str(_first_attr_ci(data, "fasGitLabUsername", "")))
-                self.initial.setdefault("fasRHBZEmail", _normalize_str(_first_attr_ci(data, "fasRHBZEmail", "")))
+                self.initial.setdefault("fasGitHubUsername", normalize_str(_first_attr_ci(data, "fasGitHubUsername", "")))
+                self.initial.setdefault("fasGitLabUsername", normalize_str(_first_attr_ci(data, "fasGitLabUsername", "")))
+                self.initial.setdefault("fasRHBZEmail", normalize_str(_first_attr_ci(data, "fasRHBZEmail", "")))
                 self.initial.setdefault("fasGPGKeyId", _value_to_text(_get_attr_ci(data, "fasGPGKeyId", [])))
                 self.initial.setdefault("fasIsPrivate", bool(freeipa.fas_is_private))
 
@@ -1311,8 +1312,8 @@ class IPAUserAdmin(FreeIPAModelAdmin):
         if object_id is not None:
             obj = self.get_object(request, object_id)
             if obj is not None:
-                username = _normalize_str(obj.username)
-                has_email = bool(_normalize_str(obj.email))
+                username = normalize_str(obj.username)
+                has_email = bool(normalize_str(obj.email))
                 if username:
                     freeipa = obj
                     try:
@@ -1361,8 +1362,8 @@ class IPAUserAdmin(FreeIPAModelAdmin):
         if not self.has_change_permission(request, obj=obj):
             raise PermissionDenied
 
-        email = _normalize_str(obj.email)
-        username = _normalize_str(obj.username)
+        email = normalize_str(obj.email)
+        username = normalize_str(obj.username)
 
         if request.method != "POST" or not request.POST.get("post"):
             return HttpResponseRedirect(reverse("admin:auth_ipauser_change", args=[object_id]))
@@ -1379,7 +1380,7 @@ class IPAUserAdmin(FreeIPAModelAdmin):
 
         try:
             freeipa = FreeIPAUser.get(username)
-            last_password_change = _normalize_str(freeipa.last_password_change) if freeipa else ""
+            last_password_change = normalize_str(freeipa.last_password_change) if freeipa else ""
             send_password_reset_email(
                 username=username,
                 email=email,
@@ -1404,7 +1405,7 @@ class IPAUserAdmin(FreeIPAModelAdmin):
         if not self.has_change_permission(request, obj=obj):
             raise PermissionDenied
 
-        username = _normalize_str(obj.username)
+        username = normalize_str(obj.username)
         if not username:
             raise PermissionDenied
 
@@ -1413,8 +1414,8 @@ class IPAUserAdmin(FreeIPAModelAdmin):
                 return ""
             token_id = token.get("ipatokenuniqueid")
             if isinstance(token_id, list):
-                return _normalize_str(token_id[0]) if token_id else ""
-            return _normalize_str(token_id)
+                return normalize_str(token_id[0]) if token_id else ""
+            return normalize_str(token_id)
 
         if request.method != "POST" or not request.POST.get("post"):
             return HttpResponseRedirect(reverse("admin:auth_ipauser_change", args=[object_id]))
@@ -1758,7 +1759,7 @@ class IPAGroupAdmin(FreeIPAModelAdmin):
         if not self.has_change_permission(request, obj=obj):
             raise PermissionDenied
 
-        group_cn = _normalize_str(obj.pk)
+        group_cn = normalize_str(obj.pk)
         if not group_cn:
             raise Http404
 
@@ -1802,7 +1803,7 @@ class IPAGroupAdmin(FreeIPAModelAdmin):
             user = FreeIPAUser.get(username, respect_privacy=False)
             if user is None:
                 continue
-            email = _normalize_str(user.email).lower()
+            email = normalize_str(user.email).lower()
             if email:
                 emails.add(email)
 
@@ -1963,7 +1964,7 @@ class IPAFASAgreementAdmin(FreeIPAModelAdmin):
     def save_model(self, request, obj, form, change):
         try:
             cn: str = form.cleaned_data.get("cn") or obj.cn
-            description: str = _normalize_str(form.cleaned_data.get("description"))
+            description: str = normalize_str(form.cleaned_data.get("description"))
             enabled: bool = form.cleaned_data.get("enabled", False)
             selected_groups = set(form.cleaned_data.get("groups") or [])
             selected_users = set(form.cleaned_data.get("users") or [])
@@ -2135,7 +2136,7 @@ class MembershipAdminForm(forms.ModelForm):
             self.fields["starts_on"].initial = today_utc
             self.fields["expires_on"].initial = today_utc
 
-            current_username = str(self.data.get("target_username") or self.initial.get("target_username") or "").strip()
+            current_username = normalize_str(self.data.get("target_username") or self.initial.get("target_username"))
             if current_username:
                 self.fields["target_username"].choices = [user_choice_from_freeipa(current_username)]
 
@@ -2269,7 +2270,7 @@ class MembershipAdmin(admin.ModelAdmin):
         if not self.has_add_permission(request):
             raise PermissionDenied
 
-        search_query = _normalize_str(request.GET.get("q"))
+        search_query = normalize_str(request.GET.get("q"))
         if not search_query:
             return JsonResponse({"results": []})
 
@@ -3814,11 +3815,11 @@ class OrganizationAdmin(admin.ModelAdmin):
             # change sponsorship-group membership.
             for index in range(total_forms):
                 prefix = f"memberships-{index}-"
-                membership_id = str(self.data.get(f"{prefix}id") or "").strip()
-                membership_type_id = str(self.data.get(f"{prefix}membership_type") or "").strip()
+                membership_id = normalize_str(self.data.get(f"{prefix}id"))
+                membership_type_id = normalize_str(self.data.get(f"{prefix}membership_type"))
                 delete_requested = bool(self.data.get(f"{prefix}DELETE"))
                 raw_expires_at = [
-                    str(self.data.get(f"{prefix}expires_at_{part}") or "").strip() for part in (0, 1)
+                    normalize_str(self.data.get(f"{prefix}expires_at_{part}")) for part in (0, 1)
                 ]
 
                 if membership_id:
@@ -4126,7 +4127,7 @@ class FreeIPAPermissionGrantAdmin(admin.ModelAdmin):
 
     def principals_view(self, request: HttpRequest) -> JsonResponse:
         raw = request.GET.get("principal_type")
-        principal_type = str(raw or "").strip()
+        principal_type = normalize_str(raw)
 
         valid_types = {
             FreeIPAPermissionGrant.PrincipalType.user,

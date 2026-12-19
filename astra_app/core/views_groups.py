@@ -22,10 +22,10 @@ from core.freeipa.utils import normalize_freeipa_name
 from core.freeipa_directory import search_freeipa_groups, search_freeipa_users
 from core.logging_extras import exception_log_fields
 from core.permissions import ASTRA_ADD_ELECTION, has_any_membership_permission
+from core.text import normalize_str
 from core.user_helpers import user_list_items_for_usernames
 from core.views_utils import (
     MSG_SERVICE_UNAVAILABLE,
-    _normalize_str,
     agreement_settings_url,
     chat_link_bootstrap_context,
     get_username,
@@ -83,7 +83,7 @@ def group_member_groups_search_api(request: HttpRequest) -> HttpResponse:
     if not _can_use_group_management_search(request):
         return json_error("Permission denied.", status=403)
 
-    groups = search_freeipa_groups(_normalize_str(request.GET.get("q")))[:20]
+    groups = search_freeipa_groups(normalize_str(request.GET.get("q")))[:20]
     return JsonResponse({"groups": [{"cn": group.cn, "description": group.description} for group in groups]})
 
 
@@ -92,7 +92,7 @@ def group_member_users_search_api(request: HttpRequest) -> HttpResponse:
     if not _can_use_group_management_search(request):
         return json_error("Permission denied.", status=403)
 
-    q = _normalize_str(request.GET.get("q"))
+    q = normalize_str(request.GET.get("q"))
     if not q:
         return JsonResponse({"users": []})
 
@@ -247,8 +247,8 @@ def group_edit(request: HttpRequest, name: str) -> HttpResponse:
 
 @json_get_only
 def groups_api(request: HttpRequest) -> JsonResponse:
-    q = _normalize_str(request.GET.get("q"))
-    page_obj, pagination = paginate(search_freeipa_groups(q), _normalize_str(request.GET.get("page")) or None, 30)
+    q = normalize_str(request.GET.get("q"))
+    page_obj, pagination = paginate(search_freeipa_groups(q), normalize_str(request.GET.get("page")) or None, 30)
     return JsonResponse(
         {
             "q": q,
@@ -299,7 +299,7 @@ def group_detail_leaders_api(request: HttpRequest, name: str) -> JsonResponse:
 def group_detail_members_api(request: HttpRequest, name: str) -> JsonResponse:
     group = _group_or_404(name)
     membership_ctx = _group_membership_context(request, group)
-    members_q = _normalize_str(request.GET.get("q"))
+    members_q = normalize_str(request.GET.get("q"))
 
     members_all = sorted(membership_ctx["members"], key=lambda value: value.lower())
     members_filtered = [
@@ -339,7 +339,7 @@ def group_action_api(request: HttpRequest, name: str) -> JsonResponse:
         return json_error(MSG_SERVICE_UNAVAILABLE, status=503)
 
     payload = request_data(request)
-    action = _normalize_str(payload.get("action")).lower()
+    action = normalize_str(payload.get("action")).lower()
     target = normalize_freeipa_name(payload.get("username"))
     target_group = normalize_freeipa_name(payload.get("group_name"))
 

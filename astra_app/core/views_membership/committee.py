@@ -65,8 +65,8 @@ from core.permissions import (
 )
 from core.public_urls import build_public_absolute_url
 from core.sponsorship_invoices import InvoiceTerm, invoice_email_parts
+from core.text import normalize_str
 from core.views_utils import (
-    _normalize_str,
     get_username,
     json_error,
     json_get_only,
@@ -126,7 +126,7 @@ def _too_long_error(label: str, text: str) -> JsonResponse | None:
 
 
 def _wants_custom_email(data: Mapping[str, object]) -> bool:
-    return bool(str(data.get("custom_email") or "").strip())
+    return bool(normalize_str(data.get("custom_email")))
 
 
 def _send_mail_handoff(
@@ -262,7 +262,7 @@ def membership_requests_pending_api(request: HttpRequest) -> JsonResponse:
         page, page_size = parse_page_request(request, additional_allowed_params={"queue_filter"})
     except ValueError as exc:
         return json_error(str(exc), status=400)
-    selected_filter = _normalize_str(request.GET.get("queue_filter")).lower() or "all"
+    selected_filter = normalize_str(request.GET.get("queue_filter")).lower() or "all"
     if selected_filter not in _MEMBERSHIP_REQUEST_ALLOWED_FILTERS:
         return json_error("Invalid query parameters.", status=400)
 
@@ -305,8 +305,8 @@ def membership_requests_on_hold_api(request: HttpRequest) -> JsonResponse:
 
 def _membership_notes_target(data: Mapping[str, object]) -> MembershipTargetIdentity | JsonResponse:
     """The user or organization whose notes an aggregate notes API reads or writes."""
-    target_type = _normalize_str(data.get("target_type")).lower()
-    target = _normalize_str(data.get("target"))
+    target_type = normalize_str(data.get("target_type")).lower()
+    target = normalize_str(data.get("target"))
     if not target_type or not target:
         return json_error("Missing target.", status=400)
     if target_type == "user":
@@ -402,7 +402,7 @@ def membership_notes_add_api(request: HttpRequest, pk: int | None = None) -> Jso
         if membership_request is None:
             return json_error("No matching membership request.", status=404)
 
-    note_action = _normalize_str(data.get("note_action")).lower()
+    note_action = normalize_str(data.get("note_action")).lower()
     message = str(data.get("message") or "")
     if too_long := _too_long_error("Note", message):
         return too_long
@@ -594,7 +594,7 @@ def membership_request_approve_on_hold_api(request: HttpRequest, pk: int) -> Jso
     if isinstance(req, JsonResponse):
         return req
 
-    justification = str(request_data(request).get("justification") or "").strip()
+    justification = normalize_str(request_data(request).get("justification"))
     if not justification:
         return json_error("Override justification is required.", status=400)
     if too_long := _too_long_error("Override justification", justification):
@@ -687,7 +687,7 @@ def membership_request_rfi_api(request: HttpRequest, pk: int) -> JsonResponse:
     req = req_or_error
     data = request_data(request)
     custom_email = _wants_custom_email(data)
-    rfi_message = str(data.get("rfi_message") or "").strip()
+    rfi_message = normalize_str(data.get("rfi_message"))
     if too_long := _too_long_error("Message", rfi_message):
         return too_long
     application_url = build_public_absolute_url(reverse("membership-request-detail", args=[req.pk]))
@@ -775,7 +775,7 @@ def membership_request_reopen_api(request: HttpRequest, pk: int) -> JsonResponse
 def membership_requests_bulk_api(request: HttpRequest) -> JsonResponse:
     data = request_data(request)
 
-    bulk_scope = _normalize_str(data.get("bulk_scope")).lower() or "pending"
+    bulk_scope = normalize_str(data.get("bulk_scope")).lower() or "pending"
 
     if bulk_scope not in MEMBERSHIP_REQUEST_BULK_ALLOWED_STATUSES:
         bulk_scope = "pending"
@@ -783,7 +783,7 @@ def membership_requests_bulk_api(request: HttpRequest) -> JsonResponse:
     allowed_statuses = MEMBERSHIP_REQUEST_BULK_ALLOWED_STATUSES[bulk_scope]
     allowed_actions = MEMBERSHIP_REQUEST_BULK_ALLOWED_ACTIONS[bulk_scope]
 
-    raw_action = _normalize_str(data.get("bulk_action"))
+    raw_action = normalize_str(data.get("bulk_action"))
     action = _normalized_membership_bulk_action(raw_action, bulk_scope)
 
     selected_raw = data.get("selected")
@@ -805,7 +805,7 @@ def membership_requests_bulk_api(request: HttpRequest) -> JsonResponse:
 
     justification = ""
     if bulk_scope == "on_hold" and action == "approve":
-        justification = str(data.get("justification") or "").strip()
+        justification = normalize_str(data.get("justification"))
         if not justification:
             return json_error("Override justification is required.", status=400)
         if too_long := _too_long_error("Override justification", justification):
