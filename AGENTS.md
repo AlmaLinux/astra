@@ -15,7 +15,7 @@
 
 ## Python Coding Guidelines
 
-- Write for Python 3.14. Do NOT write code to support earlier versions of Python. Always use modern Python practices appropriate for Python 3.14.
+- Write for Python 3.15. Do NOT write code to support earlier versions of Python. Always use modern Python practices appropriate for Python 3.15.
 - Always use full type annotations, generics, and other modern practices.
 - Always use full, absolute imports for paths.
 - ALWAYS use `@override` decorators to override methods from base classes.

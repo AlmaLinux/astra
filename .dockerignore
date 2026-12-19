@@ -1,13 +1,21 @@
-.git
-.flowbaby
-.github/skills
-.pytest_cache
-.ruff_cache
-.venv
-.vscode
-agent-output
-memories
+# Allowlist: only what an image build copies enters the context, so local files
+# (rekor-signing-key.pem, .env*, .e2e-reset-state/, terraform state, ...) can never end up in a layer.
+*
+
+!requirements.txt
+!requirements-dev.txt
+!requirements.lock
+!gunicorn.conf.py
+!docker/entrypoint.sh
+!docker/migrate.sh
+!docs/privacy-policy.md
+!astra_app
+!frontend
+
+# The test suite is not shipped (the dev image bind-mounts the source instead).
+**/tests
+**/__pycache__
+**/*.pyc
 frontend/node_modules
 frontend/dist
-__pycache__
-*.pyc
+frontend/e2e

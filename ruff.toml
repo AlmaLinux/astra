@@ -1,8 +1,8 @@
 # Ruff configuration for this repository.
-# Target: Python 3.14 (project policy).
+# Target: Python 3.15 (project policy; the Dockerfile base image).
 
 src = ["astra_app"]
-target-version = "py314"
+target-version = "py315"
 line-length = 120
 
 # Keep caches and generated files out of linting.
