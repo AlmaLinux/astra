@@ -83,15 +83,6 @@ _MEMBERSHIP_REQUEST_ALLOWED_FILTERS: frozenset[str] = frozenset(
 )
 
 
-def _membership_request_selected_values(data: Mapping[str, object]) -> list[object]:
-    selected = data.get("selected")
-    if isinstance(selected, list):
-        return selected
-    if selected is None:
-        return []
-    return [selected]
-
-
 def _normalized_membership_bulk_action(raw_action: str, bulk_scope: str) -> str:
     if bulk_scope == "pending" and raw_action == "accept":
         return "approve"
@@ -795,9 +786,10 @@ def membership_requests_bulk_api(request: HttpRequest) -> JsonResponse:
     raw_action = _normalize_str(data.get("bulk_action"))
     action = _normalized_membership_bulk_action(raw_action, bulk_scope)
 
-    selected_raw = _membership_request_selected_values(data)
+    selected_raw = data.get("selected")
     selected_ids: list[int] = []
-    for value in selected_raw:
+    # The UI posts a JSON list; anything else counts as no selection.
+    for value in selected_raw if isinstance(selected_raw, list) else []:
         try:
             selected_ids.append(int(value))
         except (TypeError, ValueError):

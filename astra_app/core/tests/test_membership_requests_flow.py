@@ -3062,6 +3062,7 @@ class MembershipRequestsFlowTests(TestCase):
                     "bulk_action": "approve",
                     "selected": [str(req.pk)],
                 },
+                content_type="application/json",
             )
 
         self.assertEqual(resp.status_code, 200)
@@ -3100,6 +3101,7 @@ class MembershipRequestsFlowTests(TestCase):
                     "bulk_action": "reject",
                     "selected": [str(req.pk)],
                 },
+                content_type="application/json",
             )
 
         self.assertEqual(resp.status_code, 200)
@@ -3138,6 +3140,7 @@ class MembershipRequestsFlowTests(TestCase):
                     "bulk_action": "ignore",
                     "selected": [str(req.pk)],
                 },
+                content_type="application/json",
             )
 
         self.assertEqual(resp.status_code, 200)

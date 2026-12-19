@@ -2284,52 +2284,19 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         ) as approve_mock:
             response = self.client.post(
                 reverse("api-membership-requests-bulk"),
-                data={
-                    "bulk_scope": "on_hold",
-                    "bulk_action": "accept",
-                    "selected": [str(on_hold_req.pk)],
-                },
+                data=json.dumps(
+                    {
+                        "bulk_scope": "on_hold",
+                        "bulk_action": "accept",
+                        "selected": [on_hold_req.pk],
+                    }
+                ),
+                content_type="application/json",
             )
 
         self.assertEqual(response.status_code, 400)
         approve_mock.assert_not_called()
         self.assertEqual(response.json()["error"], "Choose a valid bulk action for on-hold requests.")
-
-    def test_membership_bulk_api_preserves_form_encoded_payloads(self) -> None:
-
-        ensure_membership_type("individual")
-        pending_req = MembershipRequest.objects.create(
-            requested_username="alice",
-            membership_type_id="individual",
-            status=MembershipRequest.Status.pending,
-        )
-
-        committee_cn = settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP
-        self._add_freeipa_user(
-            username="reviewer",
-            email="reviewer@example.com",
-            groups=[committee_cn],
-            first_name="Reviewer",
-            last_name="User",
-        )
-        login_as_freeipa(self.client, "reviewer")
-
-        with patch(
-            "core.views_membership.committee.approve_membership_request",
-            autospec=True,
-        ) as approve_mock:
-            response = self.client.post(
-                reverse("api-membership-requests-bulk"),
-                data={
-                    "bulk_scope": "pending",
-                    "bulk_action": "approve",
-                    "selected": [str(pending_req.pk)],
-                },
-            )
-
-        self.assertEqual(response.status_code, 200)
-        self.assertTrue(response.json()["ok"])
-        approve_mock.assert_called_once()
 
     def test_membership_bulk_api_malformed_json_uses_existing_selected_validation(self) -> None:
         committee_cn = settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP
