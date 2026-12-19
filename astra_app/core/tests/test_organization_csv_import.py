@@ -888,7 +888,7 @@ class OrganizationCSVImportAdminFlowTests(TestCase):
         )
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user),
+            patch_freeipa_users(admin_user),
             patch("core.organization_csv_import.FreeIPAUser.all", return_value=[admin_user]),
             patch("core.organization_csv_import.FreeIPAUser.get", return_value=admin_user),
             patch("core.organization_csv_import.FreeIPAUser.find_usernames_by_email", return_value=[]),
@@ -915,7 +915,7 @@ class OrganizationCSVImportAdminFlowTests(TestCase):
 
         admin_user = FreeIPAUser("alex", {"uid": ["alex"], "mail": ["alex@example.com"], "memberof_group": ["admins"]})
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
+        with patch_freeipa_users(admin_user):
             response = self.client.get(reverse("admin:core_organizationcsvimportlink_import"))
 
         self.assertEqual(response.status_code, 200)
@@ -928,7 +928,7 @@ class OrganizationCSVImportAdminFlowTests(TestCase):
 
         admin_user = FreeIPAUser("alex", {"uid": ["alex"], "mail": ["alex@example.com"], "memberof_group": ["admins"]})
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
+        with patch_freeipa_users(admin_user):
             response = self.client.get(reverse("admin:core_organizationcsvimportlink_import"))
 
         self.assertEqual(response.status_code, 200)
@@ -940,7 +940,7 @@ class OrganizationCSVImportAdminFlowTests(TestCase):
 
         admin_user = FreeIPAUser("alex", {"uid": ["alex"], "mail": ["alex@example.com"], "memberof_group": ["admins"]})
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
+        with patch_freeipa_users(admin_user):
             response = self.client.get(reverse("admin:core_organizationcsvimportlink_import"))
 
         self.assertEqual(response.status_code, 200)
@@ -1254,7 +1254,7 @@ class OrganizationCSVImportAdminFlowTests(TestCase):
 
         admin_user = FreeIPAUser("alex", {"uid": ["alex"], "mail": ["alex@example.com"], "memberof_group": ["admins"]})
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
+        with patch_freeipa_users(admin_user):
             response = self.client.get(
                 reverse(
                     "admin:core_organizationcsvimportlink_download_enriched",
@@ -1341,7 +1341,7 @@ class OrganizationCSVImportAdminFlowTests(TestCase):
 
         with (
             patch("core.admin.cache.get", return_value=None),
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user),
+            patch_freeipa_users(admin_user),
         ):
             response = self.client.get(download_url)
 
@@ -1350,7 +1350,7 @@ class OrganizationCSVImportAdminFlowTests(TestCase):
 
         with (
             patch("core.admin.cache.get", return_value=None),
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user),
+            patch_freeipa_users(admin_user),
         ):
             expired_response = self.client.get(download_url)
 

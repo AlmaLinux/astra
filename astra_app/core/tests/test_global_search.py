@@ -145,7 +145,7 @@ class GlobalSearchTests(TestCase):
         ]
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer),
+            patch_freeipa_users(viewer),
             patch("core.freeipa.user.FreeIPAUser.all", return_value=users),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=groups),
         ):
@@ -262,7 +262,7 @@ class GlobalSearchTests(TestCase):
         Organization.objects.create(name="AlmaLinux Foundation")
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer),
+            patch_freeipa_users(viewer),
             patch("core.freeipa.user.FreeIPAUser.all", return_value=[]),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
         ):
@@ -434,7 +434,7 @@ class GlobalSearchTemplateCopyTests(TestCase):
         login_as_freeipa(self.client, "alice")
 
         alice = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": []})
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=alice):
+        with patch_freeipa_users(alice):
             resp = self.client.get("/groups/")
         self.assertEqual(resp.status_code, 200)
         html = resp.content.decode("utf-8")
@@ -452,7 +452,7 @@ class GlobalSearchTemplateCopyTests(TestCase):
         grant_permission("admin", ASTRA_VIEW_USER_DIRECTORY)
 
         admin = FreeIPAUser("admin", {"uid": ["admin"], "memberof_group": []})
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin):
+        with patch_freeipa_users(admin):
             resp = self.client.get("/groups/")
         self.assertEqual(resp.status_code, 200)
         html = resp.content.decode("utf-8")

@@ -91,7 +91,7 @@ class SendMailTests(TestCase):
         )
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
             patch("core.freeipa.user.FreeIPAUser.all", return_value=[]),
         ):
@@ -111,7 +111,7 @@ class SendMailTests(TestCase):
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch("core.views_send_mail.queue_composed_email") as queue_mock,
         ):
             resp = self.client.post(
@@ -128,7 +128,7 @@ class SendMailTests(TestCase):
         data = {"recipient_mode": "manual", "manual_to": "jim@example.com", "subject": "Hi", "text_content": "Hi"}
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=alice),
+            patch_freeipa_users(alice),
             patch("core.views_send_mail.queue_composed_email") as queue_mock,
         ):
             denied = [
@@ -142,7 +142,7 @@ class SendMailTests(TestCase):
 
         login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             wrong_method = [
                 self.client.get(reverse("api-send-mail-recipients")),
                 self.client.get(reverse("api-send-mail-send")),
@@ -172,7 +172,7 @@ class SendMailTests(TestCase):
         )
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
             patch("core.freeipa.user.FreeIPAUser.all", return_value=[]),
         ):
@@ -292,7 +292,7 @@ class SendMailTests(TestCase):
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
             patch("core.freeipa.user.FreeIPAUser.all", return_value=[]),
         ):
@@ -314,7 +314,7 @@ class SendMailTests(TestCase):
         csv_file = io.BytesIO(csv_bytes)
         csv_file.name = "recipients.csv"
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             resp = self.client.post(
                 reverse("api-send-mail-recipients"),
                 data={
@@ -343,7 +343,7 @@ class SendMailTests(TestCase):
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
         ):
             resp = self.client.post(
@@ -417,7 +417,7 @@ class SendMailTests(TestCase):
         url = reverse("api-send-mail-detail") + f"?cc={quote(cc_raw)}"
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
             patch("core.freeipa.user.FreeIPAUser.all", return_value=[]),
         ):
@@ -436,7 +436,7 @@ class SendMailTests(TestCase):
         url = reverse("api-send-mail-detail") + f"?reply_to={quote(reply_to_raw)}"
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
             patch("core.freeipa.user.FreeIPAUser.all", return_value=[]),
         ):
@@ -455,7 +455,7 @@ class SendMailTests(TestCase):
         url = reverse("api-send-mail-detail") + f"?bcc={quote(bcc_raw)}"
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
             patch("core.freeipa.user.FreeIPAUser.all", return_value=[]),
         ):
@@ -484,7 +484,7 @@ class SendMailTests(TestCase):
                 return set()
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=_EmptyGroup()),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[_EmptyGroup()]),
         ):
@@ -504,7 +504,7 @@ class SendMailTests(TestCase):
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
         ):
             resp = self.client.get(reverse("api-send-mail-detail") + "?type=manual&to=jim@example.com")
@@ -522,7 +522,7 @@ class SendMailTests(TestCase):
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
         ):
             resp = self.client.get(reverse("api-send-mail-detail") + "?type=manual&to=not-an-email")
@@ -538,7 +538,7 @@ class SendMailTests(TestCase):
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
         ):
             resp = self.client.get(reverse("api-send-mail-detail") + "?type=manual&to=alice@example.com&action_status=approved")
@@ -555,7 +555,7 @@ class SendMailTests(TestCase):
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
             patch("core.freeipa.user.FreeIPAUser.all", return_value=[]),
             patch("core.views_send_mail.queue_composed_email") as queue_mock,
@@ -586,7 +586,7 @@ class SendMailTests(TestCase):
         session.save()
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
             patch("core.freeipa.user.FreeIPAUser.all", return_value=[]),
             patch("core.views_send_mail.queue_composed_email") as queue_mock,
@@ -605,7 +605,7 @@ class SendMailTests(TestCase):
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
         ):
             resp = self.client.get(
@@ -821,7 +821,7 @@ class SendMailTests(TestCase):
         )
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
         ):
             resp = self.client.get(reverse("api-send-mail-detail") + "?type=manual&to=jim@example.com&template=send-mail-prefill")
@@ -856,7 +856,7 @@ class SendMailTests(TestCase):
         }
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
             patch("core.freeipa.user.FreeIPAUser.all", return_value=[]),
             patch("core.views_send_mail.queue_composed_email") as queue_mock,
@@ -898,7 +898,7 @@ class SendMailTests(TestCase):
         )
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
             patch("core.freeipa.user.FreeIPAUser.all", return_value=[]),
         ):
@@ -929,7 +929,7 @@ class SendMailTests(TestCase):
         session.save()
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
             patch("core.freeipa.user.FreeIPAUser.all", return_value=[]),
             patch("core.views_send_mail.queue_composed_email") as queue_mock,
@@ -970,7 +970,7 @@ class SendMailTests(TestCase):
         session.save()
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
             patch("core.freeipa.user.FreeIPAUser.all", return_value=[]),
             patch("core.views_send_mail.queue_composed_email") as queue_mock,
@@ -1026,7 +1026,7 @@ class SendMailTests(TestCase):
             )
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
             patch("core.freeipa.user.FreeIPAUser.all", return_value=[]),
             patch("core.views_send_mail.queue_composed_email", side_effect=_queue_email),
@@ -1237,7 +1237,7 @@ class SendMailTests(TestCase):
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
             patch("core.views_send_mail.queue_composed_email") as queue_mock,
         ):
@@ -1265,7 +1265,7 @@ class SendMailTests(TestCase):
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
             patch("core.views_send_mail.queue_composed_email") as queue_mock,
         ):
@@ -1291,7 +1291,7 @@ class SendMailTests(TestCase):
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
             patch("core.views_send_mail.queue_composed_email") as queue_mock,
         ):
@@ -1331,7 +1331,7 @@ class SendMailTests(TestCase):
         )
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch("core.views_send_mail.queue_composed_email") as queue_mock,
             patch("django.core.files.storage.default_storage.open", return_value=io.BytesIO(png_bytes)),
         ):
@@ -1369,7 +1369,7 @@ class SendMailTests(TestCase):
         )
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
             patch(
                 "core.views_send_mail.queue_composed_email",
@@ -1404,7 +1404,7 @@ class SendMailTests(TestCase):
         organization = Organization.objects.create(name="Org Claim", business_contact_email="contact@example.com")
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
             patch("core.views_send_mail.queue_composed_email") as queue_composed_mock,
             patch("core.account_invitations.queue_templated_email", return_value=SimpleNamespace(id=777)),
@@ -1448,7 +1448,7 @@ class SendMailTests(TestCase):
         organization = Organization.objects.create(name="Org Claim", business_contact_email="contact@example.com")
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
             patch("core.views_send_mail.queue_composed_email") as queue_composed_mock,
             patch("core.account_invitations.queue_templated_email", return_value=SimpleNamespace(id=777)) as queue_mock,
@@ -1484,7 +1484,7 @@ class SendMailTests(TestCase):
         login_as_freeipa(self.client, username)
         user = FreeIPAUser(username, {"uid": [username], "memberof_group": groups})
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=user),
+            patch_freeipa_users(user),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
             patch("core.account_invitations.queue_templated_email", return_value=SimpleNamespace(id=1)) as queue_mock,
         ):
@@ -1538,7 +1538,7 @@ class SendMailTests(TestCase):
         organization = Organization.objects.create(name="Rate Limited Org", business_contact_email="contact@example.com")
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
             patch("core.views_send_mail.allow_request", return_value=False),
             patch("core.views_send_mail.queue_composed_email") as queue_composed_mock,
@@ -1576,7 +1576,7 @@ class SendMailTests(TestCase):
         )
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
             patch("core.views_send_mail.queue_composed_email") as queue_composed_mock,
             patch("core.account_invitations.queue_templated_email") as queue_templated_mock,
@@ -1609,7 +1609,7 @@ class SendMailTests(TestCase):
         organization = Organization.objects.create(name="Invalid Email Org", business_contact_email="contact@example.com")
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
             patch("core.views_send_mail.queue_composed_email") as queue_composed_mock,
             patch("core.account_invitations.queue_templated_email") as queue_templated_mock,
@@ -1645,7 +1645,7 @@ class SendMailTests(TestCase):
         csv_file.name = "recipients.csv"
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
             patch("core.freeipa.user.FreeIPAUser.all", return_value=[]),
             patch("core.views_send_mail.queue_composed_email") as queue_composed_mock,
@@ -1679,7 +1679,7 @@ class SendMailTests(TestCase):
             + "?type=manual&to=contact@example.com&invitation_action=org_claim&invitation_org_id=123"
         )
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
             patch("core.freeipa.user.FreeIPAUser.all", return_value=[]),
         ):
@@ -1707,7 +1707,7 @@ class UnifiedEmailPreviewSendMailTests(TestCase):
         login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             resp = self.client.post(
                 reverse("api-send-mail-render-preview"),
                 data={
@@ -1731,7 +1731,7 @@ class UnifiedEmailPreviewSendMailTests(TestCase):
         image_url = "http://localhost:9000/astra-media/mail-images/logo.png"
         html = f'<p>Hello</p><img src="{{% inline_image \'{image_url}\' %}}" />'
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             resp = self.client.post(
                 reverse("api-send-mail-render-preview"),
                 data={
@@ -1757,7 +1757,7 @@ class UnifiedEmailPreviewSendMailTests(TestCase):
         image_url = "http://localhost:9000/astra-media/mail-images/logo.png"
         html = f'<p>Hello</p><img src="{{% inline_image {image_url} %}}" />'
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             resp = self.client.post(
                 reverse("api-send-mail-render-preview"),
                 data={
@@ -1787,7 +1787,7 @@ class UnifiedEmailPreviewSendMailTests(TestCase):
             f"<img src=\"{{% inline_image '{image_url}' %}}\" />\n"
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             resp = self.client.post(
                 reverse("api-send-mail-render-preview"),
                 data={

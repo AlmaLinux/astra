@@ -6,7 +6,7 @@ from django.urls import reverse
 from core.freeipa.user import FreeIPAUser
 from core.models import Organization
 from core.organization_claim import make_organization_claim_token
-from core.tests.utils_test_data import login_as_freeipa
+from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 
 
 class OrganizationClaimVueTests(TestCase):
@@ -31,7 +31,7 @@ class OrganizationClaimVueTests(TestCase):
         alice = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=alice),
+            patch_freeipa_users(alice),
             patch("core.views_organizations.block_action_without_coc", return_value=None),
             patch("core.views_organizations.block_action_without_country_code", return_value=None),
         ):
@@ -57,7 +57,7 @@ class OrganizationClaimVueTests(TestCase):
         login_as_freeipa(self.client, "alice")
         alice = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=alice):
+        with patch_freeipa_users(alice):
             response = self.client.get(reverse("organization-claim", args=["not-a-valid-token"]))
 
         self.assertEqual(response.status_code, 200)

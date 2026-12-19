@@ -1,10 +1,9 @@
 
-from unittest.mock import patch
 
 from django.test import TestCase
 
 from core.freeipa.user import FreeIPAUser
-from core.tests.utils_test_data import login_as_freeipa
+from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 
 
 class ProfileIncludesBaseScriptsTests(TestCase):
@@ -28,7 +27,7 @@ class ProfileIncludesBaseScriptsTests(TestCase):
             },
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=fu):
+        with patch_freeipa_users(fu):
             resp = self.client.get(f"/user/{username}/")
 
         self.assertEqual(resp.status_code, 200)

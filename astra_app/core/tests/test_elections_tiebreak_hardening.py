@@ -10,7 +10,6 @@ Covers:
 """
 import datetime
 import uuid
-from unittest.mock import patch
 
 from django.core.exceptions import ValidationError
 from django.test import TestCase
@@ -20,7 +19,7 @@ from django.utils import timezone
 from core.freeipa.user import FreeIPAUser
 from core.models import AuditLogEntry, Ballot, Candidate, Election
 from core.tests.ballot_chain import compute_chain_hash
-from core.tests.utils_test_data import login_as_freeipa
+from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 from core.tokens import election_genesis_chain_hash
 
 
@@ -161,7 +160,7 @@ class ElectionStartedAuditLogTemplateTests(TestCase):
         )
 
         viewer = FreeIPAUser("viewer", {"uid": ["viewer"], "memberof_group": []})
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer):
+        with patch_freeipa_users(viewer):
             resp = self.client.get(reverse("election-audit-log", args=[election.id]))
             api_resp = self.client.get(
                 reverse("api-election-audit-log", args=[election.id]),

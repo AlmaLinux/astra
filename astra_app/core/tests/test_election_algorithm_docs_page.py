@@ -1,11 +1,10 @@
 
-from unittest.mock import patch
 
 from django.test import TestCase
 from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
-from core.tests.utils_test_data import login_as_freeipa
+from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 
 
 class ElectionAlgorithmDocsPageTests(TestCase):
@@ -13,7 +12,7 @@ class ElectionAlgorithmDocsPageTests(TestCase):
         login_as_freeipa(self.client, "alice")
 
         user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": []})
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=user):
+        with patch_freeipa_users(user):
             resp = self.client.get(reverse("election-algorithm"))
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, "Meek STV (High-Precision Variant)")

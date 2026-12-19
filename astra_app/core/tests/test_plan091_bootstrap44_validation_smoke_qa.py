@@ -7,7 +7,7 @@ from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
 from core.models import MembershipType
-from core.tests.utils_test_data import ensure_core_categories, login_as_freeipa
+from core.tests.utils_test_data import ensure_core_categories, login_as_freeipa, patch_freeipa_users
 
 
 class Plan091Bootstrap44ValidationSmokeQaTests(TestCase):
@@ -86,7 +86,7 @@ class Plan091Bootstrap44ValidationSmokeQaTests(TestCase):
         alice = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=alice),
+            patch_freeipa_users(alice),
             patch("core.views_membership.user.block_action_without_coc", return_value=None),
             patch("core.views_membership.user.block_action_without_country_code", return_value=None),
         ):

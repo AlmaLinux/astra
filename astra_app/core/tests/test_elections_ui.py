@@ -12,7 +12,7 @@ from django.utils import timezone
 from core.freeipa.user import FreeIPAUser
 from core.models import Election
 from core.permissions import ASTRA_ADD_ELECTION
-from core.tests.utils_test_data import grant_permission, login_as_freeipa
+from core.tests.utils_test_data import grant_permission, login_as_freeipa, patch_freeipa_users
 
 
 class ElectionsSidebarLinkTests(TestCase):
@@ -26,7 +26,7 @@ class ElectionsSidebarLinkTests(TestCase):
                 "memberof_group": [],
             },
         )
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer):
+        with patch_freeipa_users(viewer):
             resp = self.client.get(reverse("user-profile", args=["viewer"]))
 
         self.assertEqual(resp.status_code, 200)
@@ -79,7 +79,7 @@ class ElectionsListShellTests(TestCase):
         viewer = FreeIPAUser("viewer", {"uid": ["viewer"], "memberof_group": []})
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer),
+            patch_freeipa_users(viewer),
             patch("core.views_elections.detail._visible_elections_queryset", return_value=[]) as visible_elections,
         ):
             resp = self.client.get(reverse("elections"))
@@ -107,7 +107,7 @@ class ElectionsVoteShellTests(TestCase):
         voter = FreeIPAUser("voter", {"uid": ["voter"], "memberof_group": []})
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=voter),
+            patch_freeipa_users(voter),
             patch("core.views_elections.vote.block_action_without_coc", return_value=None),
         ):
             resp = self.client.get(reverse("election-vote", args=[election.id]))
@@ -142,7 +142,7 @@ class ElectionsDetailShellTests(TestCase):
         viewer = FreeIPAUser("viewer", {"uid": ["viewer"], "memberof_group": []})
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer),
+            patch_freeipa_users(viewer),
             patch("core.views_elections.detail._load_candidate_users") as load_candidate_users,
             patch("core.views_elections.detail._election_detail_summary_context") as summary_context,
             patch("core.views_elections.detail._vote_access") as vote_access,
@@ -181,7 +181,7 @@ class ElectionsDetailShellTests(TestCase):
         admin = FreeIPAUser("admin", {"uid": ["admin"], "memberof_group": []})
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=admin),
+            patch_freeipa_users(admin),
             patch("core.views_elections.detail.elections_services.interrupted_start") as interrupted_start,
         ):
             resp = self.client.get(reverse("election-detail", args=[election.id]))

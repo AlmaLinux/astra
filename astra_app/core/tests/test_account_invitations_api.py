@@ -17,6 +17,8 @@ from core.tests.utils_test_data import (
     ensure_core_categories,
     grant_permission,
     login_as_freeipa,
+    make_freeipa_user,
+    patch_freeipa_users,
 )
 
 
@@ -32,23 +34,8 @@ class AccountInvitationsApiTests(TestCase):
             principal_type=FreeIPAPermissionGrant.PrincipalType.group,
         )
 
-    def _make_freeipa_user(
-        self,
-        username: str,
-        *,
-        email: str | None = None,
-        groups: list[str] | None = None,
-    ) -> FreeIPAUser:
-        user_data: dict[str, list[str]] = {
-            "uid": [username],
-            "memberof_group": list(groups or []),
-        }
-        if email is not None:
-            user_data["mail"] = [email]
-        return FreeIPAUser(username, user_data)
-
     def _committee_user(self) -> FreeIPAUser:
-        return self._make_freeipa_user(
+        return make_freeipa_user(
             "committee",
             email="committee@example.com",
             groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
@@ -82,7 +69,7 @@ class AccountInvitationsApiTests(TestCase):
         content_type: str | None = None,
     ) -> None:
         login_as_freeipa(self.client, "unprivileged")
-        unprivileged_user = self._make_freeipa_user(
+        unprivileged_user = make_freeipa_user(
             "unprivileged",
             email="unprivileged@example.com",
             groups=[],
@@ -95,7 +82,7 @@ class AccountInvitationsApiTests(TestCase):
         if content_type is not None:
             request_kwargs["content_type"] = content_type
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=unprivileged_user):
+        with patch_freeipa_users(unprivileged_user):
             response = client_method(url, **request_kwargs)
 
         self.assertEqual(response.status_code, 403)
@@ -135,7 +122,7 @@ class AccountInvitationsApiTests(TestCase):
             invited_at=timezone.now(),
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()):
+        with patch_freeipa_users(self._committee_user()):
             response = self.client.get(
                 reverse("api-account-invitations-pending-detail"),
                 data=self._datatables_query(length=50),
@@ -180,7 +167,7 @@ class AccountInvitationsApiTests(TestCase):
                 result=result,
             )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()):
+        with patch_freeipa_users(self._committee_user()):
             response = self.client.get(
                 reverse("api-account-invitations-pending-detail"),
                 data=self._datatables_query(length=50),
@@ -220,7 +207,7 @@ class AccountInvitationsApiTests(TestCase):
         query = self._datatables_query(length=1)
         query["start"] = "1"
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()):
+        with patch_freeipa_users(self._committee_user()):
             response = self.client.get(
                 reverse("api-account-invitations-pending-detail"),
                 data=query,
@@ -245,7 +232,7 @@ class AccountInvitationsApiTests(TestCase):
             for query in (self._datatables_query(length=500), searched, unknown_param):
                 with (
                     self.subTest(url=url, query=query),
-                    patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()),
+                    patch_freeipa_users(self._committee_user()),
                 ):
                     response = self.client.get(url, data=query, HTTP_ACCEPT="application/json")
 
@@ -276,7 +263,7 @@ class AccountInvitationsApiTests(TestCase):
             freeipa_matched_usernames=["accepteduser", "alternative"],
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()):
+        with patch_freeipa_users(self._committee_user()):
             response = self.client.get(
                 reverse("api-account-invitations-accepted-detail"),
                 data=self._datatables_query(length=50),
@@ -303,7 +290,7 @@ class AccountInvitationsApiTests(TestCase):
             freeipa_matched_usernames=["accepteduser", "alternative"],
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()):
+        with patch_freeipa_users(self._committee_user()):
             response = self.client.get(
                 reverse("api-account-invitations-accepted-detail"),
                 data=self._datatables_query(length=50),
@@ -347,7 +334,7 @@ class AccountInvitationsApiTests(TestCase):
             dismissed_by_username="committee",
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()):
+        with patch_freeipa_users(self._committee_user()):
             response = self.client.get(
                 reverse("api-account-invitations-accepted-detail"),
                 data=self._datatables_query(length=50),
@@ -368,7 +355,7 @@ class AccountInvitationsApiTests(TestCase):
 
         with (
             self.settings(FORCE_SCRIPT_NAME="/astra"),
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()),
+            patch_freeipa_users(self._committee_user()),
         ):
             response = self.client.get(reverse("account-invitations"))
 
@@ -416,7 +403,7 @@ class AccountInvitationsApiTests(TestCase):
         )
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()),
+            patch_freeipa_users(self._committee_user()),
             patch("core.account_invitations.find_account_invitation_matches", return_value=[]),
         ):
             response = self.client.post(
@@ -450,7 +437,7 @@ class AccountInvitationsApiTests(TestCase):
         queued_email = SimpleNamespace(id=123)
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()),
+            patch_freeipa_users(self._committee_user()),
             patch("core.account_invitations.find_account_invitation_matches", return_value=[]),
             patch("core.account_invitations.queue_templated_email", return_value=queued_email),
         ):
@@ -465,7 +452,7 @@ class AccountInvitationsApiTests(TestCase):
     def test_resend_endpoint_rejects_get_with_json_405(self) -> None:
         login_as_freeipa(self.client, "committee")
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()):
+        with patch_freeipa_users(self._committee_user()):
             response = self.client.get("/api/v1/membership/invitations/1/resend", HTTP_ACCEPT="application/json")
 
         self.assertEqual(response.status_code, 405)
@@ -481,7 +468,7 @@ class AccountInvitationsApiTests(TestCase):
         )
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()),
+            patch_freeipa_users(self._committee_user()),
             patch("core.views_invitations_api.find_account_invitation_matches", return_value=[]),
             patch("core.views_invitations_api.allow_request", return_value=False),
         ):
@@ -506,7 +493,7 @@ class AccountInvitationsApiTests(TestCase):
         )
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()),
+            patch_freeipa_users(self._committee_user()),
             patch("core.views_invitations_api.find_account_invitation_matches", return_value=[]),
             patch("core.views_invitations_api.allow_request", return_value=True),
             patch("core.views_invitations_api._send_account_invitation_email", return_value="failed"),
@@ -532,7 +519,7 @@ class AccountInvitationsApiTests(TestCase):
         )
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()),
+            patch_freeipa_users(self._committee_user()),
             patch("core.views_invitations_api.find_account_invitation_matches", return_value=[]),
             patch("core.views_invitations_api.allow_request", return_value=True),
             patch("core.views_invitations_api._send_account_invitation_email", return_value="queued") as send_mock,
@@ -568,7 +555,7 @@ class AccountInvitationsApiTests(TestCase):
         queued_email = SimpleNamespace(id=456)
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()),
+            patch_freeipa_users(self._committee_user()),
             patch("core.views_invitations_api.find_account_invitation_matches", return_value=["pendingclaim"]),
             patch("core.views_invitations_api.queue_templated_email", return_value=queued_email, create=True) as api_queue_mock,
             patch("core.account_invitations.queue_templated_email", return_value=queued_email) as shared_queue_mock,
@@ -599,7 +586,7 @@ class AccountInvitationsApiTests(TestCase):
         queued_email = SimpleNamespace(id=654)
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()),
+            patch_freeipa_users(self._committee_user()),
             patch("core.views_invitations_api.find_account_invitation_matches", return_value=["pendinguser"]),
             patch("core.views_invitations_api.queue_templated_email", return_value=queued_email, create=True) as api_queue_mock,
             patch("core.account_invitations.queue_templated_email", return_value=queued_email) as shared_queue_mock,
@@ -634,7 +621,7 @@ class AccountInvitationsApiTests(TestCase):
         """Resend must return {ok: false, error: ...} for missing invitation."""
         login_as_freeipa(self.client, "committee")
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()):
+        with patch_freeipa_users(self._committee_user()):
             response = self.client.post(
                 "/api/v1/membership/invitations/999999/resend",
                 HTTP_ACCEPT="application/json",
@@ -665,7 +652,7 @@ class AccountInvitationsApiTests(TestCase):
             invited_by_username="committee",
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()):
+        with patch_freeipa_users(self._committee_user()):
             response = self.client.post(
                 f"/api/v1/membership/invitations/{invitation.pk}/dismiss",
                 HTTP_ACCEPT="application/json",
@@ -693,7 +680,7 @@ class AccountInvitationsApiTests(TestCase):
         """The server checks the selection itself; the disabled Apply button is only a convenience."""
         login_as_freeipa(self.client, "committee")
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()):
+        with patch_freeipa_users(self._committee_user()):
             response = self.client.post(
                 "/api/v1/membership/invitations/bulk",
                 data={"bulk_action": "dismiss", "bulk_scope": "pending"},
@@ -712,7 +699,7 @@ class AccountInvitationsApiTests(TestCase):
             invited_by_username="committee",
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()):
+        with patch_freeipa_users(self._committee_user()):
             response = self.client.post(
                 "/api/v1/membership/invitations/bulk",
                 data=json.dumps(
@@ -740,7 +727,7 @@ class AccountInvitationsApiTests(TestCase):
         queued_email = SimpleNamespace(id=790)
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()),
+            patch_freeipa_users(self._committee_user()),
             patch("core.mail_progress._spawn", side_effect=lambda target, *, name: target()),
             patch(
                 "core.views_invitations_api.find_account_invitation_matches",
@@ -783,7 +770,7 @@ class AccountInvitationsApiTests(TestCase):
             accepted_username="accepteduser",
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()):
+        with patch_freeipa_users(self._committee_user()):
             response = self.client.post(
                 "/api/v1/membership/invitations/bulk",
                 data=json.dumps(
@@ -806,7 +793,7 @@ class AccountInvitationsApiTests(TestCase):
     def test_bulk_endpoint_rejects_json_resend_for_accepted_scope(self) -> None:
         login_as_freeipa(self.client, "committee")
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()):
+        with patch_freeipa_users(self._committee_user()):
             response = self.client.post(
                 "/api/v1/membership/invitations/bulk",
                 data=json.dumps(

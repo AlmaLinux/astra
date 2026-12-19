@@ -98,7 +98,7 @@ class MembershipCommitteePendingRequestsNotificationCommandTests(TestCase):
 
         with patch("django.utils.timezone.now", return_value=frozen_now):
             with patch("core.freeipa.group.FreeIPAGroup.get", return_value=committee_group):
-                with patch("core.freeipa.user.FreeIPAUser.get", return_value=alice):
+                with patch_freeipa_users(alice):
                     call_command("membership_pending_requests")
 
         from post_office.models import Email
@@ -164,7 +164,7 @@ class MembershipCommitteePendingRequestsNotificationCommandTests(TestCase):
 
         with patch("django.utils.timezone.now", return_value=frozen_now):
             with patch("core.freeipa.group.FreeIPAGroup.get", return_value=committee_group):
-                with patch("core.freeipa.user.FreeIPAUser.get", return_value=alice):
+                with patch_freeipa_users(alice):
                     req1 = FreeIPAUser(
                         "req1",
                         {"uid": ["req1"], "mail": ["req1@example.com"], "memberof_group": []},
@@ -200,7 +200,7 @@ class MembershipCommitteePendingRequestsNotificationCommandTests(TestCase):
 
         with patch("django.utils.timezone.now", return_value=frozen_now):
             with patch("core.freeipa.group.FreeIPAGroup.get", return_value=committee_group):
-                with patch("core.freeipa.user.FreeIPAUser.get", return_value=alice):
+                with patch_freeipa_users(alice):
                     with patch("core.freeipa.user.FreeIPAUser.all", return_value=[req1]):
                         call_command("membership_pending_requests")
                     first = Email.objects.count()
@@ -231,7 +231,7 @@ class MembershipCommitteePendingRequestsNotificationCommandTests(TestCase):
         from post_office.models import Email
 
         with patch("core.freeipa.group.FreeIPAGroup.get", return_value=committee_group):
-            with patch("core.freeipa.user.FreeIPAUser.get", return_value=alice):
+            with patch_freeipa_users(alice):
                 with patch("django.utils.timezone.now", return_value=frozen_monday):
                     with patch("core.freeipa.user.FreeIPAUser.all", return_value=[req1]):
                         call_command("membership_pending_requests")
@@ -259,7 +259,7 @@ class MembershipCommitteePendingRequestsNotificationCommandTests(TestCase):
         from post_office.models import Email
 
         with patch("core.freeipa.group.FreeIPAGroup.get", return_value=committee_group):
-            with patch("core.freeipa.user.FreeIPAUser.get", return_value=alice):
+            with patch_freeipa_users(alice):
                 with patch("django.utils.timezone.now", return_value=frozen_monday):
                     with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
                         call_command("membership_pending_requests")
@@ -312,7 +312,7 @@ class MembershipCommitteePendingRequestsNotificationCommandTests(TestCase):
 
         with patch("django.utils.timezone.now", return_value=frozen_now):
             with patch("core.freeipa.group.FreeIPAGroup.get", return_value=committee_group):
-                with patch("core.freeipa.user.FreeIPAUser.get", return_value=alice):
+                with patch_freeipa_users(alice):
                     with patch("core.freeipa.user.FreeIPAUser.all", return_value=[req1]) as all_mock:
                         call_command("membership_pending_requests")
 
@@ -343,7 +343,7 @@ class MembershipCommitteePendingRequestsNotificationCommandTests(TestCase):
 
         with patch("django.utils.timezone.now", return_value=frozen_now):
             with patch("core.freeipa.group.FreeIPAGroup.get", return_value=committee_group):
-                with patch("core.freeipa.user.FreeIPAUser.get", return_value=alice):
+                with patch_freeipa_users(alice):
                     with patch("core.freeipa.user.FreeIPAUser.all", return_value=[req1]):
                         call_command("membership_pending_requests")
 

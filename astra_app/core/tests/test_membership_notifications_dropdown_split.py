@@ -13,6 +13,7 @@ from core.tests.utils_test_data import (
     ensure_membership_type,
     grant_permission,
     login_as_freeipa,
+    patch_freeipa_users,
 )
 
 
@@ -57,7 +58,7 @@ class MembershipNotificationsDropdownSplitTests(TestCase):
 
         login_as_freeipa(self.client, "reviewer")
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch("core.views_users.FreeIPAUser.all", autospec=True, return_value=[]),
         ):
             resp = self.client.get(reverse("users"))

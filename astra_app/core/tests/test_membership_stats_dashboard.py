@@ -141,7 +141,7 @@ class MembershipStatsDashboardTests(TestCase):
             },
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             resp = self.client.get(reverse("elections"))
 
         self.assertEqual(resp.status_code, 200)
@@ -431,7 +431,7 @@ class MembershipStatsDashboardTests(TestCase):
             },
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer):
+        with patch_freeipa_users(viewer):
             resp = self.client.get(reverse("api-stats-membership-summary-detail"))
 
         self.assertEqual(resp.status_code, 403)
@@ -443,7 +443,7 @@ class MembershipStatsDashboardTests(TestCase):
         login_as_freeipa(self.client, "reviewer")
         reviewer = self._reviewer_user()
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             resp = self.client.get(reverse("membership-stats"))
 
         self.assertEqual(resp.status_code, 200)
@@ -480,7 +480,7 @@ class MembershipStatsDashboardTests(TestCase):
             },
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             resp = self.client.get(reverse("membership-stats"))
 
         # summary card labels are now rendered by the Vue component
@@ -500,7 +500,7 @@ class MembershipStatsDashboardTests(TestCase):
             },
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             resp = self.client.get(reverse("membership-stats"))
 
         # geo labels are rendered by the Vue component; page just validates bootstrap attributes present
@@ -513,7 +513,7 @@ class MembershipStatsDashboardTests(TestCase):
         login_as_freeipa(self.client, "reviewer")
         reviewer = self._reviewer_user()
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             resp = self.client.get(reverse("membership-stats"))
 
         # CSS wrapping is now applied inside the Vue component's scoped styles
@@ -526,7 +526,7 @@ class MembershipStatsDashboardTests(TestCase):
         login_as_freeipa(self.client, "reviewer")
         reviewer = self._reviewer_user()
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             resp = self.client.get(reverse("membership-stats"), {"days": "90"})
 
         self.assertEqual(resp.status_code, 200)
@@ -538,7 +538,7 @@ class MembershipStatsDashboardTests(TestCase):
         login_as_freeipa(self.client, "reviewer")
         reviewer = self._reviewer_user()
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             resp = self.client.get(reverse("membership-stats"), {"days": "bogus"})
 
         self.assertEqual(resp.status_code, 200)
@@ -551,7 +551,7 @@ class MembershipStatsDashboardTests(TestCase):
         login_as_freeipa(self.client, "reviewer")
         reviewer = self._reviewer_user()
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
                 resp = self.client.get(reverse("api-stats-membership-summary-detail"), {"days": "7"})
 
@@ -564,7 +564,7 @@ class MembershipStatsDashboardTests(TestCase):
         login_as_freeipa(self.client, "reviewer")
         reviewer = self._reviewer_user()
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
                 resp = self.client.get(reverse("api-stats-membership-trends-charts-detail"), {"days": "7"})
 
@@ -590,7 +590,7 @@ class MembershipStatsDashboardTests(TestCase):
         login_as_freeipa(self.client, "reviewer")
         reviewer = self._reviewer_user()
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
                 default_resp = self.client.get(reverse("api-stats-membership-trends-charts-detail"))
 
@@ -598,7 +598,7 @@ class MembershipStatsDashboardTests(TestCase):
 
         cache.clear()
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
                 explicit_resp = self.client.get(reverse("api-stats-membership-trends-charts-detail"), {"days": "365"})
 
@@ -625,7 +625,7 @@ class MembershipStatsDashboardTests(TestCase):
         login_as_freeipa(self.client, "reviewer")
         reviewer = self._reviewer_user()
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
                 resp_365 = self.client.get(reverse("api-stats-membership-trends-charts-detail"), {"days": "365"})
 
@@ -633,7 +633,7 @@ class MembershipStatsDashboardTests(TestCase):
 
         cache.clear()
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
                 resp_all = self.client.get(reverse("api-stats-membership-trends-charts-detail"), {"days": "all"})
 
@@ -677,7 +677,7 @@ class MembershipStatsDashboardTests(TestCase):
                 },
             )
             with patch("django.utils.timezone.now", return_value=frozen_now):
-                with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+                with patch_freeipa_users(reviewer):
                     with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
                         resp = self.client.get(reverse(route), {"days": "30"})
             self.assertEqual(resp.status_code, 200)
@@ -707,7 +707,7 @@ class MembershipStatsDashboardTests(TestCase):
             return compute_payload()
 
         with patch("core.views_membership_admin.cache.get_or_set", side_effect=_cache_get_or_set):
-            with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+            with patch_freeipa_users(reviewer):
                 with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
                     resp_30 = self.client.get(reverse("api-stats-membership-trends-charts-detail"), {"days": "30"})
                     resp_365 = self.client.get(reverse("api-stats-membership-trends-charts-detail"), {"days": "365"})
@@ -722,7 +722,7 @@ class MembershipStatsDashboardTests(TestCase):
         login_as_freeipa(self.client, "reviewer")
         reviewer = self._reviewer_user()
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             resp = self.client.get(reverse("membership-stats"))
 
         self.assertEqual(resp.status_code, 200)
@@ -748,7 +748,7 @@ class MembershipStatsDashboardTests(TestCase):
 
         login_as_freeipa(self.client, "reviewer")
         reviewer = self._reviewer_user()
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
                 resp = self.client.get(reverse("api-stats-membership-summary-detail"), {"days": "all"})
 
@@ -776,7 +776,7 @@ class MembershipStatsDashboardTests(TestCase):
 
         login_as_freeipa(self.client, "reviewer")
         reviewer = self._reviewer_user()
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
                 resp = self.client.get(reverse("api-stats-membership-summary-detail"), {"days": "all"})
 
@@ -806,7 +806,7 @@ class MembershipStatsDashboardTests(TestCase):
 
         login_as_freeipa(self.client, "reviewer")
         reviewer = self._reviewer_user()
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
                 resp = self.client.get(reverse("api-stats-membership-summary-detail"), {"days": "30"})
 
@@ -834,7 +834,7 @@ class MembershipStatsDashboardTests(TestCase):
 
         login_as_freeipa(self.client, "reviewer")
         reviewer = self._reviewer_user()
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
                 resp = self.client.get(reverse("api-stats-membership-summary-detail"), {"days": "365"})
 
@@ -863,7 +863,7 @@ class MembershipStatsDashboardTests(TestCase):
 
         login_as_freeipa(self.client, "reviewer")
         reviewer = self._reviewer_user()
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
                 resp = self.client.get(reverse("api-stats-membership-summary-detail"), {"days": "all"})
 
@@ -897,7 +897,7 @@ class MembershipStatsDashboardTests(TestCase):
 
         login_as_freeipa(self.client, "reviewer")
         reviewer = self._reviewer_user()
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
                 resp = self.client.get(reverse("api-stats-membership-retention-chart-detail"))
 
@@ -933,7 +933,7 @@ class MembershipStatsDashboardTests(TestCase):
 
         login_as_freeipa(self.client, "reviewer")
         reviewer = self._reviewer_user()
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
                 with patch(
                     "core.membership_log_side_effects.resolve_term_start_at",
@@ -969,7 +969,7 @@ class MembershipStatsDashboardTests(TestCase):
 
         login_as_freeipa(self.client, "reviewer")
         reviewer = self._reviewer_user()
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
                 resp = self.client.get(reverse("api-stats-membership-retention-chart-detail"))
 
@@ -998,7 +998,7 @@ class MembershipStatsDashboardTests(TestCase):
 
         login_as_freeipa(self.client, "reviewer")
         reviewer = self._reviewer_user()
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
                 resp = self.client.get(reverse("api-stats-membership-retention-chart-detail"))
 
@@ -1034,7 +1034,7 @@ class MembershipStatsDashboardTests(TestCase):
 
         login_as_freeipa(self.client, "reviewer")
         reviewer = self._reviewer_user()
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
                 resp = self.client.get(reverse("api-stats-membership-retention-chart-detail"))
 
@@ -1069,7 +1069,7 @@ class MembershipStatsDashboardTests(TestCase):
 
         login_as_freeipa(self.client, "reviewer")
         reviewer = self._reviewer_user()
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
                 resp = self.client.get(reverse("api-stats-membership-retention-chart-detail"))
 
@@ -1105,7 +1105,7 @@ class MembershipStatsDashboardTests(TestCase):
 
         login_as_freeipa(self.client, "reviewer")
         reviewer = self._reviewer_user()
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
                 resp = self.client.get(reverse("api-stats-membership-retention-chart-detail"))
 
@@ -1123,7 +1123,7 @@ class MembershipStatsDashboardTests(TestCase):
 
         login_as_freeipa(self.client, "reviewer")
         reviewer = self._reviewer_user()
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
                 summary_resp = self.client.get(reverse("api-stats-membership-summary-detail"))
                 charts_resp = self.client.get(reverse("api-stats-membership-retention-chart-detail"))
@@ -1154,7 +1154,7 @@ class MembershipStatsDashboardTests(TestCase):
 
         login_as_freeipa(self.client, "reviewer")
         reviewer = self._reviewer_user()
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
                 resp = self.client.get(reverse("api-stats-membership-retention-chart-detail"))
 
@@ -1180,7 +1180,7 @@ class MembershipStatsDashboardTests(TestCase):
 
         login_as_freeipa(self.client, "reviewer")
         reviewer = self._reviewer_user()
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
                 resp = self.client.get(reverse("api-stats-membership-retention-chart-detail"))
 
@@ -1210,7 +1210,7 @@ class MembershipStatsDashboardTests(TestCase):
 
         self._grant_membership_stats_permission()
         login_as_freeipa(self.client, "reviewer")
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer_user()):
+        with patch_freeipa_users(self._reviewer_user()):
             with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
                 response = self.client.get(reverse("api-stats-membership-summary-detail"))
 
@@ -1256,7 +1256,7 @@ class MembershipStatsDashboardTests(TestCase):
             self.assertFalse(respect_privacy)
             return [alice]
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             with patch("core.freeipa.user.FreeIPAUser.all", side_effect=_all_users):
                 summary_resp = self.client.get(reverse("api-stats-membership-summary-detail"))
                 composition_resp = self.client.get(reverse("api-stats-membership-composition-charts-detail"))
@@ -1306,7 +1306,7 @@ class MembershipStatsDashboardTests(TestCase):
         )
 
         with patch("django.utils.timezone.now", return_value=frozen_now):
-            with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+            with patch_freeipa_users(reviewer):
                 with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
                     resp = self.client.get(reverse("api-stats-membership-trends-charts-detail"))
 
@@ -1449,7 +1449,7 @@ class MembershipStatsDashboardTests(TestCase):
         login_as_freeipa(self.client, "reviewer")
         reviewer = self._reviewer_user()
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
                 resp = self.client.get(reverse("api-stats-membership-summary-detail"))
 

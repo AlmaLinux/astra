@@ -6,7 +6,7 @@ from django.urls import reverse
 
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
-from core.tests.utils_test_data import login_as_freeipa
+from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 
 
 class AdminIPAGroupMemberGroupsTests(TestCase):
@@ -36,7 +36,7 @@ class AdminIPAGroupMemberGroupsTests(TestCase):
         ]
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user),
+            patch_freeipa_users(admin_user),
             patch("core.admin.FreeIPAUser.all", return_value=all_users),
             patch("core.admin.FreeIPAGroup.all", return_value=all_groups),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=existing_group),
@@ -99,7 +99,7 @@ class AdminIPAGroupMemberGroupsTests(TestCase):
         ]
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user),
+            patch_freeipa_users(admin_user),
             patch("core.admin.FreeIPAUser.all", return_value=all_users),
             patch("core.admin.FreeIPAGroup.all", return_value=all_groups),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=existing_group),

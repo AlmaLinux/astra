@@ -259,7 +259,7 @@ class ElectionRollSendEmailTests(_CoreCategoriesTestCase):
 
         admin_user = FreeIPAUser("admin", {"uid": ["admin"], "displayname": ["Admin"], "mail": ["admin@example.com"], "memberof_group": []})
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
+        with patch_freeipa_users(admin_user):
             resp = self.client.post(
                 reverse("api-election-send-mail-credentials", args=[election.id]),
                 data={"username": "bob"},

@@ -1,12 +1,10 @@
 import datetime
-from unittest.mock import patch
 
 from django.conf import settings
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from core.freeipa.user import FreeIPAUser
 from core.models import FreeIPAPermissionGrant, MembershipLog, MembershipRequest, MembershipType, Organization
 from core.permissions import ASTRA_ADD_MEMBERSHIP, ASTRA_VIEW_MEMBERSHIP
 from core.tests.utils_test_data import (
@@ -15,6 +13,8 @@ from core.tests.utils_test_data import (
     ensure_membership_type,
     grant_permission,
     login_as_freeipa,
+    make_freeipa_user,
+    patch_freeipa_users,
 )
 
 
@@ -28,21 +28,6 @@ class MembershipAuditLogApiTests(TestCase):
             principal_type=FreeIPAPermissionGrant.PrincipalType.group,
         )
         ensure_membership_type("individual")
-
-    def _make_freeipa_user(
-        self,
-        username: str,
-        *,
-        email: str | None = None,
-        groups: list[str] | None = None,
-    ) -> FreeIPAUser:
-        user_data: dict[str, list[str]] = {
-            "uid": [username],
-            "memberof_group": list(groups or []),
-        }
-        if email is not None:
-            user_data["mail"] = [email]
-        return FreeIPAUser(username, user_data)
 
     def _datatables_query(self, *, length: int = 50) -> dict[str, str]:
         return {
@@ -64,9 +49,9 @@ class MembershipAuditLogApiTests(TestCase):
 
     def test_membership_audit_log_api_requires_permission(self) -> None:
         login_as_freeipa(self.client, "unprivileged")
-        unprivileged = self._make_freeipa_user("unprivileged", groups=[])
+        unprivileged = make_freeipa_user("unprivileged", groups=[])
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=unprivileged):
+        with patch_freeipa_users(unprivileged):
             response = self.client.get(
                 reverse("api-membership-audit-log-detail"),
                 data=self._datatables_query(),
@@ -92,13 +77,13 @@ class MembershipAuditLogApiTests(TestCase):
         )
 
         login_as_freeipa(self.client, "reviewer")
-        reviewer = self._make_freeipa_user(
+        reviewer = make_freeipa_user(
             "reviewer",
             email="reviewer@example.com",
             groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             response = self.client.get(
                 reverse("api-membership-audit-log-detail"),
                 data=self._datatables_query(),
@@ -136,8 +121,8 @@ class MembershipAuditLogApiTests(TestCase):
         )
 
         login_as_freeipa(self.client, "reviewer")
-        reviewer = self._make_freeipa_user("reviewer", groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP])
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        reviewer = make_freeipa_user("reviewer", groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP])
+        with patch_freeipa_users(reviewer):
             response = self.client.get(reverse("api-membership-audit-log-detail"), data=self._datatables_query())
 
         self.assertEqual(response.status_code, 200)
@@ -154,9 +139,9 @@ class MembershipAuditLogApiTests(TestCase):
             principal_type=FreeIPAPermissionGrant.PrincipalType.group,
         )
         login_as_freeipa(self.client, "adder")
-        adder = self._make_freeipa_user("adder", groups=["membership-adders"])
+        adder = make_freeipa_user("adder", groups=["membership-adders"])
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=adder):
+        with patch_freeipa_users(adder):
             page_response = self.client.get(reverse("membership-audit-log"))
             api_response = self.client.get(reverse("api-membership-audit-log-detail"), data=self._datatables_query())
 
@@ -182,13 +167,13 @@ class MembershipAuditLogApiTests(TestCase):
         )
 
         login_as_freeipa(self.client, "reviewer")
-        reviewer = self._make_freeipa_user(
+        reviewer = make_freeipa_user(
             "reviewer",
             email="reviewer@example.com",
             groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             resp_username = self.client.get(
                 reverse("api-membership-audit-log-detail"),
                 data={**self._datatables_query(), "username": "alice"},
@@ -258,8 +243,8 @@ class MembershipAuditLogApiTests(TestCase):
         )
 
         login_as_freeipa(self.client, "reviewer")
-        reviewer = self._make_freeipa_user("reviewer", groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP])
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        reviewer = make_freeipa_user("reviewer", groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP])
+        with patch_freeipa_users(reviewer):
             response = self.client.get(
                 reverse("api-membership-audit-log-detail"),
                 data=self._datatables_query(),
@@ -322,10 +307,10 @@ class MembershipAuditLogApiTests(TestCase):
         )
 
         login_as_freeipa(self.client, "reviewer")
-        reviewer = self._make_freeipa_user("reviewer", groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP])
+        reviewer = make_freeipa_user("reviewer", groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP])
         # A sponsor quoting an invoice number, or a former representative, must lead back to the log.
         for q, expected in (("2026-123456", invoice_log), ("carol", representative_log)):
-            with self.subTest(q=q), patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+            with self.subTest(q=q), patch_freeipa_users(reviewer):
                 response = self.client.get(
                     reverse("api-membership-audit-log-detail"),
                     data={**self._datatables_query(), "q": q},
@@ -335,13 +320,13 @@ class MembershipAuditLogApiTests(TestCase):
 
     def test_membership_audit_log_api_rejects_invalid_query_parameters(self) -> None:
         login_as_freeipa(self.client, "reviewer")
-        reviewer = self._make_freeipa_user(
+        reviewer = make_freeipa_user(
             "reviewer",
             email="reviewer@example.com",
             groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             response = self.client.get(
                 reverse("api-membership-audit-log-detail"),
                 data={**self._datatables_query(), "unexpected": "1"},
@@ -371,13 +356,13 @@ class MembershipAuditLogApiTests(TestCase):
         log = MembershipLog.objects.get()
 
         login_as_freeipa(self.client, "reviewer")
-        reviewer = self._make_freeipa_user(
+        reviewer = make_freeipa_user(
             "reviewer",
             email="reviewer@example.com",
             groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             response = self.client.get(
                 reverse("api-membership-audit-log-detail"),
                 data=self._datatables_query(),
@@ -431,8 +416,8 @@ class MembershipAuditLogApiTests(TestCase):
         )
 
         login_as_freeipa(self.client, "reviewer")
-        reviewer = self._make_freeipa_user("reviewer", groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP])
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        reviewer = make_freeipa_user("reviewer", groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP])
+        with patch_freeipa_users(reviewer):
             response = self.client.get(
                 reverse("api-membership-audit-log-detail"),
                 data=self._datatables_query(),
@@ -475,8 +460,8 @@ class MembershipAuditLogApiTests(TestCase):
         )
 
         login_as_freeipa(self.client, "reviewer")
-        reviewer = self._make_freeipa_user("reviewer", groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP])
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        reviewer = make_freeipa_user("reviewer", groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP])
+        with patch_freeipa_users(reviewer):
             response = self.client.get(
                 reverse("api-membership-audit-log-detail"),
                 data=self._datatables_query(),
@@ -505,13 +490,13 @@ class MembershipAuditLogApiTests(TestCase):
     )
     def test_membership_audit_log_page_renders_vue_shell_contract(self) -> None:
         login_as_freeipa(self.client, "reviewer")
-        reviewer = self._make_freeipa_user(
+        reviewer = make_freeipa_user(
             "reviewer",
             email="reviewer@example.com",
             groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             response = self.client.get(f"{reverse('membership-audit-log')}?q=alice")
 
         self.assertEqual(response.status_code, 200)

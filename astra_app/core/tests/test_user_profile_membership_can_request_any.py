@@ -55,7 +55,7 @@ class UserProfileMembershipCanRequestAnyTests(TestCase):
         with (
             patch("core.views_users.has_enabled_agreements", return_value=False),
             patch("core.views_users.FreeIPAGroup.all", return_value=[]),
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=alex),
+            patch_freeipa_users(alex),
             patch(
                 "core.views_users.membership_review_permissions",
                 return_value={
@@ -101,7 +101,7 @@ class UserProfileMembershipCanRequestAnyTests(TestCase):
         with (
             patch("core.views_users.has_enabled_agreements", return_value=False),
             patch("core.views_users.FreeIPAGroup.all", return_value=[]),
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=alex),
+            patch_freeipa_users(alex),
             patch(
                 "core.views_users.membership_review_permissions",
                 return_value={
@@ -149,7 +149,7 @@ class UserProfileMembershipCanRequestAnyTests(TestCase):
         with (
             patch("core.views_users.has_enabled_agreements", return_value=False),
             patch("core.views_users.FreeIPAGroup.all", return_value=[]),
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=alex),
+            patch_freeipa_users(alex),
             patch(
                 "core.views_users.membership_review_permissions",
                 return_value={
@@ -187,7 +187,7 @@ class UserProfileMembershipCanRequestAnyTests(TestCase):
             patch("core.views_users.has_enabled_agreements", return_value=True),
             patch("core.views_users.list_agreements_for_user", return_value=[agreement]),
             patch("core.views_users.FreeIPAGroup.all", return_value=[]),
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=alex),
+            patch_freeipa_users(alex),
             patch(
                 "core.views_users.membership_review_permissions",
                 return_value={

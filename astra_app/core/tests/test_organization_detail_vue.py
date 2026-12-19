@@ -20,7 +20,7 @@ from core.permissions import (
     ASTRA_DELETE_MEMBERSHIP,
     ASTRA_VIEW_MEMBERSHIP,
 )
-from core.tests.utils_test_data import grant_permission, login_as_freeipa
+from core.tests.utils_test_data import grant_permission, login_as_freeipa, patch_freeipa_users
 
 
 class OrganizationDetailVueTests(TestCase):
@@ -63,7 +63,7 @@ class OrganizationDetailVueTests(TestCase):
         user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=user),
+            patch_freeipa_users(user),
             patch("core.views_organizations.membership_panel") as build_panel,
         ):
             response = self.client.get(reverse("organization-detail", args=[organization.pk]))
@@ -108,7 +108,7 @@ class OrganizationDetailVueTests(TestCase):
         login_as_freeipa(self.client, "alice")
         user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=user):
+        with patch_freeipa_users(user):
             response = self.client.get(reverse("organization-detail", args=[organization.pk]))
 
         self.assertEqual(response.status_code, 200)

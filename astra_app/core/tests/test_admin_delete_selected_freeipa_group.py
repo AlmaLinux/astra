@@ -7,7 +7,7 @@ from python_freeipa.exceptions import Denied
 
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
-from core.tests.utils_test_data import login_as_freeipa
+from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 
 
 class AdminDeleteSelectedIPAGroupTests(TestCase):
@@ -18,7 +18,7 @@ class AdminDeleteSelectedIPAGroupTests(TestCase):
         target_group = FreeIPAGroup("testgroup", {"cn": ["testgroup"], "description": ["d"], "member": []})
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user),
+            patch_freeipa_users(admin_user),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[target_group]),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=target_group),
             patch.object(target_group, "delete", side_effect=Denied("Insufficient access", 0)),
@@ -57,7 +57,7 @@ class AdminDeleteSelectedIPAGroupTests(TestCase):
         target_group = FreeIPAGroup("testgroup", {"cn": ["testgroup"], "description": ["d"], "member": []})
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user),
+            patch_freeipa_users(admin_user),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=target_group),
             patch.object(target_group, "delete", side_effect=Denied("Insufficient access", 0)),
         ):

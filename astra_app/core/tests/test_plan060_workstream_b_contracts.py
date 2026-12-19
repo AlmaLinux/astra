@@ -497,7 +497,7 @@ class Plan060WorkstreamBContractTests(TestCase):
         )
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch("core.freeipa.user.FreeIPAUser.all", return_value=[reviewer]),
         ):
             denied = self.client.get(reverse("users"))
@@ -506,7 +506,7 @@ class Plan060WorkstreamBContractTests(TestCase):
         grant_permission("reviewer", ASTRA_VIEW_USER_DIRECTORY)
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch("core.freeipa.user.FreeIPAUser.all", return_value=[reviewer]),
         ):
             allowed = self.client.get(reverse("users"))

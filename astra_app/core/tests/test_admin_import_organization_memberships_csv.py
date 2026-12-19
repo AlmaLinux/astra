@@ -37,7 +37,12 @@ from core.organization_membership_csv_import import (
     OrganizationMembershipCSVImportForm,
     OrganizationMembershipCSVImportResource,
 )
-from core.tests.utils_test_data import ensure_core_categories, ensure_email_templates, login_as_freeipa
+from core.tests.utils_test_data import (
+    ensure_core_categories,
+    ensure_email_templates,
+    login_as_freeipa,
+    patch_freeipa_users,
+)
 
 
 class OrganizationMembershipCSVImportResourceTests(TestCase):
@@ -1059,7 +1064,7 @@ class OrganizationMembershipCSVImportAdminFlowTests(TestCase):
             content_type="text/csv",
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
+        with patch_freeipa_users(admin_user):
             preview = self.client.post(
                 reverse("admin:core_organizationmembershipcsvimportlink_import"),
                 data={
@@ -1085,7 +1090,7 @@ class OrganizationMembershipCSVImportAdminFlowTests(TestCase):
         self.assertTrue(unmatched_download_url)
         assert isinstance(unmatched_download_url, str)
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
+        with patch_freeipa_users(admin_user):
             confirm = self.client.post(
                 reverse("admin:core_organizationmembershipcsvimportlink_process_import"),
                 data=dict(confirm_form.initial),
@@ -1097,7 +1102,7 @@ class OrganizationMembershipCSVImportAdminFlowTests(TestCase):
         self.assertEqual(imported_membership.membership_type, membership_type)
         self.assertEqual(Email.objects.count(), 0)
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
+        with patch_freeipa_users(admin_user):
             unmatched_download = self.client.get(unmatched_download_url)
         self.assertEqual(unmatched_download.status_code, 200)
         decoded = unmatched_download.content.decode("utf-8")
@@ -1115,7 +1120,7 @@ class OrganizationMembershipCSVImportAdminFlowTests(TestCase):
             },
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
+        with patch_freeipa_users(admin_user):
             response = self.client.get(reverse("admin:core_organizationmembershipcsvimportlink_import"))
 
         self.assertEqual(response.status_code, 200)
@@ -1157,7 +1162,7 @@ class OrganizationMembershipCSVImportAdminFlowTests(TestCase):
             content_type="text/csv",
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
+        with patch_freeipa_users(admin_user):
             preview = self.client.post(
                 reverse("admin:core_organizationmembershipcsvimportlink_import"),
                 data={
@@ -1175,7 +1180,7 @@ class OrganizationMembershipCSVImportAdminFlowTests(TestCase):
         self.assertIsNotNone(confirm_form)
         assert confirm_form is not None
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
+        with patch_freeipa_users(admin_user):
             confirm = self.client.post(
                 reverse("admin:core_organizationmembershipcsvimportlink_process_import"),
                 data=dict(confirm_form.initial),
@@ -1228,7 +1233,7 @@ class OrganizationMembershipCSVImportAdminFlowTests(TestCase):
             content_type="text/csv",
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
+        with patch_freeipa_users(admin_user):
             preview = self.client.post(
                 reverse("admin:core_organizationmembershipcsvimportlink_import"),
                 data={
@@ -1245,7 +1250,7 @@ class OrganizationMembershipCSVImportAdminFlowTests(TestCase):
         self.assertIsNotNone(confirm_form)
         assert confirm_form is not None
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
+        with patch_freeipa_users(admin_user):
             confirm = self.client.post(
                 reverse("admin:core_organizationmembershipcsvimportlink_process_import"),
                 data=dict(confirm_form.initial),
@@ -1299,7 +1304,7 @@ class OrganizationMembershipCSVImportAdminFlowTests(TestCase):
             content_type="text/csv",
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
+        with patch_freeipa_users(admin_user):
             preview = self.client.post(
                 reverse("admin:core_organizationmembershipcsvimportlink_import"),
                 data={
@@ -1388,7 +1393,7 @@ class OrganizationMembershipCSVImportAdminFlowTests(TestCase):
             content_type="text/csv",
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
+        with patch_freeipa_users(admin_user):
             preview = self.client.post(
                 reverse("admin:core_organizationmembershipcsvimportlink_import"),
                 data={
@@ -1405,7 +1410,7 @@ class OrganizationMembershipCSVImportAdminFlowTests(TestCase):
         self.assertIsNotNone(confirm_form)
         assert confirm_form is not None
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
+        with patch_freeipa_users(admin_user):
             confirm = self.client.post(
                 reverse("admin:core_organizationmembershipcsvimportlink_process_import"),
                 data=dict(confirm_form.initial),
@@ -1462,7 +1467,7 @@ class OrganizationMembershipCSVImportAdminFlowTests(TestCase):
             content_type="text/csv",
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
+        with patch_freeipa_users(admin_user):
             preview = self.client.post(
                 reverse("admin:core_organizationmembershipcsvimportlink_import"),
                 data={
@@ -1487,7 +1492,7 @@ class OrganizationMembershipCSVImportAdminFlowTests(TestCase):
         confirm_data = dict(confirm_form.initial)
         confirm_data["selected_row_numbers"] = selected_parts[0]
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
+        with patch_freeipa_users(admin_user):
             confirm = self.client.post(
                 reverse("admin:core_organizationmembershipcsvimportlink_process_import"),
                 data=confirm_data,
@@ -1532,7 +1537,7 @@ class OrganizationMembershipCSVImportAdminFlowTests(TestCase):
             content_type="text/csv",
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
+        with patch_freeipa_users(admin_user):
             preview = self.client.post(
                 reverse("admin:core_organizationmembershipcsvimportlink_import"),
                 data={

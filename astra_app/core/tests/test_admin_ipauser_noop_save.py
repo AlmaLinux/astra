@@ -7,7 +7,7 @@ from django.urls import reverse
 from python_freeipa.exceptions import BadRequest
 
 from core.freeipa.user import FreeIPAUser
-from core.tests.utils_test_data import login_as_freeipa
+from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 
 
 class AdminIPAUserNoOpSaveTests(TestCase):
@@ -41,7 +41,7 @@ class AdminIPAUserNoOpSaveTests(TestCase):
 
         with (
             patch("core.admin.FreeIPAGroup.all", return_value=[SimpleNamespace(cn="admins")]),
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=freeipa_user),
+            patch_freeipa_users(freeipa_user),
             patch("core.freeipa.user._with_freeipa_service_client_retry", side_effect=fake_retry),
         ):
             url = reverse("admin:auth_ipauser_change", args=[username])

@@ -1,11 +1,10 @@
 
-from unittest.mock import patch
 
 from django.test import TestCase
 from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
-from core.tests.utils_test_data import login_as_freeipa
+from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 
 
 class SidebarAdminLinkTests(TestCase):
@@ -21,7 +20,7 @@ class SidebarAdminLinkTests(TestCase):
             },
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer):
+        with patch_freeipa_users(viewer):
             resp = self.client.get(reverse("elections"))
 
         self.assertEqual(resp.status_code, 200)
@@ -39,7 +38,7 @@ class SidebarAdminLinkTests(TestCase):
             },
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin):
+        with patch_freeipa_users(admin):
             resp = self.client.get(reverse("elections"))
 
         self.assertEqual(resp.status_code, 200)

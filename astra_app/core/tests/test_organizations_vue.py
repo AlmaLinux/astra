@@ -1,5 +1,4 @@
 import json
-from unittest.mock import patch
 
 from django.test import TestCase, override_settings
 from django.urls import reverse
@@ -7,7 +6,7 @@ from django.urls import reverse
 from core.freeipa.user import FreeIPAUser
 from core.models import Membership, MembershipType, MembershipTypeCategory, Organization
 from core.permissions import ASTRA_VIEW_MEMBERSHIP
-from core.tests.utils_test_data import FAR_FUTURE, grant_permission, login_as_freeipa
+from core.tests.utils_test_data import FAR_FUTURE, grant_permission, login_as_freeipa, patch_freeipa_users
 
 
 class OrganizationsVueTests(TestCase):
@@ -63,7 +62,7 @@ class OrganizationsVueTests(TestCase):
         login_as_freeipa(self.client, "alice")
         user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=user):
+        with patch_freeipa_users(user):
             response = self.client.get(reverse("organizations"))
 
         self.assertEqual(response.status_code, 200)
@@ -100,7 +99,7 @@ class OrganizationsVueTests(TestCase):
 
         viewer = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer):
+        with patch_freeipa_users(viewer):
             response = self.client.get(reverse("organizations"))
 
         self.assertEqual(response.status_code, 200)
@@ -124,7 +123,7 @@ class OrganizationsVueTests(TestCase):
 
         viewer = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer):
+        with patch_freeipa_users(viewer):
             response = self.client.get(reverse("api-organizations"), HTTP_ACCEPT="application/json")
 
         self.assertEqual(response.status_code, 200)
@@ -152,7 +151,7 @@ class OrganizationsVueTests(TestCase):
 
         viewer = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer):
+        with patch_freeipa_users(viewer):
             response = self.client.get(reverse("api-organizations"), HTTP_ACCEPT="application/json")
 
         self.assertEqual(response.status_code, 200)
@@ -172,7 +171,7 @@ class OrganizationsVueTests(TestCase):
 
         manager = FreeIPAUser("manager", {"uid": ["manager"], "memberof_group": [], "c": ["US"]})
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=manager):
+        with patch_freeipa_users(manager):
             response = self.client.get(reverse("api-organizations"), {"q_sponsor": "is:claimed acme"}, HTTP_ACCEPT="application/json")
 
         self.assertEqual(response.status_code, 200)
@@ -192,7 +191,7 @@ class OrganizationsVueTests(TestCase):
 
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [], "c": ["US"]})
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             response = self.client.get(
                 reverse("api-organizations"),
                 {
@@ -222,7 +221,7 @@ class OrganizationsVueTests(TestCase):
 
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [], "c": ["US"]})
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             response = self.client.get(reverse("api-organizations"), HTTP_ACCEPT="application/json")
 
         self.assertEqual(response.status_code, 200)

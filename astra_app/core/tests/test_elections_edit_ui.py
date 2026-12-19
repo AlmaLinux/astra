@@ -114,7 +114,7 @@ class ElectionsListNewElectionButtonTests(_ElectionEditTestCase):
         viewer = FreeIPAUser("viewer", {"uid": ["viewer"], "displayname": ["Viewer User"], "memberof_group": []})
         self._draft(status=Election.Status.open)
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer):
+        with patch_freeipa_users(viewer):
             resp = self.client.get(reverse("elections"))
         self.assertEqual(resp.status_code, 200)
         self.assertNotContains(resp, reverse("election-edit", args=[0]))
@@ -140,7 +140,7 @@ class ElectionEditShellTests(_ElectionEditTestCase):
         election = self._draft()
         viewer = FreeIPAUser("viewer", {"uid": ["viewer"], "memberof_group": []})
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer):
+        with patch_freeipa_users(viewer):
             responses = [
                 self.client.get(reverse("api-election-edit", args=[0])),
                 self._save(0, _save_data(name="Sneaky")),

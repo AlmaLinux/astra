@@ -5,7 +5,7 @@ from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
 from core.models import Membership, MembershipRequest, MembershipType, MembershipTypeCategory, Organization
-from core.tests.utils_test_data import FAR_FUTURE, ensure_membership_type, login_as_freeipa
+from core.tests.utils_test_data import FAR_FUTURE, ensure_membership_type, login_as_freeipa, patch_freeipa_users
 from core.views_utils import BlockedAction
 
 
@@ -56,7 +56,7 @@ class MembershipRequestFormApiTests(TestCase):
         login_as_freeipa(self.client, "alice")
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=alice),
+            patch_freeipa_users(alice),
             patch("core.views_membership.user.block_action_without_coc", return_value=None),
             patch("core.views_membership.user.block_action_without_country_code", return_value=None),
         ):
@@ -107,7 +107,7 @@ class MembershipRequestFormApiTests(TestCase):
         login_as_freeipa(self.client, "bob")
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=bob),
+            patch_freeipa_users(bob),
             patch("core.views_membership.user.block_action_without_coc", return_value=None),
             patch("core.views_membership.user.block_action_without_country_code", return_value=None),
         ):
@@ -152,7 +152,7 @@ class MembershipRequestFormApiTests(TestCase):
         login_as_freeipa(self.client, "alice")
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=alice),
+            patch_freeipa_users(alice),
             patch("core.views_membership.user.block_action_without_coc", return_value=None),
             patch("core.views_membership.user.block_action_without_country_code", return_value=None),
         ):
@@ -183,7 +183,7 @@ class MembershipRequestFormApiTests(TestCase):
         login_as_freeipa(self.client, "bob")
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=bob),
+            patch_freeipa_users(bob),
             patch("core.views_membership.user.block_action_without_coc", return_value=None),
             patch("core.views_membership.user.block_action_without_country_code", return_value=None),
         ):
@@ -220,7 +220,7 @@ class MembershipRequestFormApiTests(TestCase):
         login_as_freeipa(self.client, "alice")
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=alice),
+            patch_freeipa_users(alice),
             patch(
                 "core.views_membership.user.block_action_without_coc",
                 return_value=BlockedAction(reason="Sign the CoC first.", fix_url="/settings/"),
@@ -254,7 +254,7 @@ class MembershipRequestFormApiTests(TestCase):
         )
         login_as_freeipa(self.client, "alice")
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=alice):
+        with patch_freeipa_users(alice):
             response = self.client.get(reverse("api-organization-membership-request-form-detail", args=[organization.pk]))
 
         self.assertEqual(response.status_code, 404)

@@ -1,5 +1,4 @@
 import datetime
-from unittest.mock import patch
 
 from django.test import TestCase
 from django.urls import reverse
@@ -8,7 +7,7 @@ from django.utils import timezone
 from core.freeipa.user import FreeIPAUser
 from core.models import Election, VotingCredential
 from core.permissions import ASTRA_ADD_ELECTION
-from core.tests.utils_test_data import grant_permission, login_as_freeipa
+from core.tests.utils_test_data import grant_permission, login_as_freeipa, patch_freeipa_users
 
 
 class ElectionsTurnoutReportTests(TestCase):
@@ -38,7 +37,7 @@ class ElectionsTurnoutReportTests(TestCase):
         grant_permission("admin", ASTRA_ADD_ELECTION)
         admin = FreeIPAUser("admin", {"uid": ["admin"], "memberof_group": []})
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin):
+        with patch_freeipa_users(admin):
             resp = self.client.get(reverse("elections-turnout-report"))
 
         self.assertEqual(resp.status_code, 200)
@@ -59,7 +58,7 @@ class ElectionsTurnoutReportTests(TestCase):
         grant_permission("admin", ASTRA_ADD_ELECTION)
         admin = FreeIPAUser("admin", {"uid": ["admin"], "memberof_group": []})
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin):
+        with patch_freeipa_users(admin):
             resp = self.client.get(reverse("elections-turnout-report"))
             api_resp = self.client.get(reverse("api-elections-turnout-report-detail"))
 
@@ -80,7 +79,7 @@ class ElectionsTurnoutReportTests(TestCase):
         grant_permission("admin", ASTRA_ADD_ELECTION)
         admin = FreeIPAUser("admin", {"uid": ["admin"], "memberof_group": []})
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin):
+        with patch_freeipa_users(admin):
             resp = self.client.get(reverse("elections-turnout-report"))
             api_resp = self.client.get(reverse("api-elections-turnout-report-detail"))
 
@@ -108,7 +107,7 @@ class ElectionsTurnoutReportTests(TestCase):
         grant_permission("admin", ASTRA_ADD_ELECTION)
         admin = FreeIPAUser("admin", {"uid": ["admin"], "memberof_group": []})
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin):
+        with patch_freeipa_users(admin):
             resp = self.client.get(reverse("elections-turnout-report"))
             api_resp = self.client.get(reverse("api-elections-turnout-report-detail"))
 

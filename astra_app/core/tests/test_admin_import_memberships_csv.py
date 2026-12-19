@@ -102,7 +102,7 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
+        with patch_freeipa_users(admin_user):
             url = reverse("admin:core_membershipcsvimportlink_import")
             resp = self.client.get(url)
 
@@ -455,7 +455,7 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
+        with patch_freeipa_users(admin_user):
             url = reverse("admin:core_membershipcsvimportlink_import")
             resp = self.client.get(url)
 
@@ -474,7 +474,7 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
+        with patch_freeipa_users(admin_user):
             url = reverse("admin:core_membershipcsvimportlink_import")
             resp = self.client.get(url)
 
@@ -493,7 +493,7 @@ class AdminImportMembershipsCSVTests(TestCase):
             },
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
+        with patch_freeipa_users(admin_user):
             url = reverse("admin:core_membershipcsvimportlink_import")
             resp = self.client.get(url)
 
@@ -2141,7 +2141,7 @@ class AdminImportMembershipsCSVTests(TestCase):
         alice_user = FreeIPAUser("alice", {"uid": ["alice"], "mail": ["alice@example.org"], "memberof_group": []})
         with (
             patch("core.freeipa.user.FreeIPAUser.all", return_value=[alice_user]),
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=alice_user),
+            patch_freeipa_users(alice_user),
             patch("core.membership_csv_import.missing_required_agreements_for_user_in_group", return_value=[]),
             patch.object(FreeIPAUser, "add_to_group", autospec=True),
             self.captureOnCommitCallbacks(execute=True),

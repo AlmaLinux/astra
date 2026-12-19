@@ -1,10 +1,9 @@
-from unittest.mock import patch
 
 from django.test import TestCase
 from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
-from core.tests.utils_test_data import login_as_freeipa
+from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 
 
 class BaseBrandingShellTests(TestCase):
@@ -40,7 +39,7 @@ class BaseBrandingShellTests(TestCase):
             {"uid": [username], "givenname": ["A"], "sn": ["Dmin"], "mail": ["admin@example.com"]},
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=freeipa_user):
+        with patch_freeipa_users(freeipa_user):
             response = self.client.get(f"/user/{username}/")
 
         self._assert_supports_colour_modes(response)
@@ -62,7 +61,7 @@ class BaseBrandingShellTests(TestCase):
             },
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=freeipa_user):
+        with patch_freeipa_users(freeipa_user):
             response = self.client.get(f"/user/{username}/")
 
         self.assertEqual(response.status_code, 200)

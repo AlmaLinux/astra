@@ -1,5 +1,4 @@
 import datetime
-from unittest.mock import patch
 
 from django.conf import settings
 from django.test import TestCase
@@ -15,6 +14,7 @@ from core.tests.utils_test_data import (
     ensure_membership_type,
     grant_permission,
     login_as_freeipa,
+    patch_freeipa_users,
 )
 
 
@@ -76,7 +76,7 @@ class Phase9ServerRenderedContractsTests(TestCase):
             accepted_at=timezone.now(),
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer()):
+        with patch_freeipa_users(self._reviewer()):
             requests_resp = self.client.get(reverse("membership-requests"))
             invitations_resp = self.client.get(reverse("account-invitations"))
 
@@ -131,7 +131,7 @@ class Phase9ServerRenderedContractsTests(TestCase):
             html_content="<p>HTML</p>",
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer()):
+        with patch_freeipa_users(self._reviewer()):
             send_mail_resp = self.client.get(reverse("send-mail"))
             election_edit_resp = self.client.get(reverse("election-edit", args=[election.pk]))
             template_edit_resp = self.client.get(reverse("email-template-edit", kwargs={"template_id": template.pk}))

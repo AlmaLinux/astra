@@ -9,7 +9,7 @@ from django.utils import timezone
 from core.context_processors import build_info
 from core.freeipa.user import FreeIPAUser
 from core.models import Election
-from core.tests.utils_test_data import login_as_freeipa
+from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 
 
 class SentryBrowserContextTests(SimpleTestCase):
@@ -119,7 +119,7 @@ class SentryBrowserTemplateTests(TestCase):
             },
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=freeipa_user), patch(
+        with patch_freeipa_users(freeipa_user), patch(
             "core.context_processors.sentry_sdk.get_traceparent",
             return_value="trace-parent",
         ), patch(
@@ -253,7 +253,7 @@ class SentryBrowserTemplateTests(TestCase):
         voter = FreeIPAUser("voter", {"uid": ["voter"], "memberof_group": []})
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=voter),
+            patch_freeipa_users(voter),
             patch("core.views_elections.vote.block_action_without_coc", return_value=None),
         ):
             response = self.client.get(f"/elections/{election.id}/vote/")

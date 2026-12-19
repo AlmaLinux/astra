@@ -6,7 +6,7 @@ from django.urls import reverse
 
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
-from core.tests.utils_test_data import login_as_freeipa
+from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 
 
 class AdminPermissionGrantPrincipalsEndpointTests(TestCase):
@@ -18,7 +18,7 @@ class AdminPermissionGrantPrincipalsEndpointTests(TestCase):
 
         url = reverse("admin:core_freeipapermissiongrant_principals")
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=freeipa_admin):
+        with patch_freeipa_users(freeipa_admin):
             with patch(
                 "core.admin.FreeIPAUser.all",
                 return_value=[
@@ -47,7 +47,7 @@ class AdminPermissionGrantPrincipalsEndpointTests(TestCase):
 
         url = reverse("admin:core_freeipapermissiongrant_principals")
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=freeipa_admin):
+        with patch_freeipa_users(freeipa_admin):
             with patch(
                 "core.admin.FreeIPAGroup.all",
                 return_value=[

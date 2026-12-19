@@ -7,7 +7,7 @@ from django.test import TestCase
 from post_office.models import RecipientDeliveryStatus
 
 from core.freeipa.user import FreeIPAUser
-from core.tests.utils_test_data import login_as_freeipa
+from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 
 
 class PostOfficeEmailAdminSMTPDisconnectTests(TestCase):
@@ -34,7 +34,7 @@ class PostOfficeEmailAdminSMTPDisconnectTests(TestCase):
 
         login_as_freeipa(self.client, "admin")
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
+        with patch_freeipa_users(admin_user):
             with patch(
                 "django.core.mail.backends.smtp.EmailBackend.open",
                 side_effect=smtplib.SMTPServerDisconnected("Connection unexpectedly closed"),
@@ -67,7 +67,7 @@ class PostOfficeEmailAdminSMTPDisconnectTests(TestCase):
 
         login_as_freeipa(self.client, "admin")
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
+        with patch_freeipa_users(admin_user):
             resp = self.client.get(f"/admin/post_office/email/{email.pk}/change/")
 
         self.assertEqual(resp.status_code, 200)
@@ -100,7 +100,7 @@ class PostOfficeEmailAdminSMTPDisconnectTests(TestCase):
 
         login_as_freeipa(self.client, "admin")
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
+        with patch_freeipa_users(admin_user):
             resp = self.client.get("/admin/post_office/email/")
 
         self.assertEqual(resp.status_code, 200)

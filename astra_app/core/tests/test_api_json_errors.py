@@ -1,5 +1,4 @@
 import json
-from unittest.mock import patch
 
 from django.core.exceptions import PermissionDenied
 from django.http import HttpResponse
@@ -8,7 +7,7 @@ from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
 from core.middleware import ApiJsonErrorMiddleware
-from core.tests.utils_test_data import login_as_freeipa
+from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 
 
 class ApiJsonErrorMiddlewareTests(TestCase):
@@ -18,7 +17,7 @@ class ApiJsonErrorMiddlewareTests(TestCase):
         super().setUp()
         login_as_freeipa(self.client, "alice")
         alice = FreeIPAUser("alice", {"uid": ["alice"], "mail": ["alice@example.com"], "memberof_group": []})
-        patcher = patch("core.freeipa.user.FreeIPAUser.get", return_value=alice)
+        patcher = patch_freeipa_users(alice)
         patcher.start()
         self.addCleanup(patcher.stop)
 

@@ -6,7 +6,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
-from core.tests.utils_test_data import login_as_freeipa
+from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 
 
 class AgreementsHiddenWhenNoneTests(TestCase):
@@ -16,7 +16,7 @@ class AgreementsHiddenWhenNoneTests(TestCase):
 
         fu = FreeIPAUser(username, {"uid": [username], "givenname": ["A"], "sn": ["Dmin"], "mail": [""]})
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=fu):
+        with patch_freeipa_users(fu):
             with patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]):
                 with patch("core.freeipa.agreement.FreeIPAFASAgreement.all", return_value=[]):
                     resp = self.client.get(reverse("user-profile", args=[username]))
@@ -45,7 +45,7 @@ class AgreementsHiddenWhenNoneTests(TestCase):
             },
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=middleware_user):
+        with patch_freeipa_users(middleware_user):
             with patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user):
                 with patch("core.freeipa.agreement.FreeIPAFASAgreement.all", return_value=[]):
                     resp = self.client.get(reverse("settings"))

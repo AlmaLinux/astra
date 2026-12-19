@@ -10,6 +10,7 @@ from core.freeipa.auth_backend import SESSION_CREDENTIAL_FINGERPRINT_KEY, FreeIP
 from core.freeipa.client import _build_freeipa_client, _FreeIPATimeoutSession
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
+from core.tests.utils_test_data import patch_freeipa_users
 
 
 class FreeIPABackendBehaviorTests(TestCase):
@@ -49,7 +50,7 @@ class FreeIPABackendBehaviorTests(TestCase):
         with (
             patch("core.freeipa.client.ClientMeta", autospec=True),
             patch("core.freeipa.user.FreeIPAUser._fetch_full_user", autospec=True, return_value=user_view),
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=service_view),
+            patch_freeipa_users(service_view),
         ):
             FreeIPAAuthBackend().authenticate(request, username="alice", password="pw")
 

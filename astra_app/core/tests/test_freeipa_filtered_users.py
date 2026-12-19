@@ -7,7 +7,7 @@ from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
 from core.freeipa_directory import search_freeipa_users
-from core.tests.utils_test_data import login_as_freeipa
+from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 
 
 class FreeIPAFilteredUsersTests(TestCase):
@@ -51,7 +51,7 @@ class FreeIPAFilteredUsersTests(TestCase):
         client.user_find.return_value = {"result": [{"uid": ["svc"]}, {"uid": ["bobby"]}]}
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer),
+            patch_freeipa_users(viewer),
             patch("core.freeipa.user.FreeIPAUser.get_client", autospec=True, return_value=client),
         ):
             response = self.client.get(reverse("admin:auth_ipauser_changelist"))

@@ -78,7 +78,7 @@ class MembershipRequestsFlowTests(TestCase):
         login_as_freeipa(self.client, "alice")
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=alice),
+            patch_freeipa_users(alice),
             patch("core.views_membership.user.block_action_without_coc", return_value=None),
         ):
             with patch("core.membership_request_workflow.queue_templated_email", autospec=True) as send_mock:
@@ -150,7 +150,7 @@ class MembershipRequestsFlowTests(TestCase):
         login_as_freeipa(self.client, "alice")
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=alice),
+            patch_freeipa_users(alice),
             patch("core.views_membership.user.block_action_without_coc", return_value=None),
         ):
             resp = self.client.post(reverse("api-membership-request-submit"), data={"membership_type": "individual"})
@@ -195,7 +195,7 @@ class MembershipRequestsFlowTests(TestCase):
         login_as_freeipa(self.client, "alice")
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=alice),
+            patch_freeipa_users(alice),
             patch("core.views_membership.user.block_action_without_coc", return_value=None),
             patch("core.views_membership.user.block_action_without_country_code", return_value=None),
         ):
@@ -236,7 +236,7 @@ class MembershipRequestsFlowTests(TestCase):
         )
         login_as_freeipa(self.client, "alice")
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=alice),
+            patch_freeipa_users(alice),
             patch("core.views_membership.user.block_action_without_coc", return_value=None),
             patch("core.views_membership.user.block_action_without_country_code", return_value=None),
             patch("core.membership_request_workflow.queue_templated_email", side_effect=RuntimeError("SES is down")),
@@ -322,7 +322,7 @@ class MembershipRequestsFlowTests(TestCase):
         login_as_freeipa(self.client, "alice")
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=alice),
+            patch_freeipa_users(alice),
             patch("core.views_membership.user.block_action_without_coc", return_value=None),
             patch("core.views_membership.user.block_action_without_country_code", return_value=None),
         ):
@@ -371,7 +371,7 @@ class MembershipRequestsFlowTests(TestCase):
         login_as_freeipa(self.client, "alice")
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=alice),
+            patch_freeipa_users(alice),
             patch("core.views_membership.user.block_action_without_coc", return_value=None),
             patch("core.views_membership.user.block_action_without_country_code", return_value=None),
         ):
@@ -425,7 +425,7 @@ class MembershipRequestsFlowTests(TestCase):
             groups=(),
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=alice):
+        with patch_freeipa_users(alice):
             with patch("core.views_utils.get_agreement_for_user", autospec=True, return_value=coc):
                 page_resp = self.client.get(reverse("membership-request"))
                 resp = self.client.post(
@@ -470,7 +470,7 @@ class MembershipRequestsFlowTests(TestCase):
         login_as_freeipa(self.client, "alice")
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=alice),
+            patch_freeipa_users(alice),
             patch(
                 "core.forms_membership.get_membership_request_eligibility",
                 return_value=SimpleNamespace(
@@ -514,7 +514,7 @@ class MembershipRequestsFlowTests(TestCase):
         login_as_freeipa(self.client, "alice")
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=alice),
+            patch_freeipa_users(alice),
             patch("core.views_utils.has_signed_coc", return_value=True),
         ):
             api_resp = self.client.get(reverse("api-membership-request-form-detail"))
@@ -549,7 +549,7 @@ class MembershipRequestsFlowTests(TestCase):
         )
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=alice),
+            patch_freeipa_users(alice),
             patch("core.views_membership.user.block_action_without_coc", return_value=None),
             patch("core.views_membership.user.block_action_without_country_code", return_value=None),
         ):
@@ -619,7 +619,7 @@ class MembershipRequestsFlowTests(TestCase):
         login_as_freeipa(self.client, "alice")
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=alice),
+            patch_freeipa_users(alice),
             patch("core.views_membership.user.block_action_without_coc", return_value=None),
             patch("core.views_membership.user.block_action_without_country_code", return_value=None),
         ):
@@ -679,7 +679,7 @@ class MembershipRequestsFlowTests(TestCase):
         login_as_freeipa(self.client, "alice")
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=alice),
+            patch_freeipa_users(alice),
             patch("core.views_membership.user.block_action_without_coc", return_value=None),
             patch("core.views_membership.user.block_action_without_country_code", return_value=None),
         ):
@@ -727,7 +727,7 @@ class MembershipRequestsFlowTests(TestCase):
         login_as_freeipa(self.client, "alice")
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=alice),
+            patch_freeipa_users(alice),
             patch("core.views_membership.user.block_action_without_coc", return_value=None),
             patch("core.views_membership.user.block_action_without_country_code", return_value=None),
         ):
@@ -781,7 +781,7 @@ class MembershipRequestsFlowTests(TestCase):
         login_as_freeipa(self.client, "alice")
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=alice),
+            patch_freeipa_users(alice),
             patch("core.views_membership.user.block_action_without_coc", return_value=None),
             patch("core.views_membership.user.block_action_without_country_code", return_value=None),
         ):
@@ -992,7 +992,7 @@ class MembershipRequestsFlowTests(TestCase):
         alice = FreeIPAUser("alice", {"uid": ["alice"], "mail": ["alice@example.com"], "memberof_group": []})
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=alice),
+            patch_freeipa_users(alice),
             patch.object(FreeIPAUser, "add_to_group", autospec=True),
             patch("core.membership_request_workflow.queue_templated_email", autospec=True) as send_mock,
             self.captureOnCommitCallbacks(execute=True),
@@ -1780,7 +1780,7 @@ class MembershipRequestsFlowTests(TestCase):
         )
         login_as_freeipa(self.client, "reviewer")
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             resp = self.client.post(
                 reverse("api-membership-request-reject", args=[req.pk]),
                 data={"reason": "Not eligible", "custom_email": "1"},
@@ -2508,7 +2508,7 @@ class MembershipRequestsFlowTests(TestCase):
             },
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             resp = self.client.get(reverse("api-membership-request-reject", args=[req.pk]))
 
         self.assertEqual(resp.status_code, 405)
@@ -2684,7 +2684,7 @@ class MembershipRequestsFlowTests(TestCase):
 
         login_as_freeipa(self.client, "reviewer")
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             with capture_sent_emails() as send_mock:
                 resp = self.client.post(reverse("api-membership-request-ignore", args=[req.pk]))
 
@@ -2797,7 +2797,7 @@ class MembershipRequestsFlowTests(TestCase):
         grant_permission("reviewer", ASTRA_VIEW_USER_DIRECTORY)
 
         login_as_freeipa(self.client, "reviewer")
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             with patch(
                 "core.freeipa.user.FreeIPAUser.find_lightweight_by_usernames",
                 autospec=True,
@@ -2930,7 +2930,7 @@ class MembershipRequestsFlowTests(TestCase):
         )
 
         login_as_freeipa(self.client, "reviewer")
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             with capture_sent_emails() as send_mock:
                 resp = self.client.post(
                     reverse("api-membership-requests-bulk"),
@@ -3028,7 +3028,7 @@ class MembershipRequestsFlowTests(TestCase):
 
         login_as_freeipa(self.client, "reviewer")
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch("core.views_membership.committee.approve_membership_request", autospec=True) as approve_mock,
         ):
             resp = self.client.post(
@@ -3066,7 +3066,7 @@ class MembershipRequestsFlowTests(TestCase):
 
         login_as_freeipa(self.client, "reviewer")
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch("core.views_membership.committee.reject_membership_request", autospec=True) as reject_mock,
         ):
             resp = self.client.post(
@@ -3104,7 +3104,7 @@ class MembershipRequestsFlowTests(TestCase):
 
         login_as_freeipa(self.client, "reviewer")
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch("core.views_membership.committee.ignore_membership_request", autospec=True) as ignore_mock,
         ):
             resp = self.client.post(
@@ -3164,7 +3164,7 @@ class OrgApprovalTransactionTests(TransactionTestCase):
                 "core.membership_request_workflow.missing_required_agreements_for_user_in_group",
                 return_value=[],
             ),
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=rep),
+            patch_freeipa_users(rep),
             patch.object(FreeIPAUser, "add_to_group", autospec=True),
         ):
             approve_membership_request(
@@ -3241,7 +3241,7 @@ class MembershipRequestReopenFlowTests(TestCase):
         reviewer = self._committee_user()
         login_as_freeipa(self.client, "reviewer")
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             resp = self.client.post(reverse("api-membership-request-reopen", args=[req.pk]))
 
         self.assertEqual(resp.status_code, 200)
@@ -3266,7 +3266,7 @@ class MembershipRequestReopenFlowTests(TestCase):
         reviewer = self._committee_user()
         login_as_freeipa(self.client, "reviewer")
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             self.client.post(reverse("api-membership-request-reopen", args=[req.pk]))
 
         self.assertTrue(
@@ -3291,7 +3291,7 @@ class MembershipRequestReopenFlowTests(TestCase):
         )
         login_as_freeipa(self.client, "interloper")
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=anonymous_user):
+        with patch_freeipa_users(anonymous_user):
             resp = self.client.post(reverse("api-membership-request-reopen", args=[req.pk]))
 
         self.assertEqual(resp.status_code, 403)
@@ -3310,7 +3310,7 @@ class MembershipRequestReopenFlowTests(TestCase):
         reviewer = self._committee_user()
         login_as_freeipa(self.client, "reviewer")
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             resp = self.client.post(reverse("api-membership-request-reopen", args=[ignored_req.pk]))
 
         self.assertEqual(resp.status_code, 400)
@@ -3324,7 +3324,7 @@ class MembershipRequestReopenFlowTests(TestCase):
         reviewer = self._committee_user()
         login_as_freeipa(self.client, "reviewer")
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             resp = self.client.post(reverse("api-membership-request-reopen", args=[req.pk]))
 
         self.assertEqual(resp.status_code, 200)
@@ -3356,7 +3356,7 @@ class MembershipRequestReopenFlowTests(TestCase):
         reviewer = self._committee_user()
         login_as_freeipa(self.client, "reviewer")
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             resp = self.client.post(reverse("api-membership-request-reopen", args=[ignored_req.pk]))
 
         self.assertEqual(resp.status_code, 400)
@@ -3377,7 +3377,7 @@ class MembershipRequestReopenFlowTests(TestCase):
         reviewer = self._committee_user()
         login_as_freeipa(self.client, "reviewer")
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             resp = self.client.post(reverse("api-membership-request-reopen", args=[req.pk]))
 
         self.assertEqual(resp.status_code, 400)

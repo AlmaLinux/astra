@@ -7,7 +7,6 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from core.freeipa.user import FreeIPAUser
 from core.models import FreeIPAPermissionGrant, MembershipLog, MembershipRequest
 from core.permissions import ASTRA_ADD_MEMBERSHIP
 from core.tests.utils_test_data import (
@@ -15,6 +14,8 @@ from core.tests.utils_test_data import (
     ensure_membership_type,
     grant_permission,
     login_as_freeipa,
+    make_freeipa_user,
+    patch_freeipa_users,
 )
 
 
@@ -27,21 +28,6 @@ class MembershipRequestsOnHoldSplitTests(TestCase):
             ASTRA_ADD_MEMBERSHIP,
             principal_type=FreeIPAPermissionGrant.PrincipalType.group,
         )
-
-    def _make_freeipa_user(
-        self,
-        username: str,
-        *,
-        email: str | None = None,
-        groups: list[str] | None = None,
-    ) -> FreeIPAUser:
-        user_data: dict[str, list[str]] = {
-            "uid": [username],
-            "memberof_group": list(groups or []),
-        }
-        if email is not None:
-            user_data["mail"] = [email]
-        return FreeIPAUser(username, user_data)
 
     def _datatables_query(self, *, order_name: str, length: int) -> dict[str, str]:
         return {
@@ -76,7 +62,7 @@ class MembershipRequestsOnHoldSplitTests(TestCase):
             on_hold_at=timezone.now() - datetime.timedelta(days=3),
         )
 
-        reviewer = self._make_freeipa_user(
+        reviewer = make_freeipa_user(
             "reviewer",
             email="reviewer@example.com",
             groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
@@ -84,7 +70,7 @@ class MembershipRequestsOnHoldSplitTests(TestCase):
 
         login_as_freeipa(self.client, "reviewer")
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             resp = self.client.get(reverse("membership-requests"))
 
         self.assertEqual(resp.status_code, 200)
@@ -106,7 +92,7 @@ class MembershipRequestsOnHoldSplitTests(TestCase):
             status=MembershipRequest.Status.pending,
         )
 
-        reviewer = self._make_freeipa_user(
+        reviewer = make_freeipa_user(
             "reviewer",
             email="reviewer@example.com",
             groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
@@ -114,7 +100,7 @@ class MembershipRequestsOnHoldSplitTests(TestCase):
 
         login_as_freeipa(self.client, "reviewer")
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             resp = self.client.get(reverse("membership-requests"))
 
         self.assertEqual(resp.status_code, 200)
@@ -159,22 +145,22 @@ class MembershipRequestsOnHoldSplitTests(TestCase):
             action=MembershipLog.Action.requested,
         )
 
-        reviewer = self._make_freeipa_user(
+        reviewer = make_freeipa_user(
             "reviewer",
             email="reviewer@example.com",
             groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
         )
         users = [
             reviewer,
-            self._make_freeipa_user("alice", email="alice@example.com"),
-            self._make_freeipa_user("bob", email="bob@example.com"),
-            self._make_freeipa_user("charlie", email="charlie@example.com"),
+            make_freeipa_user("alice", email="alice@example.com"),
+            make_freeipa_user("bob", email="bob@example.com"),
+            make_freeipa_user("charlie", email="charlie@example.com"),
         ]
 
         login_as_freeipa(self.client, "reviewer")
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch(
                 "core.freeipa.user.FreeIPAUser.find_lightweight_by_usernames",
                 return_value={user.username: user for user in users if user.username},

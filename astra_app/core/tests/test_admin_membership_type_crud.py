@@ -8,7 +8,7 @@ from django.urls import reverse
 
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
-from core.tests.utils_test_data import ensure_core_categories, login_as_freeipa
+from core.tests.utils_test_data import ensure_core_categories, login_as_freeipa, patch_freeipa_users
 
 
 class AdminMembershipTypeCRUDTests(TestCase):
@@ -22,7 +22,7 @@ class AdminMembershipTypeCRUDTests(TestCase):
         login_as_freeipa(self.client, "alice")
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
+        with patch_freeipa_users(admin_user):
             url = reverse("admin:core_membershiptype_add")
             resp = self.client.post(
                 url,
@@ -66,7 +66,7 @@ class AdminMembershipTypeCRUDTests(TestCase):
         login_as_freeipa(self.client, "alice")
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
+        with patch_freeipa_users(admin_user):
             url = reverse("admin:core_membershiptype_change", args=["partner"])
             resp = self.client.get(url)
 
@@ -86,7 +86,7 @@ class AdminMembershipTypeCRUDTests(TestCase):
         ]
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user),
+            patch_freeipa_users(admin_user),
             patch("core.admin.FreeIPAGroup.all", return_value=groups),
         ):
             url = reverse("admin:core_membershiptype_add")
@@ -118,7 +118,7 @@ class AdminMembershipTypeCRUDTests(TestCase):
         login_as_freeipa(self.client, "alice")
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
+        with patch_freeipa_users(admin_user):
             # Column 3 is the dues column; "-" sorts it descending.
             resp = self.client.get(reverse("admin:core_membershiptype_changelist"), {"o": "-3"})
 

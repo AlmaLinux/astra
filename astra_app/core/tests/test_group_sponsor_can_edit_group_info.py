@@ -7,7 +7,7 @@ from django.urls import reverse
 
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
-from core.tests.utils_test_data import login_as_freeipa
+from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 
 
 class GroupSponsorCanEditGroupInfoTests(TestCase):
@@ -54,7 +54,7 @@ class GroupSponsorCanEditGroupInfoTests(TestCase):
         group = self._group(sponsors=["bob"])
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=bob),
+            patch_freeipa_users(bob),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=group),
         ):
             resp = self.client.get("/group/fas1/edit/")
@@ -75,7 +75,7 @@ class GroupSponsorCanEditGroupInfoTests(TestCase):
         group = self._group(sponsors=["bob"])
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=bob),
+            patch_freeipa_users(bob),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=group),
         ):
             resp = self.client.get(reverse("api-group-edit", args=["fas1"]), HTTP_ACCEPT="application/json")
@@ -107,7 +107,7 @@ class GroupSponsorCanEditGroupInfoTests(TestCase):
         )
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=bob),
+            patch_freeipa_users(bob),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=group),
         ):
             resp = self.client.get(reverse("api-group-edit", args=["fas1"]), HTTP_ACCEPT="application/json")
@@ -124,7 +124,7 @@ class GroupSponsorCanEditGroupInfoTests(TestCase):
         group.save = MagicMock()
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=bob),
+            patch_freeipa_users(bob),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=group),
         ):
             resp = self.client.put(
@@ -159,7 +159,7 @@ class GroupSponsorCanEditGroupInfoTests(TestCase):
         group.save = MagicMock()
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=bob),
+            patch_freeipa_users(bob),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=group),
         ):
             resp = self.client.put(
@@ -190,7 +190,7 @@ class GroupSponsorCanEditGroupInfoTests(TestCase):
         group.save = MagicMock()
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=bob),
+            patch_freeipa_users(bob),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=group),
         ):
             resp = self.client.put(
@@ -221,7 +221,7 @@ class GroupSponsorCanEditGroupInfoTests(TestCase):
         group.save = MagicMock(side_effect=requests.exceptions.ConnectionError())
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=bob),
+            patch_freeipa_users(bob),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=group),
         ):
             resp = self.client.put(
@@ -250,7 +250,7 @@ class GroupSponsorCanEditGroupInfoTests(TestCase):
         group = self._group(sponsors=["bob"])
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=alice),
+            patch_freeipa_users(alice),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=group),
         ):
             route_resp = self.client.get("/group/fas1/edit/")

@@ -1,11 +1,10 @@
 import re
-from unittest.mock import patch
 
 from django.test import TestCase
 from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
-from core.tests.utils_test_data import login_as_freeipa
+from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 
 
 class SidebarActiveLinkTests(TestCase):
@@ -14,7 +13,7 @@ class SidebarActiveLinkTests(TestCase):
         login_as_freeipa(self.client, "alice")
 
         alice = FreeIPAUser("alice", {"uid": ["alice"], "displayname": ["Alice User"], "memberof_group": []})
-        patcher = patch("core.freeipa.user.FreeIPAUser.get", return_value=alice)
+        patcher = patch_freeipa_users(alice)
         patcher.start()
         self.addCleanup(patcher.stop)
 

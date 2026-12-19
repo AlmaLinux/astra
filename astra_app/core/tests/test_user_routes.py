@@ -8,7 +8,7 @@ from urllib.parse import parse_qs, urlsplit
 from django.test import RequestFactory, TestCase, override_settings
 
 from core.freeipa.user import FreeIPAUser
-from core.tests.utils_test_data import login_as_freeipa, login_as_live_freeipa
+from core.tests.utils_test_data import login_as_freeipa, login_as_live_freeipa, patch_freeipa_users
 from core.views_auth import FreeIPALoginView
 
 
@@ -29,7 +29,7 @@ class UserRoutesTests(TestCase):
 
         fu = FreeIPAUser(username, {"uid": [username], "givenname": ["A"], "sn": ["Dmin"], "mail": ["a@example.org"]})
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=fu):
+        with patch_freeipa_users(fu):
             resp = self.client.get(f"/user/{username}/")
 
         self.assertEqual(resp.status_code, 200)
@@ -68,7 +68,7 @@ class UserRoutesTests(TestCase):
         login_as_freeipa(self.client, "nobody")
         nobody = FreeIPAUser("nobody", {"uid": ["nobody"], "memberof_group": []})
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=nobody):
+        with patch_freeipa_users(nobody):
             denied = self.client.get("/api/v1/users")
             posted = self.client.post("/api/v1/users")
 

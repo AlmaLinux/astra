@@ -42,7 +42,7 @@ from core.models import (
 )
 from core.operations import run_operations
 from core.signals import CANONICAL_SIGNALS
-from core.tests.utils_test_data import login_as_freeipa
+from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 from core.tokens import election_genesis_chain_hash
 
 
@@ -1590,7 +1590,7 @@ class MattermostWebhookAdminTests(TestCase):
         login_as_freeipa(self.client, "alice")
         endpoint = self._endpoint()
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._admin_user()):
+        with patch_freeipa_users(self._admin_user()):
             response = self.client.get(reverse("admin:core_mattermostwebhookendpoint_change", args=[endpoint.pk]))
 
         self.assertEqual(response.status_code, 200)
@@ -1602,7 +1602,7 @@ class MattermostWebhookAdminTests(TestCase):
         login_as_freeipa(self.client, "alice")
         endpoint = self._endpoint()
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._admin_user()):
+        with patch_freeipa_users(self._admin_user()):
             response = self.client.get(reverse("admin:core_mattermostwebhookendpoint_change", args=[endpoint.pk]))
 
         self.assertEqual(response.status_code, 200)
@@ -1613,7 +1613,7 @@ class MattermostWebhookAdminTests(TestCase):
         login_as_freeipa(self.client, "alice")
         endpoint = self._endpoint()
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._admin_user()):
+        with patch_freeipa_users(self._admin_user()):
             response = self.client.get(reverse("admin:core_mattermostwebhookendpoint_change", args=[endpoint.pk]))
 
         self.assertEqual(response.status_code, 200)
@@ -1625,7 +1625,7 @@ class MattermostWebhookAdminTests(TestCase):
         login_as_freeipa(self.client, "alice")
         endpoint = self._endpoint()
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._admin_user()):
+        with patch_freeipa_users(self._admin_user()):
             response = self.client.get(reverse("admin:core_mattermostwebhookendpoint_change", args=[endpoint.pk]))
 
         self.assertEqual(response.status_code, 200)
@@ -1646,7 +1646,7 @@ class MattermostWebhookAdminTests(TestCase):
         login_as_freeipa(self.client, "alice")
         endpoint = self._endpoint()
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._admin_user()):
+        with patch_freeipa_users(self._admin_user()):
             response = self.client.get(reverse("admin:core_mattermostwebhookendpoint_change", args=[endpoint.pk]))
 
         content = response.content.decode()
@@ -1659,7 +1659,7 @@ class MattermostWebhookAdminTests(TestCase):
     def test_add_page_shows_no_event_variables_until_events_are_selected(self) -> None:
         login_as_freeipa(self.client, "alice")
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._admin_user()):
+        with patch_freeipa_users(self._admin_user()):
             response = self.client.get(reverse("admin:core_mattermostwebhookendpoint_add"))
 
         self.assertEqual(response.status_code, 200)
@@ -1670,7 +1670,7 @@ class MattermostWebhookAdminTests(TestCase):
         login_as_freeipa(self.client, "alice")
         endpoint = self._endpoint()
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._admin_user()):
+        with patch_freeipa_users(self._admin_user()):
             response = self.client.get(reverse("admin:core_mattermostwebhookendpoint_change", args=[endpoint.pk]))
 
         self.assertEqual(response.status_code, 200)
@@ -1685,7 +1685,7 @@ class MattermostWebhookAdminTests(TestCase):
         login_as_freeipa(self.client, "alice")
         endpoint = self._endpoint()
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._admin_user()):
+        with patch_freeipa_users(self._admin_user()):
             response = self.client.get(reverse("admin:core_mattermostwebhookendpoint_change", args=[endpoint.pk]))
 
         self.assertEqual(response.status_code, 200)
@@ -1698,7 +1698,7 @@ class MattermostWebhookAdminTests(TestCase):
         login_as_freeipa(self.client, "alice")
         endpoint = self._endpoint()
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._admin_user()):
+        with patch_freeipa_users(self._admin_user()):
             change_url = reverse("admin:core_mattermostwebhookendpoint_change", args=[endpoint.pk])
             result = self.client.post(
                 change_url,
@@ -1728,7 +1728,7 @@ class MattermostWebhookAdminTests(TestCase):
         login_as_freeipa(self.client, "alice")
         endpoint = self._endpoint()
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._admin_user()):
+        with patch_freeipa_users(self._admin_user()):
             change_url = reverse("admin:core_mattermostwebhookendpoint_change", args=[endpoint.pk])
             result = self.client.post(
                 change_url,
@@ -1758,7 +1758,7 @@ class MattermostWebhookAdminTests(TestCase):
         self.assertIsNone(endpoint.priority)
 
     def _post_condition(self, endpoint: MattermostWebhookEndpoint, condition: str):
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._admin_user()):
+        with patch_freeipa_users(self._admin_user()):
             return self.client.post(
                 reverse("admin:core_mattermostwebhookendpoint_change", args=[endpoint.pk]),
                 data={
@@ -1803,7 +1803,7 @@ class MattermostWebhookAdminTests(TestCase):
             condition='membership_type_code == "retired"',
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._admin_user()):
+        with patch_freeipa_users(self._admin_user()):
             response = self.client.get(reverse("admin:core_mattermostwebhookendpoint_changelist"))
 
         self.assertEqual(response.status_code, 200)
@@ -1818,7 +1818,7 @@ class MattermostWebhookAdminTests(TestCase):
         response.text = "ok"
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=self._admin_user()),
+            patch_freeipa_users(self._admin_user()),
             patch("core.mattermost_webhooks.requests.post", return_value=response),
             self.assertLogs("core.mattermost_webhooks", level="INFO") as captured,
         ):
@@ -1848,7 +1848,7 @@ class MattermostWebhookAdminTests(TestCase):
         response.text = f"server failed while posting to {endpoint.url}"
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=self._admin_user()),
+            patch_freeipa_users(self._admin_user()),
             patch("core.mattermost_webhooks.requests.post", return_value=response),
             self.assertLogs("core.mattermost_webhooks", level="ERROR") as captured,
         ):
@@ -1889,7 +1889,7 @@ class MattermostWebhookAdminTests(TestCase):
         endpoint = self._endpoint()
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=self._admin_user()),
+            patch_freeipa_users(self._admin_user()),
             patch(
                 "core.mattermost_webhooks.requests.post",
                 side_effect=requests.exceptions.ConnectionError(f"Failed to connect to {endpoint.url}"),
@@ -1918,7 +1918,7 @@ class MattermostWebhookAdminTests(TestCase):
         login_as_freeipa(self.client, "alice")
         endpoint = self._endpoint()
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._admin_user()):
+        with patch_freeipa_users(self._admin_user()):
             url = reverse("admin:core_mattermostwebhookendpoint_test", args=[endpoint.pk])
             result = self.client.get(url, follow=True)
 
@@ -1930,7 +1930,7 @@ class MattermostWebhookAdminTests(TestCase):
         endpoint = self._endpoint()
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=self._admin_user()),
+            patch_freeipa_users(self._admin_user()),
             patch(
                 "core.mattermost_webhooks.post_mattermost_payload",
                 return_value=(True, 200, "", None, None),
@@ -1973,7 +1973,7 @@ class MattermostWebhookAdminTests(TestCase):
         )
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=self._admin_user()),
+            patch_freeipa_users(self._admin_user()),
             patch(
                 "core.mattermost_webhooks.post_mattermost_payload",
                 return_value=(True, 200, "", None, None),

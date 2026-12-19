@@ -8,7 +8,7 @@ from core.freeipa.user import FreeIPAUser
 from core.membership_notifications import send_membership_notification
 from core.membership_request_workflow import record_membership_request_created
 from core.models import MembershipRequest
-from core.tests.utils_test_data import ensure_membership_type
+from core.tests.utils_test_data import ensure_membership_type, patch_freeipa_users
 
 
 class MembershipCommitteeEmailContextTests(TestCase):
@@ -22,7 +22,7 @@ class MembershipCommitteeEmailContextTests(TestCase):
         )
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=alice),
+            patch_freeipa_users(alice),
             patch("core.membership_request_workflow.queue_templated_email") as send_mail,
         ):
             record_membership_request_created(

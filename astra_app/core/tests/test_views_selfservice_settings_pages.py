@@ -14,7 +14,7 @@ from core import views_settings
 from core.freeipa.user import FreeIPAUser
 from core.freeipa.utils import _user_cache_key
 from core.rate_limit import allow_request
-from core.tests.utils_test_data import login_as_freeipa, request_with_session
+from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users, request_with_session
 from core.views_utils import MSG_SERVICE_UNAVAILABLE
 
 _COUNTRY_SAVED_WARNING = "Country was saved, but some profile fields are still invalid. Please fix the highlighted fields."
@@ -909,7 +909,7 @@ class SelfServiceSettingsPagesTests(TestCase):
 
         with (
             patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user),
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=FreeIPAUser("alice", {"uid": ["alice"]})),
+            patch_freeipa_users(FreeIPAUser("alice", {"uid": ["alice"]})),
         ):
             with patch("core.views_settings._build_freeipa_client", autospec=True) as mocked_build:
                 mocked_client = mocked_build.return_value
@@ -934,7 +934,7 @@ class SelfServiceSettingsPagesTests(TestCase):
                 )
                 with (
                     patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user),
-                    patch("core.freeipa.user.FreeIPAUser.get", return_value=FreeIPAUser("alice", {"uid": ["alice"]})),
+                    patch_freeipa_users(FreeIPAUser("alice", {"uid": ["alice"]})),
                     patch("core.views_settings._build_freeipa_client", autospec=True) as mocked_build,
                 ):
                     response = views_settings.settings_password_api(request)
@@ -983,7 +983,7 @@ class SelfServiceSettingsPagesTests(TestCase):
 
         with (
             patch("core.views_settings._get_full_user", autospec=True, return_value=fake_user),
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=FreeIPAUser("alice", {"uid": ["alice"]})),
+            patch_freeipa_users(FreeIPAUser("alice", {"uid": ["alice"]})),
         ):
             with patch("core.views_settings._build_freeipa_client", autospec=True) as mocked_build:
                 mocked_client = mocked_build.return_value

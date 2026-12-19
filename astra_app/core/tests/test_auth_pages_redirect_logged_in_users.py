@@ -5,7 +5,7 @@ from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
-from core.tests.utils_test_data import login_as_freeipa
+from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 
 
 class AuthPagesRedirectLoggedInUsersTests(TestCase):
@@ -27,7 +27,7 @@ class AuthPagesRedirectLoggedInUsersTests(TestCase):
         freeipa_user = self._make_freeipa_user("alice")
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=freeipa_user),
+            patch_freeipa_users(freeipa_user),
             patch("core.views_users._get_full_user", return_value=freeipa_user),
             patch("core.views_users.FreeIPAGroup.all", return_value=[]),
             patch("core.views_users.has_enabled_agreements", return_value=False),
@@ -61,7 +61,7 @@ class AuthPagesRedirectLoggedInUsersTests(TestCase):
         login_as_freeipa(client, "alice")
         freeipa_user = self._make_freeipa_user("alice")
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=freeipa_user):
+        with patch_freeipa_users(freeipa_user):
             resp = client.get("/password-expired/", follow=False)
 
         self.assertEqual(resp.status_code, 302)
@@ -73,7 +73,7 @@ class AuthPagesRedirectLoggedInUsersTests(TestCase):
         login_as_freeipa(client, "alice")
         freeipa_user = self._make_freeipa_user("alice")
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=freeipa_user):
+        with patch_freeipa_users(freeipa_user):
             resp = client.get("/otp/sync/", follow=False)
 
         self.assertEqual(resp.status_code, 302)

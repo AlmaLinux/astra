@@ -8,7 +8,7 @@ from django.urls import reverse
 from core.freeipa.agreement import FreeIPAFASAgreement
 from core.freeipa.user import FreeIPAUser
 from core.models import MembershipRequest, MembershipType, MembershipTypeCategory
-from core.tests.utils_test_data import login_as_freeipa
+from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 
 
 class ProfileAccountSetupAlertTests(TestCase):
@@ -44,7 +44,7 @@ class ProfileAccountSetupAlertTests(TestCase):
 
         login_as_freeipa(self.client, "bob")
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=bob),
+            patch_freeipa_users(bob),
             patch("core.freeipa.agreement.FreeIPAFASAgreement.all", return_value=[agreement]),
             patch("core.freeipa.agreement.FreeIPAFASAgreement.get", return_value=agreement),
             patch(
@@ -95,7 +95,7 @@ class ProfileAccountSetupAlertTests(TestCase):
 
         login_as_freeipa(self.client, "bob")
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=bob),
+            patch_freeipa_users(bob),
             patch("core.freeipa.agreement.FreeIPAFASAgreement.all", return_value=[]),
             patch(
                 "core.views_users.country_code_status_from_user_data",
@@ -148,7 +148,7 @@ class ProfileAccountSetupAlertTests(TestCase):
 
         login_as_freeipa(self.client, "bob")
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=bob),
+            patch_freeipa_users(bob),
             patch("core.freeipa.agreement.FreeIPAFASAgreement.all", return_value=[]),
             patch(
                 "core.views_users.country_code_status_from_user_data",

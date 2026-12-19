@@ -11,7 +11,7 @@ from core.freeipa.user import FreeIPAUser
 from core.membership import FreeIPARepresentativeSyncJournal
 from core.models import AccountInvitation, Membership, MembershipType, Organization
 from core.organization_claim import make_organization_claim_token
-from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories, login_as_freeipa
+from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories, login_as_freeipa, patch_freeipa_users
 
 
 class OrganizationClaimFlowTests(TestCase):
@@ -161,7 +161,7 @@ class OrganizationClaimFlowTests(TestCase):
         with (
             patch("core.views_organizations.block_action_without_coc", return_value=None),
             patch("core.views_organizations.block_action_without_country_code", return_value=None),
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=claimant),
+            patch_freeipa_users(claimant),
             patch.object(FreeIPAUser, "add_to_group", autospec=True) as add_mock,
         ):
             response = self.client.post(reverse("api-organization-claim", args=[token]))
@@ -211,7 +211,7 @@ class OrganizationClaimFlowTests(TestCase):
         with (
             patch("core.views_organizations.block_action_without_coc", return_value=None),
             patch("core.views_organizations.block_action_without_country_code", return_value=None),
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=claimant),
+            patch_freeipa_users(claimant),
             patch("django.db.models.query.QuerySet.update", autospec=True, side_effect=_failing_update),
             patch.object(FreeIPAUser, "add_to_group", autospec=True) as add_mock,
             patch.object(FreeIPAUser, "remove_from_group", autospec=True) as remove_mock,

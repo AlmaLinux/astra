@@ -1,12 +1,11 @@
 
-from unittest.mock import patch
 
 from django.contrib.admin.models import LogEntry
 from django.test import TestCase
 from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
-from core.tests.utils_test_data import login_as_freeipa
+from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 
 
 class AdminLogEntryIntegrationTests(TestCase):
@@ -21,7 +20,7 @@ class AdminLogEntryIntegrationTests(TestCase):
 
         login_as_freeipa(self.client, username)
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=freeipa_user):
+        with patch_freeipa_users(freeipa_user):
             url = reverse("admin:django_ses_blacklistedemail_change", args=[obj.pk])
             resp = self.client.post(
                 url,

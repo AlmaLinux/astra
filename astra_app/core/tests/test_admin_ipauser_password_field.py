@@ -50,7 +50,7 @@ class AdminIPAUserPasswordFieldTests(TestCase):
         admin_user = FreeIPAUser("alex", {"uid": ["alex"], "memberof_group": ["admins"]})
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user),
+            patch_freeipa_users(admin_user),
             patch(
                 "core.admin.FreeIPAGroup.all",
                 return_value=[SimpleNamespace(cn="admins"), SimpleNamespace(cn="ambassadors")],

@@ -9,7 +9,7 @@ from django.urls import reverse
 from core.freeipa.user import FreeIPAUser
 from core.models import FreeIPAPermissionGrant, MembershipRequest, Note
 from core.permissions import ASTRA_ADD_SEND_MAIL
-from core.tests.utils_test_data import ensure_membership_type, grant_permission, login_as_freeipa
+from core.tests.utils_test_data import ensure_membership_type, grant_permission, login_as_freeipa, patch_freeipa_users
 
 
 class SendMailMembershipContactedNoteTests(TestCase):
@@ -33,7 +33,7 @@ class SendMailMembershipContactedNoteTests(TestCase):
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch("core.views_send_mail.queue_composed_email") as queue_mock,
         ):
             queue_mock.return_value = type("_QueuedEmail", (), {"id": 4242})()

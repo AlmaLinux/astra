@@ -1824,7 +1824,7 @@ class ElectionVoteEndpointTests(TestCase):
         url = reverse("api-election-vote-submit", args=[self.election.id])
 
         voter2 = FreeIPAUser("voter2", {"uid": ["voter2"], "memberof_group": []})
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=voter2):
+        with patch_freeipa_users(voter2):
             response = self.client.post(
                 url,
                 data={
@@ -1880,7 +1880,7 @@ class ElectionVoteEndpointTests(TestCase):
         url = reverse("api-election-vote-submit", args=[self.election.id])
 
         voter2 = FreeIPAUser("voter2", {"uid": ["voter2"], "memberof_group": []})
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=voter2):
+        with patch_freeipa_users(voter2):
             response = self.client.post(
                 url,
                 data={
@@ -1900,7 +1900,7 @@ class ElectionVoteEndpointTests(TestCase):
         url = reverse("api-election-vote-submit", args=[self.election.id])
 
         voter1 = FreeIPAUser("voter1", {"uid": ["voter1"], "memberof_group": []})
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=voter1):
+        with patch_freeipa_users(voter1):
             response = self.client.post(
                 url,
                 data={
@@ -1923,7 +1923,7 @@ class ElectionVoteEndpointTests(TestCase):
         url = reverse("api-election-vote-submit", args=[self.election.id])
 
         voter1 = FreeIPAUser("voter1", {"uid": ["voter1"], "memberof_group": []})
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=voter1):
+        with patch_freeipa_users(voter1):
             response = self.client.post(
                 url,
                 data={
@@ -1966,7 +1966,7 @@ class ElectionVoteEndpointTests(TestCase):
             },
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=voter1):
+        with patch_freeipa_users(voter1):
             response = self.client.post(
                 url,
                 data={
@@ -2024,7 +2024,7 @@ class ElectionVoteEndpointTests(TestCase):
             },
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=voter1) as get_mock:
+        with patch_freeipa_users(voter1) as get_mock:
             response = self.client.post(
                 url,
                 data={
@@ -2052,7 +2052,7 @@ class ElectionVoteEndpointTests(TestCase):
         )
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=voter1),
+            patch_freeipa_users(voter1),
             patch("core.views_elections.vote.elections_services.send_vote_receipt_email", side_effect=RuntimeError("mail down")),
         ):
             response = self.client.post(
@@ -2093,7 +2093,7 @@ class ElectionVoteEndpointTests(TestCase):
             },
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=voter1):
+        with patch_freeipa_users(voter1):
             response = self.client.post(
                 url,
                 data={
@@ -2124,7 +2124,7 @@ class ElectionVoteEndpointTests(TestCase):
         url = reverse("api-election-vote-submit", args=[self.election.id])
 
         voter1 = FreeIPAUser("voter1", {"uid": ["voter1"], "memberof_group": []})
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=voter1):
+        with patch_freeipa_users(voter1):
             response = self.client.post(
                 url,
                 data={
@@ -2149,7 +2149,7 @@ class ElectionVoteEndpointTests(TestCase):
         url = reverse("api-election-vote-submit", args=[self.election.id])
 
         voter1 = FreeIPAUser("voter1", {"uid": ["voter1"], "memberof_group": []})
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=voter1):
+        with patch_freeipa_users(voter1):
             missing_resp = self.client.post(
                 url,
                 data={
@@ -2159,7 +2159,7 @@ class ElectionVoteEndpointTests(TestCase):
                 content_type="application/json",
             )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=voter1):
+        with patch_freeipa_users(voter1):
             other_user_resp = self.client.post(
                 url,
                 data={
@@ -2182,7 +2182,7 @@ class ElectionVoteEndpointTests(TestCase):
         url = reverse("api-election-vote-submit", args=[self.election.id])
 
         voter1 = FreeIPAUser("voter1", {"uid": ["voter1"], "memberof_group": []})
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=voter1):
+        with patch_freeipa_users(voter1):
             response = self.client.post(
                 url,
                 data={
@@ -2204,7 +2204,7 @@ class ElectionVoteEndpointTests(TestCase):
         url = reverse("api-election-vote-submit", args=[self.election.id])
 
         voter1 = FreeIPAUser("voter1", {"uid": ["voter1"], "memberof_group": []})
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=voter1):
+        with patch_freeipa_users(voter1):
             response = self.client.post(
                 url,
                 data={
@@ -2222,7 +2222,7 @@ class ElectionVoteEndpointTests(TestCase):
         url = reverse("api-election-vote-submit", args=[self.election.id])
 
         ineligible = FreeIPAUser("ineligible", {"uid": ["ineligible"], "memberof_group": []})
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=ineligible):
+        with patch_freeipa_users(ineligible):
             response = self.client.post(
                 url,
                 data={
@@ -2246,7 +2246,7 @@ class ElectionVoteEndpointTests(TestCase):
         url = reverse("api-election-vote-submit", args=[self.election.id])
 
         voter1 = FreeIPAUser("voter1", {"uid": ["voter1"], "memberof_group": []})
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=voter1):
+        with patch_freeipa_users(voter1):
             resp1 = self.client.post(
                 url,
                 data={
@@ -2257,7 +2257,7 @@ class ElectionVoteEndpointTests(TestCase):
             )
         self.assertEqual(resp1.status_code, 200)
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=voter1):
+        with patch_freeipa_users(voter1):
             resp2 = self.client.post(
                 url,
                 data={

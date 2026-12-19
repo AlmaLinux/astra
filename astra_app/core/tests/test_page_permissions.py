@@ -1,5 +1,4 @@
 import datetime
-from unittest.mock import patch
 
 from django.test import TestCase
 from django.urls import reverse
@@ -8,7 +7,7 @@ from post_office.models import EmailTemplate
 
 from core.freeipa.user import FreeIPAUser
 from core.models import Election
-from core.tests.utils_test_data import login_as_freeipa
+from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 
 
 class StaffPagePermissionTests(TestCase):
@@ -44,7 +43,7 @@ class StaffPagePermissionTests(TestCase):
 
         login_as_freeipa(self.client, "alice")
         alice = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": []})
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=alice):
+        with patch_freeipa_users(alice):
             for url in urls:
                 with self.subTest(url=url):
                     self.assertEqual(self.client.get(url).status_code, 404)

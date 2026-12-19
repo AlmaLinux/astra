@@ -17,7 +17,7 @@ from core.freeipa.user import FreeIPAUser
 from core.permissions import ASTRA_ADD_SEND_MAIL
 from core.tests.test_send_mail import _deliver_send_mail_inline
 from core.tests.test_sponsorship_invoices import IN_MEMORY_STORAGES
-from core.tests.utils_test_data import grant_permission, login_as_freeipa
+from core.tests.utils_test_data import grant_permission, login_as_freeipa, patch_freeipa_users
 
 
 @override_settings(STORAGES=IN_MEMORY_STORAGES)
@@ -106,7 +106,7 @@ class SendMailAttachmentTests(TestCase):
         login_as_freeipa(self.client, "stranger")
         stranger = FreeIPAUser("stranger", {"uid": ["stranger"], "memberof_group": []})
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=stranger):
+        with patch_freeipa_users(stranger):
             response = self._upload(SimpleUploadedFile("agenda.pdf", b"one"))
 
         self.assertEqual(response.status_code, 403)

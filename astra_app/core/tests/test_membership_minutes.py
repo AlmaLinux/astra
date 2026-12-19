@@ -1,5 +1,4 @@
 import datetime
-from unittest.mock import patch
 
 from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
@@ -15,7 +14,7 @@ from core.models import (
     MembershipTypeCategory,
 )
 from core.permissions import ASTRA_VIEW_MEMBERSHIP
-from core.tests.utils_test_data import FAR_FUTURE, grant_permission, login_as_freeipa
+from core.tests.utils_test_data import FAR_FUTURE, grant_permission, login_as_freeipa, patch_freeipa_users
 from core.views_membership_admin import (
     MEMBERSHIP_MINUTES_MAX_RANGE_DAYS,
     _parse_membership_minutes_range,
@@ -340,7 +339,7 @@ class MembershipMinutesPageTests(TestCase):
         login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": []})
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             response = self.client.get(reverse("membership-minutes"))
 
         self.assertEqual(response.status_code, 200)

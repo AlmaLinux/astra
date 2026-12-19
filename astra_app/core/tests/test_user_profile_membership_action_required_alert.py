@@ -32,7 +32,7 @@ class UserProfileMembershipActionRequiredAlertTests(TestCase):
 
         login_as_freeipa(self.client, "alice")
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=alice),
+            patch_freeipa_users(alice),
             patch("core.views_users.FreeIPAGroup.all", return_value=[]),
             patch("core.views_users.has_enabled_agreements", return_value=False),
             patch(
@@ -88,7 +88,7 @@ class UserProfileMembershipActionRequiredAlertTests(TestCase):
 
         login_as_freeipa(self.client, "alice")
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=alice),
+            patch_freeipa_users(alice),
             patch("core.views_users.FreeIPAGroup.all", return_value=[]),
             patch("core.views_users.has_enabled_agreements", return_value=False),
             patch(

@@ -1,5 +1,4 @@
 
-from unittest.mock import patch
 
 from django.conf import settings
 from django.test import TestCase
@@ -9,7 +8,7 @@ from post_office.models import EmailTemplate
 from core.freeipa.user import FreeIPAUser
 from core.models import FreeIPAPermissionGrant, MembershipType
 from core.permissions import ASTRA_ADD_SEND_MAIL
-from core.tests.utils_test_data import ensure_core_categories, grant_permission, login_as_freeipa
+from core.tests.utils_test_data import ensure_core_categories, grant_permission, login_as_freeipa, patch_freeipa_users
 
 
 class EmailTemplatesUiTests(TestCase):
@@ -37,7 +36,7 @@ class EmailTemplatesUiTests(TestCase):
         )
         login_as_freeipa(self.client, "reviewer")
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer()):
+        with patch_freeipa_users(self._reviewer()):
             resp = self.client.get(reverse("api-email-template-content", args=[template.pk]))
             missing = self.client.get(reverse("api-email-template-content", args=[template.pk + 1000]))
 
@@ -50,7 +49,7 @@ class EmailTemplatesUiTests(TestCase):
 
         login_as_freeipa(self.client, "alice")
         alice = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": []})
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=alice):
+        with patch_freeipa_users(alice):
             denied = self.client.get(reverse("api-email-template-content", args=[template.pk]))
         self.assertEqual(denied.status_code, 403)
 
@@ -64,7 +63,7 @@ class EmailTemplatesUiTests(TestCase):
             html_content="<p>HTML</p>",
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer()):
+        with patch_freeipa_users(self._reviewer()):
             resp = self.client.get(reverse("email-templates"))
 
         self.assertEqual(resp.status_code, 200)
@@ -80,7 +79,7 @@ class EmailTemplatesUiTests(TestCase):
     def test_template_create_get_renders_vue_shell_contract(self) -> None:
         login_as_freeipa(self.client, "reviewer")
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer()):
+        with patch_freeipa_users(self._reviewer()):
             resp = self.client.get(reverse("email-template-create"))
 
         self.assertEqual(resp.status_code, 200)
@@ -99,7 +98,7 @@ class EmailTemplatesUiTests(TestCase):
         login_as_freeipa(self.client, "reviewer")
         template = EmailTemplate.objects.create(name="get-only-template", subject="S", content="T", html_content="<p>H</p>")
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer()):
+        with patch_freeipa_users(self._reviewer()):
             responses = [
                 self.client.post(reverse("email-templates")),
                 self.client.post(reverse("email-template-create"), data={"name": "posted-to-page"}),
@@ -119,7 +118,7 @@ class EmailTemplatesUiTests(TestCase):
             html_content="<p>HTML</p>",
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer()):
+        with patch_freeipa_users(self._reviewer()):
             resp = self.client.get(reverse("email-template-edit", kwargs={"template_id": template.pk}))
 
         self.assertEqual(resp.status_code, 200)
@@ -147,7 +146,7 @@ class EmailTemplatesUiTests(TestCase):
             html_content="<p>Editable</p>",
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer()):
+        with patch_freeipa_users(self._reviewer()):
             resp = self.client.get("/api/v1/email-tools/templates/detail")
 
         self.assertEqual(resp.status_code, 200)
@@ -178,7 +177,7 @@ class EmailTemplatesUiTests(TestCase):
     def test_template_editor_api_for_a_new_template_is_data_only(self) -> None:
         login_as_freeipa(self.client, "reviewer")
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer()):
+        with patch_freeipa_users(self._reviewer()):
             resp = self.client.get(reverse("api-email-template-editor-new"))
 
         self.assertEqual(resp.status_code, 200)
@@ -200,7 +199,7 @@ class EmailTemplatesUiTests(TestCase):
             html_content="<p>Hello {{ username }}</p>",
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer()):
+        with patch_freeipa_users(self._reviewer()):
             resp = self.client.get(reverse("api-email-template-editor", kwargs={"template_id": template.pk}))
 
         self.assertEqual(resp.status_code, 200)
@@ -223,7 +222,7 @@ class EmailTemplatesUiTests(TestCase):
 
     def _post_as(self, user: FreeIPAUser, url: str, data: dict[str, str] | None = None):
         login_as_freeipa(self.client, user.username)
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=user):
+        with patch_freeipa_users(user):
             return self.client.post(url, data=data or {})
 
     def test_compose_card_saves_through_the_editor_api(self) -> None:
@@ -327,7 +326,7 @@ class EmailTemplatesUiTests(TestCase):
         template = EmailTemplate.objects.create(name="get-template", subject="S", content="T", html_content="<p>H</p>")
         login_as_freeipa(self.client, "reviewer")
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer()):
+        with patch_freeipa_users(self._reviewer()):
             responses = [
                 self.client.get(reverse("api-email-template-create")),
                 self.client.get(reverse("api-email-template-edit", kwargs={"template_id": template.pk})),
@@ -387,7 +386,7 @@ class EmailTemplatesUiTests(TestCase):
 
         delete_url = reverse("api-email-template-delete", kwargs={"template_id": tpl.pk})
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             resp = self.client.get(reverse("email-templates"))
 
         self.assertEqual(resp.status_code, 200)
@@ -409,7 +408,7 @@ class EmailTemplatesUiTests(TestCase):
             },
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             resp = self.client.get(reverse("api-email-template-editor", kwargs={"template_id": tpl.pk}))
 
         self.assertEqual(resp.status_code, 200)
@@ -579,7 +578,7 @@ class EmailTemplatesUiTests(TestCase):
 
         too_long_subject = "Action required: more information needed for your membership application"
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             resp = self.client.post(
                 reverse("api-email-template-create"),
                 data={
@@ -624,7 +623,7 @@ class EmailTemplatesUiTests(TestCase):
         login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             resp = self.client.post(
                 reverse("api-email-template-render-preview"),
                 data={
@@ -644,7 +643,7 @@ class EmailTemplatesUiTests(TestCase):
         login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             resp = self.client.post(
                 reverse("api-email-template-render-preview"),
                 data={
@@ -670,7 +669,7 @@ class EmailTemplatesUiTests(TestCase):
             f"<img src=\"{{% inline_image '{image_url}' %}}\" />\n"
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             resp = self.client.post(
                 reverse("api-email-template-render-preview"),
                 data={
@@ -699,7 +698,7 @@ class EmailTemplatesUiTests(TestCase):
             html_content="<p>Hi</p>",
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             resp = self.client.get(reverse("email-template-edit", kwargs={"template_id": tpl.pk}))
 
         self.assertEqual(resp.status_code, 200)

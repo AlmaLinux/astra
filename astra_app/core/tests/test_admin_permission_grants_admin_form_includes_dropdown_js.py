@@ -6,7 +6,7 @@ from django.urls import reverse
 
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
-from core.tests.utils_test_data import login_as_freeipa
+from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 
 
 class AdminPermissionGrantFormMediaTests(TestCase):
@@ -17,7 +17,7 @@ class AdminPermissionGrantFormMediaTests(TestCase):
         login_as_freeipa(self.client, admin_username)
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=freeipa_admin),
+            patch_freeipa_users(freeipa_admin),
             patch(
                 "core.admin.FreeIPAUser.all",
                 return_value=[

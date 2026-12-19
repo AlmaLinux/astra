@@ -48,6 +48,14 @@ def login_as_live_freeipa(client: Client, username: str) -> None:
     login_as_freeipa(client, username, fingerprint=credential_fingerprint(FreeIPAUser.get(username)))
 
 
+def make_freeipa_user(username: str, *, email: str | None = None, groups: list[str] | None = None) -> FreeIPAUser:
+    """A FreeIPA user with just a uid, optional mail and group memberships."""
+    user_data: dict[str, list[str]] = {"uid": [username], "memberof_group": list(groups or [])}
+    if email is not None:
+        user_data["mail"] = [email]
+    return FreeIPAUser(username, user_data)
+
+
 def patch_freeipa_users(*users: FreeIPAUser) -> AbstractContextManager[MagicMock]:
     """Patch `FreeIPAUser.get` to return these users by username, and None for anyone else."""
     by_username = {user.username: user for user in users}

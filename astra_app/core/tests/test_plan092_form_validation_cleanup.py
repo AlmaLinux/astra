@@ -7,7 +7,7 @@ from django.urls import reverse
 from core.freeipa.user import FreeIPAUser
 from core.models import FreeIPAPermissionGrant
 from core.permissions import ASTRA_ADD_SEND_MAIL
-from core.tests.utils_test_data import grant_permission, login_as_freeipa
+from core.tests.utils_test_data import grant_permission, login_as_freeipa, patch_freeipa_users
 
 
 class Plan092SendMailValidationIntegrationTests(TestCase):
@@ -27,7 +27,7 @@ class Plan092SendMailValidationIntegrationTests(TestCase):
         )
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
         ):
             response = self.client.post(

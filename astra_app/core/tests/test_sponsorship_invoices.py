@@ -506,7 +506,7 @@ class SponsorshipInvoiceNotificationTests(SponsorshipInvoiceTestMixin, TestCase)
     def _run_expiring_soon(self, *, now: datetime.datetime | None = None, dry_run: bool = False) -> None:
         with (
             patch("django.utils.timezone.now", return_value=now or self.frozen_now),
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=self.rep),
+            patch_freeipa_users(self.rep),
         ):
             call_command("membership_expiration_notifications", dry_run=dry_run)
 
@@ -606,7 +606,7 @@ class SponsorshipInvoiceNotificationTests(SponsorshipInvoiceTestMixin, TestCase)
 
         with (
             patch("django.utils.timezone.now", return_value=self.frozen_now),
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=self.rep),
+            patch_freeipa_users(self.rep),
             patch.object(FreeIPAUser, "remove_from_group", autospec=True),
             patch("core.sponsorship_invoices.render_invoice_pdf", return_value=b"%PDF-invoice"),
         ):
@@ -643,7 +643,7 @@ class SponsorshipWelcomeInvoiceTests(SponsorshipInvoiceTestMixin, TestCase):
             membership_type=self.gold,
         )
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=self.rep),
+            patch_freeipa_users(self.rep),
             patch.object(FreeIPAUser, "add_to_group", autospec=True),
             self.captureOnCommitCallbacks(execute=True),
         ):

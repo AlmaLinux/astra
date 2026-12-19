@@ -10,7 +10,7 @@ from django.urls import clear_url_caches, reverse, set_script_prefix
 from core.freeipa.user import FreeIPAUser
 from core.models import FreeIPAPermissionGrant
 from core.permissions import ASTRA_ADD_SEND_MAIL
-from core.tests.utils_test_data import grant_permission, login_as_freeipa
+from core.tests.utils_test_data import grant_permission, login_as_freeipa, patch_freeipa_users
 
 
 class MailImagesUiTests(TestCase):
@@ -31,7 +31,7 @@ class MailImagesUiTests(TestCase):
     def test_images_page_get_renders_vue_shell_contract(self) -> None:
         login_as_freeipa(self.client, "reviewer")
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer()):
+        with patch_freeipa_users(self._reviewer()):
             resp = self.client.get(reverse("email-images"))
 
         self.assertEqual(resp.status_code, 200)
@@ -57,7 +57,7 @@ class MailImagesUiTests(TestCase):
 
         self.addCleanup(restore_force_script_name)
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer()):
+        with patch_freeipa_users(self._reviewer()):
             resp = self.client.get("/email-tools/images/")
 
         self.assertEqual(resp.status_code, 200)
@@ -78,7 +78,7 @@ class MailImagesUiTests(TestCase):
             return f"https://cdn.example/{key}"
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer()),
+            patch_freeipa_users(self._reviewer()),
             patch("core.views_mail_images.default_storage.listdir", side_effect=_listdir),
             patch("core.views_mail_images.default_storage.url", side_effect=_url),
             patch("core.views_mail_images.default_storage.size", return_value=123),
@@ -120,7 +120,7 @@ class MailImagesUiTests(TestCase):
         upload = SimpleUploadedFile("logo.png", b"pngbytes", content_type="image/png")
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch("core.views_mail_images.default_storage.exists", return_value=False),
             patch("core.views_mail_images.default_storage.save", return_value="mail-images/logo.png") as save,
             patch("core.views_mail_images.default_storage.delete") as delete,
@@ -146,7 +146,7 @@ class MailImagesUiTests(TestCase):
 
     def _post_upload(self, data: dict[str, object]):
         login_as_freeipa(self.client, "reviewer")
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer()):
+        with patch_freeipa_users(self._reviewer()):
             return self.client.post(reverse("api-email-images-upload"), data=data)
 
     def test_upload_rejects_parent_paths_and_missing_files(self) -> None:
@@ -214,7 +214,7 @@ class MailImagesUiTests(TestCase):
     def test_delete_rejects_keys_outside_mail_images(self) -> None:
         login_as_freeipa(self.client, "reviewer")
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer()),
+            patch_freeipa_users(self._reviewer()),
             patch("core.views_mail_images.default_storage.delete") as delete,
         ):
             resp = self.client.post(reverse("api-email-images-delete"), data={"key": "invoices/secret.pdf"})
@@ -227,7 +227,7 @@ class MailImagesUiTests(TestCase):
         login_as_freeipa(self.client, "alice")
         alice = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": []})
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=alice),
+            patch_freeipa_users(alice),
             patch("core.views_mail_images.default_storage.delete") as delete,
         ):
             denied = [
@@ -238,7 +238,7 @@ class MailImagesUiTests(TestCase):
         delete.assert_not_called()
 
         login_as_freeipa(self.client, "reviewer")
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer()):
+        with patch_freeipa_users(self._reviewer()):
             wrong_method = [
                 self.client.get(reverse("api-email-images-upload")),
                 self.client.get(reverse("api-email-images-delete")),

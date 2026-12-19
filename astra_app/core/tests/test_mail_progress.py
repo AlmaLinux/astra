@@ -22,7 +22,7 @@ from core.models import (
     VotingCredential,
 )
 from core.permissions import ASTRA_ADD_ELECTION, ASTRA_ADD_MEMBERSHIP, ASTRA_ADD_SEND_MAIL
-from core.tests.utils_test_data import grant_permission, login_as_freeipa, run_inline
+from core.tests.utils_test_data import grant_permission, login_as_freeipa, patch_freeipa_users, run_inline
 
 
 class MailDeliveryTests(TestCase):
@@ -79,7 +79,7 @@ class PersonalMailProgressApiTests(TestCase):
         self.operator = FreeIPAUser("operator", {"uid": ["operator"], "memberof_group": []})
 
     def _get(self, kind: str):
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self.operator):
+        with patch_freeipa_users(self.operator):
             return self.client.get(reverse("api-mail-progress") + f"?kind={kind}")
 
     def test_progress_is_reported_for_the_callers_own_run(self) -> None:
@@ -124,7 +124,7 @@ class PersonalMailProgressApiTests(TestCase):
             progress=MailRunProgress(state=MailRunState.done, total=5, processed=5, emailed=5),
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self.operator):
+        with patch_freeipa_users(self.operator):
             response = self.client.post(reverse("api-mail-progress-ack"), data={"kind": "invitation_resend"})
 
         self.assertEqual(response.status_code, 200)
@@ -152,7 +152,7 @@ class SendMailProgressTests(TestCase):
         recipients = ", ".join(f"voter{index}@example.com" for index in range(25))
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=self.reviewer),
+            patch_freeipa_users(self.reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
             patch("core.mail_progress._spawn", side_effect=run_inline),
             patch("core.views_send_mail.queue_composed_email") as queue_mock,
@@ -179,7 +179,7 @@ class SendMailProgressTests(TestCase):
 
     def test_the_page_offers_the_endpoints_that_follow_the_run(self) -> None:
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=self.reviewer),
+            patch_freeipa_users(self.reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
         ):
             response = self.client.get(reverse("send-mail"))
@@ -218,7 +218,7 @@ class InvitationResendProgressTests(TestCase):
         ]
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=self.committee),
+            patch_freeipa_users(self.committee),
             patch("core.mail_progress._spawn", side_effect=run_inline),
             patch("core.account_invitations.queue_templated_email", return_value=None),
         ):
@@ -250,7 +250,7 @@ class InvitationResendProgressTests(TestCase):
         selected = list(AccountInvitation.objects.values_list("pk", flat=True))
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=self.committee),
+            patch_freeipa_users(self.committee),
             patch("core.mail_progress._spawn", side_effect=run_inline),
             patch(
                 "core.account_invitations.queue_templated_email",

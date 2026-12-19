@@ -7,7 +7,7 @@ from django.urls import reverse
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
 from core.models import MembershipType
-from core.tests.utils_test_data import ensure_core_categories, login_as_freeipa
+from core.tests.utils_test_data import ensure_core_categories, login_as_freeipa, patch_freeipa_users
 
 
 class AdminProtectedIPAGroupTests(TestCase):
@@ -22,7 +22,7 @@ class AdminProtectedIPAGroupTests(TestCase):
         protected_group = FreeIPAGroup("admins", {"cn": ["admins"], "description": ["d"], "member": []})
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user),
+            patch_freeipa_users(admin_user),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[protected_group]),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=protected_group),
             patch.object(protected_group, "delete") as delete_mock,
@@ -52,7 +52,7 @@ class AdminProtectedIPAGroupTests(TestCase):
         )
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user),
+            patch_freeipa_users(admin_user),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[committee_group]),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=committee_group),
             patch.object(committee_group, "delete") as delete_mock,
@@ -94,7 +94,7 @@ class AdminProtectedIPAGroupTests(TestCase):
         )
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user),
+            patch_freeipa_users(admin_user),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[protected_group]),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=protected_group),
             patch.object(protected_group, "delete") as delete_mock,

@@ -12,7 +12,7 @@ from post_office.models import EmailTemplate
 from core.freeipa.user import FreeIPAUser
 from core.models import FreeIPAPermissionGrant
 from core.permissions import ASTRA_ADD_SEND_MAIL
-from core.tests.utils_test_data import grant_permission, login_as_freeipa
+from core.tests.utils_test_data import grant_permission, login_as_freeipa, patch_freeipa_users
 
 _LOGO_URL = "http://localhost:9000/astra-media/mail-images/logo.png"
 
@@ -215,7 +215,7 @@ class EmailTemplateSaveValidationTests(TestCase):
 
     def _save_json(self, *, template: EmailTemplate, html_content: str, text_content: str = "Hi") -> str:
         """A compose card's Save of the content only; returns the form-wide error it was refused with."""
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self.reviewer):
+        with patch_freeipa_users(self.reviewer):
             resp = self.client.post(
                 reverse("api-email-template-edit", kwargs={"template_id": template.pk}),
                 data={"subject": "Subject", "html_content": html_content, "text_content": text_content},
@@ -224,7 +224,7 @@ class EmailTemplateSaveValidationTests(TestCase):
         return " ".join(resp.json()["errors"]["__all__"])
 
     def test_editor_form_rejects_template_syntax_error(self) -> None:
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self.reviewer):
+        with patch_freeipa_users(self.reviewer):
             resp = self.client.post(
                 reverse("api-email-template-create"),
                 data={
@@ -240,7 +240,7 @@ class EmailTemplateSaveValidationTests(TestCase):
         self.assertFalse(EmailTemplate.objects.filter(name="broken-syntax").exists())
 
     def test_editor_form_saves_valid_child_template(self) -> None:
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self.reviewer):
+        with patch_freeipa_users(self.reviewer):
             self.client.post(
                 reverse("api-email-template-create"),
                 data={
@@ -284,7 +284,7 @@ class EmailTemplateSaveValidationTests(TestCase):
         self.assertIn("plain-text", error)
 
     def test_new_template_starts_from_layout(self) -> None:
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self.reviewer):
+        with patch_freeipa_users(self.reviewer):
             resp = self.client.get(reverse("api-email-template-editor-new"))
 
         fields = {field["name"]: field for field in resp.json()["form"]["fields"]}
@@ -292,7 +292,7 @@ class EmailTemplateSaveValidationTests(TestCase):
 
     def test_send_mail_does_not_offer_layout(self) -> None:
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=self.reviewer),
+            patch_freeipa_users(self.reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
             patch("core.freeipa.user.FreeIPAUser.all", return_value=[]),
         ):
@@ -303,7 +303,7 @@ class EmailTemplateSaveValidationTests(TestCase):
 
     def test_send_mail_does_not_prefill_layout_from_query_param(self) -> None:
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=self.reviewer),
+            patch_freeipa_users(self.reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
         ):
             resp = self.client.get(reverse("api-send-mail-detail") + "?type=manual&to=jim@example.com&template=email-layout")
@@ -316,7 +316,7 @@ class EmailTemplateSaveValidationTests(TestCase):
 
         layout = EmailTemplate.objects.get(name=EMAIL_LAYOUT_TEMPLATE_NAME)
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self.reviewer):
+        with patch_freeipa_users(self.reviewer):
             resp = self.client.post(reverse("api-email-template-delete", kwargs={"template_id": layout.pk}))
 
         self.assertEqual(resp.status_code, 400)

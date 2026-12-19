@@ -24,7 +24,7 @@ from core.permissions import (
     ASTRA_VIEW_MEMBERSHIP,
     ASTRA_VIEW_USER_DIRECTORY,
 )
-from core.tests.utils_test_data import FAR_FUTURE, grant_permission, login_as_freeipa
+from core.tests.utils_test_data import FAR_FUTURE, grant_permission, login_as_freeipa, patch_freeipa_users
 from core.views_organizations import _filter_organization_queryset_by_search
 
 
@@ -186,7 +186,7 @@ class OrganizationListPaginationTests(TestCase):
             {"uid": ["reviewer"], "memberof_group": [], "c": ["US"]},
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             page_1 = self._get_cards()
 
         self.assertEqual(self._pagination(page_1, "sponsor")["page"], 1)
@@ -198,7 +198,7 @@ class OrganizationListPaginationTests(TestCase):
         self.assertEqual(page_1_names, expected_names[:per_page])
         self.assertEqual(self._names(page_1, "mirror"), [])
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             page_2 = self._get_cards({"page_sponsor": "2"})
 
         self.assertEqual(self._pagination(page_2, "sponsor")["page"], 2)
@@ -227,7 +227,7 @@ class OrganizationListPaginationTests(TestCase):
             {"uid": ["reviewer"], "memberof_group": [], "c": ["US"]},
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             page_1 = self._get_cards({"q_sponsor": "match", "q_mirror": "mirror-term", "page_mirror": "2"})
 
         self.assertEqual(page_1["sponsor_card"]["q"], "match")
@@ -236,7 +236,7 @@ class OrganizationListPaginationTests(TestCase):
         self.assertEqual(self._pagination(page_1, "sponsor")["num_pages"], 2)
         per_page = len(self._names(page_1, "sponsor"))
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             page_2 = self._get_cards({"q_sponsor": "match", "page_sponsor": "2"})
 
         self.assertEqual(self._pagination(page_2, "sponsor")["page"], 2)
@@ -261,7 +261,7 @@ class OrganizationListPaginationTests(TestCase):
             {"uid": ["alice"], "memberof_group": [], "c": ["US"]},
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=representative):
+        with patch_freeipa_users(representative):
             payload = self._get_cards()
 
         for card in ("sponsor", "mirror"):
@@ -294,7 +294,7 @@ class OrganizationListPaginationTests(TestCase):
             {"uid": ["manager"], "memberof_group": [], "c": ["US"]},
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=manager):
+        with patch_freeipa_users(manager):
             payload = self._get_cards({"q_sponsor": "is:claimed acme"})
 
         self.assertEqual(self._names(payload, "sponsor"), ["Acme Claimed"])
@@ -324,7 +324,7 @@ class OrganizationListPaginationTests(TestCase):
             {"uid": ["manager"], "memberof_group": [], "c": ["US"]},
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=manager):
+        with patch_freeipa_users(manager):
             payload = self._get_cards({"q_sponsor": "is:unclaimed acme"})
 
         self.assertEqual(self._names(payload, "sponsor"), ["Acme Unclaimed"])
@@ -354,7 +354,7 @@ class OrganizationListPaginationTests(TestCase):
             {"uid": ["reviewer"], "memberof_group": [], "c": ["US"]},
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             payload = self._get_cards({"q_sponsor": "is:claimed"})
 
         self.assertEqual(self._names(payload, "sponsor"), ["Acme Claimed", "Bravo Claimed"])
@@ -380,7 +380,7 @@ class OrganizationListPaginationTests(TestCase):
             {"uid": ["reviewer"], "memberof_group": [], "c": ["US"]},
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             payload = self._get_cards({"q_sponsor": "is:claimed is:unclaimed"})
 
         self.assertEqual(self._names(payload, "sponsor"), [])
@@ -401,7 +401,7 @@ class OrganizationListPaginationTests(TestCase):
             {"uid": ["manager"], "memberof_group": [], "c": ["US"]},
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=manager):
+        with patch_freeipa_users(manager):
             payload = self._get_cards({"q_sponsor": "is:pending acme"})
 
         self.assertEqual(self._names(payload, "sponsor"), [])
@@ -487,7 +487,7 @@ class OrganizationListPaginationTests(TestCase):
             "is:gold acme": ([], ["Acme Gold"]),
         }
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=manager):
+        with patch_freeipa_users(manager):
             for query, (expected_sponsor_names, expected_mirror_names) in expected_results.items():
                 with self.subTest(query=query):
                     payload = self._get_cards({"q_sponsor": query, "q_mirror": query})
@@ -510,7 +510,7 @@ class OrganizationListPaginationTests(TestCase):
             {"uid": ["reviewer"], "memberof_group": [], "c": ["US"]},
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             payload = self._get_cards(
                 {"q_sponsor": "Sponsor Org", "page_sponsor": "2", "q_mirror": "Mirror Org", "page_mirror": "2"}
             )
@@ -544,7 +544,7 @@ class OrganizationListPaginationTests(TestCase):
             {"uid": ["reviewer"], "memberof_group": [], "c": ["US"]},
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             payload = self._get_cards({"q_mirror": "Match"})
 
         self.assertEqual(self._names(payload, "sponsor"), ["Sponsor Alpha", "Sponsor Beta"])
@@ -566,7 +566,7 @@ class OrganizationListPaginationTests(TestCase):
         )
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer),
+            patch_freeipa_users(viewer),
             patch(
                 "core.views_organizations.search_freeipa_users",
                 return_value=[
@@ -598,7 +598,7 @@ class OrganizationListPaginationTests(TestCase):
         )
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer),
+            patch_freeipa_users(viewer),
             patch(
                 "core.views_organizations.search_freeipa_users",
                 side_effect=AssertionError("directory lookup should not run without user-directory access"),
@@ -665,7 +665,7 @@ class OrganizationListPaginationTests(TestCase):
             {"uid": ["reviewer"], "memberof_group": [], "c": ["US"]},
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             response = self.client.get(reverse("api-organizations"), HTTP_ACCEPT="application/json")
 
         self.assertEqual(response.status_code, 200)
@@ -726,7 +726,7 @@ class OrganizationListPaginationTests(TestCase):
             )
 
             with (
-                patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+                patch_freeipa_users(reviewer),
                 patch("core.freeipa.user.FreeIPAUser.all", return_value=[]),
                 CaptureQueriesContext(connection) as query_context,
             ):

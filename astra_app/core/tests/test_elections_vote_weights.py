@@ -181,7 +181,7 @@ class ElectionVoteWeightsTests(TestCase):
                 "memberof_group": [],
             },
         )
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=voter1):
+        with patch_freeipa_users(voter1):
             resp = self.client.post(
                 reverse("api-election-vote-submit", args=[election.id]),
                 data=json.dumps({"credential_public_id": str(cred.public_id), "ranking": [c1.id, c2.id]}),
@@ -225,7 +225,7 @@ class ElectionVoteWeightsTests(TestCase):
             },
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=voter1):
+        with patch_freeipa_users(voter1):
             resp = self.client.post(
                 reverse("api-election-vote-submit", args=[election.id]),
                 data=json.dumps({"credential_public_id": str(cred.public_id), "ranking": [c1.id, c2.id]}),
@@ -497,7 +497,7 @@ class ElectionVoteWeightsTests(TestCase):
 
         login_as_freeipa(self.client, "voter1")
         voter1_ipa = FreeIPAUser("voter1", {"uid": ["voter1"], "memberof_group": []})
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=voter1_ipa):
+        with patch_freeipa_users(voter1_ipa):
             resp = self.client.get(reverse("election-vote", args=[election.id]))
             api_resp = self.client.get(
                 reverse("api-election-vote", args=[election.id]),

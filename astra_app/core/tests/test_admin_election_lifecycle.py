@@ -1,6 +1,5 @@
 
 import datetime
-from unittest.mock import patch
 
 from django.test import TestCase
 from django.urls import NoReverseMatch, reverse
@@ -32,7 +31,7 @@ class AdminElectionLifecycleActionTests(TestCase):
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
 
         now = timezone.now()
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
+        with patch_freeipa_users(admin_user):
             response = self.client.post(
                 reverse("admin:core_election_add"),
                 data={
@@ -80,7 +79,7 @@ class AdminElectionLifecycleActionTests(TestCase):
         login_as_freeipa(self.client, "alice")
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
+        with patch_freeipa_users(admin_user):
             response = self.client.post(
                 reverse("admin:core_election_change", args=[election.id]),
                 data={
@@ -133,7 +132,7 @@ class AdminElectionLifecycleActionTests(TestCase):
         login_as_freeipa(self.client, "alice")
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
+        with patch_freeipa_users(admin_user):
             url = reverse("admin:core_election_changelist")
             resp = self.client.post(
                 url,
@@ -174,7 +173,7 @@ class AdminElectionLifecycleActionTests(TestCase):
         login_as_freeipa(self.client, "alice")
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
+        with patch_freeipa_users(admin_user):
             url = reverse("admin:core_election_changelist")
             response = self.client.post(
                 url,
@@ -227,7 +226,7 @@ class AdminElectionLifecycleActionTests(TestCase):
         login_as_freeipa(self.client, "alice")
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
+        with patch_freeipa_users(admin_user):
             url = reverse("admin:core_election_changelist")
             resp = self.client.post(
                 url,
@@ -332,7 +331,7 @@ class AdminElectionLifecycleActionTests(TestCase):
         login_as_freeipa(self.client, "alice")
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user):
+        with patch_freeipa_users(admin_user):
             url = reverse("admin:core_election_change", args=[election.id])
             response = self.client.get(url)
 

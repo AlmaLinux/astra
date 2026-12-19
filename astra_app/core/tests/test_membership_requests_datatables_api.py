@@ -16,6 +16,8 @@ from core.tests.utils_test_data import (
     ensure_membership_type,
     grant_permission,
     login_as_freeipa,
+    make_freeipa_user,
+    patch_freeipa_users,
 )
 
 
@@ -29,21 +31,6 @@ class MembershipRequestsDataTablesApiTests(TestCase):
             principal_type=FreeIPAPermissionGrant.PrincipalType.group,
         )
         ensure_membership_type("individual")
-
-    def _make_freeipa_user(
-        self,
-        username: str,
-        *,
-        email: str | None = None,
-        groups: list[str] | None = None,
-    ) -> FreeIPAUser:
-        user_data: dict[str, list[str]] = {
-            "uid": [username],
-            "memberof_group": list(groups or []),
-        }
-        if email is not None:
-            user_data["mail"] = [email]
-        return FreeIPAUser(username, user_data)
 
     def _datatables_query(self, *, order_name: str, length: int) -> dict[str, str]:
         return {
@@ -76,7 +63,7 @@ class MembershipRequestsDataTablesApiTests(TestCase):
             on_hold_at=timezone.now() - datetime.timedelta(days=1),
         )
 
-        reviewer = self._make_freeipa_user(
+        reviewer = make_freeipa_user(
             "reviewer",
             email="reviewer@example.com",
             groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
@@ -85,7 +72,7 @@ class MembershipRequestsDataTablesApiTests(TestCase):
         login_as_freeipa(self.client, "reviewer")
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch(
                 "core.views_membership.committee.FreeIPAUser.find_lightweight_by_usernames",
                 side_effect=AssertionError("membership requests shell must not issue lightweight FreeIPA lookups during page render"),
@@ -114,14 +101,14 @@ class MembershipRequestsDataTablesApiTests(TestCase):
         },
     )
     def test_membership_requests_page_renders_vue_asset_hook_when_vue_route_enabled(self) -> None:
-        reviewer = self._make_freeipa_user(
+        reviewer = make_freeipa_user(
             "reviewer",
             email="reviewer@example.com",
             groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
         )
         login_as_freeipa(self.client, "reviewer")
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             response = self.client.get(reverse("membership-requests"))
 
         self.assertEqual(response.status_code, 200)
@@ -144,15 +131,15 @@ class MembershipRequestsDataTablesApiTests(TestCase):
             on_hold_at=timezone.now() - datetime.timedelta(days=1),
         )
 
-        reviewer = self._make_freeipa_user(
+        reviewer = make_freeipa_user(
             "reviewer",
             email="reviewer@example.com",
             groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
         )
         users = [
             reviewer,
-            self._make_freeipa_user("alice", email="alice@example.com"),
-            self._make_freeipa_user("bob", email="bob@example.com"),
+            make_freeipa_user("alice", email="alice@example.com"),
+            make_freeipa_user("bob", email="bob@example.com"),
         ]
         login_as_freeipa(self.client, "reviewer")
 
@@ -164,7 +151,7 @@ class MembershipRequestsDataTablesApiTests(TestCase):
             return original_filter(queryset, *args, **kwargs)
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch(
                 "core.freeipa.user.FreeIPAUser.find_lightweight_by_usernames",
                 return_value={user.username: user for user in users if user.username},
@@ -195,15 +182,15 @@ class MembershipRequestsDataTablesApiTests(TestCase):
             on_hold_at=timezone.now() - datetime.timedelta(days=1),
         )
 
-        reviewer = self._make_freeipa_user(
+        reviewer = make_freeipa_user(
             "reviewer",
             email="reviewer@example.com",
             groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
         )
         users = [
             reviewer,
-            self._make_freeipa_user("alice", email="alice@example.com"),
-            self._make_freeipa_user("bob", email="bob@example.com"),
+            make_freeipa_user("alice", email="alice@example.com"),
+            make_freeipa_user("bob", email="bob@example.com"),
         ]
         login_as_freeipa(self.client, "reviewer")
 
@@ -215,7 +202,7 @@ class MembershipRequestsDataTablesApiTests(TestCase):
             return original_filter(queryset, *args, **kwargs)
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch(
                 "core.freeipa.user.FreeIPAUser.find_lightweight_by_usernames",
                 return_value={user.username: user for user in users if user.username},
@@ -246,18 +233,18 @@ class MembershipRequestsDataTablesApiTests(TestCase):
             action=MembershipLog.Action.requested,
         )
 
-        reviewer = self._make_freeipa_user(
+        reviewer = make_freeipa_user(
             "reviewer",
             email="reviewer@example.com",
             groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
         )
         alice = FreeIPAUser("alice", {"uid": ["alice"], "displayname": ["Alice User"], "memberof_group": []})
-        charlie = self._make_freeipa_user("charlie", email="charlie@example.com")
+        charlie = make_freeipa_user("charlie", email="charlie@example.com")
 
         login_as_freeipa(self.client, "reviewer")
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch(
                 "core.freeipa.user.FreeIPAUser.find_lightweight_by_usernames",
                 return_value={user.username: user for user in [reviewer, alice, charlie] if user.username},
@@ -328,12 +315,12 @@ class MembershipRequestsDataTablesApiTests(TestCase):
             status=MembershipRequest.Status.pending,
             responses=[{"Contributions": "Docs"}, {"Additional info": "Legacy label"}, {"Blank": "  "}],
         )
-        reviewer = self._make_freeipa_user("reviewer", groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP])
-        alice = self._make_freeipa_user("alice")
+        reviewer = make_freeipa_user("reviewer", groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP])
+        alice = make_freeipa_user("alice")
 
         login_as_freeipa(self.client, "reviewer")
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch(
                 "core.freeipa.user.FreeIPAUser.find_lightweight_by_usernames",
                 return_value={"reviewer": reviewer, "alice": alice},
@@ -372,7 +359,7 @@ class MembershipRequestsDataTablesApiTests(TestCase):
             content="Need one more check.",
         )
 
-        reviewer = self._make_freeipa_user(
+        reviewer = make_freeipa_user(
             "reviewer",
             email="reviewer@example.com",
             groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
@@ -380,7 +367,7 @@ class MembershipRequestsDataTablesApiTests(TestCase):
 
         login_as_freeipa(self.client, "reviewer")
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             response = self.client.get(
                 f"/api/v1/membership/notes/{pending_request.pk}/summary",
                 HTTP_ACCEPT="application/json",
@@ -424,7 +411,7 @@ class MembershipRequestsDataTablesApiTests(TestCase):
             action={"type": "vote", "value": "disapprove"},
         )
 
-        reviewer = self._make_freeipa_user(
+        reviewer = make_freeipa_user(
             "reviewer",
             email="reviewer@example.com",
             groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
@@ -433,7 +420,7 @@ class MembershipRequestsDataTablesApiTests(TestCase):
         login_as_freeipa(self.client, "reviewer")
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch(
                 "core.views_membership.committee.build_note_details",
                 side_effect=AssertionError("request notes summary must not use detail builders"),
@@ -479,7 +466,7 @@ class MembershipRequestsDataTablesApiTests(TestCase):
             membership_type_id="individual",
             status=MembershipRequest.Status.pending,
         )
-        reviewer = self._make_freeipa_user(
+        reviewer = make_freeipa_user(
             "reviewer",
             email="reviewer@example.com",
             groups=[],
@@ -492,7 +479,7 @@ class MembershipRequestsDataTablesApiTests(TestCase):
             reverse("api-membership-request-notes", args=[pending_request.pk]),
         ):
             with self.subTest(url=url):
-                with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+                with patch_freeipa_users(reviewer):
                     response = self.client.get(url, HTTP_ACCEPT="application/json")
 
                 self.assertEqual(response.status_code, 403)
@@ -500,7 +487,7 @@ class MembershipRequestsDataTablesApiTests(TestCase):
                 self.assertEqual(response.json(), {"ok": False, "error": "Permission denied."})
 
     def test_membership_request_note_read_endpoints_return_json_for_missing_request(self) -> None:
-        reviewer = self._make_freeipa_user(
+        reviewer = make_freeipa_user(
             "reviewer",
             email="reviewer@example.com",
             groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
@@ -513,7 +500,7 @@ class MembershipRequestsDataTablesApiTests(TestCase):
             reverse("api-membership-request-notes", args=[999999]),
         ):
             with self.subTest(url=url):
-                with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+                with patch_freeipa_users(reviewer):
                     response = self.client.get(url, HTTP_ACCEPT="application/json")
 
                 self.assertEqual(response.status_code, 404)
@@ -532,7 +519,7 @@ class MembershipRequestsDataTablesApiTests(TestCase):
             content="Request detail note",
         )
 
-        reviewer = self._make_freeipa_user(
+        reviewer = make_freeipa_user(
             "reviewer",
             email="reviewer@example.com",
             groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
@@ -540,7 +527,7 @@ class MembershipRequestsDataTablesApiTests(TestCase):
 
         login_as_freeipa(self.client, "reviewer")
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             response = self.client.get(
                 reverse("api-membership-request-notes", args=[pending_request.pk]),
                 HTTP_ACCEPT="application/json",
@@ -560,17 +547,17 @@ class MembershipRequestsDataTablesApiTests(TestCase):
             on_hold_at=timezone.now() - datetime.timedelta(days=3),
         )
 
-        reviewer = self._make_freeipa_user(
+        reviewer = make_freeipa_user(
             "reviewer",
             email="reviewer@example.com",
             groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
         )
-        bob = self._make_freeipa_user("bob", email="bob@example.com")
+        bob = make_freeipa_user("bob", email="bob@example.com")
 
         login_as_freeipa(self.client, "reviewer")
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch(
                 "core.freeipa.user.FreeIPAUser.find_lightweight_by_usernames",
                 return_value={user.username: user for user in [reviewer, bob] if user.username},
@@ -629,17 +616,17 @@ class MembershipRequestsDataTablesApiTests(TestCase):
         )
         Note.objects.filter(pk=note.pk).update(timestamp=note_timestamp)
 
-        reviewer = self._make_freeipa_user(
+        reviewer = make_freeipa_user(
             "reviewer",
             email="reviewer@example.com",
             groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
         )
-        alice = self._make_freeipa_user("alice", email="alice@example.com")
+        alice = make_freeipa_user("alice", email="alice@example.com")
 
         login_as_freeipa(self.client, "reviewer")
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch(
                 "core.freeipa.user.FreeIPAUser.find_lightweight_by_usernames",
                 return_value={user.username: user for user in [reviewer, alice] if user.username},
@@ -670,14 +657,14 @@ class MembershipRequestsDataTablesApiTests(TestCase):
         self.assertEqual(contacted_email["logs"][0]["date"], log_timestamp.isoformat())
 
     def test_pending_endpoint_rejects_undocumented_query_parameter(self) -> None:
-        reviewer = self._make_freeipa_user(
+        reviewer = make_freeipa_user(
             "reviewer",
             email="reviewer@example.com",
             groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
         )
         login_as_freeipa(self.client, "reviewer")
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             response = self.client.get(
                 "/api/v1/membership/requests/pending",
                 data={
@@ -692,7 +679,7 @@ class MembershipRequestsDataTablesApiTests(TestCase):
         self.assertEqual(response.json()["error"], "Invalid query parameters.")
 
     def test_pending_endpoint_rejects_non_positive_or_too_large_length(self) -> None:
-        reviewer = self._make_freeipa_user(
+        reviewer = make_freeipa_user(
             "reviewer",
             email="reviewer@example.com",
             groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
@@ -700,7 +687,7 @@ class MembershipRequestsDataTablesApiTests(TestCase):
         login_as_freeipa(self.client, "reviewer")
 
         invalid_lengths = (0, 101)
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             for length in invalid_lengths:
                 with self.subTest(length=length):
                     response = self.client.get(
@@ -722,17 +709,17 @@ class MembershipRequestsDataTablesApiTests(TestCase):
             status=MembershipRequest.Status.pending,
         )
 
-        reviewer = self._make_freeipa_user(
+        reviewer = make_freeipa_user(
             "reviewer",
             email="reviewer@example.com",
             groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
         )
-        alice = self._make_freeipa_user("alice", email="alice@example.com")
+        alice = make_freeipa_user("alice", email="alice@example.com")
 
         login_as_freeipa(self.client, "reviewer")
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
+            patch_freeipa_users(reviewer),
             patch(
                 "core.freeipa.user.FreeIPAUser.find_lightweight_by_usernames",
                 return_value={user.username: user for user in [reviewer, alice] if user.username},
@@ -751,14 +738,14 @@ class MembershipRequestsDataTablesApiTests(TestCase):
         self.assertEqual(response.json()["records_filtered"], 1)
 
     def test_pending_endpoint_rejects_descending_order_it_does_not_honor(self) -> None:
-        reviewer = self._make_freeipa_user(
+        reviewer = make_freeipa_user(
             "reviewer",
             email="reviewer@example.com",
             groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
         )
         login_as_freeipa(self.client, "reviewer")
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             response = self.client.get(
                 "/api/v1/membership/requests/pending",
                 data={
@@ -773,7 +760,7 @@ class MembershipRequestsDataTablesApiTests(TestCase):
         self.assertEqual(response.json()["error"], "Invalid query parameters.")
 
     def test_pending_endpoint_rejects_request_matrix_variants_outside_the_frozen_client_shape(self) -> None:
-        reviewer = self._make_freeipa_user(
+        reviewer = make_freeipa_user(
             "reviewer",
             email="reviewer@example.com",
             groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
@@ -786,7 +773,7 @@ class MembershipRequestsDataTablesApiTests(TestCase):
             {"columns[0][orderable]": "false"},
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             for overrides in invalid_overrides:
                 with self.subTest(overrides=overrides):
                     response = self.client.get(
@@ -815,7 +802,7 @@ class MembershipRequestsDataTablesApiTests(TestCase):
             on_hold_at=timezone.now() - datetime.timedelta(days=1),
         )
 
-        reviewer = self._make_freeipa_user(
+        reviewer = make_freeipa_user(
             "reviewer",
             email="reviewer@example.com",
             groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
@@ -823,7 +810,7 @@ class MembershipRequestsDataTablesApiTests(TestCase):
 
         login_as_freeipa(self.client, "reviewer")
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             response = self.client.get(
                 f"{reverse('membership-requests')}?filter=renewals&pending_page=2&on_hold_page=3"
             )
@@ -851,7 +838,7 @@ class MembershipRequestsDataTablesApiTests(TestCase):
             status=MembershipRequest.Status.pending,
         )
 
-        reviewer = self._make_freeipa_user(
+        reviewer = make_freeipa_user(
             "reviewer",
             email="reviewer@example.com",
             groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
@@ -859,7 +846,7 @@ class MembershipRequestsDataTablesApiTests(TestCase):
 
         login_as_freeipa(self.client, "reviewer")
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             response = self.client.get(reverse("membership-requests"))
 
         self.assertEqual(response.status_code, 200)

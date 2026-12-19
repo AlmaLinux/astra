@@ -9,7 +9,13 @@ from django.utils import timezone
 from core.freeipa.user import FreeIPAUser
 from core.models import FreeIPAPermissionGrant, Membership, MembershipType, Organization
 from core.permissions import ASTRA_VIEW_MEMBERSHIP
-from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories, grant_permission, login_as_freeipa
+from core.tests.utils_test_data import (
+    FAR_FUTURE,
+    ensure_core_categories,
+    grant_permission,
+    login_as_freeipa,
+    patch_freeipa_users,
+)
 
 
 class MembershipSponsorsApiTests(TestCase):
@@ -79,7 +85,7 @@ class MembershipSponsorsApiTests(TestCase):
         login_as_freeipa(self.client, "reviewer")
         reviewer = self._reviewer_user(groups=[])
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             response = self.client.get(
                 reverse("api-membership-sponsors"),
                 data=self._datatables_query(),
@@ -124,7 +130,7 @@ class MembershipSponsorsApiTests(TestCase):
 
         # FreeIPA doesn't return repfallback, so the row keeps a blank full name.
         with patch("core.freeipa.user.FreeIPAUser.find_lightweight_by_usernames", return_value={"repuser": sponsor_rep}):
-            with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+            with patch_freeipa_users(reviewer):
                 response = self.client.get(
                     reverse("api-membership-sponsors"),
                     data=self._datatables_query(),
@@ -175,7 +181,7 @@ class MembershipSponsorsApiTests(TestCase):
 
         with patch("django.utils.timezone.now", autospec=True, return_value=frozen_now):
             with patch("core.freeipa.user.FreeIPAUser.find_lightweight_by_usernames", return_value={}):
-                with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_reviewer()):
+                with patch_freeipa_users(self._committee_reviewer()):
                     response = self.client.get(
                         reverse("api-membership-sponsors"),
                         data=self._datatables_query(),
@@ -208,7 +214,7 @@ class MembershipSponsorsApiTests(TestCase):
         )
 
         with patch("core.freeipa.user.FreeIPAUser.find_lightweight_by_usernames", return_value={}):
-            with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_reviewer()):
+            with patch_freeipa_users(self._committee_reviewer()):
                 response = self.client.get(
                     reverse("api-membership-sponsors"),
                     data=self._datatables_query(),
@@ -251,7 +257,7 @@ class MembershipSponsorsApiTests(TestCase):
             )
 
         reviewer = self._reviewer_user(groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP])
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             response = self.client.get(
                 reverse("api-membership-sponsors"),
                 data=self._datatables_query(),
@@ -270,7 +276,7 @@ class MembershipSponsorsApiTests(TestCase):
         login_as_freeipa(self.client, "reviewer")
         reviewer = self._reviewer_user(groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP])
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             response = self.client.get(
                 reverse("api-membership-sponsors"),
                 data={**self._datatables_query(), "unexpected": "1"},
@@ -296,7 +302,7 @@ class MembershipSponsorsApiTests(TestCase):
         login_as_freeipa(self.client, "reviewer")
         reviewer = self._reviewer_user(groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP])
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
+        with patch_freeipa_users(reviewer):
             response = self.client.get(f"{reverse('membership-sponsors')}?q=sponsor")
 
         self.assertEqual(response.status_code, 200)
