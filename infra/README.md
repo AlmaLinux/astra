@@ -35,6 +35,13 @@ The Terraform module and playbook that built a throwaway staging FreeIPA server 
 the rest of Terraform; nothing referenced them. For local development use the tinystage FreeIPA VM
 described in `docker-compose.yml` and the repo docs.
 
+## FreeIPA server
+
+FreeIPA is an existing, separate server. Astra relies on several of its settings (authentication type, HBAC,
+the service account's role, self-service rules, lockout policy and more); see
+[`docs/freeipa-server-requirements.md`](../docs/freeipa-server-requirements.md) for what to set and how to
+verify it.
+
 ## Systemd + podman layout
 
 Ansible installs podman and writes systemd units from `infra/systemd`:

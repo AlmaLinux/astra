@@ -1,0 +1,24 @@
+# FreeIPA server requirements
+
+Astra enforces some rules itself (email validation, agreements, group rules, 2FA prompts), but several guarantees only
+hold because of how the FreeIPA server is configured. Check these when setting up a server and after any change to the
+settings listed. Run the `ipa` commands as a FreeIPA admin after `kinit admin`.
+
+| Requirement | Why Astra needs it | How to verify |
+| --- | --- | --- |
+| Global user auth type is `otp` only, with no per-user override. Note that freeipa-fas re-applies `otp` on every `ipa-server-upgrade`. | Astra's login form sends the password alone when the OTP field is empty, so its 2FA is exactly as strong as the server setting. | `ipa config-show \| grep -i "authentication types"` shows `otp`; `ipa user-find --user-auth-type=password --sizelimit=0` returns no users. Fix with `ipa config-mod --user-auth-type=otp`. |
+| The `allow_all` HBAC rule stays disabled; host access comes from group-scoped rules. | Every self-registered account gets the login shell in `FREEIPA_DEFAULT_LOGIN_SHELL` (default `/bin/bash`) and can upload SSH keys. With `allow_all` enabled any registrant could SSH into enrolled hosts. | `ipa hbacrule-show allow_all` shows `Enabled: False`. |
+| Astra's service account is not in `admins`; it holds a least-privilege role. | One account makes every FreeIPA call, so its privileges bound the damage of an Astra compromise. | `ipa user-show <service user> --all` lists no `admins` membership; `ipa role-find --users=<service user>` lists the role. |
+| The service account can read `krbLastPwdChange`. | Password-reset links and session checks use the last password change time; without it reset links never expire on a password change. | `ipa user-show <user> --all --raw \| grep -i krblastpwdchange` as the service account shows a value. |
+| Only trusted roles can edit agreements and group `fasurl`. | Astra renders agreement text on a public page and `fasurl` as links. | `ipa role-find --privileges="FAS Agreement Administrators"` lists only the service role; `ipa permission-find --attrs=fasurl` lists read permissions and the service role's write permission only. |
+| The freeipa-fas self-service rule that lets users edit their own `mail` is removed. | Astra validates email addresses and keeps them unique; the self-service rule lets anyone who can reach FreeIPA (including over LDAP) bypass that. | `ipa selfservice-find` does not list "Users can manage their own email address". |
+| No two active users share a `mail` value. | FreeIPA has no uniqueness plugin for `mail`. Astra treats a shared address as unknown: login by email fails and password reset sends nothing, and a warning is logged so the directory can be fixed. | Export `ipa user-find --all --raw --sizelimit=0` and check that no `mail:` value repeats. Repeat now and then. |
+| Permission-bearing groups have no hidden nested groups. | Astra grants staff and superuser rights from direct and indirect membership, but its group pages hide non-FAS nesting. | `ipa group-show <group> --all \| grep -iE "member groups\|indirect"` for each group used in a permission grant. |
+| Password policy history is 0. | Account activation sets the same password twice; with history the new account would be left with an expired password. | `ipa pwpolicy-show \| grep -i history`. |
+| Minimum password length is set in FreeIPA, not Astra. | Astra reads `krbpwdminlength` from the server (cached 5 minutes), so the server policy is the single source of truth. | `ipa pwpolicy-find` (group policies override the global one for their members). |
+| Lockout allows more failures per interval than Astra's login throttle (5 attempts per 5 minutes per client): at least 6 failures. | If the server limit were 5 or lower, one client could lock accounts through Astra. | `ipa pwpolicy-show --all \| grep -iE "failure\|lockout"`. |
+| LDAP (389/636) is reachable only by the clients that need it, and cleartext binds are refused (`nsslapd-require-secure-binds: on`). | Any FreeIPA user can bind over LDAP and edit self-service attributes without Astra's checks, and failed binds count towards the lockout, so anyone who can reach LDAP can lock accounts. | From outside the allowed networks, `nc -zvw3 <replica> 389 636` times out; `ldapwhoami -x -H ldap://<replica> -D <user dn> -W` fails. |
+| The FreeIPA host's certificate is issued by a CA that Astra is given, and its name matches `FREEIPA_HOST`. | With verification off, anyone who can intercept traffic sees every login password, OTP secrets and the service account's password. | From the Astra host, `openssl s_client -connect <FREEIPA_HOST>:443 -CAfile <ca file> </dev/null \| grep -i "verify return"` reports `0 (ok)`. |
+
+Stage users that were never activated keep their uid reserved, and registration refuses a uid held by an active user.
+Clean stale stage users up with `ipa stageuser-find` and `ipa stageuser-del`.
