@@ -177,9 +177,8 @@ def build_public_ballots_export(*, election: Election) -> dict[str, object]:
             "chain_hash",
             "previous_chain_hash",
             "superseded_by__ballot_hash",
-            "created_at",
         )
-        .order_by("created_at", "id")
+        .order_by("id")
     )
 
     ballots_payload: list[dict[str, object]] = []

@@ -1,12 +1,13 @@
 
 import datetime
+from unittest.mock import patch
 
-from django.db import DatabaseError, connection, transaction
+from django.db import DatabaseError, IntegrityError, connection, transaction
 from django.test import TestCase
 from django.utils import timezone
 
-from core.elections_services import submit_ballot
-from core.models import Ballot, Candidate, Election, VotingCredential
+from core.elections_services import build_public_ballots_export, close_election, submit_ballot
+from core.models import AuditLogEntry, Ballot, Candidate, Election, VotingCredential
 
 
 class BallotAppendOnlyTests(TestCase):
@@ -90,3 +91,88 @@ class BallotAppendOnlyTests(TestCase):
                 # `core_ballot_validate_supersession_trg` is DEFERRABLE INITIALLY DEFERRED.
                 # In Django TestCase, the outer transaction doesn't commit, so force evaluation here.
                 connection.check_constraints()
+
+
+class BallotChainOrderTests(TestCase):
+    """Chain order follows insertion order, not the application clock."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        now = timezone.now()
+        self.election = Election.objects.create(
+            name="Chain order election",
+            description="",
+            start_datetime=now - datetime.timedelta(days=1),
+            end_datetime=now + datetime.timedelta(days=1),
+            number_of_seats=1,
+            status=Election.Status.open,
+        )
+        self.candidate = Candidate.objects.create(
+            election=self.election,
+            freeipa_username="alice",
+            nominated_by="nominator",
+        )
+        self.credentials = [
+            VotingCredential.objects.create(
+                election=self.election,
+                public_id=f"cred-chain-order-{i}",
+                freeipa_username=f"voter{i}",
+                weight=1,
+            )
+            for i in range(3)
+        ]
+
+    def _submit_with_clock_step_back(self, *, stepped_back_index: int = 1) -> list[Ballot]:
+        """Submit three ballots; the one at `stepped_back_index` sees the clock one hour earlier."""
+        ballots: list[Ballot] = []
+        for index, credential in enumerate(self.credentials):
+            if index == stepped_back_index:
+                with patch("django.utils.timezone.now", return_value=timezone.now() - datetime.timedelta(hours=1)):
+                    receipt = submit_ballot(
+                        election=self.election,
+                        credential_public_id=credential.public_id,
+                        ranking=[self.candidate.id],
+                    )
+            else:
+                receipt = submit_ballot(
+                    election=self.election,
+                    credential_public_id=credential.public_id,
+                    ranking=[self.candidate.id],
+                )
+            ballots.append(receipt.ballot)
+        return ballots
+
+    def test_clock_step_back_does_not_fork_chain(self) -> None:
+        a, b, c = self._submit_with_clock_step_back()
+
+        self.assertEqual(b.previous_chain_hash, a.chain_hash)
+        self.assertEqual(c.previous_chain_hash, b.chain_hash)
+        export = build_public_ballots_export(election=self.election)
+        self.assertEqual(export["chain_head"], c.chain_hash)
+        self.assertEqual(
+            [row["chain_hash"] for row in export["ballots"]],
+            [a.chain_hash, b.chain_hash, c.chain_hash],
+        )
+
+    def test_close_records_last_inserted_ballot_as_chain_head(self) -> None:
+        *_, c = self._submit_with_clock_step_back(stepped_back_index=2)
+
+        close_election(election=self.election)
+
+        closed = AuditLogEntry.objects.get(election=self.election, event_type="election_closed")
+        self.assertEqual(closed.payload["chain_head"], c.chain_hash)
+
+    def test_database_rejects_forked_chain(self) -> None:
+        a, *_ = self._submit_with_clock_step_back()
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                Ballot.objects.create(
+                    election=self.election,
+                    credential_public_id="cred-fork",
+                    ranking=[self.candidate.id],
+                    weight=1,
+                    ballot_hash="f" * 64,
+                    previous_chain_hash=a.previous_chain_hash,
+                    chain_hash="e" * 64,
+                )

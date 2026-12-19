@@ -346,7 +346,7 @@ Even when `VotingCredential.freeipa_username` has been nulled at close, an obser
 
 ### Ballot ordering
 
-Ballots in the published export appear in submission order (not necessarily identical to chain order). In elections where the full voter list is publicly known and small, and where the voting window is short, the submission sequence itself may narrow the anonymity set, especially if some voters are known to vote immediately on opening.
+Ballots in the published export appear in submission order, which is also chain order. In elections where the full voter list is publicly known and small, and where the voting window is short, the submission sequence itself may narrow the anonymity set, especially if some voters are known to vote immediately on opening.
 
 ### Operator recommendations
 

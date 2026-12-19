@@ -1320,7 +1320,7 @@ class Command(E2EResetCommand):
                 }
             )
 
-        existing_ballots = list(Ballot.objects.filter(election=election).order_by("created_at", "id"))
+        existing_ballots = list(Ballot.objects.filter(election=election).order_by("id"))
         existing_ballots_by_hash = {ballot.ballot_hash: ballot for ballot in existing_ballots}
         for definition in expected_ballots:
             existing_ballot = existing_ballots_by_hash.get(str(definition["ballot_hash"]))
@@ -1355,7 +1355,7 @@ class Command(E2EResetCommand):
         }
         return [
             ballot.ballot_hash
-            for ballot in Ballot.objects.filter(election=election).order_by("created_at", "id")
+            for ballot in Ballot.objects.filter(election=election).order_by("id")
             if ballot.ballot_hash not in expected_ballot_hashes
         ]
 

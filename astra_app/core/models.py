@@ -1636,7 +1636,7 @@ class BallotQuerySet(models.QuerySet["Ballot"]):
     def latest_chain_head_hash_for_election(self, *, election: Election) -> str | None:
         return (
             self.for_election(election=election)
-            .order_by("-created_at", "-id")
+            .order_by("-id")
             .values_list("chain_hash", flat=True)
             .first()
         )
@@ -1674,6 +1674,11 @@ class Ballot(models.Model):
                 fields=["election", "credential_public_id"],
                 name="uniq_ballot_final_election_credential",
                 condition=Q(superseded_by__isnull=True),
+            ),
+            # Rejects a forked chain at insert time instead of storing it silently.
+            models.UniqueConstraint(
+                fields=["election", "previous_chain_hash"],
+                name="uniq_ballot_election_previous_chain_hash",
             ),
         ]
         indexes = [
