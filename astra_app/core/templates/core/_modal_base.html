@@ -19,13 +19,11 @@ Optional:
 - secondary_button_id: str
 - secondary_button_title: str
 - secondary_button_type: str (default: button)
-- secondary_button_onclick: str
 - submit_label: str
 - submit_button_class: str (default: btn-primary)
 - submit_button_id: str
 - submit_button_title: str
 - submit_button_type: str (default: button)
-- submit_button_onclick: str
 - submit_button_allow_invalid: bool
 {% endcomment %}
 
@@ -48,10 +46,10 @@ Optional:
           <div class="modal-footer">
             <button type="button" class="btn {{ cancel_button_class|default:'btn-outline-secondary' }}" data-bs-dismiss="modal"{% if cancel_button_id %} id="{{ cancel_button_id }}"{% endif %} title="{{ cancel_title|default:'Close dialog without applying changes' }}">{{ cancel_label|default:"Cancel" }}</button>
             {% if secondary_button_label %}
-              <button type="{{ secondary_button_type|default:'button' }}" class="btn {{ secondary_button_class|default:'btn-outline-primary' }}"{% if secondary_button_id %} id="{{ secondary_button_id }}"{% endif %}{% if secondary_button_onclick %} onclick="{{ secondary_button_onclick }}"{% endif %} title="{{ secondary_button_title|default:'' }}">{{ secondary_button_label }}</button>
+              <button type="{{ secondary_button_type|default:'button' }}" class="btn {{ secondary_button_class|default:'btn-outline-primary' }}"{% if secondary_button_id %} id="{{ secondary_button_id }}"{% endif %}title="{{ secondary_button_title|default:'' }}">{{ secondary_button_label }}</button>
             {% endif %}
             {% if submit_label %}
-              <button type="{{ submit_button_type|default:'button' }}" class="btn {{ submit_button_class|default:'btn-primary' }}"{% if submit_button_id %} id="{{ submit_button_id }}"{% endif %}{% if submit_button_onclick %} onclick="{{ submit_button_onclick }}"{% endif %}{% if submit_button_allow_invalid %} data-allow-invalid-submit="true"{% endif %} title="{{ submit_button_title|default:'Confirm and apply this action' }}">{{ submit_label }}</button>
+              <button type="{{ submit_button_type|default:'button' }}" class="btn {{ submit_button_class|default:'btn-primary' }}"{% if submit_button_id %} id="{{ submit_button_id }}"{% endif %}{% if submit_button_allow_invalid %} data-allow-invalid-submit="true"{% endif %} title="{{ submit_button_title|default:'Confirm and apply this action' }}">{{ submit_label }}</button>
             {% endif %}
           </div>
         {% endif %}
