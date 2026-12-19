@@ -4,7 +4,7 @@ This runbook documents how Astra election behavior is implemented in code for Me
 
 ## 1. Overview
 
-Astra tallies elections with a Meek STV implementation (`tally_meek`) and publishes the algorithm label as `Meek STV (High-Precision Variant)` version `1.0` in tally output.[^fn1][^fn2][^fn3]
+Astra tallies elections with a Meek STV implementation (`tally_meek`) and publishes the algorithm label as `Meek STV (High-Precision Variant)` version `2.0` in tally output (`tally_result["algorithm"]`). Tallies produced by earlier code carry version `1.0`; see section 7k for the differences.[^fn1][^fn2][^fn3]
 
 The count uses Python `Decimal` arithmetic with precision set to 80 digits in tally execution.[^fn4]
 
@@ -166,17 +166,17 @@ If quorum is not met, closure is not blocked in `close_election`; close checks e
 
 ## 7. The Meek STV Count
 
-### a) Droop quota formula
+### a) Quota formula
 
-Quota is computed as:
+The quota is recomputed at the start of every iteration from the votes that continuing candidates currently hold (reference Meek):
 
-`quota = floor(total_weight / (seats + 1)) + 1`
+`quota = (sum of retained_totals over continuing candidates) / (seats + 1)`
 
-implemented with Decimal round-down (`ROUND_DOWN`).[^fn52]
+The result is not rounded to an integer. Ballot weight that no continuing candidate can take (ballots that rank only eliminated or excluded candidates, or nobody) therefore stops counting towards the quota as soon as it exhausts. In the first iteration every retention factor is `1`, so the quota is the total weight of ballots that rank at least one candidate, divided by `seats + 1`. Each round records the `quota` that applied to it, and `tally_result["quota"]` is the quota of the last iteration.[^fn52]
 
 ### b) Keeping multipliers
 
-Retention factors start at `1` for all candidates. For elected continuing candidates, each round updates `new_r = quota / incoming`, then clamps to `[0, 1]`.[^fn53]
+Retention factors start at `1` for all candidates. For elected continuing candidates, each iteration updates `new_r = quota / incoming` (with the iteration's quota), then clamps to `[0, 1]`.[^fn53]
 
 ### c) Computing vote totals
 
@@ -192,11 +192,13 @@ Surplus transfer is implicit via retention: elected candidates keep only `quota/
 
 ### e) Candidate election
 
-Candidates are newly elected when `retained_totals[cid] >= quota - epsilon`. If more candidates meet quota than remaining seats, Astra elects only up to remaining seats in deterministic order.[^fn56]
+Candidates are newly elected when `retained_totals[cid] > quota + epsilon`, that is, when they exceed the quota (a candidate sitting exactly on it is not elected). If more candidates exceed the quota than there are remaining seats, Astra elects only up to the remaining seats, in order of retained total with ties broken by the rules in 7g.[^fn56]
 
 ### f) Exclusion rules
 
-When exclusion-group max is reached, unelected members of that group are force-removed from continuing set, retention is set to 0, and exclusion metadata is recorded (`reason = exclusion_group_max_reached`).[^fn57]
+Exclusion-group caps take precedence over every other way of filling a seat. When exclusion-group max is reached, unelected members of that group are force-removed from continuing set, retention is set to 0, and exclusion metadata is recorded (`reason = exclusion_group_max_reached`).[^fn57] This check runs after every single election, whichever rule made it: quota, or the exact-fit rule in 7i.
+
+Elimination never makes the open seats unfillable when the caps could still let them be filled. Before eliminating the lowest hopeful candidate, Astra counts how many of the hopeful candidates could still be elected together under the caps (`fillable seats`: candidates are taken in id order and counted while every group they belong to still has room; this is exact when each candidate belongs to at most one group, and a deterministic lower bound for overlapping groups). A hopeful candidate is *needed* if removing them would leave fewer fillable seats than `min(open seats, fillable seats now)`. Needed candidates are skipped when choosing whom to eliminate, so the lowest candidate who is not needed is eliminated instead. The skipped candidates whose total was no higher than the eliminated candidate's are listed in the round as `elimination_protected`, and the audit text says so. If every hopeful candidate is needed (they all fit but there are fewer of them than open seats), nobody is skipped and the lowest is eliminated as usual. If the caps leave fewer electable candidates than open seats even so, the seats stay vacant.
 
 ### g) Tie-breaking
 
@@ -218,8 +220,8 @@ The count loop stops when any applicable condition is met:
 - Seats filled.
 - No eligible candidates remain.
 - Remaining eligible candidates exactly fill remaining seats.
-- Numeric convergence (`max_retention_delta < epsilon` and no new elections/forced exclusions) stops the inner fixed-point iteration for the current round; the outer loop can then proceed to election/elimination and may re-enter iteration in a subsequent round if seats remain unfilled.
-- Failure to converge within `max_iterations` raises an error.[^fn60]
+- Numeric convergence stops the inner fixed-point iteration for the current stage: the *total surplus* is below `epsilon` and there were no new elections or forced exclusions in the iteration. The total surplus is the sum, over elected continuing candidates, of `|min(quota, incoming) - retained|`, that is, how many votes their retained totals still have to move to reach their target. It is in votes (published in each round as `total_surplus`), and it is zero exactly when every retention factor is stable. The outer loop can then proceed to election/elimination and may re-enter iteration in a subsequent round if seats remain unfilled.
+- Iteration limit: if a stage has not met the stopping rule after `max_iterations` iterations, the stage is ended at the current retention factors instead of failing the tally. The round is marked `iteration_limit_reached = true` and its audit text says so. This is a safety net: a failed tally cannot be retried to a different result. The test suite's randomized elections never reach it.[^fn60]
 
 ### i) Special edge cases
 
@@ -227,17 +229,28 @@ Guardrails enforce bounds (seats, ballots, candidates, epsilon, max_iterations, 
 
 If candidate list is empty, tally raises `ValueError("must have at least one candidate")`.[^fn62]
 
-If remaining candidates exactly equal remaining seats, they are elected immediately (deterministically).[^fn63]
+If remaining candidates exactly equal remaining seats, they are elected immediately, subject to the exclusion caps in 7f: they are taken one at a time in order of current retained total (ties broken by the rules in 7g, recorded as `election_order` tie-breaks), and a candidate whose group was filled by an earlier one in the same step is force-excluded, leaving that seat vacant. Rounds where this rule elected someone list them in `elected_to_fill_remaining_seats`.[^fn63]
 
 If no candidates remain eligible while seats remain, count completion allows seats to remain vacant (`is_count_complete` logic).[^fn64]
 
 ### j) Algorithm Reference Boundaries
 
-In code metadata, Astra identifies its tally implementation as `Meek STV (High-Precision Variant)` version `1.0`.[^fn1][^fn2] The implementation is documented via internal architecture artifacts and code docstrings covering quota, retention updates, convergence conditions, exclusion handling, and tie-breaking rules.
+In code metadata, Astra identifies its tally implementation as `Meek STV (High-Precision Variant)` version `2.0`.[^fn1][^fn2] The implementation is documented via internal architecture artifacts and code docstrings covering quota, retention updates, convergence conditions, exclusion handling, and tie-breaking rules.
 
 As of this commit, the code does not cite an external formal Meek STV specification text directly.[^fn4] Auditors should treat Astra's internal architecture documentation, the published `public-audit.json` round artifacts, and the tally implementation source as the normative reference for this deployment.
 
-Convergence parameters: `epsilon` (default `1e-28`) and `max_iterations` (default `200`) are defined as module-level constants (`MEEK_DEFAULT_EPSILON`, `MEEK_DEFAULT_MAX_ITERATIONS`) and are included in the `algorithm` key of `tally_result`, published within the `tally_completed` event payload in `public-audit.json`. Independent verifiers can use these to reproduce convergence behavior exactly.[^fn4][^fn60]
+Convergence parameters: `epsilon` (default `1e-9` votes) and `max_iterations` (default `1000`) are defined as module-level constants (`MEEK_DEFAULT_EPSILON`, `MEEK_DEFAULT_MAX_ITERATIONS`) and are included in the `algorithm` key of `tally_result`, published within the `tally_completed` event payload in `public-audit.json`. Independent verifiers can use these to reproduce convergence behavior exactly. `epsilon` is used twice: as the surplus bound that ends a stage (7h) and as the margin by which a hopeful candidate must exceed the quota to be elected (7e).[^fn4][^fn60]
+
+### k) Algorithm versions
+
+`tally_result["algorithm"]["version"]` says which rules produced a stored tally, and a stored tally is never recomputed when the code changes. Astra does not keep the old rules selectable: to recount a tally, use the rules of the version it carries (older versions are in the source history of `astra_app/core/elections_meek.py`, at the commit before the one that introduced the next version). Every election tallied before version `2.0` was released carries `1.0`.
+
+| Version | Rules |
+|---|---|
+| `1.0` | Static integer Droop quota, `floor(total_weight / (seats + 1)) + 1`, over all ballots including those that later exhaust. A hopeful candidate was elected at `retained >= quota - epsilon`. Stages ended when the largest retention-factor change was below `epsilon = 1e-28`; after `max_iterations = 200` iterations without that the tally raised and the election stayed `closed`. The exact-fit rule elected all remaining candidates without checking exclusion groups, and elimination ignored group caps, so a cap could be exceeded (brief 083). |
+| `2.0` | The rules described in this document: reference Meek quota recomputed every iteration (7a), election by exceeding the quota (7e), exclusion caps enforced on every election and respected when eliminating (7f, 7i), stopping rule on total surplus below `epsilon = 1e-9` with `max_iterations = 1000` as a recorded safety net (7h). |
+
+Tie handling (7g) is the same in both versions.
 
 ## 8. Audit Report
 

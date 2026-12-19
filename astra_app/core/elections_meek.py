@@ -1,12 +1,19 @@
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from decimal import ROUND_DOWN, Decimal, localcontext
+from decimal import Decimal, localcontext
 
 # Single source of truth for the convergence parameters used by tally_meek.
 # These values are also persisted into Election.tally_result["algorithm"] so that
 # a third party can reproduce the same convergence/termination behavior.
-MEEK_DEFAULT_EPSILON: Decimal = Decimal("1e-28")
-MEEK_DEFAULT_MAX_ITERATIONS: int = 200
+#
+# Epsilon is in votes: a stage ends once the elected candidates' total surplus (the votes
+# their retained totals still have to move to reach the quota) is below it, and a hopeful
+# candidate is elected only by exceeding the quota by more than it. The retention update
+# converges only linearly, so a far tighter bound can need more steps than any fixed cap.
+MEEK_DEFAULT_EPSILON: Decimal = Decimal("1e-9")
+# Safety net only: reaching it ends the stage (and is recorded in the round) instead of
+# failing the tally, because a failed tally can never be retried to a different result.
+MEEK_DEFAULT_MAX_ITERATIONS: int = 1000
 
 
 @dataclass(frozen=True, slots=True)
@@ -192,7 +199,11 @@ def generate_meek_round_explanations(
         [x for x in forced_exclusions_obj if isinstance(x, Mapping)] if isinstance(forced_exclusions_obj, list) else []
     )
 
+    protected_obj = round_data.get("elimination_protected")
+    elimination_protected: list[int] = [int(x) for x in protected_obj] if isinstance(protected_obj, list) else []
+
     numerically_converged = bool(round_data.get("numerically_converged"))
+    iteration_limit_reached = bool(round_data.get("iteration_limit_reached"))
     count_complete = bool(round_data.get("count_complete"))
     seats_obj = round_data.get("seats")
     seats = int(seats_obj) if isinstance(seats_obj, int) else 0
@@ -244,17 +255,23 @@ def generate_meek_round_explanations(
         )
 
         elim_clause = " (tied for the lowest vote total)" if elim_tie_break else ""
-        elim_reason = "had the lowest vote total and " if not elim_tie_break else ""
+        lowest = "the lowest vote total among the candidates who could be eliminated" if elimination_protected else "the lowest vote total"
+        elim_reason = f"had {lowest} and " if not elim_tie_break else ""
 
         transfer_sentence = (
             "Since the count is complete, no further redistribution is needed to determine the final outcome."
             if count_complete
             else "Their vote value will transfer to remaining eligible candidates according to voter preferences under the counting method."
         )
-        return [
-            f"Candidate {elim_str} {elim_reason}was eliminated from the count{elim_clause}. {transfer_sentence}",
-            "",
-        ]
+        paragraph = [f"Candidate {elim_str} {elim_reason}was eliminated from the count{elim_clause}. {transfer_sentence}"]
+        if elimination_protected:
+            protected_str = _format_candidate_list(elimination_protected, candidate_name_by_id=names)
+            paragraph.append(
+                f"Candidate{_plural_s(len(elimination_protected))} {protected_str} had a vote total no higher than that "
+                "but could not be eliminated: without them the remaining candidates could not fill all the open seats "
+                "within the exclusion group limits."
+            )
+        return [" ".join(paragraph), ""]
 
     def _append_exclusion_transfer_tail(paragraph: list[str], *, affected_ids: list[int], excluded_str: str) -> None:
         """Append the vote-transfer or count-complete tail to a forced-exclusion paragraph."""
@@ -379,9 +396,15 @@ def generate_meek_round_explanations(
 
         if elected_by_rule:
             elected_by_rule_str = _format_candidate_list(elected_by_rule, candidate_name_by_id=names)
-            election_sentences.append(
-                f"{'After this elimination, the' if eliminated is not None else 'The'} remaining eligible candidate{_plural_s(len(elected_by_rule))} exactly filled the remaining seat{_plural_s(len(elected_by_rule))}, so candidate{_plural_s(len(elected_by_rule))} {elected_by_rule_str} {_was_were(len(elected_by_rule))} elected under the election rules."
-            )
+            if forced_exclusions:
+                # Exclusion group limits apply to this rule too, so not all of them may have been seated.
+                election_sentences.append(
+                    f"{'After this elimination, the' if eliminated is not None else 'The'} remaining eligible candidates would have exactly filled the remaining seats, so they were considered one at a time in order of vote total, subject to the exclusion group limits: candidate{_plural_s(len(elected_by_rule))} {elected_by_rule_str} {_was_were(len(elected_by_rule))} elected under the election rules."
+                )
+            else:
+                election_sentences.append(
+                    f"{'After this elimination, the' if eliminated is not None else 'The'} remaining eligible candidate{_plural_s(len(elected_by_rule))} exactly filled the remaining seat{_plural_s(len(elected_by_rule))}, so candidate{_plural_s(len(elected_by_rule))} {elected_by_rule_str} {_was_were(len(elected_by_rule))} elected under the election rules."
+                )
 
         if elected_other:
             elected_other_str = _format_candidate_list(elected_other, candidate_name_by_id=names)
@@ -461,6 +484,12 @@ def generate_meek_round_explanations(
         audit_parts.append("No candidates remain eligible.")
         audit_parts.append("")
 
+    if iteration_limit_reached:
+        audit_parts.append(
+            "The iteration limit was reached before vote transfers fully stabilized, so this stage of the count was ended using the current retention factors."
+        )
+        audit_parts.append("")
+
     # Guardrails:
     # - Never equate numerical convergence with count completion.
     # - Never claim finality unless `count_complete` is true.
@@ -526,11 +555,16 @@ def tally_meek(
     - Privacy-preserving: operates on anonymous ballots and candidate IDs only.
 
     Notes:
-    - Quota is the Meek quota: [1 + T/(S+1)].
+    - Quota is recomputed every iteration as (votes held by continuing candidates) / (seats + 1),
+      so ballots that exhaust stop counting towards it (reference Meek). A hopeful candidate is
+      elected by exceeding it.
     - Ballots are distributed fractionally using per-candidate retention factors.
     - Elected candidates remain in circulation with retention adjusted towards quota.
-    - If no new elections occur after convergence, the lowest candidate is eliminated.
-    - Exclusion groups force-exclude candidates once a group reaches its max elected.
+    - A stage ends when the elected candidates' total surplus is below epsilon (or at max_iterations).
+    - If no new elections occur after convergence, the lowest candidate is eliminated, except that
+      a candidate who is needed to fill seats under the exclusion group caps is skipped.
+    - Exclusion groups force-exclude candidates once a group reaches its max elected. Every
+      election, including the exact-fit rule, goes through that check.
     """
 
     # Input validation to prevent crashes and DoS attacks
@@ -613,8 +647,8 @@ def tally_meek(
     with localcontext() as ctx:
         ctx.prec = 80
 
-        total_weight = sum((_ballot_weight(b) for b in ballots), start=Decimal(0))
-        quota = (total_weight / Decimal(seats + 1)).to_integral_value(rounding=ROUND_DOWN) + Decimal(1)
+        # Recomputed from the votes still held by continuing candidates at every iteration.
+        quota = Decimal(0)
 
         retention: dict[int, Decimal] = {cid: Decimal(1) for cid in all_candidate_ids}
         elected: list[int] = []
@@ -646,43 +680,76 @@ def tally_meek(
             eligible.sort(key=lambda cid: (candidate_name_by_id.get(cid, "").casefold(), cid))
             return eligible
 
+        active_groups = [g for g in groups if g.max_elected > 0]
+
+        def fillable_seats(hopefuls: Iterable[int]) -> int:
+            """Count how many of `hopefuls` can still be elected together under the group caps.
+
+            Greedy in candidate-id order, so it is exact when each candidate is in at most
+            one group (the supported use) and a deterministic lower bound for overlapping groups.
+            """
+            elected_set = set(elected)
+            room = [g.max_elected - len(g.candidate_ids & elected_set) for g in active_groups]
+            count = 0
+            for cid in sorted(hopefuls):
+                member_of = [i for i, g in enumerate(active_groups) if cid in g.candidate_ids]
+                if all(room[i] > 0 for i in member_of):
+                    for i in member_of:
+                        room[i] -= 1
+                    count += 1
+            return count
+
+        def candidates_needed_for_seats(hopefuls: list[int]) -> list[int]:
+            """Hopefuls whose elimination would leave fewer fillable seats than the caps allow.
+
+            If every hopeful is needed (they all fit but there are fewer than the open seats),
+            nobody is protected: there is no better candidate to eliminate instead.
+            """
+            if not active_groups:
+                return []
+            target = min(seats - len(elected), fillable_seats(hopefuls))
+            needed = [cid for cid in hopefuls if fillable_seats(set(hopefuls) - {cid}) < target]
+            return needed if len(needed) < len(hopefuls) else []
+
         def elect_remaining_if_exact_fit(
             *,
             eligible_candidates: list[int],
-            incoming_totals: Mapping[int, Decimal],
             elected_this_iteration: list[int],
             tie_breaks: list[dict[str, object]],
-        ) -> tuple[list[int], list[int], list[dict[str, object]], list[int]]:
+        ) -> tuple[list[int], list[int], list[dict[str, object]], list[int], list[dict[str, object]]]:
             """Elect remaining candidates when they exactly fill remaining seats.
 
             This is a terminal condition driven by electoral logic (not numerical
             convergence): if the remaining eligible candidates exactly fill the
-            remaining seats, they are all elected immediately.
+            remaining seats, they are elected immediately. Exclusion group caps take
+            precedence: candidates are elected one at a time in vote order and one whose
+            group has been filled by an earlier election is force-excluded, leaving its seat vacant.
+
+            Returns (eligible, elected this iteration, tie breaks, elected by this rule, forced exclusions).
             """
 
             remaining_seats = seats - len(elected)
-            if remaining_seats <= 0:
-                return eligible_candidates, elected_this_iteration, tie_breaks, []
-            if len(eligible_candidates) != remaining_seats:
-                return eligible_candidates, elected_this_iteration, tie_breaks, []
+            if remaining_seats <= 0 or len(eligible_candidates) != remaining_seats:
+                return eligible_candidates, elected_this_iteration, tie_breaks, [], []
 
-            # Deterministic ordering (outcome is unaffected, but audit output should be stable).
-            remaining_candidates = eligible_candidates[:]
-            remaining_candidates.sort(
-                key=lambda cid: (
-                    previous_totals.get(cid, Decimal(0)),
-                    incoming_totals.get(cid, Decimal(0)),
-                    first_pref.get(cid, Decimal(0)),
-                    retention_uuid.get(cid, ""),
-                ),
-                reverse=True,
+            incoming_totals, retained_totals = _distribute_votes(
+                ballots=ballots,
+                retention=retention,
+                continuing_ids=frozenset(continuing_ids),
             )
+            by_votes = sorted(eligible_candidates, key=lambda cid: retained_totals[cid], reverse=True)
+            ordered, fit_tie_breaks = _reorder_with_tie_breaks(by_votes, retained_totals, incoming_totals=incoming_totals)
 
-            elected.extend(remaining_candidates)
-            elected_this_iteration = list(elected_this_iteration) + remaining_candidates
+            filled: list[int] = []
+            forced_events: list[dict[str, object]] = []
+            for cid in ordered:
+                if cid not in continuing_ids:
+                    continue
+                elected.append(cid)
+                filled.append(cid)
+                forced_events.extend(apply_exclusions(triggered_by=cid))
 
-            # Remaining candidates are now elected, so none remain eligible.
-            return [], elected_this_iteration, tie_breaks, list(remaining_candidates)
+            return [], elected_this_iteration + filled, tie_breaks + fit_tie_breaks, filled, forced_events
 
         def _tie_break_rules_trace(
             *,
@@ -821,6 +888,9 @@ def tally_meek(
             retained_totals_source: dict[int, Decimal],
             numerically_converged: bool,
             max_retention_delta: str,
+            total_surplus: str = "0",
+            elimination_protected: list[int] | None = None,
+            iteration_limit_reached: bool = False,
             quota_reached: list[int] | None = None,
         ) -> bool:
             """Construct a round_data dict, generate explanations, and append to rounds.
@@ -831,6 +901,7 @@ def tally_meek(
             count_complete = is_count_complete(elected_total=elected_total, eligible_candidates=eligible_candidates)
             round_data: dict[str, object] = {
                 "iteration": len(rounds) + 1,
+                "quota": str(quota),
                 "elected": list(elected_this_round),
                 "elected_to_fill_remaining_seats": list(elected_to_fill_remaining_seats),
                 "eliminated": eliminated,
@@ -841,6 +912,9 @@ def tally_meek(
                 "retained_totals": {str(cid): str(retained_totals_source.get(cid, Decimal(0))) for cid in sorted(all_candidate_ids)},
                 "numerically_converged": numerically_converged,
                 "max_retention_delta": max_retention_delta,
+                "total_surplus": total_surplus,
+                "elimination_protected": list(elimination_protected or []),
+                "iteration_limit_reached": iteration_limit_reached,
                 "seats": seats,
                 "elected_total": elected_total,
                 "count_complete": count_complete,
@@ -915,10 +989,12 @@ def tally_meek(
                     continuing_ids=frozenset(continuing_ids),
                 )
 
+                quota = sum(retained_totals.values(), start=Decimal(0)) / Decimal(seats + 1)
+
                 newly_elected = [
                     cid
                     for cid in continuing_ids
-                    if cid not in elected and retained_totals.get(cid, Decimal(0)) >= quota - epsilon
+                    if cid not in elected and retained_totals.get(cid, Decimal(0)) > quota + epsilon
                 ]
 
                 quota_reached = list(newly_elected)
@@ -953,35 +1029,43 @@ def tally_meek(
                         elected_this_iteration.append(cid)
                         forced_events.extend(apply_exclusions(triggered_by=cid))
 
-                # Update retention factors for all elected candidates.
+                # Update retention factors for all elected candidates. The surplus is how many votes
+                # each retained total still has to move to reach min(quota, incoming).
                 max_delta = Decimal(0)
+                total_surplus = Decimal(0)
                 for cid in elected:
                     if cid not in continuing_ids:
                         continue
                     incoming = incoming_totals.get(cid, Decimal(0))
                     if incoming <= 0:
                         continue
-                    new_r = quota / incoming
-                    if new_r > 1:
-                        new_r = Decimal(1)
-                    if new_r < 0:
-                        new_r = Decimal(0)
-                    delta = abs(new_r - retention[cid])
-                    if delta > max_delta:
-                        max_delta = delta
+                    new_r = min(quota / incoming, Decimal(1))
+                    max_delta = max(max_delta, abs(new_r - retention[cid]))
+                    total_surplus += abs(min(quota, incoming) - retained_totals[cid])
                     retention[cid] = new_r
 
-                numerically_converged = max_delta < epsilon and not newly_elected and not forced_events
+                numerically_converged = total_surplus < epsilon and not newly_elected and not forced_events
 
                 eligible_candidates = eligible_candidates_list()
-                eligible_candidates, elected_this_iteration, tie_breaks, elected_to_fill_remaining_seats = elect_remaining_if_exact_fit(
+                (
+                    eligible_candidates,
+                    elected_this_iteration,
+                    tie_breaks,
+                    elected_to_fill_remaining_seats,
+                    fit_forced_events,
+                ) = elect_remaining_if_exact_fit(
                     eligible_candidates=eligible_candidates,
-                    incoming_totals=incoming_totals,
                     elected_this_iteration=elected_this_iteration,
                     tie_breaks=tie_breaks,
                 )
+                forced_events.extend(fit_forced_events)
 
-                count_complete = _build_round(
+                stage_finished = numerically_converged or (
+                    is_count_complete(elected_total=len(elected), eligible_candidates=eligible_candidates)
+                    and (len(elected) >= seats or not eligible_candidates)
+                )
+
+                _build_round(
                     elected_this_round=elected_this_iteration,
                     elected_to_fill_remaining_seats=elected_to_fill_remaining_seats,
                     eliminated=None,
@@ -991,17 +1075,15 @@ def tally_meek(
                     retained_totals_source=retained_totals,
                     numerically_converged=numerically_converged,
                     max_retention_delta=str(max_delta),
+                    total_surplus=str(total_surplus),
+                    iteration_limit_reached=not stage_finished and iter_idx == max_iterations,
                     quota_reached=quota_reached,
                 )
 
                 previous_totals = {cid: retained_totals.get(cid, Decimal(0)) for cid in continuing_ids}
 
-                if count_complete and (len(elected) >= seats or not eligible_candidates):
+                if stage_finished:
                     break
-                if numerically_converged:
-                    break
-            else:
-                raise ValueError("Meek STV did not converge within max_iterations")
 
             if len(elected) >= seats:
                 break
@@ -1011,62 +1093,22 @@ def tally_meek(
             if not remaining_candidates:
                 break
 
-            # If the remaining continuing candidates exactly fill the remaining seats,
-            # elect them all deterministically and finish.
-            remaining_seats = seats - len(elected)
-            if len(remaining_candidates) == remaining_seats:
-                # Compute current vote distribution for tie-break rule 2 (cumulative support).
-                incoming_totals, _retained_totals = _distribute_votes(
-                    ballots=ballots,
-                    retention=retention,
-                    continuing_ids=frozenset(continuing_ids),
-                )
-
-                remaining_candidates.sort(
-                    key=lambda cid: (
-                        previous_totals.get(cid, Decimal(0)),
-                        incoming_totals.get(cid, Decimal(0)),
-                        first_pref.get(cid, Decimal(0)),
-                        retention_uuid.get(cid, ""),
-                    ),
-                    reverse=True,
-                )
-
-                remaining_candidates, tie_breaks = _reorder_with_tie_breaks(
-                    remaining_candidates, previous_totals, incoming_totals=incoming_totals,
-                )
-
-                elected.extend(remaining_candidates)
-                eligible_candidates = eligible_candidates_list()
-                _build_round(
-                    elected_this_round=remaining_candidates,
-                    elected_to_fill_remaining_seats=remaining_candidates,
-                    eliminated=None,
-                    forced_exclusions=[],
-                    tie_breaks=tie_breaks,
-                    eligible_candidates=eligible_candidates,
-                    retained_totals_source=previous_totals,
-                    numerically_converged=True,
-                    max_retention_delta="0",
-                )
-                break
-
-            # After convergence, if we still have seats to fill, eliminate the lowest continuing non-elected candidate.
-            remaining_candidates = [cid for cid in continuing_ids if cid not in elected]
-            if not remaining_candidates:
-                break
-
-            totals = _distribute_votes(
+            # After convergence, if we still have seats to fill, eliminate the lowest continuing non-elected
+            # candidate, unless the exclusion group caps leave nobody else who could fill the open seats.
+            incoming_totals, retained_totals = _distribute_votes(
                 ballots=ballots,
                 retention=retention,
                 continuing_ids=frozenset(continuing_ids),
             )
 
-            incoming_totals, retained_totals = totals
-
-            min_retained = min(retained_totals.get(cid, Decimal(0)) for cid in remaining_candidates)
+            needed_for_seats = candidates_needed_for_seats(remaining_candidates)
+            elimination_pool = [cid for cid in remaining_candidates if cid not in needed_for_seats]
+            min_retained = min(retained_totals.get(cid, Decimal(0)) for cid in elimination_pool)
+            protected_from_elimination = [
+                cid for cid in needed_for_seats if retained_totals.get(cid, Decimal(0)) <= min_retained
+            ]
             tied_for_elimination = [
-                cid for cid in remaining_candidates if retained_totals.get(cid, Decimal(0)) == min_retained
+                cid for cid in elimination_pool if retained_totals.get(cid, Decimal(0)) == min_retained
             ]
 
             tie_breaks: list[dict[str, object]] = []
@@ -1094,9 +1136,14 @@ def tally_meek(
             eliminated.append(to_eliminate)
 
             eligible_candidates = eligible_candidates_list()
-            eligible_candidates, elected_this_iteration, tie_breaks, elected_to_fill_remaining_seats = elect_remaining_if_exact_fit(
+            (
+                eligible_candidates,
+                elected_this_iteration,
+                tie_breaks,
+                elected_to_fill_remaining_seats,
+                forced_events,
+            ) = elect_remaining_if_exact_fit(
                 eligible_candidates=eligible_candidates,
-                incoming_totals=incoming_totals,
                 elected_this_iteration=[],
                 tie_breaks=tie_breaks,
             )
@@ -1105,12 +1152,13 @@ def tally_meek(
                 elected_this_round=elected_this_iteration,
                 elected_to_fill_remaining_seats=elected_to_fill_remaining_seats,
                 eliminated=to_eliminate,
-                forced_exclusions=[],
+                forced_exclusions=forced_events,
                 tie_breaks=tie_breaks,
                 eligible_candidates=eligible_candidates,
                 retained_totals_source=retained_totals,
                 numerically_converged=True,
                 max_retention_delta="0",
+                elimination_protected=protected_from_elimination,
             )
 
         return {

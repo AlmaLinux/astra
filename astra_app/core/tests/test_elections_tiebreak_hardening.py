@@ -16,6 +16,7 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
+from core.elections_meek import MEEK_DEFAULT_EPSILON, MEEK_DEFAULT_MAX_ITERATIONS
 from core.freeipa.user import FreeIPAUser
 from core.models import AuditLogEntry, Ballot, Candidate, Election
 from core.tests.ballot_chain import compute_chain_hash
@@ -234,5 +235,6 @@ class TallyAlgorithmParamsTests(TestCase):
         self.assertIn("epsilon", algo)
         self.assertIn("max_iterations", algo)
         self.assertIsNotNone(algo["epsilon"])
-        self.assertEqual(algo["max_iterations"], 200)
+        self.assertEqual(algo["max_iterations"], MEEK_DEFAULT_MAX_ITERATIONS)
+        self.assertEqual(algo["epsilon"], str(MEEK_DEFAULT_EPSILON))
 

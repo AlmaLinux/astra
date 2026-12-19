@@ -245,7 +245,7 @@ class AdminElectionLifecycleActionTests(TestCase):
         algo = election.tally_result.get("algorithm")
         self.assertIsInstance(algo, dict)
         self.assertEqual(algo.get("name"), "Meek STV (High-Precision Variant)")
-        self.assertEqual(algo.get("version"), "1.0")
+        self.assertEqual(algo.get("version"), elections_services.ELECTION_TALLY_ALGORITHM_VERSION)
 
         completed = AuditLogEntry.objects.filter(
             election=election,
@@ -257,12 +257,14 @@ class AdminElectionLifecycleActionTests(TestCase):
         completed_algo = completed_payload.get("algorithm")
         self.assertIsInstance(completed_algo, dict)
         self.assertEqual(completed_algo.get("name"), "Meek STV (High-Precision Variant)")
-        self.assertEqual(completed_algo.get("version"), "1.0")
+        self.assertEqual(completed_algo.get("version"), elections_services.ELECTION_TALLY_ALGORITHM_VERSION)
 
         public_export = elections_services.build_public_audit_export(election=election)
         self.assertIsInstance(public_export.get("algorithm"), dict)
         self.assertEqual(public_export.get("algorithm", {}).get("name"), "Meek STV (High-Precision Variant)")
-        self.assertEqual(public_export.get("algorithm", {}).get("version"), "1.0")
+        self.assertEqual(
+            public_export.get("algorithm", {}).get("version"), elections_services.ELECTION_TALLY_ALGORITHM_VERSION
+        )
 
         self.assertTrue(
             AuditLogEntry.objects.filter(election=election, event_type="tally_round", is_public=True).exists()

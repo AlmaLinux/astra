@@ -49,7 +49,9 @@ from core.templated_email import MailPriority, queue_composed_email, queue_templ
 from core.tokens import election_chain_next_hash, election_genesis_chain_hash
 
 ELECTION_TALLY_ALGORITHM_NAME = "Meek STV (High-Precision Variant)"
-ELECTION_TALLY_ALGORITHM_VERSION = "1.0"
+# 2.0: exact fit and elimination respect exclusion group caps (083); reference Meek quota and
+# surplus stopping rule (084). Tallies stored under 1.0 are not reproducible with this code.
+ELECTION_TALLY_ALGORITHM_VERSION = "2.0"
 ELECTION_TALLY_ALGORITHM_SPEC_DOC = "docs/runbooks/meek-stv-elections.md"
 _MAX_RANKING_SIZE = 500
 VOTE_SUBMIT_RATE_LIMIT_SCOPE = "elections.vote_submit"

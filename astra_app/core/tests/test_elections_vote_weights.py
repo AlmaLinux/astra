@@ -140,9 +140,8 @@ class ElectionVoteWeightsTests(TestCase):
         election.save(update_fields=["status"])
 
         result = tally_election(election=election)
-        # quota is a stringified Decimal.
-        # Droop quota: floor(votes / (seats + 1)) + 1. With seats=1, it is floor(votes/2) + 1.
-        self.assertEqual(Decimal(str(result["quota"])), Decimal(expected // 2 + 1))
+        # quota is a stringified Decimal: votes / (seats + 1), and the single ballot never exhausts.
+        self.assertAlmostEqual(Decimal(str(result["quota"])), Decimal(expected) / 2, places=9)
 
     def test_vote_submit_rejects_when_memberships_removed_after_issuance(self) -> None:
         now = timezone.now()
@@ -286,7 +285,7 @@ class ElectionVoteWeightsTests(TestCase):
         Organization.objects.all().delete()
 
         result = tally_election(election=election)
-        self.assertEqual(Decimal(str(result["quota"])), Decimal(expected // 2 + 1))
+        self.assertAlmostEqual(Decimal(str(result["quota"])), Decimal(expected) / 2, places=9)
 
     def test_vote_page_shows_user_vote_count_under_credential_field(self) -> None:
         now = timezone.now()

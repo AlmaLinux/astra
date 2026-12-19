@@ -141,9 +141,9 @@ class ElectionAuditLogPageTests(TestCase):
         self.assertIn("Iteration 1", event_text)
         # Candidate IDs should not appear in summaries/audit text.
         self.assertNotIn(f"(#{c1.id})", event_text)
-        # Quota is floor(total/(seats+1)) + 1 = floor(1/2) + 1 = 1.
+        # Quota is the votes held by continuing candidates / (seats + 1) = 1 / 2.
         self.assertEqual(summary_resp.status_code, 200)
-        self.assertEqual(str(summary_resp.json()["summary"]["quota"]), "1")
+        self.assertEqual(str(summary_resp.json()["summary"]["quota"]), "0.5")
 
     def test_audit_log_shows_full_name_and_username_for_elected_candidates_in_both_sections(self) -> None:
         login_as_freeipa(self.client, "viewer")
