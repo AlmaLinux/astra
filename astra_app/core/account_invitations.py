@@ -437,25 +437,13 @@ def send_account_invitation_rows(
     )
 
 
-def confirm_existing_usernames(usernames: list[str]) -> tuple[list[str], bool]:
-    confirmed: list[str] = []
-    seen: set[str] = set()
-
-    for username in usernames:
-        normalized = username.lower()
-        if normalized in seen:
-            continue
-        try:
-            user = FreeIPAUser.get(normalized, respect_privacy=False)
-        except Exception:
-            logger.exception("Account invitation FreeIPA user lookup failed", extra=current_exception_log_fields())
-            return [], False
-        if user is None:
-            continue
-        confirmed.append(normalized)
-        seen.add(normalized)
-
-    return sorted(confirmed), True
+def confirm_existing_usernames(usernames: Iterable[str]) -> tuple[list[str], bool]:
+    try:
+        existing = FreeIPAUser.get_many(list(usernames), respect_privacy=False)
+    except Exception:
+        logger.exception("Account invitation FreeIPA user lookup failed", extra=current_exception_log_fields())
+        return [], False
+    return sorted(existing), True
 
 
 def find_account_invitation_matches(email: str) -> list[str]:
@@ -515,14 +503,17 @@ def refresh_accepted_invitations(
     now: datetime,
 ) -> tuple[int, int]:
     updated = 0
-    checked = 0
-    for invitation in accepted:
-        checked += 1
+    invitations = list(accepted)
+    # One batched lookup for the whole run instead of one FreeIPA call per invitation.
+    existing, ok = confirm_existing_usernames(
+        username for invitation in invitations for username in invitation.freeipa_matched_usernames
+    )
+    if not ok:
+        return updated, len(invitations)
+    for invitation in invitations:
         if not invitation.freeipa_matched_usernames:
             continue
-        confirmed, ok = confirm_existing_usernames(invitation.freeipa_matched_usernames)
-        if not ok:
-            continue
+        confirmed = sorted({username.lower() for username in invitation.freeipa_matched_usernames}.intersection(existing))
         if not confirmed:
             invitation.accepted_at = None
             invitation.freeipa_matched_usernames = []
@@ -535,7 +526,7 @@ def refresh_accepted_invitations(
             invitation.freeipa_last_checked_at = now
             invitation.save(update_fields=["freeipa_matched_usernames", "freeipa_last_checked_at"])
             updated += 1
-    return updated, checked
+    return updated, len(invitations)
 
 
 def refresh_account_invitations(

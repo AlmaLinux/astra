@@ -61,7 +61,10 @@ class AccountInvitationFreeIPAServiceTests(TestCase):
             ],
         }
 
-        with patch("core.freeipa.user._with_freeipa_service_client_retry", return_value=response):
+        with (
+            patch("core.freeipa.user._with_freeipa_service_client_retry", return_value=response),
+            patch("core.freeipa.user.FreeIPAUser.get_many", return_value={"alice": Mock(), "bob": Mock()}),
+        ):
             usernames = find_account_invitation_matches("team@example.com")
 
         self.assertEqual(usernames, ["alice", "bob"])
@@ -83,6 +86,32 @@ class AccountInvitationFreeIPAServiceTests(TestCase):
         invitation.refresh_from_db()
         self.assertIsNotNone(invitation.accepted_at)
         self.assertEqual(invitation.freeipa_matched_usernames, ["claimeduser"])
+
+    def test_accepted_refresh_checks_all_usernames_in_one_freeipa_batch(self) -> None:
+        invitations = [
+            AccountInvitation.objects.create(
+                email=f"claimed{i}@example.com",
+                invited_by_username="committee",
+                accepted_at=timezone.now(),
+                freeipa_matched_usernames=[f"claimed{i}", "shared"],
+            )
+            for i in range(5)
+        ]
+        # claimed3 was deleted from FreeIPA; everyone else still exists.
+        existing = {f"claimed{i}": Mock() for i in (0, 1, 2, 4)} | {"shared": Mock()}
+
+        with (
+            patch("core.freeipa.user.FreeIPAUser.get_many", return_value=existing) as get_many,
+            patch("core.freeipa.user.FreeIPAUser.get", side_effect=AssertionError("per-user lookup")),
+        ):
+            updated, checked = refresh_accepted_invitations(accepted=invitations, now=timezone.now())
+
+        get_many.assert_called_once()
+        self.assertEqual((updated, checked), (1, 5))
+        invitations[3].refresh_from_db()
+        self.assertEqual(invitations[3].freeipa_matched_usernames, ["shared"])
+        invitations[0].refresh_from_db()
+        self.assertEqual(invitations[0].freeipa_matched_usernames, ["claimed0", "shared"])
 
     def test_parse_invitation_csv_supports_cr_separated_rows_with_multiline_notes(self) -> None:
         rows = parse_invitation_csv(
@@ -855,6 +884,7 @@ class AccountInvitationViewsTests(TestCase):
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()),
+            patch("core.freeipa.user.FreeIPAUser.get_many", return_value={"pendinguser": Mock()}),
             patch("core.account_invitations.find_account_invitation_matches", return_value=["pendinguser"]),
         ):
             resp = self.client.post(reverse("api-account-invitations-refresh"))
