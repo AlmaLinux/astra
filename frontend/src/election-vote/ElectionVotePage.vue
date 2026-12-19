@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from "vue";
 
 import { copyToClipboard } from "../shared/clipboard";
+import FormField from "../shared/components/FormField.vue";
 import GuardedButton from "../shared/components/GuardedButton.vue";
 import { formatUtcDateTime } from "../shared/dateFormatting";
 import { errorMessage, getJson, postJson } from "../shared/http";
@@ -219,8 +220,7 @@ onMounted(async () => {
               </div>
 
               <form id="election-vote-form" method="post" :action="props.bootstrap.submitApiUrl" :data-verify-url="props.bootstrap.verifyUrl" @submit.prevent="submitVote">
-              <div class="mb-3">
-                <label for="election-credential" class="form-label">Voting credential</label>
+              <FormField label="Voting credential" input-id="election-credential" required help-text="Paste the credential you received. Keep it private.">
                 <input
                   id="election-credential"
                   v-model="credentialPublicId"
@@ -230,7 +230,8 @@ onMounted(async () => {
                   autocomplete="off"
                   required
                 />
-                <small class="form-text text-muted">Paste the credential you received. Keep it private.</small>
+              </FormField>
+              <div class="mb-3">
                 <small class="form-text text-muted mb-3">
                   Submitting again replaces your previous ballot. Only your latest ballot submitted before voting closes is counted.
                 </small>
@@ -320,21 +321,19 @@ onMounted(async () => {
               </div>
 
               <div id="election-receipt-box" :class="hasReceipt ? '' : 'd-none'">
-                <label class="form-label text-muted" for="election-receipt">Ballot receipt code</label>
-                <div class="input-group">
-                  <input id="election-receipt" ref="receiptInput" class="form-control" :value="ballotHash" type="text" readonly />
-                  <button id="election-receipt-copy" type="button" class="btn btn-outline-secondary" title="Copy ballot receipt code to clipboard" @click="copyReceipt">Copy</button>
-                </div>
+                <FormField class="mb-0" label="Ballot receipt code" input-id="election-receipt">
+                  <div class="input-group">
+                    <input id="election-receipt" ref="receiptInput" class="form-control" :value="ballotHash" type="text" readonly />
+                    <button id="election-receipt-copy" type="button" class="btn btn-outline-secondary" title="Copy ballot receipt code to clipboard" @click="copyReceipt">Copy</button>
+                  </div>
+                </FormField>
                 <div class="mt-2">
                   <a id="election-receipt-verify" :href="verifyReceiptHref" target="_blank" rel="noopener noreferrer">Verify this ballot receipt code</a>
                 </div>
-                <div class="mt-2">
-                  <label class="form-label text-muted" for="election-nonce">Submission nonce</label>
+                <FormField class="mt-2 mb-0" label="Submission nonce" input-id="election-nonce" help-text="Save this together with your ballot receipt code.">
                   <input id="election-nonce" class="form-control" :value="nonce" type="text" readonly />
-                  <div class="form-text text-muted">Save this together with your ballot receipt code.</div>
-                </div>
-                <div class="mt-2">
-                  <label class="form-label text-muted" for="election-previous-chain-hash">Previous ledger hash</label>
+                </FormField>
+                <FormField class="mt-2 mb-0" label="Previous ledger hash" input-id="election-previous-chain-hash">
                   <input
                     id="election-previous-chain-hash"
                     class="form-control"
@@ -342,11 +341,10 @@ onMounted(async () => {
                     type="text"
                     readonly
                   />
-                </div>
-                <div class="mt-2">
-                  <label class="form-label text-muted" for="election-chain-hash">Current ledger hash</label>
+                </FormField>
+                <FormField class="mt-2 mb-3" label="Current ledger hash" input-id="election-chain-hash">
                   <input id="election-chain-hash" class="form-control" :value="chainHash" type="text" readonly />
-                </div>
+                </FormField>
               </div>
 
               <GuardedButton

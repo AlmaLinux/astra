@@ -211,7 +211,7 @@ test("elections-vote-ranking-submit-and-copy-receipt submits a ranked ballot and
   await expect(page.locator("[data-election-vote-vue-root]")).toBeVisible();
   await loadResponse;
 
-  await expect(page.getByLabel("Voting credential", { exact: true })).toHaveValue(credential);
+  await expect(page.getByLabel("Voting credential")).toHaveValue(credential);
   await expect.poll(async () => page.evaluate(() => window.location.hash)).toBe("");
 
   const addButtons = page.getByRole("button", { name: "Add to ranking", exact: true });
