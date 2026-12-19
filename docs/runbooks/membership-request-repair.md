@@ -104,6 +104,8 @@ If the request still needs content changes from the applicant, use the normal pr
 ## Fallback maintenance shell
 Use the maintenance shell only when the guided command cannot cover the recovery case yet.
 
+The shell is a convenience, not a privilege boundary: it is a full Python interpreter, and anyone who can start it could run `manage.py shell` instead. Helpers such as `apply_reset_rejected_request` take a self-declared `actor_username`, so the shell logs the operating-system user at start as the audit hint of who really ran them.
+
 Start it with:
 
 ```bash
@@ -174,5 +176,5 @@ Be aware that `run_send_queued_mail()` processes the queued mail command, not ju
 
 ## Guardrails
 - Do not use direct SQL or unmanaged `manage.py shell` writes for this recovery path.
-- Do not reuse someone else's username in `--actor`; attribution should match the operator performing the repair.
+- Do not reuse someone else's username in `--actor` or in a shell helper's `actor_username`; attribution should match the operator performing the repair.
 - Keep the `--reason` text concise and factual so the note timeline remains useful during later review.

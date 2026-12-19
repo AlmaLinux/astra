@@ -136,3 +136,14 @@ class MaintenanceShellCommandTests(TestCase):
         self.assertIn("banner", kwargs)
         self.assertIn("preview_reset_rejected_request", kwargs["local"])
         self.assertIn("membership_request_repair", kwargs["banner"])
+
+    def test_command_logs_the_operating_system_user_at_start(self) -> None:
+        # The helpers take a self-declared actor, so the OS user is the only audit trail of who opened the shell.
+        with (
+            patch("core.management.commands.maintenance_shell.code.interact"),
+            patch("core.management.commands.maintenance_shell.getpass.getuser", return_value="deploy"),
+            self.assertLogs("core.management.commands.maintenance_shell", level="INFO") as logs,
+        ):
+            call_command("maintenance_shell")
+
+        self.assertIn("os_user=deploy", "\n".join(logs.output))
