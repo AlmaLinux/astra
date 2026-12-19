@@ -36,7 +36,7 @@ from core.permissions import (
     json_permission_required,
     membership_review_permissions,
 )
-from core.rate_limit import allow_request
+from core.rate_limit import allow_request, request_client_ip
 from core.user_helpers import user_list_items
 from core.views_membership.committee import membership_notes_bootstrap
 from core.views_utils import (
@@ -531,7 +531,8 @@ def user_profile_detail_api(request: HttpRequest, username: str) -> JsonResponse
         and not _is_membership_committee_viewer(request)
         and not allow_request(
             scope="users.profile_detail",
-            key_parts=[viewer_username],
+            # Anonymous callers would otherwise all share one bucket (empty key parts are dropped).
+            key_parts=[viewer_username or request_client_ip(request)],
             limit=settings.USER_PROFILE_RATE_LIMIT_LIMIT,
             window_seconds=settings.USER_PROFILE_RATE_LIMIT_WINDOW_SECONDS,
         )

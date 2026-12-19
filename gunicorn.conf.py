@@ -6,6 +6,9 @@ timeout = 120  # 2 minutes; during imports
 capture_output = True
 loglevel = "info"
 forwarded_allow_ips = "*"
+# No proxy of ours sets SCRIPT_NAME/PATH_INFO. Gunicorn's default would let any client set them
+# through an underscore header, since every peer is trusted above.
+forwarder_headers = ""
 access_log_format = '%({x-forwarded-for}i)s %(l)s %(u)s %(t)s "%(r)s" %(s)s %(b)s "%(f)s" "%(a)s"'
 
 logconfig_dict = {

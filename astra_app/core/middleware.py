@@ -146,7 +146,7 @@ def _wants_json_response(request) -> bool:
     # A bare HttpRequest (not built from a WSGI/ASGI environ) leaves content_type as None.
     content_type = request.content_type or ""
     return (
-        request.path.endswith(".json")
+        request.path_info.endswith(".json")
         or "application/json" in accept
         or content_type.startswith("application/json")
     )
@@ -344,7 +344,7 @@ class StructuredAccessLogMiddleware:
             duration_seconds = time.monotonic() - started_at
             duration_ms = int(round(duration_seconds * 1000))
             request.META["astra.duration_seconds"] = duration_seconds
-            if not _should_skip_access_log(request.path):
+            if not _should_skip_access_log(request.path_info):
                 status_code = response.status_code if response is not None else 500
                 if status_code >= 500:
                     outcome = "server_error"
@@ -436,7 +436,8 @@ class LoginRequiredMiddleware:
         })
 
     def __call__(self, request):
-        path = request.path
+        # path_info, not path: request.path is prefixed with SCRIPT_NAME, which a client can inject.
+        path = request.path_info
 
         # Allow webhook/static/admin and auth-related URLs.
         if path.rstrip('/') in self._allowed_exact or any(path.startswith(p) for p in self._allowed_prefixes):
@@ -463,7 +464,7 @@ class ApiJsonErrorMiddleware(MiddlewareMixin):
     """
 
     def process_exception(self, request: HttpRequest, exception: Exception) -> HttpResponse | None:
-        if not request.path.startswith("/api/"):
+        if not request.path_info.startswith("/api/"):
             return None
         if isinstance(exception, Http404):
             response = json_error("Not found.", status=404)

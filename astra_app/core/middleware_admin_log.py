@@ -88,7 +88,7 @@ class AdminShadowUserLogEntryMiddleware:
 
     def __call__(self, request):
         try:
-            if not request.path.startswith("/admin/"):
+            if not request.path_info.startswith("/admin/"):
                 return self.get_response(request)
 
             user = getattr(request, "user", None)
