@@ -32,6 +32,7 @@ from core.account_invitations import (
 from core.api_pagination import paginate
 from core.form_payloads import form_errors_response
 from core.forms_base import StyledForm
+from core.freeipa.circuit_breaker import FREEIPA_AVAILABILITY_ERRORS
 from core.freeipa.user import FreeIPAEmailIndex
 from core.logging_extras import current_exception_log_fields
 from core.mail_runs import MailRunActive
@@ -40,6 +41,7 @@ from core.permissions import ASTRA_ADD_MEMBERSHIP, json_permission_required
 from core.rate_limit import allow_request
 from core.text import normalize_str
 from core.views_utils import (
+    MSG_SERVICE_UNAVAILABLE,
     get_username,
     json_error,
     json_get_only,
@@ -334,6 +336,10 @@ def account_invitations_resend_api(request: HttpRequest, pk: int) -> JsonRespons
 
         return JsonResponse({"ok": True, "result": "queued"})
 
+    except FREEIPA_AVAILABILITY_ERRORS:
+        # The acceptance pre-check could not reach FreeIPA; nothing was sent.
+        logger.warning("FreeIPA unavailable while resending invitation %s", pk, exc_info=True)
+        return json_error(MSG_SERVICE_UNAVAILABLE, status=503)
     except Exception:
         logger.exception(
             f"Failed to resend invitation {pk}",

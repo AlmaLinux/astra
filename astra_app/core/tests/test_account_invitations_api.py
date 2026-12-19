@@ -4,6 +4,7 @@ import json
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import requests
 from django.conf import settings
 from django.test import TestCase
 from django.urls import reverse
@@ -22,6 +23,7 @@ from core.tests.utils_test_data import (
     make_freeipa_user,
     patch_freeipa_users,
 )
+from core.views_utils import MSG_SERVICE_UNAVAILABLE
 
 
 class AccountInvitationsApiTests(TestCase):
@@ -436,6 +438,25 @@ class AccountInvitationsApiTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {"ok": True, "result": "queued"})
+
+    def test_resend_endpoint_answers_503_with_the_standard_message_when_freeipa_is_down(self) -> None:
+        login_as_freeipa(self.client, "committee")
+        invitation = AccountInvitation.objects.create(email="pending@example.com", invited_by_username="committee")
+
+        with (
+            patch_freeipa_users(self._committee_user()),
+            patch(
+                "core.views_invitations_api.find_account_invitation_matches",
+                side_effect=requests.exceptions.ConnectionError("FreeIPA is down"),
+            ),
+        ):
+            response = self.client.post(
+                f"/api/v1/membership/invitations/{invitation.pk}/resend",
+                HTTP_ACCEPT="application/json",
+            )
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json()["error"], MSG_SERVICE_UNAVAILABLE)
 
     def test_resend_endpoint_rejects_get_with_json_405(self) -> None:
         login_as_freeipa(self.client, "committee")
