@@ -2,6 +2,7 @@
 import { ref } from "vue";
 
 import { buildVerificationSnippet, type BallotVerifyBootstrap, type BallotVerifyResponse } from "./types";
+import FormField from "../shared/components/FormField.vue";
 import { useLatestRequest } from "../shared/composables/useLatestRequest";
 import { useRouteState } from "../shared/composables/useRoutedList";
 import { errorMessage, getJson } from "../shared/http";
@@ -90,8 +91,7 @@ function hasPublicVerification(electionStatus: string): boolean {
             </div>
 
             <form class="mb-4" novalidate @submit.prevent="onSubmit">
-              <div class="mb-3">
-                <label for="id_receipt" class="form-label">Ballot receipt code</label>
+              <FormField label="Ballot receipt code" input-id="id_receipt">
                 <input
                   id="id_receipt"
                   v-model="receipt"
@@ -102,7 +102,7 @@ function hasPublicVerification(electionStatus: string): boolean {
                   autocomplete="off"
                   spellcheck="false"
                 />
-              </div>
+              </FormField>
 
               <button type="submit" class="btn btn-primary" title="Check this ballot receipt code in the ballot ledger">Verify</button>
             </form>
