@@ -4,6 +4,7 @@ import { computed, onMounted, ref } from "vue";
 import { errorMessage, postForm } from "../shared/http";
 import {
   fetchSettingsEmailValidationPayload,
+  settingsTabLabels,
   type SettingsEmailValidationBootstrap,
   type SettingsEmailValidationPayload,
 } from "./types";
@@ -19,16 +20,6 @@ const loadError = ref("");
 const submitError = ref("");
 const submitting = ref(false);
 const validated = ref(false);
-
-const tabLabels: Record<string, string> = {
-  profile: "Profile",
-  emails: "Emails",
-  keys: "SSH & GPG Keys",
-  security: "Security",
-  privacy: "Privacy",
-  agreements: "Agreements",
-  membership: "Membership",
-};
 
 const attributeLabel = computed(() => (payload.value?.emailType === "bugzilla" ? "Red Hat Bugzilla Email" : "E-mail Address"));
 
@@ -100,7 +91,7 @@ onMounted(async () => {
                 :href="tabHref(tab)"
                 :data-settings-tab="tab"
                 role="tab"
-              >{{ tabLabels[tab] || tab }}</a>
+              >{{ settingsTabLabels[tab] || tab }}</a>
             </li>
           </ul>
         </div>

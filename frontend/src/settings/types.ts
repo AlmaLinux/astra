@@ -6,7 +6,17 @@ import { normalizeServerForm, type ServerForm, type ServerFormApiPayload, type S
 
 type SettingsWidget = "hidden" | "password" | "email" | "textarea" | "select" | "checkbox" | "file" | "text";
 
-export type SettingsField = ServerFormField<SettingsWidget>;
+export const settingsTabLabels: Record<string, string> = {
+  profile: "Profile",
+  emails: "Emails",
+  keys: "SSH & GPG Keys",
+  security: "Security",
+  privacy: "Privacy",
+  agreements: "Agreements",
+  membership: "Membership",
+};
+
+export type SettingsField =ServerFormField<SettingsWidget>;
 
 export type SettingsForm = ServerForm<SettingsField>;
 

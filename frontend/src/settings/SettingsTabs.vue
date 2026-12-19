@@ -13,6 +13,7 @@ import { fieldAttrs, fieldClass } from "../shared/serverForm";
 import { fillUrlTemplate, groupDetailUrl } from "../shared/urlTemplates";
 import {
   fetchSettingsPayload,
+  settingsTabLabels,
   type SettingsBootstrap,
   type SettingsField,
   type SettingsForm,
@@ -54,16 +55,6 @@ const otpTokenActionLabels: Record<OtpTokenActionKind, { title: string; url: "ot
 };
 const otpTokenAction = ref<{ kind: OtpTokenActionKind; token: SettingsOtpToken } | null>(null);
 const { validateForm, onFieldBlur, onFieldInput } = useFormValidation();
-
-const tabLabels: Record<string, string> = {
-  profile: "Profile",
-  emails: "Emails",
-  keys: "SSH & GPG Keys",
-  security: "Security",
-  privacy: "Privacy",
-  agreements: "Agreements",
-  membership: "Membership",
-};
 
 const fieldLabels: Record<string, string> = {
   givenname: "First Name",
@@ -455,7 +446,7 @@ onMounted(initEnhancements);
                 :data-settings-tab="tab"
                 role="tab"
                 @click="activateTab(tab, $event)"
-              >{{ tabLabels[tab] || tab }}</a>
+              >{{ settingsTabLabels[tab] || tab }}</a>
             </li>
           </ul>
         </div>

@@ -392,6 +392,29 @@ describe("SettingsTabs", () => {
     expect(wrapper.get("#otp-token-action-modal").text()).toContain("Sorry, you cannot delete your last active token.");
   });
 
+  it("posts nothing when the disable or delete confirmation is cancelled", async () => {
+    const fetchMock = stubFetch();
+    const wrapper = mountWith({
+      activeTab: "security",
+      security: {
+        ...buildPayload().security,
+        usingOtp: true,
+        otpTokens: [
+          { description: "Laptop", uniqueId: "token-1", disabled: false },
+          { description: "Phone", uniqueId: "token-2", disabled: false },
+        ],
+      },
+    });
+
+    for (const title of ["Disable this token", "Delete this token"]) {
+      await wrapper.get(`button[title="${title}"]`).trigger("click");
+      expect(wrapper.find("#otp-token-action-modal").exists()).toBe(true);
+      await wrapper.get('#otp-token-action-modal button[title="Close dialog without changing the token"]').trigger("click");
+      expect(wrapper.find("#otp-token-action-modal").exists()).toBe(false);
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("offers no disable or delete for the only enabled OTP token", () => {
     const wrapper = mountWith({
       activeTab: "security",
