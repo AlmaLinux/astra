@@ -10,6 +10,10 @@ if TYPE_CHECKING:
     from core.models import Membership, MembershipLog
 
 
+# MembershipLog.Action values that end a term and delete its row. Plain strings: models.py imports this module.
+TERM_ENDING_ACTIONS = ("terminated", "expired")
+
+
 def resolve_term_start_at(
     *,
     log: MembershipLog,
@@ -28,8 +32,8 @@ def resolve_term_start_at(
         return existing.created_at
 
     # Walk back from the newest entry. Each entry's expiry is the real term end at that time (an
-    # expiry_changed log may have shortened it) and a lapse by expiry logs nothing, so a gap only
-    # shows as an expiry that passed before the next entry. A termination ends the chain.
+    # expiry_changed log may have shortened it). A termination or a logged lapse ends the chain;
+    # lapses from before expiries were logged only show as an expiry that passed before the next entry.
     start_at = log.created_at
     later = log
     for previous in (
@@ -40,13 +44,13 @@ def resolve_term_start_at(
                 MembershipLog.Action.approved,
                 MembershipLog.Action.expiry_changed,
                 MembershipLog.Action.dues_changed,
-                MembershipLog.Action.terminated,
+                *TERM_ENDING_ACTIONS,
             ],
         )
         .select_related("membership_request")
         .order_by("-created_at", "-pk")
     ):
-        if previous.action == MembershipLog.Action.terminated:
+        if previous.action in TERM_ENDING_ACTIONS:
             break
         # An approval of a request filed before the term ended continues it, as Membership.active does.
         held = later.membership_request is not None and later.membership_request.requested_at < previous.expires_at
@@ -71,7 +75,7 @@ def apply_membership_log_side_effects(*, log: MembershipLog) -> None:
         MembershipLog.Action.approved,
         MembershipLog.Action.expiry_changed,
         MembershipLog.Action.dues_changed,
-        MembershipLog.Action.terminated,
+        *TERM_ENDING_ACTIONS,
     }:
         return
     if not log.target_username and log.target_organization_id is None:
@@ -85,7 +89,7 @@ def apply_membership_log_side_effects(*, log: MembershipLog) -> None:
         MembershipTypeCategory.objects.select_for_update().only("pk").get(pk=category_id)
         category_memberships = Membership.objects.filter(**target_filter, membership_type__category_id=category_id)
 
-        if log.action == MembershipLog.Action.terminated:
+        if log.action in TERM_ENDING_ACTIONS:
             category_memberships.filter(membership_type=log.membership_type).delete()
             return
 

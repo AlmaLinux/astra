@@ -12,6 +12,7 @@ from post_office.models import EmailTemplate
 
 from core import signals as astra_signals
 from core.freeipa.user import FreeIPAUser
+from core.membership_request_workflow import create_approved_membership_request
 from core.models import (
     Membership,
     MembershipLog,
@@ -198,6 +199,88 @@ class MembershipExpiredCleanupCommandTests(TestCase):
             any("Removed 1 membership(s)" in line for line in logs.output),
             f"Expected a cleanup summary log, got: {logs.output}",
         )
+
+    def _expired_alice(self) -> tuple[Membership, MembershipRequest]:
+        """A lapsed individual membership with the approved request that granted it."""
+        individual = ensure_membership_type("individual")
+        expires_at = datetime.datetime(2025, 12, 31, 12, tzinfo=datetime.UTC)
+        approval = create_approved_membership_request(
+            actor_username="reviewer",
+            membership_type=individual,
+            decided_at=expires_at - datetime.timedelta(days=365),
+            target_username="alice",
+        )
+        create_membership_log_with_side_effects(
+            actor_username="reviewer",
+            target_username="alice",
+            membership_type_id="individual",
+            action=MembershipLog.Action.approved,
+            expires_at=expires_at,
+            membership_request=approval,
+        )
+        return Membership.objects.get(target_username="alice"), approval
+
+    def _run_cleanup(self, *args: str, user: FreeIPAUser | None) -> None:
+        frozen_now = datetime.datetime(2026, 1, 1, 12, tzinfo=datetime.UTC)
+        with (
+            patch("django.utils.timezone.now", return_value=frozen_now),
+            patch("core.freeipa.user.FreeIPAUser.get", return_value=user),
+            patch.object(FreeIPAUser, "remove_from_group", autospec=True),
+        ):
+            call_command("membership_expired_cleanup", *args)
+
+    def test_expiry_is_logged_and_noted_for_the_committee(self) -> None:
+        membership, approval = self._expired_alice()
+        alice = FreeIPAUser("alice", {"uid": ["alice"], "mail": ["alice@example.com"], "memberof_group": []})
+
+        self._run_cleanup(user=alice)
+
+        self.assertFalse(Membership.objects.filter(pk=membership.pk).exists())
+        [log] = MembershipLog.objects.filter(action=MembershipLog.Action.expired)
+        self.assertEqual(
+            (log.target_username, log.membership_type_id, log.expires_at, log.membership_request_id),
+            ("alice", "individual", membership.expires_at, approval.pk),
+        )
+        [note] = approval.notes.filter(action__type="expired")
+        self.assertEqual(note.action["expires_at"], membership.expires_at.isoformat())
+
+    def test_expiry_of_a_user_missing_from_freeipa_is_logged(self) -> None:
+        membership, _approval = self._expired_alice()
+
+        self._run_cleanup(user=None)
+
+        self.assertFalse(Membership.objects.filter(pk=membership.pk).exists())
+        self.assertEqual(MembershipLog.objects.filter(action=MembershipLog.Action.expired).count(), 1)
+
+    def test_sponsorship_expiry_is_logged(self) -> None:
+        gold, _ = MembershipType.objects.update_or_create(
+            code="gold",
+            defaults={"name": "Gold", "group_cn": "almalinux-gold", "category_id": "sponsorship", "enabled": True},
+        )
+        org = Organization.objects.create(name="Acme", representative="rep1")
+        expires_at = datetime.datetime(2025, 12, 31, 12, tzinfo=datetime.UTC)
+        Membership.objects.create(target_organization=org, membership_type=gold, expires_at=expires_at)
+        rep = FreeIPAUser("rep1", {"uid": ["rep1"], "mail": ["rep1@example.com"], "memberof_group": []})
+
+        self._run_cleanup(user=rep)
+
+        self.assertFalse(Membership.objects.filter(target_organization=org).exists())
+        [log] = MembershipLog.objects.filter(action=MembershipLog.Action.expired)
+        self.assertEqual((log.target_organization, log.membership_type_id, log.expires_at), (org, "gold", expires_at))
+
+    def test_dry_run_and_held_memberships_log_no_expiry(self) -> None:
+        self._expired_alice()
+        alice = FreeIPAUser("alice", {"uid": ["alice"], "mail": ["alice@example.com"], "memberof_group": []})
+
+        self._run_cleanup("--dry-run", user=alice)
+        self.assertEqual(MembershipLog.objects.filter(action=MembershipLog.Action.expired).count(), 0)
+
+        MembershipRequest.objects.create(
+            requested_username="alice", membership_type_id="individual", status=MembershipRequest.Status.pending
+        )
+        self._run_cleanup(user=alice)
+        self.assertEqual(MembershipLog.objects.filter(action=MembershipLog.Action.expired).count(), 0)
+        self.assertTrue(Membership.objects.filter(target_username="alice").exists())
 
     def test_command_keeps_row_and_counts_failure_when_freeipa_lookup_fails(self) -> None:
         ensure_membership_type("individual")

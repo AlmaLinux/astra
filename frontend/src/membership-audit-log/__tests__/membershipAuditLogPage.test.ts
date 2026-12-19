@@ -94,8 +94,8 @@ describe("MembershipAuditLogPage", () => {
     };
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
       draw: 1,
-      records_total: 6,
-      records_filtered: 6,
+      records_total: 7,
+      records_filtered: 7,
       data: [
         { ...base, log_id: 1, action: "approved" },
         { ...base, log_id: 2, action: "expiry_changed", previous_expires_at: "2026-11-18T23:59:59+00:00" },
@@ -103,6 +103,7 @@ describe("MembershipAuditLogPage", () => {
         { ...base, log_id: 4, action: "rejected", reason: "Not a sponsor" },
         { ...base, log_id: 5, action: "on_hold", reason: "Which products?" },
         { ...base, log_id: 6, action: "terminated", request: null, termination_reason_category: "privacy" },
+        { ...base, log_id: 7, action: "expired" },
       ],
     }))));
 
@@ -111,7 +112,8 @@ describe("MembershipAuditLogPage", () => {
     await flushPromises();
 
     const rowText = wrapper.findAll("tbody tr").map((row) => row.text());
-    expect(rowText).toHaveLength(6);
+    expect(rowText).toHaveLength(7);
+    expect(rowText[6]).toContain("Expired");
     expect(rowText.some((text) => text.includes("Request responses"))).toBe(false);
     expect(rowText[1]).toContain("Nov 18, 2026 → Jan 12, 2027");
     expect(rowText[2]).toContain("$20,000 → $5,000");

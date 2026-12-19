@@ -149,6 +149,28 @@ class MembershipSideEffectsTests(TestCase):
 
                 self.assertEqual(Membership.objects.get(**target).created_at, self._day(2100))
 
+    def test_an_expired_log_removes_the_row_and_ends_the_term(self) -> None:
+        for name, target, membership_type_id, _other_type_id in self.targets:
+            with self.subTest(target=name):
+                # The approval's logged expiry still lies ahead of the next approval, so only the
+                # expired log can show the term ended.
+                self._log(
+                    target, at=self._day(0), action=MembershipLog.Action.approved,
+                    membership_type_id=membership_type_id, expires_at=self._day(3000),
+                )
+                self._log(
+                    target, at=self._day(365), action=MembershipLog.Action.expired,
+                    membership_type_id=membership_type_id, expires_at=self._day(365),
+                )
+                self.assertFalse(Membership.objects.filter(**target).exists())
+
+                self._log(
+                    target, at=self._day(800), action=MembershipLog.Action.approved,
+                    membership_type_id=membership_type_id, expires_at=self._day(1165),
+                )
+
+                self.assertEqual(Membership.objects.get(**target).created_at, self._day(800))
+
     def test_start_date_reaches_back_only_over_terms_that_ran_into_each_other(self) -> None:
         for name, target, membership_type_id, _other_type_id in self.targets:
             with self.subTest(target=name):

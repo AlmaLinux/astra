@@ -855,6 +855,7 @@ class MembershipLog(MembershipTargetMixin, models.Model):
         expiry_changed = "expiry_changed", "Expiry changed"
         dues_changed = "dues_changed", "Dues changed"
         terminated = "terminated", "Terminated"
+        expired = "expired", "Expired"
         invoice_generated = "invoice_generated", "Invoice generated"
         invoice_regenerated = "invoice_regenerated", "Invoice regenerated"
 
@@ -1184,6 +1185,48 @@ class MembershipLog(MembershipTargetMixin, models.Model):
             apply_membership_log_side_effects(log=log)
             if log.membership_request is not None:
                 add_note(membership_request=log.membership_request, username=actor_username, action=note_action)
+        return log
+
+    @classmethod
+    def create_for_expiry(cls, *, membership: Membership) -> MembershipLog | None:
+        """Record that a lapsed membership ended, delete its row and note it for the committee.
+
+        Returns None when the row has changed since the caller loaded it (renewed, or held by a
+        new open request), so a renewal that lands mid-run is never logged as a lapse.
+        """
+        from core.membership import term_membership_request
+        from core.membership_notes import CUSTOS, add_note
+
+        target = {"target_username": membership.target_username, "target_organization": membership.target_organization}
+        with transaction.atomic():
+            # The lock apply_membership_log_side_effects takes, held before the re-check so no
+            # approval can slip in between the check and the deletion.
+            MembershipTypeCategory.objects.select_for_update().only("pk").get(pk=membership.membership_type.category_id)
+            still_lapsed = (
+                Membership.objects.with_renewal_pending()
+                .filter(pk=membership.pk, expires_at=membership.expires_at, renewal_pending=False)
+                .exists()
+            )
+            if not still_lapsed:
+                return None
+            log = cls._create_log(
+                actor_username=CUSTOS, membership_type=membership.membership_type, action=cls.Action.expired,
+                # The real end of the term, not the time of the cleanup run.
+                expires_at=membership.expires_at,
+                membership_request=term_membership_request(membership_type=membership.membership_type, **target),
+                **target,
+            )
+            apply_membership_log_side_effects(log=log)
+            if log.membership_request is not None:
+                add_note(
+                    membership_request=log.membership_request,
+                    username=CUSTOS,
+                    action={
+                        "type": "expired",
+                        "membership_type": membership.membership_type.code,
+                        "expires_at": membership.expires_at.isoformat(),
+                    },
+                )
         return log
 
 

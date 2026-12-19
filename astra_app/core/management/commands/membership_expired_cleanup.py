@@ -15,7 +15,7 @@ from core.membership_notifications import (
     send_membership_notification,
     send_organization_sponsor_notification,
 )
-from core.models import Membership
+from core.models import Membership, MembershipLog
 from core.operations import add_force_and_dry_run_arguments
 
 logger = logging.getLogger(__name__)
@@ -27,7 +27,8 @@ def _as_snapshotted(lapsed: QuerySet[Membership], membership: Membership) -> Que
     The run loads its rows once but works through them slowly (FreeIPA, email), so an
     approval, a manager's expiry change or a new request can land in between. Checking
     before the revoke and deleting through this same filter keeps a renewed row alive;
-    nothing is locked across the FreeIPA calls.
+    nothing is locked across the FreeIPA calls. MembershipLog.create_for_expiry re-checks the
+    same thing under the lock before it deletes the row.
     """
     return lapsed.filter(pk=membership.pk, expires_at=membership.expires_at)
 
@@ -122,7 +123,7 @@ class Command(BaseCommand):
                         membership.membership_type_id,
                     )
                 else:
-                    _as_snapshotted(lapsed, membership).delete()
+                    MembershipLog.create_for_expiry(membership=membership)
                 removed += 1
                 continue
 
@@ -175,7 +176,7 @@ class Command(BaseCommand):
                 )
                 removed += 1
             else:
-                _as_snapshotted(lapsed, membership).delete()
+                MembershipLog.create_for_expiry(membership=membership)
                 removed += 1
                 logger.info(
                     "membership_expired_cleanup: deleted membership %s:%s",
@@ -258,7 +259,7 @@ class Command(BaseCommand):
                 )
                 sponsorship_removed += 1
             else:
-                _as_snapshotted(lapsed, sponsorship).delete()
+                MembershipLog.create_for_expiry(membership=sponsorship)
                 sponsorship_removed += 1
                 logger.info(
                     "membership_expired_cleanup: deleted sponsorship org=%s membership_type=%s",

@@ -26,6 +26,7 @@ describe("noteActionLabel", () => {
     [{ type: "terminated", expires_at: "2027-10-01T23:59:59+00:00" }, "Membership terminated (was due to expire Oct 1, 2027)"],
     [{ type: "terminated", expires_at: null }, "Membership terminated"],
     [{ type: "terminated", expires_at: null, reason_category: "no_longer_needed" }, "Membership terminated by member (No longer needed)"],
+    [{ type: "expired", expires_at: "2027-10-01T23:59:59+00:00" }, "Membership expired on Oct 1, 2027"],
     [{ type: "freeipa_group_add_failed", group_cn: "almalinux-gold" }, "FreeIPA group access could not be granted (almalinux-gold)"],
     [{ type: "something_new" }, "something_new"],
   ])("words %o as %s", (action, expected) => {

@@ -19,6 +19,7 @@ const MEMBERSHIP_LOG_ACTION_LABELS: Record<string, string> = {
   expiry_changed: "Expiry changed",
   dues_changed: "Dues changed",
   terminated: "Terminated",
+  expired: "Expired",
   invoice_generated: "Invoice generated",
   invoice_regenerated: "Invoice regenerated",
 };
