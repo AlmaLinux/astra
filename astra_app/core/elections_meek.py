@@ -314,10 +314,10 @@ def generate_meek_round_explanations(
 
         tied_str = _format_candidate_list(tied_candidate_ids, candidate_name_by_id=names)
         tie_context = (
-            "for elimination" if kind == "elimination" else "when determining a deterministic processing order"
+            "for elimination" if kind == "elimination" else "for the order of election"
         )
         paragraph = [
-            f"Candidates {tied_str} were tied {tie_context}. "
+            f"Candidates {tied_str} were tied {tie_context}: their vote totals were within a millionth of a vote of each other. "
             "The election uses predefined deterministic tie-breaking rules applied in sequence so outcomes are repeatable."
         ]
 
@@ -354,7 +354,7 @@ def generate_meek_round_explanations(
         closing_sentence = (
             "This deterministic selection resolves the tie."
             if kind == "elimination"
-            else "This tie-break outcome is used only to decide which action to take first and does not imply a difference in vote totals."
+            else "This order decides who is elected first when not all tied candidates can be elected."
         )
         paragraph.append(closing_sentence)
 
@@ -363,7 +363,7 @@ def generate_meek_round_explanations(
 
     if quota_reached_not_elected_without_forced:
         audit_parts.append(
-            f"During this iteration, candidate{_plural_s(len(quota_reached))} {quota_reached_str} reached the election quota ({quota:.4f}), but not all could be elected under the election rules."
+            f"During this iteration, candidate{_plural_s(len(quota_reached))} {quota_reached_str} exceeded the election quota ({quota:.4f}), but not all could be elected under the election rules."
         )
         audit_parts.append("")
 
@@ -378,7 +378,7 @@ def generate_meek_round_explanations(
             elected_by_quota_str = _format_candidate_list(elected_by_quota, candidate_name_by_id=names)
             if quota_reached_not_elected:
                 election_sentences.append(
-                    f"Candidate{_plural_s(len(elected_by_quota))} {elected_by_quota_str} {_was_were(len(elected_by_quota))} elected after meeting the election quota ({quota:.4f})."
+                    f"Candidate{_plural_s(len(elected_by_quota))} {elected_by_quota_str} {_was_were(len(elected_by_quota))} elected after exceeding the election quota ({quota:.4f})."
                 )
 
                 if quota_reached_not_elected_without_forced:
@@ -387,7 +387,7 @@ def generate_meek_round_explanations(
                         candidate_name_by_id=names,
                     )
                     election_sentences.append(
-                        f"Candidate{_plural_s(len(quota_reached_not_elected_without_forced))} {quota_not_elected_str} also reached the quota but could not be elected under the election rules."
+                        f"Candidate{_plural_s(len(quota_reached_not_elected_without_forced))} {quota_not_elected_str} also exceeded the quota but could not be elected under the election rules."
                     )
 
                 seat_limited_quota = (
@@ -397,15 +397,15 @@ def generate_meek_round_explanations(
                 )
                 if seat_limited_quota:
                     election_sentences.append(
-                        f"More candidates reached the quota than there were remaining seat{_plural_s(remaining_seats_before_iteration)}, so only {remaining_seats_before_iteration} could be elected this iteration."
+                        f"More candidates exceeded the quota than there were remaining seat{_plural_s(remaining_seats_before_iteration)}, so only {remaining_seats_before_iteration} could be elected this iteration."
                     )
                     if any(str(tb.get("type") or "").strip() == "election_order" for tb in tie_breaks):
                         election_sentences.append(
-                            "When needed, deterministic tie-breaking rules decide which quota-meeting candidates are elected."
+                            "When needed, deterministic tie-breaking rules decide which candidates over the quota are elected."
                         )
             else:
                 election_sentences.append(
-                    f"Candidate{_plural_s(len(elected_by_quota))} {elected_by_quota_str} {_was_were(len(elected_by_quota))} elected after meeting the election quota ({quota:.4f})."
+                    f"Candidate{_plural_s(len(elected_by_quota))} {elected_by_quota_str} {_was_were(len(elected_by_quota))} elected after exceeding the election quota ({quota:.4f})."
                 )
 
             election_sentences.append(
@@ -475,7 +475,7 @@ def generate_meek_round_explanations(
                     excluded_str = _format_candidate_list(excluded_reached_quota, candidate_name_by_id=names)
                     verb = _was_were(len(excluded_reached_quota))
                     paragraph.append(
-                        f"As a result, candidate {excluded_str} could not be elected despite meeting the quota and {verb} removed from further consideration. "
+                        f"As a result, candidate {excluded_str} could not be elected despite exceeding the quota and {verb} removed from further consideration. "
                         "This is rule-based and not a vote comparison."
                     )
                     _append_exclusion_transfer_tail(paragraph, affected_ids=excluded_reached_quota, excluded_str=excluded_str)

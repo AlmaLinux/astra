@@ -279,6 +279,23 @@ class STVTallyTests(TestCase):
         self.assertIn("tied for the lowest vote total", audit_text)
         self.assertNotIn("had the lowest vote total and was eliminated", audit_text)
 
+    def test_tie_explanations_say_what_tied_means(self) -> None:
+        from core.elections_meek import tally_meek
+
+        candidates = [
+            {"id": 1, "name": "A", "tiebreak_uuid": uuid.UUID("00000000-0000-0000-0000-000000000001")},
+            {"id": 2, "name": "B", "tiebreak_uuid": uuid.UUID("00000000-0000-0000-0000-000000000002")},
+        ]
+        ballots = [{"weight": 1, "ranking": [1]}, {"weight": 1, "ranking": [2]}]
+
+        result = tally_meek(ballots=ballots, candidates=candidates, seats=1)
+
+        texts = [str(round_data.get("audit_text") or "") for round_data in result["rounds"]]
+        tie_texts = [text for text in texts if "were tied" in text]
+        self.assertTrue(tie_texts)
+        for tie_text in tie_texts:
+            self.assertIn("within a millionth of a vote", tie_text)
+
     def test_exclusion_group_forces_exclusion_after_election(self) -> None:
         from core.elections_meek import tally_meek
 
@@ -360,7 +377,10 @@ class STVTallyTests(TestCase):
         audit_text = str(first_forced_round.get("audit_text") or "")
         # Narration may omit a separate "reached quota" sentence to avoid redundancy, but
         # must still be clear that a quota threshold was met and why election did not occur.
-        self.assertIn("meeting the quota", audit_text)
+        self.assertIn("exceeding the quota", audit_text)
+        # The order of election can decide who is elected, so the explanation must not call it harmless.
+        self.assertIn("decides who is elected first", audit_text)
+        self.assertNotIn("does not imply a difference in vote totals", audit_text)
         self.assertIn("could not be elected", audit_text)
         self.assertIn('Incompatibles', audit_text)
 
