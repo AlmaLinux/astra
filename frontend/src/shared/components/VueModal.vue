@@ -1,3 +1,9 @@
+<script lang="ts">
+// Open dialogs, oldest first: a dialog opened over another (a notice above a compose form)
+// takes the Escape key alone.
+const openDialogs: symbol[] = [];
+</script>
+
 <script setup lang="ts">
 // Bootstrap modal markup driven by Vue rather than Bootstrap's JS: the caller renders it
 // with v-if and removes it on `close`. Escape, a backdrop click and the header close
@@ -45,9 +51,11 @@ function dismiss(): void {
   }
 }
 
+const dialogKey = Symbol("dialog");
+
 function onKeydown(event: KeyboardEvent): void {
   // Widgets inside the modal (select2, editors) mark the Escape they consumed themselves.
-  if (event.key === "Escape" && !event.defaultPrevented) {
+  if (event.key === "Escape" && !event.defaultPrevented && openDialogs.at(-1) === dialogKey) {
     dismiss();
   }
 }
@@ -83,6 +91,7 @@ function trapTab(event: KeyboardEvent): void {
 
 onMounted(() => {
   window.addEventListener("keydown", onKeydown);
+  openDialogs.push(dialogKey);
   opener = document.activeElement;
   // A caller may already have focused one of its fields (children mount first).
   if (!modalEl.value?.contains(document.activeElement)) {
@@ -91,6 +100,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", onKeydown);
+  openDialogs.splice(openDialogs.indexOf(dialogKey), 1);
   if (opener instanceof HTMLElement && opener.isConnected) {
     opener.focus();
   }

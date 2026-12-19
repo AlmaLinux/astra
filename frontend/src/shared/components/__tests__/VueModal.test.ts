@@ -125,6 +125,20 @@ describe("VueModal", () => {
     });
   });
 
+  it("lets Escape close only the topmost of stacked dialogs", async () => {
+    const below = mount(VueModal, { props: { title: "Below" } });
+    const above = mount(VueModal, { props: { title: "Above" } });
+
+    pressEscape();
+    expect(above.emitted("close")).toHaveLength(1);
+    expect(below.emitted("close")).toBeUndefined();
+
+    // Once the top one is gone the one under it answers again.
+    above.unmount();
+    pressEscape();
+    expect(below.emitted("close")).toHaveLength(1);
+  });
+
   it("submits its fields as a form when asked to", async () => {
     const wrapper = mount(VueModal, {
       props: { title: "Title", form: true },
