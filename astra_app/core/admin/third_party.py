@@ -63,14 +63,20 @@ def _override_post_office_email_admin() -> None:
     try:
         from post_office.admin import AttachmentInline
         from post_office.admin import EmailAdmin as PostOfficeEmailAdmin
-        from post_office.models import Email
+        from post_office.models import STATUS, Email
     except ImportError:
         return
 
     _ELECTION_EMAIL_REDACTED = "Hidden: election emails carry voting credentials and ballot receipts."
 
+    @admin.action(description="Requeue selected emails")
+    def requeue(modeladmin, request, queryset):
+        # post_office's action, minus election emails: a stored receipt or credential must not be sent again.
+        queryset.exclude(context__has_key="election_id").update(status=STATUS.queued)
+
     class SafeEmailAdmin(PostOfficeEmailAdmin):
         readonly_fields = [*PostOfficeEmailAdmin.readonly_fields, "recipient_delivery_summary"]
+        actions = [requeue]
 
         @admin.display(description="Subject", ordering="subject")
         def shortened_subject(self, instance):
@@ -104,6 +110,14 @@ def _override_post_office_email_admin() -> None:
         @staticmethod
         def _is_election_email(email: Email) -> bool:
             return bool(email.context) and "election_id" in email.context
+
+        @override
+        def has_change_permission(self, request, obj=None):
+            # The stored body is sent as stored, so a changed `bcc` plus Resend would mail a voter's
+            # receipt or credential. post_office's resend view needs this permission, too.
+            if obj is not None and self._is_election_email(obj):
+                return False
+            return super().has_change_permission(request, obj)
 
         @admin.display(description="Mail Body")
         @override

@@ -1,9 +1,11 @@
 
 import datetime
+from unittest.mock import patch
 
 from django.test import TestCase
 from django.urls import NoReverseMatch, reverse
 from django.utils import timezone
+from post_office.models import STATUS as POST_OFFICE_STATUS
 from post_office.models import Email
 
 from core.elections_services import manifest
@@ -635,6 +637,40 @@ class AdminElectionPrivacyTests(TestCase):
 
         self.assertContains(resp, email.subject)
         self.assertContains(resp, "voter@example.com")
+
+    def test_election_emails_cannot_be_readdressed_resent_or_requeued_in_the_admin(self) -> None:
+        # The stored body is sent as stored: a changed `bcc` plus Resend would mail a voter's receipt or credential.
+        email = self._email(context={"election_id": 7, "username": "voter"})
+        Email.objects.filter(pk=email.pk).update(status=POST_OFFICE_STATUS.failed)
+        change_url = reverse("admin:post_office_email_change", args=[email.pk])
+
+        with patch_freeipa_users(self.admin_user), patch("post_office.models.Email.dispatch") as dispatch:
+            edit = self.client.post(change_url, {"to": "voter@example.com", "bcc": "attacker@example.com"})
+            resend = self.client.post(reverse("admin:resend", args=[email.pk]))
+            requeue = self.client.post(
+                reverse("admin:post_office_email_changelist"),
+                {"action": "requeue", "_selected_action": [str(email.pk)]},
+            )
+
+        self.assertEqual(edit.status_code, 403)
+        self.assertEqual(resend.status_code, 302)
+        self.assertEqual(requeue.status_code, 302)
+        dispatch.assert_not_called()
+        email.refresh_from_db()
+        self.assertEqual((email.bcc, email.status), ([], POST_OFFICE_STATUS.failed))
+
+    def test_other_emails_stay_editable_and_requeueable_in_the_admin(self) -> None:
+        email = self._email(context={"name": "Alice"})
+        Email.objects.filter(pk=email.pk).update(status=POST_OFFICE_STATUS.failed)
+
+        with patch_freeipa_users(self.admin_user):
+            self.client.post(
+                reverse("admin:post_office_email_changelist"),
+                {"action": "requeue", "_selected_action": [str(email.pk)]},
+            )
+
+        email.refresh_from_db()
+        self.assertEqual(email.status, POST_OFFICE_STATUS.queued)
 
     def test_other_emails_keep_their_body_in_the_admin(self) -> None:
         email = self._email(context={"name": "Alice"})
