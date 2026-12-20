@@ -208,29 +208,41 @@ HANDLERS: dict[MailRunKind, MailRunHandler] = {
 }
 
 
+def _render_batch(
+    run: MailRun, rows: Sequence[MailRunRecipient], prepare: PrepareRecipient
+) -> list[tuple[MailRunRecipient, Email]]:
+    """Render each row's email and set the row's new state; the emails are not saved yet.
+
+    Meant to run inside `bulk_run()`, which reads each inline image and layout once per batch
+    instead of once per recipient.
+    """
+    queued: list[tuple[MailRunRecipient, Email]] = []
+    for row in rows:
+        try:
+            # A savepoint, so a database error in one recipient doesn't poison the batch.
+            with transaction.atomic():
+                email = prepare(row)
+        except MailRecipientSkipped:
+            row.state = MailRunRecipient.State.skipped
+            continue
+        except Exception:
+            logger.exception("mail run %s: preparing an email failed", run.pk, extra=current_exception_log_fields())
+            row.state = MailRunRecipient.State.failed
+            continue
+        row.state = MailRunRecipient.State.queued
+        if email is not None:
+            queued.append((row, email))
+    return queued
+
+
 def _deliver_batch(
-    run: MailRun, handler: MailRunHandler, rows: Sequence[MailRunRecipient], prepare: PrepareRecipient
+    run: MailRun,
+    handler: MailRunHandler,
+    rows: Sequence[MailRunRecipient],
+    queued: Sequence[tuple[MailRunRecipient, Email]],
 ) -> None:
     attachments = Attachment.objects.filter(pk__in=run.spec.get("attachment_ids", []))
-    queued: list[tuple[MailRunRecipient, Email]] = []
-    # The memo reads each inline image and layout once per batch instead of once per recipient.
-    with bulk_run():
-        for row in rows:
-            try:
-                # A savepoint, so a database error in one recipient doesn't poison the batch.
-                with transaction.atomic():
-                    email = prepare(row)
-            except MailRecipientSkipped:
-                row.state = MailRunRecipient.State.skipped
-                continue
-            except Exception:
-                logger.exception("mail run %s: preparing an email failed", run.pk, extra=current_exception_log_fields())
-                row.state = MailRunRecipient.State.failed
-                continue
-            row.state = MailRunRecipient.State.queued
-            if email is not None:
-                queued.append((row, email))
-        bulk_save_emails([email for _row, email in queued], attachments=list(attachments))
+    bulk_save_emails([email for _row, email in queued], attachments=list(attachments))
     for row, email in queued:
         row.email = email
     MailRunRecipient.objects.bulk_update(rows, ["state", "email"])
@@ -250,15 +262,33 @@ def _process_batch(run_id: int) -> bool:
     handler = HANDLERS[MailRunKind(unlocked.kind)]
 
     # The per-batch setup (for an election run, the FreeIPA lookups) goes before any lock: the election
-    # row lock stalls every ballot submission. Only the rendering needs the lock, to see a close.
+    # row lock stalls every ballot submission. So does rendering, which reads images from storage; a
+    # credential run renders before the lock too. The lock only has to guarantee that no credential
+    # email is saved after a close scrubbed them, so it re-checks the status and saves.
     preview_rows = list(unlocked.recipients.filter(state=MailRunRecipient.State.pending).order_by("pk")[:MAIL_BATCH_SIZE])
     prepare: PrepareRecipient | None = handler.prepare_batch(unlocked, preview_rows) if preview_rows else None
 
+    # One memo of inline images and layouts for the batch, whichever side of the lock renders it.
+    with bulk_run():
+        rendered = _render_batch(unlocked, preview_rows, prepare) if carries_credentials and prepare else None
+        return _lock_and_deliver(run_id, unlocked.scope, handler, carries_credentials, preview_rows, prepare, rendered)
+
+
+def _lock_and_deliver(
+    run_id: int,
+    run_scope: str,
+    handler: MailRunHandler,
+    carries_credentials: bool,
+    preview_rows: Sequence[MailRunRecipient],
+    prepare: PrepareRecipient | None,
+    rendered: list[tuple[MailRunRecipient, Email]] | None,
+) -> bool:
+    """The locked part of a batch: see a close, save what was rendered, or finish the run."""
     with transaction.atomic():
         # The election lock comes before the run lock, as in close_election: a close that wins the
         # lock is seen here, and one that loses waits until this batch has committed.
         election_status = (
-            Election.objects.select_for_update().values_list("status", flat=True).get(pk=int(unlocked.scope))
+            Election.objects.select_for_update().values_list("status", flat=True).get(pk=int(run_scope))
             if carries_credentials
             else None
         )
@@ -275,9 +305,14 @@ def _process_batch(run_id: int) -> bool:
         rows = list(run.recipients.filter(state=MailRunRecipient.State.pending).order_by("pk")[:MAIL_BATCH_SIZE])
         if rows:
             if [row.pk for row in rows] != [row.pk for row in preview_rows]:
-                # Another pass delivered some of them in between: prepare again, under the lock.
+                if rendered is not None:
+                    # Another pass delivered some of them in between: nothing was saved, the next pass renders again.
+                    return True
+                # Prepare again, under the lock.
                 prepare = handler.prepare_batch(run, rows)
-            _deliver_batch(run, handler, rows, prepare)
+            batch_rows = preview_rows if rendered is not None else rows
+            queued = rendered if rendered is not None else _render_batch(run, rows, prepare)
+            _deliver_batch(run, handler, batch_rows, queued)
             if run.failed_passes:
                 run.failed_passes = 0
                 run.save(update_fields=["failed_passes"])

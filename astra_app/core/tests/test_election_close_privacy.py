@@ -222,6 +222,49 @@ class ElectionClosePrivacyTests(_DraftElectionCase):
         self.assertEqual(locked_when_resolving, [False])
         self.assertEqual(self._credential_emails(), len(VOTER_USERNAMES))
 
+    def test_emails_are_rendered_before_the_election_row_is_locked(self) -> None:
+        # Rendering reads the layout's logo from storage; a slow read must not hold up every ballot submission.
+        self._start(deliver=False)
+        locked_when_rendering: list[bool] = []
+
+        def spy(**kwargs: object):
+            locked_when_rendering.append(
+                any("FOR UPDATE" in q["sql"] and "core_election" in q["sql"] for q in queries.captured_queries)
+            )
+            return send_voting_credential_email(**kwargs)
+
+        with (
+            patch_freeipa_users(*self.users),
+            patch("core.freeipa.user.FreeIPAUser.warm_user_cache"),
+            patch("core.mail_runner.MAIL_BATCH_SIZE", 100),
+            patch("core.mail_runner.send_voting_credential_email", side_effect=spy),
+            CaptureQueriesContext(connection) as queries,
+        ):
+            process_mail_runs()
+
+        self.assertEqual(locked_when_rendering, [False] * len(VOTER_USERNAMES))
+        self.assertEqual(self._credential_emails(), len(VOTER_USERNAMES))
+
+    def test_a_close_that_lands_during_rendering_leaves_no_credential_email_behind(self) -> None:
+        self._start(deliver=False)
+        closed: list[bool] = []
+
+        def close_while_rendering(**kwargs: object):
+            if not closed:
+                closed.append(True)
+                close_election(election=self.election)
+            return send_voting_credential_email(**kwargs)
+
+        with (
+            patch_freeipa_users(*self.users),
+            patch("core.freeipa.user.FreeIPAUser.warm_user_cache"),
+            patch("core.mail_runner.send_voting_credential_email", side_effect=close_while_rendering),
+        ):
+            process_mail_runs()
+
+        self.assertEqual(self._credential_emails(), 0)
+        self.assertIsNotNone(MailRun.objects.get(kind=MailRunKind.election_start).finished_at)
+
     def test_a_close_that_lands_during_the_lookups_stops_the_batch_before_any_credential_is_rendered(self) -> None:
         self._start(deliver=False)
         real_resolve = resolve_election_email_recipients
