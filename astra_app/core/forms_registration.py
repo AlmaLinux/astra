@@ -90,6 +90,7 @@ class ResendRegistrationEmailForm(StyledForm):
 class PasswordSetForm(PasswordConfirmationMixin, StyledForm):
     password_field_name = "password"
     confirm_password_field_name = "password_confirm"
+    password_policy_is_per_user = False
 
     password = make_password_field(
         label="Password",

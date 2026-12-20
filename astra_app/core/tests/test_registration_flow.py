@@ -1274,6 +1274,34 @@ class RegistrationFlowTests(TestCase):
         msgs = [m.message for m in get_messages(activation_post.wsgi_request)]
         self.assertTrue(any("account" in m.lower() and "created" in m.lower() for m in msgs))
 
+    def test_activate_post_rejects_a_password_below_the_freeipa_minimum(self) -> None:
+        cache.clear()
+
+        def pwpolicy_show(o_user: str | None = None) -> dict[str, object]:
+            # A stage user has no policy of its own, so only the global one can be read.
+            if o_user is not None:
+                raise exceptions.NotFound("no such user")
+            return {"result": {"krbpwdminlength": ["8"]}}
+
+        ipa_client = SimpleNamespace(
+            stageuser_show=lambda *args, **kwargs: {"result": {"uid": ["alice"], "mail": ["alice@example.com"]}},
+            stageuser_activate=Mock(),
+            user_mod=Mock(),
+            pwpolicy_show=Mock(side_effect=pwpolicy_show),
+        )
+        token = make_registration_activation_token({"u": "alice", "e": "alice@example.com"})
+
+        with patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=ipa_client):
+            response = Client().post(
+                f'{reverse("api-register-activate")}?token={token}',
+                data={"password": "Sh0rt!7", "password_confirm": "Sh0rt!7"},
+            )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("password", response.json()["errors"])
+        ipa_client.stageuser_activate.assert_not_called()
+        ipa_client.user_mod.assert_not_called()
+
     def test_activate_post_stage_lookup_unauthorized_answers_with_temporary_verification_message(self) -> None:
         client = Client()
         activation_token = make_registration_activation_token({"u": "alice", "e": "alice@example.com"})

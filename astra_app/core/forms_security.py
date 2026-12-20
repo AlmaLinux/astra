@@ -105,6 +105,9 @@ class PasswordConfirmationMixin(forms.Form):
     password_field_name: str = "new_password"
     confirm_password_field_name: str = "confirm_new_password"
     password_mismatch_error_message: str = "Passwords must match"
+    # False for accounts FreeIPA cannot look up yet (stage users): their per-user policy
+    # lookup always fails, so the global policy is the one that will apply on activation.
+    password_policy_is_per_user: bool = True
 
     def __init__(self, *args: Any, password_user: User | None = None, **kwargs: Any) -> None:
         """`password_user` is an unsaved `User` carrying the account's identity for the similarity validator.
@@ -118,7 +121,7 @@ class PasswordConfirmationMixin(forms.Form):
             self,
             self.password_field_name,
             self.confirm_password_field_name,
-            username=password_user.username if password_user else None,
+            username=password_user.username if password_user and self.password_policy_is_per_user else None,
         )
     @override
     def clean(self) -> dict[str, object]:
