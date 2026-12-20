@@ -98,6 +98,20 @@ def _send_mail_credentials_result(*, request: HttpRequest, election: Election, d
     subject_template = normalize_str(data.get("subject_template")) or None
     html_template = normalize_str(data.get("html_template")) or None
     text_template = normalize_str(data.get("text_template")) or None
+    # The compose box is the voting email's content, so it is held to the same rule as the editor.
+    if (subject_template or html_template or text_template) and not emails.email_edit_allowed(
+        request.user,
+        election,
+        template_id=None,
+        subject=subject_template or "",
+        html_content=html_template or "",
+        text_content=text_template or "",
+    ):
+        return ElectionCredentialResendResult(
+            success=False,
+            status_code=403,
+            message="Writing a custom voting email needs the system email template permission.",
+        )
     try:
         validate_election_email_html(html_template or "")
     except ValueError as exc:

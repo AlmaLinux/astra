@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from email.mime.image import MIMEImage
+from html.parser import HTMLParser
 from typing import Literal, override
 from urllib.parse import urlsplit
 
@@ -213,6 +214,8 @@ class _MissingInlineImage(_UnusableInlineImage):
 class _InlineImageSend:
     strict: bool
     template_name: str
+    # Render `cid:` without attaching anything, for checking what an email would fetch.
+    validate_only: bool = False
 
 
 # Set by queue_composed_email while it renders; None (previews, save validation) means the tag
@@ -237,6 +240,8 @@ class _InlineImageNode(Node):
                 raise _UnusableInlineImage(f"inline_image only embeds images under {MAIL_IMAGES_DIR}/: {self.arg}")
             if send is None:
                 return self.arg if "://" in self.arg else default_storage.url(key)
+            if send.validate_only:
+                return "cid:validation"
             return _attach_inline_image(context, key)
         except _MissingInlineImage:
             if send is None or send.strict:
@@ -280,6 +285,16 @@ def bulk_run() -> Iterator[None]:
     Nothing outlives the block, so edits made after a run starts apply to the next run.
     """
     token = _bulk_run.set(_BulkRun())
+    try:
+        yield
+    finally:
+        _bulk_run.reset(token)
+
+
+@contextmanager
+def candidate_layout(html_content: str) -> Iterator[None]:
+    """Render emails that extend the shared layout with `html_content` as the layout, before it is saved."""
+    token = _bulk_run.set(_BulkRun(layouts={EMAIL_LAYOUT_TEMPLATE_NAME: html_content}))
     try:
         yield
     finally:
@@ -761,16 +776,75 @@ def validate_email_template_sources(*, name: str, subject: str, html_content: st
         raise ValueError(f"Template error: {exc}") from exc
 
 
-# Anything a mail client fetches on its own. Only `{% inline_image %}` (an attached image) is safe.
-_AUTO_FETCHED_TAG_PATTERN = re.compile(r"<\s*(?:link|iframe|script|object|embed|video|audio|source|meta|base)\b", re.I)
-_AUTO_FETCHED_URL_PATTERN = re.compile(
-    r"""(?:\b(?:src|srcset|background|poster)\s*=|\burl\(|@import\b)\s*(?!["']?\s*\{%-?\s*inline_image\b)""", re.I
+# Tags and attributes a mail client fetches on its own; only an attached image (`cid:`) is safe.
+_AUTO_FETCHED_TAGS = frozenset({"link", "iframe", "script", "object", "embed", "video", "audio", "source", "meta", "base"})
+_AUTO_FETCHED_ATTRIBUTES = frozenset(
+    {"src", "srcset", "background", "poster", "data", "action", "formaction", "ping", "xlink:href", "longdesc"}
 )
-# Values that identify a voter: placed in a tag attribute they build a link carrying them away.
-_IDENTIFYING_VARIABLES = ("credential_public_id", "username", "email")
-_IDENTIFYING_ATTRIBUTE_PATTERN = re.compile(
-    rf"<[^>]*\{{\{{[^}}]*\b(?:{'|'.join(_IDENTIFYING_VARIABLES)})\b", re.I
+_CSS_FETCH_PATTERN = re.compile(r"url\(|@import\b", re.I)
+
+# What differs per recipient. Rendered with two sets of values, so a template that transforms or
+# reassembles one of them (filters, `{% with %}`, comments splitting a name) still shows up as a
+# difference. Each value is one character repeated, and the sets share no character, so no
+# filter output (upper, slice, cut...) can come out equal for both.
+_VOTER_SPECIFIC_VARIABLES = (
+    "username",
+    "first_name",
+    "last_name",
+    "full_name",
+    "email",
+    "credential_public_id",
+    "vote_url_with_credential_fragment",
+    "ballot_hash",
 )
+_VOTE_LINK_VARIABLE = "vote_url_with_credential_fragment"
+
+
+def _voter_values(first_character: str) -> dict[str, str]:
+    return {
+        name: chr(ord(first_character) + index) * 24 for index, name in enumerate(_VOTER_SPECIFIC_VARIABLES)
+    }
+
+
+class _ElementCollector(HTMLParser):
+    """The tags (with attributes) and `<style>` text of rendered HTML."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.elements: list[tuple[str, tuple[tuple[str, str], ...]]] = []
+        self.style_text = ""
+        self._in_style = False
+
+    @override
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.elements.append((tag, tuple((name, value or "") for name, value in attrs)))
+        self._in_style = tag == "style"
+
+    @override
+    def handle_endtag(self, tag: str) -> None:
+        self._in_style = False
+
+    @override
+    def handle_data(self, data: str) -> None:
+        if self._in_style:
+            self.style_text += data
+
+
+def _render_election_email_html(html_content: str, voter_values: Mapping[str, str]) -> _ElementCollector:
+    """Render `html_content` as the voter with `voter_values` would receive it, and parse the result."""
+
+    # `{% inline_image %}` renders `cid:` here, as in a send, not the image's storage URL as in a preview.
+    token = _inline_image_send.set(_InlineImageSend(strict=True, template_name="", validate_only=True))
+    try:
+        rendered = render_templated_email_preview(
+            subject="", html_content=html_content, text_content="", context=voter_values
+        )["html"]
+    finally:
+        _inline_image_send.reset(token)
+    collector = _ElementCollector()
+    collector.feed(rendered)
+    collector.close()
+    return collector
 
 
 def validate_election_email_html(html_content: str) -> None:
@@ -778,18 +852,50 @@ def validate_election_email_html(html_content: str) -> None:
 
     A remote image, stylesheet or link carrying the voter's username or credential reports who has
     not voted yet (and, with the credential, which ballot is theirs once the election is closed).
-    The body may still show those values as text.
+    The body may still show those values as text, and may link to the voter's own vote page.
+
+    This checks what is sent, not the source: the template is rendered for two different voters
+    and the resulting HTML must fetch nothing remote and hold the same attributes for both, except
+    the vote link as the whole `href` of an `<a>`. The layout the email extends is part of the render.
     """
 
-    if (
-        _AUTO_FETCHED_TAG_PATTERN.search(html_content)
-        or _AUTO_FETCHED_URL_PATTERN.search(html_content)
-        or _IDENTIFYING_ATTRIBUTE_PATTERN.search(html_content)
-    ):
+    first_values, second_values = _voter_values("a"), _voter_values("0")
+    first = _render_election_email_html(html_content, first_values)
+    second = _render_election_email_html(html_content, second_values)
+    vote_links = (first_values[_VOTE_LINK_VARIABLE], second_values[_VOTE_LINK_VARIABLE])
+
+    if not _same_and_fetches_nothing(first, second, vote_links):
         raise ValueError(
             "Election emails cannot load remote resources or put the voter's username, email or credential "
             "in a tag attribute: that could report who has opened the email. Use {% inline_image %} for images."
         )
+
+
+def _same_and_fetches_nothing(
+    first: _ElementCollector, second: _ElementCollector, vote_links: tuple[str, str]
+) -> bool:
+    """Whether two renderings hold the same tags and attributes and fetch nothing but attached images."""
+    if (
+        first.style_text != second.style_text
+        or _CSS_FETCH_PATTERN.search(first.style_text)
+        or [(tag, [name for name, _ in attrs]) for tag, attrs in first.elements]
+        != [(tag, [name for name, _ in attrs]) for tag, attrs in second.elements]
+    ):
+        return False
+
+    for (tag, attrs), (_, second_attrs) in zip(first.elements, second.elements, strict=True):
+        if tag in _AUTO_FETCHED_TAGS:
+            return False
+        for (name, value), (_, second_value) in zip(attrs, second_attrs, strict=True):
+            if name in _AUTO_FETCHED_ATTRIBUTES or (name == "href" and tag != "a"):
+                allowed = value.startswith("cid:") and value == second_value
+            elif name == "style" and _CSS_FETCH_PATTERN.search(value):
+                allowed = False
+            else:
+                allowed = value == second_value or (tag == "a" and name == "href" and (value, second_value) == vote_links)
+            if not allowed:
+                return False
+    return True
 
 
 def render_templated_email_preview(*, subject: str, html_content: str, text_content: str, context: Mapping[str, object]) -> dict[str, str]:

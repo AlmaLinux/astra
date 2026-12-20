@@ -2,6 +2,7 @@ import difflib
 from typing import Any, override
 
 from django import forms
+from django.conf import settings
 from django.contrib.admin.models import ADDITION, CHANGE, DELETION, LogEntry
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -15,6 +16,7 @@ from post_office.models import EmailTemplate
 from core.form_payloads import form_errors_response, form_payload
 from core.forms_base import StyledForm
 from core.middleware_admin_log import get_or_create_shadow_user_id
+from core.models import Election
 from core.permissions import (
     ASTRA_ADD_ELECTION,
     ASTRA_ADD_SEND_MAIL,
@@ -25,11 +27,14 @@ from core.permissions import (
 )
 from core.templated_email import (
     EMAIL_LAYOUT_CHILD_HTML,
+    EMAIL_LAYOUT_TEMPLATE_NAME,
+    candidate_layout,
     configured_email_template_names,
     locked_email_template_names,
     placeholder_context_from_sources,
     render_templated_email_preview,
     render_templated_email_preview_response,
+    validate_election_email_html,
     validate_email_subject,
     validate_email_template_sources,
 )
@@ -103,6 +108,12 @@ def _audit_template_change(
     LogEntry.objects.log_actions(user_id, [template], action_flag, message)
 
 
+# Sent to every voter, and what an election's email falls back to.
+_ELECTION_EMAIL_TEMPLATE_NAMES = frozenset(
+    {settings.ELECTION_VOTING_CREDENTIAL_EMAIL_TEMPLATE_NAME, settings.ELECTION_VOTE_RECEIPT_EMAIL_TEMPLATE_NAME}
+)
+
+
 class EmailTemplateManageForm(StyledForm):
     name = forms.CharField(required=True, widget=forms.TextInput(attrs={"class": "form-control"}))
     description = forms.CharField(
@@ -138,9 +149,40 @@ class EmailTemplateManageForm(StyledForm):
                 html_content=cleaned_data["html_content"],
                 text_content=cleaned_data["text_content"],
             )
+            # Every voter is sent these, and an election's email falls back to them.
+            if cleaned_data["name"] in _ELECTION_EMAIL_TEMPLATE_NAMES:
+                validate_election_email_html(cleaned_data["html_content"])
         except ValueError as exc:
             raise ValidationError(str(exc)) from exc
+        if cleaned_data["name"] == EMAIL_LAYOUT_TEMPLATE_NAME:
+            self._validate_election_emails_under_layout(cleaned_data["html_content"])
         return cleaned_data
+
+    @staticmethod
+    def _validate_election_emails_under_layout(layout_html: str) -> None:
+        """Refuse a layout that would make an election email report who has opened it.
+
+        Election emails extend the layout, and were checked only against the layout they had when saved
+        or started: a layout edited afterwards would reach every voter.
+        """
+        extending = [
+            (f'the "{name}" template', html)
+            for name, html in EmailTemplate.objects.filter(name__in=_ELECTION_EMAIL_TEMPLATE_NAMES).values_list(
+                "name", "html_content"
+            )
+        ]
+        extending += [
+            (f'the email of the "{name}" election', html)
+            for name, html in Election.objects.filter(voting_email_html__icontains="extends").values_list(
+                "name", "voting_email_html"
+            )
+        ]
+        with candidate_layout(layout_html):
+            for label, html in extending:
+                try:
+                    validate_election_email_html(html)
+                except ValueError as exc:
+                    raise ValidationError(f"This layout would break {label}: {exc}") from exc
 
 
 @json_get_only

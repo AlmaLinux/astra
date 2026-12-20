@@ -14,6 +14,7 @@ from post_office.models import EmailTemplate
 from core import elections_eligibility
 from core.election_nominators import nominator_payloads
 from core.elections_eligibility import ElectionEligibilityError
+from core.elections_services import emails
 from core.form_payloads import form_errors
 from core.forms_elections import (
     EXCLUSION_GROUP_CAP_ERROR,
@@ -31,7 +32,6 @@ from core.models import (
 )
 from core.permissions import (
     ASTRA_ADD_ELECTION,
-    ASTRA_CHANGE_SYSTEM_EMAIL_TEMPLATE,
     json_permission_required,
     page_permission_required_any,
 )
@@ -216,34 +216,6 @@ def _add_eligibility_errors(election: Election, candidate_forms: list[BaseForm])
     return ok
 
 
-def _email_edit_allowed(user: object, election: Election | None, email_form: ElectionVotingEmailForm) -> bool:
-    """Whether `user` may save the voting email as posted.
-
-    The email renders each voter's credential, so writing its content needs the system email
-    template permission. Without it the editor may still save what is already stored: the
-    draft's saved email, the selected template's content, or nothing.
-    """
-    if user.has_perm(ASTRA_CHANGE_SYSTEM_EMAIL_TEMPLATE):
-        return True
-
-    template_id = email_form.cleaned_data["email_template_id"]
-    templates = (
-        EmailTemplate.objects.filter(pk=template_id)
-        if template_id
-        else EmailTemplate.objects.filter(name=settings.ELECTION_VOTING_CREDENTIAL_EMAIL_TEMPLATE_NAME)
-    )
-    stored = [("", "", ""), *((t.subject or "", t.html_content or "", t.content or "") for t in templates)]
-    if election is not None:
-        stored.append((election.voting_email_subject, election.voting_email_html, election.voting_email_text))
-
-    # Browsers fold textarea newlines to CRLF, and the form strips the ends.
-    def normalized(parts: tuple[str, str, str]) -> tuple[str, ...]:
-        return tuple(part.replace("\r\n", "\n").strip() for part in parts)
-
-    posted = tuple(email_form.cleaned_data[field] for field in ("subject", "html_content", "text_content"))
-    return normalized(posted) in {normalized(parts) for parts in stored}
-
-
 def _apply_email(election: Election, email_form: ElectionVotingEmailForm) -> None:
     template_id = email_form.cleaned_data["email_template_id"]
     election.voting_email_template = EmailTemplate.objects.filter(pk=template_id).first() if template_id else None
@@ -321,7 +293,14 @@ def election_save_draft_api(request: HttpRequest, election_id: int) -> JsonRespo
     # Saving an existing draft may keep its previously saved email (the operator's answer when
     # they changed the template selection); only a save that writes the posted email is gated.
     writes_email = election is None or request.POST.get("email_save_mode") != "keep_existing"
-    if email_valid and writes_email and not _email_edit_allowed(request.user, election, email_form):
+    if email_valid and writes_email and not emails.email_edit_allowed(
+        request.user,
+        election,
+        template_id=email_form.cleaned_data["email_template_id"],
+        subject=email_form.cleaned_data["subject"],
+        html_content=email_form.cleaned_data["html_content"],
+        text_content=email_form.cleaned_data["text_content"],
+    ):
         return json_error(
             "Writing a custom voting email needs the system email template permission.", status=403
         )

@@ -1,0 +1,53 @@
+from django.test import TestCase
+from post_office.models import EmailTemplate
+
+from core.templated_email import EMAIL_LAYOUT_TEMPLATE_NAME, validate_election_email_html
+
+# Each renders to something a mail client fetches or follows with a voter's identity in it.
+TRACKING_HTML = (
+    '<img src="https://x/t.png?u={{ username }}">',
+    '<img s{# #}rc="https://x/t.png?u={% firstof username %}">',
+    '{% with a="src" u=username %}<img {{ a }}="https://x/p?u={{ u }}">{% endwith %}',
+    '{% with u=username c=credential_public_id %}<img s{{ "" }}rc="https://x/p?u={{ u }}&c={{ c }}">{% endwith %}',
+    '<svg><image href="https://x/{% firstof username %}"/></svg>',
+    '<img src="https://x/{{ username|upper }}.png">',
+    '<img src="https://x/{{ username|slice:":3" }}.png">',
+    '<a href="https://x/?v={{ vote_url_with_credential_fragment|urlencode }}">vote</a>',
+    '<a href="https://x/?c={{ credential_public_id }}">vote</a>',
+    '<td title="{{ email }}">x</td>',
+    '<p style="background: url(https://x/x.png)">Hi</p>',
+    "<style>p { background: url(https://x/x.png) }</style>",
+    "<style>@import 'https://x/x.css';</style>",
+    '<link rel="stylesheet" href="https://x/x.css">',
+    '<img src="https://x/static-tracker.png">',
+    "{% if username|length > 3 %}<img src=\"https://x/p.png\">{% endif %}",
+)
+
+ACCEPTABLE_HTML = (
+    "<p>Hello {{ full_name }}, your credential is {{ credential_public_id }}.</p>",
+    '<a href="{{ vote_url_with_credential_fragment }}">Vote</a>',
+    '<a href="{{ vote_url }}">Vote</a> <a href="https://almalinux.org/">almalinux.org</a>',
+    '<img src="{% inline_image "mail-images/logo.png" %}" alt="logo">',
+    "<style>p { color: red }</style><p>Hi</p>",
+)
+
+
+class ElectionEmailTrackingCheckTests(TestCase):
+    def test_html_that_renders_to_a_remote_fetch_or_a_voter_specific_attribute_is_refused(self) -> None:
+        for html in TRACKING_HTML:
+            with self.subTest(html=html), self.assertRaisesRegex(ValueError, "could report"):
+                validate_election_email_html(html)
+
+    def test_html_that_only_shows_voter_values_as_text_or_links_to_the_vote_page_is_accepted(self) -> None:
+        for html in ACCEPTABLE_HTML:
+            with self.subTest(html=html):
+                validate_election_email_html(html)
+
+    def test_the_layout_an_email_extends_is_checked_too(self) -> None:
+        EmailTemplate.objects.update_or_create(
+            name=EMAIL_LAYOUT_TEMPLATE_NAME,
+            defaults={"html_content": '<img src="https://x/?u={{ username }}">{% block content %}{% endblock %}'},
+        )
+
+        with self.assertRaisesRegex(ValueError, "could report"):
+            validate_election_email_html(f'{{% extends "{EMAIL_LAYOUT_TEMPLATE_NAME}" %}}{{% block content %}}hi{{% endblock %}}')

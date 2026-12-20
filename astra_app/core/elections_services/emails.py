@@ -17,6 +17,7 @@ from core.email_context import (
 from core.freeipa.user import DegradedFreeIPAUser, FreeIPAUser
 from core.logging_extras import current_exception_log_fields
 from core.models import Election, VotingCredential
+from core.permissions import ASTRA_CHANGE_SYSTEM_EMAIL_TEMPLATE
 from core.public_urls import build_public_absolute_url
 from core.templated_email import (
     MailPriority,
@@ -303,3 +304,39 @@ def resolve_election_email_template(*, election: Election) -> tuple[str, str, st
         )
 
     return ("", "", "")
+
+
+def email_edit_allowed(
+    user: object,
+    election: Election | None,
+    *,
+    template_id: int | None,
+    subject: str,
+    html_content: str,
+    text_content: str,
+) -> bool:
+    """Whether `user` may send `election`'s voting email with this content.
+
+    The email renders each voter's credential, so writing its content needs the system email
+    template permission. Without it only what is already stored may go out: nothing, the default
+    credential template, or the election's saved email. A selected template other than the
+    credential template is refused, since any Send Mail holder can create one.
+    """
+    if user.has_perm(ASTRA_CHANGE_SYSTEM_EMAIL_TEMPLATE):
+        return True
+
+    default = EmailTemplate.objects.filter(name=settings.ELECTION_VOTING_CREDENTIAL_EMAIL_TEMPLATE_NAME).first()
+    if template_id and (default is None or default.pk != template_id):
+        return False
+
+    stored = [("", "", "")]
+    if default is not None:
+        stored.append((default.subject or "", default.html_content or "", default.content or ""))
+    if election is not None:
+        stored.append((election.voting_email_subject, election.voting_email_html, election.voting_email_text))
+
+    # Browsers fold textarea newlines to CRLF, and the form strips the ends.
+    def normalized(parts: tuple[str, str, str]) -> tuple[str, ...]:
+        return tuple(part.replace("\r\n", "\n").strip() for part in parts)
+
+    return normalized((subject, html_content, text_content)) in {normalized(parts) for parts in stored}
