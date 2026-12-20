@@ -29,6 +29,28 @@ def _override_post_office_log_admin():
 _override_post_office_log_admin()
 
 
+def _override_post_office_template_admin() -> None:
+    """Make django-post-office's EmailTemplate admin view-only.
+
+    Templates are saved through the editor API, which enforces the system-template permission and
+    the election email checks; the stock admin would skip all of them.
+    """
+
+    try:
+        from post_office.admin import EmailTemplateAdmin as PostOfficeEmailTemplateAdmin
+        from post_office.models import EmailTemplate
+    except ImportError:
+        return
+
+    class ReadOnlyEmailTemplateAdmin(ReadOnlyModelAdmin, PostOfficeEmailTemplateAdmin):
+        pass
+
+    _safe_reregister(EmailTemplate, ReadOnlyEmailTemplateAdmin)
+
+
+_override_post_office_template_admin()
+
+
 def _override_post_office_email_admin() -> None:
     """Make django-post-office Email change view resilient to SMTP issues.
 
