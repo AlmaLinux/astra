@@ -309,6 +309,7 @@ COMMUNITY_CODE_OF_CONDUCT_AGREEMENT_CN = "AlmaLinux Community Code of Conduct"
 _DJANGO_SUBCOMMAND = sys.argv[1] if len(sys.argv) > 1 else ""
 _ALLOW_MISSING_RUNTIME_SECRETS = _DJANGO_SUBCOMMAND in {
     "migrate",
+    "createcachetable",
     "makemigrations",
     "showmigrations",
     "sqlmigrate",

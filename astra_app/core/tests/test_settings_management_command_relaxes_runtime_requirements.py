@@ -15,6 +15,16 @@ class TestSettingsManagementCommandRelaxesRuntimeRequirements(unittest.TestCase)
         return Path(__file__).resolve().parents[2]
 
     def test_migrate_does_not_require_runtime_secrets(self) -> None:
+        self._assert_settings_import_ok(["migrate", "--noinput"])
+
+    def test_createcachetable_does_not_require_the_freeipa_ca_bundle(self) -> None:
+        # The deploy's migration container (docker/migrate.sh) runs createcachetable before migrate and,
+        # unlike the app unit, does not mount the CA bundle file.
+        self._assert_settings_import_ok(
+            ["createcachetable"], {"FREEIPA_CA_BUNDLE": "/nonexistent/ca.crt"}
+        )
+
+    def _assert_settings_import_ok(self, argv: list[str], extra_env: dict[str, str] | None = None) -> None:
         project_dir = self._django_project_dir()
         env = {
             "DEBUG": "0",
@@ -23,6 +33,7 @@ class TestSettingsManagementCommandRelaxesRuntimeRequirements(unittest.TestCase)
             "DATABASE_NAME": "astra",
             "DATABASE_USER": "astra",
             "DATABASE_PASSWORD": "supersecret",
+            **(extra_env or {}),
         }
 
         code = textwrap.dedent(
@@ -31,8 +42,8 @@ class TestSettingsManagementCommandRelaxesRuntimeRequirements(unittest.TestCase)
 
             sys.path.insert(0, {str(project_dir)!r})
 
-            # Simulate `python manage.py migrate`.
-            sys.argv = ["manage.py", "migrate", "--noinput"]
+            # Simulate `python manage.py <command>`.
+            sys.argv = ["manage.py", *{argv!r}]
             import config.settings  # noqa: F401
             print("ok")
             """
