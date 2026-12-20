@@ -190,9 +190,14 @@ class _FailureBudget:
     limit: int
     window_seconds: int
     alert_event: str
+    # FreeIPA counts an account's failures in a window that restarts with each one, so budgets
+    # protecting it must too: a fixed window resets mid-burst and admits a second full budget.
+    sliding: bool = False
 
     def charge(self) -> int:
-        return count_request(scope=self.scope, key_parts=[self.key], window_seconds=self.window_seconds)
+        return count_request(
+            scope=self.scope, key_parts=[self.key], window_seconds=self.window_seconds, sliding=self.sliding
+        )
 
     def refund(self) -> None:
         refund_request(scope=self.scope, key_parts=[self.key])
@@ -249,6 +254,7 @@ def _account_budgets(request: HttpRequest, uid: str) -> list[_FailureBudget]:
             limit=settings.AUTH_RATE_LIMIT_ACCOUNT_FAILURE_LIMIT,
             window_seconds=settings.AUTH_RATE_LIMIT_ACCOUNT_FAILURE_WINDOW_SECONDS,
             alert_event="astra.security.auth.account_budget_exhausted",
+            sliding=True,
         )
         for scope, key in keys
     ]

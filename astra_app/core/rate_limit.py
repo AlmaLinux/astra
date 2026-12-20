@@ -101,8 +101,12 @@ def refund_request(*, scope: str, key_parts: list[str]) -> None:
     ).update(count=F("count") - 1)
 
 
-def count_request(*, scope: str, key_parts: list[str], window_seconds: int) -> int:
-    """Add one hit to the fixed window and return the window's hit count including this one."""
+def count_request(*, scope: str, key_parts: list[str], window_seconds: int, sliding: bool = False) -> int:
+    """Add one hit to the window and return the window's hit count including this one.
+
+    The window is fixed by default. A `sliding` window restarts at every hit, so it only closes
+    after `window_seconds` without one; use it to mirror a counter that behaves that way upstream.
+    """
     now = timezone.now()
     with connection.cursor() as cursor:
         cursor.execute(
@@ -110,11 +114,11 @@ def count_request(*, scope: str, key_parts: list[str], window_seconds: int) -> i
             INSERT INTO {_TABLE} (key, count, window_ends) VALUES (%s, 1, %s)
             ON CONFLICT (key) DO UPDATE SET
                 count = CASE WHEN {_TABLE}.window_ends <= %s THEN 1 ELSE {_TABLE}.count + 1 END,
-                window_ends = CASE WHEN {_TABLE}.window_ends <= %s THEN EXCLUDED.window_ends
+                window_ends = CASE WHEN {_TABLE}.window_ends <= %s OR %s THEN EXCLUDED.window_ends
                                    ELSE {_TABLE}.window_ends END
             RETURNING count
             """,  # noqa: S608 - table name is not user input
-            [_rate_limit_cache_key(scope, key_parts), now + timedelta(seconds=window_seconds), now, now],
+            [_rate_limit_cache_key(scope, key_parts), now + timedelta(seconds=window_seconds), now, now, sliding],
         )
         (count,) = cursor.fetchone()
     return count

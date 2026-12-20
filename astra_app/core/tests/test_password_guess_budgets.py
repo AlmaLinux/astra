@@ -133,6 +133,33 @@ class PasswordGuessBudgetTests(TestCase):
 
         self.assertEqual((still_blocked, reopened), (429, 200))
 
+    def test_failures_straddling_the_window_boundary_still_stay_under_freeipas_lockout(self) -> None:
+        # FreeIPA counts failures in a window that slides with each one, so Astra's must too:
+        # a counter that resets 60s after the first failure admits a full budget again right after.
+        start = timezone.now()
+        reached_freeipa: list[float] = []
+        with patch("core.rate_limit.timezone.now") as now:
+
+            def record_attempt(*args: object, **kwargs: object) -> None:
+                reached_freeipa.append((now.return_value - start).total_seconds())
+                raise exceptions.InvalidSessionPassword("bad", 401)
+
+            with patch("core.freeipa.auth_backend.get_freeipa_client", autospec=True, side_effect=record_attempt):
+                for index, offset in enumerate((0, 59, 61, 62, 63, 64)):
+                    now.return_value = start + timedelta(seconds=offset)
+                    self._login("alice", ip=f"198.51.100.{index + 1}")
+
+                limit = settings.AUTH_RATE_LIMIT_ACCOUNT_FAILURE_LIMIT
+                for first in reached_freeipa:
+                    in_span = [t for t in reached_freeipa if first <= t < first + 60]
+                    self.assertLessEqual(len(in_span), limit, msg=reached_freeipa)
+
+                # A quiet minute after the last failure FreeIPA forgets them, and so does Astra.
+                now.return_value = start + timedelta(seconds=reached_freeipa[-1] + 61)
+                reached_freeipa.clear()
+                self._login("alice", ip="198.51.100.50")
+                self.assertEqual(len(reached_freeipa), 1)
+
     def test_successful_logins_do_not_consume_the_account_budget(self) -> None:
         user_data = {"uid": ["alice"], "krblastpwdchange": [_CURRENT_PASSWORD_CHANGE]}
         with (
