@@ -22,11 +22,6 @@ from core.tests.utils_test_data import (
     record_template_contexts,
 )
 
-IN_MEMORY_STORAGES = {
-    "default": {"BACKEND": "django.core.files.storage.InMemoryStorage"},
-    "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
-}
-
 PAYMENT_DETAILS = "Pay by ACH, Wire\nBank Info: Example Bank\nAccount Number 000111222"
 # Realistic payment details (the ones the dev and E2E stacks print): they make a full-height
 # footer, which is what layout tests need to catch overflow.
@@ -69,10 +64,7 @@ class SponsorshipInvoiceTestMixin:
         payment_file.write(PAYMENT_DETAILS)
         payment_file.close()
         self.addCleanup(Path(payment_file.name).unlink)
-        payment_settings = override_settings(
-            SPONSORSHIP_INVOICE_PAYMENT_DETAILS_FILE=payment_file.name,
-            STORAGES=IN_MEMORY_STORAGES,
-        )
+        payment_settings = override_settings(SPONSORSHIP_INVOICE_PAYMENT_DETAILS_FILE=payment_file.name)
         payment_settings.enable()
         self.addCleanup(payment_settings.disable)
 

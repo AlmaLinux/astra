@@ -3,17 +3,15 @@ from importlib import import_module
 from django.apps import apps
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
-from django.test import TestCase, override_settings
+from django.test import TestCase
 
 from core.models import Organization
-from core.tests.test_sponsorship_invoices import IN_MEMORY_STORAGES
 
 # Run in a normal TestCase: a TransactionTestCase migration test would flush the seeded rows
 # and break later --keepdb runs.
 rename_logos = import_module("core.migrations.0128_organization_logo_keys").rename_logos
 
 
-@override_settings(STORAGES=IN_MEMORY_STORAGES)
 class OrganizationLogoKeyMigrationTests(TestCase):
     def _organization_with_logo(self, name: str, representative: str, *, stored: bool) -> Organization:
         organization = Organization.objects.create(name=name, representative=representative)

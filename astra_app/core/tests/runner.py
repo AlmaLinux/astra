@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 
 import requests
 from django.conf import settings
+from django.test import override_settings
 from django.test.runner import DiscoverRunner
 
 
@@ -53,15 +54,22 @@ def _guarded_send(
 
 
 class FreeIPAGuardRunner(DiscoverRunner):
-    """Test runner that forbids real FreeIPA HTTP calls for the whole run."""
+    """Test runner that forbids real FreeIPA HTTP calls and keeps uploads out of the real bucket."""
+
+    # Without this, tests would write to (and delete from) the bucket the dev stack serves from.
+    _in_memory_storage = override_settings(
+        STORAGES={**settings.STORAGES, "default": {"BACKEND": "django.core.files.storage.InMemoryStorage"}}
+    )
 
     @override
     def setup_test_environment(self, **kwargs: object) -> None:
         super().setup_test_environment(**kwargs)
         requests.adapters.HTTPAdapter.send = _guarded_send  # type: ignore[method-assign]
+        self._in_memory_storage.enable()
 
     @override
     def teardown_test_environment(self, **kwargs: object) -> None:
+        self._in_memory_storage.disable()
         requests.adapters.HTTPAdapter.send = _real_send  # type: ignore[method-assign]
         super().teardown_test_environment(**kwargs)
 

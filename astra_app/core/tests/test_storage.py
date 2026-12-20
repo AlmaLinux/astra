@@ -1,7 +1,6 @@
 from types import SimpleNamespace
 from unittest.mock import PropertyMock, patch
 
-from django.conf import settings
 from django.core.files.base import ContentFile
 from django.core.files.storage import storages
 from django.test import SimpleTestCase
@@ -16,8 +15,8 @@ class ObjectCacheControlTests(SimpleTestCase):
     """Objects overwritten in place under the same URL must make the CDN revalidate."""
 
     def _upload_extra_args(self, key: str) -> dict[str, str]:
-        # Build the configured default backend fresh, so the test covers the STORAGES wiring.
-        storage = storages.create_storage(settings.STORAGES["default"])
+        # The test runner swaps the default storage for an in-memory one, so build the S3 backend explicitly.
+        storage = storages.create_storage({"BACKEND": "core.storage.AstraS3Storage"})
         with patch.object(type(storage), "bucket", new_callable=PropertyMock) as bucket:
             storage.save(key, ContentFile(b"content"))
         return bucket.return_value.Object.return_value.upload_fileobj.call_args.kwargs["ExtraArgs"]

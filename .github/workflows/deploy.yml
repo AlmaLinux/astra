@@ -23,6 +23,17 @@ jobs:
   test:
     runs-on: ubuntu-latest
 
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: astra
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -69,6 +80,23 @@ jobs:
           docker run --rm -v "$PWD:/app" -w /app/astra_app \
             -e DEBUG=1 -e DATABASE_URL=postgres://ci:ci@127.0.0.1:1/ci \
             astra-dev python manage.py makemigrations --check --dry-run --skip-checks
+
+      # The runner refuses real FreeIPA calls and keeps uploads in memory, so the suite needs only Postgres.
+      # The remaining settings mirror docker-compose.yml's web service (some tests depend on them);
+      # the FreeIPA host and S3 endpoint are unroutable on purpose.
+      - name: Backend tests
+        run: |
+          docker run --rm --network host -v "$PWD:/app" -w /app/astra_app \
+            -e DEBUG=1 -e SECRET_KEY=ci-only-secret-key \
+            -e DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/astra \
+            -e EMAIL_URL=smtp://127.0.0.1:1025 -e PUBLIC_BASE_URL=http://localhost:8000 \
+            -e FREEIPA_HOST=ipa.invalid -e FREEIPA_VERIFY_SSL=False \
+            -e FREEIPA_SERVICE_USER=admin -e FREEIPA_SERVICE_PASSWORD=password \
+            -e AWS_STORAGE_BUCKET_NAME=astra-media -e AWS_S3_ENDPOINT_URL=http://127.0.0.1:1 \
+            -e AWS_S3_ADDRESSING_STYLE=path -e AWS_QUERYSTRING_AUTH=False -e AWS_S3_DOMAIN=http://localhost:9000 \
+            -e SELF_SERVICE_ADDRESS_COUNTRY_ATTR=fasstatusnote \
+            -e SPONSORSHIP_INVOICE_PAYMENT_DETAILS_FILE=/app/docker/invoice-payment-details.example.txt \
+            astra-dev python manage.py test --noinput
 
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

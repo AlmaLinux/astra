@@ -8,7 +8,7 @@ from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
-from django.test import TestCase, override_settings
+from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 from post_office.models import Email
@@ -16,11 +16,9 @@ from post_office.models import Email
 from core.freeipa.user import FreeIPAUser
 from core.permissions import ASTRA_ADD_SEND_MAIL
 from core.tests.test_send_mail import _deliver_send_mail_inline
-from core.tests.test_sponsorship_invoices import IN_MEMORY_STORAGES
 from core.tests.utils_test_data import grant_permission, login_as_freeipa, patch_freeipa_users
 
 
-@override_settings(STORAGES=IN_MEMORY_STORAGES)
 class SendMailAttachmentTests(TestCase):
     def setUp(self) -> None:
         super().setUp()

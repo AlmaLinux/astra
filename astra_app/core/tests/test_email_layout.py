@@ -424,6 +424,8 @@ class EmailLayoutMigrationTests(TestCase):
             f"{layout_migration.WRAP_PREFIX}<p>Body</p>{layout_migration.WRAP_SUFFIX}",
         )
 
+    # The migration bakes the storage URL of the logo into the layout; the inline_image tag only accepts bucket URLs.
+    @override_settings(AWS_STORAGE_BUCKET_NAME="astra-media", MEDIA_URL="http://localhost:9000/astra-media/")
     def test_wrapped_template_renders_in_seeded_layout(self) -> None:
         from core.templated_email import EMAIL_LAYOUT_TEMPLATE_NAME, render_templated_email_preview
 
