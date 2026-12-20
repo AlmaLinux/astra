@@ -81,21 +81,16 @@ jobs:
             -e DEBUG=1 -e DATABASE_URL=postgres://ci:ci@127.0.0.1:1/ci \
             astra-dev python manage.py makemigrations --check --dry-run --skip-checks
 
-      # The runner refuses real FreeIPA calls and keeps uploads in memory, so the suite needs only Postgres.
-      # The remaining settings mirror docker-compose.yml's web service (some tests depend on them);
-      # the FreeIPA host and S3 endpoint are unroutable on purpose.
+      # The test runner pins the settings the suite depends on, refuses real FreeIPA calls and keeps
+      # uploads in memory, so the suite needs only Postgres plus the settings that have no default.
+      # The FreeIPA host and S3 endpoint are unroutable on purpose.
       - name: Backend tests
         run: |
           docker run --rm --network host -v "$PWD:/app" -w /app/astra_app \
-            -e DEBUG=1 -e SECRET_KEY=ci-only-secret-key \
-            -e DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/astra \
-            -e EMAIL_URL=smtp://127.0.0.1:1025 -e PUBLIC_BASE_URL=http://localhost:8000 \
-            -e FREEIPA_HOST=ipa.invalid -e FREEIPA_VERIFY_SSL=False \
-            -e FREEIPA_SERVICE_USER=admin -e FREEIPA_SERVICE_PASSWORD=password \
-            -e AWS_STORAGE_BUCKET_NAME=astra-media -e AWS_S3_ENDPOINT_URL=http://127.0.0.1:1 \
-            -e AWS_S3_ADDRESSING_STYLE=path -e AWS_QUERYSTRING_AUTH=False -e AWS_S3_DOMAIN=http://localhost:9000 \
-            -e SELF_SERVICE_ADDRESS_COUNTRY_ATTR=fasstatusnote \
-            -e SPONSORSHIP_INVOICE_PAYMENT_DETAILS_FILE=/app/docker/invoice-payment-details.example.txt \
+            -e DEBUG=1 -e DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/astra \
+            -e FREEIPA_HOST=ipa.invalid -e FREEIPA_SERVICE_PASSWORD=ci \
+            -e AWS_STORAGE_BUCKET_NAME=ci -e AWS_S3_DOMAIN=http://localhost:9000 \
+            -e AWS_S3_ENDPOINT_URL=http://127.0.0.1:1 \
             astra-dev python manage.py test --noinput
 
       - name: Set up Node

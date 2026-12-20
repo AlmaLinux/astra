@@ -1,6 +1,7 @@
 import inspect
 import json
 import unittest
+from pathlib import Path
 from typing import override
 from urllib.parse import urlsplit
 
@@ -56,20 +57,26 @@ def _guarded_send(
 class FreeIPAGuardRunner(DiscoverRunner):
     """Test runner that forbids real FreeIPA HTTP calls and keeps uploads out of the real bucket."""
 
-    # Without this, tests would write to (and delete from) the bucket the dev stack serves from.
-    _in_memory_storage = override_settings(
-        STORAGES={**settings.STORAGES, "default": {"BACKEND": "django.core.files.storage.InMemoryStorage"}}
+    # Settings the suite relies on, so a test's outcome never depends on the environment it runs in.
+    # Storage is in memory: otherwise tests would write to (and delete from) the dev stack's bucket.
+    _pinned_settings = override_settings(
+        STORAGES={**settings.STORAGES, "default": {"BACKEND": "django.core.files.storage.InMemoryStorage"}},
+        AWS_STORAGE_BUCKET_NAME="astra-media",
+        SELF_SERVICE_ADDRESS_COUNTRY_ATTR="fasstatusnote",
+        SPONSORSHIP_INVOICE_PAYMENT_DETAILS_FILE=str(
+            Path(settings.BASE_DIR).parent / "docker/invoice-payment-details.example.txt"
+        ),
     )
 
     @override
     def setup_test_environment(self, **kwargs: object) -> None:
         super().setup_test_environment(**kwargs)
         requests.adapters.HTTPAdapter.send = _guarded_send  # type: ignore[method-assign]
-        self._in_memory_storage.enable()
+        self._pinned_settings.enable()
 
     @override
     def teardown_test_environment(self, **kwargs: object) -> None:
-        self._in_memory_storage.disable()
+        self._pinned_settings.disable()
         requests.adapters.HTTPAdapter.send = _real_send  # type: ignore[method-assign]
         super().teardown_test_environment(**kwargs)
 
