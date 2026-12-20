@@ -4,13 +4,16 @@ from unittest.mock import patch
 from django.test import TestCase
 
 from core.freeipa.group import FreeIPAGroup
-from core.tests.utils_test_data import login_as_live_freeipa
+from core.tests.utils_test_data import login_as_freeipa, make_freeipa_user, patch_freeipa_users
 
 
 class GroupDetailInfoRowsHiddenTests(TestCase):
-    def test_group_detail_hides_empty_info_rows(self) -> None:
-        login_as_live_freeipa(self.client, "admin")
+    def setUp(self) -> None:
+        super().setUp()
+        self.enterContext(patch_freeipa_users(make_freeipa_user("admin")))
+        login_as_freeipa(self.client, "admin")
 
+    def test_group_detail_hides_empty_info_rows(self) -> None:
         group = FreeIPAGroup(
             "parent",
             {

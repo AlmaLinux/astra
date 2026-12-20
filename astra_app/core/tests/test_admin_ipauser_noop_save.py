@@ -80,6 +80,9 @@ class AdminIPAUserNoOpSaveTests(TestCase):
         with (
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[SimpleNamespace(cn="admins")]),
             patch_freeipa_users(freeipa_user),
+            patch("core.freeipa.user.FreeIPAUser.otp_tokens", return_value=[]),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[freeipa_user]),
+            patch("core.freeipa.agreement.FreeIPAFASAgreement.all", return_value=[]),
             patch("core.freeipa.user.FreeIPAUser.save") as save,
         ):
             resp = self.client.post(

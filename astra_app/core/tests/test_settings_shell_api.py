@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from typing import override
 from unittest.mock import patch
 
 from django.test import TestCase, override_settings
@@ -10,6 +11,15 @@ from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 
 
 class SettingsShellApiTests(TestCase):
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        # The settings payload asks FreeIPA for the OTP tokens and the password policy; neither is under test here.
+        self.otp_tokens = self.enterContext(
+            patch("core.freeipa.user.FreeIPAUser.otp_tokens", autospec=True, return_value=[])
+        )
+        self.enterContext(patch("core.forms_security.password_min_length", autospec=True, return_value=None))
+
     def _fake_user(self) -> FreeIPAUser:
         return FreeIPAUser(
             "alice",
@@ -29,7 +39,6 @@ class SettingsShellApiTests(TestCase):
         with (
             patch_freeipa_users(self._fake_user()),
             patch("core.views_settings.shell.has_enabled_agreements", autospec=True, return_value=False),
-            patch("core.freeipa.user.FreeIPAUser.otp_tokens", autospec=True, return_value=[]),
         ):
             page_response = self.client.get(f'{reverse("settings")}?tab=security')
             api_response = self.client.get(f'{reverse("api-settings-detail")}?tab=security')
@@ -136,7 +145,8 @@ class SettingsShellApiTests(TestCase):
     def test_settings_detail_api_rejects_non_get(self) -> None:
         login_as_freeipa(self.client, "alice")
 
-        response = self.client.post(reverse("api-settings-detail"))
+        with patch_freeipa_users(self._fake_user()):
+            response = self.client.post(reverse("api-settings-detail"))
 
         self.assertEqual(response.status_code, 405)
         self.assertJSONEqual(response.content, {"ok": False, "error": "Method not allowed."})
@@ -148,7 +158,6 @@ class SettingsShellApiTests(TestCase):
         with (
             patch_freeipa_users(self._fake_user()),
             patch("core.views_settings.shell.has_enabled_agreements", autospec=True, return_value=False),
-            patch("core.freeipa.user.FreeIPAUser.otp_tokens", autospec=True, return_value=[]),
             patch("core.views_settings.shell.render", autospec=True, side_effect=AssertionError("render should not be called")),
         ):
             response = self.client.get(f'{reverse("api-settings-detail")}?tab=security')
@@ -167,10 +176,11 @@ class SettingsShellApiTests(TestCase):
             {"ipatokenuniqueid": ["tok-c"]},
         ]
 
+        self.otp_tokens.return_value = raw_tokens
+
         with (
             patch_freeipa_users(self._fake_user()),
             patch("core.views_settings.shell.has_enabled_agreements", autospec=True, return_value=False),
-            patch("core.freeipa.user.FreeIPAUser.otp_tokens", autospec=True, return_value=raw_tokens) as otp_tokens,
         ):
             response = self.client.get(f'{reverse("api-settings-detail")}?tab=security')
 
@@ -186,17 +196,15 @@ class SettingsShellApiTests(TestCase):
                 {"description": "Phone", "unique_id": "tok-b", "disabled": False},
             ],
         )
-        otp_tokens.assert_called_once_with("alice")
+        self.otp_tokens.assert_called_once_with("alice")
 
     def test_settings_detail_security_survives_otp_lookup_failure(self) -> None:
         login_as_freeipa(self.client, "alice")
+        self.otp_tokens.side_effect = RuntimeError("otp api down")
 
         with (
             patch_freeipa_users(self._fake_user()),
             patch("core.views_settings.shell.has_enabled_agreements", autospec=True, return_value=False),
-            patch(
-                "core.freeipa.user.FreeIPAUser.otp_tokens", autospec=True, side_effect=RuntimeError("otp api down")
-            ),
             self.assertLogs("core.views_settings", "WARNING"),
         ):
             response = self.client.get(f'{reverse("api-settings-detail")}?tab=security')

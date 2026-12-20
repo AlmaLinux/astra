@@ -128,6 +128,7 @@ class SettingsChangeNoticeTests(_SettingsRequestMixin, TestCase):
                 with (
                     _captured_notices() as queued,
                     patch_freeipa_users(fu),
+                    patch("core.forms_security.password_min_length", autospec=True, return_value=None),
                     patch("core.views_settings.password.build_freeipa_client", autospec=True) as build,
                 ):
                     build.return_value.change_password.side_effect = error

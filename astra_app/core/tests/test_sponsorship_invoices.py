@@ -39,6 +39,7 @@ class SponsorshipInvoiceTestMixin:
 
     def setUp(self) -> None:
         super().setUp()
+        self.enterContext(patch("core.freeipa.agreement.FreeIPAFASAgreement.all", return_value=[]))
         ensure_core_categories()
         self.contexts = record_template_contexts(self)
         self.gold, _ = MembershipType.objects.update_or_create(

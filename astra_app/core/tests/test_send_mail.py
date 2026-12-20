@@ -68,6 +68,8 @@ class SendMailTests(TestCase):
             principal_type=FreeIPAPermissionGrant.PrincipalType.group,
         )
         _deliver_send_mail_inline(self)
+        # The page lists the directory for its user picker; tests that care patch their own users.
+        self.enterContext(patch("core.freeipa.user.FreeIPAUser.all", return_value=[]))
 
     def _send_mail_progress(self) -> MailRunProgress:
         progress = mail_runs.read(scope="reviewer", kind=MailRunKind.send_mail)

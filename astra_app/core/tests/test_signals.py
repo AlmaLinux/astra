@@ -2,6 +2,7 @@ import datetime
 import importlib
 from unittest.mock import Mock, patch
 
+from django.conf import settings
 from django.core.management import call_command
 from django.dispatch import Signal
 from django.test import TestCase, override_settings
@@ -10,6 +11,7 @@ from django.utils import timezone
 
 from core.elections_services.ballots import submit_ballot
 from core.elections_services.close_tally import close_election, extend_election_end_datetime, tally_election
+from core.freeipa.group import FreeIPAGroup
 from core.membership_request_workflow import (
     approve_membership_request,
     put_membership_request_on_hold,
@@ -39,6 +41,7 @@ from core.tests.utils_test_data import (
     ensure_email_templates,
     grant_permission,
     login_as_freeipa,
+    patch_election_groups,
     seed_row,
 )
 from core.tokens import election_genesis_chain_hash
@@ -128,6 +131,7 @@ class ElectionSignalTests(TestCase):
         with (
             patch("core.freeipa.user.FreeIPAUser.get") as freeipa_get,
             patch("core.freeipa.user.FreeIPAUser.warm_user_cache"),
+            patch_election_groups(FreeIPAGroup(settings.FREEIPA_ELECTION_COMMITTEE_GROUP, {"member_user": []})),
             patch("core.elections_services.start.timezone.now", return_value=started_at),
             deliver_mail_runs_inline(),
             patch("post_office.models.Email.dispatch"),

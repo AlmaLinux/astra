@@ -27,6 +27,7 @@ from core.tests.utils_test_data import (
     ensure_core_categories,
     grant_permission,
     login_as_freeipa,
+    make_freeipa_user,
     patch_freeipa_users,
     seed_row,
 )
@@ -284,6 +285,16 @@ class ElectionDetailManagerUIStatsTests(TestCase):
     @classmethod
     def setUpTestData(cls) -> None:
         ensure_core_categories()
+
+    def setUp(self) -> None:
+        super().setUp()
+        # Voter grids name their rows through the batched lookup; every voter is a plain account.
+        self.enterContext(
+            patch(
+                "core.freeipa.user.FreeIPAUser.get_many",
+                side_effect=lambda usernames, **_kwargs: {name.lower(): make_freeipa_user(name) for name in usernames},
+            )
+        )
 
     def test_turnout_progress_bars_visible_only_to_managers(self) -> None:
         now = timezone.now()

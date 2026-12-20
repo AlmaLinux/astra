@@ -16,7 +16,13 @@ from core.freeipa.user import FreeIPAUser
 from core.models import AuditLogEntry, Ballot, Candidate, Election
 from core.permissions import ASTRA_ADD_ELECTION
 from core.tests.ballot_chain import compute_chain_hash
-from core.tests.utils_test_data import grant_permission, login_as_freeipa, patch_freeipa_users, seed_row
+from core.tests.utils_test_data import (
+    grant_permission,
+    login_as_freeipa,
+    make_freeipa_user,
+    patch_freeipa_users,
+    seed_row,
+)
 from core.tokens import election_genesis_chain_hash
 from core.views_elections._helpers import _elected_candidate_display
 
@@ -168,7 +174,7 @@ class ElectionAuditLogPageTests(TestCase):
         self.assertEqual(election.status, Election.Status.tallied)
 
         viewer = FreeIPAUser("viewer", {"uid": ["viewer"], "memberof_group": []})
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer):
+        with patch_freeipa_users(viewer, make_freeipa_user("alice"), make_freeipa_user("nominator")):
             page_resp = self.client.get(reverse("election-audit-log", args=[election.id]))
             api_resp = self.client.get(reverse("api-election-audit-log", args=[election.id]), HTTP_ACCEPT="application/json")
             summary_resp = self.client.get(reverse("api-election-audit-summary", args=[election.id]), HTTP_ACCEPT="application/json")
@@ -415,7 +421,7 @@ class ElectionAuditLogPageTests(TestCase):
         self.assertEqual(election.status, Election.Status.tallied)
 
         viewer = FreeIPAUser("viewer", {"uid": ["viewer"], "memberof_group": []})
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer):
+        with patch_freeipa_users(viewer, make_freeipa_user("alice"), make_freeipa_user("nominator")):
             page_resp = self.client.get(reverse("election-audit-log", args=[election.id]))
             api_resp = self.client.get(reverse("api-election-audit-log", args=[election.id]), HTTP_ACCEPT="application/json")
             summary_resp = self.client.get(reverse("api-election-audit-summary", args=[election.id]), HTTP_ACCEPT="application/json")

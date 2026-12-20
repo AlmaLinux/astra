@@ -4,7 +4,7 @@ import datetime
 import io
 import uuid
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, override
 from unittest.mock import patch
 from urllib.parse import urlparse
 
@@ -40,6 +40,14 @@ class AdminImportMembershipsCSVTests(TestCase):
         super().setUpTestData()
         ensure_core_categories()
         ensure_email_templates()
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        # Absent a test's own users: no FAS agreements, an empty directory, and no one found by email.
+        self.enterContext(patch("core.freeipa.agreement.FreeIPAFASAgreement.all", return_value=[]))
+        self.enterContext(patch("core.freeipa.user.FreeIPAUser.all", return_value=[]))
+        self.enterContext(patch("core.freeipa.user.FreeIPAUser.find_usernames_by_email", return_value=[]))
 
     def test_dry_run_does_not_apply_changes(self) -> None:
         ensure_membership_type("individual")

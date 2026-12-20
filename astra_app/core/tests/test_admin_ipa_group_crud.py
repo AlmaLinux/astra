@@ -1,4 +1,5 @@
 
+from typing import override
 from unittest.mock import patch
 
 from django.contrib.admin.models import ADDITION, LogEntry
@@ -11,7 +12,16 @@ from core.freeipa.user import FreeIPAUser
 from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 
 
-class AdminIPAGroupCRUDTests(TestCase):
+class _AdminIPAGroupTestCase(TestCase):
+    """The group admin forms list FAS agreements; serve none instead of asking FreeIPA."""
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.enterContext(patch("core.freeipa.agreement.FreeIPAFASAgreement.all", return_value=[]))
+
+
+class AdminIPAGroupCRUDTests(_AdminIPAGroupTestCase):
     def test_create_group(self) -> None:
         """Test creating a new FreeIPA group via Django admin."""
 
@@ -27,6 +37,7 @@ class AdminIPAGroupCRUDTests(TestCase):
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user),
             patch("core.freeipa.user.FreeIPAUser.all", return_value=all_users),
+            patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
             patch("core.freeipa.group.FreeIPAGroup.create") as mock_create,
             patch("core.freeipa.group.FreeIPAGroup.add_member"),
         ):
@@ -87,6 +98,7 @@ class AdminIPAGroupCRUDTests(TestCase):
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user),
             patch("core.freeipa.user.FreeIPAUser.all", return_value=all_users),
+            patch("core.freeipa.group.FreeIPAGroup.all", return_value=[existing_group]),
             patch("core.freeipa.group.FreeIPAGroup.get", side_effect=_fake_get),
             patch.object(existing_group, "save") as mock_save,
             patch.object(existing_group, "add_member"),
@@ -183,6 +195,7 @@ class AdminIPAGroupCRUDTests(TestCase):
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user),
+            patch("core.freeipa.group.FreeIPAGroup.all", return_value=[target_group]),
             patch("core.freeipa.group.FreeIPAGroup.get", side_effect=_fake_get),
             patch.object(target_group, "delete") as mock_delete,
         ):
@@ -274,6 +287,7 @@ class AdminIPAGroupCRUDTests(TestCase):
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user),
             patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user]),
+            patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
             patch("core.freeipa.group.FreeIPAGroup.create", return_value=created_group),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=created_group),
             patch.object(created_group, "save") as save_mock,
@@ -333,6 +347,7 @@ class AdminIPAGroupCRUDTests(TestCase):
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user),
             patch("core.freeipa.user.FreeIPAUser.all", return_value=all_users),
+            patch("core.freeipa.group.FreeIPAGroup.all", return_value=[existing_group]),
             patch("core.freeipa.group.FreeIPAGroup.get", side_effect=_fake_get),
             patch.object(existing_group, "save"),
             patch("core.freeipa.group.with_freeipa_service_client_retry", side_effect=_fake_retry),
@@ -380,7 +395,7 @@ class AdminIPAGroupCRUDTests(TestCase):
             self.assertFalse(fake_client.group_mod_calls)
 
 
-class AdminIPAGroupEmailsCSVTests(TestCase):
+class AdminIPAGroupEmailsCSVTests(_AdminIPAGroupTestCase):
     def test_change_form_includes_download_emails_button(self) -> None:
         login_as_freeipa(self.client, "alice")
 
@@ -397,6 +412,7 @@ class AdminIPAGroupEmailsCSVTests(TestCase):
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user]),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[group]),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=group),
         ):
@@ -565,7 +581,7 @@ class AdminIPAGroupEmailsCSVTests(TestCase):
             clear_current_viewer_username()
 
 
-class AdminIPAGroupStaleFormTests(TestCase):
+class AdminIPAGroupStaleFormTests(_AdminIPAGroupTestCase):
     """Saving applies only what the admin changed, not the set the form rendered earlier."""
 
     def _post_edit(

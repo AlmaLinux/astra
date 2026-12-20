@@ -11,6 +11,8 @@ from python_freeipa import exceptions
 
 from core.auth_throttle import device_cookie_name, set_device_cookie
 from core.forms_auth import FreeIPAAuthenticationForm
+from core.freeipa.user import FreeIPAUser
+from core.tests.utils_test_data import patch_freeipa_users
 
 _CURRENT_PASSWORD_CHANGE = "20260101000000Z"
 
@@ -156,6 +158,7 @@ class PasswordGuessBudgetTests(TestCase):
         with (
             patch("core.freeipa.auth_backend.get_freeipa_client", autospec=True),
             patch("core.freeipa.user.FreeIPAUser._fetch_full_user", autospec=True, return_value=user_data),
+            patch_freeipa_users(FreeIPAUser("alice", user_data)),
         ):
             response = Client().post(reverse("login"), data={"username": "alice", "password": "pw"})
 
@@ -180,6 +183,7 @@ class PasswordGuessBudgetTests(TestCase):
         new_password = "N3w-Correct-Horse-Battery"
         with (
             patch("core.views_auth.build_freeipa_client", autospec=True) as build_client,
+            patch("core.forms_security.password_min_length", autospec=True, return_value=None),
             _wrong_password() as freeipa_login,
         ):
             build_client.return_value.change_password.side_effect = exceptions.PWChangeInvalidPassword("bad", 400)

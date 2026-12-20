@@ -11,6 +11,11 @@ from python_freeipa import exceptions
 from core.freeipa.agreement import FreeIPAFASAgreement
 
 
+def _no_service_client() -> AbstractContextManager[MagicMock]:
+    """Hand the (mocked) agreement RPCs a stand-in client so none logs in to the real FreeIPA server."""
+    return patch("core.freeipa.agreement.FreeIPAFASAgreement.get_client", return_value=object())
+
+
 def _no_such_agreement() -> AbstractContextManager[MagicMock]:
     """FreeIPA answers every `fasagreement_show` with NotFound; the mock counts the lookups."""
     return patch(
@@ -31,6 +36,7 @@ class AnonymousFreeIPAClientBudgetTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
         cache.clear()
+        self.enterContext(_no_service_client())
 
     def _assert_fourth_distinct_request_is_refused(self, send: Callable[[Client, int], int], freeipa_calls: object) -> None:
         client = Client()
@@ -165,6 +171,7 @@ class AnonymousFreeIPAGlobalCeilingTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
         cache.clear()
+        self.enterContext(_no_service_client())
 
     def test_agreement_pages_are_capped_across_clients(self) -> None:
         with _no_such_agreement() as lookup:
@@ -233,6 +240,7 @@ class AgreementLookupTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
         cache.clear()
+        self.enterContext(_no_service_client())
 
     def test_unknown_agreement_is_a_quiet_404_and_costs_one_freeipa_call(self) -> None:
         with patch(

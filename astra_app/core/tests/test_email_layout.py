@@ -302,6 +302,7 @@ class EmailTemplateSaveValidationTests(TestCase):
         with (
             patch_freeipa_users(self.reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[]),
         ):
             resp = self.client.get(reverse("api-send-mail-detail") + "?type=manual&to=jim@example.com&template=email-layout")
 

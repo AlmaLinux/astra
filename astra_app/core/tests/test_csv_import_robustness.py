@@ -72,7 +72,10 @@ class CsvUploadTests(TestCase):
         dataset.append(["Acme", "Biz", "biz@example.com", "https://acme.example.com", "US", "'+44 20 7946 0000"])
         users = [_admin()]
 
-        with patch("core.organization_csv_import.FreeIPAUser.all", return_value=users):
+        with (
+            patch("core.organization_csv_import.FreeIPAUser.all", return_value=users),
+            patch("core.organization_csv_import.FreeIPAUser.find_usernames_by_email", return_value=[]),
+        ):
             resource = OrganizationCSVImportResource(actor_username="alex")
             resource.before_import(dataset)
             decision = resource._decision_for_row(dataset.dict[0])
@@ -118,7 +121,11 @@ class GeneratedCsvStorageTests(TestCase):
         users = [_admin()]
         text = _MEMBER_HEADER + "Nobody,nobody@example.org,Active Member,2024-01-02,individual,\n"
 
-        with patch("core.freeipa.user.FreeIPAUser.all", return_value=users), patch_freeipa_users(*users):
+        with (
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=users),
+            patch("core.freeipa.user.FreeIPAUser.find_usernames_by_email", return_value=[]),
+            patch_freeipa_users(*users),
+        ):
             preview = self.client.post(
                 reverse("admin:core_membershipcsvimportlink_import"),
                 data={
@@ -202,6 +209,7 @@ class MembershipConfirmFailureTests(TestCase):
             patch("core.freeipa.user.FreeIPAUser.all", return_value=self.users),
             patch_freeipa_users(*self.users),
             patch("core.membership_csv_import.missing_required_agreements_for_user_in_group", return_value=[]),
+            patch("core.membership_request_workflow.missing_required_agreements_for_user_in_group", return_value=[]),
             patch.object(FreeIPAUser, "add_to_group", autospec=True),
             patch("core.membership_csv_import.approve_membership_request", side_effect=approve),
         ):

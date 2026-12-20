@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 from django.test import Client, TestCase
 from django.urls import reverse
 
@@ -37,7 +39,10 @@ class AnonymousAuthApiContractTests(TestCase):
     def test_anonymous_visitors_reach_every_endpoint_without_the_login_wall(self) -> None:
         for _page, api, query in _FLOWS:
             for method in ("get", "post"):
-                with self.subTest(api=api, method=method):
+                with (
+                    self.subTest(api=api, method=method),
+                    patch("core.forms_security.password_min_length", autospec=True, return_value=None),
+                ):
                     response = getattr(self.client, method)(reverse(api) + query, HTTP_ACCEPT="application/json")
 
                     self.assertNotEqual(response.json().get("error"), "Authentication required.")

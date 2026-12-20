@@ -2,14 +2,21 @@
 import datetime
 from unittest.mock import patch
 
+from django.conf import settings
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
+from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
 from core.models import Membership, MembershipType
 from core.permissions import ASTRA_ADD_ELECTION
-from core.tests.utils_test_data import ensure_core_categories, grant_permission, login_as_freeipa
+from core.tests.utils_test_data import (
+    ensure_core_categories,
+    grant_permission,
+    login_as_freeipa,
+    patch_election_groups,
+)
 
 
 @override_settings(ELECTION_ELIGIBILITY_MIN_MEMBERSHIP_AGE_DAYS=90)
@@ -17,6 +24,9 @@ class ElectionEditEligibleUsersSearchTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
         ensure_core_categories()
+        self.enterContext(
+            patch_election_groups(FreeIPAGroup(settings.FREEIPA_ELECTION_COMMITTEE_GROUP, {"member_user": []}))
+        )
 
     def test_create_mode_search_returns_usernames_even_if_freeipa_lookup_fails(self) -> None:
         now = timezone.now()

@@ -10,7 +10,15 @@ from post_office.models import EmailTemplate
 from core.freeipa.user import FreeIPAUser
 from core.models import Candidate, Election, Membership, MembershipType, VotingCredential
 from core.permissions import ASTRA_ADD_ELECTION
-from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories, grant_permission, login_as_freeipa, seed_row
+from core.tests.utils_test_data import (
+    FAR_FUTURE,
+    ensure_core_categories,
+    grant_permission,
+    login_as_freeipa,
+    make_freeipa_user,
+    patch_freeipa_users,
+    seed_row,
+)
 from core.views_send_mail import _CSV_SESSION_KEY
 
 
@@ -69,7 +77,7 @@ class ElectionDetailAdminControlsTests(_CoreCategoriesTestCase):
             },
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer):
+        with patch_freeipa_users(viewer, make_freeipa_user("alice"), make_freeipa_user("nominator")):
             resp = self.client.get(reverse("election-detail", args=[election.id]))
             api_resp = self.client.get(reverse("api-election-detail-page", args=[election.id]))
 
@@ -130,16 +138,9 @@ class ElectionDetailAdminControlsTests(_CoreCategoriesTestCase):
             },
         )
 
-        def _get_user(username: str):
-            if username == "viewer":
-                return viewer
-            if username == "alice":
-                return alice
-            if username == "nominator":
-                return FreeIPAUser("nominator", {"uid": ["nominator"], "displayname": ["Nom"], "memberof_group": []})
-            return None
+        nominator = FreeIPAUser("nominator", {"uid": ["nominator"], "displayname": ["Nom"], "memberof_group": []})
 
-        with patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user):
+        with patch_freeipa_users(viewer, alice, nominator):
             resp = self.client.get(reverse("election-detail", args=[election.id]))
             api_resp = self.client.get(reverse("api-election-detail-eligible-voters", args=[election.id]))
 
@@ -244,17 +245,11 @@ class ElectionDetailAdminControlsTests(_CoreCategoriesTestCase):
             },
         )
 
-        def _get_user(username: str, respect_privacy: bool = True):
-            if username == "viewer":
-                return viewer
-            if username == "alice":
-                return alice
-            if username == "nominator":
-                return FreeIPAUser("nominator", {"uid": ["nominator"], "displayname": ["Nom"], "memberof_group": []})
-            return None
+        nominator = FreeIPAUser("nominator", {"uid": ["nominator"], "displayname": ["Nom"], "memberof_group": []})
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
+            patch_freeipa_users(viewer, alice, nominator),
+            patch("core.freeipa.user.FreeIPAUser.warm_user_cache"),
             patch(
                 "core.views_elections.lifecycle.emails.send_voting_credential_email",
                 autospec=True,

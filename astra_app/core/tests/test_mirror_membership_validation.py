@@ -40,7 +40,13 @@ from core.mirror_membership_validation import (
     schedule_mirror_membership_validation,
 )
 from core.models import MembershipRequest, MembershipType, MirrorMembershipValidation, Note, Organization
-from core.tests.utils_test_data import ensure_core_categories, ensure_email_templates, ensure_membership_type
+from core.tests.utils_test_data import (
+    ensure_core_categories,
+    ensure_email_templates,
+    ensure_membership_type,
+    make_freeipa_user,
+    patch_freeipa_users,
+)
 
 
 class _FakeResponse:
@@ -103,6 +109,7 @@ class MirrorMembershipValidationTests(TestCase):
         self.mattermost_patch = patch("core.mattermost_webhooks.dispatch_mattermost_event", autospec=True)
         self.mattermost_patch.start()
         self.addCleanup(self.mattermost_patch.stop)
+        self.enterContext(patch_freeipa_users(make_freeipa_user("alice", email="alice@example.org")))
 
     def _mirror_responses(
         self,

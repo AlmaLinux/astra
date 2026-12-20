@@ -13,7 +13,13 @@ from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
 from core.models import Election, Membership, MembershipType, Organization
 from core.permissions import ASTRA_ADD_ELECTION
-from core.tests.utils_test_data import ensure_core_categories, grant_permission, login_as_freeipa, login_as_live_freeipa
+from core.tests.utils_test_data import (
+    ensure_core_categories,
+    grant_permission,
+    login_as_freeipa,
+    make_freeipa_user,
+    patch_freeipa_users,
+)
 
 
 class _CoreCategoriesTestCase(TestCase):
@@ -98,6 +104,11 @@ class ElectionCommitteeDisqualificationUnitTests(_CoreCategoriesTestCase):
 
 @override_settings(ELECTION_ELIGIBILITY_MIN_MEMBERSHIP_AGE_DAYS=1)
 class ElectionCommitteeDisqualificationSearchTests(_CoreCategoriesTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        # The search results are named through the batched `get_many` lookup.
+        self.enterContext(patch_freeipa_users(*(make_freeipa_user(name) for name in ("admin", "alice", "bob"))))
+
     def _create_membership(self, *, username: str, now: datetime.datetime) -> None:
         mt, _created = MembershipType.objects.update_or_create(
             code="voter",
@@ -199,7 +210,7 @@ class ElectionCommitteeDisqualificationSearchTests(_CoreCategoriesTestCase):
             status=Election.Status.draft,
         )
 
-        login_as_live_freeipa(self.client, "admin")
+        login_as_freeipa(self.client, "admin")
         grant_permission("admin", ASTRA_ADD_ELECTION)
 
         committee_group = FreeIPAGroup(
@@ -212,7 +223,10 @@ class ElectionCommitteeDisqualificationSearchTests(_CoreCategoriesTestCase):
                 raise FreeIPAMisconfiguredError("Unknown group")
             return committee_group
 
-        with patch("core.elections_eligibility.get_freeipa_group_for_elections", side_effect=_get_group):
+        with (
+            patch("core.elections_eligibility.get_freeipa_group_for_elections", side_effect=_get_group),
+            patch_freeipa_users(make_freeipa_user("admin")),
+        ):
             resp = self.client.get(
                 reverse("api-election-eligible-users-search", args=[election.id]),
                 {"count_only": "1"},

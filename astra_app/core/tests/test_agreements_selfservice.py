@@ -1,6 +1,7 @@
 
 import json
 from types import SimpleNamespace
+from typing import override
 from unittest.mock import patch
 
 from django.http import HttpRequest, HttpResponse
@@ -19,6 +20,13 @@ from core.views_settings.shell import settings_detail_api
 
 
 class AgreementsSelfServiceTests(TestCase):
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        # The settings payload asks FreeIPA for the OTP tokens and the password policy; neither is under test here.
+        self.enterContext(patch("core.freeipa.user.FreeIPAUser.otp_tokens", autospec=True, return_value=[]))
+        self.enterContext(patch("core.forms_security.password_min_length", autospec=True, return_value=None))
+
     def _auth_user(self, username: str = "alice"):
         return SimpleNamespace(is_authenticated=True, get_username=lambda: username)
 
@@ -410,7 +418,7 @@ class AgreementsSelfServiceTests(TestCase):
 
         with patch_freeipa_users(fu):
             with patch("core.views_settings.agreements.has_enabled_agreements", autospec=True, return_value=True):
-                with patch("core.views_settings.shell.list_agreements_for_user", autospec=True, return_value=[]):
+                with patch("core.freeipa.agreement.FreeIPAFASAgreement.all", autospec=True, return_value=[agreement]):
                     with patch("core.freeipa.agreement.FreeIPAFASAgreement.get", autospec=True, return_value=agreement):
                         with patch.object(agreement, "add_user", autospec=True) as mocked_add:
                             resp = settings_agreement_sign_api(request)

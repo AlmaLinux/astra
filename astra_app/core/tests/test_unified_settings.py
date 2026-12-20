@@ -1,5 +1,6 @@
 import json
 from types import SimpleNamespace
+from typing import override
 from unittest.mock import patch
 
 from django.test import RequestFactory, TestCase
@@ -7,6 +8,13 @@ from django.urls import reverse
 
 
 class UnifiedSettingsTests(TestCase):
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        # The settings payload asks FreeIPA for the OTP tokens and the password policy; neither is under test here.
+        self.enterContext(patch("core.freeipa.user.FreeIPAUser.otp_tokens", autospec=True, return_value=[]))
+        self.enterContext(patch("core.forms_security.password_min_length", autospec=True, return_value=None))
+
     def _auth_user(self, username: str = "alice"):
         return SimpleNamespace(is_authenticated=True, get_username=lambda: username, email=f"{username}@example.org")
 

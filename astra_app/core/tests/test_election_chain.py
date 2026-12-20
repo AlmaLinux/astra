@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import IntegrityError, transaction
@@ -20,6 +21,7 @@ from core.elections_services import close_tally, exports
 from core.elections_services.ballots import submit_ballot
 from core.elections_services.start import ElectionStartOpenResult, election_start_preview, open_election_for_start
 from core.elections_timestamping import get_public_payload
+from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
 from core.models import (
     AuditLogEntry,
@@ -37,6 +39,7 @@ from core.tests.utils_test_data import (
     FAR_FUTURE,
     deliver_mail_runs_inline,
     ensure_core_categories,
+    patch_election_groups,
     patch_freeipa_users,
     seed_row,
 )
@@ -50,6 +53,9 @@ class ElectionChainStartTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
         ensure_core_categories()
+        self.enterContext(
+            patch_election_groups(FreeIPAGroup(settings.FREEIPA_ELECTION_COMMITTEE_GROUP, {"member_user": []}))
+        )
         self.now = timezone.now()
         voter_type = MembershipType.objects.create(
             code="voter",

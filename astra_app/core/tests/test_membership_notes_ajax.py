@@ -29,6 +29,7 @@ from core.tests.utils_test_data import (
 class MembershipNotesAjaxTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
+        self.enterContext(patch("core.freeipa.agreement.FreeIPAFASAgreement.all", return_value=[]))
         ensure_core_categories()
 
         for permission in (ASTRA_ADD_MEMBERSHIP, ASTRA_VIEW_MEMBERSHIP):
@@ -854,7 +855,7 @@ class MembershipNotesAjaxTests(TestCase):
 
         login_as_freeipa(self.client, "reviewer")
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer_user()):
+        with patch_freeipa_users(self._reviewer_user()):
             response = self.client.get(
                 reverse("api-membership-notes-aggregate") + "?target_type=user&target=alice",
                 HTTP_ACCEPT="application/json",

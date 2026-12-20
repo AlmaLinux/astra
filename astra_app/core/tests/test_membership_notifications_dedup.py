@@ -18,7 +18,7 @@ from core.membership_notifications import (
 )
 from core.models import FreeIPAPermissionGrant, MembershipRequest, Organization
 from core.permissions import ASTRA_ADD_MEMBERSHIP
-from core.tests.utils_test_data import grant_permission
+from core.tests.utils_test_data import grant_permission, patch_freeipa_groups
 
 
 class AlreadySentTodayTests(TestCase):
@@ -158,7 +158,17 @@ class CommitteeRecipientTests(TestCase):
                 return type("_User", (), {"email": "committee@example.com", "is_active": True})()
             return type("_User", (), {"email": "", "is_active": True})()
 
-        with patch("core.membership_notifications.FreeIPAUser.get", side_effect=_get):
+        # Migration-seeded group grants must resolve (to empty groups) without reaching FreeIPA.
+        seeded_groups = [
+            FreeIPAGroup(grant.principal_name, {})
+            for grant in FreeIPAPermissionGrant.objects.filter(
+                permission=ASTRA_ADD_MEMBERSHIP, principal_type=FreeIPAPermissionGrant.PrincipalType.group
+            )
+        ]
+        with (
+            patch("core.membership_notifications.FreeIPAUser.get", side_effect=_get),
+            patch_freeipa_groups(*seeded_groups),
+        ):
             recipients, warnings = committee_recipient_emails_for_permission_graceful(
                 permission=ASTRA_ADD_MEMBERSHIP,
             )

@@ -428,7 +428,7 @@ class AccountInvitationsApiTests(TestCase):
 
         with (
             patch_freeipa_users(self._committee_user()),
-            patch("core.account_invitations.find_account_invitation_matches", return_value=[]),
+            patch("core.views_invitations_api.find_account_invitation_matches", return_value=[]),
             patch("core.account_invitations.queue_templated_email", return_value=queued_email),
         ):
             response = self.client.post(

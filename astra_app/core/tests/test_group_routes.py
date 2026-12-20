@@ -5,10 +5,17 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from core.freeipa.group import FreeIPAGroup
-from core.tests.utils_test_data import login_as_live_freeipa
+from core.tests.utils_test_data import login_as_freeipa, make_freeipa_user, patch_freeipa_users
 
 
-class GroupRoutesTests(TestCase):
+class AdminLoggedInTestCase(TestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.enterContext(patch_freeipa_users(make_freeipa_user("admin")))
+        login_as_freeipa(self.client, "admin")
+
+
+class GroupRoutesTests(AdminLoggedInTestCase):
     @override_settings(
         DJANGO_VITE={
             "default": {
@@ -21,8 +28,6 @@ class GroupRoutesTests(TestCase):
         },
     )
     def test_groups_route_renders_vue_shell_contract(self) -> None:
-        login_as_live_freeipa(self.client, "admin")
-
         resp = self.client.get("/groups/")
 
         self.assertEqual(resp.status_code, 200)
@@ -43,8 +48,6 @@ class GroupRoutesTests(TestCase):
         },
     )
     def test_groups_route_shell_does_not_prerender_groups_table(self) -> None:
-        login_as_live_freeipa(self.client, "admin")
-
         resp = self.client.get("/groups/")
 
         self.assertEqual(resp.status_code, 200)
@@ -52,7 +55,7 @@ class GroupRoutesTests(TestCase):
         self.assertNotContains(resp, "No groups found.")
 
 
-class GroupDetailRouteTests(TestCase):
+class GroupDetailRouteTests(AdminLoggedInTestCase):
     @override_settings(
         DJANGO_VITE={
             "default": {
@@ -65,8 +68,6 @@ class GroupDetailRouteTests(TestCase):
         },
     )
     def test_group_detail_route_renders_vue_shell_contract(self) -> None:
-        login_as_live_freeipa(self.client, "admin")
-
         group = FreeIPAGroup(
             "fas1",
             {
@@ -102,8 +103,6 @@ class GroupDetailRouteTests(TestCase):
         self.assertContains(resp, "Loading group details...")
 
     def test_group_detail_route_404_for_non_fas_group(self) -> None:
-        login_as_live_freeipa(self.client, "admin")
-
         group = FreeIPAGroup(
             "ipa_only",
             {
@@ -121,8 +120,6 @@ class GroupDetailRouteTests(TestCase):
         self.assertEqual(resp.status_code, 404)
 
     def test_group_detail_route_accepts_mixed_case_group_path(self) -> None:
-        login_as_live_freeipa(self.client, "admin")
-
         group = FreeIPAGroup(
             "fas1",
             {
@@ -157,8 +154,6 @@ class GroupDetailRouteTests(TestCase):
         },
     )
     def test_group_detail_route_shell_does_not_prerender_members_grid(self) -> None:
-        login_as_live_freeipa(self.client, "admin")
-
         members = [f"user{i:03d}" for i in range(65)]
         group = FreeIPAGroup(
             "fas1",
@@ -181,7 +176,7 @@ class GroupDetailRouteTests(TestCase):
         self.assertNotContains(resp, "Search group members")
 
 
-class GroupEditRouteTests(TestCase):
+class GroupEditRouteTests(AdminLoggedInTestCase):
     @override_settings(
         DJANGO_VITE={
             "default": {
@@ -194,8 +189,6 @@ class GroupEditRouteTests(TestCase):
         },
     )
     def test_group_edit_route_renders_vue_shell_contract_for_sponsor(self) -> None:
-        login_as_live_freeipa(self.client, "admin")
-
         group = FreeIPAGroup(
             "fas1",
             {
@@ -220,8 +213,6 @@ class GroupEditRouteTests(TestCase):
         self.assertContains(resp, "Loading group editor...")
 
     def test_group_edit_route_forbidden_for_non_sponsor(self) -> None:
-        login_as_live_freeipa(self.client, "admin")
-
         group = FreeIPAGroup(
             "fas1",
             {

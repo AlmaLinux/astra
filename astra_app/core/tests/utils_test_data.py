@@ -20,11 +20,8 @@ from post_office.models import Email, EmailTemplate
 from python_freeipa import exceptions
 
 from core import mail_runs
-from core.freeipa.auth_backend import (
-    SESSION_CREDENTIAL_FINGERPRINT_KEY,
-    SESSION_USERNAME_KEY,
-    credential_fingerprint,
-)
+from core.freeipa.auth_backend import SESSION_CREDENTIAL_FINGERPRINT_KEY, SESSION_USERNAME_KEY
+from core.freeipa.exceptions import FreeIPAMisconfiguredError
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
 from core.mail_runner import process_mail_runs
@@ -56,20 +53,13 @@ def no_such_user(*args: object, **kwargs: object) -> NoReturn:
 def login_as_freeipa(client: Client, username: str, *, fingerprint: str = "") -> None:
     """Log the test client in as a FreeIPA user, the way the FreeIPA auth backend leaves the session.
 
-    The default fingerprint matches a user without krbLastPwdChange, which is what fake test users have.
+    The user must be patched (`patch_freeipa_users`) for the requests that follow. The default fingerprint
+    is the one of a patched user without krbLastPwdChange; pass `fingerprint` for a user that has one.
     """
     session = client.session
     session[SESSION_USERNAME_KEY] = username
     session[SESSION_CREDENTIAL_FINGERPRINT_KEY] = fingerprint
     session.save()
-
-
-def login_as_live_freeipa(client: Client, username: str) -> None:
-    """Log in as an account that exists on the dev FreeIPA VM, for tests that don't patch `FreeIPAUser.get`.
-
-    The session must carry the real record's password date to survive the fingerprint check.
-    """
-    login_as_freeipa(client, username, fingerprint=credential_fingerprint(FreeIPAUser.get(username)))
 
 
 def make_freeipa_user(username: str, *, email: str | None = None, groups: list[str] | None = None) -> FreeIPAUser:
@@ -128,6 +118,30 @@ def patch_freeipa_groups(*groups: FreeIPAGroup) -> AbstractContextManager[MagicM
         "core.freeipa.group.FreeIPAGroup.get",
         side_effect=lambda cn, **_kwargs: by_cn.get(cn),
     )
+
+
+def patch_election_groups(*groups: FreeIPAGroup) -> AbstractContextManager[None]:
+    """Patch the election services' group lookup (committee, eligible and exclusion groups) to serve these groups.
+
+    Any other cn is "not found", as on a real server; build the committee with
+    `FreeIPAGroup(settings.FREEIPA_ELECTION_COMMITTEE_GROUP, {"member_user": [...]})`.
+    """
+    by_cn = {group.cn: group for group in groups}
+
+    def get_group(*, cn: str, require_fresh: bool = False) -> FreeIPAGroup:
+        if cn not in by_cn:
+            raise FreeIPAMisconfiguredError(f"FreeIPA group not found: {cn}")
+        return by_cn[cn]
+
+    @contextmanager
+    def patched() -> Iterator[None]:
+        with (
+            patch("core.elections_eligibility.get_freeipa_group_for_elections", side_effect=get_group),
+            patch("core.forms_elections.get_freeipa_group_for_elections", side_effect=get_group),
+        ):
+            yield
+
+    return patched()
 
 
 def request_with_session[R: HttpRequest](request: R, *, messages: bool = True) -> R:

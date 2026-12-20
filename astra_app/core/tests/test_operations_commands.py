@@ -3,6 +3,7 @@ from io import StringIO
 from unittest.mock import Mock, call, patch
 
 import requests
+from django.conf import settings
 from django.contrib.sessions.models import Session
 from django.core.management import call_command
 from django.core.management.base import CommandError
@@ -14,6 +15,7 @@ from post_office.models import Email
 from core import mail_runs
 from core import signals as astra_signals
 from core.elections_services import close_tally
+from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
 from core.mail_runner import process_mail_runs
 from core.membership_notes import CUSTOS
@@ -31,7 +33,12 @@ from core.models import (
     MirrorMembershipValidation,
     VotingCredential,
 )
-from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories, ensure_membership_type
+from core.tests.utils_test_data import (
+    FAR_FUTURE,
+    ensure_core_categories,
+    ensure_membership_type,
+    patch_election_groups,
+)
 
 
 class OperationsFailureIsolationTests(TestCase):
@@ -364,6 +371,7 @@ class OperationsHourlyCommandTests(TestCase):
         with (
             patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
             patch("core.freeipa.user.FreeIPAUser.warm_user_cache"),
+            patch_election_groups(FreeIPAGroup(settings.FREEIPA_ELECTION_COMMITTEE_GROUP, {"member_user": []})),
             patch("core.mail_runner.send_voting_credential_email", autospec=True, return_value=None) as send_mock,
         ):
             call_command("election_lifecycle_automation", verbosity=2, stdout=output)

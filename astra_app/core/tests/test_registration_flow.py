@@ -1482,7 +1482,7 @@ class RegistrationFlowTests(TestCase):
             },
         )
 
-        with patch("django.contrib.auth.forms.authenticate", return_value=user):
+        with patch("django.contrib.auth.forms.authenticate", return_value=user), patch_freeipa_users(user):
             resp = client.post(
                 f"/login/?invite={token}",
                 data={

@@ -587,7 +587,8 @@ class SelfServiceOTPFormsConsolidationTests(TestCase):
         self.assertEqual(otp_add_form.fields["otp"].help_text, expected_add_otp.help_text)
         self.assertEqual(otp_add_form.fields["otp"].required, expected_add_otp.required)
 
-        password_change_form = PasswordChangeFreeIPAForm()
+        with patch("core.forms_security.password_min_length", autospec=True, return_value=None):
+            password_change_form = PasswordChangeFreeIPAForm()
         expected_change_otp = make_otp_field(
             help_text="If your account has OTP enabled, enter your current OTP.",
         )

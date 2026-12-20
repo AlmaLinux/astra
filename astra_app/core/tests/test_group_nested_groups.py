@@ -5,13 +5,19 @@ from django.test import TestCase
 from django.urls import reverse
 
 from core.freeipa.group import FreeIPAGroup
-from core.tests.utils_test_data import login_as_live_freeipa
+from core.tests.utils_test_data import login_as_freeipa, make_freeipa_user, patch_freeipa_users
 
 
 class GroupNestedGroupsDisplayTests(TestCase):
-    def test_group_detail_shows_nested_groups_first_sorted_then_users(self) -> None:
-        login_as_live_freeipa(self.client, "admin")
+    def setUp(self) -> None:
+        super().setUp()
+        self.enterContext(
+            patch_freeipa_users(*(make_freeipa_user(name) for name in ("admin", "alice", "bob", "carol", "zara")))
+        )
+        self.enterContext(patch("core.freeipa.agreement.FreeIPAFASAgreement.all", return_value=[]))
+        login_as_freeipa(self.client, "admin")
 
+    def test_group_detail_shows_nested_groups_first_sorted_then_users(self) -> None:
         parent = FreeIPAGroup(
             "parent",
             {
@@ -74,8 +80,6 @@ class GroupNestedGroupsDisplayTests(TestCase):
         self.assertEqual(info_resp.json()["group"]["member_count"], 4)
 
     def test_group_detail_skips_non_fasgroup_member_groups_and_members(self) -> None:
-        login_as_live_freeipa(self.client, "admin")
-
         parent = FreeIPAGroup(
             "parent",
             {

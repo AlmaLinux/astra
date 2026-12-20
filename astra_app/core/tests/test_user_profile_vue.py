@@ -7,10 +7,14 @@ from django.urls import reverse
 from core.freeipa.user import FreeIPAUser
 from core.membership import MembershipPanelEntry
 from core.models import Membership, MembershipRequest, MembershipType, Organization
-from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
+from core.tests.utils_test_data import login_as_freeipa, make_freeipa_user, patch_freeipa_users
 
 
 class UserProfileVueTests(TestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.enterContext(patch_freeipa_users(make_freeipa_user("alice")))
+
     @override_settings(
         DJANGO_VITE={
             "default": {

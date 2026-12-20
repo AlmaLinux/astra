@@ -75,6 +75,7 @@ class SelfServiceSettingsPagesTests(TestCase):
         min_length_patcher = patch("core.forms_security.password_min_length", autospec=True, return_value=None)
         min_length_patcher.start()
         self.addCleanup(min_length_patcher.stop)
+        self.enterContext(patch("core.freeipa.user.FreeIPAUser.otp_tokens", autospec=True, return_value=[]))
 
     def _auth_user(self, username: str = "alice"):
         return SimpleNamespace(is_authenticated=True, get_username=lambda: username, email=f"{username}@example.org")

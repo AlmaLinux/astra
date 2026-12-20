@@ -39,6 +39,7 @@ from core.tests.utils_test_data import (
     ensure_core_categories,
     ensure_email_templates,
     login_as_freeipa,
+    make_freeipa_user,
     patch_freeipa_users,
     record_template_contexts,
     seed_row,
@@ -423,6 +424,8 @@ class ElectionCredentialIssuanceAndAnonymizationTests(TestCase):
 
     def test_send_voting_credential_email_composed_persists_election_context(self) -> None:
         from post_office.models import Email
+
+        self.enterContext(patch_freeipa_users(make_freeipa_user("voter1", email="voter1@example.com")))
 
         send_voting_credential_email(
             election=self.election,
@@ -1736,6 +1739,10 @@ class ElectionCloseAndTallyTests(TestCase):
 
 
 class ElectionEmailTimezoneTests(TestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.enterContext(patch_freeipa_users(make_freeipa_user("voter1", email="voter1@example.com")))
+
     def test_vote_receipt_email_uses_recipient_timezone(self) -> None:
         from post_office.models import Email, EmailTemplate
 

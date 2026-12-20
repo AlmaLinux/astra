@@ -37,6 +37,9 @@ class AdminIPAUserPasswordFieldTests(TestCase):
                 "core.freeipa.group.FreeIPAGroup.all",
                 return_value=[SimpleNamespace(cn="admins"), SimpleNamespace(cn="ambassadors")],
             ),
+            patch("core.freeipa.user.FreeIPAUser.otp_tokens", return_value=[]),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[target_user]),
+            patch("core.freeipa.agreement.FreeIPAFASAgreement.all", return_value=[]),
         ):
             resp = self.client.get(reverse("admin:core_ipauser_change", args=[username]))
 

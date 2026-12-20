@@ -259,6 +259,7 @@ class ElectionRollSendEmailTests(_CoreCategoriesTestCase):
 
         with (
             patch_freeipa_users(alice, admin_user),
+            patch("core.freeipa.user.FreeIPAUser.warm_user_cache"),
             deliver_mail_runs_inline(),
             patch("core.mail_runner.send_voting_credential_email") as mock_send,
         ):

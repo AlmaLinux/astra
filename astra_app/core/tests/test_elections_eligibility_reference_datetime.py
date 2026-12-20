@@ -2,11 +2,13 @@
 import datetime
 from unittest.mock import patch
 
+from django.conf import settings
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from core.elections_eligibility import eligible_voters_from_memberships, vote_weight_breakdown_for_username
 from core.elections_services.start import open_election_for_start
+from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
 from core.models import (
     AuditLogEntry,
@@ -22,6 +24,7 @@ from core.tests.utils_test_data import (
     FAR_FUTURE,
     deliver_mail_runs_inline,
     ensure_core_categories,
+    patch_election_groups,
     patch_freeipa_users,
     seed_row,
 )
@@ -375,6 +378,7 @@ class ElectionStartReferenceDatetimeTests(TestCase):
             seed_row(Candidate, election=election, freeipa_username=username, nominated_by="nominator")
         with (
             patch_freeipa_users(*self.users),
+            patch_election_groups(FreeIPAGroup(settings.FREEIPA_ELECTION_COMMITTEE_GROUP, {"member_user": []})),
             patch("core.freeipa.user.FreeIPAUser.warm_user_cache"),
             deliver_mail_runs_inline(),
             patch("core.mail_runner.send_voting_credential_email", autospec=True, return_value=None),

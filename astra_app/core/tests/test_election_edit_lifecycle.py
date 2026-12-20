@@ -8,7 +8,6 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from core.freeipa.exceptions import FreeIPAMisconfiguredError
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
 from core.models import (
@@ -28,6 +27,7 @@ from core.tests.utils_test_data import (
     ensure_core_categories,
     grant_permission,
     login_as_freeipa,
+    patch_election_groups,
     patch_freeipa_users,
     seed_row,
 )
@@ -43,6 +43,7 @@ class ElectionStartLifecycleTests(TestCase):
         super().setUp()
         ensure_core_categories()
         self.now = timezone.now()
+        self.enterContext(self._committee_group_patch(member_usernames=[]))
         login_as_freeipa(self.client, "admin")
         grant_permission("admin", ASTRA_ADD_ELECTION)
         self.individual_type = MembershipType.objects.create(
@@ -80,14 +81,9 @@ class ElectionStartLifecycleTests(TestCase):
         )
 
     def _committee_group_patch(self, *, member_usernames: list[str]):
-        group = FreeIPAGroup(settings.FREEIPA_ELECTION_COMMITTEE_GROUP, {"member_user": member_usernames})
-
-        def _get_group(*, cn: str, require_fresh: bool = False) -> FreeIPAGroup:
-            if str(cn) != group.cn:
-                raise FreeIPAMisconfiguredError("Unknown group")
-            return group
-
-        return patch("core.elections_eligibility.get_freeipa_group_for_elections", side_effect=_get_group)
+        return patch_election_groups(
+            FreeIPAGroup(settings.FREEIPA_ELECTION_COMMITTEE_GROUP, {"member_user": member_usernames})
+        )
 
     def _start(self, election: Election) -> HttpResponse:
         return self.client.post(reverse("api-election-start", args=[election.id]))
@@ -418,6 +414,9 @@ class DraftExclusionGroupCapSaveTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
         ensure_core_categories()
+        self.enterContext(
+            patch_election_groups(FreeIPAGroup(settings.FREEIPA_ELECTION_COMMITTEE_GROUP, {"member_user": []}))
+        )
         login_as_freeipa(self.client, "admin")
         grant_permission("admin", ASTRA_ADD_ELECTION)
 

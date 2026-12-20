@@ -288,13 +288,15 @@ class PutOnHoldPersistsRfiReasonTests(MembershipMinutesTestBase):
             status=MembershipRequest.Status.pending,
         )
 
-        log, error = put_membership_request_on_hold(
-            membership_request=req,
-            actor_username="reviewer",
-            rfi_message="Please send your GPG key.",
-            send_rfi_email=False,
-            application_url="https://example.test/app/",
-        )
+        mallory = FreeIPAUser("mallory", {"uid": ["mallory"], "mail": ["mallory@example.com"]})
+        with patch_freeipa_users(mallory):
+            log, error = put_membership_request_on_hold(
+                membership_request=req,
+                actor_username="reviewer",
+                rfi_message="Please send your GPG key.",
+                send_rfi_email=False,
+                application_url="https://example.test/app/",
+            )
 
         self.assertIsNone(error)
         self.assertEqual(log.action, MembershipLog.Action.on_hold)

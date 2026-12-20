@@ -55,6 +55,8 @@ class AdminIPAUserGroupMembershipFailureTests(TestCase):
         # then loads the edited user. Keep it simple: both are alex here.
         with (
             patch_freeipa_users(target_user),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[target_user]),
+            patch("core.freeipa.agreement.FreeIPAFASAgreement.all", return_value=[]),
             patch("core.freeipa.user.with_freeipa_service_client_retry", side_effect=fake_retry),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=None),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[SimpleNamespace(cn="admins"), SimpleNamespace(cn="ambassadors")]),
@@ -175,6 +177,8 @@ class AdminIPAUserGroupMembershipFailureTests(TestCase):
 
         with (
             patch_freeipa_users(target_user),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[target_user]),
+            patch("core.freeipa.agreement.FreeIPAFASAgreement.all", return_value=[]),
             patch("core.freeipa.user.with_freeipa_service_client_retry", side_effect=fake_retry),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=None),
             patch(

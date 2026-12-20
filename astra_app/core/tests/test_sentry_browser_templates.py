@@ -300,7 +300,10 @@ class SentryReplayPagesRenderedTests(TestCase):
     def test_email_validation_page_disables_replay(self) -> None:
         login_as_freeipa(self.client, "alice")
 
-        self._assert_replay_disabled(self.client.get(reverse("settings-email-validate")))
+        with patch_freeipa_users(make_freeipa_user("alice")):
+            response = self.client.get(reverse("settings-email-validate"))
+
+        self._assert_replay_disabled(response)
 
     def test_password_reset_confirm_page_disables_replay(self) -> None:
         token = make_password_reset_token({"u": "alice", "e": "alice@example.com", "lpc": ""})
@@ -325,7 +328,10 @@ class SentryReplayPagesRenderedTests(TestCase):
     def test_user_profile_page_keeps_replay(self) -> None:
         login_as_freeipa(self.client, "alice")
 
-        self._assert_replay_kept(self.client.get("/user/alice/"))
+        with patch_freeipa_users(make_freeipa_user("alice")):
+            response = self.client.get("/user/alice/")
+
+        self._assert_replay_kept(response)
 
     def test_membership_request_page_keeps_replay(self) -> None:
         ensure_membership_type("individual")

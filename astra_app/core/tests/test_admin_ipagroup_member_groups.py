@@ -40,6 +40,11 @@ class AdminIPAGroupMemberGroupsTests(TestCase):
             patch("core.freeipa.user.FreeIPAUser.all", return_value=all_users),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=all_groups),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=existing_group),
+            patch.object(existing_group, "save"),
+            patch.object(existing_group, "add_member_group") as add_member_group,
+            patch.object(existing_group, "remove_member_group") as remove_member_group,
+            patch.object(existing_group, "add_sponsor_group") as add_sponsor_group,
+            patch.object(existing_group, "remove_sponsor_group") as remove_sponsor_group,
         ):
             url = reverse("admin:core_ipagroup_change", args=["parent"])
 
@@ -69,6 +74,10 @@ class AdminIPAGroupMemberGroupsTests(TestCase):
             )
 
         self.assertEqual(resp.status_code, 302)
+        add_member_group.assert_called_once_with("alpha")
+        remove_member_group.assert_called_once_with("child")
+        add_sponsor_group.assert_called_once_with("sponsor_alpha")
+        remove_sponsor_group.assert_called_once_with("sponsor_child")
 
     def test_admin_change_form_uses_team_leads_language(self) -> None:
         login_as_freeipa(self.client, "alice")

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from typing import override
 from unittest.mock import Mock, patch
 
 from django.conf import settings
@@ -111,6 +112,11 @@ class SpoofedForwardedForThrottleTests(TestCase):
 
 @override_settings(TRUSTED_PROXY_HOPS=0, AUTH_RATE_LIMIT_LOGIN_LIMIT=3)
 class SharedPasswordGuessBudgetTests(TestCase):
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.enterContext(patch("core.forms_security.password_min_length", autospec=True, return_value=None))
+
     def test_login_password_expired_and_otp_sync_share_one_budget(self) -> None:
         # Each of these checks the password against FreeIPA, whose lockout counts them all; separate
         # budgets would let one client make more guesses, and lock the account, by rotating endpoints.
@@ -153,6 +159,7 @@ class PasswordGuessAliasTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
         cache.clear()
+        self.enterContext(patch("core.forms_security.password_min_length", autospec=True, return_value=None))
 
     def _login(self, username: str, password: str = "guess", otp: str = "") -> int:
         return Client().post(

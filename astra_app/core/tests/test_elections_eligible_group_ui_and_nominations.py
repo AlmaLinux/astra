@@ -11,7 +11,14 @@ from django.utils import timezone
 from core.freeipa.exceptions import FreeIPAMisconfiguredError
 from core.models import Candidate, Election, Membership, MembershipType, Organization
 from core.permissions import ASTRA_ADD_ELECTION
-from core.tests.utils_test_data import ensure_core_categories, grant_permission, login_as_live_freeipa
+from core.tests.utils_test_data import (
+    ensure_core_categories,
+    grant_permission,
+    login_as_freeipa,
+    make_freeipa_user,
+    patch_election_groups,
+    patch_freeipa_users,
+)
 
 
 def _group_lookup_by_cn(*groups: SimpleNamespace):
@@ -31,6 +38,7 @@ class ElectionEligibleGroupUiAndNominationTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
         ensure_core_categories()
+        self.enterContext(patch_freeipa_users(make_freeipa_user("admin")))
 
     def _make_membership(self, *, election: Election, username: str) -> None:
         mt = MembershipType.objects.create(
@@ -65,7 +73,7 @@ class ElectionEligibleGroupUiAndNominationTests(TestCase):
         return organization
 
     def test_eligible_users_search_count_only_respects_eligible_group_override(self) -> None:
-        login_as_live_freeipa(self.client, "admin")
+        login_as_freeipa(self.client, "admin")
         grant_permission("admin", ASTRA_ADD_ELECTION)
 
         now = timezone.now()
@@ -109,7 +117,7 @@ class ElectionEligibleGroupUiAndNominationTests(TestCase):
         self.assertEqual(resp.json(), {"count": 1})
 
     def test_eligible_users_search_count_only_allows_clearing_group_override(self) -> None:
-        login_as_live_freeipa(self.client, "admin")
+        login_as_freeipa(self.client, "admin")
         grant_permission("admin", ASTRA_ADD_ELECTION)
 
         now = timezone.now()
@@ -153,7 +161,7 @@ class ElectionEligibleGroupUiAndNominationTests(TestCase):
         self.assertEqual(resp.json(), {"count": 2})
 
     def test_save_draft_allows_nominations_outside_voting_group(self) -> None:
-        login_as_live_freeipa(self.client, "admin")
+        login_as_freeipa(self.client, "admin")
         grant_permission("admin", ASTRA_ADD_ELECTION)
 
         now = timezone.now()
@@ -217,10 +225,8 @@ class ElectionEligibleGroupUiAndNominationTests(TestCase):
             "groups-MAX_NUM_FORMS": "1000",
         }
 
-        with patch(
-            "core.elections_eligibility.get_freeipa_group_for_elections",
-            side_effect=_group_lookup_by_cn(restricted_group, committee_group),
-        ):
+        # Saving a draft also validates the chosen group through the form.
+        with patch_election_groups(restricted_group, committee_group):
             resp = self.client.post(reverse("api-election-save-draft", args=[election.id]), data=post_data)
 
         self.assertEqual(resp.status_code, 200)
@@ -229,7 +235,7 @@ class ElectionEligibleGroupUiAndNominationTests(TestCase):
         )
 
     def test_save_draft_accepts_valid_organization_nominator_identifier(self) -> None:
-        login_as_live_freeipa(self.client, "admin")
+        login_as_freeipa(self.client, "admin")
         grant_permission("admin", ASTRA_ADD_ELECTION)
 
         now = timezone.now()
@@ -305,7 +311,7 @@ class ElectionEligibleGroupUiAndNominationTests(TestCase):
         )
 
     def test_save_draft_rejects_invalid_organization_nominator_identifier(self) -> None:
-        login_as_live_freeipa(self.client, "admin")
+        login_as_freeipa(self.client, "admin")
         grant_permission("admin", ASTRA_ADD_ELECTION)
 
         now = timezone.now()

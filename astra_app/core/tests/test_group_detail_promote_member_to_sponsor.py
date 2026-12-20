@@ -7,7 +7,7 @@ from django.urls import reverse
 
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
-from core.tests.utils_test_data import login_as_freeipa
+from core.tests.utils_test_data import login_as_freeipa, make_freeipa_user, patch_freeipa_users
 
 
 class GroupDetailPromoteMemberToSponsorTests(TestCase):
@@ -29,7 +29,7 @@ class GroupDetailPromoteMemberToSponsorTests(TestCase):
         )
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=sponsor),
+            patch_freeipa_users(sponsor, make_freeipa_user("member1")),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=group),
         ):
             resp = self.client.get("/group/testgroup/")
@@ -60,7 +60,7 @@ class GroupDetailPromoteMemberToSponsorTests(TestCase):
         )
 
         with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=sponsor),
+            patch_freeipa_users(sponsor, make_freeipa_user("member1"), make_freeipa_user("sponsor2")),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=group),
         ):
             resp = self.client.get("/group/testgroup/")

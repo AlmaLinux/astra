@@ -31,6 +31,8 @@ class MembershipImportNameMatchingTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
         login_as_freeipa(self.client, "alex")
+        # Rows whose email is not in the directory listing fall back to a per-email search.
+        self.enterContext(patch("core.freeipa.user.FreeIPAUser.find_usernames_by_email", return_value=[]))
         self.admin = FreeIPAUser("alex", {"uid": ["alex"], "mail": ["alex@example.org"], "memberof_group": ["admins"]})
 
     def _preview(self, users: list[FreeIPAUser], csv_rows: str) -> Any:
@@ -81,6 +83,7 @@ class MembershipImportNameMatchingTests(TestCase):
             patch("core.freeipa.user.FreeIPAUser.all", return_value=[self.admin, alice, bob]),
             patch_freeipa_users(self.admin, alice, bob),
             patch("core.membership_csv_import.missing_required_agreements_for_user_in_group", return_value=[]),
+            patch("core.membership_request_workflow.missing_required_agreements_for_user_in_group", return_value=[]),
             patch.object(FreeIPAUser, "add_to_group", autospec=True),
         ):
             self.client.post(

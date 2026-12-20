@@ -15,7 +15,7 @@ from python_freeipa import exceptions
 from core.freeipa.utils import _user_cache_key
 from core.models import AccountInvitation
 from core.password_reset import normalize_last_password_change
-from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
+from core.tests.utils_test_data import login_as_freeipa, make_freeipa_user, patch_freeipa_users
 from core.tokens import make_password_reset_token, read_password_reset_token
 from core.views_auth import PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY
 
@@ -775,6 +775,8 @@ class PasswordResetFlowTests(TestCase):
     @override_settings(PASSWORD_RESET_TOKEN_TTL_SECONDS=60 * 60)
     def test_password_reset_confirm_sets_new_password(self):
         client = Client()
+        self.enterContext(patch("core.forms_security.password_min_length", autospec=True, return_value=None))
+        self.enterContext(patch("core.freeipa.user.FreeIPAUser.otp_tokens", autospec=True, return_value=[]))
 
         # Arrange: request reset (generates token inside email context).
         user = SimpleNamespace(
@@ -1120,6 +1122,7 @@ class AdminPasswordResetEmailTests(TestCase):
 
         with (
             patch_freeipa_users(admin_user, target_user),
+            patch("core.freeipa.user.FreeIPAUser.all", autospec=True, return_value=[admin_user, target_user]),
             patch("core.password_reset.queue_templated_email", autospec=True) as queue_email_mock,
         ):
             url = reverse("admin:core_ipauser_send_password_reset", args=["bob"])
@@ -1153,6 +1156,7 @@ class AdminPasswordResetEmailTests(TestCase):
 
         with (
             patch_freeipa_users(admin_user, target_user),
+            patch("core.freeipa.group.FreeIPAGroup.all", autospec=True, return_value=[]),
             patch("core.freeipa.user.FreeIPAUser.get_client", autospec=True, return_value=DummyClient()),
         ):
             resp = self.client.get(reverse("admin:core_ipauser_change", args=["bob"]))
@@ -1193,6 +1197,7 @@ class AdminPasswordResetEmailTests(TestCase):
 
         with (
             patch_freeipa_users(admin_user, target_user),
+            patch("core.freeipa.group.FreeIPAGroup.all", autospec=True, return_value=[]),
             patch("core.freeipa.user.FreeIPAUser.get_client", autospec=True, return_value=DummyClient()),
         ):
             resp = self.client.get(reverse("admin:core_ipauser_change", args=["bob"]))
@@ -1274,7 +1279,10 @@ class PasswordResetSuccessEmailLinkTests(TestCase):
     def test_success_email_links_to_the_public_login_page(self) -> None:
         from core.password_reset import send_password_reset_success_email
 
-        with patch("core.password_reset.queue_templated_email") as queue_mock:
+        with (
+            patch_freeipa_users(make_freeipa_user("bob", email="bob@example.org")),
+            patch("core.password_reset.queue_templated_email") as queue_mock,
+        ):
             send_password_reset_success_email(username="bob", email="bob@example.org")
 
         self.assertEqual(queue_mock.call_args.kwargs["context"]["login_url"], f"{settings.PUBLIC_BASE_URL}/login/")

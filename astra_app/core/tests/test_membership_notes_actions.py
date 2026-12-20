@@ -18,6 +18,7 @@ from core.tests.utils_test_data import ensure_email_templates, ensure_membership
 class MembershipNotesActionTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
+        self.enterContext(patch("core.freeipa.agreement.FreeIPAFASAgreement.all", return_value=[]))
         ensure_email_templates()
         MembershipTypeCategory.objects.update_or_create(
             pk="individual",

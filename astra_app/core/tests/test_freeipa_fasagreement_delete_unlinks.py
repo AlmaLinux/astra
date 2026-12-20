@@ -53,6 +53,8 @@ class FreeIPAFASAgreementDeleteUnlinksTests(TestCase):
 
         with (
             patch("core.freeipa.agreement.with_freeipa_service_client_retry", side_effect=retry),
+            # Membership changes go through `_mutate` in the user module's retry wrapper.
+            patch("core.freeipa.user.with_freeipa_service_client_retry", side_effect=retry),
             patch.object(FreeIPAFASAgreement, "_rpc", side_effect=rpc),
             patch.object(FreeIPAFASAgreement, "get", side_effect=get),
         ):

@@ -57,6 +57,9 @@ class AdminIPAUserPrivateEmailTests(TestCase):
         with (
             patch_freeipa_users(admin_user, target_user),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
+            patch("core.freeipa.user.FreeIPAUser.otp_tokens", return_value=[]),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user, target_user]),
+            patch("core.freeipa.agreement.FreeIPAFASAgreement.all", return_value=[]),
         ):
             url = reverse("admin:core_ipauser_change", args=["sej7278"])
             resp = self.client.get(url)
@@ -83,6 +86,9 @@ class AdminIPAUserPrivateEmailTests(TestCase):
         with (
             patch_freeipa_users(admin_user, target_user),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
+            patch("core.freeipa.user.FreeIPAUser.otp_tokens", return_value=[]),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user, target_user]),
+            patch("core.freeipa.agreement.FreeIPAFASAgreement.all", return_value=[]),
         ):
             url = reverse("admin:core_ipauser_change", args=["sej7278"])
             resp = self.client.get(url)
@@ -112,6 +118,9 @@ class AdminIPAUserPrivateEmailTests(TestCase):
         with (
             patch_freeipa_users(admin_user, target_user),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
+            patch("core.freeipa.user.FreeIPAUser.otp_tokens", return_value=[]),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user, target_user]),
+            patch("core.freeipa.agreement.FreeIPAFASAgreement.all", return_value=[]),
         ):
             url = reverse("admin:core_ipauser_change", args=["sej7278"])
             resp = self.client.get(url)
@@ -137,6 +146,9 @@ class AdminIPAUserPrivateEmailTests(TestCase):
         with (
             patch_freeipa_users(admin_user, target_user),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
+            patch("core.freeipa.user.FreeIPAUser.otp_tokens", return_value=[]),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user, target_user]),
+            patch("core.freeipa.agreement.FreeIPAFASAgreement.all", return_value=[]),
         ):
             url = reverse("admin:core_ipauser_change", args=["sej7278"])
             resp = self.client.get(url)
@@ -165,6 +177,9 @@ class AdminIPAUserPrivateEmailTests(TestCase):
         with (
             patch_freeipa_users(admin_user, target_user),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
+            patch("core.freeipa.user.FreeIPAUser.otp_tokens", return_value=[]),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user, target_user]),
+            patch("core.freeipa.agreement.FreeIPAFASAgreement.all", return_value=[]),
         ):
             url = reverse("admin:core_ipauser_change", args=["sej7278"])
             resp = self.client.get(url)
@@ -195,6 +210,9 @@ class AdminIPAUserPrivateEmailTests(TestCase):
         with (
             patch_freeipa_users(admin_user, target_user),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
+            patch("core.freeipa.user.FreeIPAUser.otp_tokens", return_value=[]),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user, target_user]),
+            patch("core.freeipa.agreement.FreeIPAFASAgreement.all", return_value=[]),
         ):
             url = reverse("admin:core_ipauser_change", args=["sej7278"])
             resp = self.client.get(url)

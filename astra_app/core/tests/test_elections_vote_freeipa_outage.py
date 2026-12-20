@@ -60,7 +60,10 @@ class AgreementListOutageTests(TestCase):
 
 class CandidateNamesOutageTests(TestCase):
     def test_candidates_fall_back_to_usernames_when_freeipa_is_down(self) -> None:
-        with patch("core.freeipa.user.FreeIPAUser.get", side_effect=requests.exceptions.Timeout("down")):
+        with (
+            patch("core.freeipa.user.FreeIPAUser.get", side_effect=requests.exceptions.Timeout("down")),
+            patch("core.freeipa.user.FreeIPAUser.get_many", side_effect=requests.exceptions.Timeout("down")),
+        ):
             users = _load_candidate_users({"alice"})
 
         self.assertEqual(users["alice"].username, "alice")

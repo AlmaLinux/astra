@@ -35,6 +35,9 @@ class SelfServiceMembershipPrivacyTests(TestCase):
         )
         self._agreements_enabled_patcher.start()
         self.addCleanup(self._agreements_enabled_patcher.stop)
+        # The settings payload asks FreeIPA for the OTP tokens and the password policy; neither is under test here.
+        self.enterContext(patch("core.freeipa.user.FreeIPAUser.otp_tokens", autospec=True, return_value=[]))
+        self.enterContext(patch("core.forms_security.password_min_length", autospec=True, return_value=None))
 
     def _auth_user(self, username: str = "alice"):
         return SimpleNamespace(

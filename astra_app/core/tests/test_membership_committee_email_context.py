@@ -43,7 +43,7 @@ class MembershipCommitteeEmailContextTests(TestCase):
     def test_membership_notifications_include_committee_context_and_reply_to(self) -> None:
         membership_type = ensure_membership_type("individual")
 
-        with patch("core.membership_notifications.queue_templated_email") as queue_mail:
+        with patch_freeipa_users(), patch("core.membership_notifications.queue_templated_email") as queue_mail:
             send_membership_notification(
                 recipient_email="alice@example.com",
                 username="alice",

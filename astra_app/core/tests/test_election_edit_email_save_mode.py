@@ -1,11 +1,13 @@
 
 import datetime
 
+from django.conf import settings
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 from post_office.models import EmailTemplate
 
+from core.freeipa.group import FreeIPAGroup
 from core.models import Candidate, Election, Membership, MembershipType
 from core.permissions import ASTRA_ADD_ELECTION, ASTRA_CHANGE_SYSTEM_EMAIL_TEMPLATE
 from core.tests.utils_test_data import (
@@ -13,16 +15,20 @@ from core.tests.utils_test_data import (
     ensure_core_categories,
     grant_permission,
     login_as_freeipa,
-    login_as_live_freeipa,
     make_freeipa_user,
+    patch_election_groups,
     patch_freeipa_users,
 )
+
+_COMMITTEE = FreeIPAGroup(settings.FREEIPA_ELECTION_COMMITTEE_GROUP, {"member_user": []})
 
 
 class ElectionEditEmailSaveModeTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
         ensure_core_categories()
+        self.enterContext(patch_freeipa_users(make_freeipa_user("admin")))
+        self.enterContext(patch_election_groups(_COMMITTEE))
 
     def _make_eligible(self, *, election: Election, username: str) -> None:
         mt = MembershipType.objects.create(
@@ -78,7 +84,7 @@ class ElectionEditEmailSaveModeTests(TestCase):
         self._make_eligible(election=election, username="alice")
         self._make_eligible(election=election, username="bob")
 
-        login_as_live_freeipa(self.client, "admin")
+        login_as_freeipa(self.client, "admin")
         grant_permission("admin", ASTRA_ADD_ELECTION)
 
         invalid_response = self.client.post(
@@ -197,7 +203,7 @@ class ElectionEditEmailSaveModeTests(TestCase):
         self._make_eligible(election=election, username="alice")
         self._make_eligible(election=election, username="bob")
 
-        login_as_live_freeipa(self.client, "admin")
+        login_as_freeipa(self.client, "admin")
         grant_permission("admin", ASTRA_ADD_ELECTION)
 
         resp = self.client.post(
@@ -267,8 +273,10 @@ class ElectionEditEmailSaveModeTests(TestCase):
         self._make_eligible(election=election, username="alice")
         self._make_eligible(election=election, username="bob")
 
-        login_as_live_freeipa(self.client, "admin")
+        login_as_freeipa(self.client, "admin")
         grant_permission("admin", ASTRA_ADD_ELECTION)
+        # Overwriting the snapshot with custom content needs the system template permission.
+        grant_permission("admin", ASTRA_CHANGE_SYSTEM_EMAIL_TEMPLATE)
 
         resp = self.client.post(
             reverse("api-election-save-draft", args=[election.id]),
@@ -320,6 +328,7 @@ class ElectionEditEmailPermissionTests(TestCase):
         ensure_core_categories()
         # A plain account: the live "admin" is a superuser and so holds every permission.
         login_as_freeipa(self.client, "elector")
+        self.enterContext(patch_election_groups(_COMMITTEE))
         grant_permission("elector", ASTRA_ADD_ELECTION)
         self.template = EmailTemplate.objects.create(
             name="picked", subject="Picked subject", html_content="<p>Picked</p>", content="Picked text"

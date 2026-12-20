@@ -122,6 +122,7 @@ class AdminFASAgreementTests(TestCase):
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[MagicMock(cn="g1", fas_group=True)]),
             patch("core.freeipa.user.FreeIPAUser.all", return_value=everyone),
             patch("core.freeipa.agreement.FreeIPAFASAgreement.get", return_value=agreement),
+            patch("core.freeipa.agreement.FreeIPAFASAgreement.all", return_value=[agreement]),
             patch.object(agreement, "add_user") as add_user,
             patch.object(agreement, "remove_user") as remove_user,
             patch.object(agreement, "add_group") as add_group,

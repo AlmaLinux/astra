@@ -4,7 +4,7 @@ import io
 import uuid
 from operator import attrgetter
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any, cast, override
 from unittest.mock import patch
 
 from django import forms
@@ -41,6 +41,7 @@ from core.tests.utils_test_data import (
     ensure_core_categories,
     ensure_email_templates,
     login_as_freeipa,
+    make_freeipa_user,
     patch_freeipa_users,
 )
 
@@ -51,6 +52,11 @@ class OrganizationMembershipCSVImportResourceTests(TestCase):
         super().setUpTestData()
         ensure_core_categories()
         ensure_email_templates()
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.enterContext(patch_freeipa_users(make_freeipa_user("bob", email="bob@example.org")))
 
     def _membership_type(self, *, code: str, category_id: str, is_organization: bool = True) -> MembershipType:
         from core.models import MembershipTypeCategory

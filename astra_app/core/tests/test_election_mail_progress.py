@@ -2,6 +2,7 @@ import datetime
 import json
 from unittest.mock import patch
 
+from django.conf import settings
 from django.core.cache import cache
 from django.core.management import call_command
 from django.test import TestCase, override_settings
@@ -11,6 +12,7 @@ from post_office.models import PRIORITY, Email
 
 from core import mail_runner, mail_runs
 from core.elections_services.emails import election_email_spec
+from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
 from core.mail_runner import deliver_one_round, process_mail_runs
 from core.mail_runs import MailRunProgress
@@ -31,6 +33,7 @@ from core.tests.utils_test_data import (
     ensure_core_categories,
     grant_permission,
     login_as_freeipa,
+    patch_election_groups,
     patch_freeipa_users,
     seed_row,
 )
@@ -81,6 +84,7 @@ class ElectionStartProgressApiTests(TestCase):
 
         login_as_freeipa(self.client, "admin")
         grant_permission("admin", ASTRA_ADD_ELECTION)
+        self.enterContext(patch_election_groups(FreeIPAGroup(settings.FREEIPA_ELECTION_COMMITTEE_GROUP, {"member_user": []})))
 
         self.users = [
             FreeIPAUser("admin", {"uid": ["admin"], "memberof_group": []}),
@@ -284,6 +288,7 @@ class ElectionStartProgressApiTests(TestCase):
 
         with (
             patch_freeipa_users(*self.users),
+            patch("core.freeipa.user.FreeIPAUser.warm_user_cache"),
             patch("core.mail_runner._deliver_batch", side_effect=RuntimeError("delivery exploded")),
         ):
             process_mail_runs()
@@ -301,6 +306,7 @@ class ElectionStartProgressApiTests(TestCase):
 
         with (
             patch_freeipa_users(*self.users),
+            patch("core.freeipa.user.FreeIPAUser.warm_user_cache"),
             patch("core.mail_runner._deliver_batch", side_effect=RuntimeError("delivery exploded")),
             self.assertLogs("core.mail_runner", level="ERROR"),
         ):
@@ -412,7 +418,10 @@ class ElectionReminderProgressApiTests(TestCase):
             recipients=[{"username": "voter0"}],
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", side_effect=self._get_user):
+        with (
+            patch("core.freeipa.user.FreeIPAUser.get", side_effect=self._get_user),
+            patch("core.freeipa.user.FreeIPAUser.warm_user_cache"),
+        ):
             response = self.client.post(
                 reverse("api-election-send-mail-credentials", args=[self.election.id]),
                 data=json.dumps({}),

@@ -12,6 +12,7 @@ from core.elections_eligibility import (
     ineligible_voters_with_reasons,
 )
 from core.models import Election, Membership, MembershipType, MembershipTypeCategory
+from core.tests.utils_test_data import make_freeipa_user
 
 
 class ElectionEligibilityFactBuilderTests(TestCase):
@@ -53,6 +54,7 @@ class ElectionEligibilityFactBuilderTests(TestCase):
         with (
             patch("django.utils.timezone.now", return_value=now),
             patch("core.elections_eligibility._eligibility_facts_by_username") as facts_mock,
+            patch("core.elections_eligibility.snapshot_freeipa_users", return_value=[make_freeipa_user("alice")]),
         ):
             facts_mock.return_value = {}
             eligible_voters_from_memberships(election=election)

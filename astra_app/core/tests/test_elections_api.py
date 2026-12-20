@@ -40,7 +40,7 @@ from core.tests.utils_test_data import (
     ensure_core_categories,
     grant_permission,
     login_as_freeipa,
-    login_as_live_freeipa,
+    make_freeipa_user,
     patch_freeipa_users,
     seed_row,
 )
@@ -53,6 +53,8 @@ class ElectionsApiTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
         ensure_core_categories()
+        # Sending to a voter list would otherwise warm the user cache from the whole FreeIPA directory.
+        self.enterContext(patch("core.freeipa.user.FreeIPAUser.warm_user_cache"))
 
     def test_vote_payload_accepts_json_username_ranking_fallback(self) -> None:
         now = timezone.now()
@@ -247,7 +249,7 @@ class ElectionsApiTests(TestCase):
             },
         )
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer):
+        with patch_freeipa_users(viewer, make_freeipa_user("alice"), make_freeipa_user("nominator")):
             response = self.client.get(
                 reverse("api-election-detail-page", args=[election.id]),
                 HTTP_ACCEPT="application/json",
@@ -1809,7 +1811,7 @@ class ElectionsApiTests(TestCase):
         self.assertIsNone(json.loads(response.content)["eligible_voters"]["pending_voter_count"])
 
     def test_election_credential_email_template_api_returns_template_content(self) -> None:
-        login_as_live_freeipa(self.client, "admin")
+        login_as_freeipa(self.client, "admin")
         grant_permission("admin", ASTRA_ADD_ELECTION)
         EmailTemplate.objects.update_or_create(
             name="email-layout", defaults={"html_content": "{% block content %}{% endblock %}"}
@@ -1828,9 +1830,10 @@ class ElectionsApiTests(TestCase):
             voting_email_text="Text {{ credential_public_id }}",
         )
 
-        response = self.client.get(
-            reverse("api-election-credential-email-template", args=[election.id]),
-        )
+        with patch_freeipa_users(make_freeipa_user("admin")):
+            response = self.client.get(
+                reverse("api-election-credential-email-template", args=[election.id]),
+            )
 
         self.assertEqual(response.status_code, 200)
         payload = json.loads(response.content)

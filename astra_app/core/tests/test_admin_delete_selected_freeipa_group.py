@@ -59,6 +59,7 @@ class AdminDeleteSelectedIPAGroupTests(TestCase):
         with (
             patch_freeipa_users(admin_user),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=target_group),
+            patch("core.freeipa.group.FreeIPAGroup.all", return_value=[target_group]),
             patch.object(target_group, "delete", side_effect=Denied("Insufficient access", 0)),
         ):
             url = reverse("admin:core_ipagroup_delete", args=["testgroup"])

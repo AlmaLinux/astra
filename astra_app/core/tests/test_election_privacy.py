@@ -16,11 +16,13 @@ from core.elections_services.emails import (
 from core.mail_runner import process_mail_runs
 from core.mail_runs import MailRunProgress
 from core.models import Election, MailRunKind, VotingCredential
-from core.tests.utils_test_data import record_template_contexts
+from core.tests.utils_test_data import make_freeipa_user, patch_freeipa_users, record_template_contexts
 
 
 class ElectionPrivacyTest(TestCase):
     def setUp(self):
+        self.enterContext(patch_freeipa_users(make_freeipa_user("alice", email="alice@example.com")))
+        self.enterContext(patch("core.freeipa.user.FreeIPAUser.warm_user_cache"))
         self.election = Election.objects.create(
             name="Privacy Test Election",
             start_datetime=timezone.now() - datetime.timedelta(hours=1),

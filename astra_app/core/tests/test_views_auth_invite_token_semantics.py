@@ -4,6 +4,7 @@ from django.test import Client, TestCase
 
 from core.freeipa.user import FreeIPAUser
 from core.models import AccountInvitation, Organization
+from core.tests.utils_test_data import patch_freeipa_users
 from core.views_auth import PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY
 
 
@@ -47,6 +48,7 @@ class LoginInviteTokenSemanticsTests(TestCase):
 
         with (
             patch("django.contrib.auth.forms.authenticate", return_value=user),
+            patch_freeipa_users(user),
             patch("core.views_auth.load_account_invitation_from_token", return_value=invitation) as load_mock,
             patch("core.views_auth.reconcile_account_invitation_for_username") as reconcile_mock,
         ):
@@ -87,7 +89,7 @@ class LoginInviteTokenSemanticsTests(TestCase):
             },
         )
 
-        with patch("django.contrib.auth.forms.authenticate", return_value=user):
+        with patch("django.contrib.auth.forms.authenticate", return_value=user), patch_freeipa_users(user):
             resp = client.post(
                 f"/login/?invite={token}",
                 data={
@@ -129,7 +131,7 @@ class LoginInviteTokenSemanticsTests(TestCase):
             },
         )
 
-        with patch("django.contrib.auth.forms.authenticate", return_value=user):
+        with patch("django.contrib.auth.forms.authenticate", return_value=user), patch_freeipa_users(user):
             resp = client.post(
                 f"/login/?invite={token}",
                 data={

@@ -27,6 +27,7 @@ from core.tests.utils_test_data import (
     ensure_membership_type,
     grant_permission,
     login_as_freeipa,
+    make_freeipa_user,
     patch_freeipa_users,
 )
 
@@ -40,6 +41,7 @@ class MembershipRequestsFlowTests(TestCase):
 
     def setUp(self) -> None:
         super().setUp()
+        self.enterContext(patch("core.freeipa.agreement.FreeIPAFASAgreement.all", return_value=[]))
 
         for perm in (ASTRA_ADD_MEMBERSHIP, ASTRA_CHANGE_MEMBERSHIP, ASTRA_DELETE_MEMBERSHIP, ASTRA_VIEW_MEMBERSHIP):
             grant_permission(
@@ -152,7 +154,8 @@ class MembershipRequestsFlowTests(TestCase):
     def test_membership_request_submit_api_rejects_get(self) -> None:
         login_as_freeipa(self.client, "alice")
 
-        resp = self.client.get(reverse("api-membership-request-submit"))
+        with patch_freeipa_users(make_freeipa_user("alice")):
+            resp = self.client.get(reverse("api-membership-request-submit"))
 
         self.assertEqual(resp.status_code, 405)
         self.assertFalse(resp.json()["ok"])
@@ -294,7 +297,8 @@ class MembershipRequestsFlowTests(TestCase):
     def test_submit_rescind_loops_are_rate_limited_per_user(self) -> None:
         first = self._alice_submits_individual_request()
         self.assertEqual(first.status_code, 200)
-        rescind = self.client.post(reverse("api-membership-request-rescind", args=[first.json()["id"]]))
+        with patch_freeipa_users(make_freeipa_user("alice")):
+            rescind = self.client.post(reverse("api-membership-request-rescind", args=[first.json()["id"]]))
         self.assertEqual(rescind.status_code, 200)
 
         second = self._alice_submits_individual_request()

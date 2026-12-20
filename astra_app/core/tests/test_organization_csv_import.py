@@ -5,6 +5,7 @@ import io
 import json
 from operator import attrgetter
 from types import SimpleNamespace
+from typing import override
 from unittest.mock import patch
 
 from django import forms
@@ -82,6 +83,12 @@ class OrganizationCSVImportUtilitiesTests(TestCase):
 
 
 class OrganizationCSVImportResourceTests(TestCase):
+    @override
+    def setUp(self) -> None:
+        # The resource lists users and searches them by email; tests that need users override these patches.
+        self.enterContext(patch("core.freeipa.user.FreeIPAUser.all", return_value=[]))
+        self.enterContext(patch("core.freeipa.user.FreeIPAUser.find_usernames_by_email", return_value=[]))
+
     def test_decision_skips_missing_required_field(self) -> None:
         dataset = Dataset(
             headers=[

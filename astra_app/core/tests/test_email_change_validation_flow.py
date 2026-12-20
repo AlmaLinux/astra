@@ -434,7 +434,10 @@ class EmailChangeValidationFlowTests(TestCase):
             _user_data={"mail": ["old@example.org"], "fasstatusnote": ["US"]},
         )
 
-        with patch_freeipa_users(fu):
+        with (
+            patch_freeipa_users(fu),
+            patch("core.freeipa.agreement.FreeIPAFASAgreement.all", autospec=True, return_value=[]),
+        ):
             response = settings_email_validate_detail_api(request)
 
         self.assertEqual(response.status_code, 200)

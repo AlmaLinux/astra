@@ -23,7 +23,10 @@ class AdminMembershipTypeCRUDTests(TestCase):
         login_as_freeipa(self.client, "alice")
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
 
-        with patch_freeipa_users(admin_user):
+        with (
+            patch_freeipa_users(admin_user),
+            patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
+        ):
             url = reverse("admin:core_membershiptype_add")
             resp = self.client.post(
                 url,
@@ -67,7 +70,10 @@ class AdminMembershipTypeCRUDTests(TestCase):
         login_as_freeipa(self.client, "alice")
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
 
-        with patch_freeipa_users(admin_user):
+        with (
+            patch_freeipa_users(admin_user),
+            patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
+        ):
             url = reverse("admin:core_membershiptype_change", args=["partner"])
             resp = self.client.get(url)
 

@@ -39,6 +39,8 @@ from core.tests.utils_test_data import (
 
 class MembershipPayloadContractTests(TestCase):
     def setUp(self) -> None:
+        self.enterContext(patch("core.freeipa.agreement.FreeIPAFASAgreement.all", return_value=[]))
+        self.enterContext(patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]))
         ensure_core_categories()
         self._country_code_patcher = patch(
             "core.views_membership.user.block_action_without_country_code",

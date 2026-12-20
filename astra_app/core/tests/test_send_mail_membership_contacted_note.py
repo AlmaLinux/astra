@@ -1,5 +1,6 @@
 
 import json
+from unittest.mock import patch
 
 from django.conf import settings
 from django.test import TestCase
@@ -45,7 +46,10 @@ class SendMailMembershipContactedNoteTests(TestCase):
             "reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]}
         )
         login_as_freeipa(self.client, sender.username)
-        with patch_freeipa_users(sender, *extra_users):
+        with (
+            patch_freeipa_users(sender, *extra_users),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[sender, *extra_users]),
+        ):
             resp = self.client.post(
                 reverse("api-send-mail-send"),
                 data={

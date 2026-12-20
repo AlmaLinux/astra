@@ -12,10 +12,19 @@ from core.freeipa.user import FreeIPAUser
 from core.freeipa.utils import _user_cache_key, _users_list_cache_key
 from core.models import FreeIPAPermissionGrant
 from core.permissions import ASTRA_ADD_ELECTION, ASTRA_VIEW_MEMBERSHIP
-from core.tests.utils_test_data import grant_permission, login_as_freeipa, patch_freeipa_users
+from core.tests.utils_test_data import (
+    grant_permission,
+    login_as_freeipa,
+    make_freeipa_user,
+    patch_freeipa_users,
+)
 
 
 class GroupsApiTests(TestCase):
+    def _login_alice(self) -> None:
+        self.enterContext(patch_freeipa_users(make_freeipa_user("alice")))
+        login_as_freeipa(self.client, "alice")
+
     def _make_group(
         self,
         cn: str,
@@ -103,7 +112,7 @@ class GroupsApiTests(TestCase):
         self.assertEqual(payload["pagination"]["page"], 1)
 
     def test_groups_page_renders_route_templates_for_vue_shell(self) -> None:
-        login_as_freeipa(self.client, "alice")
+        self._login_alice()
         response = self.client.get(reverse("groups"))
 
         self.assertEqual(response.status_code, 200)
@@ -228,7 +237,7 @@ class GroupsApiTests(TestCase):
         self.assertEqual(self._unsigned_usernames_seen_by(viewer_groups=["committee"], sponsors=[]), ["bob"])
 
     def test_group_detail_page_renders_route_templates_for_vue_shell(self) -> None:
-        login_as_freeipa(self.client, "alice")
+        self._login_alice()
         group = self._make_group("infra-team", description="Infra Team")
 
         with patch("core.views_groups.FreeIPAGroup.get", return_value=group):
@@ -242,7 +251,7 @@ class GroupsApiTests(TestCase):
         self.assertContains(response, 'data-group-detail-agreements-list-url="/settings/?tab=agreements"')
 
     def test_group_member_user_search_returns_users_for_logged_in_team_lead(self) -> None:
-        login_as_freeipa(self.client, "alice")
+        self._login_alice()
 
         group = self._make_group("infra-team", sponsors=["alice"])
 
@@ -262,7 +271,7 @@ class GroupsApiTests(TestCase):
         self.assertEqual(payload["users"], [{"username": "bob", "full_name": "Bob Example"}])
 
     def test_group_member_user_search_rejects_logged_in_non_team_lead_without_election_permission(self) -> None:
-        login_as_freeipa(self.client, "alice")
+        self._login_alice()
 
         alpha = self._make_group("child-alpha", description="Alpha Child")
         beta = self._make_group("child-beta", description="Beta Child", sponsors=["carol"])
@@ -279,7 +288,7 @@ class GroupsApiTests(TestCase):
         self.assertEqual(payload["error"], "Permission denied.")
 
     def test_group_member_group_search_returns_only_fas_groups_for_logged_in_team_lead(self) -> None:
-        login_as_freeipa(self.client, "alice")
+        self._login_alice()
 
         alpha = self._make_group("child-alpha", description="Alpha Child")
         beta = self._make_group("child-beta", description="Beta Child", sponsors=["alice"])
@@ -314,7 +323,7 @@ class GroupsApiTests(TestCase):
         )
 
     def test_group_member_group_search_returns_alphabetically_first_groups_when_truncating(self) -> None:
-        login_as_freeipa(self.client, "alice")
+        self._login_alice()
         groups = [self._make_group(f"child-{i:02d}", sponsors=["alice"]) for i in reversed(range(25))]
 
         with patch("core.views_groups.FreeIPAGroup.all", return_value=groups):
@@ -324,7 +333,7 @@ class GroupsApiTests(TestCase):
         self.assertEqual([group["cn"] for group in response.json()["groups"]], [f"child-{i:02d}" for i in range(20)])
 
     def test_group_member_group_search_allows_election_manager_without_team_lead_membership(self) -> None:
-        login_as_freeipa(self.client, "alice")
+        self._login_alice()
         grant_permission("alice", ASTRA_ADD_ELECTION)
 
         alpha = self._make_group("child-alpha", description="Alpha Child")
@@ -476,7 +485,7 @@ class GroupsApiTests(TestCase):
         group.member_groups = ["child-zulu", "child-alpha"]
         group.member_count_recursive = MagicMock(return_value=2)
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer):
+        with patch_freeipa_users(viewer, make_freeipa_user("bob")):
             with patch("core.views_groups.FreeIPAGroup.get", return_value=group):
                 with patch("core.views_groups.required_agreements_for_group", return_value=[]):
                     with patch(
@@ -527,7 +536,7 @@ class GroupsApiTests(TestCase):
                 return hidden_child
             return None
 
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer):
+        with patch_freeipa_users(viewer, make_freeipa_user("bob")):
             with patch("core.views_groups.FreeIPAGroup.get", side_effect=get_group):
                 with patch("core.views_groups.required_agreements_for_group", return_value=[]):
                     with patch(

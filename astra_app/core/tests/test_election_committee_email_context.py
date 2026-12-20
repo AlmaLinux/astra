@@ -9,11 +9,13 @@ from django.utils import timezone
 
 from core.elections_services.emails import send_vote_receipt_email, send_voting_credential_email
 from core.models import Election
+from core.tests.utils_test_data import make_freeipa_user, patch_freeipa_users
 
 
 class ElectionCommitteeEmailContextTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
+        self.enterContext(patch_freeipa_users(make_freeipa_user("alice", email="alice@example.com")))
         start_utc = timezone.make_aware(datetime.datetime(2026, 1, 2, 12, 0, 0), timezone=timezone.UTC)
         end_utc = timezone.make_aware(datetime.datetime(2026, 1, 2, 14, 0, 0), timezone=timezone.UTC)
         self.election = Election.objects.create(
