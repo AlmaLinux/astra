@@ -51,10 +51,10 @@ if not getattr(admin.site, "_freeipa_aliases_patched", False):
 
     def _get_urls_with_freeipa_aliases():
         def redirect_to_ipa_users(request):
-            return HttpResponseRedirect(reverse("admin:auth_ipauser_changelist"))
+            return HttpResponseRedirect(reverse("admin:core_ipauser_changelist"))
 
         def redirect_to_ipa_groups(request):
-            return HttpResponseRedirect(reverse("admin:auth_ipagroup_changelist"))
+            return HttpResponseRedirect(reverse("admin:core_ipagroup_changelist"))
 
         custom = [
             path("auth/user/", admin.site.admin_view(redirect_to_ipa_users)),

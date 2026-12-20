@@ -50,8 +50,8 @@ class AdminSideMenuGroupTests(TestCase):
             [
                 changelist(label)
                 for label in (
-                    "auth.ipauser",
-                    "auth.ipagroup",
+                    "core.ipauser",
+                    "core.ipagroup",
                     "core.organization",
                     "core.accountdeletionrequest",
                     "core.membershipterminationfeedback",

@@ -112,7 +112,7 @@ class AdminIPAGroupRenameTests(TestCase):
 
     def _request(self, method: str, group: FreeIPAGroup, data: dict[str, str] | None = None, *, viewer: FreeIPAUser | None = None):
         old_cn = group.cn
-        url = reverse("admin:auth_ipagroup_rename", args=[old_cn])
+        url = reverse("admin:core_ipagroup_rename", args=[old_cn])
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer or self.admin_user),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[group]),
@@ -183,7 +183,7 @@ class AdminIPAGroupRenameTests(TestCase):
         resp = self._request("post", self.group, {"new_cn": " Promo-SIG "})
 
         self.assertEqual(resp.status_code, 302)
-        self.assertEqual(resp["Location"], reverse("admin:auth_ipagroup_change", args=["promo-sig"]))
+        self.assertEqual(resp["Location"], reverse("admin:core_ipagroup_change", args=["promo-sig"]))
         self.assertEqual(self.fake_client.group_mod_calls, [RENAME])
 
         membership_type.refresh_from_db()
@@ -348,13 +348,13 @@ class AdminIPAGroupRenameTests(TestCase):
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[group]),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=group),
         ):
-            return self.client.get(reverse("admin:auth_ipagroup_change", args=[group.cn]))
+            return self.client.get(reverse("admin:core_ipagroup_change", args=[group.cn]))
 
     def test_change_form_links_to_rename(self) -> None:
         resp = self._get_change_form(self.group)
 
         self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, reverse("admin:auth_ipagroup_rename", args=["marketing-sig"]))
+        self.assertContains(resp, reverse("admin:core_ipagroup_rename", args=["marketing-sig"]))
 
     def test_change_form_disables_rename_for_group_configured_in_settings(self) -> None:
         group = FreeIPAGroup("membership-committee", {"cn": ["membership-committee"], "description": ["d"]})
@@ -362,6 +362,6 @@ class AdminIPAGroupRenameTests(TestCase):
         resp = self._get_change_form(group)
 
         self.assertEqual(resp.status_code, 200)
-        self.assertNotContains(resp, reverse("admin:auth_ipagroup_rename", args=["membership-committee"]))
+        self.assertNotContains(resp, reverse("admin:core_ipagroup_rename", args=["membership-committee"]))
         self.assertContains(resp, "configured in settings and cannot be renamed")
         self.assertContains(resp, 'aria-disabled="true"')

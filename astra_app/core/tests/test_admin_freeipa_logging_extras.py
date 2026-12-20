@@ -20,7 +20,7 @@ class AdminFreeIPALoggingExtrasTests(TestCase):
         model_admin = _DummyAdmin(IPAUser, admin_site)
         model_admin.message_user = Mock()
 
-        request = RequestFactory().get("/admin/auth/ipauser/alice/change/")
+        request = RequestFactory().get("/admin/core/ipauser/alice/change/")
 
         with (
             patch(
@@ -48,7 +48,7 @@ class AdminFreeIPALoggingExtrasTests(TestCase):
     def test_failed_get_redirects_to_changelist_but_failed_post_stays_on_the_page(self) -> None:
         model_admin = _DummyAdmin(IPAUser, AdminSite())
         model_admin.message_user = Mock()
-        change_url = "/admin/auth/ipauser/alice/change/"
+        change_url = "/admin/core/ipauser/alice/change/"
 
         with (
             patch("django.contrib.admin.options.ModelAdmin.changeform_view", side_effect=Exception("kaboom")),
@@ -58,5 +58,5 @@ class AdminFreeIPALoggingExtrasTests(TestCase):
             post_resp = model_admin.changeform_view(RequestFactory().post(change_url), object_id="alice")
 
         # Redirecting a failed GET back to itself would loop until the browser gives up.
-        self.assertEqual(get_resp.url, reverse("admin:auth_ipauser_changelist"))
+        self.assertEqual(get_resp.url, reverse("admin:core_ipauser_changelist"))
         self.assertEqual(post_resp.url, change_url)

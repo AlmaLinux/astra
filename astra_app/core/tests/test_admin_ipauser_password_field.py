@@ -38,7 +38,7 @@ class AdminIPAUserPasswordFieldTests(TestCase):
                 return_value=[SimpleNamespace(cn="admins"), SimpleNamespace(cn="ambassadors")],
             ),
         ):
-            resp = self.client.get(reverse("admin:auth_ipauser_change", args=[username]))
+            resp = self.client.get(reverse("admin:core_ipauser_change", args=[username]))
 
         self.assertEqual(resp.status_code, 200)
         content = resp.content.decode("utf-8")
@@ -56,7 +56,7 @@ class AdminIPAUserPasswordFieldTests(TestCase):
                 return_value=[SimpleNamespace(cn="admins"), SimpleNamespace(cn="ambassadors")],
             ),
         ):
-            resp = self.client.get(reverse("admin:auth_ipauser_add"))
+            resp = self.client.get(reverse("admin:core_ipauser_add"))
 
         self.assertEqual(resp.status_code, 200)
         content = resp.content.decode("utf-8")

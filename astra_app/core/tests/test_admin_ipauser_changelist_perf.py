@@ -27,8 +27,8 @@ class AdminIPAUserChangelistTests(TestCase):
     def test_changelist_paginates_the_full_cached_listing(self) -> None:
         users = self._users(150)
 
-        first = self._get(reverse("admin:auth_ipauser_changelist"), users=users)
-        second = self._get(f"{reverse('admin:auth_ipauser_changelist')}?p=2", users=users)
+        first = self._get(reverse("admin:core_ipauser_changelist"), users=users)
+        second = self._get(f"{reverse('admin:core_ipauser_changelist')}?p=2", users=users)
 
         self.assertContains(first, "user000")
         self.assertNotContains(first, "user149")
@@ -37,7 +37,7 @@ class AdminIPAUserChangelistTests(TestCase):
         self.assertNotContains(second, "user000")
 
     def test_changelist_search_filters_the_listing(self) -> None:
-        response = self._get(f"{reverse('admin:auth_ipauser_changelist')}?q=user042", users=self._users(150))
+        response = self._get(f"{reverse('admin:core_ipauser_changelist')}?q=user042", users=self._users(150))
 
         self.assertContains(response, "user042")
         self.assertNotContains(response, "user041")
@@ -45,12 +45,12 @@ class AdminIPAUserChangelistTests(TestCase):
     def test_url_lookup_filters_are_rejected_instead_of_silently_ignored(self) -> None:
         for query in ("is_active=False", "username=user001"):
             with self.subTest(query=query):
-                response = self._get(f"{reverse('admin:auth_ipauser_changelist')}?{query}", users=self._users(3))
+                response = self._get(f"{reverse('admin:core_ipauser_changelist')}?{query}", users=self._users(3))
 
                 self.assertEqual(response.status_code, 302)
                 self.assertIn("e=1", response["Location"])
 
     def test_out_of_range_page_does_not_crash(self) -> None:
-        response = self._get(f"{reverse('admin:auth_ipauser_changelist')}?p=100000", users=self._users(150))
+        response = self._get(f"{reverse('admin:core_ipauser_changelist')}?p=100000", users=self._users(150))
 
         self.assertEqual(response.status_code, 302)

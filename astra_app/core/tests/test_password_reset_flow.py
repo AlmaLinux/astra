@@ -1122,7 +1122,7 @@ class AdminPasswordResetEmailTests(TestCase):
             patch_freeipa_users(admin_user, target_user),
             patch("core.password_reset.queue_templated_email", autospec=True) as queue_email_mock,
         ):
-            url = reverse("admin:auth_ipauser_send_password_reset", args=["bob"])
+            url = reverse("admin:core_ipauser_send_password_reset", args=["bob"])
             resp = self.client.post(url, data={"post": "1"}, follow=False)
 
         self.assertEqual(resp.status_code, 302)
@@ -1155,13 +1155,13 @@ class AdminPasswordResetEmailTests(TestCase):
             patch_freeipa_users(admin_user, target_user),
             patch("core.freeipa.user.FreeIPAUser.get_client", autospec=True, return_value=DummyClient()),
         ):
-            resp = self.client.get(reverse("admin:auth_ipauser_change", args=["bob"]))
+            resp = self.client.get(reverse("admin:core_ipauser_change", args=["bob"]))
 
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, "Reset user's password")
-        self.assertContains(resp, reverse("admin:auth_ipauser_send_password_reset", args=["bob"]))
+        self.assertContains(resp, reverse("admin:core_ipauser_send_password_reset", args=["bob"]))
         self.assertContains(resp, "Disable user's OTP tokens")
-        self.assertContains(resp, reverse("admin:auth_ipauser_disable_otp_tokens", args=["bob"]))
+        self.assertContains(resp, reverse("admin:core_ipauser_disable_otp_tokens", args=["bob"]))
 
         # Browsers drop a <form> nested in another, so the confirm modals' forms must be
         # rendered after the change form closes or their submit would save the user instead.
@@ -1195,7 +1195,7 @@ class AdminPasswordResetEmailTests(TestCase):
             patch_freeipa_users(admin_user, target_user),
             patch("core.freeipa.user.FreeIPAUser.get_client", autospec=True, return_value=DummyClient()),
         ):
-            resp = self.client.get(reverse("admin:auth_ipauser_change", args=["bob"]))
+            resp = self.client.get(reverse("admin:core_ipauser_change", args=["bob"]))
 
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, "Reset user's password")
@@ -1235,7 +1235,7 @@ class AdminPasswordResetEmailTests(TestCase):
             patch_freeipa_users(admin_user, target_user),
             patch("core.freeipa.user.FreeIPAUser.get_client", autospec=True, return_value=dummy),
         ):
-            url = reverse("admin:auth_ipauser_disable_otp_tokens", args=["bob"])
+            url = reverse("admin:core_ipauser_disable_otp_tokens", args=["bob"])
             resp = self.client.post(url, data={"post": "1"}, follow=False)
 
         self.assertEqual(resp.status_code, 302)

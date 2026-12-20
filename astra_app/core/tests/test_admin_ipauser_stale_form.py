@@ -42,7 +42,7 @@ class AdminIPAUserStaleFormTests(TestCase):
             patch.object(user, "add_to_group") as add,
             patch.object(user, "remove_from_group") as remove,
         ):
-            url = reverse("admin:auth_ipauser_change", args=["bobby"])
+            url = reverse("admin:core_ipauser_change", args=["bobby"])
             page = self.client.get(url)
             self.assertContains(page, 'name="initial-is_active"')
             self.assertContains(page, 'name="initial-groups"')

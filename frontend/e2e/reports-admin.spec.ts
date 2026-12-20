@@ -116,7 +116,7 @@ test("reports-admin-django-admin-and-imports", async ({ page }) => {
   await expect(page).toHaveURL(/\/admin\/?$/);
   await expect(page.getByRole("heading", { name: "Dashboard", exact: true })).toBeVisible();
 
-  await page.goto("/admin/auth/ipauser/regular01/change/");
+  await page.goto("/admin/core/ipauser/regular01/change/");
   await expect(page.getByRole("button", { name: "Reset user's password", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Reset user's password", exact: true }).click();
   await expect(page.locator("#admin-password-reset-modal")).toBeVisible();

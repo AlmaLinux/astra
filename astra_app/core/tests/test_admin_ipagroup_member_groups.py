@@ -41,7 +41,7 @@ class AdminIPAGroupMemberGroupsTests(TestCase):
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=all_groups),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=existing_group),
         ):
-            url = reverse("admin:auth_ipagroup_change", args=["parent"])
+            url = reverse("admin:core_ipagroup_change", args=["parent"])
 
             # Baseline: the change form should expose a member_groups field.
             resp_form = self.client.get(url)
@@ -99,7 +99,7 @@ class AdminIPAGroupMemberGroupsTests(TestCase):
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=all_groups),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=existing_group),
         ):
-            resp = self.client.get(reverse("admin:auth_ipagroup_change", args=["parent"]))
+            resp = self.client.get(reverse("admin:core_ipagroup_change", args=["parent"]))
 
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, "Team leads")

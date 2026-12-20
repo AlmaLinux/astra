@@ -32,7 +32,7 @@ class AdminFASAgreementTests(TestCase):
 
         with patch_freeipa_users(freeipa_user):
             with patch("core.freeipa.agreement.FreeIPAFASAgreement.all", return_value=[agreement]):
-                url = reverse("admin:auth_ipafasagreement_changelist")
+                url = reverse("admin:core_ipafasagreement_changelist")
                 resp = self.client.get(url)
 
         self.assertEqual(resp.status_code, 200)
@@ -59,7 +59,7 @@ class AdminFASAgreementTests(TestCase):
             patch("core.freeipa.user.FreeIPAUser.all", return_value=[user]),
             patch("core.freeipa.agreement.FreeIPAFASAgreement.create", return_value=created) as create,
         ):
-            url = reverse("admin:auth_ipafasagreement_add")
+            url = reverse("admin:core_ipafasagreement_add")
             resp = self.client.post(
                 url,
                 data={
@@ -127,7 +127,7 @@ class AdminFASAgreementTests(TestCase):
             patch.object(agreement, "add_group") as add_group,
             patch.object(agreement, "remove_group") as remove_group,
         ):
-            url = reverse("admin:auth_ipafasagreement_change", args=["fpca"])
+            url = reverse("admin:core_ipafasagreement_change", args=["fpca"])
             page = self.client.get(url)
             self.assertContains(page, 'name="initial-users"')
             # bob signs while the page is open.
@@ -174,7 +174,7 @@ class AdminFASAgreementTests(TestCase):
             patch("core.freeipa.agreement.FreeIPAFASAgreement.all", return_value=[listed]),
             patch("core.freeipa.agreement.FreeIPAFASAgreement.get", return_value=freeipa),
         ):
-            url = reverse("admin:auth_ipafasagreement_changelist")
+            url = reverse("admin:core_ipafasagreement_changelist")
             confirm = self.client.post(
                 url,
                 data={
@@ -218,7 +218,7 @@ class AdminFASAgreementTests(TestCase):
             patch("core.freeipa.agreement.FreeIPAFASAgreement.all", return_value=[MagicMock(cn="test_agreement", description="", enabled=True)]),
             patch("core.freeipa.agreement.FreeIPAFASAgreement.get", return_value=freeipa),
         ):
-            url = reverse("admin:auth_ipafasagreement_delete", args=["test_agreement"])
+            url = reverse("admin:core_ipafasagreement_delete", args=["test_agreement"])
             resp = self.client.post(url, data={"post": "yes"}, follow=True)
 
         self.assertEqual(resp.status_code, 200)
@@ -248,7 +248,7 @@ class AdminFASAgreementTests(TestCase):
             patch("core.freeipa.agreement.FreeIPAFASAgreement.all", return_value=[listed1, listed2, listed3]),
             patch("core.freeipa.agreement.FreeIPAFASAgreement.get", side_effect=_fake_get),
         ):
-            url = reverse("admin:auth_ipafasagreement_changelist")
+            url = reverse("admin:core_ipafasagreement_changelist")
             confirm = self.client.post(
                 url,
                 data={

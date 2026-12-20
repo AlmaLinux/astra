@@ -482,12 +482,12 @@ class IPAUserAdmin(FreeIPAModelAdmin):
             path(
                 "<path:object_id>/send-password-reset/",
                 self.admin_site.admin_view(self.send_password_reset_email_view),
-                name="auth_ipauser_send_password_reset",
+                name=f"{self.opts.app_label}_{self.opts.model_name}_send_password_reset",
             ),
             path(
                 "<path:object_id>/disable-otp-tokens/",
                 self.admin_site.admin_view(self.disable_otp_tokens_view),
-                name="auth_ipauser_disable_otp_tokens",
+                name=f"{self.opts.app_label}_{self.opts.model_name}_disable_otp_tokens",
             ),
         ]
         return custom + urls
@@ -503,7 +503,7 @@ class IPAUserAdmin(FreeIPAModelAdmin):
         username = normalize_str(obj.username)
 
         if request.method != "POST" or not request.POST.get("post"):
-            return HttpResponseRedirect(reverse("admin:auth_ipauser_change", args=[object_id]))
+            return HttpResponseRedirect(reverse("admin:core_ipauser_change", args=[object_id]))
 
         if not email:
             self.message_user(
@@ -511,7 +511,7 @@ class IPAUserAdmin(FreeIPAModelAdmin):
                 "User has no email address; cannot send password reset.",
                 level=messages.ERROR,
             )
-            return HttpResponseRedirect(reverse("admin:auth_ipauser_change", args=[object_id]))
+            return HttpResponseRedirect(reverse("admin:core_ipauser_change", args=[object_id]))
 
         from core.password_reset import send_password_reset_email
 
@@ -533,7 +533,7 @@ class IPAUserAdmin(FreeIPAModelAdmin):
         else:
             self.message_user(request, "Password reset email queued.", level=messages.SUCCESS)
 
-        return HttpResponseRedirect(reverse("admin:auth_ipauser_change", args=[object_id]))
+        return HttpResponseRedirect(reverse("admin:core_ipauser_change", args=[object_id]))
 
     def disable_otp_tokens_view(self, request, object_id: str):
         obj = self.get_object(request, object_id)
@@ -555,18 +555,18 @@ class IPAUserAdmin(FreeIPAModelAdmin):
             return normalize_str(token_id)
 
         if request.method != "POST" or not request.POST.get("post"):
-            return HttpResponseRedirect(reverse("admin:auth_ipauser_change", args=[object_id]))
+            return HttpResponseRedirect(reverse("admin:core_ipauser_change", args=[object_id]))
 
         # The retry wrapper logs FreeIPA failures; here they only become admin messages.
         try:
             tokens = [token_id for token in FreeIPAUser.otp_tokens(username) if (token_id := _token_id(token))]
         except Exception as e:  # noqa: BLE001  reported to the admin as a message
             self.message_user(request, f"Failed to look up OTP tokens: {e}", level=messages.ERROR)
-            return HttpResponseRedirect(reverse("admin:auth_ipauser_change", args=[object_id]))
+            return HttpResponseRedirect(reverse("admin:core_ipauser_change", args=[object_id]))
 
         if not tokens:
             self.message_user(request, f"No OTP tokens found for {username}.", level=messages.INFO)
-            return HttpResponseRedirect(reverse("admin:auth_ipauser_change", args=[object_id]))
+            return HttpResponseRedirect(reverse("admin:core_ipauser_change", args=[object_id]))
 
         def _disable_all(client: ClientMeta) -> None:
             for token_id in tokens:
@@ -583,7 +583,7 @@ class IPAUserAdmin(FreeIPAModelAdmin):
                 level=messages.SUCCESS,
             )
 
-        return HttpResponseRedirect(reverse("admin:auth_ipauser_change", args=[object_id]))
+        return HttpResponseRedirect(reverse("admin:core_ipauser_change", args=[object_id]))
 
     @override
     def get_form(self, request, obj=None, change=False, **kwargs):
@@ -786,12 +786,12 @@ class IPAGroupAdmin(FreeIPAModelAdmin):
             path(
                 "<path:object_id>/download-emails/",
                 self.admin_site.admin_view(self.download_emails_view),
-                name="auth_ipagroup_download_emails",
+                name=f"{self.opts.app_label}_{self.opts.model_name}_download_emails",
             ),
             path(
                 "<path:object_id>/rename/",
                 self.admin_site.admin_view(self.rename_view),
-                name="auth_ipagroup_rename",
+                name=f"{self.opts.app_label}_{self.opts.model_name}_rename",
             ),
         ]
         return custom + urls
@@ -833,7 +833,7 @@ class IPAGroupAdmin(FreeIPAModelAdmin):
                 obj.cn = new_cn
                 self.log_change(request, obj, f"Renamed group from {old_cn!r} to {new_cn!r}.")
                 self.message_user(request, f"Group {old_cn!r} renamed to {new_cn!r}.", level=messages.SUCCESS)
-                return HttpResponseRedirect(reverse("admin:auth_ipagroup_change", args=[new_cn]))
+                return HttpResponseRedirect(reverse("admin:core_ipagroup_change", args=[new_cn]))
 
         request.current_app = self.admin_site.name
         return TemplateResponse(

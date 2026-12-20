@@ -27,7 +27,7 @@ class AdminProtectedIPAGroupTests(TestCase):
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=protected_group),
             patch.object(protected_group, "delete") as delete_mock,
         ):
-            url = reverse("admin:auth_ipagroup_changelist")
+            url = reverse("admin:core_ipagroup_changelist")
             resp = self.client.post(
                 url,
                 data={
@@ -58,7 +58,7 @@ class AdminProtectedIPAGroupTests(TestCase):
             patch.object(committee_group, "delete") as delete_mock,
         ):
             resp = self.client.post(
-                reverse("admin:auth_ipagroup_changelist"),
+                reverse("admin:core_ipagroup_changelist"),
                 data={
                     "action": "delete_selected",
                     "_selected_action": ["membership-committee"],
@@ -99,7 +99,7 @@ class AdminProtectedIPAGroupTests(TestCase):
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=protected_group),
             patch.object(protected_group, "delete") as delete_mock,
         ):
-            url = reverse("admin:auth_ipagroup_changelist")
+            url = reverse("admin:core_ipagroup_changelist")
             resp = self.client.post(
                 url,
                 data={

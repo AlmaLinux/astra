@@ -31,7 +31,7 @@ class AdminDeleteSelectedIPAUserTests(TestCase):
             patch("core.freeipa.user.FreeIPAUser.all", return_value=[target_user]),
             patch.object(target_user, "delete", return_value=None),
         ):
-            url = reverse("admin:auth_ipauser_changelist")
+            url = reverse("admin:core_ipauser_changelist")
             resp = self.client.post(
                 url,
                 data={

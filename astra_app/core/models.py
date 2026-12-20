@@ -69,8 +69,6 @@ class IPAUser(models.Model):
 
     class Meta:
         managed = False
-        # Make it appear where Django's default User model is listed.
-        app_label = "auth"
         verbose_name = "user"
         verbose_name_plural = "users"
 
@@ -102,7 +100,6 @@ class IPAGroup(models.Model):
 
     class Meta:
         managed = False
-        app_label = "auth"
         verbose_name = "group"
         verbose_name_plural = "groups"
 
@@ -130,8 +127,6 @@ class IPAFASAgreement(models.Model):
 
     class Meta:
         managed = False
-        # Keep these in the same admin section as other FreeIPA-backed objects.
-        app_label = "auth"
         verbose_name = "Agreement"
         verbose_name_plural = "Agreements"
 

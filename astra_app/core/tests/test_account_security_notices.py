@@ -277,7 +277,7 @@ class AdminEmailChangeNoticeTests(TestCase):
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[SimpleNamespace(cn="admins")]),
         ):
             self.client.post(
-                reverse("admin:auth_ipauser_change", args=["alex"]),
+                reverse("admin:core_ipauser_change", args=["alex"]),
                 data={
                     "username": "alex",
                     "first_name": "Alex",

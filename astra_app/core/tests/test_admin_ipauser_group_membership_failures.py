@@ -15,7 +15,7 @@ from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 class AdminIPAUserGroupMembershipFailureTests(TestCase):
     @classmethod
     def setUpTestData(cls) -> None:
-        # These unmanaged models use app_label="auth"; create ContentType rows
+        # These models are unmanaged; create their ContentType rows
         # so successful admin saves can write LogEntry without deferred FK errors.
         ContentType.objects.get_for_model(IPAUser)
 
@@ -59,7 +59,7 @@ class AdminIPAUserGroupMembershipFailureTests(TestCase):
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=None),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[SimpleNamespace(cn="admins"), SimpleNamespace(cn="ambassadors")]),
         ):
-            url = reverse("admin:auth_ipauser_change", args=[username])
+            url = reverse("admin:core_ipauser_change", args=[username])
             resp = self.client.post(
                 url,
                 data={
@@ -76,7 +76,7 @@ class AdminIPAUserGroupMembershipFailureTests(TestCase):
 
         # We should remain on the change page (not redirect to changelist).
         self.assertEqual(resp.status_code, 302)
-        self.assertIn("/admin/auth/ipauser/alex/change/", resp["Location"])
+        self.assertIn("/admin/core/ipauser/alex/change/", resp["Location"])
 
         messages = [m.message for m in get_messages(resp.wsgi_request)]
         self.assertTrue(any("ambassadors" in m.lower() for m in messages))
@@ -121,7 +121,7 @@ class AdminIPAUserGroupMembershipFailureTests(TestCase):
                 return_value=[SimpleNamespace(cn="admins"), SimpleNamespace(cn="board")],
             ),
         ):
-            url = reverse("admin:auth_ipauser_change", args=[username])
+            url = reverse("admin:core_ipauser_change", args=[username])
             resp = self.client.post(
                 url,
                 data={
@@ -138,7 +138,7 @@ class AdminIPAUserGroupMembershipFailureTests(TestCase):
             )
 
         self.assertEqual(resp.status_code, 302)
-        self.assertIn("/admin/auth/ipauser/alex/change/", resp["Location"])
+        self.assertIn("/admin/core/ipauser/alex/change/", resp["Location"])
 
         msgs = [m.message for m in get_messages(resp.wsgi_request)]
         self.assertTrue(any("board" in m.lower() for m in msgs))
@@ -182,7 +182,7 @@ class AdminIPAUserGroupMembershipFailureTests(TestCase):
                 return_value=[SimpleNamespace(cn="admins"), SimpleNamespace(cn="ambassadors")],
             ),
         ):
-            url = reverse("admin:auth_ipauser_change", args=[username])
+            url = reverse("admin:core_ipauser_change", args=[username])
             resp = self.client.post(
                 url,
                 data={
@@ -198,7 +198,7 @@ class AdminIPAUserGroupMembershipFailureTests(TestCase):
             )
 
         self.assertEqual(resp.status_code, 302)
-        self.assertIn("/admin/auth/ipauser/alex/change/", resp["Location"])
+        self.assertIn("/admin/core/ipauser/alex/change/", resp["Location"])
 
         msgs = [m.message for m in get_messages(resp.wsgi_request)]
         self.assertTrue(any("ambassadors" in m.lower() for m in msgs), msgs)
@@ -274,7 +274,7 @@ class AdminIPAUserGroupMembershipFailureTests(TestCase):
                 return_value=[SimpleNamespace(cn="admins"), SimpleNamespace(cn="general")],
             ),
         ):
-            url = reverse("admin:auth_ipauser_change", args=[username])
+            url = reverse("admin:core_ipauser_change", args=[username])
             resp = self.client.post(
                 url,
                 data={
@@ -292,7 +292,7 @@ class AdminIPAUserGroupMembershipFailureTests(TestCase):
 
         # Success path should redirect to changelist.
         self.assertEqual(resp.status_code, 302)
-        self.assertIn("/admin/auth/ipauser/", resp["Location"])
+        self.assertIn("/admin/core/ipauser/", resp["Location"])
 
         msgs = [m.message for m in get_messages(resp.wsgi_request)]
         self.assertFalse(any("freeipa group_remove_member failed" in m.lower() for m in msgs), msgs)

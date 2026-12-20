@@ -350,14 +350,6 @@ INSTALLED_APPS = [
     'core',
 ]
 
-# Disable migrations for Django's built-in 'auth' app to silence
-# warnings caused by unmanaged models that share the 'auth' label. Enable via
-# env var DISABLE_AUTH_MIGRATIONS=1 in container/env when running without a DB.
-if os.environ.get('DISABLE_AUTH_MIGRATIONS') == '1':
-    MIGRATION_MODULES = {
-        'auth': None,
-    }
-
 MIDDLEWARE = [
     'core.middleware.FreeIPAUnavailableMiddleware',
     'core.middleware.ApiJsonErrorMiddleware',
@@ -490,8 +482,8 @@ if _database_sslrootcert:
 # their app's section.
 _ADMIN_MENU_GROUPS: dict[str, list[str]] = {
     "Users & Groups": [
-        "auth.ipauser",
-        "auth.ipagroup",
+        "core.ipauser",
+        "core.ipagroup",
         "core.organization",
         "core.accountdeletionrequest",
         "core.membershipterminationfeedback",
@@ -513,7 +505,7 @@ _ADMIN_MENU_GROUPS: dict[str, list[str]] = {
         "core.membershiptype",
     ],
     "Settings": [
-        "auth.ipafasagreement",
+        "core.ipafasagreement",
         "core.freeipapermissiongrant",
         "core.mattermostwebhookendpoint",
     ],

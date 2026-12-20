@@ -15,7 +15,7 @@ from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 class AdminIPAUserEditFASAttributesTests(TestCase):
     @classmethod
     def setUpTestData(cls) -> None:
-        # These unmanaged models use app_label="auth"; create ContentType rows
+        # These models are unmanaged; create their ContentType rows
         # so successful admin saves can write LogEntry without deferred FK errors.
         ContentType.objects.get_for_model(IPAUser)
 
@@ -74,7 +74,7 @@ class AdminIPAUserEditFASAttributesTests(TestCase):
             patch("core.freeipa.user.with_freeipa_service_client_retry", side_effect=fake_retry),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[SimpleNamespace(cn="admins")]),
         ):
-            url = reverse("admin:auth_ipauser_change", args=[target_username])
+            url = reverse("admin:core_ipauser_change", args=[target_username])
             resp = self.client.post(
                 url,
                 data={
@@ -158,7 +158,7 @@ class AdminIPAUserEditFASAttributesTests(TestCase):
             patch("core.freeipa.user.FreeIPAUser.get_client", return_value=dummy_client),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[SimpleNamespace(cn="admins")]),
         ):
-            url = reverse("admin:auth_ipauser_change", args=[target_username])
+            url = reverse("admin:core_ipauser_change", args=[target_username])
             resp = self.client.post(
                 url,
                 data={
@@ -226,7 +226,7 @@ class AdminIPAUserEditFASAttributesTests(TestCase):
             patch("core.freeipa.user.FreeIPAUser.get_client", return_value=dummy_client),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[SimpleNamespace(cn="admins")]),
         ):
-            url = reverse("admin:auth_ipauser_change", args=[target_username])
+            url = reverse("admin:core_ipauser_change", args=[target_username])
             resp = self.client.post(
                 url,
                 data={

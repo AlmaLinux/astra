@@ -54,11 +54,11 @@ class FreeIPAFilteredUsersTests(TestCase):
             patch_freeipa_users(viewer),
             patch("core.freeipa.user.FreeIPAUser.get_client", autospec=True, return_value=client),
         ):
-            response = self.client.get(reverse("admin:auth_ipauser_changelist"))
+            response = self.client.get(reverse("admin:core_ipauser_changelist"))
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "bobby")
-        self.assertNotContains(response, "/admin/auth/ipauser/svc/")
+        self.assertNotContains(response, "/admin/core/ipauser/svc/")
 
     @override_settings(
         FREEIPA_SERVICE_USER="svc",

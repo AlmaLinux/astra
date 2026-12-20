@@ -23,7 +23,7 @@ class AdminDeleteSelectedIPAGroupTests(TestCase):
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=target_group),
             patch.object(target_group, "delete", side_effect=Denied("Insufficient access", 0)),
         ):
-            url = reverse("admin:auth_ipagroup_changelist")
+            url = reverse("admin:core_ipagroup_changelist")
             confirm = self.client.post(
                 url,
                 data={
@@ -61,7 +61,7 @@ class AdminDeleteSelectedIPAGroupTests(TestCase):
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=target_group),
             patch.object(target_group, "delete", side_effect=Denied("Insufficient access", 0)),
         ):
-            url = reverse("admin:auth_ipagroup_delete", args=["testgroup"])
+            url = reverse("admin:core_ipagroup_delete", args=["testgroup"])
             resp = self.client.post(url, data={"post": "yes"}, follow=True)
 
         self.assertEqual(resp.status_code, 200)

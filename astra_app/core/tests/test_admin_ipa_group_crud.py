@@ -31,7 +31,7 @@ class AdminIPAGroupCRUDTests(TestCase):
             patch("core.freeipa.group.FreeIPAGroup.add_member"),
         ):
             mock_create.return_value = FreeIPAGroup("testgroup", {"cn": ["testgroup"], "description": ["A test group"]})
-            url = reverse("admin:auth_ipagroup_add")
+            url = reverse("admin:core_ipagroup_add")
             resp = self.client.post(
                 url,
                 data={
@@ -93,7 +93,7 @@ class AdminIPAGroupCRUDTests(TestCase):
             patch.object(existing_group, "remove_member"),
         ):
             # First, get the change form
-            url = reverse("admin:auth_ipagroup_change", args=["testgroup"])
+            url = reverse("admin:core_ipagroup_change", args=["testgroup"])
             resp = self.client.get(url)
             self.assertEqual(resp.status_code, 200)
 
@@ -145,7 +145,7 @@ class AdminIPAGroupCRUDTests(TestCase):
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[target_group]),
             patch.object(target_group, "delete"),
         ):
-            url = reverse("admin:auth_ipagroup_changelist")
+            url = reverse("admin:core_ipagroup_changelist")
             resp = self.client.post(
                 url,
                 data={
@@ -188,7 +188,7 @@ class AdminIPAGroupCRUDTests(TestCase):
         ):
             # Simulate posting to the delete confirmation URL
             # In real admin, this would be obtained from the confirmation page
-            url = reverse("admin:auth_ipagroup_delete", args=["testgroup"])
+            url = reverse("admin:core_ipagroup_delete", args=["testgroup"])
             resp = self.client.post(
                 url,
                 data={
@@ -238,7 +238,7 @@ class AdminIPAGroupCRUDTests(TestCase):
             # Do not mock FreeIPAGroup.create here; allow the create path to
             # call into the patched backend retry helper so we can observe
             # the `group_add` call on the fake client.
-            url = reverse("admin:auth_ipagroup_add")
+            url = reverse("admin:core_ipagroup_add")
             resp = self.client.post(
                 url,
                 data={
@@ -279,7 +279,7 @@ class AdminIPAGroupCRUDTests(TestCase):
             patch.object(created_group, "save") as save_mock,
             patch("core.freeipa.group.FreeIPAGroup.add_member"),
         ):
-            url = reverse("admin:auth_ipagroup_add")
+            url = reverse("admin:core_ipagroup_add")
             resp = self.client.post(
                 url,
                 data={
@@ -339,7 +339,7 @@ class AdminIPAGroupCRUDTests(TestCase):
             patch.object(existing_group, "add_member"),
             patch.object(existing_group, "remove_member"),
         ):
-            url = reverse("admin:auth_ipagroup_change", args=["testgroup"])
+            url = reverse("admin:core_ipagroup_change", args=["testgroup"])
             # Toggle fas_group ON (should be ignored for existing groups)
             resp = self.client.post(
                 url,
@@ -400,11 +400,11 @@ class AdminIPAGroupEmailsCSVTests(TestCase):
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[group]),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=group),
         ):
-            url = reverse("admin:auth_ipagroup_change", args=["testgroup"])
+            url = reverse("admin:core_ipagroup_change", args=["testgroup"])
             resp = self.client.get(url)
 
         self.assertEqual(resp.status_code, 200)
-        download_url = reverse("admin:auth_ipagroup_download_emails", args=["testgroup"])
+        download_url = reverse("admin:core_ipagroup_download_emails", args=["testgroup"])
         self.assertContains(resp, download_url)
         self.assertContains(resp, "Download member/sponsor emails (CSV)")
         # The chat channels textarea is swapped for the Vue list editor, which reads the network defaults.
@@ -471,7 +471,7 @@ class AdminIPAGroupEmailsCSVTests(TestCase):
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[root_group]),
             patch("core.freeipa.group.FreeIPAGroup.get", side_effect=_fake_group_get),
         ):
-            url = reverse("admin:auth_ipagroup_download_emails", args=["testgroup"])
+            url = reverse("admin:core_ipagroup_download_emails", args=["testgroup"])
             resp = self.client.get(url)
 
         self.assertEqual(resp.status_code, 200)
@@ -510,7 +510,7 @@ class AdminIPAGroupEmailsCSVTests(TestCase):
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[group]),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=group),
         ):
-            resp = self.client.get(reverse("admin:auth_ipagroup_download_emails", args=["testgroup"]))
+            resp = self.client.get(reverse("admin:core_ipagroup_download_emails", args=["testgroup"]))
 
         self.assertEqual(resp.content.decode("utf-8").splitlines()[1:], ["'=cmd@example.com"])
 
@@ -553,7 +553,7 @@ class AdminIPAGroupEmailsCSVTests(TestCase):
                 patch("core.freeipa.group.FreeIPAGroup.all", return_value=[group]),
                 patch("core.freeipa.group.FreeIPAGroup.get", return_value=group),
             ):
-                url = reverse("admin:auth_ipagroup_download_emails", args=["testgroup"])
+                url = reverse("admin:core_ipagroup_download_emails", args=["testgroup"])
                 resp = self.client.get(url)
 
             self.assertEqual(resp.status_code, 200)
@@ -596,7 +596,7 @@ class AdminIPAGroupStaleFormTests(TestCase):
             patch.object(group, add_name) as add,
             patch.object(group, remove_name) as remove,
         ):
-            url = reverse("admin:auth_ipagroup_change", args=["testgroup"])
+            url = reverse("admin:core_ipagroup_change", args=["testgroup"])
             page = self.client.get(url)
             self.assertContains(page, f'name="initial-{field}"')
             # Something changed in FreeIPA after the admin opened the page.

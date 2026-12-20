@@ -54,8 +54,7 @@ jobs:
           grep -v '^#' requirements.lock | diff - installed.txt
 
       # Dummy production-like settings: the checks must not need FreeIPA, a database or real secrets.
-      # `--tag security` skips Astra's own checks, which query the database. DISABLE_AUTH_MIGRATIONS
-      # leaves out the unmanaged FreeIPA models that share the `auth` label.
+      # `--tag security` skips Astra's own checks, which query the database.
       - name: Django deploy check
         run: |
           docker run --rm -v "$PWD:/app" -w /app/astra_app \
@@ -68,7 +67,7 @@ jobs:
       - name: Check for missing migrations
         run: |
           docker run --rm -v "$PWD:/app" -w /app/astra_app \
-            -e DEBUG=1 -e DISABLE_AUTH_MIGRATIONS=1 -e DATABASE_URL=postgres://ci:ci@127.0.0.1:1/ci \
+            -e DEBUG=1 -e DATABASE_URL=postgres://ci:ci@127.0.0.1:1/ci \
             astra-dev python manage.py makemigrations --check --dry-run --skip-checks
 
       - name: Set up Node

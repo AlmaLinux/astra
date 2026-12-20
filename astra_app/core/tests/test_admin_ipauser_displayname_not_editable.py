@@ -30,7 +30,7 @@ class AdminIPAUserDisplayNameNotEditableTests(TestCase):
             patch_freeipa_users(admin_user, target_user),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
         ):
-            url = reverse("admin:auth_ipauser_change", args=["bob"])
+            url = reverse("admin:core_ipauser_change", args=["bob"])
             resp = self.client.get(url)
 
         self.assertEqual(resp.status_code, 200)

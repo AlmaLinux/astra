@@ -44,7 +44,7 @@ class AdminIPAUserNoOpSaveTests(TestCase):
             patch_freeipa_users(freeipa_user),
             patch("core.freeipa.user.with_freeipa_service_client_retry", side_effect=fake_retry),
         ):
-            url = reverse("admin:auth_ipauser_change", args=[username])
+            url = reverse("admin:core_ipauser_change", args=[username])
             resp = self.client.post(
                 url,
                 data={
@@ -83,7 +83,7 @@ class AdminIPAUserNoOpSaveTests(TestCase):
             patch("core.freeipa.user.FreeIPAUser.save") as save,
         ):
             resp = self.client.post(
-                reverse("admin:auth_ipauser_change", args=[username]),
+                reverse("admin:core_ipauser_change", args=[username]),
                 data={
                     "username": username,
                     "first_name": "",

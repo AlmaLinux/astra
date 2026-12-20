@@ -33,11 +33,11 @@
   {% endif %}
   {# The modals hold their own forms, so they must follow the change form: nested forms are dropped. #}
   {% if change and has_change_permission %}
-    {% url 'admin:auth_ipauser_send_password_reset' original.pk as admin_password_reset_url %}
+    {% url 'admin:core_ipauser_send_password_reset' original.pk as admin_password_reset_url %}
     {% include "core/_modal_confirm.html" with modal_id="admin-password-reset-modal" title="Reset password?" body="Queue a password reset email for this user?" action_url=admin_password_reset_url submit_label="Queue password reset" submit_class="btn-warning" form_fields_template="core/_modal_confirm_fields.html" confirm_post=True %}
 
     {% if has_otp_tokens %}
-      {% url 'admin:auth_ipauser_disable_otp_tokens' original.pk as admin_disable_otp_url %}
+      {% url 'admin:core_ipauser_disable_otp_tokens' original.pk as admin_disable_otp_url %}
       {% include "core/_modal_confirm.html" with modal_id="admin-disable-otp-modal" title="Disable OTP tokens?" body="Disable ALL OTP tokens for this user?" action_url=admin_disable_otp_url submit_label="Disable OTP tokens" submit_class="btn-danger" form_fields_template="core/_modal_confirm_fields.html" confirm_post=True %}
     {% endif %}
   {% endif %}
