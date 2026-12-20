@@ -63,61 +63,6 @@
   <script src="{% static 'core/js/csv_import_headers.js' %}"></script>
   <script>
     (function () {
-      const csvImportHeaders = window.csvImportHeaders || {};
-      const norm = csvImportHeaders.norm || function (value) {
-        return (value || "").toString().trim().toLowerCase().replace(/[^a-z0-9]/g, "");
-      };
-      const chooseDelimiter = csvImportHeaders.chooseDelimiter || function (line) {
-        const candidates = [",", "\t", ";", "|"];
-        let best = ",";
-        let bestCount = -1;
-        for (const delimiter of candidates) {
-          const count = line.split(delimiter).length - 1;
-          if (count > bestCount) {
-            bestCount = count;
-            best = delimiter;
-          }
-        }
-        return best;
-      };
-      const parseCsvRow = csvImportHeaders.parseCsvRow || function (line, delimiter) {
-        const out = [];
-        let current = "";
-        let inQuotes = false;
-        for (let i = 0; i < line.length; i += 1) {
-          const ch = line[i];
-          if (ch === '"') {
-            if (inQuotes && line[i + 1] === '"') {
-              current += '"';
-              i += 1;
-              continue;
-            }
-            inQuotes = !inQuotes;
-            continue;
-          }
-          if (ch === delimiter && !inQuotes) {
-            out.push(current.trim());
-            current = "";
-            continue;
-          }
-          current += ch;
-        }
-        if (current || line.endsWith(delimiter)) {
-          out.push(current.trim());
-        }
-        return out.filter(Boolean);
-      };
-      const pickHeader = csvImportHeaders.pickHeader || function (headers, preferredNorms) {
-        const normalized = headers.map((header) => ({ raw: header, norm: norm(header) }));
-        for (const preferred of preferredNorms) {
-          const match = normalized.find((item) => item.norm === norm(preferred));
-          if (match) {
-            return match.raw;
-          }
-        }
-        return "";
-      };
-
       function questionFieldVisibilityIsConsistent(questionRows, selectedType) {
         if (!questionRows.length) {
           return true;
@@ -152,148 +97,8 @@
       function initWhenReady() {
         const membershipTypeSelect = document.getElementById("id_membership_type");
         const fileInput = document.getElementById("id_import_file");
-        const formatSelect = document.getElementById("id_format");
-        const headerList = document.getElementById("csv-header-preview");
-        const headerListItems = document.getElementById("csv-header-preview-items");
-
-        const fieldIds = {
-          email: "id_email_column",
-          name: "id_name_column",
-          active: "id_active_member_column",
-          start: "id_membership_start_date_column",
-          notes: "id_committee_notes_column",
-          type: "id_membership_type_column",
-        };
-
-        const fields = {
-          email: document.getElementById(fieldIds.email),
-          name: document.getElementById(fieldIds.name),
-          active: document.getElementById(fieldIds.active),
-          start: document.getElementById(fieldIds.start),
-          notes: document.getElementById(fieldIds.notes),
-          type: document.getElementById(fieldIds.type),
-        };
-
-        const selects = Array.from(document.querySelectorAll("select[data-preferred-norms]"));
         const columnSelectorRows = Array.from(document.querySelectorAll(".js-column-selector-row"));
         const questionRows = Array.from(document.querySelectorAll(".js-column-selector-row[data-membership-types]"));
-
-        if (!fileInput && !selects.length && !membershipTypeSelect && !formatSelect) {
-          return;
-        }
-
-        function ensureCsvFormatSelected() {
-          if (!formatSelect) {
-            return;
-          }
-          const options = Array.from(formatSelect.options || []);
-          const csvOption = options.find((opt) => {
-            const valueNorm = norm(opt.value);
-            const labelNorm = norm(opt.text || opt.label || "");
-            return valueNorm.includes("csv") || labelNorm.includes("csv");
-          });
-          if (csvOption) {
-            formatSelect.value = csvOption.value;
-          }
-        }
-
-        function populateSelectOptions(headers) {
-          const optionTargets = Array.from(new Set([...Object.values(fields).filter(Boolean), ...selects]));
-          for (const select of optionTargets) {
-            const current = select.value;
-            select.options.length = 0;
-            const autoOption = document.createElement("option");
-            autoOption.value = "";
-            autoOption.textContent = "Auto-detect";
-            select.appendChild(autoOption);
-            for (const header of headers) {
-              const opt = document.createElement("option");
-              opt.value = header;
-              opt.textContent = header;
-              select.appendChild(opt);
-            }
-            if (current) {
-              select.value = current;
-            }
-            if (window.jQuery) {
-              try {
-                window.jQuery(select).trigger("change.select2");
-              } catch (e) {
-                // Ignore if select2 is not bound.
-              }
-            }
-          }
-        }
-
-        function applyHeaders(headers) {
-          populateSelectOptions(headers);
-          const picks = {
-            email: ["email", "emailaddress", "mail"],
-            name: ["name", "fullname", "displayname"],
-            active: ["activemember", "active", "status", "memberstatus"],
-            start: ["membershipstartdate", "startdate", "memberstartdate"],
-            notes: ["committeenotes", "notes", "committee"],
-            type: ["membershiptype", "type", "level"],
-          };
-
-          for (const key of Object.keys(fields)) {
-            const field = fields[key];
-            if (!field || field.tagName !== "SELECT" || field.value) {
-              continue;
-            }
-            const picked = pickHeader(headers, picks[key] || []);
-            if (picked) {
-              field.value = picked;
-            }
-          }
-
-          for (const sel of selects) {
-            if (sel.value) {
-              continue;
-            }
-            const preferred = sel.dataset.preferredNorms || "";
-            const preferredNorms = preferred.split("|").map(norm).filter(Boolean);
-            if (preferredNorms.length) {
-              const picked = pickHeader(headers, preferredNorms);
-              if (picked) {
-                sel.value = picked;
-              }
-            }
-          }
-
-          if (headerList && headerListItems) {
-            headerListItems.textContent = headers.join(", ");
-            headerList.style.display = headers.length ? "block" : "none";
-          }
-        }
-
-        if (fileInput) {
-          fileInput.addEventListener("change", function () {
-            const file = fileInput.files && fileInput.files[0];
-            if (!file) {
-              updateColumnSelectorVisibility();
-              return;
-            }
-
-            ensureCsvFormatSelected();
-            updateColumnSelectorVisibility();
-            const reader = new FileReader();
-            reader.onload = function () {
-              const text = (reader.result || "").toString();
-              const lines = text.split(/\r\n|\n|\r/).filter(Boolean);
-              if (!lines.length) {
-                return;
-              }
-              const firstLine = lines[0].replace(/^\uFEFF/, "");
-              const delimiter = chooseDelimiter(firstLine);
-              const headers = parseCsvRow(firstLine, delimiter);
-              if (headers.length) {
-                applyHeaders(headers);
-              }
-            };
-            reader.readAsText(file);
-          });
-        }
 
         function updateQuestionVisibility() {
           const selected = membershipTypeSelect ? membershipTypeSelect.value : "";
@@ -328,8 +133,19 @@
           }
         }
 
+        // Header names beyond each column's own name that auto-pick it.
+        window.csvImportHeaders.initCsvHeaderDropdowns({
+          fallbackNorms: {
+            email: ["emailaddress", "mail"],
+            name: ["fullname", "displayname"],
+            active_member: ["active", "status", "memberstatus"],
+            membership_start_date: ["startdate", "memberstartdate"],
+            committee_notes: ["notes", "committee"],
+            membership_type: ["type", "level"],
+          },
+          onFileChange: updateColumnSelectorVisibility,
+        });
         updateColumnSelectorVisibility();
-        ensureCsvFormatSelected();
 
         let toggleAttempts = 0;
         const toggleTimer = setInterval(function () {

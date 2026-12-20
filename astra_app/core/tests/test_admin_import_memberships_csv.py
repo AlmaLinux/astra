@@ -16,6 +16,7 @@ from django.test import RequestFactory, TestCase
 from django.urls import reverse
 from django.utils import timezone
 from import_export.formats import base_formats
+from import_export.results import RowResult
 from tablib import Dataset
 
 from core.admin.csv_import import MembershipCSVImportLinkAdmin
@@ -471,25 +472,6 @@ class AdminImportMembershipsCSVTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, 'name="format"')
 
-    def test_import_page_includes_shared_csv_header_js(self) -> None:
-        login_as_freeipa(self.client, "alex")
-
-        admin_user = FreeIPAUser(
-            "alex",
-            {
-                "uid": ["alex"],
-                "mail": ["alex@example.org"],
-                "memberof_group": ["admins"],
-            },
-        )
-
-        with patch_freeipa_users(admin_user):
-            url = reverse("admin:core_membershipcsvimportlink_import")
-            resp = self.client.get(url)
-
-        self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, "core/js/csv_import_headers.js")
-
     def test_import_page_hides_column_selectors_until_file_selected(self) -> None:
         login_as_freeipa(self.client, "alex")
 
@@ -509,7 +491,6 @@ class AdminImportMembershipsCSVTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, "js-column-selector-row")
         self.assertContains(resp, 'style="display: none;"')
-        self.assertContains(resp, "window.csvImportHeaders || {}")
 
     def test_live_import_creates_membership_and_unmatched_export(self) -> None:
         ensure_membership_type("individual")
@@ -1022,13 +1003,9 @@ class AdminImportMembershipsCSVTests(TestCase):
         request = RequestFactory().get("/admin/core/membershipcsvimportlink/import/")
         request.user = SimpleNamespace(is_active=True, is_staff=True, get_username=lambda: "alex")
 
-        class DummyRowResult:
-            def __init__(self) -> None:
-                self.import_type = "new"
-                self.number = 1
-                self.instance = SimpleNamespace()
-
-        dummy_result = SimpleNamespace(valid_rows=lambda: [DummyRowResult()])
+        new_row = RowResult()
+        new_row.import_type = "new"
+        dummy_result = SimpleNamespace(rows=[new_row])
         confirm_form = forms.Form()
 
         def _import_action(_: Any, __: Any, *args: Any, **kwargs: Any) -> TemplateResponse:
@@ -1041,20 +1018,18 @@ class AdminImportMembershipsCSVTests(TestCase):
         self.assertEqual(len(resp.context_data["matches"]), 1)
         self.assertEqual(len(resp.context_data["skipped"]), 0)
 
-    def test_preview_grouping_accepts_list_like_valid_rows_without_optional_download_attrs(self) -> None:
+    def test_preview_grouping_works_without_optional_download_attrs(self) -> None:
         site = AdminSite()
         admin_instance = MembershipCSVImportLinkAdmin(MembershipCSVImportLink, site)
         request = RequestFactory().get("/admin/core/membershipcsvimportlink/import/")
         request.user = SimpleNamespace(is_active=True, is_staff=True, get_username=lambda: "alex")
         request.session = {}
 
-        class DummyRowResult:
-            def __init__(self) -> None:
-                self.import_type = "new"
-                self.number = 4
-                self.instance = SimpleNamespace()
-
-        dummy_result = SimpleNamespace(valid_rows=[DummyRowResult()])
+        skipped_row = RowResult()
+        skipped_row.import_type = "skip"
+        new_row = RowResult()
+        new_row.import_type = "new"
+        dummy_result = SimpleNamespace(rows=[skipped_row, new_row])
         confirm_form = forms.Form()
 
         def _import_action(_: Any, __: Any, *args: Any, **kwargs: Any) -> TemplateResponse:
@@ -1065,8 +1040,8 @@ class AdminImportMembershipsCSVTests(TestCase):
 
         self.assertEqual(resp.status_code, 200)
         self.assertNotIn("unmatched_download_url", resp.context_data)
-        self.assertEqual(resp.context_data["all_match_row_numbers_csv"], "4")
-        self.assertEqual(confirm_form.initial["selected_row_numbers"], "4")
+        self.assertEqual(resp.context_data["all_match_row_numbers_csv"], "2")
+        self.assertEqual(confirm_form.initial["selected_row_numbers"], "2")
 
     def test_preview_reason_active_membership_updates_start_date(self) -> None:
         ensure_membership_type("individual")

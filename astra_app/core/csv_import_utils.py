@@ -65,18 +65,6 @@ def _coerce_result_sequence(value: Any) -> list[Any]:
         return []
 
 
-def get_result_rows(
-    result: Any,
-    attr_name: str = "valid_rows",
-    *,
-    fallback_attr_name: str | None = None,
-) -> list[Any]:
-    rows = _coerce_result_sequence(get_result_attr(result, attr_name, None))
-    if rows or fallback_attr_name is None:
-        return rows
-    return _coerce_result_sequence(get_result_attr(result, fallback_attr_name, None))
-
-
 def get_result_row_errors(result: Any) -> list[tuple[int | None, Any]]:
     """Each row error with its row number.
 

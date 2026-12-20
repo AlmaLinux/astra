@@ -5,6 +5,7 @@ from django import forms
 from django.contrib.admin.sites import AdminSite
 from django.http import HttpResponse
 from django.test import RequestFactory, TestCase
+from import_export.results import RowResult
 
 from core.admin_import_preview_utils import (
     apply_selected_row_numbers_initial,
@@ -50,46 +51,31 @@ class CsvHeaderChoiceHelpersTests(TestCase):
 
 
 class ImportPreviewContextHelpersTests(TestCase):
-    def test_build_import_preview_context_groups_rows(self) -> None:
-        rows = [
-            SimpleNamespace(import_type="new", instance=SimpleNamespace()),
-            SimpleNamespace(import_type="", instance=SimpleNamespace(decision="IMPORT"), number="7"),
-            SimpleNamespace(import_type="skip", instance=SimpleNamespace(decision="SKIP")),
-        ]
+    @staticmethod
+    def _row(import_type: str, instance: object | None = None) -> RowResult:
+        row = RowResult()
+        row.import_type = import_type
+        row.instance = instance
+        return row
 
-        context = build_import_preview_context(valid_rows=rows, instance_decision_attr="decision")
+    def test_build_import_preview_context_numbers_rows_by_dataset_position(self) -> None:
+        rows = [self._row("skip"), self._row("new"), self._row("error"), self._row("update")]
 
+        context = build_import_preview_context(rows=rows)
+
+        # The skipped row and the unlisted error row still take their places in the dataset.
+        self.assertEqual(context["match_row_numbers"], [2, 4])
         self.assertEqual(context["preview_summary"], {"total": 3, "to_import": 2, "skipped": 1})
-        self.assertEqual(context["match_row_numbers"], [1, 7])
-        self.assertEqual(len(context["matches"]), 2)
-        self.assertEqual(len(context["skipped"]), 1)
+        self.assertEqual([row.astra_row_number for row in context["matches"]], [2, 4])
+        self.assertEqual([row.astra_row_number for row in context["skipped"]], [1])
 
-    def test_build_result_preview_transport_uses_result_rows_fallback(self) -> None:
-        class DummyRowResult:
-            def __init__(self, import_type: str, number: int) -> None:
-                self.import_type = import_type
-                self.number = number
-                self.instance = SimpleNamespace()
+    def test_rows_flagged_for_review_are_not_ticked_by_default(self) -> None:
+        rows = [self._row("new", SimpleNamespace(needs_review=True)), self._row("new", SimpleNamespace())]
 
-        transport = build_result_preview_transport(
-            result=SimpleNamespace(rows=[DummyRowResult("new", 2), DummyRowResult("skip", 5)]),
-            instance_decision_attr="decision",
-            fallback_attr_name="rows",
-        )
+        transport = build_result_preview_transport(result=SimpleNamespace(rows=rows))
 
-        self.assertEqual(transport["preview_summary"], {"total": 2, "to_import": 1, "skipped": 1})
-        self.assertEqual(transport["all_match_row_numbers_csv"], "2")
-
-    def test_build_result_preview_transport_accepts_callable_valid_rows(self) -> None:
-        row = SimpleNamespace(import_type="new", number=8, instance=SimpleNamespace())
-
-        transport = build_result_preview_transport(
-            result=SimpleNamespace(valid_rows=lambda: [row]),
-            instance_decision_attr="decision",
-        )
-
-        self.assertEqual(transport["preview_summary"], {"total": 1, "to_import": 1, "skipped": 0})
-        self.assertEqual(transport["match_row_numbers"], [8])
+        self.assertEqual(transport["all_match_row_numbers_csv"], "1,2")
+        self.assertEqual(transport["default_selected_row_numbers_csv"], "2")
 
     def test_apply_selected_row_numbers_initial_updates_form_initial_and_field(self) -> None:
         class _ConfirmForm(forms.Form):

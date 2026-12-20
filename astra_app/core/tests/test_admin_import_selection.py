@@ -78,6 +78,34 @@ class MembershipImportSelectionTests(TestCase):
         self.assertContains(resp, "user60@example.org")
         self.assertEqual(len(resp.context["confirm_form"].initial["selected_row_numbers"].split(",")), 60)
 
+    def test_preview_numbers_rows_by_dataset_position_and_confirm_imports_that_row(self) -> None:
+        # A skipped row comes first: the importable row is the dataset's second row, not the first match.
+        alice = FreeIPAUser("alice", {"uid": ["alice"], "mail": ["alice@example.org"], "memberof_group": []})
+        users = [_admin(), alice]
+        rows = [
+            ["Nobody", "nobody@example.org", "Active Member", "2024-01-02", "individual"],
+            ["Alice", "alice@example.org", "Active Member", "2024-01-02", "individual"],
+        ]
+        # The unknown address is looked up per email, as FreeIPA's directory would answer: nobody.
+        self.enterContext(patch("core.freeipa.user.FreeIPAUser.find_usernames_by_email", return_value=[]))
+        preview = self._preview(users, rows)
+        confirm_data = dict(preview.context["confirm_form"].initial)
+        self.assertEqual(confirm_data["selected_row_numbers"], "2")
+
+        with (
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=users),
+            patch_freeipa_users(*users),
+            patch("core.membership_csv_import.missing_required_agreements_for_user_in_group", return_value=[]),
+            patch("core.freeipa.agreement.FreeIPAFASAgreement.all", return_value=[]),
+            patch.object(FreeIPAUser, "add_to_group", autospec=True),
+        ):
+            confirm = self.client.post(reverse("admin:core_membershipcsvimportlink_process_import"), data=confirm_data)
+
+        self.assertEqual(confirm.status_code, 302)
+        self.assertEqual(
+            list(MembershipRequest.objects.values_list("requested_username", flat=True)), ["alice"]
+        )
+
     def test_confirm_with_empty_selection_is_rejected_and_imports_nothing(self) -> None:
         preview, users = self._alice_preview()
         confirm_data = dict(preview.context["confirm_form"].initial)

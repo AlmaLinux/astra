@@ -281,11 +281,7 @@ class BaseCsvImportAdmin(ImportMixin, admin.ModelAdmin):
         if confirm_form is None:
             return response
 
-        preview_transport = build_result_preview_transport(
-            result=result,
-            instance_decision_attr="decision",
-            fallback_attr_name="rows",
-        )
+        preview_transport = build_result_preview_transport(result=result)
         context["preview_summary"] = preview_transport["preview_summary"]
         context["matches"] = preview_transport["matches"]
         context["skipped"] = preview_transport["skipped"]

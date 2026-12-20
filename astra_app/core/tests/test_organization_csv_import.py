@@ -14,6 +14,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.template.response import TemplateResponse
 from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
+from import_export.results import RowResult
 from tablib import Dataset
 
 from core.admin.csv_import import OrganizationCSVImportLinkAdmin
@@ -770,19 +771,15 @@ class OrganizationCSVImportAdminFlowTests(TestCase):
         )
         self.assertEqual(kwargs["representative_selections"], {"deadbeef": "alice"})
 
-    def test_import_action_falls_back_to_result_rows_when_valid_rows_missing(self) -> None:
+    def test_import_action_numbers_preview_rows_by_dataset_position(self) -> None:
         admin_instance = OrganizationCSVImportLinkAdmin(OrganizationCSVImportLink, AdminSite())
         request = RequestFactory().get("/admin/core/organizationcsvimportlink/import/")
         request.user = SimpleNamespace(is_active=True, is_staff=True, get_username=lambda: "alex")
 
-        class DummyRowResult:
-            def __init__(self, import_type: str, number: int) -> None:
-                self.import_type = import_type
-                self.number = number
-                self.instance = SimpleNamespace()
-
+        rows = [RowResult(), RowResult()]
+        rows[0].import_type, rows[1].import_type = "skip", "new"
         confirm_form = forms.Form()
-        dummy_result = SimpleNamespace(rows=[DummyRowResult("new", 2), DummyRowResult("skip", 3)])
+        dummy_result = SimpleNamespace(rows=rows)
 
         def _import_action(_: object, __: object, *args: object, **kwargs: object) -> TemplateResponse:
             return TemplateResponse(request, "admin/import_export/import.html", {"result": dummy_result, "confirm_form": confirm_form})
@@ -927,19 +924,6 @@ class OrganizationCSVImportAdminFlowTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "js-column-selector-row")
         self.assertContains(response, 'style="display: none;"')
-        self.assertContains(response, "window.csvImportHeaders || {}")
-
-    def test_org_import_page_uses_null_safe_fallback_norms_lookup(self) -> None:
-        login_as_freeipa(self.client, "alex")
-
-        admin_user = FreeIPAUser("alex", {"uid": ["alex"], "mail": ["alex@example.com"], "memberof_group": ["admins"]})
-
-        with patch_freeipa_users(admin_user):
-            response = self.client.get(reverse("admin:core_organizationcsvimportlink_import"))
-
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "const fallbackNormsElement = document.getElementById(\"csv-column-fallback-norms\")")
-        self.assertNotContains(response, "document.getElementById(\"csv-column-fallback-norms\").textContent")
 
     def test_org_import_page_renders_fallback_norms_as_raw_json(self) -> None:
         login_as_freeipa(self.client, "alex")

@@ -652,16 +652,6 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
         row_decision = self._decision_for_row(row)
         self._tally_decision(row_decision)
 
-        row_number = getattr(row, "number", None)
-        # Email is PII; keep row-level decisions at DEBUG level.
-        if isinstance(row_number, int) and row_number <= 50:
-            logger.debug(
-                "Membership CSV import: decision row=%d decision=%s reason=%r",
-                row_number,
-                row_decision.decision,
-                row_decision.reason,
-            )
-
         return row_decision.decision != "IMPORT"
 
     @override

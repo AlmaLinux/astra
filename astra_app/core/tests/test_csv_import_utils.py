@@ -13,7 +13,6 @@ from core.csv_import_utils import (
     attach_unmatched_csv_to_result,
     get_result_attr,
     get_result_row_errors,
-    get_result_rows,
     get_result_totals,
     normalize_csv_name,
     parse_csv_date,
@@ -211,24 +210,6 @@ class ImportResultAccessHelpersTests(TestCase):
 
         self.assertEqual(get_result_row_errors(pair_result), [(3, pair_error)])
         self.assertEqual(get_result_row_errors(flat_result), [(4, flat_error)])
-
-    def test_get_result_rows_supports_callable_list_like_and_fallback_rows(self) -> None:
-        callable_row = SimpleNamespace(number=1)
-        list_like_row = SimpleNamespace(number=2)
-        fallback_row = SimpleNamespace(number=3)
-
-        self.assertEqual(
-            get_result_rows(SimpleNamespace(valid_rows=lambda: [callable_row]), "valid_rows"),
-            [callable_row],
-        )
-        self.assertEqual(
-            get_result_rows(SimpleNamespace(valid_rows=[list_like_row]), "valid_rows"),
-            [list_like_row],
-        )
-        self.assertEqual(
-            get_result_rows(SimpleNamespace(rows=[fallback_row]), "valid_rows", fallback_attr_name="rows"),
-            [fallback_row],
-        )
 
     def test_get_result_attr_returns_default_when_optional_attr_is_missing(self) -> None:
         class BrokenAttrResult:

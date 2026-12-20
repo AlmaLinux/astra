@@ -16,6 +16,7 @@ from django.test import RequestFactory, TestCase
 from django.urls import reverse
 from django.utils import timezone
 from import_export.formats import base_formats
+from import_export.results import RowResult
 from post_office.models import Email
 from tablib import Dataset
 
@@ -1099,7 +1100,6 @@ class OrganizationMembershipCSVImportAdminFlowTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "js-column-selector-row")
         self.assertContains(response, 'style="display: none;"')
-        self.assertContains(response, "window.csvImportHeaders || {}")
 
     def test_live_import_persists_membership_request_question_responses(self) -> None:
         membership_type = self._membership_type(code="questionresponses")
@@ -1304,20 +1304,16 @@ class OrganizationMembershipCSVImportAdminFlowTests(TestCase):
         self.assertIn("1", selected_row_numbers)
         self.assertContains(preview, 'id="id_select_all_matches"')
 
-    def test_import_action_falls_back_to_result_rows_without_unmatched_attrs(self) -> None:
+    def test_import_action_numbers_preview_rows_without_unmatched_attrs(self) -> None:
         admin_instance = OrganizationMembershipCSVImportLinkAdmin(OrganizationMembershipCSVImportLink, AdminSite())
         request = RequestFactory().get("/admin/core/organizationmembershipcsvimportlink/import/")
         request.user = SimpleNamespace(is_active=True, is_staff=True, get_username=lambda: "alex")
         request.session = {}
 
-        class DummyRowResult:
-            def __init__(self, import_type: str, number: int) -> None:
-                self.import_type = import_type
-                self.number = number
-                self.instance = SimpleNamespace()
-
+        rows = [RowResult(), RowResult()]
+        rows[0].import_type, rows[1].import_type = "skip", "new"
         confirm_form = forms.Form()
-        dummy_result = SimpleNamespace(rows=[DummyRowResult("new", 9), DummyRowResult("skip", 10)])
+        dummy_result = SimpleNamespace(rows=rows)
 
         def _import_action(_: object, __: object, *args: object, **kwargs: object) -> TemplateResponse:
             return TemplateResponse(request, "admin/import_export/import.html", {"result": dummy_result, "confirm_form": confirm_form})
@@ -1328,8 +1324,8 @@ class OrganizationMembershipCSVImportAdminFlowTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertNotIn("unmatched_download_url", resp.context_data)
         self.assertEqual(resp.context_data["preview_summary"], {"total": 2, "to_import": 1, "skipped": 1})
-        self.assertEqual(resp.context_data["all_match_row_numbers_csv"], "9")
-        self.assertEqual(confirm_form.initial["selected_row_numbers"], "9")
+        self.assertEqual(resp.context_data["all_match_row_numbers_csv"], "2")
+        self.assertEqual(confirm_form.initial["selected_row_numbers"], "2")
 
     def test_confirm_success_message_reports_non_zero_import_totals(self) -> None:
         membership_type = self._membership_type(code="platinum")

@@ -3,44 +3,29 @@ from typing import Any
 
 from django import forms
 
-from core.csv_import_utils import get_result_rows
 
+def build_import_preview_context(*, rows: Sequence[Any]) -> dict[str, Any]:
+    """Group the dry run's `RowResult`s into rows to import and rows to skip.
 
-def build_import_preview_context(
-    *,
-    valid_rows: Sequence[Any],
-    instance_decision_attr: str,
-) -> dict[str, Any]:
+    A row's number is its 1-based position in the uploaded dataset, which is what
+    `BaseCsvImportAdmin.process_dataset` selects by (`dataset[number - 1]`). `rows` must therefore be
+    every row of the result in dataset order; rows that are neither valid nor skipped (errors) keep
+    their position but are not listed.
+    """
     matches: list[Any] = []
     skipped: list[Any] = []
     match_row_numbers: list[int] = []
     default_selected_row_numbers: list[int] = []
+    valid_row_count = 0
 
-    for index, row_result in enumerate(valid_rows, start=1):
-        instance = row_result.instance if hasattr(row_result, "instance") else None
-        import_type = str(getattr(row_result, "import_type", "") or "")
-        if import_type:
-            is_match = import_type != "skip"
-        elif instance is not None and hasattr(instance, instance_decision_attr):
-            is_match = getattr(instance, instance_decision_attr) == "IMPORT"
-        else:
-            is_match = False
-
-        row_number = getattr(row_result, "number", None)
-        if row_number is None:
-            row_number = getattr(getattr(row_result, "row", None), "number", None)
-        if row_number is None:
-            row_number = getattr(getattr(row_result, "original", None), "number", None)
-        if row_number is None:
-            row_number = index
-
-        try:
-            astra_row_number = int(row_number)
-        except (TypeError, ValueError):
-            astra_row_number = index
+    for astra_row_number, row_result in enumerate(rows, start=1):
+        if not row_result.is_valid():
+            continue
+        valid_row_count += 1
+        instance = row_result.instance
         row_result.astra_row_number = astra_row_number
 
-        if is_match:
+        if not row_result.is_skip():
             matches.append(row_result)
             match_row_numbers.append(astra_row_number)
             # Duck-typed: only some importers flag matches the admin must tick deliberately.
@@ -55,23 +40,15 @@ def build_import_preview_context(
         "match_row_numbers": sorted(set(match_row_numbers)),
         "default_selected_row_numbers": sorted(set(default_selected_row_numbers)),
         "preview_summary": {
-            "total": len(valid_rows),
+            "total": valid_row_count,
             "to_import": len(matches),
             "skipped": len(skipped),
         },
     }
 
 
-def build_result_preview_transport(
-    *,
-    result: Any,
-    instance_decision_attr: str,
-    fallback_attr_name: str | None = None,
-) -> dict[str, Any]:
-    preview_context = build_import_preview_context(
-        valid_rows=get_result_rows(result, "valid_rows", fallback_attr_name=fallback_attr_name),
-        instance_decision_attr=instance_decision_attr,
-    )
+def build_result_preview_transport(*, result: Any) -> dict[str, Any]:
+    preview_context = build_import_preview_context(rows=result.rows)
 
     return {
         **preview_context,
