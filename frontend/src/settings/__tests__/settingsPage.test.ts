@@ -217,8 +217,9 @@ describe("SettingsTabs", () => {
     expect(String(body.get("fasIRCNick")).replaceAll("\r", "")).toBe("mattermost://alice\nirc://irc.oftc.net/alice");
   });
 
-  it("follows a same-site ?return= target after a profile change", async () => {
-    window.history.replaceState({}, "", "/settings/?tab=profile&highlight=country_code&return=/membership/request/");
+  /** Saves the profile form with `?return=<target>` and gives back what the page handed to `location.assign`. */
+  async function saveProfileWithReturn(target: string): Promise<ReturnType<typeof vi.fn>> {
+    window.history.replaceState({}, "", `/settings/?tab=profile&highlight=country_code&return=${target}`);
     const assign = vi.fn();
     const originalLocation = window.location;
     Object.defineProperty(window, "location", { configurable: true, value: { ...originalLocation, search: originalLocation.search, origin: originalLocation.origin, assign } });
@@ -228,9 +229,29 @@ describe("SettingsTabs", () => {
     await wrapper.get('[data-settings-tab-pane="profile"] form').trigger("submit");
     await flushPromises();
     Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
+    return assign;
+  }
 
-    expect(assign).toHaveBeenCalledWith("/membership/request/");
+  it("follows a same-site ?return= target after a profile change", async () => {
+    const assign = await saveProfileWithReturn("/membership/request/%3Fa=1%23top");
+
+    expect(assign).toHaveBeenCalledTimes(1);
+    const destination = new URL(assign.mock.calls[0][0], window.location.origin);
+    expect(destination.origin).toBe(window.location.origin);
+    expect(`${destination.pathname}${destination.search}${destination.hash}`).toBe("/membership/request/?a=1#top");
   });
+
+  it.each(["/.//evil.example/x", "/..//evil.example/x", "/%2e//evil.example/x"])(
+    "never leaves the site for the ?return= target %s",
+    async (target) => {
+      const assign = await saveProfileWithReturn(target);
+
+      // Whatever is followed must still be on this site once the browser resolves it.
+      for (const [destination] of assign.mock.calls) {
+        expect(new URL(destination, window.location.origin).origin).toBe(window.location.origin);
+      }
+    },
+  );
 
   it("shows API field errors on the emails form without refetching", async () => {
     const fetchMock = stubFetch([{ ok: false, errors: { mail: ["Enter a valid email address."] } }, 400]);

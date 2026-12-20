@@ -307,8 +307,10 @@ function followReturnTarget(): boolean {
   } else if (target.startsWith("/") && !target.startsWith("//")) {
     const url = new URL(target, window.location.origin);
     // Backslash tricks like "/\evil.example" resolve off-site; only same-origin targets are followed.
+    // Follow the verified URL itself: a rebuilt path like "//evil.example/x" (from "/.//evil.example/x")
+    // would be read as a scheme-relative URL and leave the site.
     if (url.origin === window.location.origin) {
-      destination = `${url.pathname}${url.search}${url.hash}`;
+      destination = url.href;
     }
   }
   if (destination === null) {
