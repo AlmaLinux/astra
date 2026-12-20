@@ -2170,6 +2170,35 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         payload = response.json()
         self.assertEqual((payload["approved"], payload["failures"], payload["already_in_target"]), (1, 0, 1))
 
+    def test_membership_bulk_api_on_hold_approve_of_requests_all_approved_meanwhile_keeps_the_count_answer(self) -> None:
+        # A second reviewer approved them first: the answer must keep the shape the page reads.
+        approved = [
+            MembershipRequest.objects.create(
+                requested_username=name, membership_type_id="individual", status=MembershipRequest.Status.approved
+            )
+            for name in ("alice", "bob")
+        ]
+        self._login_committee_reviewer()
+
+        with patch("core.views_membership.committee.approve_on_hold_membership_request", autospec=True) as approve_mock:
+            response = self._bulk_approve_on_hold(approved, justification="Verified")
+
+        self.assertEqual(response.status_code, 200)
+        approve_mock.assert_not_called()
+        self.assertEqual(
+            response.json(),
+            {
+                "ok": True,
+                "approved": 0,
+                "rejected": 0,
+                "ignored": 0,
+                "failures": 0,
+                "group_sync_failures": 0,
+                "already_in_target": 2,
+                "skipped_discounted": [],
+            },
+        )
+
     def test_membership_bulk_api_parses_selected_ids_from_json_array(self) -> None:
 
         ensure_membership_type("individual")

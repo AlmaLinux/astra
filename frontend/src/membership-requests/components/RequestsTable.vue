@@ -11,8 +11,14 @@ import {
   userProfileUrl,
 } from "../../shared/urlTemplates";
 import { userLabel } from "../../shared/userLabel";
-import type { MembershipRequestActionIntent, MembershipRequestRow, MembershipRequestsBootstrap } from "../types";
-import { canLinkMembershipRequestTarget, membershipRequestTargetName } from "../types";
+import type {
+  BulkAction,
+  BulkActionResponse,
+  MembershipRequestActionIntent,
+  MembershipRequestRow,
+  MembershipRequestsBootstrap,
+} from "../types";
+import { bulkResultWarning, canLinkMembershipRequestTarget, membershipRequestTargetName } from "../types";
 import MembershipNotesCard from "./MembershipNotesCard.vue";
 import MembershipRequestRowActions from "./MembershipRequestRowActions.vue";
 
@@ -107,7 +113,7 @@ async function submitBulkAction(payload: BulkSubmitPayload): Promise<void> {
   bulkError.value = "";
   isBulkSubmitting.value = true;
 
-  const result = await postJson<{ skipped_discounted?: number[] }>(
+  const result = await postJson<BulkActionResponse>(
     props.bootstrap.bulkUrl,
     {
       bulk_action: payload.action,
@@ -123,13 +129,9 @@ async function submitBulkAction(payload: BulkSubmitPayload): Promise<void> {
   }
 
   emit("bulk-success", { scope: bulkScope.value });
-  const skipped = result.data?.skipped_discounted ?? [];
-  if (skipped.length) {
-    const ids = skipped.map((id) => `#${id}`).join(", ");
-    bulkError.value = skipped.length === 1
-      ? `Skipped 1 discounted renewal (${ids}): approve it individually after confirming the in-kind agreement.`
-      : `Skipped ${skipped.length} discounted renewals (${ids}): approve them individually after confirming the in-kind agreement.`;
-  }
+  // The pending queue's approve option is posted as "accept"; the server normalises it.
+  const action = payload.action === "accept" ? "approve" : (payload.action as BulkAction);
+  bulkError.value = bulkResultWarning(action, payload.selectedIds.length, result.data!);
 }
 
 defineSlots<{

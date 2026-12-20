@@ -829,10 +829,9 @@ def membership_requests_bulk_api(request: HttpRequest) -> JsonResponse:
         already_in_target = [req for req in reqs_all if req.status == target_status]
 
     reqs = [req for req in reqs_all if req.status in allowed_statuses]
-    if not reqs:
-        if already_in_target:
-            status_label = str(target_status).replace("_", " ")
-            return JsonResponse({"ok": True, "message": f"Selected request(s) already {status_label}."})
+    # Requests already in the target status are answered like any other bulk run (nothing done,
+    # `already_in_target` set), so the pages need only one answer shape.
+    if not reqs and not already_in_target:
         if bulk_scope == "on_hold":
             return json_error("No matching on-hold requests were found.", status=400)
         return json_error("No matching pending requests were found.", status=400)

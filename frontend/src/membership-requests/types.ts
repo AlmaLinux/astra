@@ -113,24 +113,40 @@ export interface MembershipRequestCustomEmailResponse {
   warning?: string;
 }
 
-// The bulk endpoint's answer to approving on-hold requests.
-export interface BulkApproveOnHoldResponse {
+// The bulk endpoint's answer, the same for every action and queue.
+export interface BulkActionResponse {
   approved: number;
+  rejected: number;
+  ignored: number;
   failures: number;
   group_sync_failures: number;
+  // Selected requests that already had the target status.
+  already_in_target: number;
   skipped_discounted: number[];
 }
 
-// What went wrong in a bulk approval, or "" when every selected request was approved cleanly.
-export function bulkApprovalWarning(selectedCount: number, result: BulkApproveOnHoldResponse): string {
+export type BulkAction = "approve" | "reject" | "ignore";
+
+const BULK_ACTION_WORDS: Record<BulkAction, { past: string; done: (result: BulkActionResponse) => number }> = {
+  approve: { past: "approved", done: (result) => result.approved },
+  reject: { past: "rejected", done: (result) => result.rejected },
+  ignore: { past: "ignored", done: (result) => result.ignored },
+};
+
+// What went wrong in a bulk action, or "" when every selected request went through cleanly.
+export function bulkResultWarning(action: BulkAction, selectedCount: number, result: BulkActionResponse): string {
+  const { past, done } = BULK_ACTION_WORDS[action];
   const problems: string[] = [];
   if (result.failures) {
     problems.push(`${result.failures} failed`);
   }
+  if (result.already_in_target) {
+    problems.push(`${result.already_in_target} already ${past}`);
+  }
   if (result.skipped_discounted.length) {
     const ids = result.skipped_discounted.map((id) => `#${id}`).join(", ");
     problems.push(
-      `skipped ${plural(result.skipped_discounted.length, "discounted renewal")} (${ids}), to approve individually after confirming the in-kind agreement`,
+      `skipped ${result.skipped_discounted.length} ${plural(result.skipped_discounted.length, "discounted renewal")} (${ids}), to approve individually after confirming the in-kind agreement`,
     );
   }
   if (result.group_sync_failures) {
@@ -138,7 +154,8 @@ export function bulkApprovalWarning(selectedCount: number, result: BulkApproveOn
       `FreeIPA group access could not be updated for ${result.group_sync_failures} (noted on the ${plural(result.group_sync_failures, "request")})`,
     );
   }
-  return problems.length ? `Approved ${result.approved} of ${selectedCount}; ${problems.join("; ")}.` : "";
+  const verb = `${past[0].toUpperCase()}${past.slice(1)}`;
+  return problems.length ? `${verb} ${done(result)} of ${selectedCount}; ${problems.join("; ")}.` : "";
 }
 
 // What the action modal reports once a committee action has gone through.

@@ -8,12 +8,12 @@ import VueModal from "../../shared/components/VueModal.vue";
 import { postForm, postJson } from "../../shared/http";
 import { duesAmountError } from "../../shared/membershipPresentation";
 import type {
-  BulkApproveOnHoldResponse,
+  BulkActionResponse,
   MembershipActionSuccessEventDetail,
   MembershipRequestActionIntent,
   MembershipRequestCustomEmailResponse,
 } from "../types";
-import { buildSendMailUrl, bulkApprovalWarning, inKindDuesSummary } from "../types";
+import { buildSendMailUrl, bulkResultWarning, inKindDuesSummary } from "../types";
 
 const REJECT_PRESETS: Array<{ label: string; value: string }> = [
   {
@@ -349,7 +349,7 @@ async function submitAction(): Promise<void> {
   const bulkRequestIds = props.action.bulkRequestIds;
   let payload: MembershipRequestCustomEmailResponse | null;
   if (bulkRequestIds) {
-    const result = await postJson<BulkApproveOnHoldResponse>(
+    const result = await postJson<BulkActionResponse>(
       props.action.actionUrl,
       {
         bulk_scope: "on_hold",
@@ -365,7 +365,7 @@ async function submitAction(): Promise<void> {
       return;
     }
     // The server carries on past failures, so the page refreshes its tables and reports them.
-    payload = { warning: bulkApprovalWarning(bulkRequestIds.length, result.data) };
+    payload = { warning: bulkResultWarning("approve", bulkRequestIds.length, result.data) };
   } else {
     const result = await postForm<MembershipRequestCustomEmailResponse>(props.action.actionUrl, buildRequestBody(trimmedMessage), "Failed to process request.");
     if (!result.ok) {

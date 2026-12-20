@@ -3058,6 +3058,20 @@ class MembershipRequestsFlowTests(TestCase):
         self.assertTrue(MembershipLog.objects.filter(target_username="alice", action=MembershipLog.Action.rejected).exists())
         self.assertTrue(MembershipLog.objects.filter(target_username="bob", action=MembershipLog.Action.rejected).exists())
 
+    @staticmethod
+    def _nothing_done_answer(*, already_in_target: int) -> dict[str, object]:
+        """The bulk answer when every selected request already has the target status: the usual counts, all zero."""
+        return {
+            "ok": True,
+            "approved": 0,
+            "rejected": 0,
+            "ignored": 0,
+            "failures": 0,
+            "group_sync_failures": 0,
+            "already_in_target": already_in_target,
+            "skipped_discounted": [],
+        }
+
     def test_bulk_approve_is_idempotent_for_approved(self) -> None:
         from core.models import MembershipRequest
 
@@ -3095,7 +3109,7 @@ class MembershipRequestsFlowTests(TestCase):
 
         self.assertEqual(resp.status_code, 200)
         approve_mock.assert_not_called()
-        self.assertEqual(resp.json()["message"], "Selected request(s) already approved.")
+        self.assertEqual(resp.json(), self._nothing_done_answer(already_in_target=1))
 
     def test_bulk_reject_is_idempotent_for_rejected(self) -> None:
         from core.models import MembershipRequest
@@ -3134,7 +3148,7 @@ class MembershipRequestsFlowTests(TestCase):
 
         self.assertEqual(resp.status_code, 200)
         reject_mock.assert_not_called()
-        self.assertEqual(resp.json()["message"], "Selected request(s) already rejected.")
+        self.assertEqual(resp.json(), self._nothing_done_answer(already_in_target=1))
 
     def test_bulk_ignore_is_idempotent_for_ignored(self) -> None:
         from core.models import MembershipRequest
@@ -3173,7 +3187,7 @@ class MembershipRequestsFlowTests(TestCase):
 
         self.assertEqual(resp.status_code, 200)
         ignore_mock.assert_not_called()
-        self.assertEqual(resp.json()["message"], "Selected request(s) already ignored.")
+        self.assertEqual(resp.json(), self._nothing_done_answer(already_in_target=1))
 
 
 class OrgApprovalTransactionTests(TransactionTestCase):

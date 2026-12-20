@@ -129,6 +129,44 @@ describe("MembershipRequestActionModal", () => {
     expect(wrapper.emitted("success")).toBeUndefined();
   });
 
+  it("finishes a bulk on-hold approval whose requests were all approved meanwhile", async () => {
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            ok: true,
+            approved: 0,
+            rejected: 0,
+            ignored: 0,
+            failures: 0,
+            group_sync_failures: 0,
+            already_in_target: 2,
+            skipped_discounted: [],
+          }),
+        ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const wrapper = mount(MembershipRequestActionModal, {
+      props: {
+        action: {
+          ...rejectAction,
+          requestStatus: "on_hold",
+          actionKind: "approve_on_hold",
+          actionUrl: "/api/v1/membership/requests/bulk",
+          bulkRequestIds: [7, 9],
+        },
+      },
+    });
+
+    await wrapper.get("#membership-request-action-text").setValue("Verified");
+    await wrapper.get(".btn.btn-success").trigger("click");
+    await flushPromises();
+
+    const [success] = wrapper.emitted("success")![0] as [{ payload: { warning: string } }];
+    expect(success.payload.warning).toBe("Approved 0 of 2; 2 already approved.");
+    expect(wrapper.find("button[disabled]").exists()).toBe(false);
+  });
+
   it("reports the action done when no custom email can follow", async () => {
     const { assign } = stubCustomEmailAction({
       ok: true,
