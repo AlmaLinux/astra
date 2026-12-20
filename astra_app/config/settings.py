@@ -644,6 +644,9 @@ AUTH_RATE_LIMIT_CLIENT_FAILURE_WINDOW_SECONDS = _env_int(
     "AUTH_RATE_LIMIT_CLIENT_FAILURE_WINDOW_SECONDS",
     default=15 * 60,
 )
+# The same failures per IPv6 /48 (same window). One /48 holds 65,536 /64s, each with its own client
+# budget above, so a single site could otherwise keep thousands of accounts blocked at once.
+AUTH_RATE_LIMIT_CLIENT_NETWORK_FAILURE_LIMIT = _env_int("AUTH_RATE_LIMIT_CLIENT_NETWORK_FAILURE_LIMIT", default=100)
 # Password checks per account from all clients together. Each is charged before it is sent to
 # FreeIPA and refunded unless the password was wrong, so checks in flight together cannot overshoot.
 # FreeIPA's global password policy (the only one in production) locks an account for 600 s at

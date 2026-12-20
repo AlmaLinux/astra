@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import ipaddress
 import logging
 import re
 import unicodedata
@@ -126,14 +127,11 @@ def password_guess_rate_limit_error(
 
 def client_budget_error(request: HttpRequest, *, endpoint: str, message: str) -> tuple[int, str] | None:
     """Refuse a client whose failed-guess budget is spent; cheap enough to run before any lookup."""
-    if not is_claimed(_blocked_key(_CLIENT_SCOPE, request_client_ip(request))):
+    spent = next((b for b in _client_budgets(request) if is_claimed(_blocked_key(b.scope, b.key))), None)
+    if spent is None:
         return None
     emit_rate_limit_denial_log(
-        request,
-        endpoint=endpoint,
-        limit=settings.AUTH_RATE_LIMIT_CLIENT_FAILURE_LIMIT,
-        window_seconds=settings.AUTH_RATE_LIMIT_CLIENT_FAILURE_WINDOW_SECONDS,
-        subject="",
+        request, endpoint=endpoint, limit=spent.limit, window_seconds=spent.window_seconds, subject=""
     )
     return 429, message
 
@@ -213,14 +211,29 @@ class _FailureBudget:
             )
 
 
-def _client_budget(request: HttpRequest) -> _FailureBudget:
-    return _FailureBudget(
-        _CLIENT_SCOPE,
-        request_client_ip(request),
-        limit=settings.AUTH_RATE_LIMIT_CLIENT_FAILURE_LIMIT,
-        window_seconds=settings.AUTH_RATE_LIMIT_CLIENT_FAILURE_WINDOW_SECONDS,
-        alert_event="astra.security.auth.client_budget_exhausted",
-    )
+def _client_budgets(request: HttpRequest) -> list[_FailureBudget]:
+    """The client's budget (an IPv6 address is bucketed by its /64) and, for IPv6, its /48's."""
+    client_ip = request_client_ip(request)
+    common = {
+        "window_seconds": settings.AUTH_RATE_LIMIT_CLIENT_FAILURE_WINDOW_SECONDS,
+        "alert_event": "astra.security.auth.client_budget_exhausted",
+    }
+    budgets = [_FailureBudget(_CLIENT_SCOPE, client_ip, limit=settings.AUTH_RATE_LIMIT_CLIENT_FAILURE_LIMIT, **common)]
+    try:
+        address = ipaddress.ip_address(client_ip)
+    except ValueError:
+        return budgets
+    if address.version == 6:
+        site = str(ipaddress.ip_network(f"{address}/48", strict=False))
+        budgets.append(
+            _FailureBudget(
+                f"{_CLIENT_SCOPE}_network",
+                site,
+                limit=settings.AUTH_RATE_LIMIT_CLIENT_NETWORK_FAILURE_LIMIT,
+                **common,
+            )
+        )
+    return budgets
 
 
 def _account_budgets(request: HttpRequest, uid: str) -> list[_FailureBudget]:
@@ -243,8 +256,8 @@ def _account_budgets(request: HttpRequest, uid: str) -> list[_FailureBudget]:
 
 def record_client_failure(request: HttpRequest) -> None:
     """Charge the client's budget for a guess that never reached a password check (unknown identifier)."""
-    budget = _client_budget(request)
-    budget.settle_failure(budget.charge())
+    for budget in _client_budgets(request):
+        budget.settle_failure(budget.charge())
 
 
 @dataclass(frozen=True)

@@ -204,6 +204,12 @@ def _password_reset_confirm_rate_limit_error(
     normalized_token = normalize_str(token_string)
     if not normalized_token:
         return None
+    try:
+        read_password_reset_token(normalized_token)
+    except signing.BadSignature:
+        # Not a link we issued (or expired): the state loader refuses it without any lookup, and a
+        # throttle row keyed on a string the client made up would only let it grow the table.
+        return None
 
     scope = "auth.password_reset_confirm_post" if request.method == "POST" else "auth.password_reset_confirm_get"
     if _password_reset_budget_spent(

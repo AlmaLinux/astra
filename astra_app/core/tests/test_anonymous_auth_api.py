@@ -1,9 +1,10 @@
 from unittest.mock import patch
 
-from django.test import Client, TestCase
+from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
+from core.models import RateLimitCounter
 from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 
 # (page route, API route, query string the API needs to get past its own argument check)
@@ -74,3 +75,39 @@ class AnonymousAuthApiContractTests(TestCase):
                 response = client.post(reverse(api) + query, data={})
 
                 self.assertEqual(response.status_code, 403)
+
+
+@override_settings(TRUSTED_PROXY_HOPS=0, AUTH_RATE_LIMIT_FREEIPA_CLIENT_LIMIT=5)
+class AnonymousThrottleRowGrowthTests(TestCase):
+    """Throttle rows keyed on a value the client picks must stay bounded by the client's own budget."""
+
+    def test_resend_posts_with_distinct_usernames_leave_a_bounded_number_of_rows(self) -> None:
+        with patch("core.views_registration._load_registration_stage_data", autospec=True, return_value=None):
+            for index in range(40):
+                username = f"ghost-{index:03d}"
+                Client().post(
+                    f'{reverse("api-register-confirm")}?username={username}',
+                    data={"username": username},
+                    REMOTE_ADDR="198.51.100.7",
+                )
+
+        # Two username rows per admitted request, plus the client and site-wide cost rows.
+        self.assertLessEqual(RateLimitCounter.objects.count(), 2 * 5 + 2)
+
+    def test_resend_posts_with_malformed_usernames_leave_no_rows(self) -> None:
+        with patch("core.views_registration._load_registration_stage_data", autospec=True) as load_stage_data:
+            for username in ("x", "-bad-name-", "UPPER-case", "a" * 80, "sp-ace-"):
+                response = Client().post(
+                    f'{reverse("api-register-confirm")}?username={username}', data={"username": username}
+                )
+                self.assertEqual(response.status_code, 200)
+
+        load_stage_data.assert_not_called()
+        self.assertEqual(RateLimitCounter.objects.count(), 0)
+
+    def test_reset_confirm_with_junk_tokens_leaves_no_rows(self) -> None:
+        for method in ("get", "post"):
+            response = getattr(Client(), method)(reverse("api-password-reset-confirm") + "?token=junk")
+            self.assertEqual(response.status_code, 400)
+
+        self.assertEqual(RateLimitCounter.objects.count(), 0)

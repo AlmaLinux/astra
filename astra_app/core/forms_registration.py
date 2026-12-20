@@ -11,7 +11,7 @@ from core.forms_security import (
 from core.models import AccountDeletionRequest, MembershipLog, MembershipRequest
 from core.text import normalize_str
 
-_USERNAME_RE = r"^[a-z0-9](?:[a-z0-9-]{3,30})[a-z0-9]$"  # length 5..32, no leading/trailing '-'
+USERNAME_RE = r"^[a-z0-9](?:[a-z0-9-]{3,30})[a-z0-9]$"  # length 5..32, no leading/trailing '-'
 
 # Names that read as official project or service accounts; self-registering them invites impersonation.
 _RESERVED_USERNAMES = frozenset({
@@ -35,7 +35,7 @@ _RESERVED_USERNAMES = frozenset({
 
 class RegistrationForm(StyledForm):
     username = forms.RegexField(
-        regex=_USERNAME_RE,
+        regex=USERNAME_RE,
         label="Username",
         min_length=5,
         max_length=32,

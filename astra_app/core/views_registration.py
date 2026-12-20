@@ -1,4 +1,5 @@
 import logging
+import re
 from functools import partial
 from smtplib import SMTPRecipientsRefused
 from urllib.parse import quote
@@ -32,7 +33,7 @@ from core.text import normalize_str
 from core.views_auth import PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY
 from core.views_utils import json_anonymous_only, json_error, json_methods_only, request_data
 
-from .forms_registration import PasswordSetForm, RegistrationForm, ResendRegistrationEmailForm
+from .forms_registration import USERNAME_RE, PasswordSetForm, RegistrationForm, ResendRegistrationEmailForm
 from .tokens import make_registration_activation_token, read_registration_activation_token
 
 logger = logging.getLogger(__name__)
@@ -429,6 +430,18 @@ def confirm_api(request: HttpRequest) -> HttpResponse:
 
     form = ResendRegistrationEmailForm(request_data(request), initial={"username": username})
     if form.is_valid():
+        # No registration can have this username; answer as for an unknown one, charging nothing.
+        if not re.fullmatch(USERNAME_RE, username):
+            messages.success(request, REGISTRATION_CONFIRM_RESENT_MESSAGE)
+            return JsonResponse({"ok": True})
+
+        # Before the username budgets: it bounds how many throttle rows one client can create.
+        cost_error = freeipa_cost_budget_error(
+            request, endpoint="register-confirm", message="Too many resend attempts. Please try again later.", site_wide_ceiling=True
+        )
+        if cost_error is not None:
+            return json_error(cost_error[1], status=cost_error[0])
+
         # Keyed on the username alone: each resend mails the registrant, so rotating client IPs
         # must not buy more emails to the same inbox.
         # Short windows renew all day, so a second, long window caps the total per stage user.
@@ -453,12 +466,6 @@ def confirm_api(request: HttpRequest) -> HttpResponse:
                     subject=username,
                 )
                 return json_error("Too many resend attempts. Please try again later.", status=429)
-
-        cost_error = freeipa_cost_budget_error(
-            request, endpoint="register-confirm", message="Too many resend attempts. Please try again later.", site_wide_ceiling=True
-        )
-        if cost_error is not None:
-            return json_error(cost_error[1], status=cost_error[0])
 
         # The stage user is only looked up to resend: anyone can open this page for any username,
         # so the GET must not reveal whether (or with which email) a registration is pending.

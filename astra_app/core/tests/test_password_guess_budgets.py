@@ -54,6 +54,17 @@ class PasswordGuessBudgetTests(TestCase):
         self.assertEqual(statuses, [200, 200, 200, 200, 429, 429])
         self.assertEqual(freeipa_login.call_count, 4)
 
+    @override_settings(AUTH_RATE_LIMIT_CLIENT_NETWORK_FAILURE_LIMIT=10)
+    def test_one_ipv6_site_cannot_sustain_blocks_by_rotating_its_64s(self) -> None:
+        # Each /64 stays far below its own budget; a /48 holds 65,536 of them.
+        with _wrong_password() as freeipa_login:
+            statuses = [self._login(f"user{index}", ip=f"2001:db8:1:{index}::1") for index in range(1, 13)]
+            other_site = self._login("user99", ip="2001:db8:2:1::1")
+
+        self.assertEqual(statuses, [200] * 10 + [429, 429])
+        self.assertEqual(freeipa_login.call_count, 11)
+        self.assertEqual(other_site, 200)
+
     def test_unresolvable_email_lookups_count_against_the_client_budget(self) -> None:
         with (
             patch("core.auth_throttle.FreeIPAUser.find_by_email", autospec=True, return_value=None) as find_by_email,
