@@ -1,6 +1,9 @@
 from collections.abc import Mapping
 from decimal import Decimal, InvalidOperation
 
+# The node name of votes that leave the count; usernames have no spaces, so it never names a candidate.
+NO_NEXT_CHOICE = "No next choice"
+
 
 def _round_label(idx: int, round_data: Mapping[str, object]) -> str:
     iteration_obj = round_data.get("iteration")
@@ -106,6 +109,7 @@ def build_sankey_flows(
             eliminated_id = None
         eliminated_by_round.append(eliminated_id)
 
+    left_count = Decimal(0)
     for round_idx in range(len(round_totals) - 1):
         prev_totals = round_totals[round_idx]
         next_totals = round_totals[round_idx + 1]
@@ -133,20 +137,28 @@ def build_sankey_flows(
             if next_val > shared:
                 gains[cid] = next_val - shared
 
+        # Every loser passes its loss on in the same proportions. What the gainers did not receive had no next
+        # choice on its ballots; it joins the votes that left in earlier rounds, which stay out of the count, so
+        # no gainer is drawn with more than it got and every round adds up to the votes cast.
         total_loss = sum(losses.values(), start=Decimal(0))
         total_gain = sum(gains.values(), start=Decimal(0))
-        if total_loss > 0 and total_gain > 0:
-            for loser_cid, loss_val in losses.items():
-                from_label = _candidate_label(loser_cid, candidate_username_by_id)
-                from_node = _node_id(prev_label, from_label)
-                for gainer_cid, gain_val in gains.items():
-                    to_label = _candidate_label(gainer_cid, candidate_username_by_id)
-                    _add_flow(
-                        sankey_flows,
-                        source=from_node,
-                        target=_node_id(next_label, to_label),
-                        value=loss_val * (gain_val / total_gain),
-                    )
+        no_next_choice_node = _node_id(next_label, NO_NEXT_CHOICE)
+        _add_flow(
+            sankey_flows,
+            source=_node_id(prev_label, NO_NEXT_CHOICE),
+            target=no_next_choice_node,
+            value=left_count,
+        )
+        left_count += total_loss - min(total_loss, total_gain)
+        for loser_cid, loss_val in losses.items():
+            from_node = _node_id(prev_label, _candidate_label(loser_cid, candidate_username_by_id))
+            passed_on = Decimal(0)
+            for gainer_cid, gain_val in gains.items():
+                to_label = _candidate_label(gainer_cid, candidate_username_by_id)
+                transfer = loss_val * gain_val / max(total_loss, total_gain)
+                passed_on += transfer
+                _add_flow(sankey_flows, source=from_node, target=_node_id(next_label, to_label), value=transfer)
+            _add_flow(sankey_flows, source=from_node, target=no_next_choice_node, value=loss_val - passed_on)
 
     for round_idx, elected_ids in enumerate(elected_by_round):
         if not elected_ids:

@@ -52,6 +52,32 @@ class SankeyFlowTests(TestCase):
         self.assertNotIn("Round 1 · B", elected_nodes)
         self.assertEqual(eliminated_nodes, ["Round 2 · A"])
 
+    def test_votes_with_no_next_choice_gather_in_a_band_that_runs_to_the_last_round(self) -> None:
+        # C's elimination passes on only half its vote, and A's surplus finds no next choice at all: the gainers
+        # receive what they gained, not everything that was lost. The votes that left stay out in every later
+        # round, so each round still adds up to the votes cast.
+        tally_result = {
+            "rounds": [
+                {"iteration": 1, "retained_totals": {"1": "4", "2": "2", "3": "1"}, "elected": [], "eliminated": None},
+                {"iteration": 2, "retained_totals": {"1": "4", "2": "2.5", "3": "0"}, "elected": [], "eliminated": "3"},
+                {"iteration": 3, "retained_totals": {"1": "3", "2": "2.5", "3": "0"}, "elected": ["1"], "eliminated": None},
+            ],
+        }
+
+        flows, _elected_nodes, _eliminated_nodes = build_sankey_flows(
+            tally_result=tally_result,
+            candidate_username_by_id={1: "A", 2: "B", 3: "C"},
+            votes_cast=7,
+        )
+
+        self.assertIn({"from": "Round 1 · C", "to": "Round 2 · B", "flow": 0.5}, flows)
+        self.assertIn({"from": "Round 1 · C", "to": "Round 2 · No next choice", "flow": 0.5}, flows)
+        self.assertIn({"from": "Round 2 · A", "to": "Round 3 · No next choice", "flow": 1.0}, flows)
+        self.assertIn({"from": "Round 2 · No next choice", "to": "Round 3 · No next choice", "flow": 0.5}, flows)
+        self.assertEqual([row for row in flows if row["from"] == "Round 2 · B"], [
+            {"from": "Round 2 · B", "to": "Round 3 · B", "flow": 2.5},
+        ])
+
     def test_flows_that_round_to_nothing_are_left_out(self) -> None:
         # Version 2.0 publishes 9 decimals; the chart draws 4, so billionths of a vote would be zero-width links.
         tally_result = {

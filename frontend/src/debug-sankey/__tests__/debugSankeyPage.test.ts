@@ -51,14 +51,13 @@ describe("DebugSankeyPage", () => {
     expect(chartMock).toHaveBeenCalledOnce();
     const chartCalls = chartMock.mock.calls as unknown[][];
     const chartConfig = chartCalls[0]?.[1] as {
-      data: { datasets: Array<{ labels: Record<string, string>; priority: Record<string, number>; colorFrom: (context: unknown) => string; colorTo: (context: unknown) => string }> };
+      data: { datasets: Array<{ labels: Record<string, string>; colorFrom: (context: unknown) => string; colorTo: (context: unknown) => string }> };
     };
     const dataset = chartConfig.data.datasets[0];
     expect(dataset.labels).toMatchObject({
       Voters: "AlmaLinux\nCommunity\nVoters",
       "Round 1 · Pear": "✓ Pear",
     });
-    expect(dataset.priority).toMatchObject({ Voters: 0, "Round 1 · Pear": 1 });
     expect(dataset.colorTo({ raw: { to: "Round 1 · Pear" } })).toBe(seriesColor(0));
   });
 });

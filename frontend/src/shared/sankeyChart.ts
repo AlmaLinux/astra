@@ -14,26 +14,16 @@ interface SankeyNodeInfo {
   isRoundNode: boolean;
 }
 
+// The node of the votes that leave the count in a round: NO_NEXT_CHOICE in core/elections_sankey.py.
+const NO_NEXT_CHOICE = "No next choice";
+
 interface SankeyNode {
   key: string;
-  x: number;
-  y: number;
   in?: number;
   out?: number;
 }
 
 interface SankeyChartInstance {
-  canvas?: HTMLCanvasElement;
-  scales?: {
-    x?: { getPixelForValue(value: number): number };
-    y?: { getPixelForValue(value: number): number };
-  };
-  getDatasetMeta?(index: number): {
-    controller?: {
-      _nodes?: Map<string, SankeyNode>;
-      options?: { nodeWidth?: number };
-    };
-  };
   destroy?: () => void;
 }
 
@@ -43,6 +33,12 @@ interface SankeyDatasetContext {
   dataset?: { data?: SankeyFlow[] };
   dataIndex?: number;
   raw?: Partial<SankeyFlow>;
+}
+
+// The plugin's tooltip items: a node's element carries its node, a flow's item its data row.
+interface SankeyTooltipContext {
+  element: { node?: SankeyNode };
+  raw?: SankeyFlow;
 }
 
 function roundIndex(label: string): number {
@@ -101,42 +97,25 @@ function formatVotes(value: number): string {
 }
 
 function buildSankeyPresentation(flows: SankeyFlow[], electedNodes: string[], eliminatedNodes: string[]) {
-  const roundNames = new Set<string>();
   const candidateNames = new Set<string>();
   const nodeIds = new Set<string>();
 
   for (const flow of flows) {
-    const from = String(flow.from || "");
-    const to = String(flow.to || "");
-    const fromInfo = splitNode(from);
-    const toInfo = splitNode(to);
-
-    nodeIds.add(from);
-    nodeIds.add(to);
-
-    if (fromInfo.roundName) {
-      roundNames.add(fromInfo.roundName);
-    }
-    if (toInfo.roundName) {
-      roundNames.add(toInfo.roundName);
-    }
-
-    if (fromInfo.candidate && fromInfo.candidate !== "Voters") {
-      candidateNames.add(fromInfo.candidate);
-    }
-    if (toInfo.candidate && toInfo.candidate !== "Voters") {
-      candidateNames.add(toInfo.candidate);
+    for (const nodeId of [String(flow.from || ""), String(flow.to || "")]) {
+      nodeIds.add(nodeId);
+      const { candidate } = splitNode(nodeId);
+      // The votes that left the count take no series colour, so they are grey and never look like a candidate.
+      if (candidate && candidate !== "Voters" && candidate !== NO_NEXT_CHOICE) {
+        candidateNames.add(candidate);
+      }
     }
   }
 
-  const priority: Record<string, number> = { Voters: 0 };
+  // The votes that left the count run along the bottom, below every candidate.
+  const priority: Record<string, number> = {};
   for (const nodeId of nodeIds) {
-    if (nodeId === "Voters") {
-      continue;
-    }
-    const info = splitNode(nodeId);
-    if (info.roundName) {
-      priority[nodeId] = roundIndex(info.roundName);
+    if (splitNode(nodeId).candidate === NO_NEXT_CHOICE) {
+      priority[nodeId] = 1;
     }
   }
 
@@ -222,97 +201,20 @@ function buildSankeyPresentation(flows: SankeyFlow[], electedNodes: string[], el
   };
 }
 
-function attachNodeTooltip(chart: SankeyChartInstance, labels: Record<string, string>): (() => void) | null {
-  const canvas = chart.canvas;
-  const parent = canvas?.parentElement;
-  if (!canvas || !parent || !chart.getDatasetMeta) {
-    return null;
+function votesText(value: number): string {
+  const votes = formatVotes(value);
+  return `${votes} ${plural(Number(votes), "vote")}`;
+}
+
+function tooltipLabel(context: SankeyTooltipContext, labels: Record<string, string>): string {
+  const node = context.element.node;
+  if (!node) {
+    return `${context.raw?.from} → ${context.raw?.to}: ${votesText(context.raw?.flow ?? Number.NaN)}`;
   }
-  const tooltipCanvas = canvas;
-  const tooltipParent = parent;
-
-  if (window.getComputedStyle(tooltipParent).position === "static") {
-    tooltipParent.style.position = "relative";
-  }
-
-  const tooltipElement = document.createElement("div");
-  tooltipElement.style.position = "absolute";
-  tooltipElement.style.pointerEvents = "none";
-  tooltipElement.style.background = "rgba(17, 24, 39, 0.9)";
-  tooltipElement.style.color = "#f9fafb";
-  tooltipElement.style.padding = "6px 8px";
-  tooltipElement.style.borderRadius = "6px";
-  tooltipElement.style.fontSize = "12px";
-  tooltipElement.style.lineHeight = "1.2";
-  // The tooltip carries its own light-on-dark pair, so it reads on both cards; the hairline keeps its edge on the dark one.
-  tooltipElement.style.border = "1px solid rgba(255, 255, 255, 0.25)";
-  tooltipElement.style.boxShadow = "0 4px 12px rgba(0, 0, 0, 0.25)";
-  tooltipElement.style.opacity = "0";
-  tooltipElement.style.transition = "opacity 120ms ease";
-  tooltipParent.appendChild(tooltipElement);
-
-  function findNodeAt(x: number, y: number): SankeyNode | null {
-    const meta = chart.getDatasetMeta?.(0);
-    const nodes = meta?.controller?._nodes ? Array.from(meta.controller._nodes.values()) : [];
-    const xScale = chart.scales?.x;
-    const yScale = chart.scales?.y;
-    if (!xScale || !yScale) {
-      return null;
-    }
-
-    const nodeWidth = meta?.controller?.options?.nodeWidth || 10;
-    for (const node of nodes) {
-      const size = nodeSize(node);
-      const xStart = xScale.getPixelForValue(node.x);
-      const yStart = yScale.getPixelForValue(node.y);
-      const height = Math.abs(yScale.getPixelForValue(node.y + size) - yStart);
-      if (x >= xStart && x <= xStart + nodeWidth && y >= yStart && y <= yStart + height) {
-        return node;
-      }
-    }
-    return null;
-  }
-
-  function onMouseMove(event: MouseEvent): void {
-    const rect = tooltipCanvas.getBoundingClientRect();
-    const x = event.clientX - rect.left;
-    const y = event.clientY - rect.top;
-    const node = findNodeAt(x, y);
-    if (!node) {
-      tooltipElement.style.opacity = "0";
-      return;
-    }
-
-    const info = splitNode(node.key);
-    const roundLabel = info.roundName ? `${info.roundName} · ` : "";
-    const candidateLabel = labels[node.key] || info.candidate || node.key;
-    const votes = formatVotes(nodeSize(node));
-    tooltipElement.textContent = `${roundLabel}${candidateLabel}: ${votes} ${plural(Number(votes), "vote")}`;
-
-    tooltipElement.style.opacity = "1";
-    const offset = 12;
-    const parentRect = tooltipParent.getBoundingClientRect();
-    const tooltipWidth = tooltipElement.offsetWidth || 0;
-    let left = x + offset;
-    if (left + tooltipWidth > parentRect.width) {
-      left = x - offset - tooltipWidth;
-    }
-    tooltipElement.style.left = `${Math.max(left, 0)}px`;
-    tooltipElement.style.top = `${y + offset}px`;
-  }
-
-  function onMouseLeave(): void {
-    tooltipElement.style.opacity = "0";
-  }
-
-  tooltipCanvas.addEventListener("mousemove", onMouseMove);
-  tooltipCanvas.addEventListener("mouseleave", onMouseLeave);
-
-  return () => {
-    tooltipCanvas.removeEventListener("mousemove", onMouseMove);
-    tooltipCanvas.removeEventListener("mouseleave", onMouseLeave);
-    tooltipElement.remove();
-  };
+  const info = splitNode(node.key);
+  const roundLabel = info.roundName ? `${info.roundName} · ` : "";
+  // Middle rounds hide their labels on the chart, so the tooltip falls back to the candidate.
+  return `${roundLabel}${labels[node.key] || info.candidate}: ${votesText(nodeSize(node))}`;
 }
 
 export function buildSankeyChart(
@@ -355,15 +257,18 @@ export function buildSankeyChart(
         legend: {
           display: false,
         },
+        tooltip: {
+          callbacks: {
+            label: (context: SankeyTooltipContext) => tooltipLabel(context, presentation.labels),
+          },
+        },
       },
     },
   });
-  const cleanupTooltip = attachNodeTooltip(chart, presentation.labels);
   const stopThemeUpdates = onChartThemeChange(applyThemeColors);
   const destroyChart = chart.destroy?.bind(chart);
   chart.destroy = () => {
     stopThemeUpdates();
-    cleanupTooltip?.();
     destroyChart?.();
   };
   return chart;

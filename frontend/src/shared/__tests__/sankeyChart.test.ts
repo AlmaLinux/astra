@@ -12,41 +12,65 @@ function makeCanvas(): HTMLCanvasElement {
   return canvas;
 }
 
+type BuiltConfig = {
+  data: {
+    datasets: Array<{
+      labels: Record<string, string>;
+      priority: Record<string, number>;
+      colorTo: (context: unknown) => string;
+    }>;
+  };
+  options: { plugins: { tooltip: { callbacks: { label: (context: unknown) => string } } } };
+};
+
+function buildConfig(flows: { from: string; to: string; flow: number }[], elected: string[] = []): BuiltConfig {
+  const canvas = makeCanvas();
+  vi.spyOn(canvas, "getContext").mockReturnValue({} as CanvasRenderingContext2D);
+  // A `function`, not an arrow: the chart builder calls it with `new`.
+  const chartFactory = vi.fn(function (_context: unknown, _config: unknown) {
+    return { canvas, destroy: vi.fn() };
+  });
+  buildSankeyChart(chartFactory as never, canvas, flows, elected, []);
+  return chartFactory.mock.calls[0]?.[1] as BuiltConfig;
+}
+
 describe("buildSankeyChart", () => {
-  it("removes node tooltip listeners and DOM when the chart is destroyed", () => {
-    const canvas = makeCanvas();
-    vi.spyOn(canvas, "getContext").mockReturnValue({} as CanvasRenderingContext2D);
-    const removeEventListener = vi.spyOn(canvas, "removeEventListener");
-    const chartDestroy = vi.fn();
-    // A `function`, not an arrow: the chart builder calls it with `new`.
-    const chartFactory = vi.fn(function () {
-      return {
-        canvas,
-        destroy: chartDestroy,
-        getDatasetMeta: () => ({ controller: { _nodes: new Map(), options: { nodeWidth: 10 } } }),
-        scales: {
-          x: { getPixelForValue: (value: number) => value },
-          y: { getPixelForValue: (value: number) => value },
-        },
-      };
-    });
+  const exhaustingFlows = [
+    { from: "Voters", to: "Round 1 · alice", flow: 3 },
+    { from: "Voters", to: "Round 1 · bob", flow: 1 },
+    { from: "Round 1 · alice", to: "Round 2 · alice", flow: 2 },
+    { from: "Round 1 · bob", to: "Round 2 · bob", flow: 1 },
+    { from: "Round 1 · alice", to: "Round 2 · No next choice", flow: 1 },
+    { from: "Round 2 · alice", to: "Round 3 · alice", flow: 2 },
+    { from: "Round 2 · bob", to: "Round 3 · bob", flow: 1 },
+    { from: "Round 2 · No next choice", to: "Round 3 · No next choice", flow: 1 },
+  ];
 
-    const chart = buildSankeyChart(
-      chartFactory,
-      canvas,
-      [{ from: "Voters", to: "Round 1 · alice", flow: 1 }],
-      ["Round 1 · alice"],
-      [],
+  it("gathers the votes with no next choice in a labelled grey band below the candidates", () => {
+    const dataset = buildConfig(exhaustingFlows).data.datasets[0];
+    const leaving = { dataset: { data: exhaustingFlows }, dataIndex: 4 };
+    const staying = { dataset: { data: exhaustingFlows }, dataIndex: 2 };
+
+    for (const round of ["Round 2", "Round 3"]) {
+      expect(dataset.priority[`${round} · No next choice`]).toBeGreaterThan(dataset.priority[`${round} · alice`] ?? 0);
+      expect(dataset.priority[`${round} · No next choice`]).toBeGreaterThan(dataset.priority[`${round} · bob`] ?? 0);
+      expect(dataset.labels[`${round} · No next choice`]).toBe("No next choice");
+    }
+    // Not a candidate: no series colour, so it never matches one.
+    expect(dataset.colorTo(leaving)).toBe("#6c757d");
+    expect(dataset.colorTo(staying)).toBe(seriesColor(0));
+  });
+
+  it("names the round, the candidate and the votes in the tooltips of nodes and flows", () => {
+    const { label } = buildConfig(exhaustingFlows, ["Round 3 · alice"]).options.plugins.tooltip.callbacks;
+
+    expect(label({ element: { node: { key: "Round 3 · alice", in: 2, out: 0 } } })).toBe("Round 3 · ✓ alice: 2 votes");
+    // A middle round's label is hidden on the chart, but its tooltip still names the candidate.
+    expect(label({ element: { node: { key: "Round 2 · bob", in: 1, out: 1 } } })).toBe("Round 2 · bob: 1 vote");
+    expect(label({ element: { node: { key: "Round 2 · No next choice", in: 1, out: 0 } } })).toBe(
+      "Round 2 · No next choice: 1 vote",
     );
-
-    expect(canvas.parentElement?.querySelectorAll("div")).toHaveLength(1);
-
-    chart?.destroy?.();
-
-    expect(removeEventListener).toHaveBeenCalledWith("mousemove", expect.any(Function));
-    expect(removeEventListener).toHaveBeenCalledWith("mouseleave", expect.any(Function));
-    expect(chartDestroy).toHaveBeenCalledOnce();
-    expect(canvas.parentElement?.querySelectorAll("div")).toHaveLength(0);
+    expect(label({ element: {}, raw: exhaustingFlows[4] })).toBe("Round 1 · alice → Round 2 · No next choice: 1 vote");
   });
 
   describe("theme", () => {
