@@ -18,13 +18,11 @@ from core.membership_notes import CUSTOS
 from core.membership_request_workflow import record_membership_request_created, resubmit_membership_request
 from core.mirror_membership_validation import (
     InaccessibleMirrorTargetError,
-    MalformedMirrorAnswerError,
     UnsafeMirrorTargetError,
     ValidationOutcome,
     _BoundHTTPResponse,
     _describe_github_result,
     _parse_mirror_timestamp_value,
-    _resolve_public_ip_addresses,
     _sanitize_timestamp_url_for_storage,
     _timestamp_candidate_urls,
     _validate_almalinux_mirror_network_registration,
@@ -1201,7 +1199,7 @@ class MirrorMembershipValidationTests(TestCase):
 
         with (
             patch(
-                "core.mirror_membership_validation.socket.getaddrinfo",
+                "core.public_address.socket.getaddrinfo",
                 side_effect=rebinding_getaddrinfo,
                 autospec=True,
             ),
@@ -1231,20 +1229,11 @@ class MirrorMembershipValidationTests(TestCase):
         # 58 CJK characters pass URLValidator but exceed the 63-byte IDNA label limit.
         domain = f"https://{'\u4e2d' * 58}.com"
 
-        with patch("core.mirror_membership_validation.socket.getaddrinfo", autospec=True) as getaddrinfo:
+        with patch("core.public_address.socket.getaddrinfo", autospec=True) as getaddrinfo:
             result = _validate_domain(domain)
 
         self.assertEqual(result["status"], "malformed")
         getaddrinfo.assert_not_called()
-
-    def test_resolver_turns_unencodable_hostname_into_malformed_error(self) -> None:
-        with self.assertRaises(MalformedMirrorAnswerError) as ctx:
-            _resolve_public_ip_addresses(f"https://{'\u4e2d' * 58}.com")
-        self.assertEqual(ctx.exception.category, "invalid_hostname")
-
-    def test_resolver_rejects_carrier_grade_nat_address(self) -> None:
-        with self.assertRaises(UnsafeMirrorTargetError):
-            _resolve_public_ip_addresses("https://100.64.0.1")
 
     def test_domain_with_non_web_port_is_malformed(self) -> None:
         with patch("core.mirror_membership_validation._bound_http_get", autospec=True) as bound_get:

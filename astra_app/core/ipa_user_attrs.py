@@ -10,6 +10,7 @@ import logging
 import re
 from collections.abc import Callable
 
+from django import forms
 from python_freeipa import ClientMeta
 
 from core.freeipa.client import with_freeipa_service_client_retry
@@ -159,16 +160,15 @@ def split_list_field(value: str) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
-def _form_label_for_attr(form: object, attr: str) -> str | None:
-    fields = getattr(form, "fields", {})
+def _form_label_for_attr(form: forms.BaseForm, attr: str) -> str | None:
+    fields = form.fields
     if attr in fields:
-        field = fields[attr]
-        return getattr(field, "label", None) or attr
+        return fields[attr].label or attr
 
     lower = attr.lower()
     for k, field in fields.items():
         if str(k).lower() == lower:
-            return getattr(field, "label", None) or str(k)
+            return field.label or str(k)
     return None
 
 

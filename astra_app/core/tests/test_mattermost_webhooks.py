@@ -35,7 +35,6 @@ from core.mattermost_webhooks import (
     template_errors,
 )
 from core.membership import PendingRenewal
-from core.mirror_membership_validation import _resolve_public_ip_addresses
 from core.models import (
     AccountDeletionRequest,
     AccountInvitation,
@@ -52,6 +51,7 @@ from core.models import (
     VotingCredential,
 )
 from core.operations import run_operations
+from core.public_address import resolve_public_ip_addresses
 from core.signals import CANONICAL_SIGNALS
 from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 from core.tokens import election_genesis_chain_hash
@@ -61,14 +61,14 @@ def _resolve_ip_literals_only(url: str) -> tuple[str, ...]:
     """Check IP-literal hosts for real; any named host (the tests use made-up ones) counts as public."""
     hostname = urlsplit(url).hostname
     if hostname and hostname[0].isdigit():
-        return _resolve_public_ip_addresses(url)
+        return resolve_public_ip_addresses(url)
     return ("203.0.113.10",)
 
 
 def setUpModule() -> None:
     for target in (
-        "core.mattermost_webhooks._resolve_public_ip_addresses",
-        "core.mirror_membership_validation._resolve_public_ip_addresses",
+        "core.mattermost_webhooks.resolve_public_ip_addresses",
+        "core.models.resolve_public_ip_addresses",
     ):
         patcher = patch(target, side_effect=_resolve_ip_literals_only)
         patcher.start()

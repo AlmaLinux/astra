@@ -28,7 +28,6 @@ from core.membership_notifications import (
     membership_requests_url,
 )
 from core.membership_targets import MembershipTargetKind
-from core.mirror_membership_validation import MirrorValidationError, _resolve_public_ip_addresses
 from core.models import (
     AccountDeletionRequest,
     Ballot,
@@ -40,6 +39,7 @@ from core.models import (
     MembershipTypeCategory,
     Organization,
 )
+from core.public_address import PublicAddressError, resolve_public_ip_addresses
 from core.public_urls import build_public_absolute_url
 from core.restricted_template_engine import loop_cost_error, restrict_engine
 from core.signal_receivers import connect_once, safe_receiver
@@ -1310,8 +1310,8 @@ def post_mattermost_payload(
 
     # An admin-chosen URL must not make the server reach internal hosts (and read the start of their error pages).
     try:
-        _resolve_public_ip_addresses(endpoint.url)
-    except MirrorValidationError as exc:
+        resolve_public_ip_addresses(endpoint.url)
+    except PublicAddressError as exc:
         return False, None, exc.category, None, None
 
     try:

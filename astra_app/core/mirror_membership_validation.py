@@ -1,10 +1,8 @@
 import datetime
 import hashlib
-import ipaddress
 import json
 import logging
 import re
-import socket
 from dataclasses import dataclass
 from urllib.parse import SplitResult, urlsplit, urlunsplit
 
@@ -24,6 +22,12 @@ from core.membership_constants import MembershipCategoryCode
 from core.membership_notes import CUSTOS, add_note
 from core.membership_response_normalization import normalize_membership_request_responses
 from core.models import MembershipRequest, MembershipType, MirrorMembershipValidation
+from core.public_address import (
+    MalformedHostError,
+    UnreachableHostError,
+    UnsafeAddressError,
+    resolve_public_ip_addresses,
+)
 from core.text import normalize_str
 
 _HTTP_TIMEOUT_SECONDS = 5
@@ -990,38 +994,16 @@ def _normalize_github_reference(url: str) -> tuple[str, str]:
     raise GitHubValidationMalformedError(category="invalid_github_reference")
 
 
-def _resolve_public_ip_addresses(url: str) -> tuple[str, ...]:
-    split = urlsplit(url)
-    hostname = split.hostname
-    if hostname is None:
-        raise MalformedMirrorAnswerError(category="missing_hostname")
-
-    port = split.port or (443 if split.scheme == "https" else 80)
+def _resolve_mirror_addresses(url: str) -> tuple[str, ...]:
+    """The public addresses of the mirror's host, the failure as the mirror error its checks branch on."""
     try:
-        address_info = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
-    except socket.gaierror:
-        raise InaccessibleMirrorTargetError(category="dns_lookup_failed") from None
-    except UnicodeError:
-        # getaddrinfo IDNA-encodes the name first; over-long labels fail there, not as gaierror.
-        raise MalformedMirrorAnswerError(category="invalid_hostname") from None
-
-    addresses: list[str] = []
-    for family, _socktype, _proto, _canonname, sockaddr in address_info:
-        if family not in {socket.AF_INET, socket.AF_INET6}:
-            continue
-        address = sockaddr[0]
-        ip = ipaddress.ip_address(address)
-        # DNS resolution is the trust boundary for outbound validation. is_global also
-        # excludes ranges the individual flags miss, such as carrier-grade NAT 100.64.0.0/10
-        # (multicast can still count as global).
-        if not ip.is_global or ip.is_multicast:
-            logger.debug("mirror_validation.unsafe_target host=%s resolved_to=%s", hostname, address)
-            raise UnsafeMirrorTargetError(category="unsafe_target")
-        addresses.append(address)
-
-    if not addresses:
-        raise InaccessibleMirrorTargetError(category="no_public_address")
-    return tuple(addresses)
+        return resolve_public_ip_addresses(url)
+    except UnsafeAddressError as exc:
+        raise UnsafeMirrorTargetError(category=exc.category) from None
+    except MalformedHostError as exc:
+        raise MalformedMirrorAnswerError(category=exc.category) from None
+    except UnreachableHostError as exc:
+        raise InaccessibleMirrorTargetError(category=exc.category) from None
 
 
 def _timestamp_candidate_urls(url: str) -> tuple[str, ...]:
@@ -1150,7 +1132,7 @@ def _bound_http_get(url: str) -> _BoundHTTPResponse:
     if hostname is None:
         raise MalformedMirrorAnswerError(category="missing_hostname")
 
-    addresses = _resolve_public_ip_addresses(url)
+    addresses = _resolve_mirror_addresses(url)
     connect_host = addresses[0]
     pool = _build_bound_connection_pool(split=split, connect_host=connect_host)
     try:

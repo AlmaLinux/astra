@@ -25,6 +25,7 @@ from core.freeipa.utils import normalize_freeipa_name
 from core.membership_constants import MembershipCategoryCode
 from core.membership_log_side_effects import apply_membership_log_side_effects
 from core.membership_targets import MembershipTargetIdentity, MembershipTargetKind, MembershipTargetMixin
+from core.public_address import PublicAddressError, resolve_public_ip_addresses
 from core.signals import CANONICAL_SIGNALS
 from core.tokens import make_account_invitation_token
 
@@ -2048,12 +2049,9 @@ class MattermostWebhookEndpoint(models.Model):
             raise ValidationError({"url": "Webhook URL must use HTTPS."})
 
         if self.url:
-            # Imported here: that module imports this one.
-            from core.mirror_membership_validation import MirrorValidationError, _resolve_public_ip_addresses
-
             try:
-                _resolve_public_ip_addresses(self.url)
-            except MirrorValidationError as exc:
+                resolve_public_ip_addresses(self.url)
+            except PublicAddressError as exc:
                 raise ValidationError({"url": f"Webhook host must resolve to a public address ({exc.category})."}) from exc
 
         if not isinstance(self.events, list):

@@ -30,6 +30,7 @@ from core.models import (
     AuditLogEntry,
     Ballot,
     Election,
+    ElectionRoll,
     MailRunKind,
     MailRunRecipient,
     VotingCredential,
@@ -544,8 +545,6 @@ def _populate_election_roll(*, election: Election) -> None:
     Uses INSERT ... SELECT with ORDER BY RANDOM() so the roll row order
     cannot be correlated with the credential table order.
     """
-    from core.models import ElectionRoll
-
     ElectionRoll.objects.filter(election=election).delete()
 
     from django.db import connection

@@ -201,7 +201,7 @@ def _fetch_log_position(*, endpoint: str, log_id: str) -> tuple[int, datetime]:
     """The log index and integrated time Rekor holds for an existing entry; raises if it cannot say."""
     response = requests.get(
         f"{endpoint}/api/v1/log/entries/{log_id}",
-        timeout=int(settings.ELECTION_REKOR_TIMEOUT_SECONDS),
+        timeout=settings.ELECTION_REKOR_TIMEOUT_SECONDS,
     )
     response.raise_for_status()
     fetched_id, log_index, integrated_time = _parse_log_entry(response.json())

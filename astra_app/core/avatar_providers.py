@@ -42,7 +42,8 @@ class _SkipPrivateUsersMixin:
 
     @classmethod
     def get_avatar_url(cls, obj: object, width: int, height: int | None = None) -> str | None:
-        # Avatar providers get any user-like object (FreeIPAUser, AnonymousUser, test namespaces).
+        # base.html renders the avatar of `request.user`, which is a DegradedFreeIPAUser (no privacy
+        # flag) while FreeIPA is down, so direct access is not safe.
         if getattr(obj, "fas_is_private", False):
             return cls.get_private_avatar_url(obj, width)
         return super().get_avatar_url(obj, width, height)

@@ -10,7 +10,7 @@ from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.dispatch import Signal
 from django.utils import timezone
-from post_office.models import EmailTemplate
+from post_office.models import Email, EmailTemplate
 
 from core import signals as astra_signals
 from core.agreements import missing_required_agreements_for_user_in_group
@@ -143,19 +143,6 @@ def _ensure_configured_email_template_exists(*, template_name: str) -> None:
         )
 
 
-def _email_id_from_sent_email(sent_email: object | None) -> int | None:
-    if sent_email is None:
-        return None
-    if not hasattr(sent_email, "id"):
-        return None
-    raw_id = sent_email.id
-    if isinstance(raw_id, int):
-        return raw_id
-    if isinstance(raw_id, str) and raw_id.isdigit():
-        return int(raw_id)
-    return None
-
-
 def _resolve_approval_template_name(
     *,
     membership_type: MembershipType,
@@ -214,17 +201,16 @@ def _try_record_email_note(
     *,
     membership_request: MembershipRequest,
     actor_username: str,
-    sent_email: object | None,
+    sent_email: Email | None,
     email_kind: str,
     log_prefix: str,
 ) -> None:
     """Record a 'contacted' note if an email was successfully sent."""
-    email_id = _email_id_from_sent_email(sent_email)
-    if email_id is not None:
+    if sent_email is not None:
         _try_add_note(
             membership_request=membership_request,
             username=actor_username,
-            action={"type": "contacted", "kind": email_kind, "email_id": email_id},
+            action={"type": "contacted", "kind": email_kind, "email_id": sent_email.id},
             log_prefix=log_prefix,
         )
 

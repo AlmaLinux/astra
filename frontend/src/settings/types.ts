@@ -231,7 +231,7 @@ function normalizePayload(payload: SettingsApiPayload): SettingsPayload {
       otpAdd: { form: normalizeForm(payload.security.otp_add.form) },
       otpConfirm: { form: normalizeForm(payload.security.otp_confirm.form) },
       otpTokenAction: { form: normalizeForm(payload.security.otp_token_action.form) },
-      otpTokens: (payload.security.otp_tokens || []).map((token: any) => ({
+      otpTokens: (payload.security.otp_tokens || []).map((token) => ({
         description: token.description || "",
         uniqueId: token.unique_id || "",
         disabled: Boolean(token.disabled),
@@ -255,7 +255,7 @@ function normalizePayload(payload: SettingsApiPayload): SettingsPayload {
                 signed: Boolean(payload.agreements.agreement.signed),
               }
             : null,
-          agreements: (payload.agreements.agreements || []).map((agreement: any) => ({
+          agreements: (payload.agreements.agreements || []).map((agreement) => ({
             cn: agreement.cn,
             groups: agreement.groups || [],
             signed: Boolean(agreement.signed),
@@ -263,14 +263,14 @@ function normalizePayload(payload: SettingsApiPayload): SettingsPayload {
         }
       : undefined,
     membership: {
-      activeMemberships: (payload.membership.active_memberships || []).map((membership: any) => ({
+      activeMemberships: (payload.membership.active_memberships || []).map((membership) => ({
         membershipTypeCode: membership.membership_type_code,
         membershipTypeName: membership.membership_type_name,
         createdAt: membership.created_at,
         expiresAt: membership.expires_at,
         terminationForm: normalizeForm(membership.termination_form),
       })),
-      history: (payload.membership.history || []).map((entry: any) => ({
+      history: (payload.membership.history || []).map((entry) => ({
         membershipTypeName: entry.membership_type_name,
         createdAt: entry.created_at,
         action: entry.action,
@@ -279,7 +279,14 @@ function normalizePayload(payload: SettingsApiPayload): SettingsPayload {
   };
 }
 
-function normalizeSettingsEmailValidationPayload(payload: any): SettingsEmailValidationPayload {
+/** The email-validation API response (core.views_settings.email_validation). */
+interface SettingsEmailValidationApiPayload {
+  email?: string;
+  email_type?: string;
+  tabs?: string[];
+}
+
+function normalizeSettingsEmailValidationPayload(payload: SettingsEmailValidationApiPayload): SettingsEmailValidationPayload {
   return {
     email: String(payload.email || ""),
     emailType: payload.email_type === "bugzilla" ? "bugzilla" : "primary",
@@ -287,7 +294,37 @@ function normalizeSettingsEmailValidationPayload(payload: any): SettingsEmailVal
   };
 }
 
-function normalizeRouteConfig(payload: any): SettingsRouteConfig {
+/** `_build_settings_route_config` (core.views_settings._helpers), as the shell pages embed it. */
+interface SettingsRouteConfigPayload {
+  profile_url: string;
+  emails_url: string;
+  keys_url: string;
+  security_url: string;
+  privacy_url: string;
+  membership_url: string;
+  agreements_url: string;
+  user_profile_url: string;
+  agreement_detail_url_template: string;
+  profile_submit_url: string;
+  emails_submit_url: string;
+  keys_submit_url: string;
+  password_submit_url: string;
+  privacy_submit_url: string;
+  agreement_sign_url: string;
+  otp_add_url: string;
+  otp_confirm_url: string;
+  otp_enable_url: string;
+  otp_disable_url: string;
+  otp_delete_url: string;
+  otp_rename_url: string;
+  avatar_upload_url: string;
+  avatar_delete_url: string;
+  account_deletion_submit_url: string;
+  account_deletion_cancel_url: string;
+  membership_terminate_url_template: string;
+}
+
+function normalizeRouteConfig(payload: SettingsRouteConfigPayload): SettingsRouteConfig {
   return {
     profileUrl: payload.profile_url,
     emailsUrl: payload.emails_url,
@@ -323,12 +360,14 @@ export async function fetchSettingsPayload(apiUrl: string): Promise<SettingsPayl
 }
 
 export async function fetchSettingsEmailValidationPayload(detailUrl: string, token: string): Promise<SettingsEmailValidationPayload> {
-  return normalizeSettingsEmailValidationPayload(await getJson(`${detailUrl}?${new URLSearchParams({ token })}`));
+  return normalizeSettingsEmailValidationPayload(
+    await getJson<SettingsEmailValidationApiPayload>(`${detailUrl}?${new URLSearchParams({ token })}`),
+  );
 }
 
 export function readSettingsBootstrap(root: HTMLElement): SettingsBootstrap | null {
   const apiUrl = readDatasetString(root.dataset.settingsApiUrl);
-  const routeConfigRaw = readJsonScript<any>(root, "#settings-route-config");
+  const routeConfigRaw = readJsonScript<SettingsRouteConfigPayload>(root, "#settings-route-config");
   if (!apiUrl || routeConfigRaw === null) {
     return null;
   }
@@ -342,7 +381,7 @@ export function readSettingsEmailValidationBootstrap(root: HTMLElement): Setting
   const detailUrl = readDatasetString(root.dataset.settingsEmailValidationDetailUrl);
   const submitUrl = readDatasetString(root.dataset.settingsEmailValidationSubmitUrl);
   const username = readDatasetString(root.dataset.settingsEmailValidationUsername);
-  const routeConfigRaw = readJsonScript<any>(root, "#settings-email-validation-route-config");
+  const routeConfigRaw = readJsonScript<SettingsRouteConfigPayload>(root, "#settings-email-validation-route-config");
   if (!detailUrl || !submitUrl || !username || routeConfigRaw === null) {
     return null;
   }
