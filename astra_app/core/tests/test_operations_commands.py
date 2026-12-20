@@ -88,7 +88,7 @@ class OperationsDailyCommandTests(TestCase):
                 call("account_invitations_refresh", dry_run=False),
                 call("send_mail_attachments_cleanup", dry_run=False),
                 call("clearsessions"),
-                call("cleanup_mail", days=500, delete_attachments=True),
+                call("cleanup_mail", days=500),
                 call("cleanup_mail_runs", days=500),
             ],
         )
@@ -116,7 +116,7 @@ class OperationsDailyCommandTests(TestCase):
                 call("account_invitations_refresh", dry_run=False),
                 call("send_mail_attachments_cleanup", dry_run=False),
                 call("clearsessions"),
-                call("cleanup_mail", days=500, delete_attachments=True),
+                call("cleanup_mail", days=500),
                 call("cleanup_mail_runs", days=500),
             ],
         )
@@ -148,7 +148,7 @@ class OperationsDailyCommandTests(TestCase):
         with patch("core.operations.call_command") as cc:
             call_command("operations_daily")
 
-        self.assertIn(call("cleanup_mail", days=700, delete_attachments=True), cc.mock_calls)
+        self.assertIn(call("cleanup_mail", days=700), cc.mock_calls)
         self.assertIn(call("cleanup_mail_runs", days=700), cc.mock_calls)
 
     def test_dry_run_leaves_invitations_and_signals_alone(self) -> None:

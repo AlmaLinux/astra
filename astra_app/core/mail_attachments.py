@@ -22,6 +22,7 @@ from django.utils import timezone
 from post_office.models import Attachment
 from post_office.utils import create_attachments
 
+from core.models import MailRun
 from core.tokens import make_mail_attachment_token, read_mail_attachment_token
 
 MAIL_ATTACHMENTS_UPLOAD_DIR = "send-mail-attachments"
@@ -120,6 +121,27 @@ def discard_uploaded_mail_attachments(attachments: Iterable[MailAttachment]) -> 
     for attachment in attachments:
         if attachment.key.startswith(f"{MAIL_ATTACHMENTS_UPLOAD_DIR}/"):
             default_storage.delete(attachment.key)
+
+
+def delete_orphaned_post_office_attachments(*, batch_size: int = 1000) -> int:
+    """Delete the files and rows of attachments no email carries, except those an unfinished run still has to send.
+
+    post_office's own orphan sweep cannot exclude them: a run's attachments are linked to no email
+    until its first batch commits, and a run may wait days (failed, or the runner not running yet).
+    Returns how many rows were deleted.
+    """
+
+    needed = {
+        attachment_id
+        for spec in MailRun.objects.filter(finished_at__isnull=True).values_list("spec", flat=True)
+        for attachment_id in spec.get("attachment_ids", [])
+    }
+    deleted = 0
+    while attachments := list(Attachment.objects.filter(emails=None).exclude(pk__in=needed)[:batch_size]):
+        for attachment in attachments:
+            attachment.file.delete()
+        deleted += Attachment.objects.filter(pk__in=[attachment.pk for attachment in attachments]).delete()[0]
+    return deleted
 
 
 def delete_stale_mail_attachment_uploads(*, dry_run: bool = False) -> int:

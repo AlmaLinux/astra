@@ -19,7 +19,9 @@ class Command(OperationsCommand):
             if dry_run
             else (
                 ("clearsessions", {}),
-                ("cleanup_mail", {"days": settings.MAIL_RETENTION_DAYS, "delete_attachments": True}),
+                # post_office's own attachment sweep would also take those of runs not yet sent;
+                # cleanup_mail_runs sweeps orphans right after, sparing them.
+                ("cleanup_mail", {"days": settings.MAIL_RETENTION_DAYS}),
                 ("cleanup_mail_runs", {"days": settings.MAIL_RETENTION_DAYS}),
             )
         )

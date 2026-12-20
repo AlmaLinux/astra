@@ -3,13 +3,16 @@ import json
 from unittest.mock import patch
 
 from django.conf import settings
+from django.core.files.base import ContentFile
+from django.core.files.storage import default_storage
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
-from post_office.models import PRIORITY, Email
+from post_office.models import PRIORITY, Attachment, Email
 from post_office.models import STATUS as POST_OFFICE_STATUS
+from post_office.utils import create_attachments
 
 from core import mail_runner, mail_runs
 from core.freeipa.user import FreeIPAUser
@@ -481,6 +484,61 @@ class SendMailRunTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "data-send-mail-progress-api-url")
         self.assertContains(response, "data-send-mail-progress-ack-api-url")
+
+
+class DailyMailCleanupTests(TestCase):
+    """The daily retention jobs must not take a Send Mail run's attachments before the run has sent them."""
+
+    @staticmethod
+    def _attachment(name: str) -> Attachment:
+        [attachment] = create_attachments({name: ContentFile(b"%PDF-x")})
+        return attachment
+
+    @staticmethod
+    def _run_daily_cleanup() -> None:
+        real_call_command = call_command
+
+        def _only_mail_housekeeping(command_name: str, **kwargs: object) -> None:
+            if command_name in {"cleanup_mail", "cleanup_mail_runs"}:
+                real_call_command(command_name, **kwargs)
+
+        with patch("core.operations.call_command", side_effect=_only_mail_housekeeping):
+            call_command("operations_daily")
+
+    def test_an_unfinished_runs_attachments_survive_the_cleanup_and_reach_every_email(self) -> None:
+        attachment = self._attachment("agenda.pdf")
+        mail_runs.start(
+            kind=MailRunKind.send_mail,
+            scope="operator",
+            actor="operator",
+            spec=_send_mail_spec(attachment_ids=[attachment.pk]),
+            recipients=[{"context": {"email": f"user{n}@example.com"}, "note": False} for n in range(3)],
+        )
+
+        self._run_daily_cleanup()
+        process_mail_runs()
+
+        self.assertEqual(Email.objects.count(), 3)
+        for email in Email.objects.all():
+            self.assertEqual(list(email.attachments.values_list("name", flat=True)), ["agenda.pdf"])
+
+    def test_unreferenced_attachments_and_those_of_finished_runs_are_still_deleted(self) -> None:
+        orphan = self._attachment("orphan.pdf")
+        finished_attachment = self._attachment("done.pdf")
+        run = mail_runs.start(
+            kind=MailRunKind.send_mail,
+            scope="operator",
+            actor="operator",
+            spec=_send_mail_spec(attachment_ids=[finished_attachment.pk]),
+            recipients=[{"context": {}, "note": False}],
+        )
+        MailRun.objects.filter(pk=run.pk).update(finished_at=timezone.now())
+        orphan_file = orphan.file.name
+
+        self._run_daily_cleanup()
+
+        self.assertFalse(Attachment.objects.exists())
+        self.assertFalse(default_storage.exists(orphan_file))
 
 
 class InvitationResendRunTests(TestCase):
