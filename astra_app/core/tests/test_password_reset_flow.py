@@ -556,6 +556,55 @@ class PasswordResetFlowTests(TestCase):
         self.assertIn("Password reset confirm completed", combined_logs)
         self.assertIn("username=alice", combined_logs)
 
+    def test_password_reset_and_expired_change_drop_the_directory_list_that_holds_the_old_password_date(self) -> None:
+        # A re-seeded per-user entry would carry the old krbLastPwdChange, ending the user's new session
+        # and reviving old sessions and links.
+        token = make_password_reset_token({"u": "alice", "e": "alice@example.com", "lpc": "20260323074752Z"})
+        current_user = SimpleNamespace(
+            username="alice",
+            email="alice@example.com",
+            last_password_change="20260323074752Z",
+            first_name="Alice",
+            last_name="User",
+            full_name="Alice User",
+            is_superuser=False,
+        )
+        svc_client = SimpleNamespace(
+            user_mod=lambda *_args, **_kwargs: {"result": {"uid": ["alice"]}},
+            otptoken_find=lambda **_kwargs: {"result": []},
+        )
+        pw_client = SimpleNamespace(change_password=lambda *_args, **_kwargs: True)
+        new_password = "S3curePassword!"
+        requests = {
+            "reset": (
+                reverse("api-password-reset-confirm") + f"?token={token}",
+                {"password": new_password, "password_confirm": new_password, "otp": ""},
+            ),
+            "expired": (
+                reverse("api-password-expired"),
+                {
+                    "username": "alice",
+                    "current_password": "old",
+                    "new_password": new_password,
+                    "confirm_new_password": new_password,
+                },
+            ),
+        }
+        for name, (url, data) in requests.items():
+            with self.subTest(name):
+                cache.set("freeipa_users_all", [{"uid": ["alice"]}])
+                with (
+                    patch("core.views_auth.find_user_for_password_reset", autospec=True, return_value=current_user),
+                    patch("core.views_auth.FreeIPAUser.get_client", autospec=True, return_value=svc_client),
+                    patch("core.views_auth.build_freeipa_client", autospec=True, return_value=pw_client),
+                    patch("core.views_auth.send_password_reset_success_email", autospec=True),
+                    patch("core.forms_security.password_min_length", autospec=True, return_value=None),
+                ):
+                    response = Client().post(url, data=data)
+
+                self.assertEqual(response.status_code, 200)
+                self.assertIsNone(cache.get("freeipa_users_all"))
+
     def test_password_reset_request_by_email_logs_warning_when_canonical_lookup_returns_none(self) -> None:
         client = Client()
 

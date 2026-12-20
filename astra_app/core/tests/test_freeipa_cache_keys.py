@@ -56,6 +56,14 @@ class FreeIPACacheKeyCaseTests(TestCase):
         self.assertEqual(user.username, "alice")
         client.user_show.assert_not_called()
 
+    def test_warming_keeps_an_entry_fresher_than_the_directory_list(self) -> None:
+        cache.set("freeipa_users_all", [_user_row("alice", krbLastPwdChange=["20260101000000Z"])])
+        cache.set("freeipa_user_alice", _user_row("alice", krbLastPwdChange=["20260201000000Z"]))
+
+        FreeIPAUser.warm_user_cache(["alice", "bob"])
+
+        self.assertEqual(cache.get("freeipa_user_alice")["krbLastPwdChange"], ["20260201000000Z"])
+
     def test_group_casings_share_one_cache_entry_and_invalidate_together(self) -> None:
         client = self._client()
         with patch("core.freeipa.group.FreeIPAGroup.get_client", autospec=True, return_value=client):

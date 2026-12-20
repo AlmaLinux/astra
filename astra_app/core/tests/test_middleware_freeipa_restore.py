@@ -170,6 +170,22 @@ class FreeIPAMiddlewareRestoreTests(TestCase):
         self.assertIsInstance(user, AnonymousUser)
         mocked_read.assert_called_once()
 
+    def test_session_stays_valid_after_a_batch_job_warms_the_user_from_an_older_directory_list(self):
+        # The all-users list outlives a password change; warming must not put its old row over the fresh entry.
+        old, new = "20260101000000Z", "20260201000000Z"
+        cache.set("freeipa_users_all", [self._service_read(old)])
+        cache.set(_user_cache_key("alice"), self._service_read(new))
+
+        FreeIPAUser.warm_user_cache(["alice"])
+
+        # Inside the freshness window the restore trusts the per-user entry instead of re-reading it.
+        cache.set("astra:session-freshness:alice", True)
+        request = self._add_session(RequestFactory().get("/"))
+        self._login_session(request, "alice", fingerprint=new)
+        user = FreeIPAAuthenticationMiddleware(lambda req: req.user)(request)
+
+        self.assertEqual(user.username, "alice")
+
     def test_session_restore_uses_cached_user_within_freshness_window(self):
         read = self._service_read("20260101000000Z")
         with patch("core.freeipa.user.with_freeipa_service_client_retry", return_value=read) as mocked_read:

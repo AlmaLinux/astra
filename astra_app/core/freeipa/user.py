@@ -316,6 +316,7 @@ class FreeIPAUser(_FreeIPAClientMixin):
 
         If the all-users list is cached, extract matching entries and seed the
         per-user cache so that subsequent ``get()`` calls are instant cache hits.
+        Existing per-user entries are left alone.
         Usernames not found in the list are silently skipped (``get()`` will
         fall back to its normal IPA RPC call).
 
@@ -342,7 +343,9 @@ class FreeIPAUser(_FreeIPAClientMixin):
                 continue
             username = _username_from_row(user_data)
             if username and username.lower() in wanted:
-                cache.set(_user_cache_key(username), user_data)
+                # `add`, not `set`: the list can be an hour old, and sessions are checked against the
+                # per-user entry, which may already hold a newer password date or lock state.
+                cache.add(_user_cache_key(username), user_data)
 
     @classmethod
     def _fetch_full_user(cls, client: ClientMeta, username: str):

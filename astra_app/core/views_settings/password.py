@@ -10,6 +10,7 @@ from core.form_payloads import form_errors_response
 from core.forms_selfservice import PasswordChangeFreeIPAForm
 from core.freeipa.auth_backend import stamp_freeipa_session
 from core.freeipa.client import build_freeipa_client
+from core.freeipa.utils import invalidate_users_list_cache
 from core.logging_extras import current_exception_log_fields
 from core.text import normalize_str
 from core.views_settings._helpers import _country_code_missing, _password_recheck_throttle_error, _settings_user
@@ -72,6 +73,8 @@ def settings_password_api(request: HttpRequest) -> JsonResponse:
         return json_error("Failed to change password due to an internal error.", status=500)
 
     # The new password date ends every other session; this one keeps working under the new fingerprint.
+    # The directory list is dropped so it cannot re-seed the per-user entry with the old date.
+    invalidate_users_list_cache()
     stamp_freeipa_session(request.session, username)
     send_account_security_notice(username=username, change="Your password was changed.")
     return JsonResponse({"ok": True})

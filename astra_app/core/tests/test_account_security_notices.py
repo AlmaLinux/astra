@@ -136,6 +136,19 @@ class SettingsChangeNoticeTests(_SettingsRequestMixin, TestCase):
 
                 self.assertEqual(_recipients(queued), ["alice@example.org"] if expect_notice else [])
 
+    def test_password_change_drops_the_directory_list_that_holds_the_old_password_date(self) -> None:
+        cache.set("freeipa_users_all", [{"uid": ["alice"]}])
+        data = {"current_password": "old", "new_password": "Newpassw0rd!x", "confirm_new_password": "Newpassw0rd!x"}
+        with (
+            _captured_notices(),
+            patch_freeipa_users(_alice_with({"fasstatusnote": ["US"]})),
+            patch("core.forms_security.password_min_length", autospec=True, return_value=None),
+            patch("core.views_settings.password.build_freeipa_client", autospec=True),
+        ):
+            settings_password_api(self._post(data))
+
+        self.assertIsNone(cache.get("freeipa_users_all"))
+
     def test_otp_token_changes_notify_the_owner(self) -> None:
         secret = pyotp.random_base32()
         request = self._post({"confirm-code": pyotp.TOTP(secret).now()})

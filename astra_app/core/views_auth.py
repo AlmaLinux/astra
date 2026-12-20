@@ -40,7 +40,7 @@ from core.freeipa.client import (
     with_freeipa_service_client_retry,
 )
 from core.freeipa.user import FreeIPAUser
-from core.freeipa.utils import invalidate_user_cache
+from core.freeipa.utils import invalidate_user_cache, invalidate_users_list_cache
 from core.logging_extras import auth_log_extra
 from core.rate_limit import allow_request, claim_once, release_claim, request_client_ip
 from core.text import normalize_str
@@ -583,8 +583,10 @@ def password_reset_confirm_api(request: HttpRequest) -> HttpResponse:
             else:
                 form.add_error(None, "Unable to reset password due to an internal error.")
         else:
-            # Sessions are checked against this cached record's password date.
+            # Sessions are checked against this cached record's password date; the directory list
+            # would otherwise re-seed it with the old one.
             invalidate_user_cache(username)
+            invalidate_users_list_cache()
             invitation_token = normalize_str(token.get("i"))
             if invitation_token:
                 invitation = load_account_invitation_from_token(invitation_token)
@@ -677,6 +679,7 @@ def password_expired_api(request: HttpRequest) -> HttpResponse:
                 # python-freeipa signature: change_password(username, new_password, old_password, otp=None)
                 client.change_password(username, new_password, current_password, otp=otp)
             invalidate_user_cache(username)
+            invalidate_users_list_cache()
 
             request.session.pop("_freeipa_pwexp_username", None)
 
