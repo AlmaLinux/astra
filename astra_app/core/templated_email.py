@@ -780,7 +780,9 @@ def validate_email_template_sources(*, name: str, subject: str, html_content: st
 
 
 # Tags and attributes a mail client fetches on its own; only an attached image (`cid:`) is safe.
-_AUTO_FETCHED_TAGS = frozenset({"link", "iframe", "script", "object", "embed", "video", "audio", "source", "meta", "base"})
+_AUTO_FETCHED_TAGS = frozenset({"link", "iframe", "script", "object", "embed", "video", "audio", "source", "base"})
+# `<meta>` is standard email boilerplate (charset, viewport); only a refresh or a URL in it navigates or fetches.
+_META_URL_PATTERN = re.compile(r"\burl\s*=|https?:", re.I)
 _AUTO_FETCHED_ATTRIBUTES = frozenset(
     {"src", "srcset", "background", "poster", "data", "action", "formaction", "ping", "xlink:href", "longdesc"}
 )
@@ -888,6 +890,12 @@ def _same_and_fetches_nothing(
 
     for (tag, attrs), (_, second_attrs) in zip(first.elements, second.elements, strict=True):
         if tag in _AUTO_FETCHED_TAGS:
+            return False
+        if tag == "meta" and any(
+            (name == "http-equiv" and value.strip().lower() == "refresh")
+            or (name == "content" and _META_URL_PATTERN.search(value))
+            for name, value in attrs
+        ):
             return False
         for (name, value), (_, second_value) in zip(attrs, second_attrs, strict=True):
             if name in _AUTO_FETCHED_ATTRIBUTES or (name == "href" and tag != "a"):
