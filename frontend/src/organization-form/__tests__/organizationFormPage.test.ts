@@ -240,7 +240,22 @@ describe("OrganizationFormPage", () => {
     expect(url).toBe("/api/v1/organizations/7/edit");
     expect(body.get("billing_notes")).toBe("PO: 123");
     expect(body.get("representative")).toBe("bob");
+    expect(body.get("initial-representative")).toBe("bob");
     expect(assign).toHaveBeenCalledWith("/organization/7/");
+  });
+
+  it("sends the representative the page was loaded with next to a changed pick", async () => {
+    const { fetchMock } = stubApi(detailPayload({ representative: "bob" }), { status: 200, body: { ok: true, id: 7 } });
+    const wrapper = await mountPage(editBootstrap);
+
+    const select = wrapper.get<HTMLSelectElement>('select[name="representative"]');
+    select.element.add(new Option("carol", "carol", true, true));
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+
+    const [, body] = postedForm(fetchMock);
+    expect(body.get("representative")).toBe("carol");
+    expect(body.get("initial-representative")).toBe("bob");
   });
 
   it("shows the current uploaded logo", async () => {

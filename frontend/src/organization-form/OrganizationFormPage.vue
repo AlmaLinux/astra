@@ -56,6 +56,8 @@ const activeTab = ref("business");
 
 const fieldsByName = computed(() => new Map((payload.value?.form.fields ?? []).map((field) => [field.name, field])));
 const representativeField = computed(() => fieldsByName.value.get("representative") ?? null);
+// The representative as loaded, kept apart from the picker's live value.
+const renderedRepresentative = ref("");
 const tabKeys = computed(() => [...(representativeField.value ? ["representative"] : []), ...contactGroups.map((group) => group.key)]);
 
 function field(name: string): ServerFormField {
@@ -165,6 +167,7 @@ onMounted(async () => {
     loadError.value = error instanceof Error ? error.message : "Unable to load the organization form right now.";
     return;
   }
+  renderedRepresentative.value = representativeField.value?.value ?? "";
   activeTab.value = tabKeys.value[0];
 });
 </script>
@@ -182,6 +185,9 @@ onMounted(async () => {
       @input="onFieldInput"
       @change="onFieldInput"
     >
+      <!-- What the picker showed on load: the server applies a representative change only when the value differs. -->
+      <input v-if="!isCreate && representativeField" type="hidden" name="initial-representative" :value="renderedRepresentative" />
+
       <div v-if="submitError || payload.form.nonFieldErrors.length" class="alert alert-danger" role="alert">
         <div v-if="submitError">{{ submitError }}</div>
         <div v-for="errorItem in payload.form.nonFieldErrors" :key="errorItem">{{ errorItem }}</div>

@@ -4,9 +4,11 @@ from unittest.mock import patch
 from urllib.parse import quote_plus
 
 from django.conf import settings
+from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
+from PIL import Image
 
 from core.forms_organizations import OrganizationEditForm
 from core.freeipa.user import FreeIPAUser
@@ -16,6 +18,12 @@ from core.permissions import ASTRA_ADD_MEMBERSHIP, ASTRA_CHANGE_MEMBERSHIP, ASTR
 from core.tests.utils_test_data import ensure_core_categories, grant_permission, login_as_freeipa
 
 _USER_DISPLAY_NAMES = {"bob": "Bob Example"}
+
+
+def _png_upload() -> SimpleUploadedFile:
+    png = BytesIO()
+    Image.new("RGB", (8, 8), (10, 20, 30)).save(png, format="PNG")
+    return SimpleUploadedFile("logo.png", png.getvalue(), content_type="image/png")
 
 
 def _freeipa_user(username: str, **_kwargs: object) -> FreeIPAUser:
@@ -122,6 +130,29 @@ class OrganizationCreateApiTests(OrganizationFormApiTestCase):
         created = Organization.objects.get(name="ReviewCo")
         self.assertEqual(response.json(), {"ok": True, "id": created.pk, "is_representative": False})
         self.assertEqual(created.representative, "bob")
+
+    @override_settings(MEMBERSHIP_REQUEST_SUBMIT_RATE_LIMIT_LIMIT=2, MEMBERSHIP_REQUEST_SUBMIT_RATE_LIMIT_WINDOW_SECONDS=600)
+    def test_create_and_delete_loops_are_rate_limited_per_user(self) -> None:
+        login_as_freeipa(self.client, "alice")
+
+        first = self._create(_valid_payload(name="Org 1"))
+        deleted = self.client.post(reverse("api-organization-delete", args=[first.json()["id"]]))
+        second = self._create(_valid_payload(name="Org 2"))
+
+        self.assertEqual((first.status_code, deleted.status_code, second.status_code), (200, 200, 429))
+        self.assertFalse(Organization.objects.filter(name="Org 2").exists())
+
+    def test_a_storage_error_while_saving_the_logo_leaves_no_organization(self) -> None:
+        login_as_freeipa(self.client, "alice")
+        self.client.raise_request_exception = False
+
+        with patch("django.core.files.storage.memory.InMemoryStorage._save", side_effect=OSError("bucket down")):
+            response = self.client.post(
+                reverse("api-organization-create"), data={**_valid_payload(name="Logo Org"), "logo": _png_upload()}
+            )
+
+        self.assertEqual(response.status_code, 500)
+        self.assertFalse(Organization.objects.filter(name="Logo Org").exists())
 
     def test_membership_admin_who_represents_an_organization_must_pick_a_representative(self) -> None:
         grant_permission("reviewer", ASTRA_ADD_MEMBERSHIP)
@@ -322,8 +353,10 @@ class OrganizationEditApiTests(OrganizationFormApiTestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json(), {"ok": False, "state": "invalid"})
 
-    def _edit_while_organization_changes(self, username: str, **concurrent_changes: str):
-        """Post an edit, applying *concurrent_changes* to the row between the view's load and its save."""
+    def _edit_while_organization_changes(
+        self, username: str, *, posted: dict[str, str] | None = None, **concurrent_changes: str
+    ):
+        """Post an edit (plus *posted*), applying *concurrent_changes* to the row between the view's load and its save."""
         real_is_valid = OrganizationEditForm.is_valid
 
         def is_valid_after_concurrent_write(form: OrganizationEditForm) -> bool:
@@ -332,7 +365,48 @@ class OrganizationEditApiTests(OrganizationFormApiTestCase):
 
         login_as_freeipa(self.client, username)
         with patch.object(OrganizationEditForm, "is_valid", autospec=True, side_effect=is_valid_after_concurrent_write):
-            return self._edit(self.organization, _valid_payload(name="Edited Name"))
+            return self._edit(self.organization, {**_valid_payload(name="Edited Name"), **(posted or {})})
+
+    def test_deleting_the_organization_deletes_its_logo(self) -> None:
+        login_as_freeipa(self.client, "bob")
+        self.assertEqual(self._edit(self.organization, {**_valid_payload(name="AlmaLinux"), "logo": _png_upload()}).status_code, 200)
+        self.organization.refresh_from_db()
+        logo_name = self.organization.logo.name
+        self.assertTrue(default_storage.exists(logo_name))
+
+        response = self.client.post(reverse("api-organization-delete", args=[self.organization.pk]))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(default_storage.exists(logo_name))
+
+    def test_committee_edit_that_left_the_representative_alone_keeps_a_concurrent_change(self) -> None:
+        # The page was rendered with bob; the invitee claimed the organization before the save.
+        grant_permission("reviewer", ASTRA_CHANGE_MEMBERSHIP)
+
+        with patch("core.organization_representative_transition.sync_organization_representative_groups") as sync_mock:
+            response = self._edit_while_organization_changes(
+                "reviewer",
+                posted={"representative": "bob", "initial-representative": "bob"},
+                representative="carol",
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.organization.refresh_from_db()
+        self.assertEqual(self.organization.name, "Edited Name")
+        self.assertEqual(self.organization.representative, "carol")
+        sync_mock.assert_not_called()
+
+    def test_committee_edit_that_picked_another_representative_applies_it(self) -> None:
+        grant_permission("reviewer", ASTRA_CHANGE_MEMBERSHIP)
+
+        with patch("core.organization_representative_transition.sync_organization_representative_groups"):
+            response = self._edit_while_organization_changes(
+                "reviewer", posted={"representative": "dave", "initial-representative": "bob"}
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.organization.refresh_from_db()
+        self.assertEqual(self.organization.representative, "dave")
 
     def test_edit_without_representative_field_keeps_a_concurrent_claim(self) -> None:
         self.organization.representative = ""

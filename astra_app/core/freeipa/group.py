@@ -180,6 +180,11 @@ class FreeIPAGroup(_FreeIPAClientMixin):
 
         self.member_groups = _clean_str_list(self._group_data.get('member_group', []))
 
+        # Groups this one is nested in, directly or through others.
+        self.parent_groups = _clean_str_list(self._group_data.get("memberof_group", [])) + _clean_str_list(
+            self._group_data.get("memberofindirect_group", [])
+        )
+
         sponsors = None
         for key in ("membermanager_user", "membermanager", "membermanageruser_user"):
             if key in self._group_data:
@@ -221,6 +226,11 @@ class FreeIPAGroup(_FreeIPAClientMixin):
 
     def __str__(self):
         return self.cn
+
+    @property
+    def lineage(self) -> tuple[str, ...]:
+        """This group's cn followed by every group it is nested in."""
+        return (self.cn, *self.parent_groups)
 
     @classmethod
     def all(cls):

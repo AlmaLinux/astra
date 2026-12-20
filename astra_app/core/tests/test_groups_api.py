@@ -6,6 +6,7 @@ from django.core.cache import cache
 from django.test import TestCase
 from django.urls import reverse
 
+from core.freeipa.agreement import FreeIPAFASAgreement
 from core.freeipa.exceptions import FreeIPAOperationFailed
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
@@ -608,6 +609,43 @@ class GroupsApiTests(TestCase):
                 self.assertEqual(response.status_code, 400)
                 self.assertIn(expected, response.json()["error"])
                 group.add_member_group.assert_not_called()
+
+    def _team_lead_adds_member_to_nested_group(self, *, signed: list[str]) -> tuple[object, MagicMock]:
+        """Alice leads "child-team", nested in "parent-team", whose agreement `signed` users have signed."""
+        login_as_freeipa(self.client, "alice")
+        viewer = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
+        child = self._make_group("child-team", members=["alice"], sponsors=["alice"])
+        child._group_data["memberof_group"] = ["parent-team"]
+        child = FreeIPAGroup("child-team", child._group_data)
+        child.add_member = MagicMock()
+        agreement = FreeIPAFASAgreement(
+            "coc", {"cn": ["coc"], "ipaenabledflag": ["TRUE"], "member_group": ["parent-team"], "memberuser_user": signed}
+        )
+        with (
+            patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer),
+            patch("core.views_groups.FreeIPAGroup.get", return_value=child),
+            patch("core.freeipa.agreement.FreeIPAFASAgreement.all", return_value=[agreement]),
+        ):
+            response = self.client.post(
+                reverse("api-group-action", args=["child-team"]),
+                data=json.dumps({"action": "add_member", "username": "bob"}),
+                content_type="application/json",
+                HTTP_ACCEPT="application/json",
+            )
+        return response, child.add_member
+
+    def test_group_action_api_refuses_a_member_who_has_not_signed_a_parent_groups_agreement(self) -> None:
+        response, add_member = self._team_lead_adds_member_to_nested_group(signed=[])
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("coc", response.json()["error"])
+        add_member.assert_not_called()
+
+    def test_group_action_api_adds_a_member_who_signed_a_parent_groups_agreement(self) -> None:
+        response, add_member = self._team_lead_adds_member_to_nested_group(signed=["bob"])
+
+        self.assertEqual(response.status_code, 200)
+        add_member.assert_called_once_with("bob")
 
     def test_group_action_api_allows_team_lead_to_add_and_remove_member_groups(self) -> None:
         login_as_freeipa(self.client, "alice")

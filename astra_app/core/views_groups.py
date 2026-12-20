@@ -385,7 +385,7 @@ def group_action_api(request: HttpRequest, name: str) -> JsonResponse:
         case "add_member":
             if target == username:
                 return json_error("You can't add yourself to a group.", status=400)
-            missing = missing_required_agreements_for_user_in_group(target, group.cn)
+            missing = missing_required_agreements_for_user_in_group(target, *group.lineage)
             if missing:
                 return json_error(
                     "User must sign required agreement(s) before joining: " + ", ".join(missing),
@@ -432,7 +432,7 @@ def group_action_api(request: HttpRequest, name: str) -> JsonResponse:
             if username in child.member_usernames_recursive():
                 return json_error("You can't add yourself to a group.", status=400)
             # FreeIPA does not enforce agreements for indirect members, so nesting would bypass them.
-            if required_agreements_for_group(group.cn):
+            if required_agreements_for_group(*group.lineage):
                 return json_error("Groups that require an agreement can't contain other groups.", status=400)
             return _freeipa_operation_response(
                 lambda: group.add_member_group(target_group),

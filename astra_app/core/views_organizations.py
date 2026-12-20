@@ -337,6 +337,26 @@ def _require_organization_edit_access(request: HttpRequest, organization: Organi
         raise Http404
 
 
+_ORGANIZATION_CHANGE_RATE_LIMITED_MESSAGE = "Too many organization changes. Please wait a while and try again."
+
+
+def _organization_change_rate_limited(username: str) -> JsonResponse | None:
+    """Charge a create, delete or logo upload to the user's one budget; the 429 once it is spent.
+
+    Without it a free account can loop create and delete: each cycle decodes and re-encodes a logo,
+    stores an object and raises an `organization_created` event. Sized like the membership-request budget.
+    """
+    if allow_request(
+        scope="organization.change",
+        key_parts=[username],
+        limit=settings.MEMBERSHIP_REQUEST_SUBMIT_RATE_LIMIT_LIMIT,
+        window_seconds=settings.MEMBERSHIP_REQUEST_SUBMIT_RATE_LIMIT_WINDOW_SECONDS,
+    ):
+        return None
+    logger.warning("Rate limit denied scope=organization.change username=%s", username)
+    return json_error(_ORGANIZATION_CHANGE_RATE_LIMITED_MESSAGE, status=429)
+
+
 def _organization_form(
     request: HttpRequest,
     organization: Organization | None,
@@ -712,6 +732,10 @@ def organization_create_api(request: HttpRequest) -> JsonResponse:
     if blocked is not None:
         return json_error(blocked.reason, status=403)
 
+    # Every attempt counts, as for avatars: validating the logo is the expensive part.
+    if (rate_limited := _organization_change_rate_limited(username)) is not None:
+        return rate_limited
+
     form = _organization_form(request, None, request.POST, request.FILES)
     if not form.is_valid():
         return form_errors_response(form)
@@ -728,7 +752,9 @@ def organization_create_api(request: HttpRequest) -> JsonResponse:
         organization.representative = username
 
     try:
-        organization.save()
+        # Atomic so a storage error while writing the logo does not leave an organization without it.
+        with transaction.atomic():
+            organization.save()
     except IntegrityError:
         # Lost a race with another save of the same representative.
         if can_select_representatives:
@@ -820,6 +846,9 @@ def organization_delete_api(request: HttpRequest, organization_id: int) -> JsonR
     if not _can_delete_organization(request, organization):
         raise Http404
 
+    if (rate_limited := _organization_change_rate_limited(get_username(request))) is not None:
+        return rate_limited
+
     # Each membership is revoked and then logged, so a later FreeIPA failure leaves no revoked
     # membership unrecorded. CASCADE on Membership.target_organization deletes the rows.
     actor_username = get_username(request)
@@ -842,7 +871,15 @@ def organization_delete_api(request: HttpRequest, organization_id: int) -> JsonR
             actor_username=actor_username,
         )
 
+        logo_name = organization.logo.name
         organization.delete()
+    # The upload is personal data and public: it must not outlive the organization. After the
+    # commit, so a failed delete does not strip a logo the organization still shows.
+    if logo_name:
+        try:
+            default_storage.delete(logo_name)
+        except Exception:
+            logger.exception("Failed to delete organization logo name=%s", logo_name, extra=current_exception_log_fields())
     return JsonResponse({"ok": True})
 
 
@@ -903,6 +940,9 @@ def organization_edit_api(request: HttpRequest, organization_id: int) -> JsonRes
     organization = get_object_or_404(Organization, pk=organization_id)
     _require_organization_edit_access(request, organization)
 
+    if "logo" in request.FILES and (rate_limited := _organization_change_rate_limited(get_username(request))) is not None:
+        return rate_limited
+
     # Validation copies the posted values onto the instance, so remember the old country first.
     old_country_code = organization.country_code
     form =_organization_form(request, organization, request.POST, request.FILES)
@@ -923,8 +963,15 @@ def organization_edit_api(request: HttpRequest, organization_id: int) -> JsonRes
             setattr(locked_organization, field_name, getattr(updated_org, field_name))
         locked_organization.save()
 
+    # The page carries the representative it was rendered with. A save that did not change it must
+    # not undo what happened since (e.g. the invitee claiming the organization); without the
+    # baseline the posted value is taken as the committee's choice.
+    rendered_representative = request.POST.get("initial-representative")
+    representative_edited = "representative" in form.fields and (
+        rendered_representative is None or form.cleaned_data["representative"] != normalize_str(rendered_representative)
+    )
     try:
-        if "representative" in form.fields:
+        if representative_edited:
             persisted_organization = apply_organization_representative_transition(
                 organization_id=organization.pk,
                 new_representative=form.cleaned_data["representative"],

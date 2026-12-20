@@ -103,29 +103,34 @@ def get_agreement_for_user(
     return None
 
 
-def _gating_agreements(group_cn: str) -> list[FreeIPAFASAgreement]:
-    """The enabled agreements that list *group_cn* among their groups, ordered by CN."""
-    group_key = group_cn.strip().lower()
-    if not group_key:
+def _gating_agreements(group_cns: tuple[str, ...]) -> list[FreeIPAFASAgreement]:
+    """The enabled agreements that list any of *group_cns* among their groups, ordered by CN."""
+    group_keys = {cn.strip().lower() for cn in group_cns} - {""}
+    if not group_keys:
         return []
     return sorted(
         (
             agreement
             for agreement in FreeIPAFASAgreement.all()
-            if agreement.cn and agreement.enabled and group_key in {group.lower() for group in agreement.groups}
+            if agreement.cn and agreement.enabled and group_keys & {group.lower() for group in agreement.groups}
         ),
         key=lambda agreement: agreement.cn.lower(),
     )
 
 
-def required_agreements_for_group(group_cn: str) -> list[str]:
-    """CNs of the agreements a user must sign before joining *group_cn*."""
-    return [agreement.cn for agreement in _gating_agreements(group_cn)]
+def required_agreements_for_group(*group_cns: str) -> list[str]:
+    """CNs of the agreements a user must sign before joining the group(s) *group_cns*.
+
+    Pass a group's `lineage` to include the agreements of the groups it is nested in: members
+    of a nested group are indirect members of its parents, and FreeIPA does not enforce
+    agreements for indirect members.
+    """
+    return [agreement.cn for agreement in _gating_agreements(group_cns)]
 
 
-def missing_required_agreements_for_user_in_group(username: str, group_cn: str) -> list[str]:
-    """CNs of the agreements *username* must still sign before joining *group_cn*."""
+def missing_required_agreements_for_user_in_group(username: str, *group_cns: str) -> list[str]:
+    """CNs of the agreements *username* must still sign before joining the group(s) *group_cns*."""
     username = username.strip().lower()
     if not username:
         return []
-    return [agreement.cn for agreement in _gating_agreements(group_cn) if username not in agreement.users]
+    return [agreement.cn for agreement in _gating_agreements(group_cns) if username not in agreement.users]
