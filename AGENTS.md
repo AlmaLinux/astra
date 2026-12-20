@@ -156,6 +156,7 @@ Pre-change checklist (must answer mentally before finishing):
 ## Test tips
 - You don't need to restart the web container after code changes; it refreshes automatically.
 - This is python, you don't need to compile the code.
+- Backend tests never reach a real FreeIPA server (the test runner raises `UnmockedFreeIPACallError` on any such call, even with the dev VM up). Patch the users, groups and agreements a test needs (`make_freeipa_user` + `patch_freeipa_users`, `patch_freeipa_groups`, `patch_election_groups`) and log in with `login_as_freeipa` as a patched user.
 - You can smoke-test Django with: `podman-compose exec -T web python manage.py check`
 - Playwright auth/profile E2E contract for this repo:
   - Start the normal dev stack with: `podman-compose -p astra-dev up -d`

@@ -1237,6 +1237,9 @@ if ASTRA_E2E_MODE and not DEBUG:
 if ASTRA_E2E_FAKE_FREEIPA_ENABLED and not ASTRA_E2E_MODE:
     raise ImproperlyConfigured("ASTRA_E2E_FAKE_FREEIPA_ENABLED requires ASTRA_E2E_MODE=True.")
 
+# Backend tests may never reach a real FreeIPA server; this runner enforces it.
+TEST_RUNNER = "core.tests.runner.FreeIPAGuardRunner"
+
 # FreeIPA Configuration
 # Outside DEBUG there are no defaults for the host and the service account: a missing host would send the
 # service password to a public demo server, and "admin" would give a compromised Astra the whole domain.
