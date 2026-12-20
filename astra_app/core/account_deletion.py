@@ -1,9 +1,11 @@
 import logging
 
+from django.contrib.auth.models import User
 from django.contrib.sessions.models import Session
 from django.utils import timezone
 from python_freeipa import exceptions
 
+from core.avatar_storage import delete_avatar
 from core.freeipa.user import FreeIPAUser
 from core.membership import terminate_membership
 from core.membership_notes import CUSTOS
@@ -99,6 +101,10 @@ def delete_account(username: str, *, actor_username: str | None = None) -> int:
         principal_type=FreeIPAPermissionGrant.PrincipalType.user,
         principal_name=username,
     ).delete()
+
+    # Personal data goes with the account. Before the FreeIPA delete, so a storage failure leaves
+    # the request retryable instead of a photo nobody can claim; the cache keys identify users by name.
+    delete_avatar(User(username=username))
 
     try:
         FreeIPAUser(username, {"uid": [username]}).delete()

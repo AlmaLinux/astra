@@ -1,11 +1,16 @@
 import hashlib
 import hmac
+import logging
 import os
+from types import SimpleNamespace
 
 from django.conf import settings
+from django.core.files.storage import default_storage
 from django.utils.encoding import force_bytes
 
 from core.text import normalize_str
+
+logger = logging.getLogger(__name__)
 
 
 def avatar_path_handler(
@@ -59,3 +64,22 @@ def avatar_path_handler(
         parts.extend(["resized", str(width or ""), str(height or "")])
     parts.append(os.path.basename(basename))
     return os.path.join(*parts)
+
+
+def invalidate_avatar_cache(user: object) -> None:
+    try:
+        from avatar.utils import invalidate_cache
+
+        invalidate_cache(user)
+    except Exception:  # noqa: BLE001  logged; must not block the avatar change
+        # Cache keys depend on the django-avatar runtime; a failure must not block the avatar change.
+        logger.warning("Avatar cache invalidation failed", exc_info=True)
+
+
+def delete_avatar(user: object) -> None:
+    """Delete the avatar `user` uploaded and drop django-avatar's cached URLs for them.
+
+    Storage errors propagate so that callers decide whether the failure is fatal.
+    """
+    default_storage.delete(avatar_path_handler(instance=SimpleNamespace(user=user), ext="png"))
+    invalidate_avatar_cache(user)

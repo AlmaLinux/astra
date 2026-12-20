@@ -1,5 +1,7 @@
 import datetime
 import re
+import tempfile
+from types import SimpleNamespace
 from unittest.mock import call, patch
 
 from django.conf import settings
@@ -7,7 +9,9 @@ from django.contrib import admin
 from django.contrib.admin.models import CHANGE, LogEntry
 from django.contrib.sessions.backends.db import SessionStore
 from django.contrib.sessions.models import Session
-from django.test import RequestFactory, TestCase
+from django.core.files.base import ContentFile
+from django.core.files.storage import default_storage
+from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 from python_freeipa import exceptions
@@ -17,6 +21,7 @@ from core.account_deletion import (
     get_account_deletion_blockers,
     invalidate_sessions_for_freeipa_username,
 )
+from core.avatar_storage import avatar_path_handler
 from core.freeipa.user import FreeIPAUser
 from core.membership import FreeIPAGroupRemovalOutcome
 from core.models import (
@@ -1230,6 +1235,45 @@ class AccountDeletionEndsHeldAccessTests(TestCase):
             execute_account_deletion_request(self._approved_request())
 
         self._assert_access_ended()
+
+    @override_settings(
+        STORAGES={
+            "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+            "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+        },
+        AVATAR_STORAGE_DIR="avatars",
+    )
+    def test_execute_account_deletion_request_deletes_the_uploaded_avatar(self) -> None:
+        with tempfile.TemporaryDirectory() as media_root, override_settings(MEDIA_ROOT=media_root):
+            key = avatar_path_handler(instance=SimpleNamespace(user=SimpleNamespace(username="bob")), ext="png")
+            default_storage.save(key, ContentFile(b"png"))
+            self.assertTrue(default_storage.exists(key))
+
+            with (
+                patch("core.account_deletion.FreeIPAUser.delete", autospec=True, return_value=None),
+                patch(
+                    "core.membership.remove_user_from_group_if_present",
+                    return_value=FreeIPAGroupRemovalOutcome.removed,
+                ),
+            ):
+                execute_account_deletion_request(self._approved_request())
+
+            self.assertFalse(default_storage.exists(key))
+
+    def test_execute_account_deletion_request_keeps_account_when_the_avatar_cannot_be_deleted(self) -> None:
+        # The photo is personal data: leaving it behind must keep the request retryable.
+        with (
+            patch("core.account_deletion.FreeIPAUser.delete", autospec=True) as delete_mock,
+            patch(
+                "core.membership.remove_user_from_group_if_present",
+                return_value=FreeIPAGroupRemovalOutcome.removed,
+            ),
+            patch("core.avatar_storage.default_storage.delete", side_effect=OSError("bucket down")),
+            self.assertRaises(OSError),
+        ):
+            execute_account_deletion_request(self._approved_request())
+
+        delete_mock.assert_not_called()
 
     def test_execute_account_deletion_request_keeps_account_when_membership_revoke_fails(self) -> None:
         with (

@@ -6,7 +6,14 @@ from django.test import SimpleTestCase, TestCase
 
 from core.forms_registration import PasswordSetForm, RegistrationForm
 from core.forms_security import make_password_confirmation_field, make_password_field
-from core.models import AccountDeletionRequest, MembershipLog, MembershipRequest, MembershipType
+from core.models import (
+    AccountDeletionRequest,
+    FreeIPAPermissionGrant,
+    MembershipLog,
+    MembershipRequest,
+    MembershipType,
+    Organization,
+)
 from core.tests.utils_test_data import ensure_core_categories
 
 
@@ -109,6 +116,39 @@ class RegistrationFormValidationTests(TestCase):
         MembershipRequest.objects.create(requested_username="oldalice", membership_type_id="individual")
 
         self.assertEqual(self._unavailable_errors("oldalice"), ["This username is not available."])
+
+    def test_username_that_represents_an_organization_is_unavailable(self):
+        # The account may have been removed in FreeIPA directly; its new holder must not inherit the role.
+        Organization.objects.create(name="Example Org", representative="oldalice")
+
+        self.assertEqual(self._unavailable_errors("oldalice"), ["This username is not available."])
+
+    def test_username_with_a_user_permission_grant_is_unavailable(self):
+        FreeIPAPermissionGrant.objects.create(
+            permission="astra.add_membership",
+            principal_type=FreeIPAPermissionGrant.PrincipalType.user,
+            principal_name="oldalice",
+        )
+
+        self.assertEqual(self._unavailable_errors("oldalice"), ["This username is not available."])
+
+    def test_username_shared_with_a_group_grant_is_still_available(self):
+        FreeIPAPermissionGrant.objects.create(
+            permission="astra.add_membership",
+            principal_type=FreeIPAPermissionGrant.PrincipalType.group,
+            principal_name="oldalice",
+        )
+        form = RegistrationForm(
+            data={
+                "username": "oldalice",
+                "first_name": "Alice",
+                "last_name": "User",
+                "email": "alice@example.com",
+                "over_16": "on",
+            }
+        )
+
+        self.assertTrue(form.is_valid(), form.errors)
 
     def test_username_with_only_a_pending_deletion_is_still_available(self):
         AccountDeletionRequest.objects.create(

@@ -8,7 +8,13 @@ from core.forms_security import (
     make_password_confirmation_field,
     make_password_field,
 )
-from core.models import AccountDeletionRequest, MembershipLog, MembershipRequest
+from core.models import (
+    AccountDeletionRequest,
+    FreeIPAPermissionGrant,
+    MembershipLog,
+    MembershipRequest,
+    Organization,
+)
 from core.text import normalize_str
 
 USERNAME_RE = r"^[a-z0-9](?:[a-z0-9-]{3,30})[a-z0-9]$"  # length 5..32, no leading/trailing '-'
@@ -69,6 +75,12 @@ class RegistrationForm(StyledForm):
             AccountDeletionRequest.objects.filter(username=username, status=AccountDeletionRequest.Status.completed).exists()
             or MembershipLog.objects.filter(target_username=username).exists()
             or MembershipRequest.objects.filter(requested_username=username).exists()
+            # An account removed in FreeIPA directly never went through `delete_account`, so what it
+            # held (an organization, a user grant) must not pass to the next holder of the name.
+            or Organization.objects.filter(representative=username).exists()
+            or FreeIPAPermissionGrant.objects.filter(
+                principal_type=FreeIPAPermissionGrant.PrincipalType.user, principal_name=username
+            ).exists()
         ):
             raise forms.ValidationError("This username is not available.")
         return username

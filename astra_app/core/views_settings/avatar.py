@@ -8,7 +8,7 @@ from django.core.files.storage import default_storage
 from django.http import HttpRequest, JsonResponse
 from django.utils.module_loading import import_string
 
-from core.avatar_storage import avatar_path_handler
+from core.avatar_storage import avatar_path_handler, delete_avatar, invalidate_avatar_cache
 from core.images import InvalidImageError, normalized_png
 from core.logging_extras import current_exception_log_fields
 from core.rate_limit import allow_request
@@ -61,16 +61,6 @@ def _avatar_provider_code(provider_path: str | None) -> str:
     return provider_path.rsplit(".", 1)[-1]
 
 
-def _invalidate_avatar_cache(user: object) -> None:
-    try:
-        from avatar.utils import invalidate_cache
-
-        invalidate_cache(user)
-    except Exception:  # noqa: BLE001  logged; must not block the avatar change
-        # Cache keys depend on the django-avatar runtime; a failure must not block the avatar change.
-        logger.warning("Avatar cache invalidation failed", exc_info=True)
-
-
 @json_post_only
 def settings_avatar_upload_api(request: HttpRequest) -> JsonResponse:
     upload = request.FILES.get("avatar")
@@ -101,18 +91,16 @@ def settings_avatar_upload_api(request: HttpRequest) -> JsonResponse:
         logger.warning("Removing the previous avatar failed key=%s", key, exc_info=True)
 
     default_storage.save(key, ContentFile(png_bytes, name="avatar.png"))
-    _invalidate_avatar_cache(request.user)
+    invalidate_avatar_cache(request.user)
     return JsonResponse({"ok": True})
 
 
 @json_post_only
 def settings_avatar_delete_api(request: HttpRequest) -> JsonResponse:
-    key = avatar_path_handler(instance=SimpleNamespace(user=request.user), ext="png")
     try:
-        default_storage.delete(key)
+        delete_avatar(request.user)
     except Exception:
-        logger.exception("Failed to delete avatar key=%s", key, extra=current_exception_log_fields())
+        logger.exception("Failed to delete avatar", extra=current_exception_log_fields())
         return json_error("Failed to delete avatar.", status=500)
 
-    _invalidate_avatar_cache(request.user)
     return JsonResponse({"ok": True})
