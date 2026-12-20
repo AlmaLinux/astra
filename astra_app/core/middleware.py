@@ -116,7 +116,12 @@ def _get_freeipa_or_default_user(request):
     if username:
         # Changes made directly in FreeIPA only reach the user cache when its entry expires (an hour).
         # Re-read at most once per window so a lock or password change ends sessions promptly.
-        if cache.add(f"astra:session-freshness:{username}", True, timeout=settings.SESSION_FRESHNESS_SECONDS):
+        # The read comes first because DatabaseCache.add counts the whole cache table on every call,
+        # and nearly every request is inside the window. The add keeps the once-per-window race atomic.
+        freshness_key = f"astra:session-freshness:{username}"
+        if cache.get(freshness_key) is None and cache.add(
+            freshness_key, True, timeout=settings.SESSION_FRESHNESS_SECONDS
+        ):
             invalidate_user_cache(username)
         try:
             # The viewer is the session owner, so privacy redaction leaves their own record intact.

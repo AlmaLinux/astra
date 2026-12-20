@@ -7,8 +7,10 @@ import requests
 from django.contrib.auth.models import AnonymousUser
 from django.contrib.sessions.middleware import SessionMiddleware
 from django.core.cache import cache
+from django.db import connection
 from django.http import HttpResponse, HttpResponseRedirect
 from django.test import Client, RequestFactory, TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from django.utils.functional import SimpleLazyObject
 
@@ -185,6 +187,21 @@ class FreeIPAMiddlewareRestoreTests(TestCase):
         user = FreeIPAAuthenticationMiddleware(lambda req: req.user)(request)
 
         self.assertEqual(user.username, "alice")
+
+    def test_restore_inside_the_freshness_window_only_reads_the_cache(self):
+        # DatabaseCache.add counts the whole cache table before every call, even when nothing is written.
+        cache.set("astra:session-freshness:alice", True)
+        cache.set(_user_cache_key("alice"), self._service_read("20260101000000Z"))
+        request = self._add_session(RequestFactory().get("/"))
+        self._login_session(request, "alice", fingerprint="20260101000000Z")
+
+        with CaptureQueriesContext(connection) as queries:
+            user = FreeIPAAuthenticationMiddleware(lambda req: req.user)(request)
+
+        self.assertEqual(user.username, "alice")
+        statements = [q["sql"] for q in queries.captured_queries]
+        self.assertFalse([s for s in statements if "COUNT(*)" in s.upper()], statements)
+        self.assertFalse([s for s in statements if s.lstrip().upper().startswith(("INSERT", "UPDATE", "DELETE"))])
 
     def test_session_restore_uses_cached_user_within_freshness_window(self):
         read = self._service_read("20260101000000Z")
