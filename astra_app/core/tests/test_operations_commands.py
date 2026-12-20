@@ -284,7 +284,7 @@ class OperationsHourlyCommandTests(TestCase):
         self.assertIn(f"scheduled start: {scheduled_for.isoformat()}", output.getvalue())
 
     def test_a_failed_automatic_start_is_logged_recorded_and_announced_once_per_schedule(self) -> None:
-        # Brief 093: the draft stays due and is retried hourly, so nobody learned why it never opened.
+        # The draft stays due and is retried hourly, so the failure must be announced or nobody learns why it never opened.
         scheduled_for = timezone.now() - datetime.timedelta(hours=1)
         election = Election.objects.create(
             name="Unstartable election",

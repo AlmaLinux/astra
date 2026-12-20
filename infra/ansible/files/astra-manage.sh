@@ -16,4 +16,5 @@ if [[ -z "$container" ]]; then
 fi
 
 # The image's WORKDIR is /app/astra_app, so manage.py is at astra_app/manage.py.
-exec podman exec "$container" python astra_app/manage.py "$@"
+# -i keeps stdin open for interactive commands such as maintenance_shell; timer units run with it closed.
+exec podman exec -i "$container" python astra_app/manage.py "$@"

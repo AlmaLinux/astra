@@ -24,11 +24,13 @@ The command does not currently support arbitrary field edits or other state tran
 - You have confirmed the request should return to `pending` rather than stay rejected.
 
 ## Preferred entrypoint
-If you are running from a checkout of this repository on the container host, prefer the wrapper script instead of hand-assembling `podman exec` each time.
+On the production host, use the installed wrapper instead of hand-assembling `podman exec`. It runs `manage.py` in whichever app container is running.
 
 ```bash
-infra/scripts/astra-manage-web.sh help membership_request_repair
+sudo /usr/local/bin/astra-manage.sh help membership_request_repair
 ```
+
+In development, use `podman-compose exec -T web python manage.py ...` instead.
 
 The wrapper is only a convenience layer. The authoritative behavior still lives in the Django management commands.
 
@@ -36,7 +38,7 @@ The wrapper is only a convenience layer. The authoritative behavior still lives 
 Always preview the repair before applying it.
 
 ```bash
-infra/scripts/astra-manage-web.sh membership_request_repair \
+sudo /usr/local/bin/astra-manage.sh membership_request_repair \
   --request-id 232 \
   --reset-to-pending \
   --dry-run
@@ -68,7 +70,7 @@ If the command reports a different source status, stop and reassess. Do not forc
 When the dry run looks correct, apply the change with explicit attribution.
 
 ```bash
-infra/scripts/astra-manage-web.sh membership_request_repair \
+sudo /usr/local/bin/astra-manage.sh membership_request_repair \
   --request-id 232 \
   --reset-to-pending \
   --apply \
@@ -109,7 +111,7 @@ The shell is a convenience, not a privilege boundary: it is a full Python interp
 Start it with:
 
 ```bash
-infra/scripts/astra-manage-web.sh maintenance_shell
+sudo /usr/local/bin/astra-manage.sh maintenance_shell
 ```
 
 Inside the shell, prefer the preloaded helpers instead of ad hoc model mutation:

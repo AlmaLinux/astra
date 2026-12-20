@@ -385,7 +385,7 @@ class STVTallyTests(TestCase):
         self.assertEqual(r0.get("eligible_candidates"), [])
         self.assertTrue(bool(r0.get("count_complete")))
 
-        # Brief 092 item 1: C is the only candidate left for two open seats, so it is elected by the
+        # C is the only candidate left for two open seats, so it is elected by the
         # fill rule instead of being left to an elimination, and the other seat stays vacant.
         self.assertEqual(list(r0.get("elected_to_fill_remaining_seats") or []), [12])
 
@@ -520,7 +520,7 @@ class MeekFewerCandidatesThanSeatsTests(TestCase):
     def test_every_candidate_is_elected_when_there_are_fewer_than_seats(self) -> None:
         from core.elections_meek import tally_meek
 
-        # Brief 092 item 1: 1 and 2 are all there is for 3 seats, so neither may be eliminated.
+        # 1 and 2 are all there is for 3 seats, so neither may be eliminated.
         result = tally_meek(ballots=_bullet_ballots(c1=80, c2=20), candidates=_meek_candidates(1, 2), seats=3)
 
         self.assertEqual(result["elected"], [1, 2])
@@ -562,8 +562,9 @@ class MeekFewerCandidatesThanSeatsTests(TestCase):
 
 
 class MeekStoppingRuleAndQuotaTests(TestCase):
-    # Brief 084 reproduction: with the old 1e-28 / 200 iteration rule this raised
-    # "Meek STV did not converge within max_iterations" and the election could never be tallied.
+    # Ballots whose weights keep cycling at the last digits: the stopping rule must accept them as
+    # converged, or the tally raises "Meek STV did not converge within max_iterations" and the
+    # election could never be tallied.
     NON_CONVERGING_BALLOTS = [
         [5, [4, 2, 11, 1, 6]], [5, [7, 8, 5, 4, 6, 10, 2]], [2, [2, 6, 3, 8, 9, 11, 7]],
         [2, [12, 10, 9, 4, 3, 6, 11, 8, 5, 7]], [2, [6, 12, 11, 2, 7, 10, 8, 1, 5, 4]], [2, [7, 9, 6, 1]],
@@ -679,7 +680,7 @@ class MeekTieBreakEndToEndTests(TestCase):
     def test_splitting_a_weight_into_unit_ballots_gives_identical_totals(self) -> None:
         from core.elections_meek import tally_meek
 
-        # Brief 114's rounding noise is gone: five unit ballots and one weight-5 ballot give 2 and 3 exactly the same votes.
+        # No rounding noise: five unit ballots and one weight-5 ballot give 2 and 3 exactly the same votes.
         split = [{"weight": 1, "ranking": [1, 2]}] * 5 + [{"weight": 1, "ranking": [1]}] * 3
         merged = [{"weight": 5, "ranking": [1, 2]}] + [{"weight": 3, "ranking": [1]}]
 

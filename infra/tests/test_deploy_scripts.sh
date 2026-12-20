@@ -42,6 +42,7 @@ case "$1 $2" in
       cat "$STUB_STATE/channel_digest"
     fi ;;
   "pull "*) ;;
+  "ps --filter") echo astra-app-2 ;;
   "run "*)
     if [[ "$*" == *showmigrations* ]]; then
       [[ -f "$STUB_STATE/showmigrations_rc" ]] && exit "$(cat "$STUB_STATE/showmigrations_rc")"
@@ -144,6 +145,12 @@ expect_eq "image unchanged after a failed schema check" "$(file_value app-image.
 "$files_dir/rollback-prod.sh" --force >/dev/null 2>&1 || fail "forced rollback exited non-zero with the database down"
 expect_eq "forced rollback image" "$(file_value app-image.env)" "APP_IMAGE=ghcr.io/example/astra@sha256:zzz"
 grep -q showmigrations "$stub_state/podman.log" && fail "--force still ran showmigrations"
+
+echo "# manage wrapper keeps stdin open so maintenance_shell works"
+reset
+bash "$files_dir/astra-manage.sh" maintenance_shell >/dev/null 2>&1 || fail "astra-manage.sh exited non-zero"
+grep -q '^podman exec -i astra-app-2 python astra_app/manage.py maintenance_shell$' "$stub_state/podman.log" \
+  || fail "astra-manage.sh did not exec -i in the running container"
 
 echo "# deploy by digest"
 reset

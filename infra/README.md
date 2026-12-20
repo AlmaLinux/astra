@@ -31,9 +31,8 @@ Settings to keep (nothing enforces them, so recheck them after any console chang
 
 ## Staging FreeIPA
 
-The Terraform module and playbook that built a throwaway staging FreeIPA server were removed, along with
-the rest of Terraform; nothing referenced them. For local development use the tinystage FreeIPA VM
-described in `docker-compose.yml` and the repo docs.
+This repository does not build a staging FreeIPA server. For local development use the tinystage FreeIPA
+VM described in `docker-compose.yml` and the repo docs.
 
 ## FreeIPA server
 
@@ -56,27 +55,8 @@ Both units run podman as root (rootless is not planned) with `--cap-drop=ALL` (C
 `--memory`/`--cpus` limits. The app image runs as the fixed uid 10001 and contains no compilers, git, node
 or test suite. The app's `/tmp` is the host directory `/var/lib/astra-tmp`, shared by both instances (see
 "Shared `/tmp`" below); Caddy gets a tmpfs `/config` and writes `/data` (`/var/lib/caddy`) only. Memory caps are 2 GiB per app instance (observed peak: about
-650 MB) and 512 MiB for Caddy (observed: 174 MB); revisit them if the instance size changes.
-
-Host steps when moving an existing host to the hardened units and image (before the first deploy that
-has them, or the app can't read its mounts and Caddy can't write `/data`):
-
-```bash
-# The app runs as uid 10001 and reads these through bind mounts.
-sudo chown root:10001 /etc/astra/rekor-signing-key.pem && sudo chmod 0640 /etc/astra/rekor-signing-key.pem
-sudo chown root:10001 /etc/astra/invoices /etc/astra/invoices/payment-details.txt
-sudo chmod 0750 /etc/astra/invoices && sudo chmod 0640 /etc/astra/invoices/payment-details.txt
-# Caddy keeps root but drops DAC_OVERRIDE, so root must own its data directory (older Ansible
-# runs gave it to uid 1000).
-sudo chown -R root:root /var/lib/caddy
-sudo systemctl daemon-reload
-```
-
-The production units mount `payment-details.txt` directly instead of the `invoices/` directory; give
-whichever path the unit mounts the same owner and mode. Then restart (`astra-rolling-restart.sh`, and
-`sudo systemctl restart astra-caddy.service`). Check afterwards: `sudo podman exec astra-app-1 id -u`
-prints 10001, `sudo podman exec astra-app-1 python manage.py check` lists no `core.W002`, and
-`sudo podman logs astra-caddy` shows no permission errors.
+650 MB) and 1 GiB for Caddy (sized from its request body buffers, see "Edge limits"); revisit them if the
+instance size changes.
 
 ### Shared `/tmp`
 
@@ -85,19 +65,8 @@ Caddy balances those two requests over both instances without stickiness. Both c
 the same host directory, `/var/lib/astra-tmp`, as `/tmp` (`-v /var/lib/astra-tmp:/tmp:z`; `:z` because two
 containers share it under SELinux). Ansible creates it owned by uid/gid 10001 with mode 0700, since the files
 hold roster PII and only the app's uid needs them, and installs `/etc/tmpfiles.d/astra-app.conf`, so
-`systemd-tmpfiles-clean.timer` deletes files older than a day (an upload can only be confirmed for a day;
-before this change a container restart cleared them).
-
-Host steps when moving an existing host (before the first deploy with the new unit; a missing directory
-makes podman fail to start the app):
-
-```bash
-sudo install -d -m 0700 -o 10001 -g 10001 /var/lib/astra-tmp
-echo 'd /var/lib/astra-tmp 0700 10001 10001 1d' | sudo tee /etc/tmpfiles.d/astra-app.conf
-sudo systemctl daemon-reload
-```
-
-Then restart with `astra-rolling-restart.sh` and check that both instances see one directory:
+`systemd-tmpfiles-clean.timer` deletes files older than a day (an upload can only be confirmed for a day).
+To check that both instances see one directory:
 `sudo podman exec astra-app-1 touch /tmp/shared-check && sudo podman exec astra-app-2 ls -l /tmp/shared-check`
 lists the file (then `rm` it), and `ls -ldn /var/lib/astra-tmp` shows `drwx------ ... 10001 10001`. If
 SELinux is enforcing and the containers report permission errors, `ls -ldZ` should show `container_file_t`
@@ -284,29 +253,10 @@ with `-e`, ansible-vault, or edit the file on the host.
 ### Never quote values in `astra.env`
 
 The app receives the file through `podman run --env-file`, which keeps quotes literally. A quoted
-list such as `MEMBERSHIP_EMBARGOED_COUNTRY_CODES='CU,IR,...'` used to lose its first and last entries
-silently, so Astra now refuses to start when a value starts and ends with the same quote character.
+list such as `MEMBERSHIP_EMBARGOED_COUNTRY_CODES='CU,IR,...'` would silently lose its first and last
+entries, so Astra refuses to start when a value starts and ends with the same quote character.
 Write `KEY=value`, with spaces and `<>` as they are. The deploy and rollback scripts only read
 `APP_IMAGE` and `PUBLIC_BASE_URL` from the file (they don't source it), so it need not be valid shell.
-
-Fixing an existing host (do this BEFORE deploying an image that has the check, or the app won't start):
-
-```bash
-sudo cp -p /etc/astra/astra.env /etc/astra/astra.env.bak
-sudoedit /etc/astra/astra.env   # or the sed below
-sudo sed -i -E "s/^(FREEIPA_FILTERED_USERNAMES|MEMBERSHIP_EMBARGOED_COUNTRY_CODES)='(.*)'$/\1=\2/" /etc/astra/astra.env
-grep -nE "^[A-Za-z_]+=(['\"]).*\1$" /etc/astra/astra.env   # must print nothing; fix any other hit by hand
-grep -E '^(FREEIPA_FILTERED_USERNAMES|MEMBERSHIP_EMBARGOED_COUNTRY_CODES)=' /etc/astra/astra.env
-```
-
-The embargo line should read `MEMBERSHIP_EMBARGOED_COUNTRY_CODES=CU,IR,KP,MM,RU,VE` (add `SY` if it is
-missing; the app's default list is `CU,IR,KP,MM,RU,SY,VE`). Then restart one instance at a time
-(`sudo systemctl restart astra-app@1.service`, wait for `/readyz`, then `@2`). Afterwards confirm in the
-container: `sudo podman exec astra-app-1 env | grep -E 'EMBARGOED|FILTERED'` shows no quotes. Once the
-setting is fixed, re-run the embargoed-members report, which emails the membership committee
-(`sudo /usr/local/bin/astra-manage.sh membership_embargoed_members --force`; `--force` because the
-digest may already have gone out today), and review any new hits, since Cuba and Venezuela were not
-embargoed while the list was broken.
 
 After updating the env file on the host:
 
@@ -497,8 +447,6 @@ them alone when the image is already running, so a retry does not erase the way 
 
 Do not deploy a release that changes the tally algorithm version while an election is open or closed but not yet tallied. An election started with the config manifest is tallied only by a release implementing the version its manifest records. An election started before the manifest existed is counted with the rules of whatever release tallies it; tally it first if voters were told the old rules.
 
-The first release with Algorithm 2.0 also needs a one-time step for the two elections held under 1.0 (chain version 1): their stored `public-ballots.json` files use the 1.0 format, which the current `verify-ballot-chain.py` rejects. After the deploy, copy the two stored files aside, then run `astra-manage.sh regenerate_election_artifacts 1 2`. The ballots are the same; the files gain the election number and chain details. See "Publish" in `docs/runbooks/meek-stv-elections.md`.
-
 ### Rollback and the database
 
 `rollback-prod.sh` only swaps the image; it never touches the schema. Each deploy that changes the image
@@ -546,13 +494,7 @@ deploy or crash only pauses one: the next tick carries on from the recipients st
 fail `MAIL_RUN_MAX_FAILED_PASSES` times in a row (default 20) is marked failed and logs an
 `astra.mail_run.failed` error with its `run_id`; after fixing the cause, resume it with
 `sudo /usr/local/bin/astra-manage.sh requeue_mail_run <run_id>`. Without this
-timer a bulk run never starts, and the progress dialog stays at 0%. On an existing host install it by hand:
-
-```bash
-sudo install -m 0644 infra/systemd/astra-process-mail-runs.timer /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now astra-process-mail-runs.timer
-```
+timer a bulk run never starts, and the progress dialog stays at 0%.
 
 Everything a job prints lands in the journal under the tag `astra-<command>`:
 
@@ -571,7 +513,70 @@ configured, so check it after a reboot before assuming a job never ran.
 its attachments are deleted after `MAIL_RETENTION_DAYS` (default 500), together with the bulk mail runs
 (`cleanup_mail_runs`) that queued them.
 
-### Moving an existing host from cron to timers
+The daily operations job includes FreeIPA membership reconciliation in report mode by default and alerts members
+of the configured `FREEIPA_ADMIN_GROUP` when drift or failures are detected.
+
+## Upgrading the current production host
+
+One-time steps for the host that runs an older release than master. Do them before or right after the first
+deploy that includes the matching change, then delete this whole section: a host built by Ansible from
+scratch needs none of it.
+
+### Hardened units and image
+
+Before the first deploy that has them, or the app can't read its mounts and Caddy can't write `/data`:
+
+```bash
+# The app runs as uid 10001 and reads these through bind mounts.
+sudo chown root:10001 /etc/astra/rekor-signing-key.pem && sudo chmod 0640 /etc/astra/rekor-signing-key.pem
+sudo chown root:10001 /etc/astra/invoices /etc/astra/invoices/payment-details.txt
+sudo chmod 0750 /etc/astra/invoices && sudo chmod 0640 /etc/astra/invoices/payment-details.txt
+# Caddy keeps root but drops DAC_OVERRIDE, so root must own its data directory (older Ansible
+# runs gave it to uid 1000).
+sudo chown -R root:root /var/lib/caddy
+sudo systemctl daemon-reload
+```
+
+The production units mount `payment-details.txt` directly instead of the `invoices/` directory; give
+whichever path the unit mounts the same owner and mode. Then restart (`astra-rolling-restart.sh`, and
+`sudo systemctl restart astra-caddy.service`). Check afterwards: `sudo podman exec astra-app-1 id -u`
+prints 10001, `sudo podman exec astra-app-1 python manage.py check` lists no `core.W002`, and
+`sudo podman logs astra-caddy` shows no permission errors.
+
+### Shared `/tmp`
+
+Before the first deploy with the new unit; a missing directory makes podman fail to start the app:
+
+```bash
+sudo install -d -m 0700 -o 10001 -g 10001 /var/lib/astra-tmp
+echo 'd /var/lib/astra-tmp 0700 10001 10001 1d' | sudo tee /etc/tmpfiles.d/astra-app.conf
+sudo systemctl daemon-reload
+```
+
+Then restart with `astra-rolling-restart.sh` and run the checks in "Shared `/tmp`".
+
+### Quoted values in `astra.env`
+
+Before deploying an image that has the quote check, or the app won't start:
+
+```bash
+sudo cp -p /etc/astra/astra.env /etc/astra/astra.env.bak
+sudoedit /etc/astra/astra.env   # or the sed below
+sudo sed -i -E "s/^(FREEIPA_FILTERED_USERNAMES|MEMBERSHIP_EMBARGOED_COUNTRY_CODES)='(.*)'$/\1=\2/" /etc/astra/astra.env
+grep -nE "^[A-Za-z_]+=(['\"]).*\1$" /etc/astra/astra.env   # must print nothing; fix any other hit by hand
+grep -E '^(FREEIPA_FILTERED_USERNAMES|MEMBERSHIP_EMBARGOED_COUNTRY_CODES)=' /etc/astra/astra.env
+```
+
+The embargo line should read `MEMBERSHIP_EMBARGOED_COUNTRY_CODES=CU,IR,KP,MM,RU,VE` (add `SY` if it is
+missing; the app's default list is `CU,IR,KP,MM,RU,SY,VE`). Then restart one instance at a time
+(`sudo systemctl restart astra-app@1.service`, wait for `/readyz`, then `@2`). Afterwards confirm in the
+container: `sudo podman exec astra-app-1 env | grep -E 'EMBARGOED|FILTERED'` shows no quotes. Once the
+setting is fixed, re-run the embargoed-members report, which emails the membership committee
+(`sudo /usr/local/bin/astra-manage.sh membership_embargoed_members --force`; `--force` because the
+digest may already have gone out today), and review any new hits, since Cuba and Venezuela were not
+embargoed while the list was broken.
+
+### From cron to timers
 
 The production host has root crontab entries and a hand-installed `astra-send-queued-mail.timer`/`.service`.
 Once Ansible (or the manual copy below) has installed the new units, remove the old schedulers, or the
@@ -581,17 +586,23 @@ jobs run twice. Run this from a checkout of the repo, or copy the files over fir
 sudo install -m 0755 infra/ansible/files/astra-manage.sh /usr/local/bin/astra-manage.sh
 sudo install -m 0644 infra/systemd/astra-manage@.service infra/systemd/astra-manage-failed@.service \
   infra/systemd/astra-operations-{hourly,daily,weekly}.timer infra/systemd/astra-send-queued-mail.timer \
-  /etc/systemd/system/
+  infra/systemd/astra-process-mail-runs.timer /etc/systemd/system/
 sudo systemctl disable --now astra-send-queued-mail.timer   # stops the hand-made timer first
 sudo rm -f /etc/systemd/system/astra-send-queued-mail.service
 sudo crontab -e   # delete every astra line (operations_hourly/daily/weekly and send_queued_mail)
 sudo systemctl daemon-reload
-sudo systemctl enable --now astra-operations-{hourly,daily,weekly}.timer astra-send-queued-mail.timer
+sudo systemctl enable --now astra-operations-{hourly,daily,weekly}.timer astra-send-queued-mail.timer \
+  astra-process-mail-runs.timer
 sudo /usr/local/bin/astra-manage.sh clearsessions   # first run clears the 1,900+ session backlog
 systemctl list-timers 'astra-*'
 ```
 
 The first `operations_daily` after this deletes any sent mail older than 500 days.
 
-The daily operations job includes FreeIPA membership reconciliation in report mode by default and alerts members
-of the configured `FREEIPA_ADMIN_GROUP` when drift or failures are detected.
+### Elections held under algorithm 1.0
+
+The first release with Algorithm 2.0 needs a one-time step for the two elections held under 1.0 (chain
+version 1): their stored `public-ballots.json` files use the 1.0 format, which the current
+`verify-ballot-chain.py` rejects. After the deploy, copy the two stored files aside, then run
+`astra-manage.sh regenerate_election_artifacts 1 2`. The ballots are the same; the files gain the election
+number and chain details. See "Publish" in `docs/runbooks/meek-stv-elections.md`.

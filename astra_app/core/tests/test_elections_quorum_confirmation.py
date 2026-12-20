@@ -70,7 +70,7 @@ def _election(*, status: str, quorum: int, ballots: int, voters: int = 4) -> Ele
 
 class TallyGuardTests(TestCase):
     def test_zero_ballot_election_is_never_tallied(self) -> None:
-        # Brief 092: with no ballots the "winners" would be picked by tie-break uuid. Not even a
+        # With no ballots the "winners" would be picked by tie-break uuid. Not even a
         # confirmation lets it through, and quorum is not required here so only the zero count applies.
         election = _election(status=Election.Status.closed, quorum=0, ballots=0)
 
@@ -118,7 +118,7 @@ class TallyGuardTests(TestCase):
         self.assertEqual(election.status, Election.Status.closed)
 
     def test_tally_reads_ballots_in_a_fixed_order(self) -> None:
-        # Brief 092 item 4: the totals are sums of rounded products, so summation order changes the
+        # The totals are sums of rounded products, so summation order changes the
         # published digits. The export is in id order and a verifier must be able to match it.
         election = _election(status=Election.Status.closed, quorum=0, ballots=2)
 

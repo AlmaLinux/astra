@@ -53,8 +53,8 @@ def ensure_membership_type_groups_exist() -> None:
 
     Membership-type groups must exist and not be FAS groups; the election and
     membership committee groups must be FAS groups; the Code of Conduct agreement
-    must exist. Migrations used to do this and wiped every agreement when run on
-    an empty database, so none of it is deleted or modified here, only created.
+    must exist. Migrations must not write to FreeIPA, so this is the only place that
+    does, and it only creates: nothing is deleted or modified.
 
     A membership-type group that is a FAS group is chosen in the admin, so it is
     logged at ERROR level and skipped rather than stopping every worker from booting;
