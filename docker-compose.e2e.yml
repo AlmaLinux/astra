@@ -21,3 +21,6 @@ services:
       - AWS_S3_DOMAIN=${AWS_S3_DOMAIN:-http://127.0.0.1:19000}
       - AUTH_RATE_LIMIT_LOGIN_LIMIT=0
       - AUTH_RATE_LIMIT_REGISTRATION_LIMIT=0
+      # No Rekor: E2E elections must not reach a public log, and worktrees have no key file.
+      - ELECTION_REKOR_ENDPOINT=
+      - ELECTION_REKOR_SIGNING_KEY=

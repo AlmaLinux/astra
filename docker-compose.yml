@@ -126,8 +126,8 @@ services:
       - PUBLIC_BASE_URL=${PUBLIC_BASE_URL:-http://localhost:8000}
       - AWS_S3_DOMAIN=${AWS_S3_DOMAIN:-http://localhost:9000}
       - SELF_SERVICE_ADDRESS_COUNTRY_ATTR=fasstatusnote
-      # Rekor in dev: test elections must not be written to the public log. Set both of
-      # ELECTION_REKOR_ENDPOINT and ELECTION_REKOR_SIGNING_KEY (a mounted key file) to try attestation.
+      # Dev attests to Sigstore's staging Rekor, never the production log, with its own key
+      # (dev-rekor-signing-key.pem in the checkout, git-ignored). The E2E override turns Rekor off.
       - ELECTION_REKOR_ENDPOINT=https://rekor.sigstage.dev
       - ELECTION_REKOR_SIGNING_KEY=/app/dev-rekor-signing-key.pem
       # Placeholder bank details; production reads a root-owned file outside the repo.
