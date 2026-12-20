@@ -22,7 +22,7 @@ const props = {
   electionName: "Board election",
   turnoutStats: quorumNotMet,
   autoEndEnabled: false,
-  undeliveredCredentialEmails: 0,
+  votersUnreached: 0,
   concludeApiUrl: "/api/v1/elections/1/conclude",
   autoEndApiUrl: "/api/v1/elections/1/auto-end",
 };
@@ -55,24 +55,24 @@ describe("ElectionConcludeAction", () => {
   });
 
   it.each([
-    [2, "2 voting credential emails have not been delivered yet. Concluding deletes them"],
-    [1, "1 voting credential email has not been delivered yet. Concluding deletes it"],
-  ])("warns, without blocking, when %i credential emails are still undelivered", async (count, message) => {
-    const wrapper = mount(ElectionConcludeAction, { props: { ...quorumMetProps, undeliveredCredentialEmails: count } });
+    [2, "2 voters haven't received their credentials."],
+    [1, "1 voter hasn't received their credentials."],
+  ])("warns, without blocking, when %i voters are unreached", async (count, message) => {
+    const wrapper = mount(ElectionConcludeAction, { props: { ...quorumMetProps, votersUnreached: count } });
 
     await wrapper.get("button.btn-danger").trigger("click");
     await wrapper.get("#conclude-confirm").setValue("Board election");
 
-    expect(wrapper.get("[data-undelivered-credentials]").text().replace(/\s+/g, " ")).toContain(message);
+    expect(wrapper.get("[data-voters-unreached]").text().replace(/\s+/g, " ")).toContain(message);
     expect(wrapper.get("#conclude-submit").attributes("disabled")).toBeUndefined();
   });
 
-  it("shows no delivery warning when every credential email went out", async () => {
+  it("shows no delivery warning when every voter was reached", async () => {
     const wrapper = mount(ElectionConcludeAction, { props: quorumMetProps });
 
     await wrapper.get("button.btn-danger").trigger("click");
 
-    expect(wrapper.find("[data-undelivered-credentials]").exists()).toBe(false);
+    expect(wrapper.find("[data-voters-unreached]").exists()).toBe(false);
   });
 
   it("blocks concluding below quorum until it is confirmed, and sends the confirmation", async () => {

@@ -563,24 +563,31 @@ def _populate_election_roll(*, election: Election) -> None:
         )
 
 
-def count_undelivered_credential_emails(*, election: Election) -> int:
-    """Credential emails of the election's start and reminder runs that post_office has not delivered.
+def count_unreached_voters(*, election: Election) -> int:
+    """Voters due a credential email who have no delivered one for this election.
 
-    Counts emails, not voters: a voter whose reminder is stuck may have received the first email.
-    Emails sent outside a run (a single voter's resend) are not tracked. An email that is already
-    gone is not counted either.
+    A voter is due one when any credential email names them (start, reminder or single resend: all
+    record ``{"election_id", "username"}`` in ``Email.context``) or when a start or reminder run
+    could not queue theirs (recipient ``pending`` or ``failed``). One delivered email, from any path,
+    reaches the voter. Vote receipts share the context keys but carry ``ballot_hash``; credential-less
+    sends only happen once the election is closed, so none exists while it is open. Voters skipped for
+    having no address are not counted: the start record already reports them.
     """
-    return (
-        Email.objects.filter(
-            pk__in=MailRunRecipient.objects.filter(
-                run__kind__in=[MailRunKind.election_start, MailRunKind.election_reminder],
-                run__scope=str(election.id),
-                email__isnull=False,
-            ).values("email_id")
-        )
-        .exclude(status=POST_OFFICE_STATUS.sent)
-        .count()
+    emails = Email.objects.filter(context__election_id=election.id).exclude(context__has_key="ballot_hash")
+    reached: set[str] = set()
+    due: set[str] = set()
+    for username, status in emails.values_list("context__username", "status"):
+        due.add(username)
+        if status == POST_OFFICE_STATUS.sent:
+            reached.add(username)
+    due.update(
+        MailRunRecipient.objects.filter(
+            run__kind__in=[MailRunKind.election_start, MailRunKind.election_reminder],
+            run__scope=str(election.id),
+            state__in=[MailRunRecipient.State.pending, MailRunRecipient.State.failed],
+        ).values_list("recipient__username", flat=True)
     )
+    return len(due - reached)
 
 
 @transaction.atomic

@@ -18,7 +18,7 @@ from core.election_nominators import nominator_payloads
 from core.elections_eligibility import ElectionEligibilityError
 from core.elections_services import manifest
 from core.elections_services.ballots import (
-    count_undelivered_credential_emails,
+    count_unreached_voters,
     election_quorum_status,
     pending_voter_credentials,
 )
@@ -144,8 +144,8 @@ def _serialize_election_detail_page_payload(
         payload["auto_start_enabled"] = election.auto_start_enabled
         payload["auto_end_enabled"] = election.auto_end_enabled
         # What a close would delete unsent, shown in its confirmation.
-        payload["credential_emails_undelivered"] = (
-            count_undelivered_credential_emails(election=election) if election.status == Election.Status.open else 0
+        payload["voters_unreached"] = (
+            count_unreached_voters(election=election) if election.status == Election.Status.open else 0
         )
     return payload
 

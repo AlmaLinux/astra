@@ -16,7 +16,7 @@ from core.elections_services import ElectionError, ElectionNotOpenError
 from core.elections_services._helpers import _json_safe, _record_election_failure
 from core.elections_services.ballots import (
     anonymize_election,
-    count_undelivered_credential_emails,
+    count_unreached_voters,
     require_quorum_or_confirmation,
 )
 from core.elections_services.exports import persist_public_ballots_file_on_commit
@@ -142,7 +142,7 @@ def close_election(
        - Records a private ``election_anonymized`` AuditLogEntry with affected counts
          and ``scrubbed_fields``.
     4. Create a public ``election_closed`` AuditLogEntry with ``chain_head``,
-       ``credentials_affected``, ``emails_scrubbed`` and ``credential_emails_undelivered`` counts.
+       ``credentials_affected``, ``emails_scrubbed`` and ``voters_unreached`` counts.
 
     Lifecycle invariant: when an election closes, credential rows are retained for
     chain-of-custody but anonymized by setting ``freeipa_username = NULL``.
@@ -175,14 +175,14 @@ def close_election(
 
             # Counted before the scrub deletes the emails: it is the only trace of voters who were
             # never reached, and a count reveals no voter.
-            undelivered = count_undelivered_credential_emails(election=election)
+            unreached = count_unreached_voters(election=election)
             anonymize = anonymize_election(election=election)
 
             payload = {
                 "chain_head": chain_head,
                 "credentials_affected": anonymize["credentials_affected"],
                 "emails_scrubbed": anonymize["emails_scrubbed"],
-                "credential_emails_undelivered": undelivered,
+                "voters_unreached": unreached,
                 # Always present: the verifier compares it with when Rekor logged the signature.
                 "transitioned_at": ended_at.isoformat(),
             }
@@ -200,15 +200,15 @@ def close_election(
             )
             schedule_attestation(audit_entry)
 
-            if undelivered:
+            if unreached:
                 logger.error(
-                    "Election closed with undelivered credential emails",
+                    "Election closed with voters who never received their credentials",
                     extra={
                         "event": "astra.election.undelivered_credentials",
                         "component": "election",
                         "outcome": "failed",
                         "election_id": election.id,
-                        "undelivered_emails": undelivered,
+                        "unreached_voters": unreached,
                     },
                 )
 

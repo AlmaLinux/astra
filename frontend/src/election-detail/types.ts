@@ -58,8 +58,8 @@ export interface ElectionInfoPayload {
   // Sent to election managers only.
   auto_start_enabled?: boolean;
   auto_end_enabled?: boolean;
-  // Credential emails post_office has not delivered yet; concluding deletes them.
-  credential_emails_undelivered?: number;
+  // Voters due a credential who have no delivered credential email; concluding deletes any still queued.
+  voters_unreached?: number;
 }
 
 export interface ElectionInfoResponse {

@@ -16,7 +16,7 @@ from django.urls import reverse
 from post_office.models import STATUS as POST_OFFICE_STATUS
 from post_office.models import Email
 
-from core.elections_services.ballots import submit_ballot
+from core.elections_services.ballots import count_unreached_voters, submit_ballot
 from core.elections_services.chain import record_chain_head_checkpoints
 from core.elections_services.close_tally import close_election, extend_election_end_datetime
 from core.elections_services.emails import resolve_election_email_recipients
@@ -410,52 +410,96 @@ class AnonymizedElectionsMigrationTests(_DraftElectionCase):
 
 
 class ElectionCloseUndeliveredCredentialsTests(_DraftElectionCase):
-    """A close deletes credential emails that never went out; it must say how many."""
+    """A close deletes credential emails that never went out; it must say how many voters that left unreached."""
 
-    def _undeliver(self, *, failed: int, requeued: int) -> None:
-        ids = list(Email.objects.order_by("pk").values_list("pk", flat=True))
-        Email.objects.filter(pk__in=ids).update(status=POST_OFFICE_STATUS.sent)
-        Email.objects.filter(pk__in=ids[:failed]).update(status=POST_OFFICE_STATUS.failed)
-        Email.objects.filter(pk__in=ids[failed : failed + requeued]).update(status=POST_OFFICE_STATUS.requeued)
-
-    def test_closing_records_logs_and_still_scrubs_undelivered_credential_emails(self) -> None:
+    def _start_with_delivery(self, **statuses: int) -> None:
+        """Start the election, deliver every credential email, then give the named voters' emails another status."""
         self._start()
-        self._undeliver(failed=1, requeued=1)
+        Email.objects.update(status=POST_OFFICE_STATUS.sent)
+        for username, status in statuses.items():
+            Email.objects.filter(context__username=username).update(status=status)
+
+    def _extra_email(self, username: str, status: int, **context: object) -> None:
+        Email.objects.create(
+            to=[f"{username}@example.com"],
+            from_email="a@example.com",
+            status=status,
+            context={"election_id": self.election.id, "username": username, **context},
+        )
+
+    def _unreached(self) -> int:
+        return count_unreached_voters(election=self.election)
+
+    def test_closing_records_logs_and_still_scrubs_for_voters_who_were_not_reached(self) -> None:
+        self._start_with_delivery(voter1=POST_OFFICE_STATUS.failed, voter2=POST_OFFICE_STATUS.requeued)
 
         with self.assertLogs("core.elections_services.close_tally", level="ERROR") as logs:
             close_election(election=self.election)
 
         closed = AuditLogEntry.objects.get(election=self.election, event_type="election_closed")
-        self.assertEqual(closed.payload["credential_emails_undelivered"], 2)
+        self.assertEqual(closed.payload["voters_unreached"], 2)
         record = next(r for r in logs.records if getattr(r, "event", "") == "astra.election.undelivered_credentials")
-        self.assertEqual((record.election_id, record.undelivered_emails), (self.election.id, 2))
+        self.assertEqual((record.election_id, record.unreached_voters), (self.election.id, 2))
         self.assertFalse(Email.objects.filter(context__election_id=self.election.id).exists())
 
     def test_closing_with_every_credential_delivered_records_zero_and_logs_nothing(self) -> None:
-        self._start()
-        self._undeliver(failed=0, requeued=0)
+        self._start_with_delivery()
 
         with self.assertNoLogs("core.elections_services.close_tally", level="ERROR"):
             close_election(election=self.election)
 
         closed = AuditLogEntry.objects.get(election=self.election, event_type="election_closed")
-        self.assertEqual(closed.payload["credential_emails_undelivered"], 0)
+        self.assertEqual(closed.payload["voters_unreached"], 0)
 
-    def test_the_undelivered_count_stays_out_of_the_public_audit_export(self) -> None:
-        self._start()
-        self._undeliver(failed=1, requeued=0)
+    def test_a_failed_start_email_followed_by_a_delivered_single_resend_leaves_nobody_unreached(self) -> None:
+        self._start_with_delivery(voter1=POST_OFFICE_STATUS.failed)
+        self.assertEqual(self._unreached(), 1)
+
+        self._extra_email("voter1", POST_OFFICE_STATUS.sent)
+
+        self.assertEqual(self._unreached(), 0)
+
+    def test_a_voter_with_a_failed_start_email_and_a_pending_reminder_counts_once(self) -> None:
+        self._start_with_delivery(voter1=POST_OFFICE_STATUS.failed)
+        self._extra_email("voter1", POST_OFFICE_STATUS.requeued)
+
+        self.assertEqual(self._unreached(), 1)
+
+    def test_a_run_recipient_that_was_never_queued_is_unreached(self) -> None:
+        self._start_with_delivery()
+        run = MailRun.objects.get(kind=MailRunKind.election_start)
+        MailRunRecipient.objects.create(run=run, recipient={"username": "ghost"}, state=MailRunRecipient.State.pending)
+        MailRunRecipient.objects.create(run=run, recipient={"username": "ghost2"}, state=MailRunRecipient.State.failed)
+        MailRunRecipient.objects.create(run=run, recipient={"username": "noaddress"}, state=MailRunRecipient.State.skipped)
+
+        self.assertEqual(self._unreached(), 2)
+
+    def test_a_delivered_email_reaches_a_voter_whose_run_row_never_queued(self) -> None:
+        self._start_with_delivery()
+        run = MailRun.objects.get(kind=MailRunKind.election_start)
+        MailRunRecipient.objects.create(run=run, recipient={"username": "voter1"}, state=MailRunRecipient.State.failed)
+
+        self.assertEqual(self._unreached(), 0)
+
+    def test_an_undelivered_vote_receipt_is_not_a_missing_credential(self) -> None:
+        self._start_with_delivery()
+        self._extra_email("voter1", POST_OFFICE_STATUS.failed, ballot_hash="abc")
+
+        self.assertEqual(self._unreached(), 0)
+
+    def test_the_unreached_count_stays_out_of_the_public_audit_export(self) -> None:
+        self._start_with_delivery(voter1=POST_OFFICE_STATUS.failed)
         close_election(election=self.election)
 
         closed = AuditLogEntry.objects.get(election=self.election, event_type="election_closed")
 
-        self.assertNotIn("credential_emails_undelivered", get_public_payload(closed))
+        self.assertNotIn("voters_unreached", get_public_payload(closed))
 
     def test_managers_see_the_current_count_on_the_election_page_while_it_is_open(self) -> None:
-        self._start()
-        self._undeliver(failed=0, requeued=3)
+        self._start_with_delivery(voter1=POST_OFFICE_STATUS.requeued, voter2=POST_OFFICE_STATUS.failed)
 
         with patch_freeipa_users(*self.users), patch("core.freeipa.user.FreeIPAUser.warm_user_cache"):
             election = self.client.get(reverse("api-election-detail-page", args=[self.election.id])).json()["election"]
 
-        self.assertEqual(election["credential_emails_undelivered"], 3)
+        self.assertEqual(election["voters_unreached"], 2)
 

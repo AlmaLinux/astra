@@ -85,7 +85,7 @@ def get_public_payload(entry: AuditLogEntry) -> Any:
             # Keep final chain head public while withholding sensitive close counters.
             public_payload.pop("credentials_affected", None)
             public_payload.pop("emails_scrubbed", None)
-            public_payload.pop("credential_emails_undelivered", None)
+            public_payload.pop("voters_unreached", None)
         return public_payload
     return {"data": payload}
 
