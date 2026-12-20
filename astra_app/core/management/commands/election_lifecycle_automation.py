@@ -8,12 +8,10 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from core import signals as astra_signals
-from core.elections_services import (
-    close_election,
-    election_quorum_status,
-    record_chain_head_checkpoints,
-    start_scheduled_election,
-)
+from core.elections_services.ballots import election_quorum_status
+from core.elections_services.chain import record_chain_head_checkpoints
+from core.elections_services.close_tally import close_election
+from core.elections_services.start import start_scheduled_election
 from core.elections_timestamping import attest_pending_entries
 from core.logging_extras import current_exception_log_fields
 from core.models import AuditLogEntry, Election, ElectionAutoEndDeferral

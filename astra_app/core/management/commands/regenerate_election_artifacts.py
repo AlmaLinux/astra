@@ -3,7 +3,7 @@ from typing import override
 from django.core.files.storage import default_storage
 from django.core.management.base import BaseCommand, CommandError
 
-from core.elections_services import persist_public_ballots_file
+from core.elections_services.exports import persist_public_ballots_file
 from core.models import Election
 
 # Ballots are final from close on, so the file exists for both statuses.

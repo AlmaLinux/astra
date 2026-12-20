@@ -8,12 +8,8 @@ from django.test import TestCase, override_settings
 from django.urls import clear_url_caches, reverse
 from django.utils import timezone
 
-from core.elections_services import (
-    close_election,
-    extend_election_end_datetime,
-    submit_ballot,
-    tally_election,
-)
+from core.elections_services.ballots import submit_ballot
+from core.elections_services.close_tally import close_election, extend_election_end_datetime, tally_election
 from core.membership_request_workflow import (
     approve_membership_request,
     put_membership_request_on_hold,
@@ -132,7 +128,7 @@ class ElectionSignalTests(TestCase):
         with (
             patch("core.freeipa.user.FreeIPAUser.get") as freeipa_get,
             patch("core.freeipa.user.FreeIPAUser.warm_user_cache"),
-            patch("core.elections_services.timezone.now", return_value=started_at),
+            patch("core.elections_services.start.timezone.now", return_value=started_at),
             deliver_mail_runs_inline(),
             patch("post_office.models.Email.dispatch"),
             patch.object(signal_module.election_opened, "send", autospec=True) as send_mock,
@@ -253,7 +249,7 @@ class ElectionSignalTests(TestCase):
 
         signal_module = importlib.import_module("core.signals")
         with (
-            patch("core.elections_services.election_quorum_status", return_value={
+            patch("core.elections_services.ballots.election_quorum_status", return_value={
                 "required_participating_voter_count": 1,
                 "required_participating_vote_weight_total": 1,
                 "quorum_met": True,

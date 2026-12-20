@@ -5,7 +5,7 @@ import requests
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
-from core.elections_services import build_public_audit_export
+from core.elections_services.exports import build_public_audit_export
 from core.elections_timestamping import (
     _attest_entry,
     get_canonical_bytes,

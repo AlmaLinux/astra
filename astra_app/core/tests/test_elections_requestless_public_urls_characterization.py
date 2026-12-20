@@ -4,7 +4,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from core.elections_services import ballot_verify_url, election_vote_url
+from core.elections_services.emails import ballot_verify_url, election_vote_url
 from core.models import Election
 
 

@@ -187,7 +187,7 @@ class ElectionStartedAuditLogTemplateTests(TestCase):
 
 def _make_tallied_election() -> Election:
     """Create a minimal closed election with one candidate and one ballot, ready to tally."""
-    from core import elections_services
+    from core.elections_services.close_tally import tally_election
 
     now = timezone.now()
     election = Election.objects.create(
@@ -220,7 +220,7 @@ def _make_tallied_election() -> Election:
         chain_hash=chain_hash,
     )
 
-    elections_services.tally_election(election=election, confirm_without_quorum=True)
+    tally_election(election=election, confirm_without_quorum=True)
     election.refresh_from_db()
     return election
 

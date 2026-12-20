@@ -8,7 +8,8 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
-from core.elections_services import ElectionError, close_election, tally_election
+from core.elections_services import ElectionError
+from core.elections_services.close_tally import close_election, tally_election
 from core.freeipa.user import FreeIPAUser
 from core.models import Ballot, Candidate, Election, VotingCredential
 from core.permissions import ASTRA_ADD_ELECTION

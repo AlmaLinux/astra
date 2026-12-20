@@ -18,12 +18,12 @@ from django.utils import timezone
 from post_office.models import Attachment, Email
 
 from core.account_invitations import _send_account_invitation_email
-from core.elections_services import (
-    CLOSED_BEFORE_DELIVERY_FAILURE,
-    finish_election_start,
+from core.elections_services.close_tally import CLOSED_BEFORE_DELIVERY_FAILURE
+from core.elections_services.emails import (
     resolve_election_email_recipients,
     send_voting_credential_email,
 )
+from core.elections_services.start import finish_election_start
 from core.logging_extras import current_exception_log_fields
 from core.mail_runs import MailRunProgress, progress_of
 from core.membership_notes import add_note

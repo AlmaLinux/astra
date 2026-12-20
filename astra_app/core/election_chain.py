@@ -2,7 +2,7 @@
 
 Chain version 1 (every election started before the manifest existed) starts at a hash of the
 election id. Version 2 starts at ``election_chain_anchor_hash`` over a digest of the election's
-count configuration (the config manifest, see ``elections_services.build_config_manifest``), which
+count configuration (the config manifest, see ``elections_services.manifest.build_config_manifest``), which
 is committed in the attested ``election_started`` entry. Both rules stay supported so that past
 elections keep verifying.
 """

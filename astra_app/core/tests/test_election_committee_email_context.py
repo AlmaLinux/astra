@@ -7,7 +7,7 @@ from django.conf import settings
 from django.test import TestCase
 from django.utils import timezone
 
-from core.elections_services import send_vote_receipt_email, send_voting_credential_email
+from core.elections_services.emails import send_vote_receipt_email, send_voting_credential_email
 from core.models import Election
 
 
@@ -51,7 +51,7 @@ class ElectionCommitteeEmailContextTests(TestCase):
             nonce="nonce",
         )
 
-        with patch("core.elections_services.queue_templated_email") as queue_mail:
+        with patch("core.elections_services.emails.queue_templated_email") as queue_mail:
             send_vote_receipt_email(
                 election=self.election,
                 username="alice",

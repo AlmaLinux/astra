@@ -4,7 +4,8 @@ import datetime
 from django.test import TestCase
 from django.utils import timezone
 
-from core.elections_services import close_election, submit_ballot
+from core.elections_services.ballots import submit_ballot
+from core.elections_services.close_tally import close_election
 from core.models import AuditLogEntry, Ballot, Candidate, Election, VotingCredential
 from core.tests.ballot_chain import compute_chain_hash
 from core.tests.utils_test_data import seed_row

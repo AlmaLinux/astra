@@ -10,14 +10,15 @@ from django.shortcuts import render
 from django.urls import reverse
 from django.views.decorators.http import require_GET
 
-from core import elections_services
 from core.elections_eligibility import has_vote_bearing_membership_in_force, vote_weight_breakdown_for_username
 from core.elections_services import (
     ElectionNotOpenError,
     InvalidBallotError,
     InvalidCredentialError,
-    submit_ballot,
+    emails,
 )
+from core.elections_services.ballots import VOTE_SUBMIT_RATE_LIMIT_SCOPE, submit_ballot
+from core.elections_services.manifest import candidate_username_by_id_map, election_algorithm
 from core.freeipa.user import DegradedFreeIPAUser, FreeIPAUser
 from core.logging_extras import current_exception_log_fields
 from core.models import Election, VotingCredential
@@ -80,7 +81,7 @@ def _parse_vote_payload(request, *, election: Election) -> tuple[str, list[int]]
                 usernames = [p.lower() for p in parts]
                 by_username = {
                     username.lower(): candidate_id
-                    for candidate_id, username in elections_services.candidate_username_by_id_map(election=election).items()
+                    for candidate_id, username in candidate_username_by_id_map(election=election).items()
                 }
                 unknown = sorted({u for u in usernames if u not in by_username})
                 if unknown:
@@ -115,7 +116,7 @@ def election_vote_submit(request, election_id: int):
         return json_error(blocked.reason, status=403)
 
     if not allow_request(
-        scope=elections_services.VOTE_SUBMIT_RATE_LIMIT_SCOPE,
+        scope=VOTE_SUBMIT_RATE_LIMIT_SCOPE,
         key_parts=[str(election.id), username],
         limit=settings.ELECTION_RATE_LIMIT_VOTE_SUBMIT_LIMIT,
         window_seconds=settings.ELECTION_RATE_LIMIT_VOTE_SUBMIT_WINDOW_SECONDS,
@@ -160,7 +161,7 @@ def election_vote_submit(request, election_id: int):
     if voter_email:
         tz_name = receipt_user.timezone if isinstance(receipt_user, FreeIPAUser) else None
         try:
-            elections_services.send_vote_receipt_email(
+            emails.send_vote_receipt_email(
                 election=election,
                 username=username,
                 email=voter_email,
@@ -236,7 +237,7 @@ def election_vote_api(request, election_id: int):
 
     # The slate and names the election started with (the manifest's, once started), shuffled so the
     # ballot shows no candidate in a privileged position.
-    username_by_id = elections_services.candidate_username_by_id_map(election=election)
+    username_by_id = candidate_username_by_id_map(election=election)
     candidate_ids = list(username_by_id)
     random.shuffle(candidate_ids)
     users_by_username = _load_candidate_users(set(username_by_id.values()))
@@ -250,7 +251,7 @@ def election_vote_api(request, election_id: int):
                 "end_datetime": election.end_datetime.isoformat(),
                 "can_submit_vote": vote_access.can_vote,
                 "voter_votes": vote_access.votes,
-                "algorithm_version": elections_services.election_algorithm(election=election)["version"],
+                "algorithm_version": election_algorithm(election=election)["version"],
             },
             "vote_weight_breakdown": [
                 {

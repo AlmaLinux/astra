@@ -256,7 +256,7 @@ class ElectionDetailAdminControlsTests(_CoreCategoriesTestCase):
         with (
             patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
             patch(
-                "core.views_elections.lifecycle.elections_services.send_voting_credential_email",
+                "core.views_elections.lifecycle.emails.send_voting_credential_email",
                 autospec=True,
                 return_value=None,
             ) as send_mock,

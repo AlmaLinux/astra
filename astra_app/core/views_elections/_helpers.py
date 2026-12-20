@@ -6,8 +6,10 @@ from dataclasses import dataclass
 
 from django.http import Http404
 
-from core import elections_eligibility, elections_services
+from core import elections_eligibility
 from core.elections_eligibility import ElectionEligibilityError
+from core.elections_services.emails import _election_email_context, election_vote_url
+from core.elections_services.manifest import election_count_config
 from core.email_context import election_committee_email_context, user_email_context
 from core.freeipa.user import FreeIPAUser
 from core.models import Candidate, Election, ElectionRoll, VotingCredential
@@ -75,7 +77,7 @@ def _tally_elected_ids(election: Election) -> tuple[list[int], int]:
     elected_ids = _candidate_ids((election.tally_result or {}).get("elected"))
     empty_seats = 0
     if election.status == Election.Status.tallied:
-        empty_seats = elections_services.election_count_config(election=election)["number_of_seats"] - len(elected_ids)
+        empty_seats = election_count_config(election=election)["number_of_seats"] - len(elected_ids)
     return elected_ids, empty_seats
 
 
@@ -155,9 +157,9 @@ def _election_email_preview_context(
     ctx = {
         **user_email_context(username=username),
         **election_committee_email_context(),
-        **elections_services._election_email_context(election=election),
+        **_election_email_context(election=election),
         # An unsaved election has no vote page yet; id 0 stands in so the URL can be shown.
-        "vote_url": elections_services.election_vote_url(election=Election(id=election.id or 0)),
+        "vote_url": election_vote_url(election=Election(id=election.id or 0)),
     }
 
     # Credential variables are only relevant while the election is open (or not yet saved, so

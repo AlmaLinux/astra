@@ -15,15 +15,10 @@ from django.core.serializers.json import DjangoJSONEncoder
 from django.db import DatabaseError, transaction
 from django.urls import reverse
 
-from core.elections_services import (
-    ElectionError,
-    InvalidBallotError,
-    build_public_audit_export,
-    build_public_ballots_export,
-    close_election,
-    submit_ballot,
-    tally_election,
-)
+from core.elections_services import ElectionError, InvalidBallotError
+from core.elections_services.ballots import submit_ballot
+from core.elections_services.close_tally import close_election, tally_election
+from core.elections_services.exports import build_public_audit_export, build_public_ballots_export
 from core.elections_timestamping import get_canonical_bytes
 from core.models import (
     AuditLogEntry,

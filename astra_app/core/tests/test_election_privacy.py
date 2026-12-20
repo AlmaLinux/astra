@@ -6,12 +6,12 @@ from django.utils import timezone
 from post_office.models import Email, EmailTemplate
 
 from core import mail_runs
-from core.elections_services import (
-    close_election,
+from core.elections_services.ballots import submit_ballot
+from core.elections_services.close_tally import close_election
+from core.elections_services.emails import (
     election_email_spec,
     send_vote_receipt_email,
     send_voting_credential_email,
-    submit_ballot,
 )
 from core.mail_runner import process_mail_runs
 from core.mail_runs import MailRunProgress

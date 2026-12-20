@@ -53,8 +53,8 @@ from core.csv_import_utils import (
     get_result_attr,
     sanitize_csv_cell,
 )
-from core.elections_services import (
-    ElectionError,
+from core.elections_services import ElectionError
+from core.elections_services.close_tally import (
     close_election,
     hide_election,
     tally_election,

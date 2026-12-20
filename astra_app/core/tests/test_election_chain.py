@@ -14,8 +14,11 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from core import elections_services
 from core.election_chain import config_manifest_sha256, election_genesis_hash
+from core.elections_services import close_tally, exports
+from core.elections_services.ballots import submit_ballot
+from core.elections_services.start import open_election_for_start
+from core.elections_timestamping import get_public_payload
 from core.freeipa.user import FreeIPAUser
 from core.models import (
     AuditLogEntry,
@@ -90,24 +93,24 @@ class ElectionChainStartTests(TestCase):
             deliver_mail_runs_inline(),
             patch("core.mail_runner.send_voting_credential_email", autospec=True, return_value=None),
         ):
-            result = elections_services.open_election_for_start(election_id=self.election.id, scheduled=False)
+            result = open_election_for_start(election_id=self.election.id, scheduled=False)
         self.assertEqual(result.status, "opened", result.reasons)
         self.election.refresh_from_db()
         return self.election
 
     def _vote_and_close(self, election: Election) -> None:
         credential = VotingCredential.objects.filter(election=election).first()
-        elections_services.submit_ballot(
+        submit_ballot(
             election=election, credential_public_id=credential.public_id, ranking=[self.bob.id, self.alice.id]
         )
-        elections_services.close_election(election=election)
+        close_tally.close_election(election=election)
         election.refresh_from_db()
 
     def test_an_election_has_exactly_one_start_entry(self) -> None:
         election = self._start()
 
         # A second start (a retry, a concurrent request) is refused by the service...
-        again = elections_services.open_election_for_start(election_id=election.id, scheduled=False)
+        again = open_election_for_start(election_id=election.id, scheduled=False)
         self.assertEqual(again.status, "skipped")
         # ...and the database refuses a second public entry that would be attested and announced twice.
         with self.assertRaises(IntegrityError), transaction.atomic():
@@ -155,19 +158,19 @@ class ElectionChainStartTests(TestCase):
     def test_started_payload_commits_the_rekor_signer_key_and_survives_an_unreadable_key(self) -> None:
         attestation = {"ELECTION_REKOR_ENDPOINT": "https://rekor.example", "ELECTION_REKOR_SIGNING_KEY": "unused"}
         with (
-            patch("core.elections_services.signer_public_key_pem", return_value="PEM"),
-            patch("core.elections_services.attempt_attestation"),
+            patch("core.elections_services.start.signer_public_key_pem", return_value="PEM"),
+            patch("core.elections_services.start.attempt_attestation"),
         ):
             election = self._start(**attestation)
         started = AuditLogEntry.objects.get(election=election, event_type="election_started")
         self.assertEqual(started.payload["rekor_signer_public_key"], "PEM")
-        self.assertEqual(elections_services.get_public_payload(started)["rekor_signer_public_key"], "PEM")
+        self.assertEqual(get_public_payload(started)["rekor_signer_public_key"], "PEM")
 
     def test_unreadable_signer_key_does_not_block_the_start(self) -> None:
         attestation = {"ELECTION_REKOR_ENDPOINT": "https://rekor.example", "ELECTION_REKOR_SIGNING_KEY": "unused"}
         with (
-            patch("core.elections_services.signer_public_key_pem", side_effect=ValueError("bad key")),
-            patch("core.elections_services.attempt_attestation"),
+            patch("core.elections_services.start.signer_public_key_pem", side_effect=ValueError("bad key")),
+            patch("core.elections_services.start.attempt_attestation"),
         ):
             election = self._start(**attestation)
         self.assertEqual(election.status, Election.Status.open)
@@ -198,8 +201,8 @@ class ElectionChainStartTests(TestCase):
         # A write to the live row after the start must not change what the exports say.
         Candidate.objects.filter(pk=self.alice.pk).update(freeipa_username="mallory")
 
-        ballots = elections_services.build_public_ballots_export(election=election)
-        audit = elections_services.build_public_audit_export(election=election)
+        ballots = exports.build_public_ballots_export(election=election)
+        audit = exports.build_public_audit_export(election=election)
 
         expected_root = {
             "election_id": election.id,
@@ -232,8 +235,8 @@ class ElectionChainStartTests(TestCase):
 
         with redirect_stdout(io.StringIO()):
             code = module.verify_chain(
-                export=published(elections_services.build_public_ballots_export(election=election)),
-                audit_data=published(elections_services.build_public_audit_export(election=election)),
+                export=published(exports.build_public_ballots_export(election=election)),
+                audit_data=published(exports.build_public_audit_export(election=election)),
                 election_id=election.id,
                 ballot_receipt_code=ballot.ballot_hash,
                 previous_ledger_hash=ballot.previous_chain_hash,
@@ -281,8 +284,8 @@ class LegacyChainTests(TestCase):
             chain_hash=compute_chain_hash(previous_chain_hash=genesis, ballot_hash=ballot_hash),
         )
 
-        ballots = elections_services.build_public_ballots_export(election=election)
-        audit = elections_services.build_public_audit_export(election=election)
+        ballots = exports.build_public_ballots_export(election=election)
+        audit = exports.build_public_audit_export(election=election)
 
         for export in (ballots, audit):
             self.assertEqual(export["chain_version"], 1)

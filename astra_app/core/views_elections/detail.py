@@ -11,12 +11,14 @@ from django.shortcuts import redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_GET
 
-from core import elections_eligibility, elections_services
+from core import elections_eligibility
 from core.api_pagination import paginate
 from core.avatar_providers import resolve_avatar_urls_for_users
 from core.election_nominators import nominator_payloads
 from core.elections_eligibility import ElectionEligibilityError
-from core.elections_services import candidate_username_by_id_map, election_count_config, election_quorum_status
+from core.elections_services import manifest
+from core.elections_services.ballots import election_quorum_status, pending_voter_credentials
+from core.elections_services.manifest import candidate_username_by_id_map, election_count_config
 from core.freeipa.user import FreeIPAUser
 from core.models import (
     AuditLogEntry,
@@ -40,17 +42,17 @@ from core.views_utils import get_username, json_error, json_get_only, url_templa
 @require_GET
 def election_algorithm(request):
     """The bare URL is kept alive for the tallies that stored it; it leads to the current version."""
-    return redirect("election-algorithm-version", version=elections_services.ELECTION_TALLY_ALGORITHM_VERSION)
+    return redirect("election-algorithm-version", version=manifest.ELECTION_TALLY_ALGORITHM_VERSION)
 
 
 @require_GET
 def election_algorithm_version(request, version: str):
-    if version not in elections_services.ELECTION_ALGORITHM_VERSIONS:
+    if version not in manifest.ELECTION_ALGORITHM_VERSIONS:
         raise Http404
     return render(
         request,
         "core/election_algorithm.html",
-        {"version": version, "documented_versions": elections_services.ELECTION_ALGORITHM_VERSIONS},
+        {"version": version, "documented_versions": manifest.ELECTION_ALGORITHM_VERSIONS},
     )
 
 
@@ -108,7 +110,7 @@ def _serialize_election_detail_page_payload(
         "viewer_timezone": timezone.get_current_timezone_name(),
         "number_of_seats": summary_context["number_of_seats"],
         "quorum": summary_context["quorum"],
-        "algorithm_version": elections_services.election_algorithm(election=election)["version"],
+        "algorithm_version": manifest.election_algorithm(election=election)["version"],
         "eligible_group_cn": election.eligible_group_cn,
         "can_vote": can_vote,
         "viewer_email": request.user.email or None,
@@ -376,7 +378,7 @@ def election_detail_eligible_voters_api(request: HttpRequest, election_id: int) 
 
     # Only a count, never which voters: participation stays private even to managers.
     pending_voter_count = (
-        elections_services.pending_voter_credentials(election=election).count()
+        pending_voter_credentials(election=election).count()
         if election.status == Election.Status.open
         else None
     )

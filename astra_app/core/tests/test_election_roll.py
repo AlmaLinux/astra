@@ -7,7 +7,7 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from core.elections_services import issue_credentials_at_start_transition
+from core.elections_services.ballots import issue_credentials_at_start_transition
 from core.freeipa.user import FreeIPAUser
 from core.models import (
     Election,

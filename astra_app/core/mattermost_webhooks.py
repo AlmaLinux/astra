@@ -21,7 +21,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from core.election_chain import election_genesis_hash
-from core.elections_services import election_vote_url
+from core.elections_services.emails import election_vote_url
 from core.membership import PendingRenewal
 from core.membership_dues import effective_dues_usd
 from core.membership_notifications import (

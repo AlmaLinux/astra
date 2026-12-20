@@ -4,7 +4,7 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from core.elections_services import (
+from core.elections_services.manifest import (
     ELECTION_ALGORITHM_VERSIONS,
     ELECTION_TALLY_ALGORITHM_VERSION,
     election_algorithm,

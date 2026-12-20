@@ -158,7 +158,7 @@ Next chain hash (`core.election_chain.next_chain_hash`):[^fn42]
 
 #### Config manifest and chain version
 
-At start the manifest is built (`elections_services.build_config_manifest`), stored on `Election.config_manifest` (frozen from then on) and written in full, with `config_manifest_sha256` (SHA-256 of its JSON with `sort_keys=True`, `separators=(",", ":")`), into the `election_started` payload, which is attested to Rekor. It holds: `version`, `election_id`, `number_of_seats`, `quorum`, `credential_count` and `eligible_weight_total` (how many credentials were issued and what they weigh in total; a verifier rejects a chain with more counted ballots or more counted weight), `tally_rule` (algorithm name and version, specification, `epsilon`, `max_iterations`, `tie_tolerance`), `candidates` (`id`, `freeipa_username`, `tiebreak_uuid`) and `exclusion_groups` (`public_id`, `name`, `max_elected`, `candidate_ids`).
+At start the manifest is built (`elections_services.manifest.build_config_manifest`), stored on `Election.config_manifest` (frozen from then on) and written in full, with `config_manifest_sha256` (SHA-256 of its JSON with `sort_keys=True`, `separators=(",", ":")`), into the `election_started` payload, which is attested to Rekor. It holds: `version`, `election_id`, `number_of_seats`, `quorum`, `credential_count` and `eligible_weight_total` (how many credentials were issued and what they weigh in total; a verifier rejects a chain with more counted ballots or more counted weight), `tally_rule` (algorithm name and version, specification, `epsilon`, `max_iterations`, `tie_tolerance`), `candidates` (`id`, `freeipa_username`, `tiebreak_uuid`) and `exclusion_groups` (`public_id`, `name`, `max_elected`, `candidate_ids`).
 
 Deliberately not in it:
 
@@ -506,19 +506,19 @@ Ballots in the published export appear in submission order, which is also chain 
 - Empty-election chain head: if no ballots are cast, the chain head equals the election genesis hash (for version 2, the manifest-derived one). Independent verifiers should account for this case when no ballot rows are present.[^fn41]
 - Quorum and closure: a manual close or tally with quorum unmet needs the explicit `confirm_without_quorum` confirmation (section 6); it is not silently allowed. Extension is a separate explicit action. `quorum_reached` is not in `public-audit.json`; auditors compute participation from the published ballots and the election's quorum setting.[^fn49][^fn51]
 
-[^fn1]: [elections_services.py](../../astra_app/core/elections_services.py), `ELECTION_TALLY_ALGORITHM_NAME` and `ELECTION_TALLY_ALGORITHM_VERSION`
-[^fn2]: [elections_services.py](../../astra_app/core/elections_services.py), `tally_election` (`result["algorithm"]`)
-[^fn3]: [elections_services.py](../../astra_app/core/elections_services.py), `build_public_audit_export` (the `algorithm` key)
+[^fn1]: [manifest.py](../../astra_app/core/elections_services/manifest.py), `ELECTION_TALLY_ALGORITHM_NAME` and `ELECTION_TALLY_ALGORITHM_VERSION`
+[^fn2]: [close_tally.py](../../astra_app/core/elections_services/close_tally.py), `tally_election` (`result["algorithm"]`)
+[^fn3]: [exports.py](../../astra_app/core/elections_services/exports.py), `build_public_audit_export` (the `algorithm` key)
 [^fn4]: [elections_meek.py](../../astra_app/core/elections_meek.py), `MEEK_DEFAULT_EPSILON` and `tally_meek` (`ctx.prec = 80`)
 [^fn5]: [urls.py](../../astra_app/core/urls.py), the `elections/...` routes
 [^fn6]: [views_elections/edit.py](../../astra_app/core/views_elections/edit.py), `election_edit`
-[^fn7]: [elections_services.py](../../astra_app/core/elections_services.py), `open_election_for_start` and `record_election_started`
+[^fn7]: [start.py](../../astra_app/core/elections_services/start.py), `open_election_for_start` and `record_election_started`
 [^fn8]: [urls.py](../../astra_app/core/urls.py), route `election-vote`
 [^fn9]: [views_elections/vote.py](../../astra_app/core/views_elections/vote.py), `election_vote`
 [^fn10]: [views_elections/lifecycle.py](../../astra_app/core/views_elections/lifecycle.py), `election_conclude_api`
-[^fn11]: [elections_services.py](../../astra_app/core/elections_services.py), `close_election`
-[^fn12]: [elections_services.py](../../astra_app/core/elections_services.py), `tally_election`
-[^fn13]: [elections_services.py](../../astra_app/core/elections_services.py), `tally_election` and `cached_public_audit_export`
+[^fn11]: [close_tally.py](../../astra_app/core/elections_services/close_tally.py), `close_election`
+[^fn12]: [close_tally.py](../../astra_app/core/elections_services/close_tally.py), `tally_election`
+[^fn13]: [close_tally.py](../../astra_app/core/elections_services/close_tally.py), `tally_election`, and [exports.py](../../astra_app/core/elections_services/exports.py), `cached_public_audit_export`
 [^fn14]: [views_elections/audit.py](../../astra_app/core/views_elections/audit.py), `election_public_ballots`
 [^fn15]: [views_elections/audit.py](../../astra_app/core/views_elections/audit.py), `election_public_audit`
 [^fn16]: [elections_eligibility.py](../../astra_app/core/elections_eligibility.py), `_election_reference_datetime`
@@ -535,28 +535,28 @@ Ballots in the published export appear in submission order, which is also chain 
 [^fn27]: [views_elections/vote.py](../../astra_app/core/views_elections/vote.py), `election_vote_submit` (the Code of Conduct check)
 [^fn28]: [views_elections/vote.py](../../astra_app/core/views_elections/vote.py), `election_vote_submit` (the rate limit)
 [^fn29]: [views_elections/vote.py](../../astra_app/core/views_elections/vote.py), `_parse_vote_payload`
-[^fn30]: [elections_services.py](../../astra_app/core/elections_services.py), `submit_ballot`
-[^fn31]: [elections_services.py](../../astra_app/core/elections_services.py), `_sanitize_ranking` and `_MAX_RANKING_SIZE`
+[^fn30]: [ballots.py](../../astra_app/core/elections_services/ballots.py), `submit_ballot`
+[^fn31]: [ballots.py](../../astra_app/core/elections_services/ballots.py), `_sanitize_ranking` and `_MAX_RANKING_SIZE`
 [^fn32]: [models.py](../../astra_app/core/models.py), `Ballot.compute_hash`
 [^fn33]: [verify-ballot-hash.py](../../astra_app/core/static/verify-ballot-hash.py), `compute_ballot_hash`
-[^fn34]: [elections_services.py](../../astra_app/core/elections_services.py), `submit_ballot` (the nonce)
-[^fn35]: [elections_services.py](../../astra_app/core/elections_services.py), `submit_ballot` (the chain head)
-[^fn36]: [elections_services.py](../../astra_app/core/elections_services.py), `submit_ballot` (the replaced ballot)
+[^fn34]: [ballots.py](../../astra_app/core/elections_services/ballots.py), `submit_ballot` (the nonce)
+[^fn35]: [ballots.py](../../astra_app/core/elections_services/ballots.py), `submit_ballot` (the chain head)
+[^fn36]: [ballots.py](../../astra_app/core/elections_services/ballots.py), `submit_ballot` (the replaced ballot)
 [^fn37]: [models.py](../../astra_app/core/models.py), `Ballot.superseded_by`
-[^fn38]: [elections_services.py](../../astra_app/core/elections_services.py), `submit_ballot` (the `ballot_submitted` entry)
+[^fn38]: [ballots.py](../../astra_app/core/elections_services/ballots.py), `submit_ballot` (the `ballot_submitted` entry)
 [^fn39]: [views_elections/vote.py](../../astra_app/core/views_elections/vote.py), `election_vote_submit` (the receipt in the response)
-[^fn40]: [elections_services.py](../../astra_app/core/elections_services.py), `send_vote_receipt_email`
+[^fn40]: [emails.py](../../astra_app/core/elections_services/emails.py), `send_vote_receipt_email`
 [^fn41]: [tokens.py](../../astra_app/core/tokens.py), `election_genesis_chain_hash`
 [^fn42]: [election_chain.py](../../astra_app/core/election_chain.py), `next_chain_hash` (version 1: [tokens.py](../../astra_app/core/tokens.py), `election_chain_next_hash`)
-[^fn43]: [elections_services.py](../../astra_app/core/elections_services.py), `build_public_ballots_export`
-[^fn44]: [elections_services.py](../../astra_app/core/elections_services.py), `close_election` (the chain head in `election_closed`)
+[^fn43]: [exports.py](../../astra_app/core/elections_services/exports.py), `build_public_ballots_export`
+[^fn44]: [close_tally.py](../../astra_app/core/elections_services/close_tally.py), `close_election` (the chain head in `election_closed`)
 [^fn45]: [verify-ballot-hash.py](../../astra_app/core/static/verify-ballot-hash.py), `compute_ballot_hash`
 [^fn46]: [verify-ballot-chain.py](../../astra_app/core/static/verify-ballot-chain.py), `reconstruct_chain_order` and `verify_chain`
 [^fn47]: [models.py](../../astra_app/core/models.py), `Election.quorum`
-[^fn48]: [elections_services.py](../../astra_app/core/elections_services.py), `election_quorum_status`
-[^fn49]: [elections_services.py](../../astra_app/core/elections_services.py), `election_quorum_status` (the required counts)
-[^fn50]: [elections_services.py](../../astra_app/core/elections_services.py), `submit_ballot` (`_evaluate_quorum_after_commit`)
-[^fn51]: [elections_services.py](../../astra_app/core/elections_services.py), `require_quorum_or_confirmation`, used by `close_election` and `tally_election`
+[^fn48]: [ballots.py](../../astra_app/core/elections_services/ballots.py), `election_quorum_status`
+[^fn49]: [ballots.py](../../astra_app/core/elections_services/ballots.py), `election_quorum_status` (the required counts)
+[^fn50]: [ballots.py](../../astra_app/core/elections_services/ballots.py), `submit_ballot` (`_evaluate_quorum_after_commit`)
+[^fn51]: [ballots.py](../../astra_app/core/elections_services/ballots.py), `require_quorum_or_confirmation`, used by `close_election` and `tally_election` in [close_tally.py](../../astra_app/core/elections_services/close_tally.py)
 [^fn52]: [elections_meek.py](../../astra_app/core/elections_meek.py), `tally_meek` (the quota)
 [^fn53]: [elections_meek.py](../../astra_app/core/elections_meek.py), `tally_meek` (the retention factor update)
 [^fn54]: [elections_meek.py](../../astra_app/core/elections_meek.py), `_distribute_votes`
@@ -571,9 +571,9 @@ Ballots in the published export appear in submission order, which is also chain 
 [^fn63]: [elections_meek.py](../../astra_app/core/elections_meek.py), `tally_meek` (remaining candidates against remaining seats)
 [^fn64]: [elections_meek.py](../../astra_app/core/elections_meek.py), `tally_meek` (`is_count_complete`)
 [^fn65]: [models.py](../../astra_app/core/models.py), `AuditLogEntry`
-[^fn66]: [elections_services.py](../../astra_app/core/elections_services.py), `close_election` (the `election_closed` entry)
+[^fn66]: [close_tally.py](../../astra_app/core/elections_services/close_tally.py), `close_election` (the `election_closed` entry)
 [^fn67]: [elections_meek.py](../../astra_app/core/elections_meek.py), `tally_meek` (the round data)
-[^fn68]: [elections_services.py](../../astra_app/core/elections_services.py), `build_public_audit_export`, and [elections_timestamping.py](../../astra_app/core/elections_timestamping.py), `get_public_payload`
+[^fn68]: [exports.py](../../astra_app/core/elections_services/exports.py), `build_public_audit_export`, and [elections_timestamping.py](../../astra_app/core/elections_timestamping.py), `get_public_payload`
 [^fn69]: [views_elections/audit.py](../../astra_app/core/views_elections/audit.py), `_audit_log_page`
 [^fn70]: [urls.py](../../astra_app/core/urls.py), route `election-audit-log`
 [^fn71]: [views_elections/ballot_verify.py](../../astra_app/core/views_elections/ballot_verify.py), `ballot_verify_api`
@@ -581,29 +581,29 @@ Ballots in the published export appear in submission order, which is also chain 
 [^fn73]: [config/settings.py](../../astra_app/config/settings.py), `ELECTION_ELIGIBILITY_MIN_MEMBERSHIP_AGE_DAYS`
 [^fn74]: [models.py](../../astra_app/core/models.py), `Election.Status`
 [^fn75]: [models.py](../../astra_app/core/models.py), `ElectionQuerySet.active`
-[^fn76]: [elections_services.py](../../astra_app/core/elections_services.py), `extend_election_end_datetime`
-[^fn77]: [elections_services.py](../../astra_app/core/elections_services.py), `anonymize_election` (the `election_anonymized` entry)
-[^fn78]: [elections_services.py](../../astra_app/core/elections_services.py), `tally_election` (the `tally_failed` entry, through `_record_election_failure`)
-[^fn79]: [elections_services.py](../../astra_app/core/elections_services.py), `close_election` (the `election_close_failed` entry, through `_record_election_failure`)
-[^fn80]: [elections_services.py](../../astra_app/core/elections_services.py), `tally_election` (the `tally_completed` entry)
-[^fn81]: [elections_services.py](../../astra_app/core/elections_services.py), `close_election` (the `election_close_failed` entry, through `_record_election_failure`)
+[^fn76]: [close_tally.py](../../astra_app/core/elections_services/close_tally.py), `extend_election_end_datetime`
+[^fn77]: [ballots.py](../../astra_app/core/elections_services/ballots.py), `anonymize_election` (the `election_anonymized` entry)
+[^fn78]: [close_tally.py](../../astra_app/core/elections_services/close_tally.py), `tally_election` (the `tally_failed` entry, through `_record_election_failure` in [_helpers.py](../../astra_app/core/elections_services/_helpers.py))
+[^fn79]: [close_tally.py](../../astra_app/core/elections_services/close_tally.py), `close_election` (the `election_close_failed` entry, through `_record_election_failure` in [_helpers.py](../../astra_app/core/elections_services/_helpers.py))
+[^fn80]: [close_tally.py](../../astra_app/core/elections_services/close_tally.py), `tally_election` (the `tally_completed` entry)
+[^fn81]: [close_tally.py](../../astra_app/core/elections_services/close_tally.py), `close_election` (the `election_close_failed` entry, through `_record_election_failure` in [_helpers.py](../../astra_app/core/elections_services/_helpers.py))
 [^fn82]: [views_elections/vote.py](../../astra_app/core/views_elections/vote.py), `election_vote_submit` (the credential comparison)
 [^fn83]: [views_elections/vote.py](../../astra_app/core/views_elections/vote.py), `election_vote_submit` (the credential comparison)
-[^fn84]: [elections_services.py](../../astra_app/core/elections_services.py), `extend_election_end_datetime`
-[^fn85]: [elections_services.py](../../astra_app/core/elections_services.py), `extend_election_end_datetime` (the `election_end_extended` entry)
-[^fn86]: [elections_services.py](../../astra_app/core/elections_services.py), `send_vote_receipt_email` (the email context)
+[^fn84]: [close_tally.py](../../astra_app/core/elections_services/close_tally.py), `extend_election_end_datetime`
+[^fn85]: [close_tally.py](../../astra_app/core/elections_services/close_tally.py), `extend_election_end_datetime` (the `election_end_extended` entry)
+[^fn86]: [emails.py](../../astra_app/core/elections_services/emails.py), `send_vote_receipt_email` (the email context)
 [^fn87]: [verify-ballot-hash.py](../../astra_app/core/static/verify-ballot-hash.py), the "YOUR BALLOT DETAILS" block
 [^fn88]: [models.py](../../astra_app/core/models.py), `Ballot.superseded_by`
 [^fn89]: [models.py](../../astra_app/core/models.py), `VotingCredential.generate_public_id`
 [^fn90]: [models.py](../../astra_app/core/models.py), `VotingCredential.public_id`
 [^fn91]: [views_elections/vote.py](../../astra_app/core/views_elections/vote.py), `election_vote_submit` (the weight check)
-[^fn92]: [elections_services.py](../../astra_app/core/elections_services.py), `issue_credentials_at_start_transition`
-[^fn93]: [elections_services.py](../../astra_app/core/elections_services.py), `_issue_voting_credentials_from_memberships` (refuses unless the election is open)
-[^fn94]: [elections_services.py](../../astra_app/core/elections_services.py), `anonymize_election`
+[^fn92]: [ballots.py](../../astra_app/core/elections_services/ballots.py), `issue_credentials_at_start_transition`
+[^fn93]: [ballots.py](../../astra_app/core/elections_services/ballots.py), `_issue_voting_credentials_from_memberships` (refuses unless the election is open)
+[^fn94]: [ballots.py](../../astra_app/core/elections_services/ballots.py), `anonymize_election`
 [^fn95]: [models.py](../../astra_app/core/models.py), `Ballot.credential_public_id`
 [^fn96]: [models.py](../../astra_app/core/models.py), `VotingCredential.freeipa_username`
-[^fn98]: [elections_services.py](../../astra_app/core/elections_services.py), `anonymize_election` (`scrub_election_emails`)
-[^fn99]: [elections_services.py](../../astra_app/core/elections_services.py), `anonymize_election` (the credential update)
+[^fn98]: [ballots.py](../../astra_app/core/elections_services/ballots.py), `anonymize_election` (`scrub_election_emails`)
+[^fn99]: [ballots.py](../../astra_app/core/elections_services/ballots.py), `anonymize_election` (the credential update)
 [^fn100]: [models.py](../../astra_app/core/models.py), `Candidate.tiebreak_uuid`
-[^fn101]: [elections_services.py](../../astra_app/core/elections_services.py), `tally_election` (the candidates passed to the count)
+[^fn101]: [close_tally.py](../../astra_app/core/elections_services/close_tally.py), `tally_election` (the candidates passed to the count)
 [^fn103]: [verify-audit-log.py](../../astra_app/core/static/verify-audit-log.py), `verify_audit_log`

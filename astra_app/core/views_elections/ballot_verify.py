@@ -7,7 +7,7 @@ from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import render
 from django.views.decorators.http import require_GET
 
-from core.elections_services import candidate_username_by_id_map, election_algorithm
+from core.elections_services.manifest import candidate_username_by_id_map, election_algorithm
 from core.models import Ballot, Election
 from core.rate_limit import allow_request, request_client_ip
 from core.text import normalize_str

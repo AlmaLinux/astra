@@ -6,7 +6,9 @@ from django.db import DatabaseError, IntegrityError, connection, transaction
 from django.test import TestCase
 from django.utils import timezone
 
-from core.elections_services import build_public_ballots_export, close_election, submit_ballot
+from core.elections_services.ballots import submit_ballot
+from core.elections_services.close_tally import close_election
+from core.elections_services.exports import build_public_ballots_export
 from core.models import AuditLogEntry, Ballot, Candidate, Election, VotingCredential
 from core.tests.utils_test_data import seed_row
 

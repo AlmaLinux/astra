@@ -13,24 +13,23 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from core import elections_services
 from core.elections_services import (
     BallotReceipt,
     ElectionError,
     ElectionNotOpenError,
     InvalidBallotError,
     InvalidCredentialError,
+)
+from core.elections_services.ballots import (
     _issue_voting_credential,
     anonymize_election,
-    build_public_audit_export,
-    close_election,
     issue_credentials_at_start_transition,
     scrub_election_emails,
-    send_vote_receipt_email,
-    send_voting_credential_email,
     submit_ballot,
-    tally_election,
 )
+from core.elections_services.close_tally import close_election, tally_election
+from core.elections_services.emails import send_vote_receipt_email, send_voting_credential_email
+from core.elections_services.exports import build_public_audit_export
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
 from core.models import AuditLogEntry, Ballot, Candidate, Election, Membership, MembershipType, VotingCredential
@@ -254,7 +253,8 @@ class ElectionCredentialAndBallotTests(TestCase):
 
     def test_credential_cannot_be_used_across_elections(self) -> None:
         """Regression test: credentials are election-scoped and cannot be reused."""
-        from core.elections_services import InvalidCredentialError, submit_ballot
+        from core.elections_services import InvalidCredentialError
+        from core.elections_services.ballots import submit_ballot
 
         now = timezone.now()
         election_a = Election.objects.create(
@@ -555,7 +555,7 @@ class ElectionCredentialIssuanceAndAnonymizationTests(TestCase):
 
         with (
             self.assertLogs("core.elections_services", level="WARNING") as log_capture,
-            patch("core.elections_services.scrub_election_emails", return_value=1),
+            patch("core.elections_services.ballots.scrub_election_emails", return_value=1),
         ):
             result = anonymize_election(election=self.election)
 
@@ -620,7 +620,7 @@ class ElectionBulkCredentialIssuanceTests(TestCase):
             expires_at=FAR_FUTURE,
         )
 
-        issued = elections_services.issue_credentials_at_start_transition(election=election)
+        issued = issue_credentials_at_start_transition(election=election)
 
         self.assertEqual(len(issued), 1)
         credential = VotingCredential.objects.get(election=election, freeipa_username="alice")
@@ -1139,7 +1139,7 @@ class ElectionCloseAndTallyTests(TestCase):
             weight=1,
         )
 
-        with patch("core.elections_services.anonymize_election", side_effect=RuntimeError("scrub failed")):
+        with patch("core.elections_services.close_tally.anonymize_election", side_effect=RuntimeError("scrub failed")):
             with self.assertRaises(ElectionError):
                 close_election(election=election, actor="admin")
 
@@ -1198,7 +1198,7 @@ class ElectionCloseAndTallyTests(TestCase):
         )
 
         with (
-            patch("core.elections_services.anonymize_election", side_effect=RuntimeError("scrub failed")),
+            patch("core.elections_services.close_tally.anonymize_election", side_effect=RuntimeError("scrub failed")),
             patch.object(AuditLogEntry.objects, "create", side_effect=RuntimeError("audit write failed")),
             self.assertLogs("core.elections_services", "ERROR") as logs,
             self.assertRaisesMessage(ElectionError, "scrub failed"),
@@ -1325,7 +1325,7 @@ class ElectionCloseAndTallyTests(TestCase):
             weight=1,
         )
 
-        with patch("core.elections_services.timezone.now", return_value=ended_at):
+        with patch("core.elections_services.close_tally.timezone.now", return_value=ended_at):
             close_election(election=election)
 
         election.refresh_from_db()
@@ -2137,7 +2137,7 @@ class ElectionVoteEndpointTests(TestCase):
 
         with (
             patch_freeipa_users(voter1),
-            patch("core.views_elections.vote.elections_services.send_vote_receipt_email", side_effect=RuntimeError("mail down")),
+            patch("core.views_elections.vote.emails.send_vote_receipt_email", side_effect=RuntimeError("mail down")),
         ):
             response = self.client.post(
                 url,

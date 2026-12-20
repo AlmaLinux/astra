@@ -5,7 +5,7 @@ from unittest.mock import patch
 from django.test import TestCase
 from django.utils import timezone
 
-from core.elections_services import close_election, extend_election_end_datetime, tally_election
+from core.elections_services.close_tally import close_election, extend_election_end_datetime, tally_election
 from core.models import AuditLogEntry, Ballot, Candidate, Election
 from core.tests.utils_test_data import seed_row
 from core.tokens import election_genesis_chain_hash
@@ -127,7 +127,7 @@ class ElectionTier1OperationalTests(TestCase):
         )
 
         # Simulate failure by patching the chain-head helper used in close_election.
-        with patch("core.elections_services.Ballot.objects") as mock_ballot:
+        with patch("core.elections_services.close_tally.Ballot.objects") as mock_ballot:
             mock_ballot.latest_chain_head_hash_for_election.side_effect = RuntimeError("Simulated database failure")
 
             with self.assertRaisesRegex(Exception, r"Failed to close election.*Recovery"):
@@ -156,7 +156,7 @@ class ElectionTier1OperationalTests(TestCase):
         )
 
         # Simulate failure by patching Candidate.objects.filter to raise an exception
-        with patch("core.elections_services.Candidate.objects") as mock_candidate:
+        with patch("core.elections_services.manifest.Candidate.objects") as mock_candidate:
             mock_candidate.filter.side_effect = ValueError("Simulated candidate query failure")
 
             with self.assertRaisesRegex(Exception, r"Failed to tally election.*Recovery"):
@@ -179,7 +179,7 @@ class ElectionTier1OperationalTests(TestCase):
             status=Election.Status.open,
         )
 
-        with patch("core.elections_services.Ballot.objects") as mock_ballot:
+        with patch("core.elections_services.close_tally.Ballot.objects") as mock_ballot:
             mock_ballot.latest_chain_head_hash_for_election.side_effect = RuntimeError("DB connection lost")
 
             with self.assertRaisesRegex(Exception, r"Recovery:.*Verify database connectivity.*retry"):
@@ -198,7 +198,7 @@ class ElectionTier1OperationalTests(TestCase):
             status=Election.Status.closed,
         )
 
-        with patch("core.elections_services.Candidate.objects") as mock_candidate:
+        with patch("core.elections_services.manifest.Candidate.objects") as mock_candidate:
             mock_candidate.filter.side_effect = ValueError("Invalid ballot data")
 
             with self.assertRaisesRegex(

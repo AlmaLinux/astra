@@ -11,7 +11,7 @@ from django.db import IntegrityError, transaction
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
-from core.elections_services import record_chain_head_checkpoints
+from core.elections_services.chain import record_chain_head_checkpoints
 from core.elections_timestamping import (
     _attest_entry,
     attest_pending_entries,
@@ -248,7 +248,7 @@ class RekorSweepTests(TestCase):
         with (
             patch("core.elections_timestamping._load_private_key", return_value=_FakePrivateKey()),
             patch("core.elections_timestamping.requests.post", return_value=_rekor_created_response()),
-            patch("core.elections_services.timezone.now", return_value=self._days_later(1)),
+            patch("core.elections_services.chain.timezone.now", return_value=self._days_later(1)),
         ):
             call_command("election_lifecycle_automation", stdout=StringIO())
 
@@ -293,7 +293,7 @@ class RekorSweepTests(TestCase):
     def test_checkpoint_commits_to_the_chain_head_at_the_daily_hour(self) -> None:
         election = self._open_election_with_ballot(chain_hash="a" * 64)
 
-        with patch("core.elections_services.timezone.now", return_value=self._days_later(1)):
+        with patch("core.elections_services.chain.timezone.now", return_value=self._days_later(1)):
             self.assertEqual(record_chain_head_checkpoints(), 1)
 
         (checkpoint,) = self._checkpoints(election)
@@ -302,19 +302,19 @@ class RekorSweepTests(TestCase):
 
     def test_checkpoint_waits_for_the_next_day_and_for_new_ballots(self) -> None:
         election = self._open_election_with_ballot(chain_hash="a" * 64)
-        with patch("core.elections_services.timezone.now", return_value=self._days_later(1)):
+        with patch("core.elections_services.chain.timezone.now", return_value=self._days_later(1)):
             record_chain_head_checkpoints()
 
         # No new ballot: nothing to commit to, however much time passes.
-        with patch("core.elections_services.timezone.now", return_value=self._days_later(3)):
+        with patch("core.elections_services.chain.timezone.now", return_value=self._days_later(3)):
             self.assertEqual(record_chain_head_checkpoints(), 0)
 
         # A new ballot waits for the next daily hour.
-        with patch("core.elections_services.timezone.now", return_value=self._days_later(3)):
+        with patch("core.elections_services.chain.timezone.now", return_value=self._days_later(3)):
             self._add_ballot(election=election, chain_hash="b" * 64)
             self.assertEqual(record_chain_head_checkpoints(), 0)
 
-        with patch("core.elections_services.timezone.now", return_value=self._days_later(4)):
+        with patch("core.elections_services.chain.timezone.now", return_value=self._days_later(4)):
             self.assertEqual(record_chain_head_checkpoints(), 1)
         self.assertEqual([c.payload["chain_head"] for c in self._checkpoints(election)], ["a" * 64, "b" * 64])
 

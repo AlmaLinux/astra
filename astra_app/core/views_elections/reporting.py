@@ -5,7 +5,8 @@ from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import render
 from django.views.decorators.http import require_GET
 
-from core.elections_services import election_count_config, election_quorum_status
+from core.elections_services.ballots import election_quorum_status
+from core.elections_services.manifest import election_count_config
 from core.models import Election
 from core.permissions import ASTRA_ADD_ELECTION, json_permission_required, page_permission_required_any
 from core.views_utils import json_get_only

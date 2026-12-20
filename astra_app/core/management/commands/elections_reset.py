@@ -7,17 +7,16 @@ from django.core.management.base import CommandError
 from django.urls import reverse
 
 from core.e2e_reset import E2EResetCommand, ensure_user_grants
-from core.elections_services import (
-    ELECTION_TALLY_ALGORITHM_VERSION,
-    BallotReceipt,
-    close_election,
+from core.elections_services import BallotReceipt
+from core.elections_services.ballots import (
     election_quorum_status,
     issue_credentials_at_start_transition,
     scrub_election_emails,
-    send_voting_credential_email,
     submit_ballot,
-    tally_election,
 )
+from core.elections_services.close_tally import close_election, tally_election
+from core.elections_services.emails import send_voting_credential_email
+from core.elections_services.manifest import ELECTION_TALLY_ALGORITHM_VERSION
 from core.freeipa import e2e_registry
 from core.freeipa.e2e_registry import ensure_e2e_actors, get_e2e_service_client
 from core.models import (
@@ -1014,7 +1013,7 @@ class Command(E2EResetCommand):
         )
         with (
             patch("django.utils.timezone.now", return_value=started_at),
-            patch("core.elections_services.VotingCredential.generate_public_id", side_effect=list(credential_public_ids)),
+            patch("core.models.VotingCredential.generate_public_id", side_effect=list(credential_public_ids)),
         ):
             election.status = Election.Status.open
             election.start_datetime = started_at
@@ -1201,7 +1200,7 @@ class Command(E2EResetCommand):
     ) -> BallotReceipt:
         with (
             patch("django.utils.timezone.now", return_value=submitted_at),
-            patch("core.elections_services.secrets.token_hex", return_value=nonce),
+            patch("core.elections_services.ballots.secrets.token_hex", return_value=nonce),
         ):
             return submit_ballot(
                 election=election,

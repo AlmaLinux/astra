@@ -5,8 +5,8 @@ from unittest.mock import patch
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
-from core import elections_services
 from core.elections_eligibility import eligible_voters_from_memberships, vote_weight_breakdown_for_username
+from core.elections_services.start import open_election_for_start
 from core.freeipa.user import FreeIPAUser
 from core.models import (
     AuditLogEntry,
@@ -379,7 +379,7 @@ class ElectionStartReferenceDatetimeTests(TestCase):
             deliver_mail_runs_inline(),
             patch("core.mail_runner.send_voting_credential_email", autospec=True, return_value=None),
         ):
-            result = elections_services.open_election_for_start(
+            result = open_election_for_start(
                 election_id=election.id, scheduled=scheduled, actor="manager"
             )
         self.assertEqual(result.status, "opened", result.reasons)

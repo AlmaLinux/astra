@@ -7,7 +7,7 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from core import elections_services
+from core.elections_services import close_tally, exports
 from core.models import AuditLogEntry, Ballot, Candidate, Election, ExclusionGroup, ExclusionGroupCandidate
 from core.tests.ballot_chain import compute_chain_hash
 from core.tests.utils_test_data import seed_row
@@ -50,7 +50,7 @@ class ElectionArtifactGenerationTests(TestCase):
             chain_hash=chain_hash,
         )
 
-        payload = elections_services.build_public_ballots_export(election=election)
+        payload = exports.build_public_ballots_export(election=election)
         self.assertEqual(payload["ballots"][0]["ranking"], ["alice"])
 
     def test_tally_stores_public_ballots_artifact(self) -> None:
@@ -90,7 +90,7 @@ class ElectionArtifactGenerationTests(TestCase):
         )
 
         with self.captureOnCommitCallbacks(execute=True):
-            elections_services.tally_election(election=election)
+            close_tally.tally_election(election=election)
         election.refresh_from_db()
 
         self.assertEqual(election.status, Election.Status.tallied)
@@ -134,7 +134,7 @@ class ElectionArtifactGenerationTests(TestCase):
         )
 
         with self.captureOnCommitCallbacks(execute=True):
-            elections_services.tally_election(election=election)
+            close_tally.tally_election(election=election)
         election.refresh_from_db()
 
         ballots_resp = self.client.get(reverse("election-public-ballots", args=[election.id]))
@@ -166,7 +166,7 @@ class ElectionArtifactGenerationTests(TestCase):
             is_public=True,
         )
 
-        payload = elections_services.build_public_audit_export(election=election)
+        payload = exports.build_public_audit_export(election=election)
 
         self.assertEqual(payload["audit_log"][0]["event_type"], "election_closed")
         self.assertEqual(payload["audit_log"][0]["payload"].get("chain_head"), "d" * 64)
@@ -205,7 +205,7 @@ class ElectionArtifactGenerationTests(TestCase):
             is_public=True,
         )
 
-        payload = elections_services.build_public_audit_export(election=election)
+        payload = exports.build_public_audit_export(election=election)
 
         self.assertEqual(payload["audit_log"][0]["event_type"], "election_started")
         self.assertEqual(
@@ -243,7 +243,7 @@ class ElectionArtifactGenerationTests(TestCase):
             is_public=True,
         )
 
-        payload = elections_services.build_public_audit_export(election=election)
+        payload = exports.build_public_audit_export(election=election)
 
         self.assertEqual(payload["audit_log"][0]["event_type"], "rekor_attestation_failed")
         self.assertEqual(payload["audit_log"][0]["payload"], {})
@@ -288,7 +288,7 @@ class PublishedAuditAndBallotsTests(TestCase):
         )
         if close:
             with self.captureOnCommitCallbacks(execute=True):
-                elections_services.close_election(election=election, confirm_without_quorum=True)
+                close_tally.close_election(election=election, confirm_without_quorum=True)
             election.refresh_from_db()
         return election
 
@@ -307,14 +307,14 @@ class PublishedAuditAndBallotsTests(TestCase):
         self.assertEqual(resp["Cache-Control"], "public, max-age=60")
 
     def test_failed_ballots_persist_at_close_does_not_abort_close(self) -> None:
-        with patch("core.elections_services.persist_public_ballots_file", side_effect=OSError("storage down")):
+        with patch("core.elections_services.exports.persist_public_ballots_file", side_effect=OSError("storage down")):
             election = self._election_with_ballot(close=True)
 
         self.assertEqual(election.status, Election.Status.closed)
         self.assertFalse(election.public_ballots_file)
         with patch(
-            "core.elections_services.build_public_ballots_export",
-            wraps=elections_services.build_public_ballots_export,
+            "core.elections_services.exports.build_public_ballots_export",
+            wraps=exports.build_public_ballots_export,
         ) as builder:
             first = self.client.get(reverse("election-public-ballots", args=[election.id]))
             self.client.get(reverse("election-public-ballots", args=[election.id]))
@@ -328,7 +328,7 @@ class PublishedAuditAndBallotsTests(TestCase):
         election.refresh_from_db()
 
         with self.captureOnCommitCallbacks(execute=True):
-            elections_services.tally_election(election=election, confirm_without_quorum=True)
+            close_tally.tally_election(election=election, confirm_without_quorum=True)
 
         election.refresh_from_db()
         self.assertTrue(election.public_ballots_file)
@@ -337,8 +337,8 @@ class PublishedAuditAndBallotsTests(TestCase):
         election = self._election_with_ballot(close=True)
 
         with patch(
-            "core.elections_services.build_public_audit_export",
-            wraps=elections_services.build_public_audit_export,
+            "core.elections_services.exports.build_public_audit_export",
+            wraps=exports.build_public_audit_export,
         ) as builder:
             first = self._get_audit(election)
             second = self._get_audit(election)
@@ -352,7 +352,7 @@ class PublishedAuditAndBallotsTests(TestCase):
         before = [e["event_type"] for e in self._get_audit(election).json()["audit_log"]]
         self.assertNotIn("tally_completed", before)
 
-        elections_services.tally_election(election=election, confirm_without_quorum=True)
+        close_tally.tally_election(election=election, confirm_without_quorum=True)
         election.refresh_from_db()
 
         resp = self._get_audit(election)
@@ -379,7 +379,7 @@ class PublishedAuditAndBallotsTests(TestCase):
 
     def test_late_attestation_shows_up_in_the_served_audit(self) -> None:
         election = self._election_with_ballot(close=True)
-        elections_services.tally_election(election=election, confirm_without_quorum=True)
+        close_tally.tally_election(election=election, confirm_without_quorum=True)
         completed = AuditLogEntry.objects.get(election=election, event_type="tally_completed")
         self.assertNotIn("timestamping", self._tally_completed(election))
 

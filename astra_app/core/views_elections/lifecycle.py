@@ -9,8 +9,10 @@ from django.http import HttpRequest, JsonResponse
 from django.shortcuts import get_object_or_404
 from post_office.models import EmailTemplate
 
-from core import elections_services, mail_runs
-from core.elections_services import ElectionError
+from core import mail_runs
+from core.elections_services import ElectionError, close_tally, emails
+from core.elections_services.ballots import pending_voter_credentials
+from core.elections_services.start import election_start_preview, open_election_for_start
 from core.forms_elections import ElectionEndDateForm
 from core.logging_extras import current_exception_log_fields
 from core.mail_runs import MailRunActive
@@ -123,7 +125,7 @@ def _send_mail_credentials_result(*, request: HttpRequest, election: Election, d
             )
         elif pending_voters_only:
             credential_list = list(
-                elections_services.pending_voter_credentials(election=election).only("freeipa_username", "public_id")
+                pending_voter_credentials(election=election).only("freeipa_username", "public_id")
             )
             if not credential_list:
                 return ElectionCredentialResendResult(
@@ -170,7 +172,7 @@ def _send_mail_credentials_result(*, request: HttpRequest, election: Election, d
             for username in eligible_usernames
         ]
 
-    recipients, _skipped = elections_services.resolve_election_email_recipients(targets=credential_list)
+    recipients, _skipped = emails.resolve_election_email_recipients(targets=credential_list)
     if not recipients:
         return ElectionCredentialResendResult(
             success=False,
@@ -187,7 +189,7 @@ def _send_mail_credentials_result(*, request: HttpRequest, election: Election, d
                 kind=MailRunKind.election_reminder,
                 scope=str(election.id),
                 actor=admin_username,
-                spec=elections_services.election_email_spec(
+                spec=emails.election_email_spec(
                     subject_template=subject_template,
                     html_template=html_template,
                     text_template=text_template,
@@ -195,7 +197,7 @@ def _send_mail_credentials_result(*, request: HttpRequest, election: Election, d
                     # A reminder to the whole electorate must not delay credentials or other mail.
                     priority="low",
                 ),
-                recipients=elections_services.election_run_recipients(
+                recipients=emails.election_run_recipients(
                     target.freeipa_username for target in credential_list
                 ),
             )
@@ -216,7 +218,7 @@ def _send_mail_credentials_result(*, request: HttpRequest, election: Election, d
 
     (recipient,) = recipients
     try:
-        queued = elections_services.send_voting_credential_email(
+        queued = emails.send_voting_credential_email(
             election=election,
             username=recipient.username,
             email=recipient.email,
@@ -270,7 +272,7 @@ def election_extend_end_api(request: HttpRequest, election_id: int) -> JsonRespo
         return json_error(" ".join(end_form.errors.get("end_datetime") or ["Invalid end datetime."]), status=400)
 
     try:
-        elections_services.extend_election_end_datetime(
+        close_tally.extend_election_end_datetime(
             election=election,
             new_end_datetime=end_form.cleaned_data["end_datetime"],
             actor=get_username(request) or None,
@@ -293,7 +295,7 @@ def election_conclude_api(request: HttpRequest, election_id: int) -> JsonRespons
     actor = get_username(request) or None
     confirm_without_quorum = data.get("confirm_without_quorum") is True
     try:
-        elections_services.close_election(
+        close_tally.close_election(
             election=election, actor=actor, confirm_without_quorum=confirm_without_quorum
         )
     except ElectionError as exc:
@@ -304,7 +306,7 @@ def election_conclude_api(request: HttpRequest, election_id: int) -> JsonRespons
     tally_error: str | None = None
     if not data.get("skip_tally"):
         try:
-            elections_services.tally_election(
+            close_tally.tally_election(
                 election=election, actor=actor, confirm_without_quorum=confirm_without_quorum
             )
         except ElectionError as exc:
@@ -383,7 +385,7 @@ def _start_payload(*, election: Election) -> dict[str, object]:
 def election_start_preview_api(request: HttpRequest, election_id: int) -> JsonResponse:
     """Facts shown in the start confirmation dialog before anything is committed."""
     election = _get_active_election(election_id)
-    preview = elections_services.election_start_preview(election=election)
+    preview = election_start_preview(election=election)
     return JsonResponse({"ok": True, "start_preview": asdict(preview)})
 
 
@@ -392,7 +394,7 @@ def election_start_preview_api(request: HttpRequest, election_id: int) -> JsonRe
 def election_start_api(request: HttpRequest, election_id: int) -> JsonResponse:
     # Before the service call: an unknown or hidden id is a 404, not a DoesNotExist 500.
     _get_active_election(election_id, fields=["id"])
-    opened = elections_services.open_election_for_start(
+    opened = open_election_for_start(
         election_id=election_id,
         scheduled=False,
         actor=get_username(request) or "",
@@ -441,7 +443,7 @@ def election_tally_api(request: HttpRequest, election_id: int) -> JsonResponse:
         return json_error("Confirmation required.", status=400)
 
     try:
-        elections_services.tally_election(
+        close_tally.tally_election(
             election=election,
             actor=get_username(request) or None,
             confirm_without_quorum=data.get("confirm_without_quorum") is True,
@@ -513,7 +515,7 @@ def election_credential_email_template_api(request: HttpRequest, election_id: in
 
     preview_username = normalize_str(request.GET.get("preview_username")) or None
 
-    subject, html_content, text_content = elections_services.resolve_election_email_template(election=election)
+    subject, html_content, text_content = emails.resolve_election_email_template(election=election)
 
     # Template selector options.
     templates = list(sendable_email_templates())

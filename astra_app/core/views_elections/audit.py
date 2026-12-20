@@ -12,10 +12,10 @@ from django.shortcuts import redirect, render
 from django.views.decorators.cache import cache_control
 from django.views.decorators.http import require_GET
 
-from core import elections_services
 from core.api_pagination import paginate
 from core.elections_sankey import build_sankey_flows
-from core.elections_services import candidate_username_by_id_map
+from core.elections_services import exports
+from core.elections_services.manifest import candidate_username_by_id_map, election_algorithm, election_count_config
 from core.elections_timestamping import ATTESTED_EVENT_TYPES
 from core.models import AuditLogEntry, Ballot, Election
 from core.permissions import ASTRA_ADD_ELECTION
@@ -55,7 +55,7 @@ def election_public_ballots(request, election_id: int):
     return JsonResponse(
         cache.get_or_set(
             f"public-ballots-export:{election.id}",
-            lambda: elections_services.build_public_ballots_export(election=election),
+            lambda: exports.build_public_ballots_export(election=election),
         )
     )
 
@@ -67,7 +67,7 @@ def election_public_audit(request, election_id: int):
         election_id,
         fields=["id", "status", "number_of_seats", "quorum", "tally_result", "chain_version", "config_manifest"],
     )
-    return JsonResponse(elections_services.cached_public_audit_export(election=election))
+    return JsonResponse(exports.cached_public_audit_export(election=election))
 
 
 def _serialize_audit_log_payload_for_api(
@@ -386,8 +386,8 @@ def election_audit_log(request, election_id: int):
         "core/election_audit_log.html",
         {
             "election": election,
-            "number_of_seats": elections_services.election_count_config(election=election)["number_of_seats"],
-            "algorithm": elections_services.election_algorithm(election=election),
+            "number_of_seats": election_count_config(election=election)["number_of_seats"],
+            "algorithm": election_algorithm(election=election),
         },
     )
 

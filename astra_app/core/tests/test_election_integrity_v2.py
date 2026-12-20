@@ -20,14 +20,10 @@ from django.urls import reverse
 
 from core.election_chain import election_genesis_hash
 from core.elections_meek import tally_meek
-from core.elections_services import (
-    ElectionError,
-    build_public_audit_export,
-    build_public_ballots_export,
-    close_election,
-    submit_ballot,
-    tally_election,
-)
+from core.elections_services import ElectionError
+from core.elections_services.ballots import submit_ballot
+from core.elections_services.close_tally import close_election, tally_election
+from core.elections_services.exports import build_public_audit_export, build_public_ballots_export
 from core.elections_timestamping import get_public_payload
 from core.models import (
     AuditLogEntry,
@@ -176,9 +172,9 @@ class CountComesFromTheManifestTests(_StartedElectionCase):
 
         # A later release changes the parameters; a recount must still use the attested ones.
         with (
-            patch("core.elections_services.MEEK_DEFAULT_EPSILON", Decimal("1e-3")),
-            patch("core.elections_services.MEEK_DEFAULT_MAX_ITERATIONS", 7),
-            patch("core.elections_services.MEEK_DEFAULT_TIE_TOLERANCE", Decimal("1e-2")),
+            patch("core.elections_services.manifest.MEEK_DEFAULT_EPSILON", Decimal("1e-3")),
+            patch("core.elections_services.manifest.MEEK_DEFAULT_MAX_ITERATIONS", 7),
+            patch("core.elections_services.manifest.MEEK_DEFAULT_TIE_TOLERANCE", Decimal("1e-2")),
             patch("core.elections_meek.tally_meek", wraps=tally_meek) as spy,
         ):
             result = tally_election(election=Election.objects.get(pk=self.election.pk))
@@ -204,7 +200,7 @@ class CountComesFromTheManifestTests(_StartedElectionCase):
         self._vote()
         close_election(election=self.election)
 
-        with patch("core.elections_services.ELECTION_TALLY_ALGORITHM_VERSION", "3.0"):
+        with patch("core.elections_services.close_tally.ELECTION_TALLY_ALGORITHM_VERSION", "3.0"):
             with self.assertRaisesMessage(ElectionError, "algorithm"):
                 tally_election(election=Election.objects.get(pk=self.election.pk))
 

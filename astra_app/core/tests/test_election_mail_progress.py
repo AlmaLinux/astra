@@ -10,7 +10,7 @@ from django.utils import timezone
 from post_office.models import PRIORITY, Email
 
 from core import mail_runner, mail_runs
-from core.elections_services import election_email_spec
+from core.elections_services.emails import election_email_spec
 from core.freeipa.user import FreeIPAUser
 from core.mail_runner import deliver_one_round, process_mail_runs
 from core.mail_runs import MailRunProgress
@@ -371,7 +371,7 @@ class ElectionReminderProgressApiTests(TestCase):
             patch(
                 "core.mail_runner.send_voting_credential_email", autospec=True, return_value=None
             ) as self.credential_mail_mock,
-            patch("core.elections_services.send_voting_credential_email", self.credential_mail_mock),
+            patch("core.elections_services.emails.send_voting_credential_email", self.credential_mail_mock),
         ):
             response = self.client.post(
                 reverse("api-election-send-mail-credentials", args=[self.election.id]),

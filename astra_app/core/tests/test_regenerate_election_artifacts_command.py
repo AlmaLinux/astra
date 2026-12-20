@@ -12,7 +12,7 @@ from django.core.management import CommandError, call_command
 from django.test import TestCase
 from django.utils import timezone
 
-from core.elections_services import persist_public_ballots_file
+from core.elections_services.exports import persist_public_ballots_file
 from core.models import Ballot, Candidate, Election
 from core.tests.ballot_chain import compute_chain_hash
 from core.tests.utils_test_data import seed_row

@@ -11,8 +11,9 @@ from django.utils import timezone
 from post_office.models import STATUS as PostOfficeStatus
 from post_office.models import Email
 
-from core import elections_services, mail_runs
+from core import mail_runs
 from core import signals as astra_signals
+from core.elections_services import close_tally
 from core.freeipa.user import FreeIPAUser
 from core.mail_runner import process_mail_runs
 from core.membership_notes import CUSTOS
@@ -405,7 +406,7 @@ class OperationsHourlyCommandTests(TestCase):
         )
         output = StringIO()
 
-        with patch("core.elections_services.send_voting_credential_email", autospec=True) as send_mock:
+        with patch("core.elections_services.emails.send_voting_credential_email", autospec=True) as send_mock:
             call_command("election_lifecycle_automation", verbosity=2, stdout=output)
 
         send_mock.assert_not_called()
@@ -450,7 +451,7 @@ class OperationsHourlyCommandTests(TestCase):
 
         for _ in range(2):
             with (
-                patch("core.elections_services.anonymize_election", side_effect=RuntimeError("boom")),
+                patch("core.elections_services.close_tally.anonymize_election", side_effect=RuntimeError("boom")),
                 self.assertLogs("core.management.commands.election_lifecycle_automation", level="ERROR"),
                 self.assertRaises(CommandError),
             ):
@@ -466,7 +467,7 @@ class OperationsHourlyCommandTests(TestCase):
     def test_a_failing_election_does_not_stop_the_others_but_fails_the_command(self) -> None:
         failing = self._due_end_election("Unclosable")
         healthy = self._due_end_election("Closable")
-        real_close = elections_services.close_election
+        real_close = close_tally.close_election
 
         def _close(*, election: Election, **kwargs: object) -> None:
             if election.pk == failing.pk:

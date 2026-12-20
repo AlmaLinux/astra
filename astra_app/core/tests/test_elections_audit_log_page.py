@@ -10,7 +10,8 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
-from core import elections_services
+from core.elections_services.close_tally import tally_election
+from core.elections_services.manifest import ELECTION_TALLY_ALGORITHM_NAME, ELECTION_TALLY_ALGORITHM_VERSION
 from core.freeipa.user import FreeIPAUser
 from core.models import AuditLogEntry, Ballot, Candidate, Election
 from core.permissions import ASTRA_ADD_ELECTION
@@ -109,12 +110,12 @@ class ElectionAuditLogPageTests(TestCase):
         # tally_result is empty until the tally, which used to make the page claim "Unknown" and 1.0.
         html = self._shell(self._closed_election(status=Election.Status.closed))
 
-        self.assertIn(f'data-election-audit-algorithm-name="{elections_services.ELECTION_TALLY_ALGORITHM_NAME}"', html)
+        self.assertIn(f'data-election-audit-algorithm-name="{ELECTION_TALLY_ALGORITHM_NAME}"', html)
         self.assertIn(
-            f'data-election-audit-algorithm-version="{elections_services.ELECTION_TALLY_ALGORITHM_VERSION}"', html
+            f'data-election-audit-algorithm-version="{ELECTION_TALLY_ALGORITHM_VERSION}"', html
         )
         self.assertIn(
-            reverse("election-algorithm-version", args=[elections_services.ELECTION_TALLY_ALGORITHM_VERSION]), html
+            reverse("election-algorithm-version", args=[ELECTION_TALLY_ALGORITHM_VERSION]), html
         )
 
     def test_a_tally_without_a_stored_version_links_the_1_0_page_and_has_no_tie_tolerance(self) -> None:
@@ -164,7 +165,7 @@ class ElectionAuditLogPageTests(TestCase):
             chain_hash=chain_hash,
         )
 
-        elections_services.tally_election(election=election, confirm_without_quorum=True)
+        tally_election(election=election, confirm_without_quorum=True)
         election.refresh_from_db()
         self.assertEqual(election.status, Election.Status.tallied)
 
@@ -411,7 +412,7 @@ class ElectionAuditLogPageTests(TestCase):
             chain_hash=chain_hash,
         )
 
-        elections_services.tally_election(election=election, confirm_without_quorum=True)
+        tally_election(election=election, confirm_without_quorum=True)
         election.refresh_from_db()
         self.assertEqual(election.status, Election.Status.tallied)
 

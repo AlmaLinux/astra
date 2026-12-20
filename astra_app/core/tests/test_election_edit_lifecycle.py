@@ -110,7 +110,7 @@ class ElectionStartLifecycleTests(TestCase):
             patch_freeipa_users(ADMIN_USER, voter_user),
             patch("core.freeipa.user.FreeIPAUser.warm_user_cache"),
             deliver_mail_runs_inline(),
-            patch("core.elections_services.timezone.now", return_value=started_at),
+            patch("core.elections_services.start.timezone.now", return_value=started_at),
             patch(
                 "core.mail_runner.send_voting_credential_email",
                 autospec=True,
@@ -140,7 +140,7 @@ class ElectionStartLifecycleTests(TestCase):
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=ADMIN_USER),
             patch(
-                "core.elections_services.issue_credentials_at_start_transition",
+                "core.elections_services.start.issue_credentials_at_start_transition",
                 side_effect=RuntimeError("credential issue failed"),
             ),
             self.assertRaises(RuntimeError),

@@ -10,8 +10,10 @@ from django.urls import reverse
 from django.utils import timezone
 from post_office.models import EmailTemplate
 
-from core import elections_services
 from core.elections_eligibility import VoteWeightLine
+from core.elections_services import ElectionError
+from core.elections_services.ballots import submit_ballot
+from core.elections_services.manifest import ELECTION_TALLY_ALGORITHM_VERSION
 from core.freeipa.client import clear_freeipa_service_client_cache
 from core.freeipa.user import FreeIPAUser
 from core.models import (
@@ -149,7 +151,7 @@ class ElectionsApiTests(TestCase):
         self.assertEqual(payload["election"]["number_of_seats"], 2)
         self.assertEqual(payload["election"]["quorum"], 25)
         # The Vue links the page of the rules that count this election.
-        self.assertEqual(payload["election"]["algorithm_version"], elections_services.ELECTION_TALLY_ALGORITHM_VERSION)
+        self.assertEqual(payload["election"]["algorithm_version"], ELECTION_TALLY_ALGORITHM_VERSION)
         self.assertFalse(payload["election"]["can_vote"])
         self.assertEqual(payload["election"]["viewer_timezone"], "UTC")
         self.assertNotIn("can_manage_elections", payload["election"])
@@ -810,7 +812,7 @@ class ElectionsApiTests(TestCase):
         self.assertEqual(payload["election"]["name"], "Vote page election")
         self.assertTrue(payload["election"]["can_submit_vote"])
         self.assertEqual(payload["election"]["voter_votes"], 2)
-        self.assertEqual(payload["election"]["algorithm_version"], elections_services.ELECTION_TALLY_ALGORITHM_VERSION)
+        self.assertEqual(payload["election"]["algorithm_version"], ELECTION_TALLY_ALGORITHM_VERSION)
         self.assertNotIn("submit_url", payload["election"])
         self.assertEqual(
             payload["candidates"],
@@ -1147,10 +1149,10 @@ class ElectionsApiTests(TestCase):
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=admin),
-            patch("core.views_elections.lifecycle.elections_services.close_election", side_effect=_close_election),
+            patch("core.views_elections.lifecycle.close_tally.close_election", side_effect=_close_election),
             patch(
-                "core.views_elections.lifecycle.elections_services.tally_election",
-                side_effect=elections_services.ElectionError("tally exploded"),
+                "core.views_elections.lifecycle.close_tally.tally_election",
+                side_effect=ElectionError("tally exploded"),
             ),
         ):
             response = self.client.post(
@@ -1192,7 +1194,7 @@ class ElectionsApiTests(TestCase):
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=admin),
-            patch("core.views_elections.lifecycle.elections_services.tally_election", side_effect=_tally_election),
+            patch("core.views_elections.lifecycle.close_tally.tally_election", side_effect=_tally_election),
         ):
             response = self.client.post(
                 reverse("api-election-tally", args=[election.id]),
@@ -1374,7 +1376,7 @@ class ElectionsApiTests(TestCase):
         with (
             patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
             patch(
-                "core.views_elections.lifecycle.elections_services.send_voting_credential_email",
+                "core.views_elections.lifecycle.emails.send_voting_credential_email",
                 autospec=True,
                 return_value=None,
             ) as send_mock,
@@ -1555,7 +1557,7 @@ class ElectionsApiTests(TestCase):
         candidate = Candidate.objects.filter(election=election, freeipa_username="candidate").first() or seed_row(
             Candidate, election=election, freeipa_username="candidate", nominated_by="nominator"
         )
-        elections_services.submit_ballot(
+        submit_ballot(
             election=election,
             credential_public_id=credential_public_id,
             ranking=[candidate.id],
@@ -1765,7 +1767,7 @@ class ElectionsApiTests(TestCase):
         with (
             patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user),
             patch(
-                "core.views_elections.lifecycle.elections_services.send_voting_credential_email",
+                "core.views_elections.lifecycle.emails.send_voting_credential_email",
                 autospec=True,
                 return_value=None,
             ) as send_mock,

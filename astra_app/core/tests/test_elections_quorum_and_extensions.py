@@ -8,7 +8,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from core.elections_services import election_quorum_status, submit_ballot
+from core.elections_services.ballots import election_quorum_status, submit_ballot
 from core.freeipa.user import FreeIPAUser
 from core.models import (
     AuditLogEntry,
@@ -221,11 +221,11 @@ class ElectionQuorumAuditTests(TestCase):
         callbacks = []
         with (
             patch(
-                "core.elections_services.election_quorum_status",
+                "core.elections_services.ballots.election_quorum_status",
                 side_effect=AssertionError("quorum evaluation must be deferred"),
             ),
             patch(
-                "core.elections_services.transaction.on_commit",
+                "core.elections_services.ballots.transaction.on_commit",
                 side_effect=lambda callback: callbacks.append(callback),
             ),
         ):
@@ -276,7 +276,7 @@ class ElectionQuorumStatusTests(TestCase):
         )
 
         with patch(
-            "core.elections_services.eligible_voters_from_memberships",
+            "core.elections_services.ballots.eligible_voters_from_memberships",
             return_value=[SimpleNamespace(username="eligible", weight=3)],
         ):
             status = election_quorum_status(election=election)

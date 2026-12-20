@@ -15,13 +15,10 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from post_office.models import Email
 
-from core.elections_services import (
-    close_election,
-    extend_election_end_datetime,
-    record_chain_head_checkpoints,
-    resolve_election_email_recipients,
-    submit_ballot,
-)
+from core.elections_services.ballots import submit_ballot
+from core.elections_services.chain import record_chain_head_checkpoints
+from core.elections_services.close_tally import close_election, extend_election_end_datetime
+from core.elections_services.emails import resolve_election_email_recipients
 from core.mail_runner import process_mail_runs
 from core.models import (
     AuditLogEntry,

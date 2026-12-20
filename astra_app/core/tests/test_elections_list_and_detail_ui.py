@@ -8,7 +8,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from core import elections_services
+from core.elections_services import ElectionError
 from core.freeipa.user import FreeIPAUser
 from core.models import (
     AuditLogEntry,
@@ -1182,8 +1182,8 @@ class ElectionDetailConcludeElectionTests(TestCase):
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=admin),
             patch(
-                "core.views_elections.lifecycle.elections_services.close_election",
-                side_effect=elections_services.ElectionError("close exploded"),
+                "core.views_elections.lifecycle.close_tally.close_election",
+                side_effect=ElectionError("close exploded"),
             ),
         ):
             error_response = self.client.post(

@@ -12,12 +12,8 @@ from core.elections_eligibility import (
     eligible_voters_from_memberships,
     vote_weight_breakdown_for_username,
 )
-from core.elections_services import (
-    close_election,
-    issue_credentials_at_start_transition,
-    submit_ballot,
-    tally_election,
-)
+from core.elections_services.ballots import issue_credentials_at_start_transition, submit_ballot
+from core.elections_services.close_tally import close_election, tally_election
 from core.freeipa.user import FreeIPAUser
 from core.models import (
     Ballot,
