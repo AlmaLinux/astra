@@ -15,6 +15,12 @@ from core.tests.utils_test_data import (
     patch_freeipa_users,
     request_with_session,
 )
+from core.views_settings.email_validation import (
+    settings_email_validate,
+    settings_email_validate_api,
+    settings_email_validate_detail_api,
+)
+from core.views_settings.profile import settings_emails_api
 
 
 class EmailChangeValidationFlowTests(TestCase):
@@ -29,7 +35,7 @@ class EmailChangeValidationFlowTests(TestCase):
         cache.clear()
         self.factory = RequestFactory()
         self._agreements_enabled_patcher = patch(
-            "core.views_settings.has_enabled_agreements",
+            "core.views_settings.shell.has_enabled_agreements",
             autospec=True,
             return_value=False,
         )
@@ -40,7 +46,6 @@ class EmailChangeValidationFlowTests(TestCase):
         return SimpleNamespace(is_authenticated=True, get_username=lambda: username)
 
     def _post_new_email(self, *, username: str, address: str):
-        from core import views_settings
 
         fu = FreeIPAUser(
             username,
@@ -57,7 +62,7 @@ class EmailChangeValidationFlowTests(TestCase):
         request_with_session(request)
         request.user = self._auth_user(username)
         with patch_freeipa_users(fu):
-            return views_settings.settings_emails_api(request)
+            return settings_emails_api(request)
 
     @override_settings(SECRET_KEY="test-secret", AUTH_RATE_LIMIT_VALIDATION_MAIL_LIMIT=2)
     def test_repeated_email_change_requests_are_limited_per_user(self):
@@ -65,14 +70,14 @@ class EmailChangeValidationFlowTests(TestCase):
         for addresses in (["new@example.org"] * 3, [f"new{i}@example.org" for i in range(3)]):
             with self.subTest(addresses=addresses):
                 RateLimitCounter.objects.all().delete()
-                with patch("core.views_settings.queue_templated_email", autospec=True) as send_mock:
+                with patch("core.views_settings.email_validation.queue_templated_email", autospec=True) as send_mock:
                     statuses = [self._post_new_email(username="alice", address=a).status_code for a in addresses]
                 self.assertEqual(statuses, [200, 200, 429])
                 self.assertEqual(send_mock.call_count, 2)
 
     @override_settings(SECRET_KEY="test-secret", AUTH_RATE_LIMIT_VALIDATION_MAIL_LIMIT=2)
     def test_one_address_is_limited_across_users(self):
-        with patch("core.views_settings.queue_templated_email", autospec=True) as send_mock:
+        with patch("core.views_settings.email_validation.queue_templated_email", autospec=True) as send_mock:
             statuses = [
                 self._post_new_email(username=username, address=address).status_code
                 for username, address in (
@@ -91,7 +96,6 @@ class EmailChangeValidationFlowTests(TestCase):
 
     @override_settings(SECRET_KEY="test-secret", EMAIL_VALIDATION_TOKEN_TTL_SECONDS=3600)
     def test_settings_emails_post_sends_validation_email_and_defers_update(self):
-        from core import views_settings
 
         fu = FreeIPAUser(
             "alice",
@@ -114,17 +118,17 @@ class EmailChangeValidationFlowTests(TestCase):
         request.user = self._auth_user("alice")
 
         with patch_freeipa_users(fu):
-            with patch("core.views_settings._update_user_attrs", autospec=True) as update_mock:
-                with patch("core.views_settings.user_email_context", autospec=True, return_value={
+            with patch("core.views_settings.profile._update_user_attrs", autospec=True) as update_mock:
+                with patch("core.views_settings.email_validation.user_email_context", autospec=True, return_value={
                     "username": "alice",
                     "first_name": "Alice",
                     "last_name": "User",
                     "full_name": "Alice User",
                     "email": "old@example.org",
                 }):
-                    with patch("core.views_settings.queue_templated_email", autospec=True) as send_mock:
+                    with patch("core.views_settings.email_validation.queue_templated_email", autospec=True) as send_mock:
                         update_mock.return_value = ([], True)
-                        resp = views_settings.settings_emails_api(request)
+                        resp = settings_emails_api(request)
 
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(
@@ -148,7 +152,6 @@ class EmailChangeValidationFlowTests(TestCase):
 
     @override_settings(SECRET_KEY="test-secret", EMAIL_VALIDATION_TOKEN_TTL_SECONDS=3600)
     def test_settings_emails_reuses_verified_mail_for_bugzilla_without_new_validation(self):
-        from core import views_settings
 
         # User has a verified primary email already.
         fu = FreeIPAUser(
@@ -171,17 +174,17 @@ class EmailChangeValidationFlowTests(TestCase):
         request.user = self._auth_user("alice")
 
         with patch_freeipa_users(fu):
-            with patch("core.views_settings._update_user_attrs", autospec=True) as update_mock:
-                with patch("core.views_settings.user_email_context", autospec=True, return_value={
+            with patch("core.views_settings.profile._update_user_attrs", autospec=True) as update_mock:
+                with patch("core.views_settings.email_validation.user_email_context", autospec=True, return_value={
                     "username": "alice",
                     "first_name": "Alice",
                     "last_name": "User",
                     "full_name": "Alice User",
                     "email": "verified@example.org",
                 }):
-                    with patch("core.views_settings.queue_templated_email", autospec=True) as send_mock:
+                    with patch("core.views_settings.email_validation.queue_templated_email", autospec=True) as send_mock:
                         update_mock.return_value = ([], True)
-                        resp = views_settings.settings_emails_api(request)
+                        resp = settings_emails_api(request)
 
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(
@@ -193,7 +196,6 @@ class EmailChangeValidationFlowTests(TestCase):
 
     @override_settings(SECRET_KEY="test-secret", EMAIL_VALIDATION_TOKEN_TTL_SECONDS=3600)
     def test_settings_emails_reuses_verified_bugzilla_for_mail_without_new_validation(self):
-        from core import views_settings
 
         # User has a verified Bugzilla email already.
         fu = FreeIPAUser(
@@ -219,17 +221,17 @@ class EmailChangeValidationFlowTests(TestCase):
         request.user = self._auth_user("alice")
 
         with patch_freeipa_users(fu):
-            with patch("core.views_settings._update_user_attrs", autospec=True) as update_mock:
-                with patch("core.views_settings.user_email_context", autospec=True, return_value={
+            with patch("core.views_settings.profile._update_user_attrs", autospec=True) as update_mock:
+                with patch("core.views_settings.email_validation.user_email_context", autospec=True, return_value={
                     "username": "alice",
                     "first_name": "Alice",
                     "last_name": "User",
                     "full_name": "Alice User",
                     "email": "verified@example.org",
                 }):
-                    with patch("core.views_settings.queue_templated_email", autospec=True) as send_mock:
+                    with patch("core.views_settings.email_validation.queue_templated_email", autospec=True) as send_mock:
                         update_mock.return_value = ([], True)
-                        resp = views_settings.settings_emails_api(request)
+                        resp = settings_emails_api(request)
 
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(
@@ -241,7 +243,6 @@ class EmailChangeValidationFlowTests(TestCase):
 
     @override_settings(SECRET_KEY="test-secret", EMAIL_VALIDATION_TOKEN_TTL_SECONDS=3600)
     def test_settings_email_validate_get_and_post_applies_change(self):
-        from core import views_settings
         from core.tokens import make_settings_email_validation_token
 
         token = make_settings_email_validation_token(
@@ -264,7 +265,7 @@ class EmailChangeValidationFlowTests(TestCase):
             "core.freeipa.user.FreeIPAUser.get",
             side_effect=AssertionError("the page shell must not load the FreeIPA user"),
         ):
-            resp_get = views_settings.settings_email_validate(request_get)
+            resp_get = settings_email_validate(request_get)
 
         self.assertEqual(resp_get.status_code, 200)
         html = resp_get.content.decode("utf-8")
@@ -287,7 +288,7 @@ class EmailChangeValidationFlowTests(TestCase):
             patch_freeipa_users(fu),
             patch("core.views_utils.has_enabled_agreements", autospec=True, return_value=False),
         ):
-            resp_detail = views_settings.settings_email_validate_detail_api(request_detail)
+            resp_detail = settings_email_validate_detail_api(request_detail)
 
         self.assertEqual(resp_detail.status_code, 200)
         self.assertEqual(
@@ -303,8 +304,8 @@ class EmailChangeValidationFlowTests(TestCase):
         request_page_post = self.factory.post(f"/settings/emails/validate/?token={token}")
         request_with_session(request_page_post)
         request_page_post.user = self._auth_user("alice")
-        with patch("core.views_settings._update_user_attrs", autospec=True) as page_update_mock:
-            resp_page_post = views_settings.settings_email_validate(request_page_post)
+        with patch("core.views_settings.email_validation._update_user_attrs", autospec=True) as page_update_mock:
+            resp_page_post = settings_email_validate(request_page_post)
         self.assertEqual(resp_page_post.status_code, 405)
         page_update_mock.assert_not_called()
 
@@ -312,8 +313,8 @@ class EmailChangeValidationFlowTests(TestCase):
         request_post.user = self._auth_user("alice")
 
         with patch_freeipa_users(fu):
-            with patch("core.views_settings._update_user_attrs", autospec=True) as update_mock:
-                resp_post = views_settings.settings_email_validate_api(request_post)
+            with patch("core.views_settings.email_validation._update_user_attrs", autospec=True) as update_mock:
+                resp_post = settings_email_validate_api(request_post)
 
         self.assertEqual(resp_post.status_code, 200)
         self.assertEqual(json.loads(resp_post.content), {"ok": True})
@@ -323,7 +324,6 @@ class EmailChangeValidationFlowTests(TestCase):
 
     @override_settings(SECRET_KEY="test-secret", EMAIL_VALIDATION_TOKEN_TTL_SECONDS=3600)
     def test_settings_email_validate_api_applies_bugzilla_email_via_setattr(self) -> None:
-        from core import views_settings
         from core.tokens import make_settings_email_validation_token
 
         token = make_settings_email_validation_token(
@@ -340,16 +340,15 @@ class EmailChangeValidationFlowTests(TestCase):
 
         with (
             patch_freeipa_users(fu),
-            patch("core.views_settings._update_user_attrs", autospec=True) as update_mock,
+            patch("core.views_settings.email_validation._update_user_attrs", autospec=True) as update_mock,
         ):
-            response = views_settings.settings_email_validate_api(request)
+            response = settings_email_validate_api(request)
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(update_mock.call_args.kwargs["setattrs"], ["fasRHBZEmail=new-bz@example.org"])
 
     @override_settings(SECRET_KEY="test-secret", EMAIL_VALIDATION_TOKEN_TTL_SECONDS=3600)
     def test_settings_email_validate_rejects_reused_token_before_second_freeipa_update(self) -> None:
-        from core import views_settings
         from core.tokens import make_settings_email_validation_token
 
         token = make_settings_email_validation_token(
@@ -369,10 +368,10 @@ class EmailChangeValidationFlowTests(TestCase):
 
         with (
             patch_freeipa_users(fu),
-            patch("core.views_settings._update_user_attrs", autospec=True) as update_mock,
+            patch("core.views_settings.email_validation._update_user_attrs", autospec=True) as update_mock,
         ):
-            first_response = views_settings.settings_email_validate_api(first_request)
-            second_response = views_settings.settings_email_validate_api(second_request)
+            first_response = settings_email_validate_api(first_request)
+            second_response = settings_email_validate_api(second_request)
 
         self.assertEqual(first_response.status_code, 200)
         self.assertEqual(second_response.status_code, 400)
@@ -387,7 +386,6 @@ class EmailChangeValidationFlowTests(TestCase):
 
     @override_settings(SECRET_KEY="test-secret", EMAIL_VALIDATION_TOKEN_TTL_SECONDS=3600)
     def test_settings_email_validate_api_rejects_missing_and_tampered_tokens(self) -> None:
-        from core import views_settings
         from core.tokens import make_settings_email_validation_token
 
         token = make_settings_email_validation_token(
@@ -401,27 +399,25 @@ class EmailChangeValidationFlowTests(TestCase):
             with self.subTest(error=error):
                 request = self.factory.post(reverse("api-settings-email-validate"), data=data)
                 request.user = self._auth_user("alice")
-                with patch("core.views_settings._update_user_attrs", autospec=True) as update_mock:
-                    response = views_settings.settings_email_validate_api(request)
+                with patch("core.views_settings.email_validation._update_user_attrs", autospec=True) as update_mock:
+                    response = settings_email_validate_api(request)
 
                 self.assertEqual(response.status_code, 400)
                 self.assertEqual(json.loads(response.content), {"ok": False, "error": error})
                 update_mock.assert_not_called()
 
     def test_settings_email_validate_api_rejects_non_post(self) -> None:
-        from core import views_settings
 
         request = self.factory.get(reverse("api-settings-email-validate"))
         request.user = self._auth_user("alice")
 
-        response = views_settings.settings_email_validate_api(request)
+        response = settings_email_validate_api(request)
 
         self.assertEqual(response.status_code, 405)
         self.assertEqual(json.loads(response.content), {"ok": False, "error": "Method not allowed."})
 
     @override_settings(SECRET_KEY="test-secret", EMAIL_VALIDATION_TOKEN_TTL_SECONDS=3600)
     def test_settings_email_validate_detail_api_returns_data_only_payload(self):
-        from core import views_settings
         from core.tokens import make_settings_email_validation_token
 
         token = make_settings_email_validation_token(
@@ -439,7 +435,7 @@ class EmailChangeValidationFlowTests(TestCase):
         )
 
         with patch_freeipa_users(fu):
-            response = views_settings.settings_email_validate_detail_api(request)
+            response = settings_email_validate_detail_api(request)
 
         self.assertEqual(response.status_code, 200)
         payload = json.loads(response.content)
@@ -448,7 +444,6 @@ class EmailChangeValidationFlowTests(TestCase):
 
     @override_settings(SECRET_KEY="test-secret", EMAIL_VALIDATION_TOKEN_TTL_SECONDS=3600)
     def test_settings_email_validate_detail_api_rejects_bad_tokens_and_freeipa_outage(self) -> None:
-        from core import views_settings
         from core.tokens import make_settings_email_validation_token
 
         token = make_settings_email_validation_token(
@@ -465,20 +460,19 @@ class EmailChangeValidationFlowTests(TestCase):
                 request.user = self._auth_user("alice")
                 # No FreeIPA user is found for anyone.
                 with patch_freeipa_users():
-                    response = views_settings.settings_email_validate_detail_api(request)
+                    response = settings_email_validate_detail_api(request)
 
                 self.assertEqual(response.status_code, status)
                 self.assertEqual(json.loads(response.content), {"ok": False, "error": error})
 
     @override_settings(SECRET_KEY="test-secret", EMAIL_VALIDATION_TOKEN_TTL_SECONDS=3600)
     def test_settings_email_validate_page_renders_shell_for_invalid_token(self) -> None:
-        from core import views_settings
 
         request = self.factory.get("/settings/emails/validate/?token=not-a-token")
         request_with_session(request)
         request.user = self._auth_user("alice")
 
-        response = views_settings.settings_email_validate(request)
+        response = settings_email_validate(request)
 
         # The Vue reports the token problem it gets from the detail API.
         self.assertEqual(response.status_code, 200)
@@ -486,7 +480,6 @@ class EmailChangeValidationFlowTests(TestCase):
 
     @override_settings(SECRET_KEY="test-secret", EMAIL_VALIDATION_TOKEN_TTL_SECONDS=3600)
     def test_settings_email_validate_rejects_wrong_user(self):
-        from core import views_settings
         from core.tokens import make_settings_email_validation_token
 
         token = make_settings_email_validation_token(
@@ -495,7 +488,7 @@ class EmailChangeValidationFlowTests(TestCase):
 
         detail_request = self.factory.get(reverse("api-settings-email-validate-detail"), data={"token": token})
         detail_request.user = self._auth_user("alice")
-        detail_response = views_settings.settings_email_validate_detail_api(detail_request)
+        detail_response = settings_email_validate_detail_api(detail_request)
         self.assertEqual(detail_response.status_code, 403)
         self.assertEqual(
             json.loads(detail_response.content),
@@ -504,8 +497,8 @@ class EmailChangeValidationFlowTests(TestCase):
 
         api_request = self.factory.post(reverse("api-settings-email-validate"), data={"token": token})
         api_request.user = self._auth_user("alice")
-        with patch("core.views_settings._update_user_attrs", autospec=True) as update_mock:
-            api_response = views_settings.settings_email_validate_api(api_request)
+        with patch("core.views_settings.email_validation._update_user_attrs", autospec=True) as update_mock:
+            api_response = settings_email_validate_api(api_request)
 
         self.assertEqual(api_response.status_code, 403)
         self.assertEqual(

@@ -13,13 +13,21 @@ from django.urls import reverse
 from post_office.models import EmailTemplate
 from python_freeipa import exceptions
 
-from core import views_settings
 from core.freeipa.user import FreeIPAUser
 from core.models import IPAUser
 from core.templated_email import configured_email_template_names
 from core.tests.test_views_selfservice_otp import FREEIPA_TEST_SETTINGS, _SettingsRequestMixin
 from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 from core.tokens import make_settings_email_validation_token
+from core.views_settings.email_validation import settings_email_validate_api
+from core.views_settings.otp import (
+    settings_otp_confirm_api,
+    settings_otp_delete_api,
+    settings_otp_disable_api,
+    settings_otp_enable_api,
+)
+from core.views_settings.password import settings_password_api
+from core.views_settings.profile import settings_emails_api, settings_keys_api
 
 
 def _alice(mail: str = "alice@example.org") -> FreeIPAUser:
@@ -65,7 +73,7 @@ class SettingsChangeNoticeTests(_SettingsRequestMixin, TestCase):
     def setUp(self) -> None:
         super().setUp()
         cache.clear()
-        patcher = patch("core.views_settings.has_enabled_agreements", autospec=True, return_value=False)
+        patcher = patch("core.views_settings.shell.has_enabled_agreements", autospec=True, return_value=False)
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -78,9 +86,9 @@ class SettingsChangeNoticeTests(_SettingsRequestMixin, TestCase):
         with (
             _captured_notices() as queued,
             patch_freeipa_users(fu),
-            patch("core.views_settings._update_user_attrs", autospec=True, return_value=([], True)),
+            patch("core.views_settings._helpers._update_user_attrs", autospec=True, return_value=([], True)),
         ):
-            response = views_settings.settings_keys_api(self._keys_request("ssh-ed25519 AAAA alice@example"))
+            response = settings_keys_api(self._keys_request("ssh-ed25519 AAAA alice@example"))
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(_recipients(queued), ["alice@example.org"])
@@ -91,11 +99,11 @@ class SettingsChangeNoticeTests(_SettingsRequestMixin, TestCase):
     def test_unchanged_or_failed_key_save_sends_no_notice(self) -> None:
         fu = _alice_with({"fasstatusnote": ["US"], "ipasshpubkey": ["ssh-ed25519 AAAA alice@example"]})
         for name, update in (
-            ("unchanged", patch("core.views_settings._update_user_attrs", autospec=True, return_value=([], False))),
-            ("failed", patch("core.views_settings._update_user_attrs", autospec=True, side_effect=RuntimeError("boom"))),
+            ("unchanged", patch("core.views_settings._helpers._update_user_attrs", autospec=True, return_value=([], False))),
+            ("failed", patch("core.views_settings._helpers._update_user_attrs", autospec=True, side_effect=RuntimeError("boom"))),
         ):
             with self.subTest(name), _captured_notices() as queued, update, patch_freeipa_users(fu):
-                views_settings.settings_keys_api(self._keys_request("ssh-ed25519 BBBB other@example"))
+                settings_keys_api(self._keys_request("ssh-ed25519 BBBB other@example"))
 
             queued.assert_not_called()
 
@@ -105,10 +113,10 @@ class SettingsChangeNoticeTests(_SettingsRequestMixin, TestCase):
         with (
             _captured_notices() as queued,
             patch_freeipa_users(fu),
-            patch("core.views_settings._update_user_attrs", autospec=True, return_value=([], True)),
+            patch("core.views_settings._helpers._update_user_attrs", autospec=True, return_value=([], True)),
         ):
             queued.side_effect = EmailTemplate.DoesNotExist("gone")
-            response = views_settings.settings_keys_api(self._keys_request("ssh-ed25519 AAAA alice@example"))
+            response = settings_keys_api(self._keys_request("ssh-ed25519 AAAA alice@example"))
 
         self.assertEqual(response.status_code, 200)
 
@@ -120,10 +128,10 @@ class SettingsChangeNoticeTests(_SettingsRequestMixin, TestCase):
                 with (
                     _captured_notices() as queued,
                     patch_freeipa_users(fu),
-                    patch("core.views_settings.build_freeipa_client", autospec=True) as build,
+                    patch("core.views_settings.password.build_freeipa_client", autospec=True) as build,
                 ):
                     build.return_value.change_password.side_effect = error
-                    views_settings.settings_password_api(self._post(data))
+                    settings_password_api(self._post(data))
 
                 self.assertEqual(_recipients(queued), ["alice@example.org"] if expect_notice else [])
 
@@ -135,31 +143,31 @@ class SettingsChangeNoticeTests(_SettingsRequestMixin, TestCase):
         with (
             _captured_notices() as queued,
             patch_freeipa_users(fu),
-            patch("core.views_settings.FreeIPAUser.get_client", autospec=True),
+            patch("core.freeipa.user.FreeIPAUser.get_client", autospec=True),
             override_settings(OTP_ENROLMENT_MAX_AGE_SECONDS=600),
         ):
-            response = views_settings.settings_otp_confirm_api(request)
+            response = settings_otp_confirm_api(request)
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(_recipients(queued), ["alice@example.org"])
         self.assertIn("OTP token was added", queued.call_args.kwargs["context"]["change"])
 
         for view in (
-            views_settings.settings_otp_enable_api,
-            views_settings.settings_otp_disable_api,
-            views_settings.settings_otp_delete_api,
+            settings_otp_enable_api,
+            settings_otp_disable_api,
+            settings_otp_delete_api,
         ):
             with self.subTest(view=view.__name__):
                 with (
                     _captured_notices() as queued,
                     patch_freeipa_users(fu),
-                    patch("core.views_settings.FreeIPAUser.get_client", autospec=True) as get_client,
+                    patch("core.freeipa.user.FreeIPAUser.get_client", autospec=True) as get_client,
                     patch(
-                        "core.views_settings.FreeIPAUser.otp_tokens",
+                        "core.freeipa.user.FreeIPAUser.otp_tokens",
                         autospec=True,
                         return_value=[{"ipatokenuniqueid": ["t1"]}, {"ipatokenuniqueid": ["t2"]}],
                     ),
-                    patch("core.views_settings.get_freeipa_client", autospec=True),
+                    patch("core.views_settings._helpers.get_freeipa_client", autospec=True),
                 ):
                     response = view(self._post({"token": "t1", "password": "pw"}))
 
@@ -171,10 +179,10 @@ class SettingsChangeNoticeTests(_SettingsRequestMixin, TestCase):
         with (
             _captured_notices() as queued,
             patch_freeipa_users(fu),
-            patch("core.views_settings.FreeIPAUser.otp_tokens", autospec=True, return_value=[{"ipatokenuniqueid": ["t1"]}]),
-            patch("core.views_settings.get_freeipa_client", autospec=True, side_effect=exceptions.Unauthorized("no", 401)),
+            patch("core.freeipa.user.FreeIPAUser.otp_tokens", autospec=True, return_value=[{"ipatokenuniqueid": ["t1"]}]),
+            patch("core.views_settings._helpers.get_freeipa_client", autospec=True, side_effect=exceptions.Unauthorized("no", 401)),
         ):
-            response = views_settings.settings_otp_delete_api(self._post({"token": "t1", "password": "wrong"}))
+            response = settings_otp_delete_api(self._post({"token": "t1", "password": "wrong"}))
 
         self.assertEqual(response.status_code, 400)
         queued.assert_not_called()
@@ -185,7 +193,7 @@ class EmailChangeNoticeTests(_SettingsRequestMixin, TestCase):
     def setUp(self) -> None:
         super().setUp()
         cache.clear()
-        patcher = patch("core.views_settings.has_enabled_agreements", autospec=True, return_value=False)
+        patcher = patch("core.views_settings.shell.has_enabled_agreements", autospec=True, return_value=False)
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -197,9 +205,9 @@ class EmailChangeNoticeTests(_SettingsRequestMixin, TestCase):
             # FreeIPA's cache may still answer with the old address right after the update.
             _captured_notices(old_mail) as queued,
             patch_freeipa_users(fu),
-            patch("core.views_settings._update_user_attrs", autospec=True, return_value=([], True)),
+            patch("core.views_settings.email_validation._update_user_attrs", autospec=True, return_value=([], True)),
         ):
-            response = views_settings.settings_email_validate_api(request)
+            response = settings_email_validate_api(request)
         return response.status_code, queued
 
     def test_applying_a_primary_email_validation_notifies_both_old_and_new_addresses(self) -> None:
@@ -225,9 +233,9 @@ class EmailChangeNoticeTests(_SettingsRequestMixin, TestCase):
         with (
             _captured_notices("old@example.org") as queued,
             patch_freeipa_users(fu),
-            patch("core.views_settings._update_user_attrs", autospec=True, return_value=([], True)),
+            patch("core.views_settings.profile._update_user_attrs", autospec=True, return_value=([], True)),
         ):
-            response = views_settings.settings_emails_api(request)
+            response = settings_emails_api(request)
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(_recipients(queued), ["bz@example.org", "old@example.org"])
@@ -239,9 +247,9 @@ class EmailChangeNoticeTests(_SettingsRequestMixin, TestCase):
         with (
             _captured_notices("old@example.org") as queued,
             patch_freeipa_users(fu),
-            patch("core.views_settings._send_email_validation_email", autospec=True),
+            patch("core.views_settings.profile._send_email_validation_email", autospec=True),
         ):
-            response = views_settings.settings_emails_api(request)
+            response = settings_emails_api(request)
 
         self.assertEqual(response.status_code, 200)
         queued.assert_not_called()

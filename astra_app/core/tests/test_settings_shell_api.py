@@ -28,8 +28,8 @@ class SettingsShellApiTests(TestCase):
 
         with (
             patch_freeipa_users(self._fake_user()),
-            patch("core.views_settings.has_enabled_agreements", autospec=True, return_value=False),
-            patch("core.views_settings.FreeIPAUser.otp_tokens", autospec=True, return_value=[]),
+            patch("core.views_settings.shell.has_enabled_agreements", autospec=True, return_value=False),
+            patch("core.freeipa.user.FreeIPAUser.otp_tokens", autospec=True, return_value=[]),
         ):
             page_response = self.client.get(f'{reverse("settings")}?tab=security')
             api_response = self.client.get(f'{reverse("api-settings-detail")}?tab=security')
@@ -85,7 +85,7 @@ class SettingsShellApiTests(TestCase):
 
         with (
             patch_freeipa_users(self._fake_user()),
-            patch("core.views_settings.has_enabled_agreements", autospec=True, return_value=False),
+            patch("core.views_settings.shell.has_enabled_agreements", autospec=True, return_value=False),
         ):
             response = self.client.get(f'{reverse("api-settings-detail")}?tab=profile')
 
@@ -106,7 +106,7 @@ class SettingsShellApiTests(TestCase):
                 self.subTest(providers=providers),
                 override_settings(AVATAR_PROVIDERS=providers),
                 patch_freeipa_users(self._fake_user()),
-                patch("core.views_settings.has_enabled_agreements", autospec=True, return_value=False),
+                patch("core.views_settings.shell.has_enabled_agreements", autospec=True, return_value=False),
             ):
                 response = self.client.get(f'{reverse("api-settings-detail")}?tab=profile')
 
@@ -126,7 +126,7 @@ class SettingsShellApiTests(TestCase):
         with (
             override_settings(AVATAR_PROVIDERS=("core.avatar_providers.PublicUsersGravatarAvatarProvider",)),
             patch_freeipa_users(fake_user),
-            patch("core.views_settings.has_enabled_agreements", autospec=True, return_value=False),
+            patch("core.views_settings.shell.has_enabled_agreements", autospec=True, return_value=False),
         ):
             response = self.client.get(f'{reverse("api-settings-detail")}?tab=profile')
 
@@ -147,9 +147,9 @@ class SettingsShellApiTests(TestCase):
 
         with (
             patch_freeipa_users(self._fake_user()),
-            patch("core.views_settings.has_enabled_agreements", autospec=True, return_value=False),
-            patch("core.views_settings.FreeIPAUser.otp_tokens", autospec=True, return_value=[]),
-            patch("core.views_settings.render", autospec=True, side_effect=AssertionError("render should not be called")),
+            patch("core.views_settings.shell.has_enabled_agreements", autospec=True, return_value=False),
+            patch("core.freeipa.user.FreeIPAUser.otp_tokens", autospec=True, return_value=[]),
+            patch("core.views_settings.shell.render", autospec=True, side_effect=AssertionError("render should not be called")),
         ):
             response = self.client.get(f'{reverse("api-settings-detail")}?tab=security')
 
@@ -169,8 +169,8 @@ class SettingsShellApiTests(TestCase):
 
         with (
             patch_freeipa_users(self._fake_user()),
-            patch("core.views_settings.has_enabled_agreements", autospec=True, return_value=False),
-            patch("core.views_settings.FreeIPAUser.otp_tokens", autospec=True, return_value=raw_tokens) as otp_tokens,
+            patch("core.views_settings.shell.has_enabled_agreements", autospec=True, return_value=False),
+            patch("core.freeipa.user.FreeIPAUser.otp_tokens", autospec=True, return_value=raw_tokens) as otp_tokens,
         ):
             response = self.client.get(f'{reverse("api-settings-detail")}?tab=security')
 
@@ -193,9 +193,9 @@ class SettingsShellApiTests(TestCase):
 
         with (
             patch_freeipa_users(self._fake_user()),
-            patch("core.views_settings.has_enabled_agreements", autospec=True, return_value=False),
+            patch("core.views_settings.shell.has_enabled_agreements", autospec=True, return_value=False),
             patch(
-                "core.views_settings.FreeIPAUser.otp_tokens", autospec=True, side_effect=RuntimeError("otp api down")
+                "core.freeipa.user.FreeIPAUser.otp_tokens", autospec=True, side_effect=RuntimeError("otp api down")
             ),
             self.assertLogs("core.views_settings", "WARNING"),
         ):
@@ -211,8 +211,8 @@ class SettingsShellApiTests(TestCase):
 
         with (
             patch_freeipa_users(self._fake_user()),
-            patch("core.views_settings.has_enabled_agreements", autospec=True, return_value=True),
-            patch("core.views_settings.list_agreements_for_user", autospec=True, side_effect=RuntimeError("down")),
+            patch("core.views_settings.shell.has_enabled_agreements", autospec=True, return_value=True),
+            patch("core.views_settings.shell.list_agreements_for_user", autospec=True, side_effect=RuntimeError("down")),
             self.assertLogs("core.views_settings", "WARNING"),
         ):
             response = self.client.get(f'{reverse("api-settings-detail")}?tab=profile')
@@ -225,8 +225,8 @@ class SettingsShellApiTests(TestCase):
 
         with (
             patch_freeipa_users(self._fake_user()),
-            patch("core.views_settings.has_enabled_agreements", autospec=True, return_value=True),
-            patch("core.views_settings.list_agreements_for_user", autospec=True, return_value=[]),
+            patch("core.views_settings.shell.has_enabled_agreements", autospec=True, return_value=True),
+            patch("core.views_settings.shell.list_agreements_for_user", autospec=True, return_value=[]),
         ):
             response = self.client.get(f'{reverse("api-settings-detail")}?tab=agreements&agreement=missing')
 

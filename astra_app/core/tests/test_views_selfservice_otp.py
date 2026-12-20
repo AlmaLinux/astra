@@ -11,11 +11,18 @@ from django.http import HttpResponse
 from django.test import RequestFactory, TestCase, override_settings
 from python_freeipa import exceptions
 
-from core import views_settings
 from core.forms_security import make_otp_field
 from core.forms_selfservice import OTPAddForm, PasswordChangeFreeIPAForm
 from core.tests.utils_test_data import request_with_session
-from core.views_settings import OTP_KEY_LENGTH
+from core.views_settings.otp import (
+    OTP_KEY_LENGTH,
+    settings_otp_add_api,
+    settings_otp_confirm_api,
+    settings_otp_delete_api,
+    settings_otp_disable_api,
+    settings_otp_enable_api,
+    settings_otp_rename_api,
+)
 
 COUNTRY_REQUIRED_MESSAGE = (
     "A valid country code is required before you can change settings. Please set it on the Profile tab."
@@ -62,7 +69,7 @@ class SettingsOTPViewTests(_SettingsRequestMixin, TestCase):
         super().setUp()
         cache.clear()
         self._agreements_enabled_patcher = patch(
-            "core.views_settings.has_enabled_agreements",
+            "core.views_settings.shell.has_enabled_agreements",
             autospec=True,
             return_value=False,
         )
@@ -74,10 +81,10 @@ class SettingsOTPViewTests(_SettingsRequestMixin, TestCase):
         request = self._post({"add-description": "my phone", "add-password": "pw", "add-otp": "123456"})
 
         with (
-            patch("core.views_settings.get_freeipa_client", autospec=True) as reauth_client,
-            patch("core.views_settings.os.urandom", return_value=b"A" * OTP_KEY_LENGTH),
+            patch("core.views_settings._helpers.get_freeipa_client", autospec=True) as reauth_client,
+            patch("core.views_settings.otp.os.urandom", return_value=b"A" * OTP_KEY_LENGTH),
         ):
-            response = views_settings.settings_otp_add_api(request)
+            response = settings_otp_add_api(request)
 
         self.assertEqual(response.status_code, 200)
         payload = self._json(response)
@@ -93,11 +100,11 @@ class SettingsOTPViewTests(_SettingsRequestMixin, TestCase):
         request = self._post({"add-description": "my phone", "add-password": "wrong"})
 
         with patch(
-            "core.views_settings.get_freeipa_client",
+            "core.views_settings._helpers.get_freeipa_client",
             autospec=True,
             side_effect=exceptions.InvalidSessionPassword("bad password", 401),
         ):
-            response = views_settings.settings_otp_add_api(request)
+            response = settings_otp_add_api(request)
 
         self.assertEqual(response.status_code, 400)
         self.assertEqual(self._json(response), {"ok": False, "errors": {"password": ["Unable to verify your current password."]}})
@@ -105,12 +112,12 @@ class SettingsOTPViewTests(_SettingsRequestMixin, TestCase):
     @override_settings(**FREEIPA_TEST_SETTINGS, AUTH_RATE_LIMIT_LOGIN_LIMIT=2)
     def test_otp_add_api_reauthentication_counts_against_the_password_guess_budget(self):
         with patch(
-            "core.views_settings.get_freeipa_client",
+            "core.views_settings._helpers.get_freeipa_client",
             autospec=True,
             side_effect=exceptions.InvalidSessionPassword("bad password", 401),
         ) as reauth_client:
             statuses = [
-                views_settings.settings_otp_add_api(self._post({"add-description": "x", "add-password": "guess"})).status_code
+                settings_otp_add_api(self._post({"add-description": "x", "add-password": "guess"})).status_code
                 for _ in range(3)
             ]
 
@@ -122,10 +129,10 @@ class SettingsOTPViewTests(_SettingsRequestMixin, TestCase):
         request = self._post({"add-description": "my phone", "add-password": "pw"})
 
         with (
-            patch("core.views_settings.get_freeipa_client", autospec=True, side_effect=RuntimeError("ipa down")),
+            patch("core.views_settings._helpers.get_freeipa_client", autospec=True, side_effect=RuntimeError("ipa down")),
             self.assertLogs("core.views_settings", "ERROR"),
         ):
-            response = views_settings.settings_otp_add_api(request)
+            response = settings_otp_add_api(request)
 
         self.assertEqual(response.status_code, 503)
         self.assertEqual(
@@ -137,8 +144,8 @@ class SettingsOTPViewTests(_SettingsRequestMixin, TestCase):
     def test_otp_add_api_requires_password(self):
         request = self._post({"add-description": "my phone"})
 
-        with patch("core.views_settings.get_freeipa_client", autospec=True) as reauth_client:
-            response = views_settings.settings_otp_add_api(request)
+        with patch("core.views_settings._helpers.get_freeipa_client", autospec=True) as reauth_client:
+            response = settings_otp_add_api(request)
 
         self.assertEqual(response.status_code, 400)
         self.assertIn("password", self._json(response)["errors"])
@@ -147,8 +154,8 @@ class SettingsOTPViewTests(_SettingsRequestMixin, TestCase):
     def _enrol(self, description: str = "my phone") -> tuple[Any, str]:
         """Run the add step; return its request (for its session) and the secret the server issued."""
         add_request = self._post({"add-description": description, "add-password": "pw"})
-        with patch("core.views_settings.get_freeipa_client", autospec=True):
-            response = views_settings.settings_otp_add_api(add_request)
+        with patch("core.views_settings._helpers.get_freeipa_client", autospec=True):
+            response = settings_otp_add_api(add_request)
         return add_request, pyotp.parse_uri(self._json(response)["otp_uri"]).secret
 
     def _confirm(
@@ -163,11 +170,11 @@ class SettingsOTPViewTests(_SettingsRequestMixin, TestCase):
         request = self._post(data, session_of=add_request)
         fake_user = user or _fake_freeipa_user()
         with (
-            patch("core.views_settings.FreeIPAUser.get", autospec=True, return_value=fake_user),
-            patch("core.views_settings.FreeIPAUser.get_client", autospec=True) as service_client,
+            patch("core.freeipa.user.FreeIPAUser.get", autospec=True, return_value=fake_user),
+            patch("core.freeipa.user.FreeIPAUser.get_client", autospec=True) as service_client,
         ):
             service_client.return_value.otptoken_add.side_effect = add_error
-            response = views_settings.settings_otp_confirm_api(request)
+            response = settings_otp_confirm_api(request)
         return response, service_client.return_value
 
     @override_settings(**FREEIPA_TEST_SETTINGS, OTP_ENROLMENT_MAX_AGE_SECONDS=600)
@@ -191,10 +198,10 @@ class SettingsOTPViewTests(_SettingsRequestMixin, TestCase):
         secret = pyotp.random_base32()
         request = self._post({"confirm-secret": secret, "confirm-code": pyotp.TOTP(secret).now()})
         with (
-            patch("core.views_settings.FreeIPAUser.get", autospec=True, return_value=_fake_freeipa_user()),
-            patch("core.views_settings.FreeIPAUser.get_client", autospec=True) as service_client,
+            patch("core.freeipa.user.FreeIPAUser.get", autospec=True, return_value=_fake_freeipa_user()),
+            patch("core.freeipa.user.FreeIPAUser.get_client", autospec=True) as service_client,
         ):
-            response = views_settings.settings_otp_confirm_api(request)
+            response = settings_otp_confirm_api(request)
 
         self.assertEqual(response.status_code, 400)
         service_client.return_value.otptoken_add.assert_not_called()
@@ -236,7 +243,7 @@ class SettingsOTPViewTests(_SettingsRequestMixin, TestCase):
     def test_otp_confirm_api_rejects_an_expired_pending_secret(self):
         add_request, secret = self._enrol()
 
-        with patch("core.views_settings.time.time", return_value=time.time() + 601):
+        with patch("core.views_settings.otp.time.time", return_value=time.time() + 601):
             response, client = self._confirm(add_request, {"confirm-code": pyotp.TOTP(secret).now()})
 
         self.assertEqual(response.status_code, 400)
@@ -281,7 +288,7 @@ class SettingsOTPViewTests(_SettingsRequestMixin, TestCase):
         client.otptoken_add.assert_not_called()
 
     def test_otp_add_and_confirm_apis_reject_get(self):
-        for view in (views_settings.settings_otp_add_api, views_settings.settings_otp_confirm_api):
+        for view in (settings_otp_add_api, settings_otp_confirm_api):
             with self.subTest(view=view.__name__):
                 request = RequestFactory().get("/api/v1/settings/otp/")
                 request.user = self._auth_user()
@@ -316,9 +323,9 @@ class SettingsOTPTokenActionApiTests(_SettingsRequestMixin, TestCase):
         request = self._post(data if password is None else {"password": password, **data})
         fake_user = _fake_freeipa_user(with_country=with_country)
         with (
-            patch("core.views_settings.FreeIPAUser.get", autospec=True, return_value=fake_user),
-            patch("core.views_settings.FreeIPAUser.get_client", autospec=True) as get_client,
-            patch("core.views_settings.get_freeipa_client", autospec=True, side_effect=reauth_error) as reauth_client,
+            patch("core.freeipa.user.FreeIPAUser.get", autospec=True, return_value=fake_user),
+            patch("core.freeipa.user.FreeIPAUser.get_client", autospec=True) as get_client,
+            patch("core.views_settings._helpers.get_freeipa_client", autospec=True, side_effect=reauth_error) as reauth_client,
         ):
             self.reauth_client = reauth_client
             self.client_mock = get_client.return_value
@@ -332,7 +339,7 @@ class SettingsOTPTokenActionApiTests(_SettingsRequestMixin, TestCase):
             return view(request)
 
     def test_rename_updates_token_description(self):
-        response = self._call(views_settings.settings_otp_rename_api, {"token": "t1", "description": "  laptop  "})
+        response = self._call(settings_otp_rename_api, {"token": "t1", "description": "  laptop  "})
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self._json(response), {"ok": True})
@@ -340,7 +347,7 @@ class SettingsOTPTokenActionApiTests(_SettingsRequestMixin, TestCase):
 
     def test_rename_without_modifications_is_success(self):
         response = self._call(
-            views_settings.settings_otp_rename_api,
+            settings_otp_rename_api,
             {"token": "t1", "description": "laptop"},
             mod_error=exceptions.BadRequest("no modifications to be performed", 400),
         )
@@ -350,7 +357,7 @@ class SettingsOTPTokenActionApiTests(_SettingsRequestMixin, TestCase):
 
     def test_rename_reports_freeipa_failure(self):
         response = self._call(
-            views_settings.settings_otp_rename_api,
+            settings_otp_rename_api,
             {"token": "t1", "description": "laptop"},
             mod_error=exceptions.FreeIPAError("boom", 500),
         )
@@ -360,8 +367,8 @@ class SettingsOTPTokenActionApiTests(_SettingsRequestMixin, TestCase):
 
     def test_enable_and_disable_toggle_token(self):
         for view, disabled in (
-            (views_settings.settings_otp_enable_api, False),
-            (views_settings.settings_otp_disable_api, True),
+            (settings_otp_enable_api, False),
+            (settings_otp_disable_api, True),
         ):
             with self.subTest(view=view.__name__):
                 response = self._call(view, {"token": "t1"}, tokens=(("t1", not disabled), ("t2", False)))
@@ -375,8 +382,8 @@ class SettingsOTPTokenActionApiTests(_SettingsRequestMixin, TestCase):
 
     def test_enable_and_disable_report_freeipa_failure(self):
         for view, verb in (
-            (views_settings.settings_otp_enable_api, "enable"),
-            (views_settings.settings_otp_disable_api, "disable"),
+            (settings_otp_enable_api, "enable"),
+            (settings_otp_disable_api, "disable"),
         ):
             with self.subTest(view=view.__name__):
                 response = self._call(
@@ -391,7 +398,7 @@ class SettingsOTPTokenActionApiTests(_SettingsRequestMixin, TestCase):
 
     def test_delete_removes_token(self):
         response = self._call(
-            views_settings.settings_otp_delete_api, {"token": "t1"}, tokens=(("t1", False), ("t2", False))
+            settings_otp_delete_api, {"token": "t1"}, tokens=(("t1", False), ("t2", False))
         )
 
         self.assertEqual(response.status_code, 200)
@@ -401,8 +408,8 @@ class SettingsOTPTokenActionApiTests(_SettingsRequestMixin, TestCase):
     def test_delete_and_disable_refuse_the_last_enabled_token(self):
         # FreeIPA's own guard never fires for the service account, so Astra must enforce it.
         for view, verb in (
-            (views_settings.settings_otp_delete_api, "delete"),
-            (views_settings.settings_otp_disable_api, "disable"),
+            (settings_otp_delete_api, "delete"),
+            (settings_otp_disable_api, "disable"),
         ):
             # A disabled second token does not count as a way to still log in with 2FA.
             for tokens in ((("t1", False),), (("t1", False), ("t2", True))):
@@ -420,23 +427,23 @@ class SettingsOTPTokenActionApiTests(_SettingsRequestMixin, TestCase):
     def test_disabled_token_can_be_deleted_even_when_no_token_is_enabled(self):
         for tokens in ((("t1", True),), (("t1", True), ("t2", False))):
             with self.subTest(tokens=tokens):
-                response = self._call(views_settings.settings_otp_delete_api, {"token": "t1"}, tokens=tokens)
+                response = self._call(settings_otp_delete_api, {"token": "t1"}, tokens=tokens)
 
                 self.assertEqual(response.status_code, 200)
                 self.client_mock.otptoken_del.assert_called_once_with(a_ipatokenuniqueid="t1")
 
     def test_last_token_guard_does_not_apply_to_enable_and_rename(self):
-        response = self._call(views_settings.settings_otp_enable_api, {"token": "t1"}, tokens=(("t1", True),))
+        response = self._call(settings_otp_enable_api, {"token": "t1"}, tokens=(("t1", True),))
         self.assertEqual(response.status_code, 200)
 
         response = self._call(
-            views_settings.settings_otp_rename_api, {"token": "t1", "description": "laptop"}, password=None
+            settings_otp_rename_api, {"token": "t1", "description": "laptop"}, password=None
         )
         self.assertEqual(response.status_code, 200)
 
     def test_delete_reports_freeipa_failure(self):
         response = self._call(
-            views_settings.settings_otp_delete_api,
+            settings_otp_delete_api,
             {"token": "t1"},
             del_error=exceptions.FreeIPAError("boom", 500),
             tokens=(("t1", False), ("t2", False)),
@@ -448,9 +455,9 @@ class SettingsOTPTokenActionApiTests(_SettingsRequestMixin, TestCase):
     def test_enable_disable_and_delete_require_the_password(self):
         # The service account performs these, so without a password check a stolen session could drop 2FA.
         for view in (
-            views_settings.settings_otp_enable_api,
-            views_settings.settings_otp_disable_api,
-            views_settings.settings_otp_delete_api,
+            settings_otp_enable_api,
+            settings_otp_disable_api,
+            settings_otp_delete_api,
         ):
             with self.subTest(view=view.__name__, case="missing"):
                 response = self._call(view, {"token": "t1"}, password=None)
@@ -474,7 +481,7 @@ class SettingsOTPTokenActionApiTests(_SettingsRequestMixin, TestCase):
 
     def test_token_action_reauthentication_appends_the_current_otp_to_the_password(self):
         response = self._call(
-            views_settings.settings_otp_disable_api,
+            settings_otp_disable_api,
             {"token": "t1", "otp": "123456"},
             tokens=(("t1", False), ("t2", False)),
         )
@@ -484,7 +491,7 @@ class SettingsOTPTokenActionApiTests(_SettingsRequestMixin, TestCase):
 
     def test_rename_does_not_ask_for_the_password(self):
         response = self._call(
-            views_settings.settings_otp_rename_api, {"token": "t1", "description": "laptop"}, password=None
+            settings_otp_rename_api, {"token": "t1", "description": "laptop"}, password=None
         )
 
         self.assertEqual(response.status_code, 200)
@@ -494,7 +501,7 @@ class SettingsOTPTokenActionApiTests(_SettingsRequestMixin, TestCase):
     def test_token_action_reauthentication_counts_against_the_password_guess_budget(self):
         statuses = [
             self._call(
-                views_settings.settings_otp_delete_api,
+                settings_otp_delete_api,
                 {"token": "t1"},
                 reauth_error=exceptions.InvalidSessionPassword("bad password", 401),
             ).status_code
@@ -506,10 +513,10 @@ class SettingsOTPTokenActionApiTests(_SettingsRequestMixin, TestCase):
 
     def test_token_actions_require_token(self):
         for view in (
-            views_settings.settings_otp_rename_api,
-            views_settings.settings_otp_enable_api,
-            views_settings.settings_otp_disable_api,
-            views_settings.settings_otp_delete_api,
+            settings_otp_rename_api,
+            settings_otp_enable_api,
+            settings_otp_disable_api,
+            settings_otp_delete_api,
         ):
             with self.subTest(view=view.__name__):
                 response = self._call(view, {"description": "laptop"})
@@ -524,10 +531,10 @@ class SettingsOTPTokenActionApiTests(_SettingsRequestMixin, TestCase):
     def test_token_actions_refuse_tokens_the_user_does_not_own(self):
         # The service account can change anyone's tokens, so the view itself must check ownership.
         for view in (
-            views_settings.settings_otp_rename_api,
-            views_settings.settings_otp_enable_api,
-            views_settings.settings_otp_disable_api,
-            views_settings.settings_otp_delete_api,
+            settings_otp_rename_api,
+            settings_otp_enable_api,
+            settings_otp_disable_api,
+            settings_otp_delete_api,
         ):
             with self.subTest(view=view.__name__):
                 response = self._call(view, {"token": "bobs-token", "description": "mine now"})
@@ -540,10 +547,10 @@ class SettingsOTPTokenActionApiTests(_SettingsRequestMixin, TestCase):
 
     def test_token_actions_require_country_code(self):
         for view in (
-            views_settings.settings_otp_rename_api,
-            views_settings.settings_otp_enable_api,
-            views_settings.settings_otp_disable_api,
-            views_settings.settings_otp_delete_api,
+            settings_otp_rename_api,
+            settings_otp_enable_api,
+            settings_otp_disable_api,
+            settings_otp_delete_api,
         ):
             with self.subTest(view=view.__name__):
                 response = self._call(view, {"token": "t1", "description": "laptop"}, with_country=False)
@@ -555,10 +562,10 @@ class SettingsOTPTokenActionApiTests(_SettingsRequestMixin, TestCase):
 
     def test_token_actions_reject_get(self):
         for view in (
-            views_settings.settings_otp_rename_api,
-            views_settings.settings_otp_enable_api,
-            views_settings.settings_otp_disable_api,
-            views_settings.settings_otp_delete_api,
+            settings_otp_rename_api,
+            settings_otp_enable_api,
+            settings_otp_disable_api,
+            settings_otp_delete_api,
         ):
             with self.subTest(view=view.__name__):
                 request = RequestFactory().get("/api/v1/settings/otp/")

@@ -15,7 +15,7 @@ from core.tests.utils_test_data import (
     patch_freeipa_users,
     request_with_session,
 )
-from core.views_settings import settings_emails_api, settings_keys_api, settings_profile_api
+from core.views_settings.profile import settings_emails_api, settings_keys_api, settings_profile_api
 from core.views_users import user_profile_detail_api
 
 
@@ -49,7 +49,7 @@ class FASAttributesTests(TestCase):
         cache.clear()
         self.factory = RequestFactory()
         self._agreements_enabled_patcher = patch(
-            "core.views_settings.has_enabled_agreements",
+            "core.views_settings.shell.has_enabled_agreements",
             autospec=True,
             return_value=False,
         )
@@ -237,7 +237,7 @@ class FASAttributesTests(TestCase):
 
         with patch_freeipa_users(fu):
             with patch(
-                "core.views_settings._update_user_attrs",
+                "core.views_settings.profile._update_user_attrs",
                 autospec=True,
                 side_effect=Exception("boom"),
             ):
@@ -401,7 +401,7 @@ class FASAttributesTests(TestCase):
         with (
             patch_freeipa_users(fu),
             patch(
-                "core.views_settings._update_user_attrs",
+                "core.views_settings.profile._update_user_attrs",
                 autospec=True,
                 return_value=(["fasstatusnote", "fasgithubusername"], False),
             ),
@@ -887,7 +887,7 @@ class FASAttributesTests(TestCase):
 
         with patch_freeipa_users(fu):
             with patch("core.ipa_user_attrs.FreeIPAUser.get_client", autospec=True, return_value=client):
-                with patch("core.views_settings.user_email_context", autospec=True, return_value={
+                with patch("core.views_settings.email_validation.user_email_context", autospec=True, return_value={
                     "username": "alice",
                     "first_name": "Alice",
                     "last_name": "User",
@@ -929,7 +929,7 @@ class FASAttributesTests(TestCase):
 
         with patch_freeipa_users(fu):
             with patch("core.ipa_user_attrs.FreeIPAUser.get_client", autospec=True, return_value=client):
-                with patch("core.views_settings.user_email_context", autospec=True, return_value={
+                with patch("core.views_settings.email_validation.user_email_context", autospec=True, return_value={
                     "username": "alice",
                     "first_name": "Alice",
                     "last_name": "User",

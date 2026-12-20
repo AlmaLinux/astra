@@ -88,28 +88,33 @@ from core.views_send_mail import (
     send_mail_render_preview,
     send_mail_send_api,
 )
-from core.views_settings import (
+from core.views_settings.account_deletion import (
     settings_account_deletion_cancel_api,
     settings_account_deletion_request_api,
-    settings_agreement_sign_api,
-    settings_avatar_delete_api,
-    settings_avatar_upload_api,
-    settings_detail_api,
+    settings_membership_terminate_api,
+)
+from core.views_settings.agreements import settings_agreement_sign_api
+from core.views_settings.avatar import settings_avatar_delete_api, settings_avatar_upload_api
+from core.views_settings.email_validation import (
     settings_email_validate_api,
     settings_email_validate_detail_api,
-    settings_emails_api,
-    settings_keys_api,
-    settings_membership_terminate_api,
+)
+from core.views_settings.otp import (
     settings_otp_add_api,
     settings_otp_confirm_api,
     settings_otp_delete_api,
     settings_otp_disable_api,
     settings_otp_enable_api,
     settings_otp_rename_api,
-    settings_password_api,
+)
+from core.views_settings.password import settings_password_api
+from core.views_settings.profile import (
+    settings_emails_api,
+    settings_keys_api,
     settings_privacy_api,
     settings_profile_api,
 )
+from core.views_settings.shell import settings_detail_api
 from core.views_templated_email import (
     email_template_content_api,
     email_template_delete_api,

@@ -7,13 +7,15 @@ from django.http import HttpRequest, HttpResponse
 from django.test import RequestFactory, TestCase
 from django.urls import reverse
 
-from core import views_settings, views_users, views_utils
+from core import views_users, views_utils
 from core.agreements import AgreementForUser
 from core.freeipa.agreement import FreeIPAFASAgreement
 from core.freeipa.exceptions import FreeIPAOperationFailed
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
 from core.tests.utils_test_data import patch_freeipa_users, request_with_session
+from core.views_settings.agreements import settings_agreement_sign_api
+from core.views_settings.shell import settings_detail_api
 
 
 class AgreementsSelfServiceTests(TestCase):
@@ -210,7 +212,7 @@ class AgreementsSelfServiceTests(TestCase):
                     autospec=True,
                     return_value=agreement_detail,
                 ):
-                    resp = views_settings.settings_detail_api(request)
+                    resp = settings_detail_api(request)
 
         payload = self._settings_payload(resp)
         self.assertEqual([agreement["cn"] for agreement in payload["agreements"]["agreements"]], ["cla"])
@@ -250,14 +252,14 @@ class AgreementsSelfServiceTests(TestCase):
         )
 
         with patch_freeipa_users(fu):
-            with patch("core.views_settings.has_enabled_agreements", autospec=True, return_value=True):
+            with patch("core.views_settings.shell.has_enabled_agreements", autospec=True, return_value=True):
                 with patch("core.freeipa.agreement.FreeIPAFASAgreement.all", autospec=True, return_value=agreements):
                     with patch(
                         "core.freeipa.agreement.FreeIPAFASAgreement.get",
                         autospec=True,
                         return_value=agreement_detail,
                     ):
-                        resp = views_settings.settings_detail_api(request)
+                        resp = settings_detail_api(request)
 
         payload = self._settings_payload(resp)
         self.assertEqual(payload["active_tab"], "agreements")
@@ -296,13 +298,13 @@ class AgreementsSelfServiceTests(TestCase):
         )
 
         with patch_freeipa_users(fu):
-            with patch("core.views_settings.has_enabled_agreements", autospec=True, return_value=True):
+            with patch("core.views_settings.shell.has_enabled_agreements", autospec=True, return_value=True):
                 with patch(
-                    "core.views_settings.list_agreements_for_user",
+                    "core.views_settings.shell.list_agreements_for_user",
                     autospec=True,
                     return_value=[agreement_detail],
                 ):
-                    resp = views_settings.settings_detail_api(request)
+                    resp = settings_detail_api(request)
 
         payload = self._settings_payload(resp)
         self.assertEqual(payload["active_tab"], "agreements")
@@ -364,14 +366,15 @@ class AgreementsSelfServiceTests(TestCase):
 
         with (
             patch_freeipa_users(fu),
-            patch("core.views_settings.has_enabled_agreements", autospec=True, return_value=True),
+            patch("core.views_settings.shell.has_enabled_agreements", autospec=True, return_value=True),
+            patch("core.views_settings.agreements.has_enabled_agreements", autospec=True, return_value=True),
             patch("core.agreements.FreeIPAFASAgreement.all", autospec=True, return_value=[listed_agreement]),
             patch("core.freeipa.agreement.FreeIPAFASAgreement.get", autospec=True, return_value=stale_agreement),
         ):
-            detail_resp = views_settings.settings_detail_api(detail_request)
+            detail_resp = settings_detail_api(detail_request)
 
             with patch.object(stale_agreement, "add_user", autospec=True) as mocked_add:
-                post_resp = views_settings.settings_agreement_sign_api(post_request)
+                post_resp = settings_agreement_sign_api(post_request)
 
         self.assertEqual(detail_resp.status_code, 200)
         detail_payload = json.loads(detail_resp.content)
@@ -406,11 +409,11 @@ class AgreementsSelfServiceTests(TestCase):
         )
 
         with patch_freeipa_users(fu):
-            with patch("core.views_settings.has_enabled_agreements", autospec=True, return_value=True):
-                with patch("core.views_settings.list_agreements_for_user", autospec=True, return_value=[]):
+            with patch("core.views_settings.agreements.has_enabled_agreements", autospec=True, return_value=True):
+                with patch("core.views_settings.shell.list_agreements_for_user", autospec=True, return_value=[]):
                     with patch("core.freeipa.agreement.FreeIPAFASAgreement.get", autospec=True, return_value=agreement):
                         with patch.object(agreement, "add_user", autospec=True) as mocked_add:
-                            resp = views_settings.settings_agreement_sign_api(request)
+                            resp = settings_agreement_sign_api(request)
 
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(json.loads(resp.content), {"ok": True, "already_signed": False})
@@ -435,12 +438,12 @@ class AgreementsSelfServiceTests(TestCase):
 
         with (
             patch_freeipa_users(fu),
-            patch("core.views_settings.has_enabled_agreements", autospec=True, return_value=True),
-            patch("core.views_settings.get_agreement_for_user", autospec=True, return_value=None),
+            patch("core.views_settings.agreements.has_enabled_agreements", autospec=True, return_value=True),
+            patch("core.views_settings.agreements.get_agreement_for_user", autospec=True, return_value=None),
             patch("core.freeipa.agreement.FreeIPAFASAgreement.get", autospec=True, return_value=agreement),
             patch.object(agreement, "add_user", autospec=True, side_effect=RuntimeError("boom")),
         ):
-            resp = views_settings.settings_agreement_sign_api(request)
+            resp = settings_agreement_sign_api(request)
 
         self.assertEqual(resp.status_code, 500)
         self.assertEqual(
@@ -472,11 +475,11 @@ class AgreementsSelfServiceTests(TestCase):
                 request.user = self._auth_user("alice")
                 with (
                     patch_freeipa_users(fu),
-                    patch("core.views_settings.has_enabled_agreements", autospec=True, return_value=agreements_enabled),
-                    patch("core.views_settings.get_agreement_for_user", autospec=True, return_value=None),
+                    patch("core.views_settings.agreements.has_enabled_agreements", autospec=True, return_value=agreements_enabled),
+                    patch("core.views_settings.agreements.get_agreement_for_user", autospec=True, return_value=None),
                     patch("core.freeipa.agreement.FreeIPAFASAgreement.get", autospec=True, return_value=fetched),
                 ):
-                    resp = views_settings.settings_agreement_sign_api(request)
+                    resp = settings_agreement_sign_api(request)
 
                 self.assertEqual(resp.status_code, 404)
                 self.assertEqual(json.loads(resp.content), {"ok": False, "error": "Agreement not found."})
@@ -485,7 +488,7 @@ class AgreementsSelfServiceTests(TestCase):
         request = RequestFactory().get(reverse("api-settings-agreement-sign"))
         request.user = self._auth_user("alice")
 
-        resp = views_settings.settings_agreement_sign_api(request)
+        resp = settings_agreement_sign_api(request)
 
         self.assertEqual(resp.status_code, 405)
         self.assertEqual(json.loads(resp.content), {"ok": False, "error": "Method not allowed."})
@@ -534,8 +537,8 @@ class AgreementsSelfServiceTests(TestCase):
 
         with (
             patch_freeipa_users(fu),
-            patch("core.views_settings.has_enabled_agreements", autospec=True, return_value=True),
-            patch("core.views_settings.get_agreement_for_user", autospec=True, return_value=shared_unsigned),
+            patch("core.views_settings.agreements.has_enabled_agreements", autospec=True, return_value=True),
+            patch("core.views_settings.agreements.get_agreement_for_user", autospec=True, return_value=shared_unsigned),
             patch(
                 "core.freeipa.agreement.FreeIPAFASAgreement.get",
                 autospec=True,
@@ -550,7 +553,7 @@ class AgreementsSelfServiceTests(TestCase):
                 ),
             ) as mocked_add,
         ):
-            resp = views_settings.settings_agreement_sign_api(request)
+            resp = settings_agreement_sign_api(request)
 
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(json.loads(resp.content), {"ok": True, "already_signed": True})
@@ -595,7 +598,8 @@ class AgreementsSelfServiceTests(TestCase):
 
         with (
             patch_freeipa_users(fu),
-            patch("core.views_settings.has_enabled_agreements", autospec=True, return_value=True),
+            patch("core.views_settings.shell.has_enabled_agreements", autospec=True, return_value=True),
+            patch("core.views_settings.agreements.has_enabled_agreements", autospec=True, return_value=True),
             patch("core.views_utils.settings.COMMUNITY_CODE_OF_CONDUCT_AGREEMENT_CN", "cla"),
             patch("core.agreements.FreeIPAFASAgreement.all", autospec=True, return_value=[agreement]),
             patch("core.freeipa.agreement.FreeIPAFASAgreement.get", autospec=True, return_value=agreement),
@@ -608,8 +612,8 @@ class AgreementsSelfServiceTests(TestCase):
                 ),
             ) as mocked_add,
         ):
-            detail_resp = views_settings.settings_detail_api(detail_request)
-            post_resp = views_settings.settings_agreement_sign_api(post_request)
+            detail_resp = settings_detail_api(detail_request)
+            post_resp = settings_agreement_sign_api(post_request)
             gate_resp = views_utils.block_action_without_coc(
                 gate_request,
                 username=views_utils.get_username(gate_request),
@@ -672,8 +676,8 @@ class AgreementsSelfServiceTests(TestCase):
 
         with (
             patch_freeipa_users(fu),
-            patch("core.views_settings.has_enabled_agreements", autospec=True, return_value=True),
-            patch("core.views_settings.get_agreement_for_user", autospec=True, return_value=shared_unsigned),
+            patch("core.views_settings.agreements.has_enabled_agreements", autospec=True, return_value=True),
+            patch("core.views_settings.agreements.get_agreement_for_user", autospec=True, return_value=shared_unsigned),
             patch(
                 "core.freeipa.agreement.FreeIPAFASAgreement.get",
                 autospec=True,
@@ -688,7 +692,7 @@ class AgreementsSelfServiceTests(TestCase):
                 ),
             ) as mocked_add,
         ):
-            response = views_settings.settings_agreement_sign_api(request)
+            response = settings_agreement_sign_api(request)
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(json.loads(response.content), {"ok": True, "already_signed": True})
@@ -708,7 +712,7 @@ class AgreementsSelfServiceTests(TestCase):
             with self.subTest(query=query):
                 with patch_freeipa_users(fu):
                     with patch("core.freeipa.agreement.FreeIPAFASAgreement.all", autospec=True, return_value=[]):
-                        resp = views_settings.settings_detail_api(self._settings_detail_request(query))
+                        resp = settings_detail_api(self._settings_detail_request(query))
 
                 payload = self._settings_payload(resp)
                 self.assertEqual(payload["active_tab"], "profile")

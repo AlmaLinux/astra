@@ -28,7 +28,7 @@ class UnifiedSettingsTests(TestCase):
         )
 
     def _settings_detail(self, query: str, fake_user: SimpleNamespace) -> dict[str, object]:
-        from core.views_settings import settings_detail_api
+        from core.views_settings.shell import settings_detail_api
 
         request = RequestFactory().get(f"{reverse('api-settings-detail')}{query}")
         request.user = self._auth_user("alice")
@@ -41,8 +41,8 @@ class UnifiedSettingsTests(TestCase):
         from core.settings_tabs import SETTINGS_TAB_REGISTRY
 
         with (
-            patch("core.views_settings.has_enabled_agreements", autospec=True, return_value=True),
-            patch("core.views_settings.list_agreements_for_user", autospec=True, return_value=[]),
+            patch("core.views_settings.shell.has_enabled_agreements", autospec=True, return_value=True),
+            patch("core.views_settings.shell.list_agreements_for_user", autospec=True, return_value=[]),
         ):
             payload = self._settings_detail("?tab=agreements", self._fake_user())
 
@@ -53,12 +53,12 @@ class UnifiedSettingsTests(TestCase):
         self.assertNotIn("password", payload["tabs"])
 
     def test_settings_root_renders_unified_settings_shell(self):
-        from core.views_settings import settings_root
+        from core.views_settings.shell import settings_root
 
         request = RequestFactory().get("/settings/")
         request.user = self._auth_user("alice")
 
-        with patch("core.views_settings.render", autospec=True) as render:
+        with patch("core.views_settings.shell.render", autospec=True) as render:
             settings_root(request)
 
         self.assertEqual(render.call_args.args[1], "core/settings_shell.html")
@@ -71,7 +71,7 @@ class UnifiedSettingsTests(TestCase):
         blacklisted_email = "a@example.org"
         BlacklistedEmail.objects.create(email=blacklisted_email)
 
-        with patch("core.views_settings.has_enabled_agreements", autospec=True, return_value=False):
+        with patch("core.views_settings.shell.has_enabled_agreements", autospec=True, return_value=False):
             payload = self._settings_detail("?tab=emails", self._fake_user(blacklisted_email))
 
         self.assertTrue(payload["emails"]["email_is_blacklisted"])

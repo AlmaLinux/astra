@@ -8,11 +8,12 @@ from django.http import HttpResponse
 from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
 
-from core import views_membership, views_settings
+from core import views_membership
 from core.country_codes import country_code_status_from_user_data, country_name_from_code
 from core.membership_notes import CUSTOS
 from core.models import MembershipRequest, MembershipType, MembershipTypeCategory, Note, Organization
 from core.tests.utils_test_data import request_with_session
+from core.views_settings.profile import settings_profile_api
 
 
 class MembershipCountryRequirementsTests(TestCase):
@@ -571,10 +572,10 @@ class MembershipCountryRequirementsTests(TestCase):
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=fake_user),
-            patch("core.views_settings._update_user_attrs", autospec=True, return_value=([], True)),
+            patch("core.views_settings.profile._update_user_attrs", autospec=True, return_value=([], True)),
             self.captureOnCommitCallbacks(execute=True),
         ):
-            response = views_settings.settings_profile_api(request)
+            response = settings_profile_api(request)
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(json.loads(response.content), {"ok": True, "changed": True, "skipped_fields": []})

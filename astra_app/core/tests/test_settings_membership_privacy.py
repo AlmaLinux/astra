@@ -11,9 +11,15 @@ from django.test import RequestFactory, TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from core import views_settings
 from core.models import Election, Membership, MembershipLog, MembershipType, Organization, VotingCredential
 from core.tests.utils_test_data import ensure_core_categories, request_with_session
+from core.views_settings.account_deletion import (
+    settings_account_deletion_cancel_api,
+    settings_account_deletion_request_api,
+    settings_membership_terminate_api,
+)
+from core.views_settings.profile import settings_privacy_api
+from core.views_settings.shell import settings_detail_api
 
 
 class SelfServiceMembershipPrivacyTests(TestCase):
@@ -23,7 +29,7 @@ class SelfServiceMembershipPrivacyTests(TestCase):
         cache.clear()
         self.factory = RequestFactory()
         self._agreements_enabled_patcher = patch(
-            "core.views_settings.has_enabled_agreements",
+            "core.views_settings.shell.has_enabled_agreements",
             autospec=True,
             return_value=False,
         )
@@ -82,7 +88,7 @@ class SelfServiceMembershipPrivacyTests(TestCase):
         request = self.factory.get(reverse("api-settings-detail"), {"tab": tab})
         request.user = self._auth_user("alice")
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._fake_freeipa_user()):
-            response = views_settings.settings_detail_api(request)
+            response = settings_detail_api(request)
         self.assertEqual(response.status_code, 200)
         return self._json(response)
 
@@ -154,10 +160,10 @@ class SelfServiceMembershipPrivacyTests(TestCase):
         )
 
         with (
-            patch("core.views_settings.get_freeipa_client", autospec=True) as reauth_client,
-            patch("core.views_settings.transaction.on_commit", autospec=True, side_effect=lambda callback: callback()),
+            patch("core.views_settings._helpers.get_freeipa_client", autospec=True) as reauth_client,
+            patch("core.views_settings.account_deletion.transaction.on_commit", autospec=True, side_effect=lambda callback: callback()),
         ):
-            response = views_settings.settings_membership_terminate_api(request, membership_type_code="individual")
+            response = settings_membership_terminate_api(request, membership_type_code="individual")
 
         self.assertEqual(response.status_code, 400)
         payload = self._json(response)
@@ -206,13 +212,13 @@ class SelfServiceMembershipPrivacyTests(TestCase):
         )
 
         with (
-            patch("core.views_settings.get_freeipa_client", autospec=True) as reauth_client,
+            patch("core.views_settings._helpers.get_freeipa_client", autospec=True) as reauth_client,
             patch("core.membership.FreeIPAUser.get", autospec=True, return_value=ipa_user),
             patch.object(ipa_user, "remove_from_group", autospec=True),
-            patch("core.views_settings.transaction.on_commit", autospec=True, side_effect=lambda callback: callback()),
-            patch("core.views_settings.membership_self_terminated.send", autospec=True) as signal_send,
+            patch("core.views_settings.account_deletion.transaction.on_commit", autospec=True, side_effect=lambda callback: callback()),
+            patch("core.views_settings.account_deletion.membership_self_terminated.send", autospec=True) as signal_send,
         ):
-            response = views_settings.settings_membership_terminate_api(request, membership_type_code="individual")
+            response = settings_membership_terminate_api(request, membership_type_code="individual")
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self._json(response), {"ok": True})
@@ -247,10 +253,10 @@ class SelfServiceMembershipPrivacyTests(TestCase):
         )
 
         with (
-            patch("core.views_settings.get_freeipa_client", autospec=True, return_value=True),
-            patch("core.views_settings.membership_self_terminated.send", autospec=True),
+            patch("core.views_settings._helpers.get_freeipa_client", autospec=True, return_value=True),
+            patch("core.views_settings.account_deletion.membership_self_terminated.send", autospec=True),
         ):
-            response = views_settings.settings_membership_terminate_api(request, membership_type_code="individual")
+            response = settings_membership_terminate_api(request, membership_type_code="individual")
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self._json(response), {"ok": True})
@@ -270,10 +276,10 @@ class SelfServiceMembershipPrivacyTests(TestCase):
 
         reauth_error = requests.exceptions.ConnectionError("reauth down")
         with (
-            patch("core.views_settings.get_freeipa_client", autospec=True, side_effect=reauth_error),
+            patch("core.views_settings._helpers.get_freeipa_client", autospec=True, side_effect=reauth_error),
             self.assertLogs("core.views_settings", "ERROR") as logs,
         ):
-            response = views_settings.settings_membership_terminate_api(request, membership_type_code="individual")
+            response = settings_membership_terminate_api(request, membership_type_code="individual")
 
         self.assertEqual(response.status_code, 503)
         self.assertEqual(
@@ -296,16 +302,16 @@ class SelfServiceMembershipPrivacyTests(TestCase):
         )
 
         with (
-            patch("core.views_settings.get_freeipa_client", autospec=True, return_value=True),
+            patch("core.views_settings._helpers.get_freeipa_client", autospec=True, return_value=True),
             patch("core.membership.revoke_membership_group_access", autospec=True, return_value=True),
             patch(
                 "core.membership.MembershipLog.create_for_termination",
                 autospec=True,
                 side_effect=RuntimeError("database write failed"),
             ),
-            patch("core.views_settings.logger.critical", autospec=True) as critical_log,
+            patch("core.views_settings.account_deletion.logger.critical", autospec=True) as critical_log,
         ):
-            response = views_settings.settings_membership_terminate_api(request, membership_type_code="individual")
+            response = settings_membership_terminate_api(request, membership_type_code="individual")
 
         self.assertEqual(response.status_code, 500)
         self.assertEqual(
@@ -329,10 +335,10 @@ class SelfServiceMembershipPrivacyTests(TestCase):
         )
 
         with (
-            patch("core.views_settings.get_freeipa_client", autospec=True, return_value=True),
+            patch("core.views_settings._helpers.get_freeipa_client", autospec=True, return_value=True),
             patch("core.membership.revoke_membership_group_access", autospec=True, return_value=False),
         ):
-            response = views_settings.settings_membership_terminate_api(request, membership_type_code="individual")
+            response = settings_membership_terminate_api(request, membership_type_code="individual")
 
         self.assertEqual(response.status_code, 502)
         self.assertEqual(self._json(response), {"ok": False, "error": "Failed to remove your membership from FreeIPA."})
@@ -345,8 +351,8 @@ class SelfServiceMembershipPrivacyTests(TestCase):
             {"reason_category": "privacy", "reason_text": "", "current_password": "correct horse battery staple"}
         )
 
-        with patch("core.views_settings.get_freeipa_client", autospec=True) as reauth:
-            response = views_settings.settings_membership_terminate_api(request, membership_type_code="individual")
+        with patch("core.views_settings._helpers.get_freeipa_client", autospec=True) as reauth:
+            response = settings_membership_terminate_api(request, membership_type_code="individual")
 
         self.assertEqual(response.status_code, 404)
         self.assertEqual(self._json(response), {"ok": False, "error": "That membership is no longer active."})
@@ -360,10 +366,10 @@ class SelfServiceMembershipPrivacyTests(TestCase):
         )
 
         with (
-            patch("core.views_settings._allow_destructive_action", autospec=True, return_value=False) as allow_action,
-            patch("core.views_settings.get_freeipa_client", autospec=True) as reauth,
+            patch("core.views_settings.account_deletion._allow_destructive_action", autospec=True, return_value=False) as allow_action,
+            patch("core.views_settings._helpers.get_freeipa_client", autospec=True) as reauth,
         ):
-            response = views_settings.settings_membership_terminate_api(request, membership_type_code="individual")
+            response = settings_membership_terminate_api(request, membership_type_code="individual")
 
         self.assertEqual(response.status_code, 429)
         self.assertEqual(
@@ -388,12 +394,12 @@ class SelfServiceMembershipPrivacyTests(TestCase):
         )
 
         with (
-            patch("core.views_settings.get_freeipa_client", autospec=True),
-            patch("core.views_settings.transaction.on_commit", autospec=True, side_effect=lambda callback: callback()),
-            patch("core.views_settings.astra_signals.account_deletion_requested.send", autospec=True) as signal_send,
+            patch("core.views_settings._helpers.get_freeipa_client", autospec=True),
+            patch("core.views_settings.account_deletion.transaction.on_commit", autospec=True, side_effect=lambda callback: callback()),
+            patch("core.views_settings.account_deletion.astra_signals.account_deletion_requested.send", autospec=True) as signal_send,
         ):
-            first_response = views_settings.settings_account_deletion_request_api(request)
-            second_response = views_settings.settings_account_deletion_request_api(request)
+            first_response = settings_account_deletion_request_api(request)
+            second_response = settings_account_deletion_request_api(request)
 
         self.assertEqual(first_response.status_code, 200)
         self.assertEqual(self._json(first_response), {"ok": True, "created": True})
@@ -418,8 +424,8 @@ class SelfServiceMembershipPrivacyTests(TestCase):
             {"reason_category": "privacy", "reason_text": "", "current_password": "correct horse battery staple"},
         )
 
-        with patch("core.views_settings.get_freeipa_client", autospec=True) as reauth:
-            response = views_settings.settings_account_deletion_request_api(request)
+        with patch("core.views_settings._helpers.get_freeipa_client", autospec=True) as reauth:
+            response = settings_account_deletion_request_api(request)
 
         self.assertEqual(response.status_code, 400)
         self.assertIn("acknowledge_retained_data", self._json(response)["errors"])
@@ -440,10 +446,10 @@ class SelfServiceMembershipPrivacyTests(TestCase):
         )
 
         with (
-            patch("core.views_settings._allow_destructive_action", autospec=True, return_value=False) as allow_action,
-            patch("core.views_settings.get_freeipa_client", autospec=True) as reauth,
+            patch("core.views_settings.account_deletion._allow_destructive_action", autospec=True, return_value=False) as allow_action,
+            patch("core.views_settings._helpers.get_freeipa_client", autospec=True) as reauth,
         ):
-            response = views_settings.settings_account_deletion_request_api(request)
+            response = settings_account_deletion_request_api(request)
 
         self.assertEqual(response.status_code, 429)
         self.assertEqual(
@@ -476,10 +482,10 @@ class SelfServiceMembershipPrivacyTests(TestCase):
         )
 
         with (
-            patch("core.views_settings._allow_destructive_action", autospec=True, return_value=True) as allow_action,
-            patch("core.views_settings.get_freeipa_client", autospec=True, return_value=True) as reauth,
+            patch("core.views_settings.account_deletion._allow_destructive_action", autospec=True, return_value=True) as allow_action,
+            patch("core.views_settings._helpers.get_freeipa_client", autospec=True, return_value=True) as reauth,
         ):
-            response = views_settings.settings_account_deletion_request_api(request)
+            response = settings_account_deletion_request_api(request)
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self._json(response), {"ok": True, "created": False})
@@ -500,10 +506,10 @@ class SelfServiceMembershipPrivacyTests(TestCase):
         request = self._api_post(reverse("api-settings-account-deletion-cancel"))
 
         with (
-            patch("core.views_settings.transaction.on_commit", autospec=True, side_effect=lambda callback: callback()),
-            patch("core.views_settings.astra_signals.account_deletion_cancelled.send", autospec=True) as signal_send,
+            patch("core.views_settings.account_deletion.transaction.on_commit", autospec=True, side_effect=lambda callback: callback()),
+            patch("core.views_settings.account_deletion.astra_signals.account_deletion_cancelled.send", autospec=True) as signal_send,
         ):
-            response = views_settings.settings_account_deletion_cancel_api(request)
+            response = settings_account_deletion_cancel_api(request)
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self._json(response), {"ok": True})
@@ -513,7 +519,7 @@ class SelfServiceMembershipPrivacyTests(TestCase):
         signal_send.assert_called_once()
 
     def test_account_deletion_request_cancel_without_pending_request_is_not_found(self) -> None:
-        response = views_settings.settings_account_deletion_cancel_api(
+        response = settings_account_deletion_cancel_api(
             self._api_post(reverse("api-settings-account-deletion-cancel"))
         )
 
@@ -534,7 +540,7 @@ class SelfServiceMembershipPrivacyTests(TestCase):
         )
 
         with patch.object(AccountDeletionRequest, "save", autospec=True, side_effect=IntegrityError("conflict")):
-            response = views_settings.settings_account_deletion_cancel_api(
+            response = settings_account_deletion_cancel_api(
                 self._api_post(reverse("api-settings-account-deletion-cancel"))
             )
 
@@ -558,11 +564,11 @@ class SelfServiceMembershipPrivacyTests(TestCase):
 
         reauth_error = requests.exceptions.ConnectionError("reauth down")
         with (
-            patch("core.views_settings._allow_destructive_action", autospec=True, return_value=True),
-            patch("core.views_settings.get_freeipa_client", autospec=True, side_effect=reauth_error),
+            patch("core.views_settings.account_deletion._allow_destructive_action", autospec=True, return_value=True),
+            patch("core.views_settings._helpers.get_freeipa_client", autospec=True, side_effect=reauth_error),
             self.assertLogs("core.views_settings", "ERROR") as logs,
         ):
-            response = views_settings.settings_account_deletion_request_api(request)
+            response = settings_account_deletion_request_api(request)
 
         self.assertEqual(response.status_code, 503)
         self.assertEqual(
@@ -637,9 +643,9 @@ class SelfServiceMembershipPrivacyTests(TestCase):
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=user_without_country),
-            patch("core.views_settings._update_user_attrs", autospec=True, return_value=([], True)) as update_attrs,
+            patch("core.views_settings._helpers._update_user_attrs", autospec=True, return_value=([], True)) as update_attrs,
         ):
-            response = views_settings.settings_privacy_api(request)
+            response = settings_privacy_api(request)
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self._json(response), {"ok": True, "changed": True, "skipped_fields": []})
@@ -651,9 +657,9 @@ class SelfServiceMembershipPrivacyTests(TestCase):
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=self._fake_freeipa_user()),
-            patch("core.views_settings._update_user_attrs", autospec=True) as update_attrs,
+            patch("core.views_settings._helpers._update_user_attrs", autospec=True) as update_attrs,
         ):
-            response = views_settings.settings_privacy_api(request)
+            response = settings_privacy_api(request)
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self._json(response), {"ok": True, "changed": False, "skipped_fields": []})
@@ -665,22 +671,22 @@ class SelfServiceMembershipPrivacyTests(TestCase):
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=self._fake_freeipa_user()),
             patch(
-                "core.views_settings._update_user_attrs",
+                "core.views_settings._helpers._update_user_attrs",
                 autospec=True,
                 return_value=(["fasIsPrivate"], False),
             ),
         ):
-            response = views_settings.settings_privacy_api(request)
+            response = settings_privacy_api(request)
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self._json(response), {"ok": True, "changed": False, "skipped_fields": ["fasIsPrivate"]})
 
     def test_selfservice_post_apis_reject_get(self) -> None:
         views = {
-            "privacy": lambda request: views_settings.settings_privacy_api(request),
-            "account deletion request": lambda request: views_settings.settings_account_deletion_request_api(request),
-            "account deletion cancel": lambda request: views_settings.settings_account_deletion_cancel_api(request),
-            "membership terminate": lambda request: views_settings.settings_membership_terminate_api(
+            "privacy": lambda request: settings_privacy_api(request),
+            "account deletion request": lambda request: settings_account_deletion_request_api(request),
+            "account deletion cancel": lambda request: settings_account_deletion_cancel_api(request),
+            "membership terminate": lambda request: settings_membership_terminate_api(
                 request, membership_type_code="individual"
             ),
         }

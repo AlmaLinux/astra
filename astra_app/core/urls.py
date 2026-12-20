@@ -11,7 +11,6 @@ from core import (
     views_membership,
     views_organizations,
     views_send_mail,
-    views_settings,
     views_static,
     views_templated_email,
     views_users,
@@ -19,6 +18,8 @@ from core import (
 from core.views_membership.audit_log import membership_audit_log
 from core.views_membership.minutes import membership_minutes
 from core.views_membership.stats import membership_stats
+from core.views_settings.email_validation import settings_email_validate
+from core.views_settings.shell import settings_root
 
 urlpatterns = [
     path("", views_users.home, name="home"),
@@ -135,8 +136,8 @@ urlpatterns = [
     path("membership/minutes/", membership_minutes, name="membership-minutes"),
 
 
-    path("settings/", views_settings.settings_root, name="settings"),
-    path("settings/emails/validate/", views_settings.settings_email_validate, name="settings-email-validate"),
+    path("settings/", settings_root, name="settings"),
+    path("settings/emails/validate/", settings_email_validate, name="settings-email-validate"),
     path("healthz", views_health.healthz, name="healthz"),
     path("readyz", views_health.readyz, name="readyz"),
 ]

@@ -10,11 +10,15 @@ from django.test import Client, RequestFactory, TestCase, override_settings
 from django.urls import reverse
 from python_freeipa import exceptions
 
-from core import views_settings
 from core.freeipa.user import FreeIPAUser
 from core.freeipa.utils import _user_cache_key
 from core.rate_limit import allow_request
 from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users, request_with_session
+from core.views_settings.agreements import settings_agreement_sign_api
+from core.views_settings.email_validation import settings_email_validate_api, settings_email_validate_detail_api
+from core.views_settings.password import settings_password_api
+from core.views_settings.profile import settings_emails_api, settings_keys_api, settings_profile_api
+from core.views_settings.shell import settings_detail_api, settings_root
 from core.views_utils import MSG_SERVICE_UNAVAILABLE
 
 _COUNTRY_SAVED_WARNING = "Country was saved, but some profile fields are still invalid. Please fix the highlighted fields."
@@ -61,7 +65,7 @@ class SelfServiceSettingsPagesTests(TestCase):
         super().setUp()
         cache.clear()
         self._agreements_enabled_patcher = patch(
-            "core.views_settings.has_enabled_agreements",
+            "core.views_settings.shell.has_enabled_agreements",
             autospec=True,
             return_value=False,
         )
@@ -85,7 +89,7 @@ class SelfServiceSettingsPagesTests(TestCase):
         request = RequestFactory().get(f"{reverse('api-settings-detail')}{query}")
         request.user = self._auth_user("alice")
         with patch_freeipa_users(fake_user):
-            response = views_settings.settings_detail_api(request)
+            response = settings_detail_api(request)
         self.assertEqual(response.status_code, 200)
         return _json(response)
 
@@ -101,7 +105,7 @@ class SelfServiceSettingsPagesTests(TestCase):
             "core.freeipa.user.FreeIPAUser.get",
             side_effect=AssertionError("the page shell must not load the FreeIPA user"),
         ):
-            response = views_settings.settings_root(request)
+            response = settings_root(request)
 
         self.assertEqual(response.status_code, 200)
         content = response.content.decode("utf-8")
@@ -115,8 +119,8 @@ class SelfServiceSettingsPagesTests(TestCase):
         fake_user = _fake_ipa_user({"givenname": ["Alice"], "sn": ["User"], "cn": ["Alice User"], "fasstatusnote": ["US"]})
 
         with (
-            patch("core.views_settings.has_enabled_agreements", return_value=True),
-            patch("core.views_settings.list_agreements_for_user", autospec=True, return_value=[]),
+            patch("core.views_settings.shell.has_enabled_agreements", return_value=True),
+            patch("core.views_settings.shell.list_agreements_for_user", autospec=True, return_value=[]),
         ):
             payload = self._settings_detail(fake_user, "?tab=security")
 
@@ -128,20 +132,20 @@ class SelfServiceSettingsPagesTests(TestCase):
         request_with_session(request)
         request.user = self._auth_user("alice")
 
-        with patch("core.views_settings._update_user_attrs", autospec=True) as mocked_update:
-            response = views_settings.settings_root(request)
+        with patch("core.views_settings.profile._update_user_attrs", autospec=True) as mocked_update:
+            response = settings_root(request)
 
         self.assertEqual(response.status_code, 405)
         mocked_update.assert_not_called()
 
     def test_settings_mutation_apis_reject_get(self) -> None:
         api_views = {
-            "profile": views_settings.settings_profile_api,
-            "emails": views_settings.settings_emails_api,
-            "keys": views_settings.settings_keys_api,
-            "password": views_settings.settings_password_api,
-            "agreement_sign": views_settings.settings_agreement_sign_api,
-            "email_validate": views_settings.settings_email_validate_api,
+            "profile": settings_profile_api,
+            "emails": settings_emails_api,
+            "keys": settings_keys_api,
+            "password": settings_password_api,
+            "agreement_sign": settings_agreement_sign_api,
+            "email_validate": settings_email_validate_api,
         }
         for name, view in api_views.items():
             with self.subTest(endpoint=name):
@@ -205,7 +209,7 @@ class SelfServiceSettingsPagesTests(TestCase):
                 request.user = self._auth_user("alice")
                 side_effect = outcome if isinstance(outcome, Exception) else None
                 with patch("core.freeipa.user.FreeIPAUser.get", return_value=outcome, side_effect=side_effect):
-                    response = views_settings.settings_detail_api(request)
+                    response = settings_detail_api(request)
 
                 self.assertEqual(response.status_code, 503)
                 self.assertEqual(_json(response), {"ok": False, "error": error})
@@ -240,8 +244,8 @@ class SelfServiceSettingsPagesTests(TestCase):
         request = self._api_post("/api/v1/settings/profile", _profile_data(fasLocale="en-US", fasTimezone="UTC"))
 
         with patch_freeipa_users(fake_user):
-            with patch("core.views_settings._update_user_attrs", autospec=True) as mocked_update:
-                response = views_settings.settings_profile_api(request)
+            with patch("core.views_settings.profile._update_user_attrs", autospec=True) as mocked_update:
+                response = settings_profile_api(request)
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(_json(response), {"ok": True, "changed": False, "skipped_fields": []})
@@ -271,8 +275,8 @@ class SelfServiceSettingsPagesTests(TestCase):
         )
 
         with patch_freeipa_users(fake_user):
-            with patch("core.views_settings._update_user_attrs", autospec=True, return_value=([], True)) as mocked_update:
-                response = views_settings.settings_profile_api(request)
+            with patch("core.views_settings.profile._update_user_attrs", autospec=True, return_value=([], True)) as mocked_update:
+                response = settings_profile_api(request)
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(_json(response), {"ok": True, "changed": True, "skipped_fields": []})
@@ -295,11 +299,11 @@ class SelfServiceSettingsPagesTests(TestCase):
 
         with patch_freeipa_users(fake_user):
             with patch(
-                "core.views_settings._update_user_attrs",
+                "core.views_settings.profile._update_user_attrs",
                 autospec=True,
                 return_value=(["c", "fasgithubusername"], True),
             ):
-                response = views_settings.settings_profile_api(request)
+                response = settings_profile_api(request)
 
         self.assertEqual(response.status_code, 200)
         payload = _json(response)
@@ -333,11 +337,11 @@ class SelfServiceSettingsPagesTests(TestCase):
 
         with patch_freeipa_users(fake_user):
             with patch(
-                "core.views_settings._update_user_attrs",
+                "core.views_settings.profile._update_user_attrs",
                 autospec=True,
                 side_effect=requests.exceptions.ConnectionError(),
             ):
-                response = views_settings.settings_profile_api(request)
+                response = settings_profile_api(request)
 
         self.assertEqual(response.status_code, 503)
         self.assertEqual(_json(response), {"ok": False, "error": MSG_SERVICE_UNAVAILABLE})
@@ -353,8 +357,8 @@ class SelfServiceSettingsPagesTests(TestCase):
         request = self._api_post("/api/v1/settings/profile", _profile_data(givenname="Alicia"))
 
         with patch("core.freeipa.user.FreeIPAUser.get", side_effect=requests.exceptions.ConnectionError()):
-            with patch("core.views_settings._update_user_attrs", autospec=True) as mocked_update:
-                response = views_settings.settings_profile_api(request)
+            with patch("core.views_settings.profile._update_user_attrs", autospec=True) as mocked_update:
+                response = settings_profile_api(request)
 
         self.assertEqual(response.status_code, 503)
         self.assertEqual(_json(response), {"ok": False, "error": MSG_SERVICE_UNAVAILABLE})
@@ -386,11 +390,11 @@ class SelfServiceSettingsPagesTests(TestCase):
 
         with patch_freeipa_users(fake_user):
             with patch(
-                "core.views_settings._update_user_attrs",
+                "core.views_settings.profile._update_user_attrs",
                 autospec=True,
                 side_effect=requests.exceptions.ConnectionError(),
             ):
-                response = views_settings.settings_emails_api(request)
+                response = settings_emails_api(request)
 
         self.assertEqual(response.status_code, 503)
         self.assertEqual(_json(response), {"ok": False, "error": MSG_SERVICE_UNAVAILABLE})
@@ -423,11 +427,11 @@ class SelfServiceSettingsPagesTests(TestCase):
 
         with patch_freeipa_users(fake_user):
             with patch(
-                "core.views_settings._update_user_attrs",
+                "core.views_settings._helpers._update_user_attrs",
                 autospec=True,
                 side_effect=requests.exceptions.ConnectionError(),
             ):
-                response = views_settings.settings_keys_api(request)
+                response = settings_keys_api(request)
 
         self.assertEqual(response.status_code, 503)
         self.assertEqual(_json(response), {"ok": False, "error": MSG_SERVICE_UNAVAILABLE})
@@ -456,8 +460,8 @@ class SelfServiceSettingsPagesTests(TestCase):
         )
 
         with patch_freeipa_users(fake_user):
-            with patch("core.views_settings._update_user_attrs", autospec=True, return_value=([], True)) as mocked_update:
-                response = views_settings.settings_keys_api(request)
+            with patch("core.views_settings._helpers._update_user_attrs", autospec=True, return_value=([], True)) as mocked_update:
+                response = settings_keys_api(request)
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(_json(response), {"ok": True, "changed": True, "skipped_fields": []})
@@ -483,8 +487,8 @@ class SelfServiceSettingsPagesTests(TestCase):
         request = self._api_post("/api/v1/settings/profile", _profile_data(givenname="Alicia", country_code="US"))
 
         with patch_freeipa_users(fake_user):
-            with patch("core.views_settings._update_user_attrs", autospec=True, return_value=([], True)) as mocked_update:
-                response = views_settings.settings_profile_api(request)
+            with patch("core.views_settings.profile._update_user_attrs", autospec=True, return_value=([], True)) as mocked_update:
+                response = settings_profile_api(request)
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(_json(response), {"ok": True, "changed": True, "skipped_fields": []})
@@ -505,9 +509,9 @@ class SelfServiceSettingsPagesTests(TestCase):
         request = self._api_post("/api/v1/settings/profile", _profile_data(country_code="US"))
 
         with patch_freeipa_users(fake_user):
-            with patch("core.views_settings._update_user_attrs", autospec=True) as mocked_update:
+            with patch("core.views_settings.profile._update_user_attrs", autospec=True) as mocked_update:
                 mocked_update.return_value = ([], True)
-                response = views_settings.settings_profile_api(request)
+                response = settings_profile_api(request)
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(_json(response), {"ok": True, "changed": True, "skipped_fields": []})
@@ -543,9 +547,9 @@ class SelfServiceSettingsPagesTests(TestCase):
         )
 
         with patch_freeipa_users(fake_user):
-            with patch("core.views_settings._update_user_attrs", autospec=True) as mocked_update:
+            with patch("core.views_settings.profile._update_user_attrs", autospec=True) as mocked_update:
                 mocked_update.return_value = ([], True)
-                response = views_settings.settings_profile_api(request)
+                response = settings_profile_api(request)
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(_json(response), {"ok": True, "changed": True, "skipped_fields": []})
@@ -578,8 +582,8 @@ class SelfServiceSettingsPagesTests(TestCase):
         )
 
         with patch_freeipa_users(fake_user):
-            with patch("core.views_settings._update_user_attrs", autospec=True, return_value=([], True)) as mocked_update:
-                response = views_settings.settings_profile_api(request)
+            with patch("core.views_settings.profile._update_user_attrs", autospec=True, return_value=([], True)) as mocked_update:
+                response = settings_profile_api(request)
 
         self.assertEqual(response.status_code, 400)
         payload = _json(response)
@@ -604,9 +608,9 @@ class SelfServiceSettingsPagesTests(TestCase):
         request = self._api_post("/api/v1/settings/profile", _profile_data(fasGitLabUsername="-bad-"))
 
         with patch_freeipa_users(fake_user):
-            with patch("core.views_settings._update_user_attrs", autospec=True) as mocked_update:
+            with patch("core.views_settings.profile._update_user_attrs", autospec=True) as mocked_update:
                 with self.assertLogs("core.views_settings", level="WARNING") as log_ctx:
-                    response = views_settings.settings_profile_api(request)
+                    response = settings_profile_api(request)
 
         self.assertEqual(response.status_code, 400)
         payload = _json(response)
@@ -638,9 +642,9 @@ class SelfServiceSettingsPagesTests(TestCase):
         request = self._api_post("/api/v1/settings/emails", {"mail": "not-an-email", "fasRHBZEmail": ""})
 
         with patch_freeipa_users(fake_user):
-            with patch("core.views_settings._update_user_attrs", autospec=True) as mocked_update:
+            with patch("core.views_settings.profile._update_user_attrs", autospec=True) as mocked_update:
                 with self.assertLogs("core.views_settings", level="WARNING") as log_ctx:
-                    response = views_settings.settings_emails_api(request)
+                    response = settings_emails_api(request)
 
         self.assertEqual(response.status_code, 400)
         payload = _json(response)
@@ -674,9 +678,9 @@ class SelfServiceSettingsPagesTests(TestCase):
         )
 
         with patch_freeipa_users(fake_user):
-            with patch("core.views_settings._update_user_attrs", autospec=True) as mocked_update:
+            with patch("core.views_settings._helpers._update_user_attrs", autospec=True) as mocked_update:
                 with self.assertLogs("core.views_settings", level="WARNING") as log_ctx:
-                    response = views_settings.settings_keys_api(request)
+                    response = settings_keys_api(request)
 
         self.assertEqual(response.status_code, 400)
         payload = _json(response)
@@ -709,8 +713,8 @@ class SelfServiceSettingsPagesTests(TestCase):
         )
 
         with patch_freeipa_users(fake_user):
-            with patch("core.views_settings._update_user_attrs", autospec=True, return_value=([], True)) as mocked_update:
-                response = views_settings.settings_profile_api(request)
+            with patch("core.views_settings.profile._update_user_attrs", autospec=True, return_value=([], True)) as mocked_update:
+                response = settings_profile_api(request)
 
         self.assertEqual(response.status_code, 400)
         payload = _json(response)
@@ -744,8 +748,8 @@ class SelfServiceSettingsPagesTests(TestCase):
         request = self._api_post("/api/v1/settings/profile", data)
 
         with patch_freeipa_users(fake_user):
-            with patch("core.views_settings._update_user_attrs", autospec=True) as mocked_update:
-                response = views_settings.settings_profile_api(request)
+            with patch("core.views_settings.profile._update_user_attrs", autospec=True) as mocked_update:
+                response = settings_profile_api(request)
 
         self.assertEqual(response.status_code, 400)
         payload = _json(response)
@@ -767,9 +771,9 @@ class SelfServiceSettingsPagesTests(TestCase):
         )
 
         with patch_freeipa_users(fake_user):
-            with patch("core.views_settings._update_user_attrs", autospec=True) as mocked_update:
-                with patch("core.views_settings._send_email_validation_email", autospec=True) as mocked_send:
-                    response = views_settings.settings_emails_api(request)
+            with patch("core.views_settings.profile._update_user_attrs", autospec=True) as mocked_update:
+                with patch("core.views_settings.profile._send_email_validation_email", autospec=True) as mocked_send:
+                    response = settings_emails_api(request)
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
@@ -791,12 +795,12 @@ class SelfServiceSettingsPagesTests(TestCase):
         request.user = self._auth_user("alice")
 
         with patch(
-            "core.views_settings.read_settings_email_validation_token",
+            "core.views_settings.email_validation.read_settings_email_validation_token",
             autospec=True,
             return_value={"u": "alice", "a": "mail", "v": "new@example.org"},
         ):
             with patch("core.freeipa.user.FreeIPAUser.get", side_effect=requests.exceptions.ConnectionError()):
-                response = views_settings.settings_email_validate_detail_api(request)
+                response = settings_email_validate_detail_api(request)
 
         self.assertEqual(response.status_code, 503)
         self.assertEqual(_json(response), {"ok": False, "error": MSG_SERVICE_UNAVAILABLE})
@@ -812,17 +816,17 @@ class SelfServiceSettingsPagesTests(TestCase):
         fake_user = _fake_ipa_user({"mail": ["a@example.org"]})
 
         with patch(
-            "core.views_settings.read_settings_email_validation_token",
+            "core.views_settings.email_validation.read_settings_email_validation_token",
             autospec=True,
             return_value={"u": "alice", "a": "mail", "v": "new@example.org"},
         ):
             with patch_freeipa_users(fake_user):
                 with patch(
-                    "core.views_settings._update_user_attrs",
+                    "core.views_settings.email_validation._update_user_attrs",
                     autospec=True,
                     side_effect=requests.exceptions.ConnectionError(),
                 ):
-                    response = views_settings.settings_email_validate_api(request)
+                    response = settings_email_validate_api(request)
 
         self.assertEqual(response.status_code, 503)
         self.assertEqual(_json(response), {"ok": False, "error": MSG_SERVICE_UNAVAILABLE})
@@ -846,8 +850,8 @@ class SelfServiceSettingsPagesTests(TestCase):
         )
 
         with patch_freeipa_users(fake_user):
-            with patch("core.views_settings._update_user_attrs", autospec=True) as mocked_update:
-                response = views_settings.settings_keys_api(request)
+            with patch("core.views_settings._helpers._update_user_attrs", autospec=True) as mocked_update:
+                response = settings_keys_api(request)
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(_json(response), {"ok": True, "changed": False, "skipped_fields": []})
@@ -870,7 +874,7 @@ class SelfServiceSettingsPagesTests(TestCase):
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_alice),
-            patch("core.views_settings.build_freeipa_client") as mocked_build,
+            patch("core.views_settings.password.build_freeipa_client") as mocked_build,
         ):
             mocked_build.return_value.change_password.side_effect = _change_password
             response = current.post(
@@ -898,13 +902,13 @@ class SelfServiceSettingsPagesTests(TestCase):
         with (
             patch_freeipa_users(FreeIPAUser("alice", {"uid": ["alice"], **fake_user._user_data})),
         ):
-            with patch("core.views_settings.build_freeipa_client", autospec=True) as mocked_build:
+            with patch("core.views_settings.password.build_freeipa_client", autospec=True) as mocked_build:
                 mocked_client = mocked_build.return_value
                 mocked_client.change_password.return_value = None
                 mocked_client.login.side_effect = AssertionError("login() fallback should not run")
                 mocked_client.passwd.side_effect = AssertionError("passwd() fallback should not run")
 
-                response = views_settings.settings_password_api(request)
+                response = settings_password_api(request)
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(_json(response), {"ok": True})
@@ -921,9 +925,9 @@ class SelfServiceSettingsPagesTests(TestCase):
                 )
                 with (
                     patch_freeipa_users(FreeIPAUser("alice", {"uid": ["alice"], **fake_user._user_data})),
-                    patch("core.views_settings.build_freeipa_client", autospec=True) as mocked_build,
+                    patch("core.views_settings.password.build_freeipa_client", autospec=True) as mocked_build,
                 ):
-                    response = views_settings.settings_password_api(request)
+                    response = settings_password_api(request)
 
                 self.assertEqual(response.status_code, 400)
                 self.assertIn("new_password", _json(response)["errors"])
@@ -939,12 +943,12 @@ class SelfServiceSettingsPagesTests(TestCase):
 
         with (
             patch_freeipa_users(fake_user),
-            patch("core.views_settings.build_freeipa_client", autospec=True) as mocked_build,
+            patch("core.views_settings.password.build_freeipa_client", autospec=True) as mocked_build,
         ):
             mocked_build.return_value.change_password.side_effect = exceptions.PWChangeInvalidPassword("bad", 400)
             allow_request(scope="auth.login", key_parts=["127.0.0.1", "alice"], limit=3, window_seconds=300)
             statuses = [
-                views_settings.settings_password_api(self._api_post("/api/v1/settings/password", data)).status_code
+                settings_password_api(self._api_post("/api/v1/settings/password", data)).status_code
                 for _ in range(3)
             ]
 
@@ -970,11 +974,11 @@ class SelfServiceSettingsPagesTests(TestCase):
         with (
             patch_freeipa_users(FreeIPAUser("alice", {"uid": ["alice"], **fake_user._user_data})),
         ):
-            with patch("core.views_settings.build_freeipa_client", autospec=True) as mocked_build:
+            with patch("core.views_settings.password.build_freeipa_client", autospec=True) as mocked_build:
                 mocked_client = mocked_build.return_value
                 mocked_client.change_password.return_value = None
 
-                response = views_settings.settings_password_api(request)
+                response = settings_password_api(request)
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(_json(response), {"ok": True})
@@ -992,8 +996,8 @@ class SelfServiceSettingsPagesTests(TestCase):
         fake_user = SimpleNamespace(username="alice", _user_data={"fasstatusnote": ["US"]})
 
         with patch_freeipa_users(fake_user):
-            with patch("core.views_settings.build_freeipa_client", autospec=True) as mocked_build:
-                response = views_settings.settings_password_api(request)
+            with patch("core.views_settings.password.build_freeipa_client", autospec=True) as mocked_build:
+                response = settings_password_api(request)
 
         self.assertEqual(response.status_code, 400)
         payload = _json(response)
@@ -1016,13 +1020,13 @@ class SelfServiceSettingsPagesTests(TestCase):
 
         with (
             patch_freeipa_users(fake_user),
-            patch("core.views_settings.build_freeipa_client", autospec=True) as mocked_build,
-            patch("core.views_settings.logger.info") as info_mock,
+            patch("core.views_settings.password.build_freeipa_client", autospec=True) as mocked_build,
+            patch("core.views_settings.password.logger.info") as info_mock,
         ):
             mocked_client = mocked_build.return_value
             mocked_client.change_password.side_effect = invalid_password_error
 
-            response = views_settings.settings_password_api(request)
+            response = settings_password_api(request)
 
         self.assertEqual(response.status_code, 400)
         self.assertEqual(_json(response), {"ok": False, "error": "Incorrect current password or OTP."})
@@ -1047,13 +1051,13 @@ class SelfServiceSettingsPagesTests(TestCase):
 
         with (
             patch_freeipa_users(fake_user),
-            patch("core.views_settings.build_freeipa_client", autospec=True) as mocked_build,
-            patch("core.views_settings.logger.info") as info_mock,
+            patch("core.views_settings.password.build_freeipa_client", autospec=True) as mocked_build,
+            patch("core.views_settings.password.logger.info") as info_mock,
         ):
             mocked_client = mocked_build.return_value
             mocked_client.change_password.side_effect = auth_error
 
-            response = views_settings.settings_password_api(request)
+            response = settings_password_api(request)
 
         self.assertEqual(response.status_code, 400)
         self.assertEqual(_json(response), {"ok": False, "error": "Incorrect current password or OTP."})
@@ -1076,11 +1080,11 @@ class SelfServiceSettingsPagesTests(TestCase):
 
         with (
             patch_freeipa_users(fake_user),
-            patch("core.views_settings.build_freeipa_client", autospec=True) as mocked_build,
+            patch("core.views_settings.password.build_freeipa_client", autospec=True) as mocked_build,
         ):
             mocked_build.return_value.change_password.side_effect = exceptions.PWChangePolicyError("too weak")
 
-            response = views_settings.settings_password_api(request)
+            response = settings_password_api(request)
 
         self.assertEqual(response.status_code, 400)
         self.assertEqual(
@@ -1101,10 +1105,10 @@ class SelfServiceSettingsPagesTests(TestCase):
         agreement = SimpleNamespace(enabled=True, users=[], add_user=signed_by.append)
 
         with patch_freeipa_users(fake_user):
-            with patch("core.views_settings.has_enabled_agreements", return_value=True):
-                with patch("core.views_settings.get_agreement_for_user", autospec=True, return_value=None):
-                    with patch("core.views_settings.FreeIPAFASAgreement.get", autospec=True, return_value=agreement):
-                        response = views_settings.settings_agreement_sign_api(request)
+            with patch("core.views_settings.agreements.has_enabled_agreements", return_value=True):
+                with patch("core.views_settings.agreements.get_agreement_for_user", autospec=True, return_value=None):
+                    with patch("core.freeipa.agreement.FreeIPAFASAgreement.get", autospec=True, return_value=agreement):
+                        response = settings_agreement_sign_api(request)
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(_json(response), {"ok": True, "already_signed": False})
@@ -1121,9 +1125,9 @@ class SelfServiceSettingsPagesTests(TestCase):
         fake_user = _fake_ipa_user({"givenname": ["Alice"], "sn": ["User"], "cn": ["Alice User"]})
 
         with patch_freeipa_users(fake_user):
-            with patch("core.views_settings.has_enabled_agreements", return_value=True):
-                with patch("core.views_settings.FreeIPAFASAgreement.get", autospec=True) as mocked_get:
-                    response = views_settings.settings_agreement_sign_api(request)
+            with patch("core.views_settings.agreements.has_enabled_agreements", return_value=True):
+                with patch("core.freeipa.agreement.FreeIPAFASAgreement.get", autospec=True) as mocked_get:
+                    response = settings_agreement_sign_api(request)
 
         self.assertEqual(response.status_code, 400)
         self.assertEqual(_json(response), {"ok": False, "error": "Agreement not found."})

@@ -193,8 +193,8 @@ class SentryBrowserTemplateTests(TestCase):
                     make_freeipa_user(username) if respect_privacy else fake_user
                 ),
             ),
-            patch("core.views_settings.has_enabled_agreements", autospec=True, return_value=False),
-            patch("core.views_settings.get_freeipa_client", autospec=True, return_value=otp_client),
+            patch("core.views_settings.shell.has_enabled_agreements", autospec=True, return_value=False),
+            patch("core.views_settings._helpers.get_freeipa_client", autospec=True, return_value=otp_client),
         ):
             response = self.client.get("/settings/?tab=security")
 

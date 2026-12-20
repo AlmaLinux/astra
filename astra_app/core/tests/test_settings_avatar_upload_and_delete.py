@@ -13,9 +13,13 @@ from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
 from PIL import Image
 
-from core import views_settings
 from core.avatar_storage import avatar_path_handler
 from core.models import RateLimitCounter
+from core.views_settings.avatar import (
+    _detect_avatar_provider,
+    settings_avatar_delete_api,
+    settings_avatar_upload_api,
+)
 
 _TEST_MEDIA_ROOT = Path(mkdtemp(prefix="alx_test_media_avatars_"))
 
@@ -64,12 +68,12 @@ class SettingsAvatarUploadAndDeleteTests(TestCase):
     def _upload(self, user, data: dict[str, object]):
         request = RequestFactory().post(reverse("api-settings-avatar-upload"), data=data)
         request.user = user
-        return views_settings.settings_avatar_upload_api(request)
+        return settings_avatar_upload_api(request)
 
     def _delete(self, user):
         request = RequestFactory().post(reverse("api-settings-avatar-delete"))
         request.user = user
-        return views_settings.settings_avatar_delete_api(request)
+        return settings_avatar_delete_api(request)
 
     @override_settings(**_LOCAL_AVATAR_SETTINGS)
     def test_avatar_upload_overwrites_previous_upload(self) -> None:
@@ -117,7 +121,7 @@ class SettingsAvatarUploadAndDeleteTests(TestCase):
     @override_settings(**_LOCAL_AVATAR_SETTINGS)
     def test_avatar_delete_reports_storage_failure(self) -> None:
         with (
-            patch("core.views_settings.default_storage.delete", side_effect=OSError("storage down")),
+            patch("core.views_settings.avatar.default_storage.delete", side_effect=OSError("storage down")),
             self.assertLogs("core.views_settings", "ERROR"),
         ):
             response = self._delete(self._auth_user())
@@ -126,7 +130,7 @@ class SettingsAvatarUploadAndDeleteTests(TestCase):
         self.assertEqual(json.loads(response.content), {"ok": False, "error": "Failed to delete avatar."})
 
     def test_avatar_apis_reject_get(self) -> None:
-        for view in (views_settings.settings_avatar_upload_api, views_settings.settings_avatar_delete_api):
+        for view in (settings_avatar_upload_api, settings_avatar_delete_api):
             with self.subTest(view=view.__name__):
                 request = RequestFactory().get("/api/v1/settings/avatar/")
                 request.user = self._auth_user()
@@ -143,7 +147,7 @@ class SettingsAvatarUploadAndDeleteTests(TestCase):
         key = avatar_path_handler(instance=SimpleNamespace(user=user), ext="png")
         default_storage.save(key, self._make_upload(color=(10, 20, 30)))
 
-        provider_path, avatar_url = views_settings._detect_avatar_provider(user)
+        provider_path, avatar_url = _detect_avatar_provider(user)
         self.assertEqual(provider_path, "core.avatar_providers.LocalS3AvatarProvider")
         self.assertTrue(avatar_url)
 
