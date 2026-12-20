@@ -1,12 +1,27 @@
 from typing import Any, override
 
 from django import forms
+from django.conf import settings
 from django.contrib.auth.models import User
-from django.contrib.auth.password_validation import validate_password
+from django.contrib.auth.password_validation import CommonPasswordValidator, validate_password
 from django.core.validators import MinLengthValidator
 
 from core.form_validators import clean_password_confirm
 from core.freeipa.password_policy import password_min_length
+
+
+class ProductionCommonPasswordValidator(CommonPasswordValidator):
+    """Lets dev stacks use throwaway passwords like `password`.
+
+    DEBUG is read per call rather than in settings.py so the test runner (which
+    forces DEBUG=False) still exercises the production rule.
+    """
+
+    @override
+    def validate(self, password: str, user: object = None) -> None:
+        if settings.DEBUG:
+            return
+        super().validate(password, user)
 
 
 def make_password_field(

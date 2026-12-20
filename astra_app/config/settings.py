@@ -1011,7 +1011,7 @@ AUTH_PASSWORD_VALIDATORS = [
     # No MinimumLengthValidator: the forms enforce FreeIPA's own minimum length
     # (core.forms_security.apply_freeipa_min_length), so there is one source for it.
     {
-        'NAME': 'django.contrib.auth.password_validation.CommonPasswordValidator',
+        'NAME': 'core.forms_security.ProductionCommonPasswordValidator',
     },
     {
         'NAME': 'django.contrib.auth.password_validation.NumericPasswordValidator',
