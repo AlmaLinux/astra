@@ -3,8 +3,9 @@ import logging
 import secrets
 from collections.abc import Iterable
 
+from django.conf import settings
 from django.db import IntegrityError, transaction
-from django.db.models import Count, QuerySet, Sum
+from django.db.models import Count, Q, QuerySet, Sum
 from django.db.models.functions import TruncDay
 from post_office.models import STATUS as POST_OFFICE_STATUS
 from post_office.models import Email
@@ -566,14 +567,21 @@ def _populate_election_roll(*, election: Election) -> None:
 def count_unreached_voters(*, election: Election) -> int:
     """Voters due a credential email who have no delivered one for this election.
 
-    A voter is due one when any credential email names them (start, reminder or single resend: all
-    record ``{"election_id", "username"}`` in ``Email.context``) or when a start or reminder run
-    could not queue theirs (recipient ``pending`` or ``failed``). One delivered email, from any path,
-    reaches the voter. Vote receipts share the context keys but carry ``ballot_hash``; credential-less
-    sends only happen once the election is closed, so none exists while it is open. Voters skipped for
-    having no address are not counted: the start record already reports them.
+    A voter is due one when any credential email names them (start, reminder or single resend) or
+    when a start or reminder run could not queue theirs (recipient ``pending`` or ``failed``). One
+    delivered email, from any path, reaches the voter. Credential emails are recognised by what
+    ``Email.context`` keeps (see ``PERSISTED_CONTEXT_KEYS``): the templated path stores the credential
+    ``template_name``, the composed path stores only ``{"election_id", "username"}``. Vote receipts also
+    carry both keys but name the receipt template, so they are excluded; so is anything without a
+    username. Credential-less sends only happen once the election is closed, so none exists while it is
+    open. Voters skipped for having no address are not counted: the start record already reports them.
     """
-    emails = Email.objects.filter(context__election_id=election.id).exclude(context__has_key="ballot_hash")
+    emails = Email.objects.filter(
+        Q(context__template_name=settings.ELECTION_VOTING_CREDENTIAL_EMAIL_TEMPLATE_NAME)
+        | ~Q(context__has_key="template_name"),
+        context__election_id=election.id,
+        context__has_key="username",
+    )
     reached: set[str] = set()
     due: set[str] = set()
     for username, status in emails.values_list("context__username", "status"):

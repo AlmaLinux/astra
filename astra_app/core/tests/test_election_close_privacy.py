@@ -19,7 +19,11 @@ from post_office.models import Email
 from core.elections_services.ballots import count_unreached_voters, submit_ballot
 from core.elections_services.chain import record_chain_head_checkpoints
 from core.elections_services.close_tally import close_election, extend_election_end_datetime
-from core.elections_services.emails import resolve_election_email_recipients
+from core.elections_services.emails import (
+    resolve_election_email_recipients,
+    send_vote_receipt_email,
+    send_voting_credential_email,
+)
 from core.elections_timestamping import get_public_payload
 from core.mail_runner import process_mail_runs
 from core.models import (
@@ -419,13 +423,40 @@ class ElectionCloseUndeliveredCredentialsTests(_DraftElectionCase):
         for username, status in statuses.items():
             Email.objects.filter(context__username=username).update(status=status)
 
-    def _extra_email(self, username: str, status: int, **context: object) -> None:
-        Email.objects.create(
-            to=[f"{username}@example.com"],
-            from_email="a@example.com",
-            status=status,
-            context={"election_id": self.election.id, "username": username, **context},
-        )
+    def _extra_email(self, kind: str, username: str, status: int) -> None:
+        """Send one more election email through the real send function, then set its post_office status.
+
+        ``kind`` is a credential sent from the default template, a credential composed from the
+        election's own subject/html/text (a reminder), or a vote receipt.
+        """
+        user = next(u for u in self.users if u.username == username)
+        address = f"{username}@example.com"
+        match kind:
+            case "templated":
+                send_voting_credential_email(
+                    election=self.election, username=username, email=address, credential_public_id="x", user=user
+                )
+            case "composed":
+                send_voting_credential_email(
+                    election=self.election,
+                    username=username,
+                    email=address,
+                    credential_public_id="x",
+                    user=user,
+                    subject_template="Reminder {{ username }}",
+                    html_template="<p>Reminder</p>",
+                    text_template="Reminder",
+                )
+            case "receipt":
+                credential = VotingCredential.objects.get(election=self.election, freeipa_username=username)
+                candidate = Candidate.objects.get(election=self.election, freeipa_username="alice")
+                receipt = submit_ballot(
+                    election=self.election, credential_public_id=credential.public_id, ranking=[candidate.id]
+                )
+                send_vote_receipt_email(
+                    election=self.election, username=username, email=address, receipt=receipt, user=user
+                )
+        Email.objects.filter(pk=Email.objects.latest("pk").pk).update(status=status)
 
     def _unreached(self) -> int:
         return count_unreached_voters(election=self.election)
@@ -451,19 +482,34 @@ class ElectionCloseUndeliveredCredentialsTests(_DraftElectionCase):
         closed = AuditLogEntry.objects.get(election=self.election, event_type="election_closed")
         self.assertEqual(closed.payload["voters_unreached"], 0)
 
-    def test_a_failed_start_email_followed_by_a_delivered_single_resend_leaves_nobody_unreached(self) -> None:
-        self._start_with_delivery(voter1=POST_OFFICE_STATUS.failed)
+    def test_a_failed_start_email_followed_by_a_delivered_resend_leaves_nobody_unreached(self) -> None:
+        self._start_with_delivery(voter1=POST_OFFICE_STATUS.failed, voter2=POST_OFFICE_STATUS.failed)
+        self.assertEqual(self._unreached(), 2)
+
+        self._extra_email("templated", "voter1", POST_OFFICE_STATUS.sent)
         self.assertEqual(self._unreached(), 1)
 
-        self._extra_email("voter1", POST_OFFICE_STATUS.sent)
-
+        self._extra_email("composed", "voter2", POST_OFFICE_STATUS.sent)
         self.assertEqual(self._unreached(), 0)
 
     def test_a_voter_with_a_failed_start_email_and_a_pending_reminder_counts_once(self) -> None:
         self._start_with_delivery(voter1=POST_OFFICE_STATUS.failed)
-        self._extra_email("voter1", POST_OFFICE_STATUS.requeued)
+        for kind in ("templated", "composed"):
+            with self.subTest(kind=kind):
+                self._extra_email(kind, "voter1", POST_OFFICE_STATUS.requeued)
 
-        self.assertEqual(self._unreached(), 1)
+                self.assertEqual(self._unreached(), 1)
+
+    def test_an_email_that_names_no_voter_is_not_a_phantom_voter(self) -> None:
+        self._start_with_delivery()
+        Email.objects.create(
+            to=["x@example.com"],
+            from_email="a@example.com",
+            status=POST_OFFICE_STATUS.failed,
+            context={"election_id": self.election.id},
+        )
+
+        self.assertEqual(self._unreached(), 0)
 
     def test_a_run_recipient_that_was_never_queued_is_unreached(self) -> None:
         self._start_with_delivery()
@@ -483,9 +529,16 @@ class ElectionCloseUndeliveredCredentialsTests(_DraftElectionCase):
 
     def test_an_undelivered_vote_receipt_is_not_a_missing_credential(self) -> None:
         self._start_with_delivery()
-        self._extra_email("voter1", POST_OFFICE_STATUS.failed, ballot_hash="abc")
+        self._extra_email("receipt", "voter1", POST_OFFICE_STATUS.failed)
+        self._extra_email("receipt", "voter2", POST_OFFICE_STATUS.queued)
 
         self.assertEqual(self._unreached(), 0)
+
+    def test_a_delivered_vote_receipt_does_not_reach_a_voter_whose_credential_failed(self) -> None:
+        self._start_with_delivery(voter1=POST_OFFICE_STATUS.failed)
+        self._extra_email("receipt", "voter1", POST_OFFICE_STATUS.sent)
+
+        self.assertEqual(self._unreached(), 1)
 
     def test_the_unreached_count_stays_out_of_the_public_audit_export(self) -> None:
         self._start_with_delivery(voter1=POST_OFFICE_STATUS.failed)
