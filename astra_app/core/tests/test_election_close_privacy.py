@@ -9,6 +9,7 @@ import datetime
 import json
 from unittest.mock import patch
 
+from django.conf import settings
 from django.db import connection
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
@@ -36,8 +37,14 @@ from core.models import (
     MailRunRecipient,
     VotingCredential,
 )
+from core.templated_email import queue_templated_email
 from core.tests.test_election_mail_progress import VOTER_USERNAMES, ElectionStartProgressApiTests
-from core.tests.utils_test_data import deliver_mail_runs_inline, patch_freeipa_users
+from core.tests.utils_test_data import (
+    deliver_mail_runs_inline,
+    ensure_email_templates,
+    login_as_freeipa,
+    patch_freeipa_users,
+)
 
 _ELECTION_RUN_KINDS = [MailRunKind.election_start, MailRunKind.election_reminder]
 
@@ -312,6 +319,125 @@ class ElectionClosePrivacyTests(_DraftElectionCase):
         self.assertEqual(set(entry.payload) - {"actor"}, {"previous_end_datetime", "new_end_datetime"})
 
 
+class VoteRacingTheCloseTests(_DraftElectionCase):
+    """A ballot submitted as the election closes must not leave a timed row behind the scrub."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        ensure_email_templates()
+        # Fixed at the start: one ballot of five voters meets it.
+        Election.objects.filter(pk=self.election.pk).update(quorum=1)
+        self._start()
+        self.credential = VotingCredential.objects.get(election=self.election, freeipa_username="voter1")
+        login_as_freeipa(self.client, "voter1")
+
+    def _vote(self) -> object:
+        with (
+            patch_freeipa_users(*self.users),
+            patch("core.views_utils.has_signed_coc", return_value=True),
+        ):
+            return self.client.post(
+                reverse("api-election-vote-submit", args=[self.election.id]),
+                {"credential_public_id": self.credential.public_id, "ranking_usernames": "alice"},
+            )
+
+    def _receipts(self) -> int:
+        return Email.objects.filter(
+            context__template_name=settings.ELECTION_VOTE_RECEIPT_EMAIL_TEMPLATE_NAME,
+            context__election_id=self.election.id,
+        ).count()
+
+    def test_a_vote_queues_exactly_one_receipt(self) -> None:
+        response = self._vote()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["email_queued"])
+        self.assertEqual(self._receipts(), 1)
+
+    def test_the_receipt_is_rendered_with_no_election_lock_held_and_saved_under_it(self) -> None:
+        # Rendering reads the layout's logo from storage; a slow read must not hold up every ballot submission.
+        marks: list[int] = []
+        locked_when_rendering: list[bool] = []
+        real_submit = submit_ballot
+        real_queue = queue_templated_email
+        baseline = len(connection.savepoint_ids)
+
+        def _lock_queries() -> list[str]:
+            return [
+                q["sql"]
+                for q in queries.captured_queries[marks[0] :]
+                if "FOR UPDATE" in q["sql"] and "core_election" in q["sql"]
+            ]
+
+        def submit_spy(**kwargs: object):
+            receipt = real_submit(**kwargs)
+            marks.append(len(queries.captured_queries))
+            return receipt
+
+        def queue_spy(**kwargs: object):
+            # Neither a lock taken since the ballot committed nor a transaction around the render.
+            locked_when_rendering.append(bool(_lock_queries()) or len(connection.savepoint_ids) != baseline)
+            return real_queue(**kwargs)
+
+        with (
+            patch("core.views_elections.vote.submit_ballot", side_effect=submit_spy),
+            patch("core.elections_services.emails.queue_templated_email", side_effect=queue_spy),
+            CaptureQueriesContext(connection) as queries,
+        ):
+            response = self._vote()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(locked_when_rendering, [False])
+        # The save re-checks the status under the lock.
+        self.assertEqual(len(_lock_queries()), 1)
+        self.assertEqual(self._receipts(), 1)
+
+    def test_a_close_between_rendering_and_saving_leaves_no_receipt_behind(self) -> None:
+        real_queue = queue_templated_email
+
+        def queue_then_close(**kwargs: object):
+            email = real_queue(**kwargs)
+            close_election(election=self.election)
+            return email
+
+        with (
+            patch("core.elections_services.emails.queue_templated_email", side_effect=queue_then_close),
+            self.assertLogs("core.elections_services.emails", level="WARNING") as logs,
+        ):
+            response = self._vote()
+
+        # The voter still has the receipt on screen.
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertTrue(payload["ballot_hash"])
+        self.assertTrue(payload["nonce"])
+        self.assertFalse(payload["email_queued"])
+        self.assertEqual(self._receipts(), 0)
+        self.assertIn(str(self.election.id), logs.output[0])
+        self.assertNotIn("voter1", logs.output[0])
+
+    def test_a_failing_receipt_does_not_lose_the_ballot(self) -> None:
+        with patch("core.views_elections.vote.emails.send_vote_receipt_email", side_effect=RuntimeError("mail down")):
+            response = self._vote()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json()["email_queued"])
+        self.assertEqual(Ballot.objects.filter(election=self.election).count(), 1)
+
+    def test_a_quorum_entry_written_after_the_close_has_only_the_date(self) -> None:
+        with self.captureOnCommitCallbacks(execute=False) as callbacks:
+            self.assertEqual(self._vote().status_code, 200)
+
+        close_election(election=self.election)
+        for callback in callbacks:
+            callback()
+
+        entry = AuditLogEntry.objects.get(election=self.election, event_type="quorum_reached")
+        self.assertEqual(
+            entry.timestamp, entry.timestamp.astimezone(datetime.UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+        )
+
+
 class ChainHeadCheckpointScheduleTests(_DraftElectionCase):
     """Checkpoints follow the clock, never the voting activity."""
 
@@ -358,7 +484,7 @@ class ChainHeadCheckpointScheduleTests(_DraftElectionCase):
         self.assertEqual(self._checkpoints(), [])
 
     def test_the_daily_checkpoint_commits_to_the_head_at_the_fixed_hour_whatever_the_sweep_time(self) -> None:
-        early = self._ballot_at(self.day.replace(hour=9, minute=5), public_id="v1")
+        early = self._ballot_at(self.day - datetime.timedelta(hours=15), public_id="v1")
         self._ballot_at(self.day.replace(hour=15, minute=55), public_id="v2")
 
         # The sweep ran late, after a second ballot: the checkpoint still pins the head of the fixed hour.
@@ -367,14 +493,24 @@ class ChainHeadCheckpointScheduleTests(_DraftElectionCase):
         self.assertEqual(self._sweep_at(self.day.replace(hour=17, minute=30)), 0)
 
     def test_a_checkpoint_needs_the_head_to_have_moved_since_the_last_one(self) -> None:
-        self._ballot_at(self.day.replace(hour=9), public_id="v1")
+        self._ballot_at(self.day - datetime.timedelta(hours=15), public_id="v1")
         self._sweep_at(self.day.replace(hour=13))
 
         self.assertEqual(self._sweep_at(self.day.replace(hour=13) + datetime.timedelta(days=1)), 0)
 
-        second = self._ballot_at(self.day.replace(hour=14), public_id="v2")
+        second = self._ballot_at(self.day.replace(hour=14) + datetime.timedelta(days=1), public_id="v2")
         self.assertEqual(self._sweep_at(self.day.replace(hour=13) + datetime.timedelta(days=2)), 1)
         self.assertEqual(self._checkpoints()[-1], second.chain_hash)
+
+    def test_ballots_of_the_same_utc_day_fall_on_the_same_side_of_every_checkpoint(self) -> None:
+        # A checkpoint inside a day would split its ballots into two public halves.
+        early = self._ballot_at(self.day.replace(hour=0, minute=30), public_id="v1")
+        late = self._ballot_at(self.day.replace(hour=13), public_id="v2")
+
+        self.assertEqual(self._sweep_at(self.day.replace(hour=14)), 0)
+        self.assertEqual(self._sweep_at(self.day + datetime.timedelta(days=1, hours=14)), 1)
+        self.assertEqual(self._checkpoints(), [late.chain_hash])
+        self.assertNotEqual(early.chain_hash, late.chain_hash)
 
 
     def _set_window(self, *, start: datetime.datetime | None = None, end: datetime.datetime | None = None) -> None:
@@ -383,9 +519,9 @@ class ChainHeadCheckpointScheduleTests(_DraftElectionCase):
         self.election.refresh_from_db()
 
     def test_a_slot_less_than_a_day_after_the_start_writes_no_checkpoint(self) -> None:
-        # Ballot at 11:30, slot at 12:00: the checkpoint would pin the first ballot of the election.
-        self._set_window(start=self.day.replace(hour=11))
-        self._ballot_at(self.day.replace(hour=11, minute=30), public_id="v1")
+        # Ballot at 23:30, slot at 00:00: the checkpoint would pin the first ballot of the election.
+        self._set_window(start=self.day - datetime.timedelta(hours=1))
+        self._ballot_at(self.day - datetime.timedelta(minutes=30), public_id="v1")
 
         self.assertEqual(self._sweep_at(self.day.replace(hour=13)), 0)
 
@@ -393,12 +529,12 @@ class ChainHeadCheckpointScheduleTests(_DraftElectionCase):
         self.assertEqual(self._sweep_at(self.day.replace(hour=13) + datetime.timedelta(days=1)), 1)
 
     def test_a_slot_less_than_a_day_before_the_end_writes_no_checkpoint(self) -> None:
-        self._set_window(end=self.day.replace(hour=12) + datetime.timedelta(hours=20))
-        self._ballot_at(self.day.replace(hour=9), public_id="v1")
+        self._set_window(end=self.day + datetime.timedelta(hours=20))
+        self._ballot_at(self.day - datetime.timedelta(hours=15), public_id="v1")
 
         self.assertEqual(self._sweep_at(self.day.replace(hour=13)), 0)
 
-        self._set_window(end=self.day.replace(hour=12) + datetime.timedelta(hours=30))
+        self._set_window(end=self.day + datetime.timedelta(hours=30))
         self.assertEqual(self._sweep_at(self.day.replace(hour=14)), 1)
 
 

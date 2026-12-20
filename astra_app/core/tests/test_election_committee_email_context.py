@@ -53,7 +53,10 @@ class ElectionCommitteeEmailContextTests(TestCase):
             nonce="nonce",
         )
 
-        with patch("core.elections_services.emails.queue_templated_email") as queue_mail:
+        with (
+            patch("core.elections_services.emails.queue_templated_email") as queue_mail,
+            patch("core.elections_services.emails.bulk_save_emails"),
+        ):
             send_vote_receipt_email(
                 election=self.election,
                 username="alice",

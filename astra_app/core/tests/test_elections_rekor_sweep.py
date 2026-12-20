@@ -335,7 +335,8 @@ class RekorSweepTests(TestCase):
             self.assertEqual(record_chain_head_checkpoints(), 0)
 
         # A new ballot waits for the next daily hour.
-        with patch("core.elections_services.chain.timezone.now", return_value=self._days_later(3)):
+        with patch("django.utils.timezone.now", return_value=self._days_later(3)):
+            # Cast at the patched time too, so it is after that day's checkpoint hour.
             self._add_ballot(election=election, chain_hash="b" * 64)
             self.assertEqual(record_chain_head_checkpoints(), 0)
 

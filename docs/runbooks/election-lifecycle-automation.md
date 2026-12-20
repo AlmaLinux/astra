@@ -8,7 +8,7 @@
 - An automatic start that is refused (no candidates, an ineligible nominator, an end date already past, FreeIPA unavailable, no eligible voters) is logged at warning level on every hourly attempt, and once per scheduled start time recorded as a private `election_auto_start_failed` audit entry and announced through the `election_auto_start_failed` signal (Mattermost, if a webhook is configured for it). The draft stays due and is retried until it is fixed or started by hand.
 - Manual start and conclude actions remain available. A manual conclude below quorum needs an explicit confirmation (`confirm_without_quorum`), unlike the automatic end, which defers. A successful manual action clears the corresponding automatic option.
 
-The same hourly run also keeps the public record up to date for every election, opted in or not, and even when `ELECTION_LIFECYCLE_AUTOMATION_ENABLED=false`: once a day (first run at or after 12:00 UTC) it writes a chain head checkpoint for each open election that has new ballots, and every hour it retries Rekor attestations that have not succeeded. `--dry-run` skips both.
+The same hourly run also keeps the public record up to date for every election, opted in or not, and even when `ELECTION_LIFECYCLE_AUTOMATION_ENABLED=false`: once a day (first run at or after 00:00 UTC) it writes a chain head checkpoint for each open election that has new ballots, and every hour it retries Rekor attestations that have not succeeded. `--dry-run` skips both.
 
 ## Control and rollout
 

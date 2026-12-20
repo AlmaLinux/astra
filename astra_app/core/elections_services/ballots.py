@@ -268,25 +268,35 @@ def submit_ballot(*, election: Election, credential_public_id: str, ranking: lis
 
     def _evaluate_quorum_after_commit() -> None:
         try:
-            committed_election = Election.objects.only(
-                "id", "status", "quorum", "number_of_seats", "chain_version", "config_manifest"
-            ).get(pk=election.id)
-            status = election_quorum_status(election=committed_election)
-            required_participating_voter_count = int(status["required_participating_voter_count"])
-            required_participating_vote_weight_total = int(status["required_participating_vote_weight_total"])
-            quorum_met = bool(status["quorum_met"])
-            if required_participating_voter_count and required_participating_vote_weight_total and quorum_met:
-                # Never attested: Rekor is public, and the product hides quorum until the election closes.
-                _, created = AuditLogEntry.objects.get_or_create(
-                    election=committed_election,
-                    event_type="quorum_reached",
-                    defaults={"payload": status, "is_public": True},
+            # Under the election lock, so a close either finished (and the row below gets the
+            # date only, like the ones it scrubbed) or waits until this entry exists.
+            with transaction.atomic():
+                committed_election = (
+                    Election.objects.select_for_update()
+                    .only("id", "status", "quorum", "number_of_seats", "chain_version", "config_manifest")
+                    .get(pk=election.id)
                 )
-                if created:
-                    astra_signals.election_quorum_met.send(
-                        sender=Election,
+                status = election_quorum_status(election=committed_election)
+                required_participating_voter_count = int(status["required_participating_voter_count"])
+                required_participating_vote_weight_total = int(status["required_participating_vote_weight_total"])
+                quorum_met = bool(status["quorum_met"])
+                created = False
+                if required_participating_voter_count and required_participating_vote_weight_total and quorum_met:
+                    # Never attested: Rekor is public, and the product hides quorum until the election closes.
+                    entry, created = AuditLogEntry.objects.get_or_create(
                         election=committed_election,
+                        event_type="quorum_reached",
+                        defaults={"payload": status, "is_public": True},
                     )
+                    if created and committed_election.status != Election.Status.open:
+                        AuditLogEntry.objects.filter(pk=entry.pk).update(
+                            timestamp=TruncDay("timestamp", tzinfo=datetime.UTC)
+                        )
+            if created and committed_election.status == Election.Status.open:
+                astra_signals.election_quorum_met.send(
+                    sender=Election,
+                    election=committed_election,
+                )
         except Exception:
             logger.exception(
                 "Deferred quorum evaluation failed for election_id=%s",

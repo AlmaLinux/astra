@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from urllib.parse import quote
 
 from django.conf import settings
+from django.db import transaction
 from django.urls import reverse
 from post_office.models import Email, EmailTemplate
 
@@ -22,6 +23,7 @@ from core.permissions import ASTRA_CHANGE_SYSTEM_EMAIL_TEMPLATE
 from core.public_urls import build_public_absolute_url
 from core.templated_email import (
     MailPriority,
+    bulk_save_emails,
     queue_composed_email,
     queue_templated_email,
 )
@@ -71,7 +73,14 @@ def send_vote_receipt_email(
     receipt: BallotReceipt,
     tz_name: str | None = None,
     user: FreeIPAUser | DegradedFreeIPAUser | None = None,
-) -> None:
+) -> bool:
+    """Queue the voter's receipt, unless the election closed meanwhile. Returns whether it was queued.
+
+    Rendering reads the layout's images from storage, so it runs before any lock is taken. The
+    status is then checked and the email saved under the election row lock a close takes before it
+    scrubs: a receipt saved after the scrub would keep the voter's address, and the ballot hash and
+    nonce next to it, in the mail store.
+    """
     context: dict[str, object] = {
         **user_email_context(username=username, user=user),
         **election_committee_email_context(),
@@ -86,13 +95,22 @@ def send_vote_receipt_email(
 
     context = _json_safe(context)
 
-    queue_templated_email(
+    receipt_email = queue_templated_email(
         recipients=[email],
         sender=settings.DEFAULT_FROM_EMAIL,
         template_name=settings.ELECTION_VOTE_RECEIPT_EMAIL_TEMPLATE_NAME,
         context=context,
         reply_to=[settings.ELECTION_COMMITTEE_EMAIL],
+        commit=False,
     )
+
+    with transaction.atomic():
+        status = Election.objects.select_for_update().values_list("status", flat=True).get(pk=election.pk)
+        if status != Election.Status.open:
+            logger.warning("Vote receipt not queued: election %s closed meanwhile", election.id)
+            return False
+        bulk_save_emails([receipt_email])
+    return True
 
 
 def send_voting_credential_email(

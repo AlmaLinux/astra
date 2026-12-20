@@ -161,7 +161,8 @@ def election_vote_submit(request, election_id: int):
     if voter_email:
         tz_name = receipt_user.timezone if isinstance(receipt_user, FreeIPAUser) else None
         try:
-            emails.send_vote_receipt_email(
+            # The ballot is already committed, so a mail failure cannot undo it.
+            email_queued = emails.send_vote_receipt_email(
                 election=election,
                 username=username,
                 email=voter_email,
@@ -169,7 +170,6 @@ def election_vote_submit(request, election_id: int):
                 tz_name=tz_name,
                 user=receipt_user,
             )
-            email_queued = True
         except Exception:
             logger.exception(
                 "send_vote_receipt_email failed for election_id=%s username=%s",

@@ -5,8 +5,10 @@ from django.utils import timezone
 from core.elections_timestamping import attestation_configured
 from core.models import AuditLogEntry, Ballot, Election
 
-# The daily checkpoint commits to the chain head as it stood at this UTC hour.
-CHAIN_HEAD_CHECKPOINT_UTC_HOUR = 12
+# The daily checkpoint commits to the chain head as it stood at this UTC hour. Midnight, so a
+# checkpoint only repeats the date boundary the public export already shows; any other hour would
+# split each day's ballots into two halves.
+CHAIN_HEAD_CHECKPOINT_UTC_HOUR = 0
 CHAIN_HEAD_CHECKPOINT_EDGE_MARGIN = datetime.timedelta(hours=24)
 
 
