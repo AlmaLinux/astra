@@ -143,12 +143,15 @@ class _CircuitBreaker:
             self._log_transition(from_state="open", to_state="closed", failure_count=0)
 
     def record_failure(self) -> None:
+        """Count an availability failure; the count lives one cooldown from its latest write."""
         self._needs_reset.set()
         try:
             open_until = state_cache.get(self.open_key)
             if open_until is None:
-                state_cache.add(self.failures_key, 0, timeout=self.cooldown_seconds())
-                failures = int(state_cache.incr(self.failures_key))
+                # Not `incr`: it rewrites the counter with the cache's default timeout, so a
+                # failure from a process that then exits would linger for that long.
+                failures = int(state_cache.get(self.failures_key) or 0) + 1
+                state_cache.set(self.failures_key, failures, timeout=self.cooldown_seconds())
         except Exception:  # noqa: BLE001  state store is best-effort (see _open_until)
             return
 

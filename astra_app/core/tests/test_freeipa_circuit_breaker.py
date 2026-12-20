@@ -167,6 +167,25 @@ class FreeIPACircuitBreakerHalfOpenTests(TestCase):
 
         self.assertIsNone(state_cache.get(freeipa_breaker.failures_key))
 
+    def test_failure_count_expires_with_the_cooldown_however_often_it_is_written(self) -> None:
+        for breaker, cooldown in (
+            (freeipa_breaker, settings.FREEIPA_CIRCUIT_BREAKER_COOLDOWN_SECONDS),
+            (elections_freeipa_breaker, settings.ELECTION_FREEIPA_CIRCUIT_BREAKER_SECONDS),
+        ):
+            with self.subTest(breaker=breaker.name):
+                self.addCleanup(breaker.reset)
+                breaker.record_failure()
+                breaker.record_failure()
+                self.assertEqual(state_cache.get(breaker.failures_key), 2)
+
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "SELECT EXTRACT(EPOCH FROM expires - now()) FROM astra_state_cache WHERE cache_key = %s",
+                        [state_cache.make_key(breaker.failures_key)],
+                    )
+                    (seconds_left,) = cursor.fetchone()
+                self.assertLessEqual(seconds_left, cooldown + 1)
+
     def test_only_one_request_probes_after_the_cooldown(self) -> None:
         self._open_breaker()
         calls: list[int] = []
