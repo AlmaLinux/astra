@@ -111,6 +111,51 @@ class TestSettingsSentryInit(unittest.TestCase):
         self.assertEqual(events["before_send_transaction"][0]["request"]["data"]["username"], "alice")
         self.assertEqual(events["before_send"][0]["request"]["query_string"], "token=[redacted]&x=1")
 
+    def test_referer_device_cookie_and_invite_never_reach_sentry(self) -> None:
+        # The token pages call their API from the address bar, so the Referer of that request is the live link.
+        fixture = Path(__file__).resolve().parent / "data" / "url_secret_redaction.json"
+        result = _run_with_sentry_settings(
+            f"""
+            import json
+            from pathlib import Path
+
+            options = sentry_sdk.get_client().options
+            cases = json.loads(Path({str(fixture)!r}).read_text())["cases"]
+            out = {{}}
+            for hook_name in ("before_send", "before_send_transaction"):
+                event = {{
+                    "request": {{
+                        "headers": {{"Referer": "https://h/password-reset/confirm/?token=REFERER-SECRET", "Host": "h"}},
+                        "cookies": {{"astra_device_ab": "DEVICE-SECRET", "other": "kept"}},
+                        "data": {{"invite": "INVITE-SECRET", "username": "alice"}},
+                    }},
+                }}
+                out[hook_name] = options[hook_name](event, {{}})
+            out["cases"] = [
+                [
+                    case["expected"],
+                    options["before_send"]({{"request": {{"headers": {{"referer": case["input"]}}}}}}, {{}})[
+                        "request"
+                    ]["headers"]["referer"],
+                ]
+                for case in cases
+            ]
+            print(json.dumps(out))
+            """
+        )
+
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        output = result.stdout.strip().splitlines()[-1]
+        for secret in ("REFERER-SECRET", "DEVICE-SECRET", "INVITE-SECRET"):
+            self.assertNotIn(secret, output)
+        out = json.loads(output)
+        request = out["before_send_transaction"]["request"]
+        self.assertEqual(request["headers"]["Host"], "h")
+        self.assertEqual(request["cookies"], {"other": "kept"})
+        self.assertEqual(request["data"]["username"], "alice")
+        for expected, actual in out["cases"]:
+            self.assertEqual(actual, expected)
+
     def test_receipt_query_parameter_is_redacted_from_request_urls(self) -> None:
         # The ballot receipt links a voter to their ballot in the public export.
         result = _run_with_sentry_settings(

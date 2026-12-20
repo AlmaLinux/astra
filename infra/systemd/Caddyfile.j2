@@ -178,6 +178,12 @@
             header_up -Authorization
             header_up -X-Forwarded-For
             header_up -X-Forwarded-Host
+            # The Referer is the full page URL, reset/activation tokens included; the rest carry the visitor's address.
+            header_up -Referer
+            header_up -CF-Connecting-IP
+            header_up -CF-IPCountry
+            header_up -True-Client-IP
+            header_up -X-Real-IP
             transport http {
                 dial_timeout 3s
                 response_header_timeout 10s

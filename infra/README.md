@@ -122,7 +122,7 @@ clients (`infra/systemd/Caddyfile.j2`):
   error but keeps running to the end; re-importing the same file afterwards is safe.
 
 Browser Sentry events are posted to `/_ci/envelope/`, which Caddy rewrites to
-`/api/<project id>/envelope/` on the DSN's ingest host, without cookies or the visitor's address. The
+`/api/<project id>/envelope/` on the DSN's ingest host, without cookies, the page URL (`Referer`) or the visitor's address. The
 host and project id come from the `sentry_dsn` Ansible variable (the same value as `SENTRY_DSN` in
 `astra.env`); without it the route does not exist and browser events are lost. Keep the two in sync.
 

@@ -202,7 +202,7 @@ if _sentry_dsn:
     # EventScrubber only matches whole key names, and request bodies are sent in full, so any
     # password field it doesn't list (password_confirm, new_password, ...) would reach Sentry.
     _SENTRY_REQUEST_DATA_SECRET_FRAGMENTS = ("password", "token", "secret", "otp")
-    _SENTRY_REQUEST_DATA_SECRET_KEYS = frozenset({"code", "first_code", "second_code", "receipt"})
+    _SENTRY_REQUEST_DATA_SECRET_KEYS = frozenset({"code", "first_code", "second_code", "receipt", "invite"})
 
     def _scrub_sentry_request(event: dict) -> None:
         request = event.get("request")
@@ -211,6 +211,17 @@ if _sentry_dsn:
         for url_key in ("url", "query_string"):
             if isinstance(request.get(url_key), str):
                 request[url_key] = redact_url_secrets(request[url_key])
+        # The token pages call their API from the address bar, so the Referer of that request is the live link.
+        headers = request.get("headers")
+        if isinstance(headers, dict):
+            for name, value in headers.items():
+                if name.lower() == "referer" and isinstance(value, str):
+                    headers[name] = redact_url_secrets(value)
+        # The device cookie (core.auth_throttle) identifies a browser across logins.
+        cookies = request.get("cookies")
+        if isinstance(cookies, dict):
+            for name in [name for name in cookies if name.startswith("astra_device_")]:
+                del cookies[name]
         data = request.get("data")
         if isinstance(data, dict):
             for key in data:

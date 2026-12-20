@@ -61,6 +61,30 @@ class CaddyfileScannerBlockPolicyTests(SimpleTestCase):
             self.assertEqual(paths.strip(), _SCANNER_PATHS)
 
 
+class CaddySentryTunnelPrivacyTests(SimpleTestCase):
+    def test_tunnel_strips_credentials_page_url_and_visitor_address_headers(self) -> None:
+        # The Referer is the full page URL (reset/activation tokens included); the CDN headers carry the visitor's IP.
+        caddyfile = _CADDYFILE.read_text(encoding="utf-8")
+        match = re.search(r"handle /_ci/envelope/ \{(.*?)\n    \}\n", caddyfile, re.DOTALL)
+        assert match is not None
+        removed = set(re.findall(r"^\s*header_up -(\S+)$", match.group(1), re.MULTILINE))
+
+        self.assertGreaterEqual(
+            removed,
+            {
+                "Cookie",
+                "Authorization",
+                "X-Forwarded-For",
+                "X-Forwarded-Host",
+                "Referer",
+                "CF-Connecting-IP",
+                "CF-IPCountry",
+                "True-Client-IP",
+                "X-Real-IP",
+            },
+        )
+
+
 class CaddyAccessLogRedactionTests(SimpleTestCase):
     """The Caddy access log must redact exactly what the app's log does (core.logging_extras)."""
 
