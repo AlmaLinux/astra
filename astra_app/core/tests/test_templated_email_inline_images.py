@@ -190,6 +190,9 @@ class TemplatedEmailInlineImagesTests(TestCase):
                 f"{{% inline_image {image.name} %}}",
                 "{% inline_image 'post_office_attachments/x.png' %}",
                 "{% inline_image some_variable %}",
+                # Storage normalises the key, so this would open avatars/u.png.
+                "{% inline_image 'mail-images/../avatars/u.png' %}",
+                "{% inline_image 'mail-images/a/../../avatars/u.png' %}",
             ]
             for source in rejected:
                 with self.subTest(source=source), patch("core.templated_email.default_storage.open") as open_mock:

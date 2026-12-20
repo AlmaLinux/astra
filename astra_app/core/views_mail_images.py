@@ -13,39 +13,16 @@ from django.views.decorators.http import require_safe
 from core.images import InvalidImageError, normalized_png
 from core.logging_extras import current_exception_log_fields
 from core.permissions import ASTRA_ADD_SEND_MAIL, json_permission_required, page_permission_required_any
-from core.templated_email import MAIL_IMAGES_DIR
+from core.templated_email import (
+    MAIL_IMAGES_DIR,
+    MAIL_IMAGES_PREFIX,
+    join_under_mail_images,
+    normalize_relative_path,
+)
 from core.text import normalize_str
 from core.views_utils import json_error, json_get_only, json_post_only
 
 logger = logging.getLogger(__name__)
-
-_MAIL_IMAGES_PREFIX = f"{MAIL_IMAGES_DIR}/"
-
-
-def _normalize_relative_path(raw: str) -> str:
-    path = normalize_str(raw).replace("\\", "/")
-    path = path.strip("/")
-    if not path:
-        return ""
-
-    normalized = posixpath.normpath(path)
-
-    if normalized in {".", ".."}:
-        return ""
-    if normalized.startswith("../") or "/../" in normalized or normalized.endswith("/.."):
-        raise ValueError("Invalid path")
-    if normalized.startswith("/"):
-        raise ValueError("Invalid path")
-
-    return normalized
-
-
-def _join_under_prefix(*parts: str) -> str:
-    joined = posixpath.join(*[p for p in parts if p])
-    if not joined.startswith(_MAIL_IMAGES_PREFIX):
-        raise ValueError("Invalid key")
-    return joined
-
 
 def _store_uploaded_image(upload: UploadedFile, *, upload_path: str, overwrite: bool) -> str | None:
     """Store the picked file under the mail-images prefix; returns why it was refused, or None."""
@@ -61,7 +38,7 @@ def _store_uploaded_image(upload: UploadedFile, *, upload_path: str, overwrite: 
     # The key's extension decides the Content-Type S3 serves, so it must match the re-encoded bytes.
     key_name = f"{posixpath.splitext(filename)[0]}.png"
     try:
-        key = _join_under_prefix(MAIL_IMAGES_DIR, upload_path, key_name)
+        key = join_under_mail_images(MAIL_IMAGES_DIR, upload_path, key_name)
     except ValueError:
         return f"{filename}: invalid upload path."
 
@@ -92,7 +69,7 @@ def _store_uploaded_image(upload: UploadedFile, *, upload_path: str, overwrite: 
 @json_permission_required(ASTRA_ADD_SEND_MAIL)
 def email_images_upload_api(request: HttpRequest) -> JsonResponse:
     try:
-        upload_path = _normalize_relative_path(str(request.POST.get("upload_path") or ""))
+        upload_path = normalize_relative_path(str(request.POST.get("upload_path") or ""))
     except ValueError:
         return JsonResponse({"ok": False, "errors": {"upload_path": ["Upload path must not contain '..'."]}}, status=400)
 
@@ -114,12 +91,12 @@ def email_images_upload_api(request: HttpRequest) -> JsonResponse:
 @json_permission_required(ASTRA_ADD_SEND_MAIL)
 def email_images_delete_api(request: HttpRequest) -> JsonResponse:
     raw_key = normalize_str(request.POST.get("key")).lstrip("/")
-    if not raw_key.startswith(_MAIL_IMAGES_PREFIX):
+    if not raw_key.startswith(MAIL_IMAGES_PREFIX):
         return json_error("Invalid image key.", status=400)
 
     # S3 storage collapses ".." segments, so a key must be resolved here before it can leave the prefix.
     try:
-        key = _join_under_prefix(MAIL_IMAGES_DIR, _normalize_relative_path(raw_key.removeprefix(_MAIL_IMAGES_PREFIX)))
+        key = join_under_mail_images(MAIL_IMAGES_DIR, normalize_relative_path(raw_key.removeprefix(MAIL_IMAGES_PREFIX)))
     except ValueError:
         return json_error("Invalid image key.", status=400)
 
@@ -145,11 +122,11 @@ def email_images(request: HttpRequest) -> HttpResponse:
 @json_permission_required(ASTRA_ADD_SEND_MAIL)
 def email_images_detail_api(request: HttpRequest) -> JsonResponse:
     # One ListObjectsV2 call already carries size and mtime; size()/get_modified_time() would HEAD each object.
-    summaries = sorted(default_storage.bucket.objects.filter(Prefix=_MAIL_IMAGES_PREFIX), key=lambda obj: obj.key)
+    summaries = sorted(default_storage.bucket.objects.filter(Prefix=MAIL_IMAGES_PREFIX), key=lambda obj: obj.key)
     images: list[dict[str, object]] = [
         {
             "key": obj.key,
-            "relative_key": obj.key.removeprefix(_MAIL_IMAGES_PREFIX),
+            "relative_key": obj.key.removeprefix(MAIL_IMAGES_PREFIX),
             "url": default_storage.url(obj.key),
             "size_bytes": obj.size,
             "modified_at": timezone.localtime(obj.last_modified).isoformat(),
@@ -160,7 +137,7 @@ def email_images_detail_api(request: HttpRequest) -> JsonResponse:
 
     return JsonResponse(
         {
-            "mail_images_prefix": _MAIL_IMAGES_PREFIX,
+            "mail_images_prefix": MAIL_IMAGES_PREFIX,
             "example_image_url": default_storage.url(f"{MAIL_IMAGES_DIR}/path/to/image.png"),
             "images": images,
         }

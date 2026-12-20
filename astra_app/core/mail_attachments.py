@@ -56,8 +56,11 @@ def _upload_name(upload: UploadedFile) -> str:
 
 def store_uploaded_mail_attachment(upload: UploadedFile) -> MailAttachment:
     name = _upload_name(upload)
+    # The browser's content type is attacker-controlled; the allow-listed extension decides it, both for
+    # what storage serves and for the MIME part recipients receive.
+    mimetype = mimetypes.guess_type(name)[0] or "application/octet-stream"
+    upload.content_type = mimetype
     key = default_storage.save(f"{MAIL_ATTACHMENTS_UPLOAD_DIR}/{secrets.token_urlsafe(16)}/{name}", upload)
-    mimetype = upload.content_type or mimetypes.guess_type(name)[0] or "application/octet-stream"
     return MailAttachment(key=key, name=name, mimetype=mimetype, size=upload.size)
 
 

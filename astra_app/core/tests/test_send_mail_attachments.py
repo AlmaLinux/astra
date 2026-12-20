@@ -109,6 +109,14 @@ class SendMailAttachmentTests(TestCase):
                 self.assertIn(name, response.json()["error"])
                 store_mock.assert_not_called()
 
+    def test_the_attachment_type_follows_the_file_name_not_the_browser(self) -> None:
+        from core.mail_attachments import mail_attachments_from_tokens
+
+        response = self._upload(SimpleUploadedFile("report.pdf", b"%PDF-x", content_type="text/html"))
+
+        [attachment] = mail_attachments_from_tokens([response.json()["attachments"][0]["token"]])
+        self.assertEqual(attachment.mimetype, "application/pdf")
+
     def test_documents_and_images_can_be_uploaded(self) -> None:
         names = ["Invoice.PDF", "minutes.docx", "budget.xlsx", "logo.png", "photo.jpeg", "list.csv"]
 

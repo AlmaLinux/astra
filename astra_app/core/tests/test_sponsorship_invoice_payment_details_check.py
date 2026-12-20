@@ -193,6 +193,20 @@ class PaymentDetailsCheckCommandTests(SponsorshipInvoiceTestMixin, TestCase):
         [alert] = self._alerts()
         self.assertIn("changed", " ".join(self._alert_context()["problems"]))
 
+    def test_a_version_alerted_before_is_alerted_again_after_the_file_was_restored_in_between(self) -> None:
+        self._run()
+        self._change_file()
+        self._render()
+        self.assertEqual(len(self._alerts()), 1)
+
+        self.path.write_text(GOOD_DETAILS)
+        self._run()
+        self._change_file()
+        self._render()
+        self._run()
+
+        self.assertEqual(len(self._alerts()), 2)
+
     def test_the_daily_check_does_not_repeat_a_render_time_alert(self) -> None:
         self._run()
         self._change_file()

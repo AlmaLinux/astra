@@ -43,6 +43,36 @@ class QueueTemplatedEmailReplyToTests(TestCase):
         )
         self.assertEqual(decoded_subject, subject)
 
+    def test_text_body_is_not_html_escaped_but_html_body_is(self) -> None:
+        EmailTemplate.objects.create(
+            name="body-escaping-test",
+            subject="Hello",
+            content="{{ name }}: {{ url }}",
+            html_content="<p>{{ name }}: {{ url }}</p>",
+        )
+        context = {"name": "O'Reilly & Co", "url": "https://example.com/a?x=1&y=2"}
+
+        email = queue_templated_email(
+            recipients=["alice@example.com"],
+            sender="from@example.com",
+            template_name="body-escaping-test",
+            context=context,
+            commit=False,
+        )
+
+        self.assertEqual(email.message, "O'Reilly & Co: https://example.com/a?x=1&y=2")
+        self.assertIn("O&#x27;Reilly &amp; Co", email.html_message)
+
+    def test_preview_text_body_is_not_html_escaped(self) -> None:
+        from core.templated_email import render_templated_email_preview
+
+        preview = render_templated_email_preview(
+            subject="Hi", html_content="<p>{{ name }}</p>", text_content="{{ name }}", context={"name": "O'Reilly & Co"}
+        )
+
+        self.assertEqual(preview["text"], "O'Reilly & Co")
+        self.assertIn("O&#x27;Reilly &amp; Co", preview["html"])
+
     def test_reply_to_is_sent_as_header(self) -> None:
         EmailTemplate.objects.create(
             name="reply-to-test",

@@ -1,6 +1,7 @@
 import datetime
 import hashlib
 import logging
+import posixpath
 import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -29,6 +30,7 @@ from core.email_context import system_email_context
 from core.logging_extras import current_exception_log_fields
 from core.rate_limit import allow_request
 from core.restricted_template_engine import loop_cost_error
+from core.text import normalize_str
 from core.views_utils import json_error
 
 # Names post_office's `priority` accepts for queued mail; send_queued_mail sends higher first.
@@ -44,6 +46,36 @@ _INLINE_IMAGE_TAG_PATTERN = re.compile(r"{%-?\s*inline_image\b")
 # Mail images live under this bucket prefix (uploaded by views_mail_images); templates may not
 # embed anything else from storage.
 MAIL_IMAGES_DIR = "mail-images"
+MAIL_IMAGES_PREFIX = f"{MAIL_IMAGES_DIR}/"
+
+
+def normalize_relative_path(raw: str) -> str:
+    path = normalize_str(raw).replace("\\", "/")
+    path = path.strip("/")
+    if not path:
+        return ""
+
+    normalized = posixpath.normpath(path)
+
+    if normalized in {".", ".."}:
+        return ""
+    if normalized.startswith("../") or "/../" in normalized or normalized.endswith("/.."):
+        raise ValueError("Invalid path")
+    if normalized.startswith("/"):
+        raise ValueError("Invalid path")
+
+    return normalized
+
+
+def join_under_mail_images(*parts: str) -> str:
+    """Join *parts* into a storage key, refusing any that does not end up under the mail-images prefix.
+
+    Storage normalises keys (`a/../b`), so the check has to run on the joined, normalised key.
+    """
+    joined = posixpath.normpath(posixpath.join(*[p for p in parts if p]))
+    if not joined.startswith(MAIL_IMAGES_PREFIX):
+        raise ValueError("Invalid key")
+    return joined
 
 # Our `{% inline_image %}` renders `cid:<md5 of the image bytes>`, like post_office's tag.
 _INLINE_IMAGE_CID_PATTERN = re.compile(r"cid:([0-9a-f]{32})")
@@ -236,9 +268,11 @@ class _InlineImageNode(Node):
     def render(self, context: Context) -> str:
         send = _inline_image_send.get()
         try:
-            key = _storage_key_from_inline_image_arg(self.arg)
-            if not key.startswith(f"{MAIL_IMAGES_DIR}/"):
-                raise _UnusableInlineImage(f"inline_image only embeds images under {MAIL_IMAGES_DIR}/: {self.arg}")
+            storage_key = _storage_key_from_inline_image_arg(self.arg)
+            try:
+                key = join_under_mail_images(storage_key)
+            except ValueError as exc:
+                raise _UnusableInlineImage(f"inline_image only embeds images under {MAIL_IMAGES_DIR}/: {self.arg}") from exc
             if send is None:
                 return self.arg if "://" in self.arg else default_storage.url(key)
             if send.validate_only:
@@ -509,7 +543,6 @@ def queue_composed_email(
     send_token = _inline_image_send.set(_InlineImageSend(strict=strict_inline_images, template_name=template_name))
     try:
         template_engine = engines["post_office"]
-        text_template = template_engine.from_string(text_source)
         html_template = template_engine.from_string(html_source)
 
         rendered_context = {
@@ -519,7 +552,7 @@ def queue_composed_email(
         rendered_subject = validate_email_subject(
             render_template_string(subject_source, rendered_context, autoescape=False)
         )
-        rendered_text = text_template.render(rendered_context)
+        rendered_text = render_template_string(text_source, rendered_context, autoescape=False)
         rendered_html = _inline_css(html_template.render(rendered_context))
 
         headers: dict[str, str] | None = None
@@ -937,7 +970,7 @@ def render_templated_email_preview(*, subject: str, html_content: str, text_cont
     return {
         "subject": render_template_string(subject, render_context, autoescape=False),
         "html": _inline_css(render_template_string(html_content, render_context)),
-        "text": render_template_string(text_content, render_context),
+        "text": render_template_string(text_content, render_context, autoescape=False),
     }
 
 

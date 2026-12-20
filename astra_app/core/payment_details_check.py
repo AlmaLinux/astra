@@ -53,7 +53,9 @@ def baseline_problem(digest: str, *, include_missing: bool) -> str | None:
 
 
 def record_baseline(digest: str) -> None:
-    PaymentDetailsBaseline.objects.update_or_create(pk=_BASELINE_PK, defaults={"sha256": digest})
+    # The alerted marker only de-duplicates between an alert and the next daily run: if it outlived
+    # that, a version alerted once, restored and written again would never alert a second time.
+    PaymentDetailsBaseline.objects.update_or_create(pk=_BASELINE_PK, defaults={"sha256": digest, "alerted_sha256": ""})
 
 
 def alert_admins(problems: list[str], digest: str | None) -> None:

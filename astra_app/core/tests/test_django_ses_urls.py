@@ -77,6 +77,13 @@ class DjangoSesEventWebhookTrustTests(TestCase):
             content_type="application/json",
         )
 
+    def test_a_body_that_is_not_a_json_object_is_a_client_error(self) -> None:
+        for body in ("[]", '"x"', "1", "null", "not json"):
+            with self.subTest(body=body):
+                response = self.client.post(reverse("event_webhook"), data=body, content_type="application/json")
+
+                self.assertEqual(response.status_code, 400)
+
     def _bounce(self, *, topic_arn: str) -> dict[str, object]:
         return {
             "Type": "Notification",
