@@ -1,26 +1,25 @@
+"""Meek STV, algorithm version 2.0: the PR Foundation Reference Meek Rule, with exclusion groups.
+
+The rule text is at https://prfound.org/resources/reference/reference-meek-rule/ and is quoted, with the
+three deviations (exclusion groups, vacancies, an iteration safety net) and the tie procedure, in
+docs/runbooks/meek-stv-elections.md section 7. All arithmetic is in integers: units of 10^-9 of a vote.
+"""
+
+from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from decimal import Decimal, localcontext
 
-# Single source of truth for the convergence parameters used by tally_meek.
-# These values are also persisted into Election.tally_result["algorithm"] so that
-# a third party can reproduce the same convergence/termination behavior.
-#
-# Epsilon is in votes: a stage ends once the elected candidates' total surplus (the votes
-# their retained totals still have to move to reach the quota) is below it, and a hopeful
-# candidate is elected only by exceeding the quota by more than it. The retention update
-# converges only linearly, so a far tighter bound can need more steps than any fixed cap.
-MEEK_DEFAULT_EPSILON: Decimal = Decimal("1e-9")
-# Safety net only: reaching it ends the stage (and is recorded in the round) instead of
-# failing the tally, because a failed tally can never be retried to a different result.
+# Deviation 3 from the PRF rule: if this iteration of a round would still continue, the round ends as if
+# the surplus had stopped falling, and the record says so. A failed tally can never be retried to a
+# different result, and the rule's own stopping tests bound the loop only in theory.
 MEEK_DEFAULT_MAX_ITERATIONS: int = 1000
-# Two totals closer than this are equal for every tie decision (election order, elimination, the
-# protected-candidate check and the tie-break rules). Totals are only converged to about epsilon and
-# are sums of per-ballot rounded products, so mathematically equal totals differ by noise; a millionth
-# of a vote is far above that noise and far below any real difference, since ballot weights are whole votes.
-MEEK_DEFAULT_TIE_TOLERANCE: Decimal = Decimal("1e-6")
 # tally_meek rejects more seats than this, so an election must be refused at start, not at tally.
 MEEK_MAX_SEATS: int = 10_000
+
+# One vote, in units of 10^-9: the rule's 9 decimal places.
+_SCALE = 10**9
+# PRF step A: omega = 0.000001 of a vote.
+_OMEGA = 10**3
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,30 +37,25 @@ class _ExclusionGroup:
     candidate_ids: frozenset[int]
 
 
-def _decimal(value: int | str | Decimal) -> Decimal:
-    if isinstance(value, Decimal):
-        return value
-    return Decimal(str(value))
+def _fmt(units: int) -> str:
+    """A non-negative amount in units of 10^-9 as the published 9-decimal string."""
+    return f"{units // _SCALE}.{units % _SCALE:09d}"
 
 
-def _ballot_ranking(ballot: Mapping[str, object]) -> list[int]:
-    ranking = ballot.get("ranking")
-    if not isinstance(ranking, list):
-        return []
-    result: list[int] = []
-    for x in ranking:
-        try:
-            cid = int(x)
-            # Reasonable bounds: candidate IDs should be positive and not absurdly large
-            if 0 <= cid <= 1_000_000:
-                result.append(cid)
-        except (ValueError, TypeError, OverflowError):
-            # Skip malformed candidate IDs
-            continue
-    return result
+def _ceil_div(a: int, b: int) -> int:
+    return -(-a // b)
 
 
-def _ballot_weight(ballot: Mapping[str, object]) -> Decimal:
+def fillable_seats(*, open_seats: int, ungrouped: int, groups: Iterable[tuple[int, int]]) -> int:
+    """How many of a set of hopefuls can still be elected together (deviation 1, G3/G4).
+
+    `groups` holds one `(room, hopefuls in the group)` pair per exclusion group. With disjoint groups the
+    closed form is exact: ungrouped hopefuls plus each group's hopefuls up to its room, never more than the seats open.
+    """
+    return min(open_seats, ungrouped + sum(min(room, hopefuls) for room, hopefuls in groups))
+
+
+def _ballot_weight(ballot: Mapping[str, object]) -> int:
     try:
         weight_val = int(ballot.get("weight") or 0)
     except (ValueError, TypeError, OverflowError) as e:
@@ -72,63 +66,26 @@ def _ballot_weight(ballot: Mapping[str, object]) -> Decimal:
     if weight_val < 0 or weight_val > 1_000_000:
         raise ValueError(f"ballot weight {weight_val} out of valid range [0, 1000000]")
 
-    return _decimal(weight_val)
+    return weight_val
 
 
-def _distribute_votes(
-    *,
-    ballots: Iterable[Mapping[str, object]],
-    retention: Mapping[int, Decimal],
-    continuing_ids: frozenset[int],
-) -> tuple[dict[int, Decimal], dict[int, Decimal]]:
-    incoming: dict[int, Decimal] = {cid: Decimal(0) for cid in continuing_ids}
-    retained: dict[int, Decimal] = {cid: Decimal(0) for cid in continuing_ids}
+def _read_ranking(ballot: Mapping[str, object], candidate_ids: frozenset[int]) -> tuple[tuple[int, ...], bool]:
+    """The ranking up to, not including, its first invalid entry, and whether anything was cut off.
 
-    for ballot in ballots:
-        remaining = _ballot_weight(ballot)
-        if remaining <= 0:
-            continue
-
-        for cid in _ballot_ranking(ballot):
-            if remaining <= 0:
-                break
-            if cid not in continuing_ids:
-                continue
-
-            r = retention[cid]
-            if r <= 0:
-                continue
-
-            incoming[cid] += remaining
-            portion = remaining * r
-            if portion:
-                retained[cid] += portion
-                remaining -= portion
-
-    return incoming, retained
-
-
-def _first_preferences(*, ballots: Iterable[Mapping[str, object]], continuing_ids: frozenset[int]) -> dict[int, Decimal]:
-    first: dict[int, Decimal] = {cid: Decimal(0) for cid in continuing_ids}
-    for ballot in ballots:
-        w = _ballot_weight(ballot)
-        if w <= 0:
-            continue
-        for cid in _ballot_ranking(ballot):
-            if cid in continuing_ids:
-                first[cid] += w
-                break
-    return first
-
-
-def _tied_for_extreme(values: Mapping[int, Decimal], *, highest: bool, tolerance: Decimal) -> list[int]:
-    """Candidates whose value is within `tolerance` of the highest (or lowest) value.
-
-    Everything is compared with the extreme itself, never with each other, so a chain of
-    values each within the tolerance of the next cannot tie its far ends.
+    An entry is invalid when it is not the int id of a candidate or repeats an earlier one; what follows it
+    is ignored (as New Zealand's clause 37 ignores a non-unique preference and everything after it).
     """
-    extreme = max(values.values()) if highest else min(values.values())
-    return [cid for cid, value in values.items() if abs(value - extreme) <= tolerance]
+    ranking = ballot.get("ranking")
+    if not isinstance(ranking, list):
+        return (), True
+    result: list[int] = []
+    seen: set[int] = set()
+    for x in ranking:
+        if type(x) is not int or x not in candidate_ids or x in seen:
+            return tuple(result), True
+        seen.add(x)
+        result.append(x)
+    return tuple(result), False
 
 
 def _format_list(items: Iterable[str], joiner: str = "and") -> str:
@@ -140,6 +97,7 @@ def _format_list(items: Iterable[str], joiner: str = "and") -> str:
     if len(items_list) == 2:
         return f"{items_list[0]} {joiner} {items_list[1]}"
     return ", ".join(items_list[:-1]) + f", {joiner} {items_list[-1]}"
+
 
 def _format_candidate_list(
     candidate_ids: Iterable[int],
@@ -177,383 +135,156 @@ def _was_were(n: int) -> str:
     return "was" if n == 1 else "were"
 
 
+def _int_list(value: object) -> list[int]:
+    return [int(x) for x in value] if isinstance(value, list) else []
+
+
 def generate_meek_round_explanations(
     round_data: Mapping[str, object],
     *,
-    quota: Decimal,
     candidate_name_by_id: Mapping[int, str] | None = None,
 ) -> dict[str, str]:
-    """Generate public-facing explanations for a single Meek STV iteration.
+    """Public-facing prose for one iteration record (non-normative, deterministic, numbers as published).
 
-    This is intended for governance / organizational elections:
-    - Accurate and deterministic (same input -> same text)
-    - Neutral (describes outcomes and constraints without editorializing)
-    - Human-friendly (avoids internal implementation details)
-
-    Input is one iteration dict from the audit log / tally output.
-    Output includes:
-    - audit_text: structured prose suitable for public release
-    - summary_text: a compact single-sentence summary
+    Returns `audit_text` (structured prose for public release) and `summary_text` (one line).
     """
     names = candidate_name_by_id or {}
 
-    iteration_obj = round_data.get("iteration")
-    iteration = iteration_obj if isinstance(iteration_obj, int) else 0
+    def who(ids: Iterable[int]) -> str:
+        return _format_candidate_list(ids, candidate_name_by_id=names)
 
-    elected_obj = round_data.get("elected")
-    elected: list[int] = [int(x) for x in elected_obj] if isinstance(elected_obj, list) else []
+    iteration = int(round_data["iteration"])
+    stage = int(round_data["stage"])
+    status = str(round_data["status"])
+    quota = str(round_data["quota"])
+    surplus = str(round_data["total_surplus"])
+    votes_obj = round_data["retained_totals"]
+    votes: Mapping[str, str] = votes_obj if isinstance(votes_obj, dict) else {}
+    elected = _int_list(round_data["elected"])
+    fill = _int_list(round_data["elected_to_fill_remaining_seats"])
+    defeated_remaining = _int_list(round_data["defeated_remaining"])
+    quota_reached = _int_list(round_data["quota_reached"])
+    over_seats = _int_list(round_data["winners_over_seats"])
+    protected = _int_list(round_data["elimination_protected"])
+    eliminated = round_data["eliminated"]
+    forced_exclusions = [x for x in round_data["forced_exclusions"] if isinstance(x, Mapping)]
+    tie_breaks = [x for x in round_data["tie_breaks"] if isinstance(x, Mapping)]
+    narrow = [x for x in round_data["narrow_decisions"] if isinstance(x, Mapping)]
+    seats = int(round_data["seats"])
+    elected_total = int(round_data["elected_total"])
+    count_complete = bool(round_data["count_complete"])
+    eligible = _int_list(round_data["eligible_candidates"])
 
-    fill_obj = round_data.get("elected_to_fill_remaining_seats")
-    elected_to_fill_remaining_seats: list[int] = [int(x) for x in fill_obj] if isinstance(fill_obj, list) else []
+    by_quota = [cid for cid in elected if cid not in fill]
+    parts: list[str] = []
 
-    quota_reached_obj = round_data.get("quota_reached")
-    quota_reached: list[int] = [int(x) for x in quota_reached_obj] if isinstance(quota_reached_obj, list) else []
-
-    eliminated_obj = round_data.get("eliminated")
-    eliminated: int | None = eliminated_obj if isinstance(eliminated_obj, int) else None
-
-    forced_exclusions_obj = round_data.get("forced_exclusions")
-    forced_exclusions: list[Mapping[str, object]] = (
-        [x for x in forced_exclusions_obj if isinstance(x, Mapping)] if isinstance(forced_exclusions_obj, list) else []
-    )
-
-    protected_obj = round_data.get("elimination_protected")
-    elimination_protected: list[int] = [int(x) for x in protected_obj] if isinstance(protected_obj, list) else []
-
-    numerically_converged = bool(round_data.get("numerically_converged"))
-    iteration_limit_reached = bool(round_data.get("iteration_limit_reached"))
-    count_complete = bool(round_data.get("count_complete"))
-    seats_obj = round_data.get("seats")
-    seats = int(seats_obj) if isinstance(seats_obj, int) else 0
-    elected_total_obj = round_data.get("elected_total")
-    elected_total = int(elected_total_obj) if isinstance(elected_total_obj, int) else 0
-
-    tie_breaks_obj = round_data.get("tie_breaks")
-    tie_breaks: list[Mapping[str, object]] = (
-        [x for x in tie_breaks_obj if isinstance(x, Mapping)] if isinstance(tie_breaks_obj, list) else []
-    )
-
-    eligible_obj = round_data.get("eligible_candidates")
-    eligible_candidates: list[int] = [int(x) for x in eligible_obj] if isinstance(eligible_obj, list) else []
-    eligible_candidates.sort(key=lambda cid: (names.get(cid, "").casefold(), cid))
-
-    quota_reached_str = _format_candidate_list(quota_reached, candidate_name_by_id=names)
-    elected_str = _format_candidate_list(elected, candidate_name_by_id=names)
-
-    elected_by_rule = [cid for cid in elected_to_fill_remaining_seats if cid in elected]
-    elected_by_quota = [cid for cid in elected if cid in quota_reached and cid not in elected_by_rule]
-    elected_other = [cid for cid in elected if cid not in elected_by_rule and cid not in elected_by_quota]
-    quota_reached_not_elected = [cid for cid in quota_reached if cid not in elected]
-
-    forced_excluded_ids = {
-        int(fx["candidate_id"]) for fx in forced_exclusions if isinstance(fx.get("candidate_id"), int)
-    }
-    quota_reached_not_elected_without_forced = [
-        cid for cid in quota_reached_not_elected if cid not in forced_excluded_ids
-    ]
-
-    audit_parts: list[str] = []
-
-    remaining_seats = max(seats - elected_total, 0) if seats > 0 else 0
-    seats_filled = bool(seats and elected_total >= seats)
-
-    elected_total_before_iteration = max(elected_total - len(elected), 0)
-    remaining_seats_before_iteration = (
-        max(seats - elected_total_before_iteration, 0) if seats > 0 else 0
-    )
-
-    def _emit_elimination_paragraph(eliminated_cid: int) -> list[str]:
-        """Build the elimination paragraph for a candidate — single implementation point."""
-        elim_str = _format_candidate_list([eliminated_cid], candidate_name_by_id=names)
-
-        elim_tie_break = any(
-            tb.get("type") == "elimination" and tb.get("selected") == eliminated_cid
-            for tb in tie_breaks
-            if isinstance(tb, Mapping)
-        )
-
-        elim_clause = " (tied for the lowest vote total)" if elim_tie_break else ""
-        lowest = "the lowest vote total among the candidates who could be eliminated" if elimination_protected else "the lowest vote total"
-        elim_reason = f"had {lowest} and " if not elim_tie_break else ""
-
-        transfer_sentence = (
-            "Since the count is complete, no further redistribution is needed to determine the final outcome."
-            if count_complete
-            else "Their vote value will transfer to remaining eligible candidates according to voter preferences under the counting method."
-        )
-        paragraph = [f"Candidate {elim_str} {elim_reason}was eliminated from the count{elim_clause}. {transfer_sentence}"]
-        if elimination_protected:
-            protected_str = _format_candidate_list(elimination_protected, candidate_name_by_id=names)
-            paragraph.append(
-                f"Candidate{_plural_s(len(elimination_protected))} {protected_str} had a vote total no higher than that "
-                "but could not be eliminated: without them the remaining candidates could not fill all the open seats "
-                "within the exclusion group limits."
+    for tie in tie_breaks:
+        tied = _int_list(tie["candidate_ids"])
+        if tie["type"] == "elimination":
+            parts.append(
+                f"Candidates {who(tied)} were tied for defeat: their votes were within the remaining surplus "
+                f"({tie['surplus']}) of the lowest vote ({tie['lowest_vote']}). The tie was settled by the lot drawn "
+                f"when the election started: {who([int(tie['selected'])])}, with the lowest identifier, was defeated."
             )
-        return [" ".join(paragraph), ""]
-
-    def _append_exclusion_transfer_tail(paragraph: list[str], *, affected_ids: list[int], excluded_str: str) -> None:
-        """Append the vote-transfer or count-complete tail to a forced-exclusion paragraph."""
-        if not count_complete and eligible_candidates:
-            who = "candidate" if len(affected_ids) == 1 else "candidates"
-            paragraph.append(
-                f"Any vote value currently assigned to {who} {excluded_str} will transfer to remaining eligible candidates according to voter preferences and current retention factors."
-            )
-        elif count_complete:
-            paragraph.append("Since the count is complete, this exclusion does not affect the final outcome.")
-
-    elimination_emitted = False
-
-    for tie_break in tie_breaks:
-        kind = str(tie_break.get("type") or "")
-        candidate_ids_obj = tie_break.get("candidate_ids")
-        tied_candidate_ids: list[int] = (
-            [int(x) for x in candidate_ids_obj] if isinstance(candidate_ids_obj, list) else []
-        )
-        if not tied_candidate_ids:
-            continue
-
-        tied_str = _format_candidate_list(tied_candidate_ids, candidate_name_by_id=names)
-        tie_context = (
-            "for elimination" if kind == "elimination" else "for the order of election"
-        )
-        paragraph = [
-            f"Candidates {tied_str} were tied {tie_context}: their vote totals were within a millionth of a vote of each other. "
-            "The election uses predefined deterministic tie-breaking rules applied in sequence so outcomes are repeatable."
-        ]
-
-        rule_trace_obj = tie_break.get("rule_trace")
-        rule_trace: list[Mapping[str, object]] = rule_trace_obj if isinstance(rule_trace_obj, list) else []
-
-        failed_rules = [str(rule.get("title", "unnamed rule")) for rule in rule_trace if rule.get("result") == "tied"]
-        successful_rule = [rule for rule in rule_trace if rule.get("result") == "resolved"][0]
-
-        if failed_rules:
-            paragraph.append(f"No distinction could be made based on {_format_list(failed_rules, joiner='or')}.")
-
-        resolved_by = (
-            "a fixed candidate ordering identifier"
-            if successful_rule.get("rule") == 4
-            else str(successful_rule.get("title", "a predefined rule"))
-        )
-        paragraph.append(f"The tie was resolved using {resolved_by}.")
-
-        if kind == "elimination":
-            selected_obj = tie_break.get("selected")
-            selected = int(selected_obj) if isinstance(selected_obj, int) else None
-            if selected is not None:
-                selected_str = _format_candidate_list([selected], candidate_name_by_id=names)
-                paragraph.append(f"Under these rules, candidate {selected_str} was selected for elimination.")
         else:
-            ordered_obj = tie_break.get("ordered")
-            ordered: list[int] = [int(x) for x in ordered_obj] if isinstance(ordered_obj, list) else []
-            if ordered:
-                paragraph.append(
-                    f"Under these rules, candidate {_format_candidate_list([ordered[0]], candidate_name_by_id=names)} was ordered ahead of candidate{_plural_s(max(len(ordered) - 1, 1))} {_format_candidate_list(ordered[1:], candidate_name_by_id=names)}."
-                )
-
-        closing_sentence = (
-            "This deterministic selection resolves the tie."
-            if kind == "elimination"
-            else "This order decides who is elected first when not all tied candidates can be elected."
-        )
-        paragraph.append(closing_sentence)
-
-        audit_parts.append(" ".join(paragraph))
-        audit_parts.append("")
-
-    if quota_reached_not_elected_without_forced:
-        audit_parts.append(
-            f"During this iteration, candidate{_plural_s(len(quota_reached))} {quota_reached_str} exceeded the election quota ({quota:.4f}), but not all could be elected under the election rules."
-        )
-        audit_parts.append("")
-
-    if eliminated is not None and elected_by_rule:
-        audit_parts.extend(_emit_elimination_paragraph(eliminated))
-        elimination_emitted = True
-
-    if elected:
-        election_sentences: list[str] = []
-
-        if elected_by_quota:
-            elected_by_quota_str = _format_candidate_list(elected_by_quota, candidate_name_by_id=names)
-            if quota_reached_not_elected:
-                election_sentences.append(
-                    f"Candidate{_plural_s(len(elected_by_quota))} {elected_by_quota_str} {_was_were(len(elected_by_quota))} elected after exceeding the election quota ({quota:.4f})."
-                )
-
-                if quota_reached_not_elected_without_forced:
-                    quota_not_elected_str = _format_candidate_list(
-                        quota_reached_not_elected_without_forced,
-                        candidate_name_by_id=names,
-                    )
-                    election_sentences.append(
-                        f"Candidate{_plural_s(len(quota_reached_not_elected_without_forced))} {quota_not_elected_str} also exceeded the quota but could not be elected under the election rules."
-                    )
-
-                seat_limited_quota = (
-                    not forced_exclusions
-                    and remaining_seats_before_iteration > 0
-                    and len(quota_reached) > remaining_seats_before_iteration
-                )
-                if seat_limited_quota:
-                    election_sentences.append(
-                        f"More candidates exceeded the quota than there were remaining seat{_plural_s(remaining_seats_before_iteration)}, so only {remaining_seats_before_iteration} could be elected this iteration."
-                    )
-                    if any(tb.get("type") == "election_order" for tb in tie_breaks):
-                        election_sentences.append(
-                            "When needed, deterministic tie-breaking rules decide which candidates over the quota are elected."
-                        )
-            else:
-                election_sentences.append(
-                    f"Candidate{_plural_s(len(elected_by_quota))} {elected_by_quota_str} {_was_were(len(elected_by_quota))} elected after exceeding the election quota ({quota:.4f})."
-                )
-
-            election_sentences.append(
-                "Under Meek STV, an elected candidate keeps only enough vote to reach the quota; any excess vote value is transferred to next preferences."
+            parts.append(
+                f"Candidates {who(tied)} had exactly equal votes, and not all of them could be elected. The lot drawn "
+                f"when the election started decides: the highest identifier is elected first, so the order was "
+                f"{who(_int_list(tie['ordered']))}."
             )
 
-        if elected_by_rule:
-            elected_by_rule_str = _format_candidate_list(elected_by_rule, candidate_name_by_id=names)
-            if forced_exclusions:
-                # Exclusion group limits apply to this rule too, so not all of them may have been seated.
-                election_sentences.append(
-                    f"{'After this elimination, the' if eliminated is not None else 'The'} remaining eligible candidates would not have outnumbered the remaining seats, so they were considered one at a time in order of vote total, subject to the exclusion group limits: candidate{_plural_s(len(elected_by_rule))} {elected_by_rule_str} {_was_were(len(elected_by_rule))} elected under the election rules."
-                )
-            else:
-                election_sentences.append(
-                    f"{'After this elimination, the' if eliminated is not None else 'The'} remaining eligible candidate{_plural_s(len(elected_by_rule))} did not outnumber the remaining seats, so candidate{_plural_s(len(elected_by_rule))} {elected_by_rule_str} {_was_were(len(elected_by_rule))} elected under the election rules."
-                )
+    for cid in by_quota:
+        parts.append(f"{who([cid])} reached the quota ({quota}) with {votes[str(cid)]} votes and was elected.")
+    if over_seats:
+        parts.append(f"{who(over_seats)} also reached the quota, but all seats were already filled, so they were not elected.")
 
-        if elected_other:
-            elected_other_str = _format_candidate_list(elected_other, candidate_name_by_id=names)
-            election_sentences.append(
-                f"Candidate{_plural_s(len(elected_other))} {elected_other_str} {_was_were(len(elected_other))} elected."
+    doomed_by_group: dict[str, list[Mapping[str, object]]] = {}
+    for fx in forced_exclusions:
+        doomed_by_group.setdefault(str(fx.get("group_name") or fx.get("group_public_id") or ""), []).append(fx)
+    for group_name, events in doomed_by_group.items():
+        ids = [int(fx["candidate_id"]) for fx in events]
+        trigger = who([int(events[0]["triggered_by"])])
+        text = (
+            f"Because {trigger} was elected, the exclusion group \"{group_name}\" reached its maximum, so "
+            f"{who(ids)} could not be elected and {_was_were(len(ids))} removed from the count."
+        )
+        reached = [cid for cid in ids if cid in quota_reached]
+        if reached:
+            text += f" {who(reached)} had reached the quota; this is rule-based and not a vote comparison."
+        parts.append(text)
+
+    if eliminated is not None:
+        cid = int(eliminated)
+        settled_by_lot = any(tie["type"] == "elimination" and tie["selected"] == cid for tie in tie_breaks)
+        if not settled_by_lot:
+            # A guarded candidate may hold fewer votes, so "lowest" is only true among the rest.
+            among = " among the candidates who could be defeated" if protected else ""
+            parts.append(
+                f"{who([cid])} had the lowest vote ({votes[str(cid)]}){among} and was defeated. "
+                "Their votes move to the voters' next choices."
+            )
+        if protected:
+            parts.append(
+                f"{who(protected)} had no more votes but could not be defeated: without "
+                "them the remaining candidates could not fill the seats the exclusion group limits allow."
+            )
+    for decision in narrow:
+        if decision["kind"] == "defeat":
+            parts.append(
+                f"The difference to {who([int(decision['next_candidate_id'])])} was {decision['margin']} of a vote, smaller "
+                "than a millionth; at this size, rounding in the ninth decimal place can decide."
+            )
+        else:
+            parts.append(
+                f"{who([int(decision['candidate_id'])])} was elected {decision['margin']} of a vote above the quota, "
+                "smaller than a millionth; at this size, rounding in the ninth decimal place can decide."
             )
 
-        if election_sentences:
-            audit_parts.append(" ".join(election_sentences))
-            audit_parts.append("")
+    status_text = {
+        "iterate": f"Keep factors were adjusted; the surplus still to move is {surplus}.",
+        "stable": "The surplus stopped shrinking.",
+        "omega": "The surplus fell below 0.000001.",
+        "iteration_limit": (
+            "The iteration limit was reached before the surplus stopped shrinking, so this round of the "
+            "count was ended with the current keep factors."
+        ),
+    }.get(status)
+    if status_text:
+        parts.append(status_text)
 
-    if forced_exclusions:
-        # Group forced exclusions by group name (fallback to public_id).
-        excluded_ids_by_group: dict[str, list[int]] = {}
-        triggered_by_by_group: dict[str, int] = {}
-        for fx in forced_exclusions:
-            group_name = str(fx.get("group_name") or "")
-            if not group_name:
-                group_name = str(fx.get("group_public_id") or "")
-
-            candidate_id = fx.get("candidate_id")
-            if not isinstance(candidate_id, int):
-                continue
-
-            excluded_ids_by_group.setdefault(group_name, []).append(candidate_id)
-
-            triggered_by_obj = fx.get("triggered_by")
-            if isinstance(triggered_by_obj, int) and group_name not in triggered_by_by_group:
-                triggered_by_by_group[group_name] = int(triggered_by_obj)
-
-        if excluded_ids_by_group:
-            for group_name, excluded_ids in excluded_ids_by_group.items():
-                # Safety: do not describe any elected candidate as excluded.
-                excluded_ids = [cid for cid in excluded_ids if cid not in elected]
-                excluded_reached_quota = [cid for cid in excluded_ids if cid in quota_reached]
-
-                triggered_by = triggered_by_by_group.get(group_name)
-                paragraph = []
-                if triggered_by is not None:
-                    trigger_name = _format_candidate_list([triggered_by], candidate_name_by_id=names)
-                    paragraph.append(
-                        f"Because candidate {trigger_name} was elected, the exclusion group constraint for \"{group_name}\" reached its maximum, so no additional candidates from that group could be elected."
-                    )
-                else:
-                    paragraph.append(
-                        f"Because an exclusion group constraint for \"{group_name}\" reached its maximum, no additional candidates from that group could be elected."
-                    )
-
-                if excluded_reached_quota:
-                    excluded_str = _format_candidate_list(excluded_reached_quota, candidate_name_by_id=names)
-                    verb = _was_were(len(excluded_reached_quota))
-                    paragraph.append(
-                        f"As a result, candidate {excluded_str} could not be elected despite exceeding the quota and {verb} removed from further consideration. "
-                        "This is rule-based and not a vote comparison."
-                    )
-                    _append_exclusion_transfer_tail(paragraph, affected_ids=excluded_reached_quota, excluded_str=excluded_str)
-                else:
-                    excluded_str = _format_candidate_list(excluded_ids, candidate_name_by_id=names)
-                    paragraph.append(
-                        f"As a result, candidate {excluded_str} was removed from further consideration. "
-                        "This is rule-based and not a vote comparison."
-                    )
-                    _append_exclusion_transfer_tail(paragraph, affected_ids=excluded_ids, excluded_str=excluded_str)
-
-                audit_parts.append(" ".join(paragraph))
-                audit_parts.append("")
-
-    if eliminated is not None and not elimination_emitted:
-        audit_parts.extend(_emit_elimination_paragraph(eliminated))
-
-    has_iteration_events = bool(elected or eliminated is not None or forced_exclusions)
-
-    if eligible_candidates and remaining_seats > 0 and not count_complete and not numerically_converged and has_iteration_events:
-        audit_parts.append("Vote transfers will be recalculated in subsequent iterations.")
-        audit_parts.append("")
-    elif remaining_seats > 0 and not eligible_candidates and not count_complete:
-        audit_parts.append("No candidates remain eligible.")
-        audit_parts.append("")
-
-    if iteration_limit_reached:
-        audit_parts.append(
-            "The iteration limit was reached before vote transfers fully stabilized, so this stage of the count was ended using the current retention factors."
+    closing: list[str] = []
+    if fill:
+        closing.append(
+            f"The remaining candidates fit in the seats that can still be filled, so {who(fill)} "
+            f"{_was_were(len(fill))} elected."
         )
-        audit_parts.append("")
-
-    # Guardrails:
-    # - Never equate numerical convergence with count completion.
-    # - Never claim finality unless `count_complete` is true.
+    # A vacancy is reported even when step C seated nobody: the caps can leave a seat with no candidate for it.
+    open_after = seats - elected_total
+    if count_complete and open_after > 0:
+        closing.append(f"{open_after} seat{_plural_s(open_after)} remain{'s' if open_after == 1 else ''} vacant.")
+    if closing:
+        parts.append(" ".join(closing))
+    if defeated_remaining:
+        parts.append(f"All seats are filled; the remaining candidates ({who(defeated_remaining)}) were defeated.")
     if count_complete:
-        if seats_filled:
-            audit_parts.append("All available seats have been filled. Final results are now determined.")
-        elif eligible_candidates and len(eligible_candidates) <= remaining_seats and remaining_seats > 0:
-            audit_parts.append(
-                "The remaining eligible candidates do not outnumber the remaining seats, so the outcome is determined under the election rules."
-            )
-        elif not eligible_candidates and remaining_seats > 0:
-            audit_parts.append(
-                f"No candidates remain eligible for the remaining seats, so no further elections or eliminations are possible under the election rules. {remaining_seats} seat{_plural_s(remaining_seats)} remain{'s' if remaining_seats == 1 else ''} vacant."
-            )
-        else:
-            audit_parts.append("The outcome is determined under the election rules. Final results are now determined.")
-    else:
-        if numerically_converged and eliminated is None and not elected and not forced_exclusions:
-            audit_parts.append("Vote transfers have stabilized. Further counting steps are still required.")
-        elif not numerically_converged and eliminated is None and not elected and not forced_exclusions:
-            audit_parts.append(
-                "Vote transfers are still stabilizing. Further iterations are required to determine the final outcome."
-            )
-        else:
-            audit_parts.append("The count is not yet complete. Further iterations are required to determine the final outcome.")
-
-    audit_text = "\n".join(audit_parts).strip() + "\n"
+        parts.append("The count is complete.")
+    elif not eligible:
+        parts.append("No candidates remain in the count.")
 
     summary_bits: list[str] = []
     if tie_breaks:
-        summary_bits.append("tie resolved deterministically")
+        summary_bits.append("tie settled by lot")
     if elected:
-        summary_bits.append(f"elected {elected_str}")
-    if elected_to_fill_remaining_seats:
-        summary_bits.append("filled remaining seats by rule")
+        summary_bits.append(f"elected {who(elected)}")
     if eliminated is not None:
-        summary_bits.append(f"eliminated {_format_candidate_list([eliminated], candidate_name_by_id=names)}")
+        summary_bits.append(f"defeated {who([int(eliminated)])}")
     if count_complete:
         summary_bits.append("count complete")
-    elif numerically_converged and eliminated is None and not elected and not forced_exclusions:
-        summary_bits.append("vote transfers stabilized")
-    else:
-        summary_bits.append("further iterations required")
-    summary_text = f"Iteration {iteration}: " + "; ".join(summary_bits) + "."
+    elif not summary_bits:
+        summary_bits.append("keep factors adjusted")
+    summary_text = f"Iteration {iteration} (stage {stage}): " + "; ".join(summary_bits) + "."
 
-    return {"audit_text": audit_text, "summary_text": summary_text}
+    return {"audit_text": "\n\n".join(parts).strip() + "\n", "summary_text": summary_text}
 
 
 def tally_meek(
@@ -562,29 +293,17 @@ def tally_meek(
     candidates: list[dict[str, object]],
     seats: int,
     exclusion_groups: list[dict[str, object]] | None = None,
-    epsilon: Decimal = MEEK_DEFAULT_EPSILON,
     max_iterations: int = MEEK_DEFAULT_MAX_ITERATIONS,
-    tie_tolerance: Decimal = MEEK_DEFAULT_TIE_TOLERANCE,
 ) -> dict[str, object]:
-    """Tally an STV election using Meek STV.
+    """Count by the PR Foundation Reference Meek Rule, with exclusion groups (runbook section 7).
 
-    Design goals:
-    - Deterministic: tie-breaks are fully specified and stable.
-    - Auditable: the returned rounds include per-iteration retained totals and retention factors.
-    - Privacy-preserving: operates on anonymous ballots and candidate IDs only.
+    The rule is implemented verbatim in integers (units of 10^-9 of a vote), so totals do not depend
+    on ballot order. Three deviations, each recorded: exclusion groups G1-G4 (disjoint groups only),
+    vacancies when the caps leave seats unfillable, and `max_iterations` as a safety net per round.
+    Ties are settled by the lot alone: the tied candidate with the lowest `tiebreak_uuid` is defeated.
 
-    Notes:
-    - Quota is recomputed every iteration as (votes held by continuing candidates) / (seats + 1),
-      so ballots that exhaust stop counting towards it (reference Meek). A hopeful candidate is
-      elected by exceeding it.
-    - Ballots are distributed fractionally using per-candidate retention factors.
-    - Elected candidates remain in circulation with retention adjusted towards quota.
-    - A stage ends when the elected candidates' total surplus is below epsilon (or at max_iterations).
-    - Totals within tie_tolerance of the highest (or lowest) one are tied, wherever the rules compare totals.
-    - If no new elections occur after convergence, the lowest candidate is eliminated, except that
-      a candidate who is needed to fill seats under the exclusion group caps is skipped.
-    - Exclusion groups force-exclude candidates once a group reaches its max elected. Every
-      election, including the exact-fit rule, goes through that check.
+    Returns `quota` (the final quota), `elected` (in order), `eliminated`, `forced_excluded`,
+    `truncated_ballots` (indices of ballots read only up to an invalid entry) and `rounds`: one record per iteration.
     """
 
     # Input validation to prevent crashes and DoS attacks
@@ -602,10 +321,6 @@ def tally_meek(
         raise ValueError("must have at least one candidate")
     if len(candidates) > 10_000:
         raise ValueError("candidate count must not exceed 10,000")
-    if epsilon <= 0:
-        raise ValueError("epsilon must be positive")
-    if tie_tolerance < 0:
-        raise ValueError("tie_tolerance must not be negative")
     if max_iterations < 1 or max_iterations > 1000:
         raise ValueError("max_iterations must be between 1 and 1000")
 
@@ -631,25 +346,36 @@ def tally_meek(
 
         parsed_candidates.append(_Candidate(id=cid, name=name, tiebreak_uuid=tiebreak_uuid))
 
-    candidate_name_by_id: dict[int, str] = {c.id: c.name for c in parsed_candidates if c.name}
+    # The lot needs a strict order.
+    if len({c.tiebreak_uuid for c in parsed_candidates}) != len(parsed_candidates):
+        raise ValueError("candidates must have distinct tiebreak_uuid values")
 
+    candidate_name_by_id: dict[int, str] = {c.id: c.name for c in parsed_candidates if c.name}
     all_candidate_ids = frozenset(c.id for c in parsed_candidates)
+    # Index 0 is the lowest identifier, who is defeated first.
+    lot = sorted(parsed_candidates, key=lambda c: c.tiebreak_uuid)
+    lot_rank = {c.id: i for i, c in enumerate(lot)}
+    uuid_by_id = {c.id: c.tiebreak_uuid for c in parsed_candidates}
 
     groups: list[_ExclusionGroup] = []
+    group_of: dict[int, _ExclusionGroup] = {}
     for g in exclusion_groups or []:
         if not isinstance(g, dict):
             raise TypeError("each exclusion group must be a dict")
 
         try:
             max_elected = int(g.get("max_elected") or 0)
-            if max_elected < 0 or max_elected > seats:
+            if max_elected > seats:
                 raise ValueError(f"exclusion group max_elected {max_elected} out of valid range")
         except (ValueError, TypeError, OverflowError) as e:
             raise ValueError(f"invalid exclusion group max_elected: {e}") from e
+        # A cap of zero would mean "never elect anyone from this group": that is not a cap this rule defines.
+        if max_elected < 1:
+            raise ValueError("exclusion group max_elected must be at least 1")
 
         # Safely parse candidate IDs
         group_candidate_ids: set[int] = set()
-        for x in (g.get("candidate_ids") or []):
+        for x in g.get("candidate_ids") or []:
             try:
                 cid = int(x)
                 if 0 <= cid <= 1_000_000:
@@ -657,510 +383,319 @@ def tally_meek(
             except (ValueError, TypeError, OverflowError):
                 continue
 
-        groups.append(
-            _ExclusionGroup(
-                public_id=str(g.get("public_id") or ""),
-                name=str(g.get("name") or ""),
-                max_elected=max_elected,
-                candidate_ids=frozenset(group_candidate_ids),
-            )
+        group = _ExclusionGroup(
+            public_id=str(g.get("public_id") or ""),
+            name=str(g.get("name") or ""),
+            max_elected=max_elected,
+            candidate_ids=frozenset(group_candidate_ids),
+        )
+        # Overlapping groups would make the closed form of `fillable_seats` wrong (deviation 1 covers disjoint groups only).
+        for cid in sorted(group.candidate_ids):
+            if cid in group_of:
+                raise ValueError(
+                    f"candidate {cid} is in more than one exclusion group "
+                    f"({group_of[cid].public_id or group_of[cid].name}, {group.public_id or group.name})"
+                )
+            group_of[cid] = group
+        groups.append(group)
+
+    # Identical rankings count together: a weight-m ballot is exactly m identical weight-1 ballots.
+    counted: Counter[tuple[int, ...]] = Counter()
+    truncated_ballots: list[int] = []
+    total_weight = 0
+    for index, ballot in enumerate(ballots):
+        weight = _ballot_weight(ballot)
+        ranking, truncated = _read_ranking(ballot, all_candidate_ids)
+        if truncated:
+            truncated_ballots.append(index)
+        total_weight += weight
+        if weight and ranking:
+            counted[ranking] += weight
+    weighted_rankings = sorted(counted.items())
+
+    hopeful: set[int] = set(all_candidate_ids)
+    elected: list[int] = []
+    eliminated: list[int] = []
+    forced_excluded: list[int] = []
+    kf: dict[int, int] = {cid: _SCALE for cid in all_candidate_ids}
+    rounds: list[dict[str, object]] = []
+
+    def room(group: _ExclusionGroup) -> int:
+        return group.max_elected - len(group.candidate_ids.intersection(elected))
+
+    def fillable(hs: set[int]) -> int:
+        return fillable_seats(
+            open_seats=seats - len(elected),
+            ungrouped=sum(1 for c in hs if c not in group_of),
+            groups=((room(g), len(hs & g.candidate_ids)) for g in groups),
         )
 
-    with localcontext() as ctx:
-        ctx.prec = 80
+    def complete() -> bool:
+        """PRF B.1 with G4: seats full, or no more hopefuls than the seats that can still be filled."""
+        return len(elected) >= seats or len(hopeful) <= fillable(hopeful)
 
-        # Recomputed from the votes still held by continuing candidates at every iteration.
-        quota = Decimal(0)
-
-        retention: dict[int, Decimal] = {cid: Decimal(1) for cid in all_candidate_ids}
-        elected: list[int] = []
-        eliminated: list[int] = []
-        forced_excluded: list[int] = []
-
-        continuing_ids: set[int] = set(all_candidate_ids)
-        first_pref = _first_preferences(ballots=ballots, continuing_ids=frozenset(continuing_ids))
-        previous_totals: dict[int, Decimal] = {cid: Decimal(0) for cid in continuing_ids}
-
-        rounds: list[dict[str, object]] = []
-
-        retention_uuid: dict[int, str] = {c.id: c.tiebreak_uuid for c in parsed_candidates}
-
-        def is_count_complete(*, elected_total: int, eligible_candidates: list[int]) -> bool:
-            remaining_seats = seats - elected_total
-            if remaining_seats <= 0:
-                return True
-
-            # Complete once no more candidates remain than seats: they are all elected (or, under
-            # exclusion caps, excluded), never eliminated while a seat could still go to them.
-            return len(eligible_candidates) <= remaining_seats
-
-        def eligible_candidates_list() -> list[int]:
-            elected_set = set(elected)
-            eligible = [cid for cid in continuing_ids if cid not in elected_set]
-            eligible.sort(key=lambda cid: (candidate_name_by_id.get(cid, "").casefold(), cid))
-            return eligible
-
-        active_groups = [g for g in groups if g.max_elected > 0]
-
-        def fillable_seats(hopefuls: Iterable[int]) -> int:
-            """Count how many of `hopefuls` can still be elected together under the group caps.
-
-            Greedy in candidate-id order, so it is exact when each candidate is in at most
-            one group (the supported use) and a deterministic lower bound for overlapping groups.
-            """
-            elected_set = set(elected)
-            room = [g.max_elected - len(g.candidate_ids & elected_set) for g in active_groups]
-            count = 0
-            for cid in sorted(hopefuls):
-                member_of = [i for i, g in enumerate(active_groups) if cid in g.candidate_ids]
-                if all(room[i] > 0 for i in member_of):
-                    for i in member_of:
-                        room[i] -= 1
-                    count += 1
-            return count
-
-        def candidates_needed_for_seats(hopefuls: list[int]) -> list[int]:
-            """Hopefuls whose elimination would leave fewer fillable seats than the caps allow.
-
-            If every hopeful is needed (they all fit but there are fewer than the open seats),
-            nobody is protected: there is no better candidate to eliminate instead.
-            """
-            if not active_groups:
-                return []
-            target = min(seats - len(elected), fillable_seats(hopefuls))
-            needed = [cid for cid in hopefuls if fillable_seats(set(hopefuls) - {cid}) < target]
-            return needed if len(needed) < len(hopefuls) else []
-
-        def elect_remaining_if_exact_fit(
-            *,
-            eligible_candidates: list[int],
-            elected_this_iteration: list[int],
-            tie_breaks: list[dict[str, object]],
-        ) -> tuple[list[int], list[int], list[dict[str, object]], list[int], list[dict[str, object]]]:
-            """Elect remaining candidates when they fill, or are fewer than, the remaining seats.
-
-            This is a terminal condition driven by electoral logic (not numerical
-            convergence): if there are no more remaining eligible candidates than
-            remaining seats, they are elected immediately. Exclusion group caps take
-            precedence: candidates are elected one at a time in vote order and one whose
-            group has been filled by an earlier election is force-excluded, leaving its seat vacant.
-
-            Returns (eligible, elected this iteration, tie breaks, elected by this rule, forced exclusions).
-            """
-
-            remaining_seats = seats - len(elected)
-            if remaining_seats <= 0 or not eligible_candidates or len(eligible_candidates) > remaining_seats:
-                return eligible_candidates, elected_this_iteration, tie_breaks, [], []
-
-            incoming_totals, retained_totals = _distribute_votes(
-                ballots=ballots,
-                retention=retention,
-                continuing_ids=frozenset(continuing_ids),
-            )
-            ordered, fit_tie_breaks = _reorder_with_tie_breaks(
-                eligible_candidates, retained_totals, incoming_totals=incoming_totals
-            )
-
-            filled: list[int] = []
-            forced_events: list[dict[str, object]] = []
-            for cid in ordered:
-                if cid not in continuing_ids:
+    def distribute() -> dict[int, int]:
+        """PRF B.2.a in integers: each ballot gives every candidate the keep factor's share of what is left."""
+        v = {c: 0 for c in hopeful.union(elected)}
+        for ranking, multiplicity in weighted_rankings:
+            w = _SCALE
+            for c in ranking:
+                if kf[c] == 0:
                     continue
-                elected.append(cid)
-                filled.append(cid)
-                forced_events.extend(apply_exclusions(triggered_by=cid))
-
-            return [], elected_this_iteration + filled, tie_breaks + fit_tie_breaks, filled, forced_events
-
-        def _tie_break_rules_trace(
-            *,
-            candidate_ids: list[int],
-            prefer_highest: bool,
-            prior_round_retained: Mapping[int, Decimal],
-            cumulative_support: Mapping[int, Decimal],
-            first_preferences: Mapping[int, Decimal],
-        ) -> tuple[list[int], list[dict[str, object]]]:
-            ordered = sorted(candidate_ids)
-            trace: list[dict[str, object]] = []
-            numeric_rules = (
-                (1, "prior round totals", prior_round_retained),
-                (2, "current support totals", cumulative_support),
-                (3, "first-preference votes", first_preferences),
-            )
-
-            def _narrow(pool: list[int], *, record: bool) -> list[int]:
-                """Apply rules 1-4 in turn to `pool` and return who is left, recording the steps if asked."""
-                remaining = pool
-                for rule, title, source in numeric_rules:
-                    remaining = _tied_for_extreme(
-                        {cid: source.get(cid, Decimal(0)) for cid in remaining},
-                        highest=prefer_highest,
-                        tolerance=tie_tolerance,
-                    )
-                    if record:
-                        trace.append(
-                            {
-                                "rule": rule,
-                                "title": title,
-                                "values": {str(cid): str(source.get(cid, Decimal(0))) for cid in ordered},
-                                "remaining": remaining,
-                                "result": "resolved" if len(remaining) == 1 else "tied",
-                            }
-                        )
-                    if len(remaining) == 1:
-                        return remaining
-
-                # Rule 4: deterministic lexical fallback; highest UUID wins. Exact, not a vote total.
-                uuids = {cid: retention_uuid.get(cid, "") for cid in remaining}
-                pick4 = max(uuids.values()) if prefer_highest else min(uuids.values())
-                remaining = [cid for cid in remaining if uuids[cid] == pick4]
-                if record:
-                    trace.append(
-                        {
-                            "rule": 4,
-                            "title": "fixed candidate ordering identifier",
-                            "values": {str(cid): retention_uuid.get(cid, "") for cid in ordered},
-                            "remaining": remaining,
-                            "result": "resolved" if len(remaining) == 1 else "unresolved",
-                        }
-                    )
-                return remaining
-
-            # The whole tied set in rule order: whoever the rules isolate comes first and the rest are
-            # ranked by the same rules again instead of by candidate id. Only the first pass is traced.
-            ranked: list[int] = []
-            pool = ordered
-            while pool:
-                winners = _narrow(pool, record=not ranked)
-                ranked.extend(winners)
-                pool = [cid for cid in pool if cid not in winners]
-
-            return ranked, trace
-
-        def apply_exclusions(*, triggered_by: int) -> list[dict[str, object]]:
-            forced_events: list[dict[str, object]] = []
-            nonlocal continuing_ids
-
-            elected_set = set(elected)
-            for group in groups:
-                if group.max_elected <= 0:
-                    continue
-
-                elected_in_group = len(elected_set & group.candidate_ids)
-                if elected_in_group < group.max_elected:
-                    continue
-
-                for cid in sorted(group.candidate_ids):
-                    if cid in elected_set:
-                        continue
-                    if cid not in continuing_ids:
-                        continue
-
-                    continuing_ids.remove(cid)
-                    retention[cid] = Decimal(0)
-                    forced_excluded.append(cid)
-                    forced_events.append(
-                        {
-                            "candidate_id": cid,
-                            "group_public_id": group.public_id,
-                            "group_name": group.name,
-                            "triggered_by": triggered_by,
-                            "reason": "exclusion_group_max_reached",
-                        }
-                    )
-
-            return forced_events
-
-        def _build_round(
-            *,
-            elected_this_round: list[int],
-            elected_to_fill_remaining_seats: list[int],
-            eliminated: int | None,
-            forced_exclusions: list[dict[str, object]],
-            tie_breaks: list[dict[str, object]],
-            eligible_candidates: list[int],
-            retained_totals_source: dict[int, Decimal],
-            numerically_converged: bool,
-            max_retention_delta: str,
-            total_surplus: str = "0",
-            elimination_protected: list[int] | None = None,
-            iteration_limit_reached: bool = False,
-            quota_reached: list[int] | None = None,
-        ) -> bool:
-            """Construct a round_data dict, generate explanations, and append to rounds.
-
-            Returns count_complete so callers can use it for flow control.
-            """
-            elected_total = len(elected)
-            count_complete = is_count_complete(elected_total=elected_total, eligible_candidates=eligible_candidates)
-            round_data: dict[str, object] = {
-                "iteration": len(rounds) + 1,
-                "quota": str(quota),
-                "elected": list(elected_this_round),
-                "elected_to_fill_remaining_seats": list(elected_to_fill_remaining_seats),
-                "eliminated": eliminated,
-                "forced_exclusions": forced_exclusions,
-                "tie_breaks": tie_breaks,
-                "eligible_candidates": eligible_candidates,
-                "retention_factors": {str(cid): str(retention.get(cid, Decimal(0))) for cid in sorted(all_candidate_ids)},
-                "retained_totals": {str(cid): str(retained_totals_source.get(cid, Decimal(0))) for cid in sorted(all_candidate_ids)},
-                "numerically_converged": numerically_converged,
-                "max_retention_delta": max_retention_delta,
-                "total_surplus": total_surplus,
-                "elimination_protected": list(elimination_protected or []),
-                "iteration_limit_reached": iteration_limit_reached,
-                "seats": seats,
-                "elected_total": elected_total,
-                "count_complete": count_complete,
-            }
-            if quota_reached is not None:
-                round_data["quota_reached"] = list(quota_reached)
-            round_data.update(
-                generate_meek_round_explanations(
-                    round_data,
-                    quota=quota,
-                    candidate_name_by_id=candidate_name_by_id,
-                )
-            )
-            rounds.append(round_data)
-            return count_complete
-
-        def _reorder_with_tie_breaks(
-            candidates: list[int],
-            primary_totals: Mapping[int, Decimal],
-            *,
-            incoming_totals: Mapping[int, Decimal],
-        ) -> tuple[list[int], list[dict[str, object]]]:
-            """Deterministically reorder candidates, resolving tied groups via tie-break rules.
-
-            Candidates come out by primary_totals (descending); totals within the tie tolerance are tied.
-            Returns (reordered_candidates, tie_break_records).
-            """
-            tie_breaks_out: list[dict[str, object]] = []
-            if len(candidates) <= 1:
-                return list(candidates), tie_breaks_out
-
-            reordered: list[int] = []
-            pending = list(candidates)
-            while pending:
-                # Each group is whoever is within the tolerance of the highest total still pending.
-                group = _tied_for_extreme(
-                    {cid: primary_totals.get(cid, Decimal(0)) for cid in pending},
-                    highest=True,
-                    tolerance=tie_tolerance,
-                )
-                pending = [cid for cid in pending if cid not in group]
-
-                if len(group) == 1:
-                    reordered.extend(group)
-                    continue
-
-                ordered_group, rule_trace = _tie_break_rules_trace(
-                    candidate_ids=group,
-                    prefer_highest=True,
-                    prior_round_retained=previous_totals,
-                    cumulative_support=incoming_totals,
-                    first_preferences=first_pref,
-                )
-                reordered.extend(ordered_group)
-                tie_breaks_out.append(
-                    {
-                        "type": "election_order",
-                        "candidate_ids": sorted(group),
-                        "ordered": ordered_group,
-                        "rule_trace": rule_trace,
-                    }
-                )
-
-            return reordered, tie_breaks_out
-
-        while len(elected) < seats and continuing_ids:
-            # Fixed-point iteration for current continuing set.
-            for iter_idx in range(1, max_iterations + 1):
-                incoming_totals, retained_totals = _distribute_votes(
-                    ballots=ballots,
-                    retention=retention,
-                    continuing_ids=frozenset(continuing_ids),
-                )
-
-                quota = sum(retained_totals.values(), start=Decimal(0)) / Decimal(seats + 1)
-
-                newly_elected = [
-                    cid
-                    for cid in continuing_ids
-                    if cid not in elected and retained_totals.get(cid, Decimal(0)) > quota + epsilon
-                ]
-
-                quota_reached = list(newly_elected)
-
-                # Primary ordering is by current retained total (highest first). Tie-break rules only
-                # apply within groups tied on that retained total.
-                newly_elected, tie_breaks = _reorder_with_tie_breaks(
-                    newly_elected, retained_totals, incoming_totals=incoming_totals,
-                )
-
-                remaining_seats = seats - len(elected)
-                if remaining_seats <= 0:
-                    newly_elected = []
-                elif len(newly_elected) > remaining_seats:
-                    # In edge cases (especially with fractional quotas), more candidates can meet the
-                    # quota than there are remaining seats. Elect deterministically in the computed
-                    # order, but never elect more than the remaining number of seats.
-                    newly_elected = newly_elected[:remaining_seats]
-
-                forced_events: list[dict[str, object]] = []
-                elected_this_iteration: list[int] = []
-                if newly_elected:
-                    for cid in newly_elected:
-                        if cid not in continuing_ids:
-                            continue
-                        if cid in elected:
-                            continue
-
-                        elected.append(cid)
-                        elected_this_iteration.append(cid)
-                        forced_events.extend(apply_exclusions(triggered_by=cid))
-
-                # Update retention factors for all elected candidates. The surplus is how many votes
-                # each retained total still has to move to reach min(quota, incoming).
-                max_delta = Decimal(0)
-                total_surplus = Decimal(0)
-                for cid in elected:
-                    if cid not in continuing_ids:
-                        continue
-                    incoming = incoming_totals.get(cid, Decimal(0))
-                    if incoming <= 0:
-                        continue
-                    new_r = min(quota / incoming, Decimal(1))
-                    max_delta = max(max_delta, abs(new_r - retention[cid]))
-                    total_surplus += abs(min(quota, incoming) - retained_totals[cid])
-                    retention[cid] = new_r
-
-                numerically_converged = total_surplus < epsilon and not newly_elected and not forced_events
-
-                eligible_candidates = eligible_candidates_list()
-                (
-                    eligible_candidates,
-                    elected_this_iteration,
-                    tie_breaks,
-                    elected_to_fill_remaining_seats,
-                    fit_forced_events,
-                ) = elect_remaining_if_exact_fit(
-                    eligible_candidates=eligible_candidates,
-                    elected_this_iteration=elected_this_iteration,
-                    tie_breaks=tie_breaks,
-                )
-                forced_events.extend(fit_forced_events)
-
-                stage_finished = numerically_converged or (
-                    is_count_complete(elected_total=len(elected), eligible_candidates=eligible_candidates)
-                    and (len(elected) >= seats or not eligible_candidates)
-                )
-
-                _build_round(
-                    elected_this_round=elected_this_iteration,
-                    elected_to_fill_remaining_seats=elected_to_fill_remaining_seats,
-                    eliminated=None,
-                    forced_exclusions=forced_events,
-                    tie_breaks=tie_breaks,
-                    eligible_candidates=eligible_candidates,
-                    retained_totals_source=retained_totals,
-                    numerically_converged=numerically_converged,
-                    max_retention_delta=str(max_delta),
-                    total_surplus=str(total_surplus),
-                    iteration_limit_reached=not stage_finished and iter_idx == max_iterations,
-                    quota_reached=quota_reached,
-                )
-
-                previous_totals = {cid: retained_totals.get(cid, Decimal(0)) for cid in continuing_ids}
-
-                if stage_finished:
+                keep = _ceil_div(w * kf[c], _SCALE)
+                v[c] += keep * multiplicity
+                w -= keep
+                if w <= 0:
                     break
+        return v
 
-            if len(elected) >= seats:
-                break
+    def by_vote(ids: Iterable[int], v: Mapping[int, int]) -> list[int]:
+        """Highest vote first; exactly equal votes: highest identifier first (T3)."""
+        return sorted(ids, key=lambda c: (-v[c], -lot_rank[c]))
 
-            # If no candidates remain eligible, the count is complete even if seats remain vacant.
-            remaining_candidates = [cid for cid in continuing_ids if cid not in elected]
-            if not remaining_candidates:
-                break
-
-            # After convergence, if we still have seats to fill, eliminate the lowest continuing non-elected
-            # candidate, unless the exclusion group caps leave nobody else who could fill the open seats.
-            incoming_totals, retained_totals = _distribute_votes(
-                ballots=ballots,
-                retention=retention,
-                continuing_ids=frozenset(continuing_ids),
+    def doom_after(cid: int) -> list[dict[str, object]]:
+        """G1: when an election fills a group, every hopeful left in it is removed from the count."""
+        group = group_of.get(cid)
+        if group is None or room(group) > 0:
+            return []
+        events: list[dict[str, object]] = []
+        for h in sorted(hopeful & group.candidate_ids):
+            hopeful.remove(h)
+            kf[h] = 0
+            forced_excluded.append(h)
+            events.append(
+                {
+                    "candidate_id": h,
+                    "group_public_id": group.public_id,
+                    "group_name": group.name,
+                    "triggered_by": cid,
+                    "reason": "exclusion_group_max_reached",
+                }
             )
+        return events
 
-            needed_for_seats = candidates_needed_for_seats(remaining_candidates)
-            elimination_pool = [cid for cid in remaining_candidates if cid not in needed_for_seats]
-            tied_for_elimination = _tied_for_extreme(
-                {cid: retained_totals.get(cid, Decimal(0)) for cid in elimination_pool},
-                highest=False,
-                tolerance=tie_tolerance,
+    def snapshot(record: dict[str, object]) -> None:
+        """Refresh the fields that describe the state after this record's events."""
+        eligible = sorted(hopeful, key=lambda cid: (candidate_name_by_id.get(cid, "").casefold(), cid))
+        record["eligible_candidates"] = eligible
+        record["elected_total"] = len(elected)
+        record["count_complete"] = complete()
+
+    def new_record(
+        *,
+        stage: int,
+        stage_iteration: int,
+        status: str,
+        quota: int,
+        votes_total: int,
+        kf_used: Mapping[int, int],
+        v: Mapping[int, int],
+        total_surplus: int,
+    ) -> dict[str, object]:
+        record: dict[str, object] = {
+            "iteration": len(rounds) + 1,
+            "stage": stage,
+            "stage_iteration": stage_iteration,
+            "quota": _fmt(quota),
+            "votes_total": _fmt(votes_total),
+            "non_transferable": _fmt(max(total_weight * _SCALE - votes_total, 0)),
+            "retention_factors": {str(cid): _fmt(kf_used[cid]) for cid in sorted(all_candidate_ids)},
+            "retained_totals": {str(cid): _fmt(v.get(cid, 0)) for cid in sorted(all_candidate_ids)},
+            "total_surplus": _fmt(total_surplus),
+            "status": status,
+            "quota_reached": [],
+            "elected": [],
+            "winners_over_seats": [],
+            "forced_exclusions": [],
+            "eliminated": None,
+            "elimination_protected": [],
+            "tie_breaks": [],
+            "narrow_decisions": [],
+            "elected_to_fill_remaining_seats": [],
+            "defeated_remaining": [],
+            "iteration_limit_reached": status == "iteration_limit",
+            "seats": seats,
+        }
+        rounds.append(record)
+        return record
+
+    def lot_record(ids: Iterable[int]) -> dict[str, str]:
+        return {str(cid): uuid_by_id[cid] for cid in sorted(ids)}
+
+    stage = 0
+    last_v: dict[int, int] = {}
+    last_s = 0
+    # Always set by the first iteration; the stage loop below only ends after one ran or B.1 held at the start.
+    record: dict[str, object] = {}
+    while not complete():
+        stage += 1
+        previous_s: int | None = None
+        iteration = 0
+        while True:
+            iteration += 1
+            kf_used = dict(kf)
+            v = distribute()
+            votes_total = sum(v.values())
+            q = votes_total // (seats + 1) + 1
+
+            winners = by_vote((c for c in hopeful if v[c] >= q), v)
+            elected_now: list[int] = []
+            over_seats: list[int] = []
+            forced_events: list[dict[str, object]] = []
+            for c in winners:
+                if c not in hopeful:
+                    continue  # doomed by an earlier election in this pass
+                if len(elected) >= seats:
+                    over_seats.append(c)
+                    continue
+                hopeful.remove(c)
+                elected.append(c)
+                elected_now.append(c)
+                forced_events.extend(doom_after(c))
+
+            s = max(sum(v[c] - q for c in elected), 0)
+            if elected_now:
+                status = "elected"
+            elif s < _OMEGA:
+                status = "omega"
+            elif previous_s is not None and s >= previous_s:
+                status = "stable"
+            elif iteration == max_iterations:
+                status = "iteration_limit"
+            else:
+                status = "iterate"
+
+            record = new_record(
+                stage=stage,
+                stage_iteration=iteration,
+                status=status,
+                quota=q,
+                votes_total=votes_total,
+                kf_used=kf_used,
+                v=v,
+                total_surplus=s,
             )
-            min_retained = min(retained_totals.get(cid, Decimal(0)) for cid in tied_for_elimination)
-            protected_from_elimination = [
-                cid
-                for cid in needed_for_seats
-                if retained_totals.get(cid, Decimal(0)) <= min_retained + tie_tolerance
+            record["quota_reached"] = winners
+            record["elected"] = list(elected_now)
+            record["winners_over_seats"] = over_seats
+            record["forced_exclusions"] = forced_events
+            narrow_decisions = [
+                {"kind": "election", "candidate_id": c, "margin": _fmt(v[c] - q)}
+                for c in elected_now
+                if v[c] - q < _OMEGA
             ]
-
+            record["narrow_decisions"] = narrow_decisions
+            # Equal votes only matter for the order of election when that order decides who gets elected.
             tie_breaks: list[dict[str, object]] = []
-            if len(tied_for_elimination) > 1:
-                ordered_group, rule_trace = _tie_break_rules_trace(
-                    candidate_ids=tied_for_elimination,
-                    prefer_highest=False,
-                    prior_round_retained=previous_totals,
-                    cumulative_support=incoming_totals,
-                    first_preferences=first_pref,
-                )
-                to_eliminate = ordered_group[0]
-                tie_breaks.append(
+            record["tie_breaks"] = tie_breaks
+            doomed_now = {fx["candidate_id"] for fx in forced_events}
+            tied_winners: dict[int, list[int]] = {}
+            for c in winners:
+                tied_winners.setdefault(v[c], []).append(c)
+            for equal in tied_winners.values():
+                if len(equal) > 1 and not all(c in elected_now for c in equal):
+                    tie_breaks.append(
+                        {
+                            "type": "election_order",
+                            "candidate_ids": sorted(equal),
+                            "votes": {str(c): _fmt(v[c]) for c in sorted(equal)},
+                            "lot": lot_record(equal),
+                            "ordered": list(equal),
+                            "reason": "exclusion_group" if doomed_now.intersection(equal) else "seats",
+                        }
+                    )
+            snapshot(record)
+            last_v, last_s = v, s
+
+            if status != "iterate":
+                break
+            previous_s = s
+            # PRF B.2.f: two round-ups, kf * q to 9 places, then / v to 9 places.
+            for c in elected:
+                if v[c] == 0:
+                    raise ValueError(f"elected candidate {c} has no votes, so its keep factor cannot be updated")
+                kf[c] = _ceil_div(_ceil_div(kf[c] * q, _SCALE) * _SCALE, v[c])
+
+        if status == "elected":
+            continue
+
+        # B.3 with G3: guarded hopefuls (needed to fill the seats the caps allow) cannot be defeated.
+        base = fillable(hopeful)
+        pool = [c for c in hopeful if not groups or fillable(hopeful - {c}) >= base]
+        if not pool:
+            raise RuntimeError("every hopeful candidate is guarded although the count is not complete")
+        low = min(last_v[c] for c in pool)
+        tied = [c for c in pool if last_v[c] <= low + last_s]
+        loser = min(tied, key=lambda c: lot_rank[c])
+        hopeful.remove(loser)
+        kf[loser] = 0
+        eliminated.append(loser)
+        record["eliminated"] = loser
+        record["elimination_protected"] = sorted(
+            c for c in hopeful if c not in pool and last_v[c] <= low + last_s
+        )
+        if len(tied) > 1:
+            tie_breaks.append(
+                {
+                    "type": "elimination",
+                    "candidate_ids": sorted(tied),
+                    "votes": {str(c): _fmt(last_v[c]) for c in sorted(tied)},
+                    "lowest_vote": _fmt(low),
+                    "surplus": _fmt(last_s),
+                    "window": _fmt(low + last_s),
+                    "lot": lot_record(tied),
+                    "selected": loser,
+                }
+            )
+        outside = [c for c in pool if c in hopeful and c not in tied]
+        if outside:
+            next_c = min(outside, key=lambda c: (last_v[c], lot_rank[c]))
+            if last_v[next_c] - last_v[loser] < _OMEGA:
+                narrow_decisions.append(
                     {
-                        "type": "elimination",
-                        "candidate_ids": sorted(tied_for_elimination),
-                        "selected": to_eliminate,
-                        "rule_trace": rule_trace,
+                        "kind": "defeat",
+                        "candidate_id": loser,
+                        "next_candidate_id": next_c,
+                        "margin": _fmt(last_v[next_c] - last_v[loser]),
                     }
                 )
-            else:
-                to_eliminate = tied_for_elimination[0]
-            continuing_ids.remove(to_eliminate)
-            retention[to_eliminate] = Decimal(0)
-            eliminated.append(to_eliminate)
+        snapshot(record)
 
-            eligible_candidates = eligible_candidates_list()
-            (
-                eligible_candidates,
-                elected_this_iteration,
-                tie_breaks,
-                elected_to_fill_remaining_seats,
-                forced_events,
-            ) = elect_remaining_if_exact_fit(
-                eligible_candidates=eligible_candidates,
-                elected_this_iteration=[],
-                tie_breaks=tie_breaks,
-            )
+    if not rounds:
+        # B.1 holds before any iteration: nothing is iterated, but the published count still shows the votes.
+        v = distribute()
+        votes_total = sum(v.values())
+        record = new_record(
+            stage=0,
+            stage_iteration=1,
+            status="complete",
+            quota=votes_total // (seats + 1) + 1,
+            votes_total=votes_total,
+            kf_used=kf,
+            v=v,
+            total_surplus=0,
+        )
+        last_v = v
 
-            _build_round(
-                elected_this_round=elected_this_iteration,
-                elected_to_fill_remaining_seats=elected_to_fill_remaining_seats,
-                eliminated=to_eliminate,
-                forced_exclusions=forced_events,
-                tie_breaks=tie_breaks,
-                eligible_candidates=eligible_candidates,
-                retained_totals_source=retained_totals,
-                numerically_converged=True,
-                max_retention_delta="0",
-                elimination_protected=protected_from_elimination,
-            )
+    # Step C: elect the remaining hopefuls (G4 guarantees they fit), or defeat them if the seats are full.
+    if len(elected) < seats:
+        fill = by_vote(hopeful, last_v)
+        elected.extend(fill)
+        record["elected"] = [*_int_list(record["elected"]), *fill]
+        record["elected_to_fill_remaining_seats"] = fill
+    else:
+        record["defeated_remaining"] = sorted(hopeful)
+    hopeful.clear()
+    snapshot(record)
 
-        return {
-            "quota": quota,
-            "elected": elected[:seats],
-            "eliminated": eliminated,
-            "forced_excluded": forced_excluded,
-            "rounds": rounds,
-        }
+    for r in rounds:
+        r.update(generate_meek_round_explanations(r, candidate_name_by_id=candidate_name_by_id))
+
+    return {
+        "quota": rounds[-1]["quota"],
+        "elected": elected,
+        "eliminated": eliminated,
+        "forced_excluded": forced_excluded,
+        "truncated_ballots": truncated_ballots,
+        "rounds": rounds,
+    }

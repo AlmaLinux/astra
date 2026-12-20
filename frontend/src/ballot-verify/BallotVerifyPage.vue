@@ -92,7 +92,7 @@ function hasPublicVerification(electionStatus: string): boolean {
             </p>
 
             <p class="text-muted">
-              After the election closes, we will publish an anonymized ballots ledger and a public audit log so the final result can be independently verified. The result is counted with <strong>Meek STV (High-Precision Variant)</strong>; see <a :href="bootstrap.algorithmUrl">Election algorithm</a> for the rules and how to check them.
+              After the election closes, we will publish an anonymized ballots ledger and a public audit log so the final result can be independently verified. The result is counted with Meek STV; see <a :href="bootstrap.algorithmUrl">Election algorithm</a> for the rules and how to check them.
             </p>
 
             <div class="alert alert-info" role="alert">

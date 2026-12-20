@@ -10,8 +10,8 @@ import importlib.util
 import json
 from collections.abc import Iterator
 from contextlib import contextmanager
-from decimal import Decimal
 from pathlib import Path
+from typing import override
 from unittest.mock import patch
 
 from django.core.exceptions import ValidationError
@@ -172,18 +172,15 @@ class CountComesFromTheManifestTests(_StartedElectionCase):
 
         # A later release changes the parameters; a recount must still use the attested ones.
         with (
-            patch("core.elections_services.manifest.MEEK_DEFAULT_EPSILON", Decimal("1e-3")),
             patch("core.elections_services.manifest.MEEK_DEFAULT_MAX_ITERATIONS", 7),
-            patch("core.elections_services.manifest.MEEK_DEFAULT_TIE_TOLERANCE", Decimal("1e-2")),
             patch("core.elections_meek.tally_meek", wraps=tally_meek) as spy,
         ):
             result = tally_election(election=Election.objects.get(pk=self.election.pk))
 
-        self.assertEqual(spy.call_args.kwargs["epsilon"], Decimal(attested["epsilon"]))
         self.assertEqual(spy.call_args.kwargs["max_iterations"], attested["max_iterations"])
-        self.assertEqual(spy.call_args.kwargs["tie_tolerance"], Decimal(attested["tie_tolerance"]))
-        self.assertEqual(result["algorithm"]["tie_tolerance"], attested["tie_tolerance"])
-        self.assertEqual(result["algorithm"]["epsilon"], attested["epsilon"])
+        self.assertEqual(result["algorithm"]["max_iterations"], attested["max_iterations"])
+        self.assertNotIn("epsilon", result["algorithm"])
+        self.assertNotIn("tie_tolerance", result["algorithm"])
 
     def test_a_new_tally_points_at_the_page_of_the_version_that_counted_it(self) -> None:
         self._vote()
@@ -227,6 +224,28 @@ class CountComesFromTheManifestTests(_StartedElectionCase):
         export = build_public_audit_export(election=Election.objects.get(pk=self.election.pk))["election"]
 
         self.assertEqual(export["number_of_seats"], export["config_manifest"]["number_of_seats"])
+
+
+class OtherAlgorithmNameTests(_StartedElectionCase):
+    """An election a release with other rules started: its manifest attests this version under another name."""
+
+    ATTESTED_NAME = "Meek STV (High-Precision Variant)"
+
+    @override
+    def _start(self, *, deliver: bool = True) -> dict[str, object]:
+        with patch("core.elections_services.manifest.ELECTION_TALLY_ALGORITHM_NAME", self.ATTESTED_NAME):
+            return super()._start(deliver=deliver)
+
+    def test_an_election_attested_to_another_algorithm_name_is_not_tallied(self) -> None:
+        self.assertEqual(self.election.config_manifest["tally_rule"]["algorithm"], self.ATTESTED_NAME)
+        self._vote()
+        close_election(election=self.election)
+
+        # The rules it attested are not the ones this release counts with.
+        with self.assertRaisesMessage(ElectionError, f"{self.ATTESTED_NAME} algorithm version 2.0"):
+            tally_election(election=Election.objects.get(pk=self.election.pk))
+
+        self.assertEqual(Election.objects.get(pk=self.election.pk).status, Election.Status.closed)
 
 
 class BallotInsertTriggerTests(_StartedElectionCase):

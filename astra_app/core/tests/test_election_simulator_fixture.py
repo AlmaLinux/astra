@@ -91,7 +91,7 @@ class ElectionSimulatorFixtureTest(SimpleTestCase):
         required_fields = {
             "iteration", "elected", "eliminated", "forced_exclusions",
             "tie_breaks", "eligible_candidates", "retention_factors",
-            "retained_totals", "numerically_converged", "max_retention_delta",
+            "retained_totals", "stage", "stage_iteration", "status", "total_surplus", "quota",
             "seats", "elected_total", "count_complete", "audit_text", "summary_text",
         }
         for i, round_data in enumerate(result["rounds"]):

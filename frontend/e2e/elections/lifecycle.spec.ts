@@ -159,9 +159,9 @@ test("elections-algorithm-shell opens the standalone algorithm page and verifica
   await expect(page.locator("[data-election-algorithm-root]")).toBeVisible();
   // The bare URL leads to the current version's page, which links the other version.
   await expect(page).toHaveURL(/\/elections\/algorithm\/2\.0\/$/);
-  await expect(page.getByText("Meek STV (High-Precision Variant), version 2.0", { exact: true })).toBeVisible();
+  await expect(page.getByText("Meek STV (PR Foundation reference rule, with exclusion groups), version 2.0", { exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "version 1.0", exact: true }).first()).toHaveAttribute("href", "/elections/algorithm/1.0/");
-  for (const script of ["verify-ballot-hash.py", "verify-ballot-chain.py", "verify-audit-log.py"]) {
+  for (const script of ["verify-ballot-hash.py", "verify-ballot-chain.py", "verify-audit-log.py", "verify-tally.py"]) {
     await expect(page.locator(`a[href$="/astra_app/core/static/${script}"]`)).toBeVisible();
     await expect(page.locator(`a[href$="/static/${script}"]:not([href*="astra_app"])`)).toBeVisible();
   }

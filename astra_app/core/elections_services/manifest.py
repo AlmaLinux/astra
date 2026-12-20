@@ -4,11 +4,7 @@ from core.election_chain import (
     CHAIN_VERSION_CONFIG_ANCHOR,
     CONFIG_MANIFEST_VERSION,
 )
-from core.elections_meek import (
-    MEEK_DEFAULT_EPSILON,
-    MEEK_DEFAULT_MAX_ITERATIONS,
-    MEEK_DEFAULT_TIE_TOLERANCE,
-)
+from core.elections_meek import MEEK_DEFAULT_MAX_ITERATIONS
 from core.models import (
     Candidate,
     Election,
@@ -17,13 +13,17 @@ from core.models import (
     VotingCredential,
 )
 
-ELECTION_TALLY_ALGORITHM_NAME = "Meek STV (High-Precision Variant)"
-# 2.0: exact fit and elimination respect exclusion group caps (083); reference Meek quota and
-# surplus stopping rule (084). Tallies stored under 1.0 are not reproducible with this code.
+# Name of each documented version (each has a page at /elections/algorithm/<version>/);
+# a stored result keeps the name it was counted under.
+ELECTION_ALGORITHM_NAMES = {
+    "1.0": "Meek STV (High-Precision Variant)",
+    "2.0": "Meek STV (PR Foundation reference rule, with exclusion groups)",
+}
+# 2.0: the PR Foundation Reference Meek Rule with exclusion groups. Tallies stored under 1.0
+# are not reproducible with this code.
 ELECTION_TALLY_ALGORITHM_VERSION = "2.0"
+ELECTION_TALLY_ALGORITHM_NAME = ELECTION_ALGORITHM_NAMES[ELECTION_TALLY_ALGORITHM_VERSION]
 ELECTION_TALLY_ALGORITHM_SPEC_DOC = "docs/runbooks/meek-stv-elections.md"
-# Versions with a page at /elections/algorithm/<version>/. Elections counted with 1.0 stay published.
-ELECTION_ALGORITHM_VERSIONS = ("1.0", "2.0")
 
 
 def candidate_username_by_id_map(*, election: Election) -> dict[int, str]:
@@ -45,32 +45,22 @@ def current_tally_rule() -> dict[str, object]:
         "algorithm": ELECTION_TALLY_ALGORITHM_NAME,
         "algorithm_version": ELECTION_TALLY_ALGORITHM_VERSION,
         "specification": ELECTION_TALLY_ALGORITHM_SPEC_DOC,
-        "epsilon": str(MEEK_DEFAULT_EPSILON),
         "max_iterations": MEEK_DEFAULT_MAX_ITERATIONS,
-        "tie_tolerance": str(MEEK_DEFAULT_TIE_TOLERANCE),
     }
 
 
 def election_algorithm(*, election: Election) -> dict[str, str]:
-    """The name, version and (when it has one) tie tolerance of the rules that count or will count this election.
+    """The name and version of the rules that count or will count this election.
 
     A tallied election reports what its stored result says; one tallied before results carried a
     version was counted with 1.0. Every other election reports its count configuration's rule.
     """
     if election.status == Election.Status.tallied:
         stored = (election.tally_result or {}).get("algorithm") or {}
-        info = {
-            "name": stored.get("name") or ELECTION_TALLY_ALGORITHM_NAME,
-            "version": stored.get("version") or "1.0",
-        }
-        if stored.get("tie_tolerance"):
-            info["tie_tolerance"] = stored["tie_tolerance"]
-        return info
+        version = stored.get("version") or "1.0"
+        return {"name": stored.get("name") or ELECTION_ALGORITHM_NAMES[version], "version": version}
     rule = election_count_config(election=election)["tally_rule"]
-    info = {"name": rule["algorithm"], "version": rule["algorithm_version"]}
-    if rule.get("tie_tolerance"):
-        info["tie_tolerance"] = rule["tie_tolerance"]
-    return info
+    return {"name": rule["algorithm"], "version": rule["algorithm_version"]}
 
 
 def build_config_manifest(*, election: Election, credentials: Sequence[VotingCredential]) -> dict[str, object]:

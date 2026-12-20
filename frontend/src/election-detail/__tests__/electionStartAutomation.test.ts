@@ -17,6 +17,7 @@ function preview(overrides: Partial<ElectionStartPreview> = {}): ElectionStartPr
     number_of_seats: 1,
     candidate_count: 2,
     eligible_voter_count: 260,
+    fillable_seat_count: 1,
     ...overrides,
   };
 }
@@ -77,6 +78,36 @@ describe("ElectionStartAutomation", () => {
     expect(wrapper.get("#start-election-modal").text()).toContain("This will open the election and email voting credentials to all eligible voters.");
     expect(wrapper.get("#start-election-modal").text()).toContain("so it will finish with 2 vacant seats");
     expect(wrapper.get(".js-eligible-voters-count").text()).toBe("260");
+  });
+
+  it("warns, without blocking the start, when the exclusion group limits leave seats unfillable", async () => {
+    stubFetch({ ok: true, mail_progress: progress() }, 200, {
+      ok: true,
+      start_preview: preview({ number_of_seats: 3, candidate_count: 4, fillable_seat_count: 2 }),
+    });
+
+    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, autoStartEnabled: false } });
+    await wrapper.get("button.btn-success").trigger("click");
+    await flushPromises();
+
+    const text = wrapper.get("#start-election-modal").text();
+    expect(text).toContain("The exclusion group limits allow at most 2 winners, so this election will finish with 1 vacant seat");
+    expect(wrapper.get("#start-election-submit").attributes("disabled")).toBeUndefined();
+  });
+
+  it("names both causes when the candidates and the exclusion group limits each cost a seat", async () => {
+    stubFetch({ ok: true, mail_progress: progress() }, 200, {
+      ok: true,
+      start_preview: preview({ number_of_seats: 4, candidate_count: 3, fillable_seat_count: 2 }),
+    });
+
+    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, autoStartEnabled: false } });
+    await wrapper.get("button.btn-success").trigger("click");
+    await flushPromises();
+
+    expect(wrapper.get("#start-election-modal").text()).toContain(
+      "This election has 4 seats but only 3 candidates, and the exclusion group limits allow at most 2 winners, so it will finish with 2 vacant seats.",
+    );
   });
 
   it("omits the vacant seat warning when every seat has a candidate", async () => {

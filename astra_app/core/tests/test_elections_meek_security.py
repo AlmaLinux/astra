@@ -1,6 +1,5 @@
 
 import uuid
-from decimal import Decimal
 
 from django.test import TestCase
 
@@ -113,19 +112,6 @@ class MeekSTVSecurityTests(TestCase):
             )
         self.assertIn("seats must be positive", str(ctx.exception))
 
-    def test_invalid_epsilon_raises_error(self) -> None:
-        """Non-positive epsilon should raise ValueError."""
-        from core.elections_meek import tally_meek
-
-        with self.assertRaises(ValueError) as ctx:
-            tally_meek(
-                ballots=[],
-                candidates=[{"id": 1, "name": "Hank", "tiebreak_uuid": str(uuid.uuid4())}],
-                seats=1,
-                epsilon=Decimal(0),
-            )
-        self.assertIn("epsilon must be positive", str(ctx.exception))
-
     def test_invalid_max_iterations_raises_error(self) -> None:
         """max_iterations outside valid range should raise ValueError."""
         from core.elections_meek import tally_meek
@@ -208,8 +194,8 @@ class MeekSTVSecurityTests(TestCase):
             tally_meek(ballots=ballots, candidates=candidates, seats=1)
         self.assertIn("ballot weight", str(ctx.exception))
 
-    def test_out_of_range_candidate_id_in_ballot_ignored(self) -> None:
-        """Candidate IDs outside valid range in ballots should be ignored."""
+    def test_out_of_range_candidate_id_truncates_the_ballot_and_is_flagged(self) -> None:
+        """A ranking is read up to its first invalid entry; what follows it is ignored."""
         from core.elections_meek import tally_meek
 
         ballots = [
@@ -221,10 +207,11 @@ class MeekSTVSecurityTests(TestCase):
             {"id": 2, "name": "Bob", "tiebreak_uuid": str(uuid.uuid4())},
         ]
 
-        # Should process only valid IDs (1 and 2)
+        # Only the first preference (1) counts: the entry after 1_000_001 is ignored too.
         result = tally_meek(ballots=ballots, candidates=candidates, seats=1)
-        self.assertEqual(len(result["elected"]), 1)
-        self.assertIn(result["elected"][0], [1, 2])
+        self.assertEqual(result["elected"], [1])
+        self.assertEqual(result["truncated_ballots"], [0])
+        self.assertEqual(result["rounds"][0]["retained_totals"]["2"], "0.000000000")
 
     def test_malformed_exclusion_group_does_not_crash(self) -> None:
         """Exclusion groups with invalid data should be handled gracefully."""
@@ -318,6 +305,6 @@ class MeekSTVSecurityTests(TestCase):
         result = tally_meek(ballots=ballots, candidates=candidates, seats=2)
 
         self.assertEqual(len(result["elected"]), 2)
-        self.assertIsInstance(result["quota"], Decimal)
+        self.assertIsInstance(result["quota"], str)
         self.assertIsInstance(result["rounds"], list)
         self.assertGreater(len(result["rounds"]), 0)

@@ -715,6 +715,30 @@ class ElectionDraftSaveAndDeleteTests(_ElectionEditTestCase):
         self.assertEqual(resp.json()["errors"]["__all__"], ["Each exclusion group name can only be used once."])
         self.assertFalse(ExclusionGroup.objects.filter(election=election).exists())
 
+    def test_save_rejects_a_candidate_in_two_exclusion_groups(self) -> None:
+        self._login_as_manager()
+        election = self._draft()
+
+        resp = self._save(
+            election.id,
+            _save_data(
+                name="Renamed",
+                start_datetime=_local(election.start_datetime),
+                end_datetime=_local(election.end_datetime),
+                number_of_seats="1",
+                quorum="10",
+                groups=[
+                    {"id": "", "name": "Employees", "max_elected": "1", "candidate_usernames": ["alice", "carol"]},
+                    {"id": "", "name": "Region", "max_elected": "1", "candidate_usernames": ["alice"]},
+                ],
+            ),
+        )
+
+        self.assertEqual(resp.status_code, 400)
+        (message,) = resp.json()["errors"]["__all__"]
+        self.assertIn("alice", message)
+        self.assertFalse(ExclusionGroup.objects.filter(election=election).exists())
+
     def test_save_allows_re_adding_a_candidate_removed_in_the_same_save(self) -> None:
         self._login_as_manager()
         election = self._draft()

@@ -67,4 +67,4 @@ for round_detail in result["rounds"]:
 print(f"Elected: {[id_to_candidate(cid) for cid in result['elected']]}")
 # print(f"Eliminated: {[id_to_candidate(cid) for cid in result['eliminated']]}")
 # print(f"Force Excluded: {[id_to_candidate(cid) for cid in result['forced_excluded']]}")
-print(f"Quota: {result['quota']:.2f}, Rounds: {len(result['rounds'])}")
+print(f"Quota: {result['quota']}, Rounds: {len(result['rounds'])}")

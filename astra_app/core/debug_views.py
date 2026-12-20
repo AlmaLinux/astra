@@ -147,7 +147,8 @@ def sankey_debug_view(request: HttpRequest) -> HttpResponse:
         "core/debug_sankey.html",
         {
             "example": "wikipedia",
-            "example_label": "Wikipedia example",
+            "example_label": "Wikipedia's example ballots, counted with the PRF Meek rule",
+            "example_note": "Wikipedia's own whole-vote count of these ballots elects Cake instead of Strawberry.",
             "ballots": ballots,
             "candidates": candidates,
             "seats": seats,

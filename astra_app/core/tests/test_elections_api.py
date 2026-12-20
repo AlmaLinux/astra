@@ -13,7 +13,7 @@ from post_office.models import EmailTemplate
 from core.elections_eligibility import VoteWeightLine
 from core.elections_services import ElectionError
 from core.elections_services.ballots import submit_ballot
-from core.elections_services.manifest import ELECTION_TALLY_ALGORITHM_VERSION
+from core.elections_services.manifest import ELECTION_TALLY_ALGORITHM_NAME, ELECTION_TALLY_ALGORITHM_VERSION
 from core.freeipa.client import clear_freeipa_service_client_cache
 from core.freeipa.user import FreeIPAUser
 from core.models import (
@@ -152,6 +152,7 @@ class ElectionsApiTests(TestCase):
         self.assertEqual(payload["election"]["quorum"], 25)
         # The Vue links the page of the rules that count this election.
         self.assertEqual(payload["election"]["algorithm_version"], ELECTION_TALLY_ALGORITHM_VERSION)
+        self.assertEqual(payload["election"]["algorithm_name"], ELECTION_TALLY_ALGORITHM_NAME)
         self.assertFalse(payload["election"]["can_vote"])
         self.assertEqual(payload["election"]["viewer_timezone"], "UTC")
         self.assertNotIn("can_manage_elections", payload["election"])
@@ -342,6 +343,43 @@ class ElectionsApiTests(TestCase):
         self.assertTrue(payload["election"]["show_turnout_chart"])
         self.assertIn("participating_voter_count", payload["election"]["turnout_stats"])
         self.assertEqual(payload["election"]["turnout_rows"], [])
+
+    def test_election_detail_page_api_names_the_rules_a_1_0_tally_was_counted_under(self) -> None:
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
+        admin = FreeIPAUser("admin", {"uid": ["admin"], "memberof_group": []})
+        now = timezone.now()
+        stored_results: dict[str, dict[str, object]] = {
+            "the result names its rules": {
+                "elected": [],
+                "rounds": [],
+                "algorithm": {"name": "Meek STV (High-Precision Variant)", "version": "1.0"},
+            },
+            "tallied before results named their rules": {"elected": [], "rounds": []},
+        }
+        for what, tally_result in stored_results.items():
+            with self.subTest(what):
+                election = Election.objects.create(
+                    name="Counted under 1.0",
+                    description="",
+                    start_datetime=now - datetime.timedelta(days=2),
+                    end_datetime=now - datetime.timedelta(days=1),
+                    number_of_seats=1,
+                    status=Election.Status.tallied,
+                    tally_result=tally_result,
+                )
+
+                with patch_freeipa_users(admin):
+                    response = self.client.get(
+                        reverse("api-election-detail-page", args=[election.id]), HTTP_ACCEPT="application/json"
+                    )
+
+                self.assertEqual(response.status_code, 200)
+                payload = json.loads(response.content)["election"]
+                self.assertEqual(
+                    (payload["algorithm_name"], payload["algorithm_version"]),
+                    ("Meek STV (High-Precision Variant)", "1.0"),
+                )
 
     def test_election_detail_candidates_api_returns_paginated_candidate_cards(self) -> None:
         login_as_freeipa(self.client, "viewer")
@@ -813,6 +851,7 @@ class ElectionsApiTests(TestCase):
         self.assertTrue(payload["election"]["can_submit_vote"])
         self.assertEqual(payload["election"]["voter_votes"], 2)
         self.assertEqual(payload["election"]["algorithm_version"], ELECTION_TALLY_ALGORITHM_VERSION)
+        self.assertEqual(payload["election"]["algorithm_name"], ELECTION_TALLY_ALGORITHM_NAME)
         self.assertNotIn("submit_url", payload["election"])
         self.assertEqual(
             payload["candidates"],
@@ -822,6 +861,79 @@ class ElectionsApiTests(TestCase):
             payload["vote_weight_breakdown"],
             [{"votes": 2, "membership_type_name": "Individual", "org_name": None}],
         )
+
+    def test_election_vote_api_names_the_rules_the_manifest_attests(self) -> None:
+        # An election an earlier release started keeps the rule name its start attested, whatever this release counts with.
+        login_as_freeipa(self.client, "viewer")
+        now = timezone.now()
+        election = Election.objects.create(
+            name="Started by an earlier release",
+            description="",
+            start_datetime=now - datetime.timedelta(days=1),
+            end_datetime=now + datetime.timedelta(days=1),
+            number_of_seats=1,
+            status=Election.Status.open,
+            chain_version=2,
+            config_manifest={
+                "number_of_seats": 1,
+                "quorum": 0,
+                "candidates": [],
+                "exclusion_groups": [],
+                "tally_rule": {"algorithm": "Meek STV (High-Precision Variant)", "algorithm_version": "2.0"},
+            },
+        )
+        viewer = FreeIPAUser("viewer", {"uid": ["viewer"], "memberof_group": []})
+
+        with (
+            patch_freeipa_users(viewer),
+            patch("core.views_elections.vote.block_action_without_coc", return_value=None),
+        ):
+            response = self.client.get(reverse("api-election-vote", args=[election.id]), HTTP_ACCEPT="application/json")
+
+        self.assertEqual(response.status_code, 200)
+        payload = json.loads(response.content)["election"]
+        self.assertEqual(
+            (payload["algorithm_name"], payload["algorithm_version"]), ("Meek STV (High-Precision Variant)", "2.0")
+        )
+
+    def test_election_start_preview_api_counts_the_seats_the_exclusion_groups_allow(self) -> None:
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
+        admin = FreeIPAUser("admin", {"uid": ["admin"], "memberof_group": []})
+        now = timezone.now()
+        election = Election.objects.create(
+            name="Capped draft",
+            description="",
+            start_datetime=now + datetime.timedelta(days=1),
+            end_datetime=now + datetime.timedelta(days=2),
+            number_of_seats=4,
+            status=Election.Status.draft,
+        )
+        candidates = [
+            seed_row(Candidate, election=election, freeipa_username=f"candidate{i}", nominated_by="nominator")
+            for i in range(5)
+        ]
+
+        def add_group(name: str, *members: Candidate) -> None:
+            group = seed_row(ExclusionGroup, election=election, name=name, max_elected=1)
+            for member in members:
+                seed_row(ExclusionGroupCandidate, exclusion_group=group, candidate=member)
+
+        def fillable_seat_count() -> int:
+            with (
+                patch_freeipa_users(admin),
+                patch("core.elections_services.start.eligible_voters_from_memberships", return_value=[]),
+            ):
+                response = self.client.get(reverse("api-election-start-preview", args=[election.id]))
+            self.assertEqual(response.status_code, 200)
+            return response.json()["start_preview"]["fillable_seat_count"]
+
+        # Three candidates share one seat; the two ungrouped ones can each take another.
+        add_group("Employer A", *candidates[:3])
+        self.assertEqual(fillable_seat_count(), 3)
+        # With the other two in a second group, each group fills one seat.
+        add_group("Employer B", *candidates[3:])
+        self.assertEqual(fillable_seat_count(), 2)
 
     def test_election_vote_api_refuses_without_signed_coc_as_json(self) -> None:
         login_as_freeipa(self.client, "viewer")

@@ -16,8 +16,6 @@ export interface ElectionAuditBootstrap {
   numberOfSeats: number;
   algorithmName: string;
   algorithmVersion: string;
-  // "" when the rules have no tie tolerance (results counted with version 1.0).
-  algorithmTieTolerance: string;
 }
 
 export interface ElectionAuditRoundRow {
@@ -163,7 +161,8 @@ export interface ElectionAuditSummaryResponse {
   summary: {
     ballots_cast: number;
     votes_cast: number;
-    quota: number | null;
+    // The stored result's quota, a decimal string in every algorithm version.
+    quota: string | null;
     empty_seats: number;
     tally_elected_users: UserSummary[];
     sankey_flows: unknown[];
@@ -185,7 +184,6 @@ export function readElectionAuditBootstrap(root: HTMLElement): ElectionAuditBoot
   const endDatetime = readDatasetString(root.dataset.electionAuditEndDatetime);
   const algorithmName = readDatasetString(root.dataset.electionAuditAlgorithmName);
   const algorithmVersion = readDatasetString(root.dataset.electionAuditAlgorithmVersion);
-  const algorithmTieTolerance = readDatasetString(root.dataset.electionAuditAlgorithmTieTolerance);
   const numberOfSeats = Number.parseInt(String(root.dataset.electionAuditNumberOfSeats || "0"), 10);
 
   if (!apiUrl || !summaryApiUrl || !detailUrl || !algorithmUrl || !publicBallotsUrl || !publicAuditUrl || !name) {
@@ -206,6 +204,5 @@ export function readElectionAuditBootstrap(root: HTMLElement): ElectionAuditBoot
     numberOfSeats: Number.isNaN(numberOfSeats) ? 0 : numberOfSeats,
     algorithmName,
     algorithmVersion,
-    algorithmTieTolerance,
   };
 }

@@ -43,6 +43,8 @@ class SankeyDebugViewTests(TestCase):
         self.assertIn("Wikipedia", html)
         self.assertIn("Tally completed", html)
         self.assertIn("Tally round 1", html)
+        # Numbers are shown as published: Pear's keep factor in the round that defeats Chocolate.
+        self.assertIn("0.718750001", html)
         # The page's scripts must extend base.html's block once, not re-render it inside content.
         self.assertEqual(html.count("vendor/adminlte/js/adminlte.min.js"), 1)
         self.assertEqual(html.count('<script id="debug-sankey-data"'), 1)

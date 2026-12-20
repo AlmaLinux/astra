@@ -42,7 +42,6 @@ const bootstrap: ElectionAuditBootstrap = {
   numberOfSeats: 2,
   algorithmName: "Meek STV",
   algorithmVersion: "1.0",
-  algorithmTieTolerance: "",
 };
 
 describe("ElectionAuditLogPage", () => {
@@ -64,7 +63,7 @@ describe("ElectionAuditLogPage", () => {
               summary: {
                 ballots_cast: 12,
                 votes_cast: 12,
-                quota: 4.0,
+                quota: "4",
                 empty_seats: 0,
                 tally_elected_users: [{ username: "alice", full_name: "Alice Example" }],
                 sankey_flows: [],
@@ -189,7 +188,7 @@ describe("ElectionAuditLogPage", () => {
               summary: {
                 ballots_cast: 2,
                 votes_cast: 2,
-                quota: 1.5,
+                quota: "1.5",
                 empty_seats: 1,
                 tally_elected_users: [],
                 sankey_flows: [],
@@ -255,7 +254,6 @@ describe("ElectionAuditLogPage", () => {
 
     expect(wrapper.text()).toContain("2026-04-01 10:00 UTC → 2026-04-10 10:00 UTC");
     expect(wrapper.find('a[href="/elections/algorithm/1.0/"]').exists()).toBe(true);
-    expect(wrapper.text()).not.toContain("Tie tolerance");
     expect(wrapper.text()).toContain("No elected list was recorded.");
     expect(wrapper.find('a[href="/elections/1/audit/"]').text()).toBe("Newer");
     expect(wrapper.find('a[href="/elections/1/audit/?page=3"]').text()).toBe("Load older");
@@ -285,7 +283,7 @@ describe("ElectionAuditLogPage", () => {
     expect(wrapper.find("i.timeline-icon.fas.fa-clock.text-bg-secondary").exists()).toBe(true);
   });
 
-  it("shows what each attested entry, checkpoint and Rekor row says, and the rules' tie tolerance", async () => {
+  it("shows what each attested entry, checkpoint and Rekor row says, and 2.0 numbers in full", async () => {
     const rekor = { is_recorded: true, log_id: "uuid-1", endpoint: "https://rekor.example", log_index: 77, integrated_time: "2026-04-10T10:00:05+00:00" };
     vi.stubGlobal(
       "fetch",
@@ -299,8 +297,8 @@ describe("ElectionAuditLogPage", () => {
               items: [
                 { timestamp: "2026-04-12T09:00:00+00:00", event_type: "rekor_attestation_failed", payload: {} },
                 { timestamp: "2026-04-11T12:00:00+00:00", event_type: "chain_head_checkpoint", payload: { chain_head: "abcdef0123456789abcdef0123456789" }, rekor: { is_recorded: false } },
-                { timestamp: "2026-04-10T10:30:00+00:00", event_type: "tally_round", payload: { round: 1, iteration: 1, quota: "2.5" }, round_rows: [] },
-                { timestamp: "2026-04-10T10:00:00+00:00", event_type: "election_started", payload: { chain_version: 2, config_manifest_sha256: "d".repeat(64), number_of_seats: 2, quorum: 20, candidates: [] }, rekor },
+                { timestamp: "2026-04-10T10:30:00+00:00", event_type: "tally_round", payload: { round: 1, iteration: 1, quota: "2.500000001" }, round_rows: [{ candidate_id: 1, candidate_username: "alice", retained_total: "1.999999996", retention_factor: "0.500000001", is_elected: false, is_eliminated: true }] },
+                { timestamp: "2026-04-10T10:00:00+00:00", event_type: "election_started", payload: { chain_version: 2, config_manifest_sha256: "d".repeat(64), number_of_seats: 2, quorum: 20, candidates: [{ id: 1, freeipa_username: "alice", tiebreak_uuid: "00000000-0000-0000-0000-000000000001" }] }, rekor },
                 { timestamp: "2026-04-10T09:00:00+00:00", event_type: "rekor_attestation_disabled", payload: {} },
               ],
               pagination: { count: 5, page: 1, num_pages: 1, page_size: 60 },
@@ -311,7 +309,7 @@ describe("ElectionAuditLogPage", () => {
     );
 
     const wrapper = mount(ElectionAuditLogPage, {
-      props: { bootstrap: { ...bootstrap, algorithmVersion: "2.0", algorithmTieTolerance: "0.000001" } },
+      props: { bootstrap: { ...bootstrap, algorithmVersion: "2.0" } },
       attachTo: document.body,
     });
 
@@ -319,8 +317,10 @@ describe("ElectionAuditLogPage", () => {
     await flushPromises();
 
     const text = wrapper.text();
-    expect(text).toContain("Tie tolerance");
-    expect(text).toContain("0.000001");
+    // Version 2.0 shows the published 9-decimal numbers unrounded, so a decided defeat never looks like a tie.
+    expect(text).toContain("2.500000001");
+    expect(text).toContain("1.999999996");
+    expect(text).toContain("Drawn when the election started");
     // The two Rekor rows have a title and a sentence instead of a raw event name and an empty box.
     expect(text).toContain("Public log attempt failed");
     expect(text).toContain("Not recorded in the public log");
@@ -338,6 +338,37 @@ describe("ElectionAuditLogPage", () => {
     expect(text).toContain("Not yet recorded in Rekor.");
   });
 
+  it("keeps the 4 decimals a version 1.0 tally was published with", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL | Request) => {
+        if (String(url).includes("audit-summary")) {
+          return new Response(JSON.stringify({ summary: { ballots_cast: 8, votes_cast: 8, quota: "2.6666666666666666666666666667", empty_seats: 0, tally_elected_users: [], sankey_flows: [], sankey_elected_nodes: [], sankey_eliminated_nodes: [] } }));
+        }
+        return new Response(
+          JSON.stringify({
+            audit_log: {
+              items: [
+                { timestamp: "2026-04-10T10:30:00+00:00", event_type: "tally_round", payload: { round: 1, iteration: 1, quota: "2.6666666666666666666666666667" }, round_rows: [{ candidate_id: 1, candidate_username: "alice", retained_total: "3.3333333333333333333333333333", retention_factor: "0.8000000000000000000000000001", is_elected: true, is_eliminated: false }] },
+              ],
+              pagination: { count: 1, page: 1, num_pages: 1, page_size: 60 },
+            },
+          }),
+        );
+      }),
+    );
+
+    const wrapper = mount(ElectionAuditLogPage, { props: { bootstrap }, attachTo: document.body });
+
+    await flushPromises();
+    await flushPromises();
+
+    const text = wrapper.text();
+    expect(text).toContain("Quota at this step: 2.6667");
+    expect(wrapper.findAll("td.text-end").map((cell) => cell.text())).toEqual(["3.3333", "0.8000"]);
+    expect(text).not.toContain("2.66666");
+  });
+
   it("renders the legacy tally-completed Sankey chart container when flow data exists", async () => {
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({} as CanvasRenderingContext2D);
     const chartMock = vi.fn(function () { return { destroy: vi.fn() }; });
@@ -351,7 +382,7 @@ describe("ElectionAuditLogPage", () => {
               summary: {
                 ballots_cast: 3,
                 votes_cast: 3,
-                quota: 2,
+                quota: "2",
                 empty_seats: 1,
                 tally_elected_users: [{ username: "alice", full_name: "Alice Example" }],
                 sankey_flows: [{ from: "Voters", to: "Round 1 · alice", flow: 3 }],
@@ -430,7 +461,7 @@ describe("ElectionAuditLogPage", () => {
                 summary: {
                   ballots_cast: 3,
                   votes_cast: 3,
-                  quota: 2,
+                  quota: "2",
                   empty_seats: 1,
                   tally_elected_users: [{ username: "alice", full_name: "Alice Example" }],
                   sankey_flows: [{ from: "Voters", to: "Round 1 · alice", flow: 3 }],
@@ -495,7 +526,7 @@ describe("ElectionAuditLogPage", () => {
               summary: {
                 ballots_cast: 3,
                 votes_cast: 3,
-                quota: 2,
+                quota: "2",
                 empty_seats: 1,
                 tally_elected_users: [{ username: "alice", full_name: "Alice Example" }],
                 sankey_flows: [{ from: "Voters", to: "Round 1 · alice", flow: 3 }],
@@ -619,7 +650,7 @@ describe("ElectionAuditLogPage", () => {
               summary: {
                 ballots_cast: 3,
                 votes_cast: 3,
-                quota: 2,
+                quota: "2",
                 empty_seats: 0,
                 tally_elected_users: [{ username: "alice", full_name: "Alice Example" }],
                 sankey_flows: [{ from: "Voters", to: "Round 1 · alice", flow: 3 }],

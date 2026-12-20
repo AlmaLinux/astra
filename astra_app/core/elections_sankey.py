@@ -19,8 +19,11 @@ def _node_id(round_label: str, candidate_label: str) -> str:
     return f"{round_label} · {candidate_label}"
 
 
-def _round_flow(value: Decimal) -> float:
-    return float(value.quantize(Decimal("0.0001")))
+def _add_flow(flows: list[dict[str, object]], *, source: str, target: str, value: Decimal) -> None:
+    """Append a link at the chart's 4 decimals, unless it rounds to nothing: a zero-width link is only noise."""
+    flow = float(value.quantize(Decimal("0.0001")))
+    if flow > 0:
+        flows.append({"from": source, "to": target, "flow": flow})
 
 
 def build_sankey_flows(
@@ -74,12 +77,11 @@ def build_sankey_flows(
         scale = Decimal(votes_cast) / total_first
     for cid, total_val in first_totals.items():
         candidate_label = _candidate_label(cid, candidate_username_by_id)
-        sankey_flows.append(
-            {
-                "from": "Voters",
-                "to": _node_id(round_labels[0], candidate_label),
-                "flow": _round_flow(total_val * scale),
-            }
+        _add_flow(
+            sankey_flows,
+            source="Voters",
+            target=_node_id(round_labels[0], candidate_label),
+            value=total_val * scale,
         )
 
     elected_by_round: list[set[int]] = []
@@ -118,15 +120,13 @@ def build_sankey_flows(
             prev_val = prev_totals.get(cid, Decimal(0))
             next_val = next_totals.get(cid, Decimal(0))
             shared = prev_val if prev_val <= next_val else next_val
-            if shared > 0:
-                candidate_label = _candidate_label(cid, candidate_username_by_id)
-                sankey_flows.append(
-                    {
-                        "from": _node_id(prev_label, candidate_label),
-                        "to": _node_id(next_label, candidate_label),
-                        "flow": _round_flow(shared),
-                    }
-                )
+            candidate_label = _candidate_label(cid, candidate_username_by_id)
+            _add_flow(
+                sankey_flows,
+                source=_node_id(prev_label, candidate_label),
+                target=_node_id(next_label, candidate_label),
+                value=shared,
+            )
 
             if prev_val > shared:
                 losses[cid] = prev_val - shared
@@ -140,17 +140,12 @@ def build_sankey_flows(
                 from_label = _candidate_label(loser_cid, candidate_username_by_id)
                 from_node = _node_id(prev_label, from_label)
                 for gainer_cid, gain_val in gains.items():
-                    ratio = gain_val / total_gain
-                    flow_val = loss_val * ratio
-                    if flow_val <= 0:
-                        continue
                     to_label = _candidate_label(gainer_cid, candidate_username_by_id)
-                    sankey_flows.append(
-                        {
-                            "from": from_node,
-                            "to": _node_id(next_label, to_label),
-                            "flow": _round_flow(flow_val),
-                        }
+                    _add_flow(
+                        sankey_flows,
+                        source=from_node,
+                        target=_node_id(next_label, to_label),
+                        value=loss_val * (gain_val / total_gain),
                     )
 
     for round_idx, elected_ids in enumerate(elected_by_round):

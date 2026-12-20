@@ -1,5 +1,6 @@
 import datetime
 import logging
+import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
 
@@ -20,16 +21,16 @@ from core.elections_eligibility import (
     eligible_voters_from_memberships,
     validate_candidates_for_election,
 )
-from core.elections_meek import MEEK_MAX_SEATS
+from core.elections_meek import MEEK_MAX_SEATS, fillable_seats
 from core.elections_services.ballots import issue_credentials_at_start_transition
 from core.elections_services.emails import election_email_spec, election_run_recipients
-from core.elections_services.manifest import build_config_manifest
+from core.elections_services.manifest import build_config_manifest, election_exclusion_groups
 from core.elections_timestamping import (
     attempt_attestation,
     attestation_configured,
     signer_public_key_pem,
 )
-from core.forms_elections import EXCLUSION_GROUP_CAP_ERROR, is_self_nomination
+from core.forms_elections import EXCLUSION_GROUP_CAP_ERROR, EXCLUSION_GROUP_OVERLAP_ERROR, is_self_nomination
 from core.logging_extras import current_exception_log_fields
 from core.mail_runs import MailRunProgress
 from core.models import (
@@ -37,6 +38,7 @@ from core.models import (
     Candidate,
     Election,
     ExclusionGroup,
+    ExclusionGroupCandidate,
     MailRunKind,
     Organization,
     VotingCredential,
@@ -65,6 +67,8 @@ class ElectionStartPreview:
     number_of_seats: int
     candidate_count: int
     eligible_voter_count: int
+    # How many seats the exclusion group caps allow to be filled; the rest would stay vacant.
+    fillable_seat_count: int
 
 
 def election_start_preview(*, election: Election) -> ElectionStartPreview:
@@ -73,11 +77,21 @@ def election_start_preview(*, election: Election) -> ElectionStartPreview:
     Uses the cached electorate: this only informs the operator, while
     ``open_election_for_start`` re-reads eligibility fresh before committing.
     """
+    candidate_ids = set(Candidate.objects.filter(election=election).values_list("id", flat=True))
+    groups = [
+        (group["max_elected"], set(group["candidate_ids"])) for group in election_exclusion_groups(election=election)
+    ]
+    grouped = set().union(*(members for _, members in groups))
     return ElectionStartPreview(
         election_name=election.name,
         number_of_seats=election.number_of_seats,
-        candidate_count=Candidate.objects.filter(election=election).count(),
+        candidate_count=len(candidate_ids),
         eligible_voter_count=len(eligible_voters_from_memberships(election=election)),
+        fillable_seat_count=fillable_seats(
+            open_seats=election.number_of_seats,
+            ungrouped=len(candidate_ids - grouped),
+            groups=((cap, len(members)) for cap, members in groups),
+        ),
     )
 
 
@@ -152,6 +166,22 @@ def open_election_for_start(*, election_id: int, scheduled: bool = True, actor: 
             election=election, max_elected__gt=election.number_of_seats
         ).values_list("name", flat=True)
     )
+    # The form and the model validator refuse a cap of 0, but the column allows it.
+    definition_errors.extend(
+        f"An exclusion group must allow at least one winner. ({name})"
+        for name in ExclusionGroup.objects.filter(election=election, max_elected__lt=1).values_list("name", flat=True)
+    )
+    # Only the editor checks for overlaps; groups written any other way may overlap, which the tally refuses.
+    groups_of_candidate: dict[str, list[str]] = {}
+    for username, group_name in ExclusionGroupCandidate.objects.filter(exclusion_group__election=election).order_by(
+        "candidate__freeipa_username", "exclusion_group__name"
+    ).values_list("candidate__freeipa_username", "exclusion_group__name"):
+        groups_of_candidate.setdefault(username, []).append(group_name)
+    definition_errors.extend(
+        f"{EXCLUSION_GROUP_OVERLAP_ERROR} ({username}: {', '.join(group_names)})"
+        for username, group_names in groups_of_candidate.items()
+        if len(group_names) > 1
+    )
     # Snapshots saved before the save check existed are sent to every voter here.
     try:
         validate_election_email_html(election.voting_email_html)
@@ -208,6 +238,12 @@ def open_election_for_start(*, election_id: int, scheduled: bool = True, actor: 
     scheduled_for = election.start_datetime
     election.start_datetime = now
     credentials = issue_credentials_at_start_transition_for_scheduled_election(election=election)
+    # The tie-break lot is drawn here, after every check has passed and under the row lock, so nothing done
+    # while the election was a draft can choose it; the manifest below attests it. A raise rolls it back.
+    lot_candidates = list(Candidate.objects.filter(election=election).only("id", "tiebreak_uuid"))
+    for lot_candidate in lot_candidates:
+        lot_candidate.tiebreak_uuid = uuid.uuid4()
+    Candidate.objects.bulk_update(lot_candidates, ["tiebreak_uuid"])
     # The chain root is fixed here, under the row lock, after the electorate is known (the manifest
     # counts it) and before any ballot. One write opens the election and sets the manifest, so the
     # database can freeze both from the moment the election leaves draft, with no exception.

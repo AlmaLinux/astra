@@ -40,6 +40,7 @@ export interface ElectionInfoPayload {
   viewer_timezone: string;
   number_of_seats: number;
   quorum: number;
+  algorithm_name: string;
   algorithm_version: string;
   eligible_group_cn: string;
   can_vote: boolean;
@@ -150,6 +151,8 @@ export interface ElectionStartPreview {
   number_of_seats: number;
   candidate_count: number;
   eligible_voter_count: number;
+  // How many seats the exclusion group limits allow to be filled.
+  fillable_seat_count: number;
 }
 
 export interface ElectionStartPreviewResponse {

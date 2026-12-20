@@ -1,4 +1,4 @@
-"""Tests for Plan 130: Tie-break UUID hardening (A) and epsilon/convergence parameter exposure (B).
+"""Tie-break UUID hardening, and the parameters a tally result records.
 
 Covers:
 - Candidate.tiebreak_uuid is immutable once the election is started (open/closed/tallied).
@@ -6,7 +6,7 @@ Covers:
 - Saving a candidate with other field changes (no tiebreak mutation) is allowed on started elections.
 - election_started AuditLogEntry payload includes candidate list with tiebreak UUIDs.
 - Audit log template renders candidates from election_started payload.
-- tally_result["algorithm"] includes epsilon and max_iterations after tally.
+- tally_result["algorithm"] records max_iterations, the one parameter the counting rule leaves open.
 """
 import datetime
 import uuid
@@ -16,7 +16,7 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from core.elections_meek import MEEK_DEFAULT_EPSILON, MEEK_DEFAULT_MAX_ITERATIONS, MEEK_DEFAULT_TIE_TOLERANCE
+from core.elections_meek import MEEK_DEFAULT_MAX_ITERATIONS
 from core.freeipa.user import FreeIPAUser
 from core.models import AuditLogEntry, Ballot, Candidate, Election
 from core.tests.ballot_chain import compute_chain_hash
@@ -226,20 +226,12 @@ def _make_tallied_election() -> Election:
 
 
 class TallyAlgorithmParamsTests(TestCase):
-    """tally_result must expose epsilon and max_iterations for reproducibility."""
+    """tally_result must expose max_iterations for reproducibility (the rule fixes everything else)."""
 
-    def test_tally_result_algorithm_includes_epsilon_and_max_iterations(self) -> None:
-        """epsilon and max_iterations in tally_result let a third party reproduce convergence."""
+    def test_tally_result_algorithm_includes_max_iterations_only(self) -> None:
         election = _make_tallied_election()
-        algo = election.tally_result.get("algorithm", {})
-        self.assertIn("epsilon", algo)
-        self.assertIn("max_iterations", algo)
-        self.assertIsNotNone(algo["epsilon"])
+        algo = election.tally_result["algorithm"]
         self.assertEqual(algo["max_iterations"], MEEK_DEFAULT_MAX_ITERATIONS)
-        self.assertEqual(algo["epsilon"], str(MEEK_DEFAULT_EPSILON))
-
-    def test_tally_result_algorithm_publishes_the_tie_tolerance(self) -> None:
-        """A verifier needs the tolerance to know which totals the count treated as tied."""
-        election = _make_tallied_election()
-        self.assertEqual(election.tally_result["algorithm"]["tie_tolerance"], str(MEEK_DEFAULT_TIE_TOLERANCE))
+        self.assertNotIn("epsilon", algo)
+        self.assertNotIn("tie_tolerance", algo)
 

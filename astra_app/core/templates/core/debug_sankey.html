@@ -36,6 +36,7 @@
         </div>
         <div class="card-body">
           <p class="mb-2"><strong>{{ example_label }}</strong></p>
+          <p class="mb-2 text-muted">{{ example_note }}</p>
           <dl class="row mb-0">
             <dt class="col-sm-5">Votes cast</dt>
             <dd class="col-sm-7">{{ votes_cast }}</dd>
@@ -132,8 +133,8 @@
                       {% for row in r.rows %}
                         <tr>
                           <td>{{ row.candidate_label }}</td>
-                          <td class="text-end">{{ row.retained_total|floatformat:4 }}</td>
-                          <td class="text-end">{{ row.retention_factor|floatformat:4 }}</td>
+                          <td class="text-end">{{ row.retained_total }}</td>
+                          <td class="text-end">{{ row.retention_factor }}</td>
                           <td>
                             {% if row.is_elected %}
                               <span class="badge text-bg-success">elected</span>

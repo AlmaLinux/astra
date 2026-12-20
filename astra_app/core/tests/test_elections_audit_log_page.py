@@ -118,15 +118,13 @@ class ElectionAuditLogPageTests(TestCase):
             reverse("election-algorithm-version", args=[ELECTION_TALLY_ALGORITHM_VERSION]), html
         )
 
-    def test_a_tally_without_a_stored_version_links_the_1_0_page_and_has_no_tie_tolerance(self) -> None:
-        election = self._closed_election(
-            status=Election.Status.tallied, tally_result={"elected": [], "algorithm": {"name": "Meek STV"}}
-        )
+    def test_a_tally_without_a_stored_version_links_the_1_0_page(self) -> None:
+        election = self._closed_election(status=Election.Status.tallied, tally_result={"elected": []})
 
         html = self._shell(election)
 
         self.assertIn('data-election-audit-algorithm-version="1.0"', html)
-        self.assertIn('data-election-audit-algorithm-tie-tolerance=""', html)
+        self.assertIn('data-election-audit-algorithm-name="Meek STV (High-Precision Variant)"', html)
         self.assertIn(reverse("election-algorithm-version", args=["1.0"]), html)
 
     def test_audit_log_api_returns_timeline_with_tally_rounds(self) -> None:
@@ -186,9 +184,9 @@ class ElectionAuditLogPageTests(TestCase):
         self.assertIn("Iteration 1", event_text)
         # Candidate IDs should not appear in summaries/audit text.
         self.assertNotIn(f"(#{c1.id})", event_text)
-        # Quota is the votes held by continuing candidates / (seats + 1) = 1 / 2.
+        # Quota is the votes held by continuing candidates / (seats + 1) = 1 / 2, plus 10^-9.
         self.assertEqual(summary_resp.status_code, 200)
-        self.assertEqual(str(summary_resp.json()["summary"]["quota"]), "0.5")
+        self.assertEqual(str(summary_resp.json()["summary"]["quota"]), "0.500000001")
 
     def test_audit_log_shows_full_name_and_username_for_elected_candidates_in_both_sections(self) -> None:
         login_as_freeipa(self.client, "viewer")

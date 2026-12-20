@@ -84,6 +84,12 @@ function formatNumber4(value: number | string | null | undefined): string {
   return Number.isFinite(parsed) ? parsed.toFixed(4) : String(value);
 }
 
+// Version 2.0 publishes exact 9-decimal strings; rounding them to 4 places would make a decided defeat
+// (1.999999996 against 2.000000000) look like a tie. Version 1.0 keeps its 4 places.
+function formatCount(value: number | string | null | undefined): string {
+  return props.bootstrap.algorithmVersion === "1.0" ? formatNumber4(value) : String(value ?? "");
+}
+
 function payloadValue(item: ElectionAuditItem, key: string): string {
   const value = item.payload[key];
   if (value === null || value === undefined || value === "") {
@@ -263,14 +269,10 @@ onBeforeUnmount(() => {
               <dd class="col-sm-7">{{ bootstrap.algorithmName }}</dd>
               <dt class="col-sm-5">Algorithm version</dt>
               <dd class="col-sm-7">{{ bootstrap.algorithmVersion }}</dd>
-              <template v-if="bootstrap.algorithmTieTolerance">
-                <dt class="col-sm-5">Tie tolerance</dt>
-                <dd class="col-sm-7">{{ bootstrap.algorithmTieTolerance }}</dd>
-              </template>
               <dt class="col-sm-5">Specification</dt>
               <dd class="col-sm-7"><a :href="bootstrap.algorithmUrl">Election algorithm, version {{ bootstrap.algorithmVersion }}</a></dd>
               <dt class="col-sm-5" title="The quota is recalculated at every step; this is the last one.">Quota (final)</dt>
-              <dd class="col-sm-7">{{ formatNumber4(summary?.quota) }}</dd>
+              <dd class="col-sm-7">{{ formatCount(summary?.quota) }}</dd>
             </dl>
 
             <hr class="my-3">
@@ -331,7 +333,7 @@ onBeforeUnmount(() => {
                     <h3 class="timeline-header">{{ auditEventTitle(item) }}</h3>
                     <div class="timeline-body">
                       <template v-if="item.event_type === 'tally_round'">
-                        <p v-if="payloadValue(item, 'quota')" class="mb-2"><strong>Quota at this step:</strong> {{ formatNumber4(payloadValue(item, "quota")) }}</p>
+                        <p v-if="payloadValue(item, 'quota')" class="mb-2"><strong>Quota at this step:</strong> {{ formatCount(payloadValue(item, "quota")) }}</p>
                         <p v-if="item.summary_text" class="mb-2">
                           <template v-for="(line, lineIndex) in textLines(item.summary_text)" :key="`summary-${lineIndex}`">
                             {{ line }}<br v-if="lineIndex < textLines(item.summary_text).length - 1">
@@ -382,7 +384,8 @@ onBeforeUnmount(() => {
                         </dl>
                         <template v-if="payloadCandidates(item).length > 0">
                           <p class="mb-1"><strong>Candidates and tie-break identifiers:</strong></p>
-                          <p class="text-muted mb-1" style="font-size:0.85em;">Used only when a tie remains after the other tie-break rules: the higher identifier is elected first, the lower one is eliminated first.</p>
+                          <p v-if="bootstrap.algorithmVersion === '1.0'" class="text-muted mb-1" style="font-size:0.85em;">Used only when a tie remains after the other tie-break rules: the higher identifier is elected first, the lower one is eliminated first.</p>
+                          <p v-else class="text-muted mb-1" style="font-size:0.85em;">Drawn when the election started. Every tie is settled by these: the lowest identifier is defeated first; when exclusion groups make the order of election matter, the highest is elected first among exactly equal votes.</p>
                           <table class="table table-sm table-borderless mb-2" style="font-size:0.85em;">
                             <thead><tr><th>Username</th><th>ID</th><th>Tie-break UUID</th></tr></thead>
                             <tbody>
@@ -479,8 +482,8 @@ onBeforeUnmount(() => {
                                 <a v-if="row.candidate_username" :href="userProfileUrl(row.candidate_username)">{{ row.candidate_username }}</a>
                                 <span v-else>{{ row.candidate_id }}</span>
                               </td>
-                              <td class="text-end">{{ formatNumber4(row.retained_total) }}</td>
-                              <td class="text-end">{{ formatNumber4(row.retention_factor) }}</td>
+                              <td class="text-end">{{ formatCount(row.retained_total) }}</td>
+                              <td class="text-end">{{ formatCount(row.retention_factor) }}</td>
                               <td>
                                 <span v-if="row.is_elected" class="badge text-bg-success">elected</span>
                                 <span v-else-if="row.is_eliminated" class="badge text-bg-danger">eliminated</span>

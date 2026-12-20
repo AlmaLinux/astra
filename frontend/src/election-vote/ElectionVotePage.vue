@@ -456,8 +456,8 @@ onMounted(async () => {
                 <li>This continues until all seats are filled or no candidates remain. A seat can stay empty, for example when an exclusion group limit applies.</li>
               </ul>
               <p v-if="election" class="mb-0">
-                Votes are counted using <strong>Meek STV (High-Precision Variant), version {{ election.algorithm_version }}</strong>.
-                Vote shares are calculated to 80 significant digits, and totals within a millionth of a vote of each other are treated as tied and settled by published tie-break rules, so rounding never decides a result. The same ballots always give the same result.
+                Votes are counted using <strong>{{ election.algorithm_name }}, version {{ election.algorithm_version }}</strong>.
+                Vote shares are calculated to 9 decimal places exactly as the published PR Foundation reference rule specifies, and ties are settled by a lot drawn when the election started. The same ballots always give the same result.
                 Once the election is concluded, the ballots (without names) and every step of the count are published so that anyone can check them.
                 See <a :href="electionAlgorithmUrl(election.algorithm_version)">how the count works and how to check it</a>.
               </p>

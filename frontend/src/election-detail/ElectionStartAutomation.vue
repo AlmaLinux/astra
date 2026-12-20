@@ -41,9 +41,23 @@ const { progress, percent, finished, failed, track } = useMailProgress(
   () => finish(),
 );
 
-const vacantSeats = computed(() => {
+// Names every cause of a vacancy: too few candidates, the exclusion group limits, or both.
+const vacancyWarning = computed((): string => {
   const current = preview.value;
-  return current === null ? 0 : Math.max(current.number_of_seats - current.candidate_count, 0);
+  if (current === null || current.fillable_seat_count >= current.number_of_seats) {
+    return "";
+  }
+  const vacantSeats = current.number_of_seats - current.fillable_seat_count;
+  const outcome = `finish with ${vacantSeats} vacant ${plural(vacantSeats, "seat")}`;
+  const limits = `exclusion group limits allow at most ${current.fillable_seat_count} ${plural(current.fillable_seat_count, "winner")}`;
+  if (current.candidate_count >= current.number_of_seats) {
+    return `The ${limits}, so this election will ${outcome}.`;
+  }
+  const shortfall = `This election has ${current.number_of_seats} ${plural(current.number_of_seats, "seat")} but only ${current.candidate_count} ${plural(current.candidate_count, "candidate")}`;
+  // The limits cost seats too when they allow fewer winners than there are candidates.
+  return current.fillable_seat_count < current.candidate_count
+    ? `${shortfall}, and the ${limits}, so it will ${outcome}.`
+    : `${shortfall}, so it will ${outcome}.`;
 });
 
 async function post(url: string): Promise<ElectionStartResponse | null> {
@@ -149,12 +163,7 @@ function finish(): void {
 
       <p class="mb-2">This will open the election and email voting credentials to all eligible voters.</p>
       <p class="mb-2">Starting also fixes the seats, quorum, candidates and exclusion groups and records them publicly. They cannot be changed afterwards.</p>
-      <p v-if="vacantSeats > 0" class="text-danger mb-2">
-        <strong>Warning:</strong>
-        This election has {{ preview.number_of_seats }} {{ plural(preview.number_of_seats, "seat") }} but only
-        {{ preview.candidate_count }} {{ plural(preview.candidate_count, "candidate") }}, so it will finish with
-        {{ vacantSeats }} vacant {{ plural(vacantSeats, "seat") }}.
-      </p>
+      <p v-if="vacancyWarning" class="text-danger mb-2"><strong>Warning:</strong> {{ vacancyWarning }}</p>
       <p class="small mb-0">
         Eligible voters: <strong class="js-eligible-voters-count">{{ preview.eligible_voter_count }}</strong>
       </p>

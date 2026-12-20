@@ -241,6 +241,7 @@ def election_vote_api(request, election_id: int):
     candidate_ids = list(username_by_id)
     random.shuffle(candidate_ids)
     users_by_username = _load_candidate_users(set(username_by_id.values()))
+    algorithm = election_algorithm(election=election)
 
     return JsonResponse(
         {
@@ -251,7 +252,8 @@ def election_vote_api(request, election_id: int):
                 "end_datetime": election.end_datetime.isoformat(),
                 "can_submit_vote": vote_access.can_vote,
                 "voter_votes": vote_access.votes,
-                "algorithm_version": election_algorithm(election=election)["version"],
+                "algorithm_name": algorithm["name"],
+                "algorithm_version": algorithm["version"],
             },
             "vote_weight_breakdown": [
                 {

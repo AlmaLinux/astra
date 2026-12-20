@@ -2,6 +2,7 @@ import datetime
 import importlib.util
 import io
 import json
+import uuid
 from contextlib import redirect_stdout
 from pathlib import Path
 from typing import Any
@@ -17,7 +18,7 @@ from django.utils import timezone
 from core.election_chain import config_manifest_sha256, election_genesis_hash
 from core.elections_services import close_tally, exports
 from core.elections_services.ballots import submit_ballot
-from core.elections_services.start import open_election_for_start
+from core.elections_services.start import ElectionStartOpenResult, election_start_preview, open_election_for_start
 from core.elections_timestamping import get_public_payload
 from core.freeipa.user import FreeIPAUser
 from core.models import (
@@ -84,7 +85,7 @@ class ElectionChainStartTests(TestCase):
         seed_row(ExclusionGroupCandidate, exclusion_group=group, candidate=self.alice)
         seed_row(ExclusionGroupCandidate, exclusion_group=group, candidate=self.bob)
 
-    def _start(self, **settings_overrides: Any) -> Election:
+    def _open(self, **settings_overrides: Any) -> ElectionStartOpenResult:
         voter = FreeIPAUser("voter1", {"uid": ["voter1"], "memberof_group": [], "mail": ["voter1@example.com"]})
         with (
             override_settings(**settings_overrides),
@@ -93,10 +94,16 @@ class ElectionChainStartTests(TestCase):
             deliver_mail_runs_inline(),
             patch("core.mail_runner.send_voting_credential_email", autospec=True, return_value=None),
         ):
-            result = open_election_for_start(election_id=self.election.id, scheduled=False)
+            return open_election_for_start(election_id=self.election.id, scheduled=False)
+
+    def _start(self, **settings_overrides: Any) -> Election:
+        result = self._open(**settings_overrides)
         self.assertEqual(result.status, "opened", result.reasons)
         self.election.refresh_from_db()
         return self.election
+
+    def _lot(self) -> dict[int, uuid.UUID]:
+        return {c.id: c.tiebreak_uuid for c in Candidate.objects.filter(election=self.election)}
 
     def _vote_and_close(self, election: Election) -> None:
         credential = VotingCredential.objects.filter(election=election).first()
@@ -118,6 +125,95 @@ class ElectionChainStartTests(TestCase):
 
         self.assertEqual(AuditLogEntry.objects.filter(election=election, event_type="election_started").count(), 1)
 
+    def test_start_draws_the_tie_break_lot_and_attests_it(self) -> None:
+        before = self._lot()
+
+        election = self._start()
+
+        after = self._lot()
+        self.assertTrue(all(after[cid] != before[cid] for cid in before))
+        manifest_lot = {c["id"]: c["tiebreak_uuid"] for c in election.config_manifest["candidates"]}
+        self.assertEqual(manifest_lot, {cid: str(u) for cid, u in after.items()})
+        started = AuditLogEntry.objects.get(election=election, event_type="election_started")
+        self.assertEqual({c["id"]: c["tiebreak_uuid"] for c in started.payload["config_manifest"]["candidates"]}, manifest_lot)
+
+    def test_a_refused_start_leaves_the_lot_unchanged(self) -> None:
+        before = self._lot()
+        Election.objects.filter(pk=self.election.pk).update(end_datetime=self.now - datetime.timedelta(days=1))
+
+        result = open_election_for_start(election_id=self.election.id, scheduled=False)
+
+        self.assertEqual(result.status, "invalid")
+        self.assertEqual(self._lot(), before)
+
+    def test_a_start_refused_at_the_last_check_leaves_the_lot_unchanged(self) -> None:
+        # Eligibility is the last check before credentials and the lot; a refusal there returns
+        # without raising, so anything written before it would be committed.
+        before = self._lot()
+        Membership.objects.filter(target_username="alice").delete()
+
+        result = self._open()
+
+        self.assertEqual(result.status, "invalid")
+        self.assertEqual(result.reasons, ("Candidate is not eligible: alice",))
+        self.assertEqual(self._lot(), before)
+
+    def test_a_start_that_fails_after_the_draw_rolls_the_lot_back(self) -> None:
+        before = self._lot()
+        drawn: list[dict[int, uuid.UUID]] = []
+
+        def fail_after_the_draw(**_: object) -> dict[str, object]:
+            drawn.append(self._lot())
+            raise RuntimeError("manifest failed")
+
+        with (
+            patch("core.elections_services.start.build_config_manifest", side_effect=fail_after_the_draw),
+            self.assertRaisesMessage(RuntimeError, "manifest failed"),
+        ):
+            self._open()
+
+        # The lot had been drawn when the start failed, and the rollback undid it.
+        self.assertTrue(all(drawn[0][cid] != before[cid] for cid in before))
+        self.assertEqual(self._lot(), before)
+        self.assertEqual(Election.objects.get(pk=self.election.pk).status, Election.Status.draft)
+
+    def test_a_group_cap_below_one_refuses_the_start(self) -> None:
+        # The form and the model validator refuse it, but the column allows 0, and the tally rejects it.
+        ExclusionGroup.objects.filter(election=self.election).update(max_elected=0)
+
+        result = self._open()
+
+        self.assertEqual(result.status, "invalid")
+        self.assertEqual(len(result.reasons), 1)
+        self.assertIn("at least one winner", result.reasons[0])
+        self.assertIn("Same employer", result.reasons[0])
+        self.assertFalse(VotingCredential.objects.filter(election=self.election).exists())
+
+    def test_a_candidate_in_two_exclusion_groups_refuses_the_start(self) -> None:
+        other = seed_row(ExclusionGroup, election=self.election, name="Same region", max_elected=1)
+        seed_row(ExclusionGroupCandidate, exclusion_group=other, candidate=self.alice)
+
+        result = open_election_for_start(election_id=self.election.id, scheduled=False)
+
+        self.assertEqual(result.status, "invalid")
+        self.assertEqual(len(result.reasons), 1)
+        self.assertIn("alice", result.reasons[0])
+        self.assertIn("Same employer", result.reasons[0])
+        self.assertIn("Same region", result.reasons[0])
+        self.assertFalse(VotingCredential.objects.filter(election=self.election).exists())
+
+    def test_the_start_preview_says_how_many_seats_the_caps_allow_filling(self) -> None:
+        Election.objects.filter(pk=self.election.pk).update(number_of_seats=2)
+        self.election.refresh_from_db()
+
+        with patch("core.elections_services.start.eligible_voters_from_memberships", return_value=[]):
+            capped = election_start_preview(election=self.election)
+            ExclusionGroup.objects.filter(election=self.election).delete()
+            uncapped = election_start_preview(election=self.election)
+
+        self.assertEqual(capped.fillable_seat_count, 1)
+        self.assertEqual(uncapped.fillable_seat_count, 2)
+
     def test_start_stores_a_manifest_of_the_count_configuration_and_anchors_the_chain_to_it(self) -> None:
         election = self._start()
 
@@ -128,7 +224,8 @@ class ElectionChainStartTests(TestCase):
         self.assertEqual(manifest["quorum"], 10)
         self.assertEqual(
             [(c["id"], c["freeipa_username"], c["tiebreak_uuid"]) for c in manifest["candidates"]],
-            [(c.id, c.freeipa_username, str(c.tiebreak_uuid)) for c in (self.alice, self.bob)],
+            # The lot is redrawn at start, so the rows are re-read.
+            [(c.id, c.freeipa_username, str(c.tiebreak_uuid)) for c in Candidate.objects.order_by("id")],
         )
         self.assertEqual(manifest["exclusion_groups"][0]["candidate_ids"], [self.alice.id, self.bob.id])
         # Editable after the start, and not part of the count, so not committed.

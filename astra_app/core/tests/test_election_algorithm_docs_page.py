@@ -5,7 +5,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from core.elections_services.manifest import (
-    ELECTION_ALGORITHM_VERSIONS,
+    ELECTION_ALGORITHM_NAMES,
     ELECTION_TALLY_ALGORITHM_VERSION,
     election_algorithm,
 )
@@ -14,11 +14,12 @@ from core.models import Election
 
 class ElectionAlgorithmDocsPageTests(TestCase):
     def test_every_documented_version_is_public_with_and_without_the_trailing_slash(self) -> None:
-        for version in ELECTION_ALGORITHM_VERSIONS:
+        for version, name in ELECTION_ALGORITHM_NAMES.items():
             with self.subTest(version=version):
                 response = self.client.get(reverse("election-algorithm-version", args=[version]))
                 self.assertEqual(response.status_code, 200)
                 self.assertContains(response, f'data-election-algorithm-version="{version}"')
+                self.assertContains(response, f'data-election-algorithm-name="{name}"')
 
                 response = self.client.get(f"/elections/algorithm/{version}", follow=True)
                 self.assertEqual(response.status_code, 200)
@@ -40,7 +41,7 @@ class ElectionAlgorithmDocsPageTests(TestCase):
 
     def test_the_version_the_code_tallies_with_has_a_page(self) -> None:
         # A version bump without a page would leave new tallies linking to a 404.
-        self.assertIn(ELECTION_TALLY_ALGORITHM_VERSION, ELECTION_ALGORITHM_VERSIONS)
+        self.assertIn(ELECTION_TALLY_ALGORITHM_VERSION, ELECTION_ALGORITHM_NAMES)
 
 
 class ElectionAlgorithmVersionTests(TestCase):

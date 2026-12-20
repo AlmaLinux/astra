@@ -47,12 +47,16 @@ def election_algorithm(request):
 
 @require_GET
 def election_algorithm_version(request, version: str):
-    if version not in manifest.ELECTION_ALGORITHM_VERSIONS:
+    if version not in manifest.ELECTION_ALGORITHM_NAMES:
         raise Http404
     return render(
         request,
         "core/election_algorithm.html",
-        {"version": version, "documented_versions": manifest.ELECTION_ALGORITHM_VERSIONS},
+        {
+            "version": version,
+            "name": manifest.ELECTION_ALGORITHM_NAMES[version],
+            "documented_versions": list(manifest.ELECTION_ALGORITHM_NAMES),
+        },
     )
 
 
@@ -99,6 +103,7 @@ def _serialize_election_detail_page_payload(
     credential_issued_at: datetime.datetime | None,
     summary_context: dict[str, object],
 ) -> dict[str, object]:
+    algorithm = manifest.election_algorithm(election=election)
     payload: dict[str, object] = {
         "id": election.id,
         "name": election.name,
@@ -110,7 +115,8 @@ def _serialize_election_detail_page_payload(
         "viewer_timezone": timezone.get_current_timezone_name(),
         "number_of_seats": summary_context["number_of_seats"],
         "quorum": summary_context["quorum"],
-        "algorithm_version": manifest.election_algorithm(election=election)["version"],
+        "algorithm_name": algorithm["name"],
+        "algorithm_version": algorithm["version"],
         "eligible_group_cn": election.eligible_group_cn,
         "can_vote": can_vote,
         "viewer_email": request.user.email or None,

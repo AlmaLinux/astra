@@ -40,6 +40,7 @@ function openElection(overrides: Partial<ElectionInfoPayload> = {}): ElectionInf
     viewer_timezone: "UTC",
     number_of_seats: 1,
     quorum: 10,
+    algorithm_name: "Meek STV (PR Foundation reference rule, with exclusion groups)",
     algorithm_version: "2.0",
     eligible_group_cn: "voters",
     can_vote: false,
@@ -173,7 +174,7 @@ describe("ElectionDetailSummaryPage", () => {
       {
         [manage.startPreviewApiUrl]: {
           ok: true,
-          start_preview: { election_name: "Board election", number_of_seats: 1, candidate_count: 1, eligible_voter_count: 2 },
+          start_preview: { election_name: "Board election", number_of_seats: 1, candidate_count: 1, eligible_voter_count: 2, fillable_seat_count: 1 },
         },
         [manage.startApiUrl]: {
           ok: true,
@@ -183,6 +184,10 @@ describe("ElectionDetailSummaryPage", () => {
     );
     const wrapper = await mountManagerPage();
     expect(wrapper.text()).toContain("Draft");
+    // Only version 2.0 can be recounted with an independent program.
+    expect(document.querySelector("[data-election-detail-counting]")?.textContent).toContain(
+      "every step of the count are published, and anyone can recount them with an independent program. The audit log",
+    );
     // Credential emails only go out once the election is open.
     expect(document.querySelector("[data-election-detail-voters] [data-election-eligible-voters-vue-root]")).not.toBeNull();
     expect(document.querySelector("[data-election-credential-resend-vue-root]")).toBeNull();
@@ -297,6 +302,7 @@ describe("ElectionDetailSummaryPage", () => {
               end_datetime: "2026-04-10T10:00:00+00:00",
               number_of_seats: 2,
               quorum: 10,
+              algorithm_name: "Meek STV (High-Precision Variant)",
               algorithm_version: "1.0",
               eligible_group_cn: "board-voters",
               can_vote: false,
@@ -403,6 +409,9 @@ describe("ElectionDetailSummaryPage", () => {
     // The counting card names the version that counted this election and links its page.
     expect(document.querySelector("[data-election-detail-counting]")?.textContent).toContain(
       "Meek STV (High-Precision Variant), version 1.0",
+    );
+    expect(document.querySelector("[data-election-detail-counting]")?.textContent).toContain(
+      "every step of the count are published. The audit log",
     );
     expect(document.querySelector('[data-election-detail-counting] a[href="/elections/algorithm/1.0/"]')).not.toBeNull();
     const cardText = (card: Element | undefined, selector: string): string =>

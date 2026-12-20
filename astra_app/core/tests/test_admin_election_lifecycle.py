@@ -256,7 +256,7 @@ class AdminElectionLifecycleActionTests(TestCase):
 
         algo = election.tally_result.get("algorithm")
         self.assertIsInstance(algo, dict)
-        self.assertEqual(algo.get("name"), "Meek STV (High-Precision Variant)")
+        self.assertEqual(algo.get("name"), manifest.ELECTION_TALLY_ALGORITHM_NAME)
         self.assertEqual(algo.get("version"), manifest.ELECTION_TALLY_ALGORITHM_VERSION)
 
         completed = AuditLogEntry.objects.filter(
@@ -268,12 +268,12 @@ class AdminElectionLifecycleActionTests(TestCase):
         completed_payload = completed.payload if isinstance(completed.payload, dict) else {}
         completed_algo = completed_payload.get("algorithm")
         self.assertIsInstance(completed_algo, dict)
-        self.assertEqual(completed_algo.get("name"), "Meek STV (High-Precision Variant)")
+        self.assertEqual(completed_algo.get("name"), manifest.ELECTION_TALLY_ALGORITHM_NAME)
         self.assertEqual(completed_algo.get("version"), manifest.ELECTION_TALLY_ALGORITHM_VERSION)
 
         public_export = build_public_audit_export(election=election)
         self.assertIsInstance(public_export.get("algorithm"), dict)
-        self.assertEqual(public_export.get("algorithm", {}).get("name"), "Meek STV (High-Precision Variant)")
+        self.assertEqual(public_export.get("algorithm", {}).get("name"), manifest.ELECTION_TALLY_ALGORITHM_NAME)
         self.assertEqual(
             public_export.get("algorithm", {}).get("version"), manifest.ELECTION_TALLY_ALGORITHM_VERSION
         )

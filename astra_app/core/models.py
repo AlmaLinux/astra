@@ -1610,7 +1610,7 @@ class Candidate(models.Model):
         return f"{self.freeipa_username} ({self.election_id})"
 
     # Frozen once the election leaves draft: who is on the ballot, who nominated them, and the
-    # tie-break order. description and url do not affect the count, so they stay editable.
+    # tie-break lot (drawn at start, see open_election_for_start). description and url do not affect the count, so they stay editable.
     STARTED_IMMUTABLE_FIELD_NAMES: ClassVar[tuple[str, ...]] = (
         "election",
         "freeipa_username",

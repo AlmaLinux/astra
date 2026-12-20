@@ -93,7 +93,8 @@ class MeekRandomizedPerformanceBenchmarks(SimpleTestCase):
 
         result = tally_meek(ballots=ballots, candidates=candidates, seats=2)
 
-        self.assertIsInstance(result.get("quota"), Decimal)
+        # A quota above the minimum unit means the generated ballots were counted.
+        self.assertGreater(Decimal(result["quota"]), Decimal("0.000000001"))
         elected = list(result.get("elected") or [])
         self.assertEqual(len(elected), 2)
         self.assertEqual(len(set(elected)), 2)

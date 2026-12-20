@@ -1,5 +1,4 @@
 import datetime
-from decimal import Decimal
 from hashlib import sha256
 
 from django.db import transaction
@@ -258,8 +257,8 @@ def tally_election(
                 for c in sorted(count_config["candidates"], key=lambda c: (c["freeipa_username"], c["id"]))
             ]
 
-            # Totals are sums of rounded products, so the order is part of the result: id order is the
-            # public export's, which lets a verifier reproduce the published round data exactly.
+            # The totals are integer sums and do not depend on the order; id order is the public export's,
+            # which `truncated_ballots` indices and the verifier's .blt file follow.
             ballots_qs = Ballot.objects.for_election(election=election).final().only("weight", "ranking").order_by("id")
             ballots: list[dict[str, object]] = [{"weight": b.weight, "ranking": list(b.ranking)} for b in ballots_qs]
             # With no ballots the seats would go to tie-break uuids and read as a mandate.
@@ -283,9 +282,7 @@ def tally_election(
                 candidates=candidates,
                 seats=int(count_config["number_of_seats"]),
                 exclusion_groups=count_config["exclusion_groups"],
-                epsilon=Decimal(rule["epsilon"]),
                 max_iterations=rule["max_iterations"],
-                tie_tolerance=Decimal(rule["tie_tolerance"]),
             )
             result = _json_safe(raw_result)
 
@@ -296,10 +293,7 @@ def tally_election(
                     "doc": ELECTION_TALLY_ALGORITHM_SPEC_DOC,
                     "url_path": reverse("election-algorithm-version", args=[ELECTION_TALLY_ALGORITHM_VERSION]),
                 },
-                # Exact convergence parameters used — persisted for reproducibility.
-                "epsilon": rule["epsilon"],
                 "max_iterations": rule["max_iterations"],
-                "tie_tolerance": rule["tie_tolerance"],
             }
 
             election.tally_result = result

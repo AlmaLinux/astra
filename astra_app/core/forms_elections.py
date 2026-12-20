@@ -234,9 +234,32 @@ class _UniqueCandidatesFormSet(_UniqueRowsFormSet):
     duplicate_message = "Each candidate can only be listed once."
 
 
+EXCLUSION_GROUP_OVERLAP_ERROR = (
+    "A candidate can be in only one exclusion group; model an intersection as a group of its own."
+)
+
+
 class _UniqueGroupsFormSet(_UniqueRowsFormSet):
     unique_field = "name"
     duplicate_message = "Each exclusion group name can only be used once."
+
+    @override
+    def clean(self) -> None:
+        super().clean()
+        # The count's cap arithmetic is exact only for disjoint groups, so overlaps are refused here
+        # as well as at start.
+        seen: set[str] = set()
+        overlapping: set[str] = set()
+        for form in self.forms:
+            if not hasattr(form, "cleaned_data") or form.cleaned_data.get("DELETE"):
+                continue
+            usernames = set(form.cleaned_data.get("candidate_usernames") or [])
+            overlapping |= seen & usernames
+            seen |= usernames
+        if overlapping:
+            raise forms.ValidationError(
+                f"{EXCLUSION_GROUP_OVERLAP_ERROR} ({', '.join(sorted(overlapping))})", code="overlap"
+            )
 
 
 class CandidateWizardForm(StyledModelForm):

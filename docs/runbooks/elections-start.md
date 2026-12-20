@@ -39,6 +39,8 @@ Once started, the number of seats, quorum, eligible group, candidates (usernames
    - Group names are clear.
    - The candidate list in each group is correct.
    - `max_elected` matches the intended policy.
+   - Each candidate is in at most one group (overlaps are refused; model an intersection as its own group).
+   - If the start dialog warns that the limits allow fewer winners than seats, those seats will stay vacant.
 4. Confirm eligibility assumptions:
    - The eligible group is correct (if configured).
    - Minimum membership age is correct.
@@ -53,7 +55,7 @@ Once started, the number of seats, quorum, eligible group, candidates (usernames
    - Identify who will handle voter support during the election window.
    - Prepare a short help response for "I did not get my credential".
 8. Confirm attestation is configured: `ELECTION_REKOR_ENDPOINT` and `ELECTION_REKOR_SIGNING_KEY` are set in `astra.env`. Without them the election starts unattested and its audit log says so publicly, for good.
-9. Remember what starting commits to: the seats, quorum, candidates with their tie-break identifiers, exclusion groups and the algorithm version and parameters are written into a manifest, published in the audit log and signed into Rekor. None of it can be corrected afterwards.
+9. Remember what starting commits to: the candidates' tie-break identifiers are drawn at the moment you start (a lot nobody can choose) and written into the manifest together with the seats, quorum, candidates, exclusion groups and the algorithm name, version and parameters; the manifest is published in the audit log and signed into Rekor, and none of it can be corrected afterwards.
 
 ### 2) Start the election
 1. Open the election detail page and, in the Actions card, click "Start election". (The edit page offers the same action.)

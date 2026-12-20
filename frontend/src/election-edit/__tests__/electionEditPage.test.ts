@@ -415,7 +415,7 @@ describe("ElectionEditPage", () => {
     vi.stubGlobal("location", { ...window.location, reload });
     stubFetch(editBootstrap, editPayload(), (url) => {
       if (url === editBootstrap.startPreviewApiUrl) {
-        return { body: { ok: true, start_preview: { election_name: "Board", number_of_seats: 1, candidate_count: 1, eligible_voter_count: 3 } } };
+        return { body: { ok: true, start_preview: { election_name: "Board", number_of_seats: 1, candidate_count: 1, eligible_voter_count: 3, fillable_seat_count: 1 } } };
       }
       return url === editBootstrap.startApiUrl ? { body: { ok: true, mail_progress: null } } : undefined;
     });

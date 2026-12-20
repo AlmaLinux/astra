@@ -35,6 +35,12 @@ const scripts = computed(() => [
     localUrl: props.bootstrap.verifyAuditLogUrl,
     purpose: "the published audit log matches what was recorded in Rekor under Astra's key.",
   },
+  {
+    name: "verify-tally.py",
+    localUrl: props.bootstrap.verifyTallyUrl,
+    purpose:
+      "recounts a version 2.0 election from the published files and checks every published step against the rule.",
+  },
 ]);
 </script>
 
@@ -44,7 +50,7 @@ const scripts = computed(() => [
       <div class="col-md-10 col-lg-9">
         <div class="card card-outline card-info">
           <div class="card-header">
-            <h3 class="card-title">Meek STV (High-Precision Variant), version {{ bootstrap.version }}</h3>
+            <h3 class="card-title">{{ bootstrap.name }}, version {{ bootstrap.version }}</h3>
           </div>
           <div class="card-body">
             <p data-election-algorithm-version-notice>

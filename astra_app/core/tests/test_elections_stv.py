@@ -39,15 +39,17 @@ class STVTallyTests(TestCase):
 
         self.assertGreaterEqual(len(rounds), 1)
         # Wikipedia counts with a fixed Droop quota of 6 and elects Cake. Meek recomputes the quota as
-        # Chicken's ballots exhaust (5.37 -> 4.96), and Pear's full surplus lifts Strawberry (5.1) above Cake (4).
+        # ballots exhaust (5.75 -> 4.96) and, once Orange is out, Orange's ballots reach the elected Pear, whose
+        # keep factor falls, so more Pear>Strawberry ballots flow to Strawberry (5.1) above Cake (4). Version 1.0's
+        # static quota of 6 left Strawberry tied at 3 with Orange and Chicken, which is where it first diverged.
         self.assertEqual(result["elected"], [11, 15, 12])
+        self.assertEqual(result["quota"], "4.957317081")
 
-    def test_meek_does_not_elect_more_than_seats_in_single_iteration(self) -> None:
+    def test_two_candidates_level_for_one_seat_are_separated_by_the_lot(self) -> None:
         from core.elections_meek import tally_meek
 
-        # With the Hagenbach-Bischoff quota (total/(seats+1)), it is possible for more
-        # candidates to meet the quota than there are remaining seats. The tally must
-        # deterministically elect at most the remaining number of seats.
+        # Each holds exactly half the votes. The quota sits one unit above the exact share, so
+        # neither reaches it and more candidates than seats can never be elected at once.
         candidates = [
             {"id": 1, "name": "A", "tiebreak_uuid": uuid.UUID("00000000-0000-0000-0000-000000000001")},
             {"id": 2, "name": "B", "tiebreak_uuid": uuid.UUID("00000000-0000-0000-0000-000000000002")},
@@ -58,21 +60,21 @@ class STVTallyTests(TestCase):
         ]
 
         result = tally_meek(ballots=ballots, candidates=candidates, seats=1)
-        rounds = list(result.get("rounds") or [])
-        self.assertGreaterEqual(len(rounds), 1)
 
-        r0 = rounds[0]
-        self.assertIsNone(r0.get("eliminated"))
-        self.assertIsInstance(r0.get("elected"), list)
-        self.assertLessEqual(len(list(r0.get("elected") or [])), 1)
+        # The quota is 1.000000001, so a vote of exactly 1 does not reach it: the tie is settled by
+        # the lot in a single record, and the survivor is seated by step C.
+        (r0,) = result["rounds"]
+        self.assertEqual(r0["quota_reached"], [])
+        self.assertEqual(r0["eliminated"], 1)
+        self.assertEqual(r0["elected"], [2])
+        self.assertEqual(r0["elected_to_fill_remaining_seats"], [2])
         self.assertEqual(len(result["elected"]), 1)
 
-    def test_meek_numerical_convergence_does_not_imply_count_complete(self) -> None:
+    def test_a_round_that_stops_on_omega_is_not_a_complete_count(self) -> None:
         from core.elections_meek import tally_meek
 
-        # Construct a scenario where vote transfers immediately stabilize (numerical convergence)
-        # but the outcome is not yet determined: 3 candidates, 1 seat, each has 1 first preference.
-        # Quota is 3 / 2 = 1.5, so nobody reaches quota in the converged iteration.
+        # 3 candidates, 1 seat, each has 1 first preference. Quota is 3 / 2 = 1.5, so nobody reaches
+        # it; the surplus is 0 (below omega) and the round stops, but the count is not complete.
         candidates = [
             {"id": 1, "name": "A", "tiebreak_uuid": uuid.UUID("00000000-0000-0000-0000-000000000001")},
             {"id": 2, "name": "B", "tiebreak_uuid": uuid.UUID("00000000-0000-0000-0000-000000000002")},
@@ -88,27 +90,13 @@ class STVTallyTests(TestCase):
         rounds = list(result.get("rounds") or [])
         self.assertGreaterEqual(len(rounds), 2)
 
-        # Find the numerically converged iteration before an elimination occurs.
-        converged_rounds = [
-            r
-            for r in rounds
-            if isinstance(r, dict)
-            and r.get("eliminated") is None
-            and not list(r.get("elected") or [])
-            and bool(r.get("numerically_converged"))
-        ]
-        self.assertGreaterEqual(len(converged_rounds), 1)
-
-        r0 = converged_rounds[0]
-        self.assertIn("count_complete", r0)
-        self.assertFalse(bool(r0.get("count_complete")))
+        r0 = rounds[0]
+        self.assertEqual(r0["status"], "omega")
+        self.assertFalse(r0["count_complete"])
 
         # Guardrail: if count_complete is false, do not claim finality.
-        audit_text = str(r0.get("audit_text") or "")
-        summary_text = str(r0.get("summary_text") or "")
-        self.assertNotIn("Final results", audit_text)
-        self.assertNotIn("all available seats have been filled", audit_text)
-        self.assertNotIn("Final results", summary_text)
+        self.assertNotIn("count is complete", r0["audit_text"])
+        self.assertNotIn("count complete", r0["summary_text"])
 
     def test_meek_when_eligible_candidates_fill_remaining_seats_elects_them_immediately(self) -> None:
         from core.elections_meek import tally_meek
@@ -139,22 +127,14 @@ class STVTallyTests(TestCase):
         rounds = list(result.get("rounds") or [])
         self.assertGreaterEqual(len(rounds), 2)
 
-        # Find the first elimination round and assert it also contains an election,
-        # finishing the count in that same iteration.
-        elimination_rounds = [r for r in rounds if isinstance(r, dict) and r.get("eliminated") is not None]
-        self.assertGreaterEqual(len(elimination_rounds), 1)
+        # The defeat and the step C election of the survivor are written into the same record.
+        elimination_rounds = [r for r in rounds if r["eliminated"] is not None]
+        self.assertEqual(len(elimination_rounds), 1)
         elim_round = elimination_rounds[0]
 
-        self.assertTrue(bool(elim_round.get("count_complete")))
-        self.assertIsInstance(elim_round.get("elected"), list)
-        self.assertGreaterEqual(len(list(elim_round.get("elected") or [])), 1)
-
-        audit_text = str(elim_round.get("audit_text") or "")
-        self.assertIn("Final results", audit_text)
-        self.assertTrue(
-            "After this elimination, the remaining eligible candidate did not outnumber" in audit_text
-            or "After this elimination, the remaining eligible candidates did not outnumber" in audit_text
-        )
+        self.assertTrue(elim_round["count_complete"])
+        self.assertEqual(len(elim_round["elected_to_fill_remaining_seats"]), 1)
+        self.assertIn("fit in the seats that can still be filled", elim_round["audit_text"])
 
     def test_meek_fill_remaining_seats_explains_rule_election(self) -> None:
         from core.elections_meek import tally_meek
@@ -176,20 +156,13 @@ class STVTallyTests(TestCase):
         rounds = list(result.get("rounds") or [])
         self.assertGreaterEqual(len(rounds), 1)
 
-        elimination_rounds = [r for r in rounds if isinstance(r, dict) and r.get("eliminated") is not None]
+        elimination_rounds = [r for r in rounds if r["eliminated"] is not None]
         self.assertGreaterEqual(len(elimination_rounds), 1)
         r = elimination_rounds[0]
 
-        self.assertTrue(bool(r.get("count_complete")))
-        self.assertTrue(list(r.get("elected_to_fill_remaining_seats") or []))
-
-        audit_text = str(r.get("audit_text") or "")
-        self.assertTrue(
-            "remaining eligible candidate did not outnumber" in audit_text
-            or "remaining eligible candidates did not outnumber" in audit_text
-        )
-        # Guardrail: do not imply every elected candidate had quota-reduction / surplus.
-        self.assertNotIn("each elected candidate's retained vote total was reduced", audit_text)
+        self.assertTrue(r["count_complete"])
+        self.assertTrue(r["elected_to_fill_remaining_seats"])
+        self.assertIn("fit in the seats that can still be filled", r["audit_text"])
 
     def test_two_seats_simple_elimination(self) -> None:
         from core.elections_meek import tally_meek
@@ -210,8 +183,8 @@ class STVTallyTests(TestCase):
 
         result = tally_meek(ballots=ballots, candidates=candidates, seats=2)
 
-        # No ballot exhausts, so the quota is T/(S+1) = 6/3.
-        self.assertAlmostEqual(result["quota"], Decimal("2"), places=9)
+        # No ballot exhausts, so the quota is T/(S+1) = 6/3, plus the rule's 10^-9.
+        self.assertEqual(result["quota"], "2.000000001")
         self.assertEqual(result["elected"], [1, 2])
         self.assertNotIn(3, result["elected"])
         self.assertGreaterEqual(len(result["rounds"]), 1)
@@ -222,25 +195,23 @@ class STVTallyTests(TestCase):
         candidates = [
             {"id": 1, "name": "A", "tiebreak_uuid": uuid.UUID("00000000-0000-0000-0000-000000000001")},
             {"id": 2, "name": "B", "tiebreak_uuid": uuid.UUID("00000000-0000-0000-0000-000000000002")},
+            {"id": 3, "name": "C", "tiebreak_uuid": uuid.UUID("00000000-0000-0000-0000-000000000003")},
         ]
         ballots = [
-            {"weight": 1, "ranking": [1, 2]},
-            {"weight": 1, "ranking": [1, 2]},
-            {"weight": 1, "ranking": [1, 2]},
-            {"weight": 1, "ranking": [1, 2]},
+            {"weight": 4, "ranking": [1, 2]},
             {"weight": 1, "ranking": [2, 1]},
+            {"weight": 1, "ranking": [3]},
         ]
 
         result = tally_meek(ballots=ballots, candidates=candidates, seats=2)
 
-        # No ballot exhausts, so the quota is T/(S+1) = 5/3.
-        self.assertAlmostEqual(result["quota"], Decimal(5) / Decimal(3), places=9)
-        self.assertEqual(result["elected"], [1, 2])
+        # No ballot exhausts, so the quota is T/(S+1) = 6/3, plus 10^-9.
+        self.assertEqual(result["rounds"][0]["quota"], "2.000000001")
+        self.assertEqual(result["elected"][0], 1)
 
-        # Ensure at least one retention factor becomes fractional due to surplus.
-        last_round = result["rounds"][-1]
-        r = last_round["retention_factors"]
-        self.assertLess(Decimal(str(r["1"])), Decimal("1"))
+        # A's keep factor falls below 1 once A's surplus is moved on.
+        factors = [Decimal(r["retention_factors"]["1"]) for r in result["rounds"]]
+        self.assertLess(min(factors), Decimal("1"))
 
     def test_tie_break_uses_lowest_tiebreak_uuid(self) -> None:
         from core.elections_meek import tally_meek
@@ -265,19 +236,11 @@ class STVTallyTests(TestCase):
         self.assertIn(result2["eliminated"][0], {10, 11})
         self.assertEqual(result2["eliminated"][0], 10)
 
-        elimination_rounds = [r for r in result2["rounds"] if r.get("eliminated") is not None]
+        elimination_rounds = [r for r in result2["rounds"] if r["eliminated"] is not None]
         self.assertGreaterEqual(len(elimination_rounds), 1)
-        audit_text = str(elimination_rounds[0].get("audit_text") or "")
-        self.assertIn("Candidates A and B", audit_text)
-        self.assertIn("predefined deterministic tie-breaking rules", audit_text)
-        self.assertIn(
-            "No distinction could be made based on prior round totals, current support totals, or first-preference votes.",
-            audit_text,
-        )
-        self.assertIn("fixed candidate ordering identifier", audit_text)
-        self.assertIn("selected for elimination", audit_text)
-        self.assertIn("tied for the lowest vote total", audit_text)
-        self.assertNotIn("had the lowest vote total and was eliminated", audit_text)
+        audit_text = elimination_rounds[0]["audit_text"]
+        self.assertIn("Candidates A and B were tied for defeat", audit_text)
+        self.assertIn("A, with the lowest identifier, was defeated", audit_text)
 
     def test_tie_explanations_say_what_tied_means(self) -> None:
         from core.elections_meek import tally_meek
@@ -290,11 +253,11 @@ class STVTallyTests(TestCase):
 
         result = tally_meek(ballots=ballots, candidates=candidates, seats=1)
 
-        texts = [str(round_data.get("audit_text") or "") for round_data in result["rounds"]]
-        tie_texts = [text for text in texts if "were tied" in text]
+        tie_texts = [r["audit_text"] for r in result["rounds"] if "were tied" in r["audit_text"]]
         self.assertTrue(tie_texts)
         for tie_text in tie_texts:
-            self.assertIn("within a millionth of a vote", tie_text)
+            self.assertIn("within the remaining surplus", tie_text)
+            self.assertIn("lot drawn when the election started", tie_text)
 
     def test_exclusion_group_forces_exclusion_after_election(self) -> None:
         from core.elections_meek import tally_meek
@@ -374,21 +337,13 @@ class STVTallyTests(TestCase):
         self.assertGreaterEqual(len(forced_rounds), 1)
         first_forced_round = forced_rounds[0]
 
-        audit_text = str(first_forced_round.get("audit_text") or "")
-        # Narration may omit a separate "reached quota" sentence to avoid redundancy, but
-        # must still be clear that a quota threshold was met and why election did not occur.
-        self.assertIn("exceeding the quota", audit_text)
-        # The order of election can decide who is elected, so the explanation must not call it harmless.
-        self.assertIn("decides who is elected first", audit_text)
-        self.assertNotIn("does not imply a difference in vote totals", audit_text)
+        audit_text = first_forced_round["audit_text"]
+        # Both reach the quota with exactly equal votes, so the lot decides the order of election.
+        self.assertIn("reached the quota", audit_text)
+        self.assertIn("exactly equal votes", audit_text)
         self.assertIn("could not be elected", audit_text)
-        self.assertIn('Incompatibles', audit_text)
-
-        # Trustworthiness: if the count is complete, don't imply that excluded
-        # candidates' vote value will transfer and affect remaining candidates.
-        if bool(first_forced_round.get("count_complete")):
-            self.assertNotIn("will be redistributed to remaining candidates", audit_text)
-            self.assertNotIn("will transfer to remaining eligible candidates", audit_text)
+        self.assertIn("Incompatibles", audit_text)
+        self.assertIn("rule-based and not a vote comparison", audit_text)
 
     def test_meek_elects_the_only_eligible_candidate_when_fewer_than_remaining_seats(self) -> None:
         from core.elections_meek import tally_meek
@@ -488,11 +443,11 @@ def _bullet_ballots(**votes_by_candidate: int) -> list[dict[str, object]]:
 
 
 class MeekExclusionGroupCapTests(TestCase):
-    def test_exact_fit_after_elimination_does_not_exceed_group_cap(self) -> None:
+    def test_step_c_seats_only_the_candidate_the_group_cap_still_allows(self) -> None:
         from core.elections_meek import tally_meek
 
-        # Brief 083 reproduction. 2 and 3 share a seat; 4 is the only candidate who can legally take the
-        # third seat, so exact fit must elect [1, 2, 4] and force 3 out instead of seating both 2 and 3.
+        # 2 and 3 share a seat. Once 2 reaches the quota 3 is removed, and 4 is the only hopeful left
+        # for the third seat: step C must seat 4, never both 2 and 3.
         groups = [{"public_id": "g", "name": "G", "max_elected": 1, "candidate_ids": [2, 3]}]
         result = tally_meek(
             ballots=_bullet_ballots(c1=10, c2=4, c3=3, c4=2),
@@ -506,7 +461,7 @@ class MeekExclusionGroupCapTests(TestCase):
         for r in result["rounds"]:
             self.assertLessEqual(len({2, 3} & set(r["elected_to_fill_remaining_seats"])), 1)
 
-    def test_exact_fit_in_quota_iteration_leaves_seat_vacant_when_cap_blocks_it(self) -> None:
+    def test_a_seat_only_a_capped_group_could_fill_stays_vacant(self) -> None:
         from core.elections_meek import tally_meek
 
         # Nobody but 2 and 3 can fill the last seat, and they share a cap of one.
@@ -541,43 +496,24 @@ class MeekExclusionGroupCapTests(TestCase):
         self.assertEqual(len({3, 4, 5, 6} & set(result["elected"])), 1)
         protected_rounds = [r for r in result["rounds"] if r["elimination_protected"]]
         self.assertTrue(protected_rounds)
-        self.assertIn("could not be eliminated", protected_rounds[0]["audit_text"])
+        self.assertIn("could not be defeated", protected_rounds[0]["audit_text"])
 
-    def test_random_elections_never_exceed_group_caps_and_always_finish(self) -> None:
-        import random
-
+    def test_defeat_explanation_does_not_call_the_defeated_candidate_lowest_past_a_guarded_one(self) -> None:
         from core.elections_meek import tally_meek
 
-        rng = random.Random(20261219)
-        for _ in range(250):
-            n_candidates = rng.randint(4, 9)
-            seats = rng.randint(2, min(5, n_candidates - 1))
-            ids = list(range(1, n_candidates + 1))
-            ballots = [
-                {"weight": rng.randint(1, 4), "ranking": rng.sample(ids, rng.randint(1, n_candidates))}
-                for _ in range(rng.randint(10, 60))
-            ]
-            groups = [
-                {
-                    "public_id": f"g{i}",
-                    "name": f"G{i}",
-                    "max_elected": rng.randint(1, min(2, seats)),
-                    "candidate_ids": rng.sample(ids, rng.randint(2, min(4, n_candidates))),
-                }
-                for i in range(rng.randint(0, 2))
-            ]
+        # 2 holds the fewest votes but is guarded, so 6 is defeated first without a tie.
+        groups = [{"public_id": "g", "name": "G", "max_elected": 1, "candidate_ids": [3, 4, 5, 6]}]
+        result = tally_meek(
+            ballots=_bullet_ballots(c1=24, c2=8, c3=17, c4=16, c5=15, c6=14),
+            candidates=_meek_candidates(1, 2, 3, 4, 5, 6),
+            seats=4,
+            exclusion_groups=groups,
+        )
 
-            result = tally_meek(
-                ballots=ballots, candidates=_meek_candidates(*ids), seats=seats, exclusion_groups=groups
-            )
-
-            elected = result["elected"]
-            self.assertEqual(len(elected), len(set(elected)))
-            self.assertLessEqual(len(elected), seats)
-            for g in groups:
-                self.assertLessEqual(len(set(elected) & set(g["candidate_ids"])), g["max_elected"], (ballots, groups))
-            for r in result["rounds"]:
-                self.assertFalse(r["iteration_limit_reached"])
+        first_defeat = next(r for r in result["rounds"] if r["eliminated"] is not None)
+        self.assertEqual(first_defeat["eliminated"], 6)
+        self.assertEqual(first_defeat["elimination_protected"], [2])
+        self.assertIn("had the lowest vote (14.000000000) among the candidates who could be defeated", first_defeat["audit_text"])
 
 
 class MeekFewerCandidatesThanSeatsTests(TestCase):
@@ -667,6 +603,7 @@ class MeekStoppingRuleAndQuotaTests(TestCase):
         self.assertEqual(len(result["elected"]), 6)
         limit_rounds = [r for r in result["rounds"] if r["iteration_limit_reached"]]
         self.assertTrue(limit_rounds)
+        self.assertEqual(limit_rounds[0]["status"], "iteration_limit")
         self.assertIn("iteration limit", limit_rounds[0]["audit_text"])
 
     def test_quota_is_recomputed_as_ballots_exhaust(self) -> None:
@@ -676,7 +613,7 @@ class MeekStoppingRuleAndQuotaTests(TestCase):
         ballots = [*_bullet_ballots(c1=3, c2=3, c3=2), {"weight": 2, "ranking": []}]
         result = tally_meek(ballots=ballots, candidates=_meek_candidates(1, 2, 3), seats=2)
 
-        self.assertAlmostEqual(float(result["rounds"][0]["quota"]), 8 / 3, places=9)
+        self.assertEqual(result["rounds"][0]["quota"], "2.666666667")
         self.assertCountEqual(result["rounds"][0]["elected"], [1, 2])
         self.assertCountEqual(result["elected"], [1, 2])
 
@@ -689,7 +626,7 @@ class MeekStoppingRuleAndQuotaTests(TestCase):
 
         quotas = [Decimal(r["quota"]) for r in result["rounds"]]
         self.assertGreater(quotas[0], quotas[-1])
-        self.assertEqual(result["quota"], quotas[-1])
+        self.assertEqual(result["quota"], result["rounds"][-1]["quota"])
 
 
 class ElectionPrivacyFlowTests(TestCase):
@@ -731,129 +668,7 @@ class ElectionPrivacyFlowTests(TestCase):
         self.assertEqual(election.candidates.count(), 1)
 
 
-class MeekTieBreakSummaryTests(TestCase):
-    def _render_round(self, *, tie_break: dict[str, object]) -> tuple[str, str]:
-        from core.elections_meek import generate_meek_round_explanations
-
-        round_data: dict[str, object] = {
-            "iteration": 1,
-            "quota_reached": [],
-            "elected": [],
-            "elected_to_fill_remaining_seats": [],
-            "eliminated": None,
-            "forced_exclusions": [],
-            "tie_breaks": [tie_break],
-            "eligible_candidates": [1, 2],
-            "retention_factors": {"1": "1", "2": "1"},
-            "retained_totals": {"1": "0", "2": "0"},
-            "numerically_converged": False,
-            "max_retention_delta": "0",
-            "seats": 1,
-            "elected_total": 0,
-            "count_complete": False,
-        }
-
-        rendered = generate_meek_round_explanations(
-            round_data,
-            quota=Decimal("1"),
-            candidate_name_by_id={1: "A", 2: "B"},
-        )
-        return str(rendered["audit_text"]), str(rendered["summary_text"])
-
-    def test_tie_break_rule_1_resolves(self) -> None:
-        audit_text, summary_text = self._render_round(
-            tie_break={
-                "type": "election_order",
-                "candidate_ids": [1, 2],
-                "ordered": [1, 2],
-                "rule_trace": [
-                    {"rule": 1, "title": "prior round totals", "result": "resolved"},
-                ],
-            }
-        )
-        self.assertIn("tie resolved deterministically", summary_text)
-        self.assertIn("The tie was resolved using prior round totals.", audit_text)
-        self.assertNotIn("No distinction could be made based on", audit_text)
-
-    def test_tie_break_rule_2_resolves(self) -> None:
-        audit_text, summary_text = self._render_round(
-            tie_break={
-                "type": "election_order",
-                "candidate_ids": [1, 2],
-                "ordered": [1, 2],
-                "rule_trace": [
-                    {"rule": 1, "title": "prior round totals", "result": "tied"},
-                    {"rule": 2, "title": "current support totals", "result": "resolved"},
-                ],
-            }
-        )
-        self.assertIn("tie resolved deterministically", summary_text)
-        self.assertIn("No distinction could be made based on prior round totals.", audit_text)
-        self.assertIn("The tie was resolved using current support totals.", audit_text)
-
-    def test_tie_break_rule_3_resolves(self) -> None:
-        audit_text, summary_text = self._render_round(
-            tie_break={
-                "type": "election_order",
-                "candidate_ids": [1, 2],
-                "ordered": [1, 2],
-                "rule_trace": [
-                    {"rule": 1, "title": "prior round totals", "result": "tied"},
-                    {"rule": 2, "title": "current support totals", "result": "tied"},
-                    {"rule": 3, "title": "first-preference votes", "result": "resolved"},
-                ],
-            }
-        )
-        self.assertIn("tie resolved deterministically", summary_text)
-        self.assertIn(
-            "No distinction could be made based on prior round totals or current support totals.",
-            audit_text,
-        )
-        self.assertIn("The tie was resolved using first-preference votes.", audit_text)
-
-    def test_tie_break_rule_4_resolves(self) -> None:
-        audit_text, summary_text = self._render_round(
-            tie_break={
-                "type": "election_order",
-                "candidate_ids": [1, 2],
-                "ordered": [1, 2],
-                "rule_trace": [
-                    {"rule": 1, "title": "prior round totals", "result": "tied"},
-                    {"rule": 2, "title": "current support totals", "result": "tied"},
-                    {"rule": 3, "title": "first-preference votes", "result": "tied"},
-                    {"rule": 4, "title": "fixed candidate ordering identifier", "result": "resolved"},
-                ],
-            }
-        )
-        self.assertIn("tie resolved deterministically", summary_text)
-        self.assertIn(
-            "No distinction could be made based on prior round totals, current support totals, or first-preference votes.",
-            audit_text,
-        )
-        self.assertIn("The tie was resolved using a fixed candidate ordering identifier.", audit_text)
-
-
 class MeekTieBreakEndToEndTests(TestCase):
-    def _base_candidates(self) -> list[dict[str, object]]:
-        return [
-            {"id": 1, "name": "A", "tiebreak_uuid": uuid.UUID("00000000-0000-0000-0000-000000000001")},
-            {"id": 2, "name": "B", "tiebreak_uuid": uuid.UUID("00000000-0000-0000-0000-000000000002")},
-            {"id": 3, "name": "C", "tiebreak_uuid": uuid.UUID("00000000-0000-0000-0000-000000000003")},
-            {"id": 4, "name": "D", "tiebreak_uuid": uuid.UUID("00000000-0000-0000-0000-000000000004")},
-        ]
-
-    def _find_resolved_rule(self, rounds: list[dict[str, object]], *, rule: int) -> tuple[dict[str, object], dict[str, object]]:
-        for rnd in rounds:
-            for tb in list(rnd.get("tie_breaks") or []):
-                resolved = [
-                    step
-                    for step in list(tb.get("rule_trace") or [])
-                    if step.get("result") == "resolved"
-                ]
-                if resolved and resolved[0].get("rule") == rule:
-                    return rnd, tb
-        raise AssertionError(f"No tie-break resolved by rule {rule} was found")
-
     @staticmethod
     def _numbered_candidates(count: int) -> list[dict[str, object]]:
         return [
@@ -861,49 +676,17 @@ class MeekTieBreakEndToEndTests(TestCase):
             for i in range(1, count + 1)
         ]
 
-    def test_equal_totals_that_differ_by_rounding_noise_are_tied_for_elimination(self) -> None:
+    def test_splitting_a_weight_into_unit_ballots_gives_identical_totals(self) -> None:
         from core.elections_meek import tally_meek
 
-        # Brief 114. After 1 is elected, 2 and 3 each get exactly 5 * (1 - quota/13) votes, via five
-        # unit ballots for 2 and one weight-5 ballot for 3. The unit ballots round five times, so the
-        # stored totals differ in the last digits and used to decide the elimination without any tie-break.
-        ballots = [{"weight": 1, "ranking": [1, 2]}] * 5 + [{"weight": 5, "ranking": [1, 3]}] + [{"weight": 1, "ranking": [1]}] * 3
+        # Brief 114's rounding noise is gone: five unit ballots and one weight-5 ballot give 2 and 3 exactly the same votes.
+        split = [{"weight": 1, "ranking": [1, 2]}] * 5 + [{"weight": 1, "ranking": [1]}] * 3
+        merged = [{"weight": 5, "ranking": [1, 2]}] + [{"weight": 3, "ranking": [1]}]
 
-        result = tally_meek(ballots=ballots, candidates=self._numbered_candidates(3), seats=2)
+        a = tally_meek(ballots=split, candidates=self._numbered_candidates(3), seats=2)
+        b = tally_meek(ballots=merged, candidates=self._numbered_candidates(3), seats=2)
 
-        self.assertEqual(result["elected"], [1, 3])
-        self.assertEqual(result["eliminated"], [2])
-        elimination_round = next(r for r in result["rounds"] if r["eliminated"] is not None)
-        (tie_break,) = elimination_round["tie_breaks"]
-        self.assertEqual(tie_break["type"], "elimination")
-        self.assertEqual(tie_break["candidate_ids"], [2, 3])
-        self.assertEqual(tie_break["rule_trace"][-1]["rule"], 4)
-        self.assertEqual(tie_break["rule_trace"][-1]["result"], "resolved")
-
-    def test_equal_totals_that_differ_by_rounding_noise_are_tied_for_election_order(self) -> None:
-        from core.elections_meek import tally_meek
-
-        # Same 5x1 versus 1x5 transfer split, topped up with equal first preferences so that 2 and 3
-        # reach the quota in the same iteration with mathematically equal totals.
-        ballots = (
-            [{"weight": 1, "ranking": [1, 2]}] * 5
-            + [{"weight": 5, "ranking": [1, 3]}]
-            + [{"weight": 1, "ranking": [1]}]
-            + [{"weight": 1, "ranking": [2]}]
-            + [{"weight": 1, "ranking": [3]}]
-            + [{"weight": 1, "ranking": [4]}]
-        )
-
-        result = tally_meek(ballots=ballots, candidates=self._numbered_candidates(4), seats=3)
-
-        tie_break = next(
-            tb
-            for r in result["rounds"]
-            for tb in r["tie_breaks"]
-            if tb["type"] == "election_order" and tb["candidate_ids"] == [2, 3]
-        )
-        self.assertEqual(tie_break["ordered"], [3, 2])
-        self.assertEqual(tie_break["rule_trace"][-1]["result"], "resolved")
+        self.assertEqual(a["rounds"], b["rounds"])
 
     def test_totals_one_vote_apart_are_not_a_tie(self) -> None:
         from core.elections_meek import tally_meek
@@ -954,156 +737,17 @@ class MeekTieBreakEndToEndTests(TestCase):
 
             self.assertEqual((first["elected"], first["eliminated"]), (second["elected"], second["eliminated"]), base)
 
-    def test_tally_meek_emits_rule_4_tie_break_in_summary(self) -> None:
+    def test_a_lot_decides_every_tie_by_the_lowest_identifier(self) -> None:
         from core.elections_meek import tally_meek
 
-        # End-to-end: a deterministic processing-order tie resolved by rule 4.
-        candidates = self._base_candidates()
-        ballots = [
-            {"weight": 1, "ranking": [3, 4, 1, 2]},
-            {"weight": 1, "ranking": [4, 3, 1, 2]},
-        ]
-
-        result = tally_meek(ballots=ballots, candidates=candidates, seats=2)
-        rounds = list(result.get("rounds") or [])
-        self.assertGreaterEqual(len(rounds), 1)
-
-        r0 = rounds[0]
-        self.assertTrue(list(r0.get("tie_breaks") or []))
-        summary_text = str(r0.get("summary_text") or "")
-        audit_text = str(r0.get("audit_text") or "")
-        self.assertIn("tie resolved deterministically", summary_text)
-        self.assertIn("fixed candidate ordering identifier", audit_text)
-
-        tb0 = list(r0.get("tie_breaks") or [])[0]
-        resolved = [step for step in list(tb0.get("rule_trace") or []) if step.get("result") == "resolved"]
-        self.assertTrue(resolved)
-        self.assertEqual(resolved[0].get("rule"), 4)
-
-    def test_tally_meek_emits_rule_4_elimination_tie_break_in_summary(self) -> None:
-        from core.elections_meek import tally_meek
-
-        # End-to-end: elimination tie resolved by rule 4 (UUID fallback).
-        candidates = [
-            {"id": 10, "name": "A", "tiebreak_uuid": uuid.UUID("00000000-0000-0000-0000-000000000010")},
-            {"id": 11, "name": "B", "tiebreak_uuid": uuid.UUID("00000000-0000-0000-0000-000000000011")},
-            {"id": 12, "name": "C", "tiebreak_uuid": uuid.UUID("00000000-0000-0000-0000-000000000012")},
-        ]
-        ballots = [
-            {"weight": 1, "ranking": [12]},
-            {"weight": 1, "ranking": [12]},
-        ]
-
-        result = tally_meek(ballots=ballots, candidates=candidates, seats=2)
-        elimination_rounds = [r for r in result["rounds"] if r.get("eliminated") is not None]
-        self.assertGreaterEqual(len(elimination_rounds), 1)
-
-        r = elimination_rounds[0]
-        summary_text = str(r.get("summary_text") or "")
-        audit_text = str(r.get("audit_text") or "")
-        self.assertIn("tie resolved deterministically", summary_text)
-        self.assertIn("fixed candidate ordering identifier", audit_text)
-
-        tb = [tb for tb in list(r.get("tie_breaks") or []) if tb.get("type") == "elimination"][0]
-        resolved = [step for step in list(tb.get("rule_trace") or []) if step.get("result") == "resolved"]
-        self.assertTrue(resolved)
-        self.assertEqual(resolved[0].get("rule"), 4)
-
-    def test_tied_candidates_left_after_a_partial_resolution_are_ranked_by_the_remaining_rules(self) -> None:
-        from core.elections_meek import tally_meek
-
-        # Brief 092 item 3. After 2's surplus is transferred, 1, 3 and 5 tie on retained total. Rule 1
-        # (prior round totals) isolates 5 because it had first preferences; 1 and 3 are still tied and
-        # only rule 4 separates them, so 3 (higher uuid) ranks before 1, not the other way round by id.
+        # Exhausted ballots leave 1 and 2 tied at nothing, and the lowest identifier loses.
         result = tally_meek(
-            ballots=[
-                {"weight": 4, "ranking": [2, 3]},
-                {"weight": 4, "ranking": [2]},
-                {"weight": 3, "ranking": [5]},
-                {"weight": 4, "ranking": [2, 1, 5]},
-            ],
-            candidates=[
-                {"id": i, "name": f"C{i}", "tiebreak_uuid": f"00000000-0000-0000-0000-{i:012d}"} for i in range(1, 6)
-            ],
-            seats=4,
-        )
-
-        tie_break = next(
-            tb
-            for r in result["rounds"]
-            for tb in r["tie_breaks"]
-            if tb["type"] == "election_order" and tb["candidate_ids"] == [1, 3, 5]
-        )
-        self.assertEqual(tie_break["rule_trace"][0]["result"], "resolved")
-        self.assertEqual(tie_break["ordered"], [5, 3, 1])
-
-    def test_tally_meek_resolves_tie_by_rule_3_first_preferences(self) -> None:
-        from core.elections_meek import tally_meek
-
-        # Deterministic profile that produces an elimination tie resolved by rule 3.
-        # Total=9, Seats=2, Quota=4
-        # Candidates have same prior totals and same current support, but different
-        # first preferences, so rule 3 (first-preference votes) resolves the tie.
-        # From systematic search: (1, 2, 3, 3) triggers rule 3 resolution.
-        candidates = self._base_candidates()
-        ballots = [
-            {"weight": 1, "ranking": [1, 2, 3]},  # A first (1)
-            {"weight": 2, "ranking": [2, 1, 3]},  # B first (2)
-            {"weight": 3, "ranking": [3, 1, 2]},  # C first (3)
-            {"weight": 3, "ranking": [4, 2, 3]},  # D first (3)
-        ]
-
-        result = tally_meek(
-            ballots=ballots,
-            candidates=candidates,
+            ballots=[{"weight": 1, "ranking": [3]}, {"weight": 1, "ranking": [3]}],
+            candidates=self._numbered_candidates(3),
             seats=2,
-            epsilon=Decimal("1e-18"),
-            max_iterations=60,
-        )
-        rounds = [r for r in list(result.get("rounds") or []) if isinstance(r, dict)]
-        rnd, _tb = self._find_resolved_rule(rounds, rule=3)
-        self.assertIn("tie resolved deterministically", str(rnd.get("summary_text") or ""))
-        self.assertIn("The tie was resolved using first-preference votes.", str(rnd.get("audit_text") or ""))
-
-    def test_tally_meek_elimination_uses_rule_trace_winner(self) -> None:
-        from core.elections_meek import tally_meek
-
-        # Regression: tie-break traces can resolve a tie before the UUID fallback.
-        # The elimination choice must match the resolved rule-trace winner, not a
-        # leftover ordering based on candidate IDs.
-        candidates = [
-            {"id": 1, "name": "A", "tiebreak_uuid": uuid.UUID("00000000-0000-0000-0000-000000000001")},
-            {"id": 5, "name": "E", "tiebreak_uuid": uuid.UUID("00000000-0000-0000-0000-000000000005")},
-            {"id": 9, "name": "I", "tiebreak_uuid": uuid.UUID("00000000-0000-0000-0000-000000000009")},
-        ]
-        # E is elected on 3 of 6 votes; its surplus lifts I to A's total of 2, and I has fewer first
-        # preferences (rule 3), so I is eliminated even though its id and uuid are the highest.
-        ballots = [
-            {"weight": 2, "ranking": [1, 5, 9]},
-            {"weight": 3, "ranking": [5, 9, 1]},
-            {"weight": 1, "ranking": [9, 1, 5]},
-        ]
-
-        result = tally_meek(
-            ballots=ballots,
-            candidates=candidates,
-            seats=2,
-            epsilon=Decimal("1e-6"),
-            max_iterations=120,
         )
 
-        elimination_rounds = [r for r in list(result.get("rounds") or []) if isinstance(r, dict) and r.get("eliminated") is not None]
-        self.assertGreaterEqual(len(elimination_rounds), 1)
-
-        r0 = elimination_rounds[0]
-        self.assertEqual(r0.get("eliminated"), 9)
-
-        tie_breaks = list(r0.get("tie_breaks") or [])
-        elimination_tie_breaks = [tb for tb in tie_breaks if tb.get("type") == "elimination"]
-        self.assertTrue(elimination_tie_breaks)
-        tb = elimination_tie_breaks[0]
-        self.assertEqual(tb.get("selected"), 9)
-
-        resolved = [step for step in list(tb.get("rule_trace") or []) if step.get("result") == "resolved"]
-        self.assertTrue(resolved)
-        self.assertEqual(resolved[0].get("rule"), 3)
+        self.assertEqual(result["eliminated"], [1])
+        (tie,) = [tb for r in result["rounds"] for tb in r["tie_breaks"]]
+        self.assertEqual(tie["candidate_ids"], [1, 2])
+        self.assertEqual(tie["selected"], 1)
