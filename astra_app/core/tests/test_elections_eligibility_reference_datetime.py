@@ -7,7 +7,7 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from core.elections_eligibility import eligible_voters_from_memberships, vote_weight_breakdown_for_username
-from core.elections_services.start import open_election_for_start
+from core.elections_services.start import election_start_preview, open_election_for_start
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
 from core.models import (
@@ -404,6 +404,66 @@ class ElectionStartReferenceDatetimeTests(TestCase):
 
         self.assertNotIn("lapsed", holders)
         self.assertIn("matured", holders)
+
+    def _manual_start_of_a_14_day_draft(self, *, candidate: str, nominator: str):
+        election = Election.objects.create(
+            name="Early start election",
+            description="",
+            start_datetime=self.now + datetime.timedelta(days=14),
+            end_datetime=self.now + datetime.timedelta(days=30),
+            number_of_seats=1,
+            status=Election.Status.draft,
+        )
+        seed_row(Candidate, election=election, freeipa_username=candidate, nominated_by=nominator)
+        with (
+            patch_freeipa_users(*self.users),
+            patch_election_groups(FreeIPAGroup(settings.FREEIPA_ELECTION_COMMITTEE_GROUP, {"member_user": []})),
+            patch("core.freeipa.user.FreeIPAUser.warm_user_cache"),
+            deliver_mail_runs_inline(),
+            patch("core.mail_runner.send_voting_credential_email", autospec=True, return_value=None),
+        ):
+            return open_election_for_start(election_id=election.id, scheduled=False, actor="manager")
+
+    def test_a_manual_early_start_judges_candidates_and_nominators_as_of_today(self) -> None:
+        # `too_new` is old enough only 14 days from now, `expiring` is a member only until then.
+        for what, candidate, nominator, opens in (
+            ("a candidate who will mature", "too_new", "nominator", False),
+            ("a candidate who will lapse", "expiring", "nominator", True),
+            ("a nominator who will mature", "alice", "too_new", False),
+            ("a nominator who will lapse", "alice", "expiring", True),
+        ):
+            with self.subTest(what):
+                result = self._manual_start_of_a_14_day_draft(candidate=candidate, nominator=nominator)
+
+                self.assertEqual(result.status, "opened" if opens else "invalid", result.reasons)
+                if not opens:
+                    self.assertTrue(any("not eligible" in reason for reason in result.reasons), result.reasons)
+
+    def test_the_start_dialog_counts_the_electorate_a_start_would_issue(self) -> None:
+        election = Election.objects.create(
+            name="Preview election",
+            description="",
+            start_datetime=self.now + datetime.timedelta(days=14),
+            end_datetime=self.now + datetime.timedelta(days=30),
+            number_of_seats=1,
+            status=Election.Status.draft,
+        )
+        seed_row(Candidate, election=election, freeipa_username="alice", nominated_by="nominator")
+        # Another member who only matures within the 14 days, so counting then would overshoot today's electorate
+        # (`expiring` and `too_new` alone would cancel out).
+        Membership.objects.create(
+            target_username="too_new_2",
+            membership_type=MembershipType.objects.get(code="voter"),
+            created_at=self.now - datetime.timedelta(days=20),
+            expires_at=FAR_FUTURE,
+        )
+
+        with patch_freeipa_users(*self.users):
+            preview = election_start_preview(election=election)
+        _, holders = self._start(start_offset=datetime.timedelta(days=14), scheduled=False)
+
+        self.assertEqual(preview.eligible_voter_count, len(holders))
+        self.assertEqual(election.start_datetime, self.now + datetime.timedelta(days=14))
 
     def test_late_scheduled_start_uses_the_actual_open_time_and_reports_the_configured_one(self) -> None:
         configured = self.now - datetime.timedelta(days=7)

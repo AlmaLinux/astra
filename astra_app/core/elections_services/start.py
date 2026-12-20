@@ -2,6 +2,7 @@ import datetime
 import logging
 import uuid
 from collections.abc import Iterable
+from copy import copy
 from dataclasses import dataclass
 
 from django.db import transaction
@@ -75,8 +76,11 @@ def election_start_preview(*, election: Election) -> ElectionStartPreview:
     """Summarize an election for the start confirmation dialog.
 
     Uses the cached electorate: this only informs the operator, while
-    ``open_election_for_start`` re-reads eligibility fresh before committing.
+    ``open_election_for_start`` re-reads eligibility fresh before committing. A start opens the
+    election now, so the electorate is counted as of now, not as of a later configured date.
     """
+    election = copy(election)
+    election.start_datetime = timezone.now()
     candidate_ids = set(Candidate.objects.filter(election=election).values_list("id", flat=True))
     groups = [
         (group["max_elected"], set(group["candidate_ids"])) for group in election_exclusion_groups(election=election)
@@ -151,6 +155,13 @@ def open_election_for_start(*, election_id: int, scheduled: bool = True, actor: 
         return ElectionStartOpenResult(status="skipped")
     if scheduled and (not election.auto_start_enabled or election.start_datetime > now):
         return ElectionStartOpenResult(status="skipped")
+
+    # The election starts when it opens, however late or early that is against the configured date, so
+    # validation, issuance and every later reader of the eligibility reference date see the same
+    # electorate. The configured date survives as `scheduled_for` in the start entry. A refused start
+    # returns before saving, which discards this in-memory change.
+    scheduled_for = election.start_datetime
+    election.start_datetime = now
 
     # Everything the tally would reject must be refused here: once voting has happened a tally
     # that raises cannot be fixed without editing a started election. A manual start restarts the
@@ -232,11 +243,6 @@ def open_election_for_start(*, election_id: int, scheduled: bool = True, actor: 
     if reasons:
         return ElectionStartOpenResult(status="invalid", reasons=tuple(reasons))
 
-    # The election starts when it opens, however late or early that is against the configured date, so
-    # issuance and every later reader of the eligibility reference date see the electorate it was
-    # issued for. The configured date survives as `scheduled_for` in the start entry.
-    scheduled_for = election.start_datetime
-    election.start_datetime = now
     credentials = issue_credentials_at_start_transition_for_scheduled_election(election=election)
     # The tie-break lot is drawn here, after every check has passed and under the row lock, so nothing done
     # while the election was a draft can choose it; the manifest below attests it. A raise rolls it back.
