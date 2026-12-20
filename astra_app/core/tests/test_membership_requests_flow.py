@@ -1338,13 +1338,20 @@ class MembershipRequestsFlowTests(TestCase):
 
     @override_settings(MEMBERSHIP_REQUEST_RENEWAL_APPROVED_EMAIL_TEMPLATE_NAME="membership-renewal-approved")
     def test_committee_approve_user_renewal_custom_email_preselects_renewal_template(self) -> None:
+        self._approve_held_individual_renewal_with_custom_email(term_ended_days_ago=-30)
+
+    @override_settings(MEMBERSHIP_REQUEST_RENEWAL_APPROVED_EMAIL_TEMPLATE_NAME="membership-renewal-approved")
+    def test_committee_approve_late_user_renewal_custom_email_preselects_renewal_template(self) -> None:
+        self._approve_held_individual_renewal_with_custom_email(term_ended_days_ago=60)
+
+    def _approve_held_individual_renewal_with_custom_email(self, *, term_ended_days_ago: int) -> None:
         from core.models import Membership, MembershipLog, MembershipRequest
 
         ensure_membership_type("individual")
         Membership.objects.create(
             target_username="alice",
             membership_type_id="individual",
-            expires_at=timezone.now() + datetime.timedelta(days=30),
+            expires_at=timezone.now() - datetime.timedelta(days=term_ended_days_ago),
         )
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
 
@@ -2124,13 +2131,26 @@ class MembershipRequestsFlowTests(TestCase):
                 actor_username="reviewer",
                 target_username="alice",
                 membership_type=membership_type,
-                previous_expires_at=None,
+                previous_expires_at=term_end,
                 membership_request=renewal,
             )
 
         current = Membership.objects.get(target_username="alice", membership_type=membership_type)
         self.assertEqual(current.created_at, start_at)
-        self.assertGreater(current.expires_at, approved_at)
+        # The held weeks are paid for: the new term starts where the old one ended.
+        self.assertEqual(current.expires_at, term_end + datetime.timedelta(days=settings.MEMBERSHIP_VALIDITY_DAYS))
+
+    def test_a_hold_longer_than_a_term_still_gives_an_expiry_after_the_approval(self) -> None:
+        from core.models import MembershipLog
+
+        approved_at = datetime.datetime(2027, 6, 1, 12, 0, 0, tzinfo=datetime.UTC)
+        long_ago = approved_at - datetime.timedelta(days=settings.MEMBERSHIP_VALIDITY_DAYS + 90)
+
+        expires_at = MembershipLog.expiry_for_approval_at(approved_at=approved_at, previous_expires_at=long_ago)
+
+        # Extending from the old end would still be in the past, so the term starts with the approval.
+        end_of_approval_day = datetime.datetime(2027, 6, 1, 23, 59, 59, tzinfo=datetime.UTC)
+        self.assertEqual(expires_at, end_of_approval_day + datetime.timedelta(days=settings.MEMBERSHIP_VALIDITY_DAYS))
 
     def test_committee_can_reject_request_logs_and_emails_with_reason(self) -> None:
         from core.models import MembershipLog, MembershipRequest

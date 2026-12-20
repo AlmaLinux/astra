@@ -352,17 +352,18 @@ def previous_expires_at_for_extension(
     membership_request: MembershipRequest,
     membership_type: MembershipType,
 ) -> datetime.datetime | None:
-    """Return the expiry for an active membership if it can be extended.
+    """Return the expiry for a membership in force if it can be extended.
 
-    Only extend active memberships; if the current row is missing or already
-    expired, return None so approval starts a new term.
+    "In force" includes a lapsed membership an open request holds (`active()`), so a renewal
+    approved late is still a renewal. With no row, or one that is no longer in force, return
+    None so approval starts a new term.
     """
     current = Membership.for_target(
         membership_type,
         target_username=membership_request.requested_username,
         target_organization=membership_request.requested_organization,
     )
-    if current is None or current.expires_at <= timezone.now():
+    if current is None or not Membership.objects.filter(pk=current.pk).active().exists():
         return None
     return current.expires_at
 

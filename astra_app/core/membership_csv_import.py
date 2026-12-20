@@ -827,12 +827,14 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
             MembershipRequest.objects.filter(pk=instance.pk).update(requested_at=start_at)
 
             # The approval starts or extends the term now; the CSV start date backdates it, and its end
-            # date sets the expiry. Without one, an active membership keeps its expiry instead of extending.
+            # date sets the expiry. Without one, an unexpired membership keeps its expiry instead of extending;
+            # a lapsed one the request held keeps the extension the approval computed from its old end.
+            keeps_expiry = previous_expires_at is not None and previous_expires_at > decided_at
             update_direct_membership_dates(
                 actor_username=self._actor_username,
                 membership=Membership.objects.get(target_username=username, membership_type=self._membership_type),
                 starts_at=start_at,
-                expires_at=end_at or previous_expires_at,
+                expires_at=end_at or (previous_expires_at if keeps_expiry else None),
                 membership_request=instance,
             )
 

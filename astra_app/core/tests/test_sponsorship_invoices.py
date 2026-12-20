@@ -703,6 +703,28 @@ class SponsorshipWelcomeInvoiceTests(SponsorshipInvoiceTestMixin, TestCase):
         self.assertEqual(email.cc, [])
         self.assertEqual(self._invoice_logs(), [])
 
+    def test_a_renewal_approved_after_the_term_ended_is_still_a_renewal(self) -> None:
+        # The open request holds the lapsed sponsorship in force; paying the reminders' invoice
+        # and being approved late must not turn into a welcome email and a second invoice.
+        from core.sponsorship_invoices import invoice_number
+
+        lapsed = self._membership(expires_at=datetime.datetime.now(tz=datetime.UTC) - datetime.timedelta(days=10))
+        reminder_invoice_number = invoice_number(lapsed, InvoiceTerm.renewal)
+        template_name = settings.ORGANIZATION_SPONSORSHIP_RENEWAL_APPROVED_EMAIL_TEMPLATE_NAME
+        EmailTemplate.objects.get_or_create(
+            name=template_name, defaults={"subject": "Renewed", "content": "Renewed", "html_content": "<p>Renewed</p>"}
+        )
+
+        with patch("core.sponsorship_invoices.render_invoice_pdf", return_value=b"%PDF-renewed") as render_mock:
+            renewed = self._approve()
+
+        render_mock.assert_not_called()
+        email = Email.objects.get(context__template_name=template_name)
+        self.assertEqual(email.attachments.count(), 0)
+        self.assertEqual(self._invoice_logs(), [])
+        self.assertEqual(invoice_number(renewed, InvoiceTerm.current), reminder_invoice_number)
+        self.assertFalse(Email.objects.filter(context__template_name=self.welcome_template.name).exists())
+
     def test_invoice_failure_still_approves_and_welcomes(self) -> None:
         with (
             patch("core.sponsorship_invoices.render_invoice_pdf", side_effect=RuntimeError("pango exploded")),
@@ -763,6 +785,15 @@ class SponsorshipWelcomeInvoiceTests(SponsorshipInvoiceTestMixin, TestCase):
         )
         [log] = self._invoice_logs()
         self.assertEqual(log["actor_username"], "committee")
+
+    def test_custom_email_approval_of_a_held_lapsed_renewal_has_no_invoice(self) -> None:
+        self._membership(expires_at=datetime.datetime.now(tz=datetime.UTC) - datetime.timedelta(days=10))
+
+        send_mail = self._approve_with_custom_email()
+
+        self.assertEqual(send_mail["template"], settings.ORGANIZATION_SPONSORSHIP_RENEWAL_APPROVED_EMAIL_TEMPLATE_NAME)
+        self.assertEqual(send_mail["attachments"], [])
+        self.assertEqual(self._invoice_logs(), [])
 
     def test_custom_email_renewal_approval_has_no_invoice(self) -> None:
         self._membership(expires_at=datetime.datetime.now(tz=datetime.UTC) + datetime.timedelta(days=30))

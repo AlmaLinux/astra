@@ -964,22 +964,22 @@ class MembershipLog(MembershipTargetMixin, models.Model):
         approved_at: datetime.datetime,
         previous_expires_at: datetime.datetime | None = None,
     ) -> datetime.datetime:
-        # If we're extending an existing membership, preserve the existing
-        # expiration timestamp as the base so the new term starts when the
-        # previous one ends.
-        if previous_expires_at is not None and previous_expires_at > approved_at:
-            base = previous_expires_at
-        else:
-            # For a new approval, treat the approval as granting the rest of the
-            # day, so the initial expiration is end-of-day (UTC) on the
-            # corresponding date.
-            base = datetime.datetime.combine(
-                approved_at.astimezone(datetime.UTC).date(),
-                datetime.time(23, 59, 59),
-                tzinfo=datetime.UTC,
-            )
+        validity = datetime.timedelta(days=settings.MEMBERSHIP_VALIDITY_DAYS)
+        # Extending a membership starts the new term when the previous one ended, also when an open
+        # request held it past that point (the member pays for the held period). A hold has no cap:
+        # if that term would already be over, the approval starts a fresh one.
+        if previous_expires_at is not None and previous_expires_at + validity > approved_at:
+            return previous_expires_at + validity
 
-        return base + datetime.timedelta(days=settings.MEMBERSHIP_VALIDITY_DAYS)
+        # For a new approval, treat the approval as granting the rest of the
+        # day, so the initial expiration is end-of-day (UTC) on the
+        # corresponding date.
+        end_of_approval_day = datetime.datetime.combine(
+            approved_at.astimezone(datetime.UTC).date(),
+            datetime.time(23, 59, 59),
+            tzinfo=datetime.UTC,
+        )
+        return end_of_approval_day + validity
 
     @classmethod
     def _create_log(
