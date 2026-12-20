@@ -8,6 +8,9 @@ errorlog = "-"
 worker_class = "gthread"
 workers = 2
 threads = 4
+# Idle upstream connections must outlive the proxy's (Caddy's `keepalive`, 60 s in the Caddyfile
+# template); gunicorn's default of 2 s closes them just as Caddy reuses one, failing the POST with a 502.
+keepalive = 75
 # For gthread, the timeout only watches the worker's own heartbeat, not individual requests, so a slow
 # request is bounded by Caddy (response_header_timeout), not here. It must outlast worker boot, which
 # can spend three FreeIPA attempts with backoff on the startup group sync.

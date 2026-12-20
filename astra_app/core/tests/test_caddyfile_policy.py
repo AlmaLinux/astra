@@ -61,6 +61,32 @@ class CaddyfileScannerBlockPolicyTests(SimpleTestCase):
             self.assertEqual(paths.strip(), _SCANNER_PATHS)
 
 
+class CaddyBodyCapPolicyTests(SimpleTestCase):
+    """Caddy holds each request body in memory (request_buffers), so every cap is a memory cost."""
+
+    @staticmethod
+    def _megabytes(size: str) -> int:
+        return int(size.removesuffix("MB"))
+
+    def test_buffers_match_the_body_caps_and_the_default_stays_small(self) -> None:
+        caddyfile = _CADDYFILE.read_text(encoding="utf-8")
+        caps = dict(re.findall(r"request_body (@\w+) \{\s*max_size (\d+MB)", caddyfile))
+        buffers = re.findall(r"^\s*import astra_upstream (\S+) (\d+MB)$", caddyfile, re.MULTILINE)
+        self.assertGreaterEqual(len(buffers), 2)
+
+        default_buffer = None
+        for matcher, size in buffers:
+            if matcher == "*":
+                default_buffer = self._megabytes(size)
+                continue
+            with self.subTest(matcher=matcher):
+                self.assertEqual(size, caps[matcher])
+        # The catch-all route is the one every anonymous request can reach.
+        assert default_buffer is not None
+        self.assertLessEqual(default_buffer, 1)
+        self.assertEqual(default_buffer, self._megabytes(caps["@small_bodies"]))
+
+
 class ImageSigningBranchPolicyTests(SimpleTestCase):
     def test_images_are_built_and_signed_only_from_the_release_branches(self) -> None:
         # The host accepts any signed digest, so a signature has to mean "built from master or staging".

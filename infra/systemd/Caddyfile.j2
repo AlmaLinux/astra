@@ -94,6 +94,9 @@
         transport http {
             dial_timeout 3s
             response_header_timeout 90s
+            # Must stay below gunicorn's keepalive (gunicorn.conf.py): if the server closes an idle
+            # connection first, a POST sent on it fails with a 502 that Caddy cannot retry.
+            keepalive 60s
         }
         # Read the whole request body in Caddy first, so an app thread is never tied up waiting
         # for a client to finish uploading. The argument must be at least the matching request_body cap.
@@ -192,25 +195,44 @@
     }
 
 {% endif %}
-    # Anything larger than the biggest legitimate upload is refused before it reaches an app thread.
+    # Anything larger than the biggest legitimate body of its route is refused before it reaches an app
+    # thread. Caddy holds every body in memory until the app has answered, so each cap is a memory cost:
+    # keep the default small and give only the routes that take files a larger one. Most routes take
+    # JSON or small forms; the file routes are listed below, with headroom for multipart form fields.
     # Staff attachments are capped at 20 MB in total by the app.
     @staff_uploads path /api/v1/email-tools/send-mail/attachments
     request_body @staff_uploads {
         max_size 22MB
     }
-    @other_bodies not path /api/v1/email-tools/send-mail/attachments
-    request_body @other_bodies {
+
+    # Admin CSV importers have no size limit of their own (up to CSV_IMPORT_MAX_ROWS rows).
+    @admin_uploads path /admin/*
+    request_body @admin_uploads {
         max_size 10MB
     }
 
-    # Image uploads are capped at IMAGE_UPLOAD_MAX_BYTES (5 MB) in the app; this tightens the cap above,
-    # with headroom for the multipart form fields. Mail images take one file per request.
+    # Image uploads are capped at IMAGE_UPLOAD_MAX_BYTES (5 MB) in the app. Mail images take one file per request.
     @image_uploads path /api/v1/settings/avatar/upload /api/v1/organizations/create /api/v1/organizations/*/edit /api/v1/email-tools/images/upload
     request_body @image_uploads {
         max_size 6MB
     }
 
+    # CSV uploads are capped at ACCOUNT_INVITATION_MAX_UPLOAD_BYTES and SEND_MAIL_CSV_MAX_BYTES (2 MB each) in the app.
+    @csv_uploads path /api/v1/membership/invitations/upload /api/v1/email-tools/send-mail/recipients /api/v1/email-tools/send-mail/send /api/v1/email-tools/send-mail/render-preview
+    request_body @csv_uploads {
+        max_size 3MB
+    }
+
+    # Everything else, including what anonymous clients can reach.
+    @small_bodies not path /api/v1/email-tools/send-mail/attachments /admin/* /api/v1/settings/avatar/upload /api/v1/organizations/create /api/v1/organizations/*/edit /api/v1/email-tools/images/upload /api/v1/membership/invitations/upload /api/v1/email-tools/send-mail/recipients /api/v1/email-tools/send-mail/send /api/v1/email-tools/send-mail/render-preview
+    request_body @small_bodies {
+        max_size 1MB
+    }
+
     # The request_buffers argument is the matching request_body cap.
     import astra_upstream @staff_uploads 22MB
-    import astra_upstream * 10MB
+    import astra_upstream @admin_uploads 10MB
+    import astra_upstream @image_uploads 6MB
+    import astra_upstream @csv_uploads 3MB
+    import astra_upstream * 1MB
 }

@@ -112,10 +112,21 @@ clients (`infra/systemd/Caddyfile.j2`):
 - Headers must arrive within 10 s and a whole body within 120 s; idle connections close after 2 min.
 - Every request body is read in full by Caddy before the app sees it (`request_buffers`), so a slow
   uploader holds a Caddy connection, never an app thread. The buffer size equals the body cap.
-- Body caps: 10 MB by default, 6 MB on the image-upload routes (the app limits images to 5 MB), and
-  22 MB on the staff mail attachment/image upload routes (attachments total at most 20 MB). Raise
-  `ACCOUNT_INVITATION_MAX_UPLOAD_BYTES`, `IMAGE_UPLOAD_MAX_BYTES` or `MAIL_ATTACHMENTS_MAX_TOTAL_BYTES`
-  and these caps must follow.
+- Body caps: 1 MB by default (JSON and small forms, which is everything an anonymous client can reach),
+  3 MB on the CSV upload routes (invitations and send-mail, whose CSVs the app limits to 2 MB), 6 MB on
+  the image-upload routes (the app limits images to 5 MB), 10 MB under `/admin/` (the CSV importers have
+  no size limit of their own) and 22 MB on the staff mail attachment route (attachments total at most
+  20 MB). Raise `ACCOUNT_INVITATION_MAX_UPLOAD_BYTES`, `SEND_MAIL_CSV_MAX_BYTES`, `IMAGE_UPLOAD_MAX_BYTES`
+  or `MAIL_ATTACHMENTS_MAX_TOTAL_BYTES` and these caps must follow. A new route that takes a file needs
+  its own matcher in the Caddyfile, or it is limited to 1 MB.
+- Caddy's container limit (`--memory=1g` in `astra-caddy.service`) is sized from the buffers: each
+  in-flight body is held in memory until the app answers, so 1 GiB covers about 900 concurrent default
+  requests at the 1 MB cap (the worst case for anonymous traffic), 150 image uploads or 40 attachment
+  uploads, on top of Caddy's own use of roughly 100 MB. Past that the kernel kills Caddy and it restarts.
+- Upstream connections: Caddy keeps idle connections to gunicorn for 60 s (`keepalive` in `astra_upstream`)
+  and gunicorn keeps them for 75 s (`keepalive` in `gunicorn.conf.py`). The server side must outlive the
+  proxy side, otherwise a POST sent on a connection gunicorn just closed fails with a 502 that Caddy
+  cannot retry.
 - Upstream response headers must arrive within 90 s (Cloudflare gives up at 100 s); a timeout counts as
   a failure for Caddy's passive health check. gunicorn does not kill a slow request (its `timeout` only
   watches the worker heartbeat), so a membership CSV confirm that outlasts 90 s shows the admin a gateway
