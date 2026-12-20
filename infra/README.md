@@ -218,7 +218,7 @@ Cloudflare-resolved address), method, host, URI, status, duration and size.
   (`core.tests.test_caddyfile_policy`); change it only together with `redact_url_secrets`.
 - `/_ci/envelope/` (the Sentry browser tunnel, one POST per page view) is left out: it would dominate the log
   and carries no Astra request. Failures of the tunnel still appear in Caddy's runtime log.
-- Nothing ships the journal off the host yet (see brief 040); journald keeps only the current boot.
+- Nothing ships the journal off the host yet; journald keeps only the current boot.
 
 ## Database TLS
 
@@ -508,6 +508,11 @@ credentials, so the deploy scripts can't do it.
 
 Script tests (stubbed podman/systemctl, no host needed): `infra/tests/test_deploy_scripts.sh`. The
 `docker/migrate.sh` retry test must run inside the app image, see `infra/tests/test_migrate_retries.sh`.
+`infra/tests/test_playbook_guards.sh` runs the playbook's guard tasks against localhost (needs `ansible-playbook`).
+
+The playbook refuses to run with an empty `caddy_trusted_proxies` unless `caddy_tls_internal` is true, and writes
+`FREEIPA_VERIFY_SSL` only when `freeipa_verify_ssl` is set, so a vars file that omits either cannot weaken the host.
+CI builds, pushes and signs images only from `master`, `main` and `staging`; the host accepts any signed digest.
 
 ## Scheduled jobs
 

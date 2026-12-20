@@ -61,6 +61,19 @@ class CaddyfileScannerBlockPolicyTests(SimpleTestCase):
             self.assertEqual(paths.strip(), _SCANNER_PATHS)
 
 
+class ImageSigningBranchPolicyTests(SimpleTestCase):
+    def test_images_are_built_and_signed_only_from_the_release_branches(self) -> None:
+        # The host accepts any signed digest, so a signature has to mean "built from master or staging".
+        workflow = (Path(__file__).resolve().parents[3] / ".github/workflows/deploy.yml").read_text(encoding="utf-8")
+        match = re.search(r"^  build:\n(?:    .*\n|\n)*?    if: (.+)\n", workflow, re.MULTILINE)
+        assert match is not None
+        condition = match.group(1)
+
+        self.assertIn("refs/heads/master", condition)
+        self.assertIn("refs/heads/staging", condition)
+        self.assertIn("pull_request", condition)
+
+
 class CaddySentryTunnelPrivacyTests(SimpleTestCase):
     def test_tunnel_strips_credentials_page_url_and_visitor_address_headers(self) -> None:
         # The Referer is the full page URL (reset/activation tokens included); the CDN headers carry the visitor's IP.

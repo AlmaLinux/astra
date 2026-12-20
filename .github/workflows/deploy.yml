@@ -131,7 +131,9 @@ jobs:
 
   build:
     needs: test
-    if: github.event_name != 'pull_request'
+    # The host accepts any signed digest, so only the release branches may produce one
+    # (workflow_dispatch can run on any ref).
+    if: github.event_name != 'pull_request' && contains(fromJSON('["refs/heads/master", "refs/heads/main", "refs/heads/staging"]'), github.ref)
     runs-on: ubuntu-latest
 
     permissions:

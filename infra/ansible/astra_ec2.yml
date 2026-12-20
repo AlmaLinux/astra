@@ -31,7 +31,6 @@
     default_from_email_value: "{{ default_from_email | default('') }}"
     freeipa_host_value: "{{ freeipa_host | default('') }}"
     freeipa_private_ip_value: "{{ freeipa_private_ip | default('') }}"
-    freeipa_verify_ssl_value: "{{ freeipa_verify_ssl | default(false) | bool }}"
     # Optional controller-side path of FreeIPA's CA certificate; installed as /etc/astra/ipa/ca.crt, which
     # astra-app@.service mounts. When set it replaces freeipa_verify_ssl.
     freeipa_ca_cert_file_value: "{{ freeipa_ca_cert_file | default('') }}"
@@ -69,6 +68,15 @@
         name: astra-caddy.service
         state: reloaded
   tasks:
+    # Without it every client appears as a CDN edge address and users share throttle buckets.
+    - name: Require trusted proxies unless Caddy faces clients directly
+      ansible.builtin.assert:
+        that: caddy_trusted_proxies_value | length > 0 or caddy_tls_internal_value
+        fail_msg: >-
+          caddy_trusted_proxies is empty: set the CDN's CIDRs (see vars.example.yml), or set
+          caddy_tls_internal for a staging host that is not behind a CDN.
+      tags: validate
+
     - name: Read EC2 instance metadata (public hostname and IPv4)
       ansible.builtin.shell: |
         set -euo pipefail
@@ -427,9 +435,11 @@
       ansible.builtin.lineinfile:
         path: /etc/astra/astra.env
         regexp: '^FREEIPA_VERIFY_SSL='
-        line: "FREEIPA_VERIFY_SSL={{ '1' if freeipa_verify_ssl_value else '0' }}"
+        line: "FREEIPA_VERIFY_SSL={{ '1' if freeipa_verify_ssl | bool else '0' }}"
       notify: Restart astra apps
-      when: freeipa_host_value | length > 0
+      tags: freeipa_verify_ssl
+      # Left alone when unset, so a vars file that omits it cannot switch verification off again.
+      when: freeipa_host_value | length > 0 and freeipa_verify_ssl is defined
 
     # Optional: with FreeIPA's own CA installed, Astra verifies against it (it overrides FREEIPA_VERIFY_SSL).
     - name: Ensure FreeIPA's CA certificate is installed
