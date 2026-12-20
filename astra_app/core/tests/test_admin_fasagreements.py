@@ -31,7 +31,7 @@ class AdminFASAgreementTests(TestCase):
         agreement.enabled = True
 
         with patch_freeipa_users(freeipa_user):
-            with patch("core.admin.FreeIPAFASAgreement.all", return_value=[agreement]):
+            with patch("core.freeipa.agreement.FreeIPAFASAgreement.all", return_value=[agreement]):
                 url = reverse("admin:auth_ipafasagreement_changelist")
                 resp = self.client.get(url)
 
@@ -55,9 +55,9 @@ class AdminFASAgreementTests(TestCase):
 
         with (
             patch_freeipa_users(freeipa_user),
-            patch("core.admin.FreeIPAGroup.all", return_value=[group]),
-            patch("core.admin.FreeIPAUser.all", return_value=[user]),
-            patch("core.admin.FreeIPAFASAgreement.create", return_value=created) as create,
+            patch("core.freeipa.group.FreeIPAGroup.all", return_value=[group]),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[user]),
+            patch("core.freeipa.agreement.FreeIPAFASAgreement.create", return_value=created) as create,
         ):
             url = reverse("admin:auth_ipafasagreement_add")
             resp = self.client.post(
@@ -100,7 +100,7 @@ class AdminFASAgreementTests(TestCase):
 
         obj = IPAFASAgreement(cn="fpca")
 
-        with patch("core.admin.FreeIPAFASAgreement.get", return_value=freeipa):
+        with patch("core.freeipa.agreement.FreeIPAFASAgreement.get", return_value=freeipa):
             admin_obj.save_model(request=MagicMock(), obj=obj, form=form, change=True)
 
         freeipa.remove_group.assert_any_call("g1")
@@ -119,9 +119,9 @@ class AdminFASAgreementTests(TestCase):
 
         with (
             patch_freeipa_users(freeipa_user),
-            patch("core.admin.FreeIPAGroup.all", return_value=[MagicMock(cn="g1", fas_group=True)]),
-            patch("core.admin.FreeIPAUser.all", return_value=everyone),
-            patch("core.admin.FreeIPAFASAgreement.get", return_value=agreement),
+            patch("core.freeipa.group.FreeIPAGroup.all", return_value=[MagicMock(cn="g1", fas_group=True)]),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=everyone),
+            patch("core.freeipa.agreement.FreeIPAFASAgreement.get", return_value=agreement),
             patch.object(agreement, "add_user") as add_user,
             patch.object(agreement, "remove_user") as remove_user,
             patch.object(agreement, "add_group") as add_group,
@@ -171,8 +171,8 @@ class AdminFASAgreementTests(TestCase):
 
         with (
             patch_freeipa_users(freeipa_user),
-            patch("core.admin.FreeIPAFASAgreement.all", return_value=[listed]),
-            patch("core.admin.FreeIPAFASAgreement.get", return_value=freeipa),
+            patch("core.freeipa.agreement.FreeIPAFASAgreement.all", return_value=[listed]),
+            patch("core.freeipa.agreement.FreeIPAFASAgreement.get", return_value=freeipa),
         ):
             url = reverse("admin:auth_ipafasagreement_changelist")
             confirm = self.client.post(
@@ -215,8 +215,8 @@ class AdminFASAgreementTests(TestCase):
 
         with (
             patch_freeipa_users(freeipa_user),
-            patch("core.admin.FreeIPAFASAgreement.all", return_value=[MagicMock(cn="test_agreement", description="", enabled=True)]),
-            patch("core.admin.FreeIPAFASAgreement.get", return_value=freeipa),
+            patch("core.freeipa.agreement.FreeIPAFASAgreement.all", return_value=[MagicMock(cn="test_agreement", description="", enabled=True)]),
+            patch("core.freeipa.agreement.FreeIPAFASAgreement.get", return_value=freeipa),
         ):
             url = reverse("admin:auth_ipafasagreement_delete", args=["test_agreement"])
             resp = self.client.post(url, data={"post": "yes"}, follow=True)
@@ -245,8 +245,8 @@ class AdminFASAgreementTests(TestCase):
 
         with (
             patch_freeipa_users(freeipa_user),
-            patch("core.admin.FreeIPAFASAgreement.all", return_value=[listed1, listed2, listed3]),
-            patch("core.admin.FreeIPAFASAgreement.get", side_effect=_fake_get),
+            patch("core.freeipa.agreement.FreeIPAFASAgreement.all", return_value=[listed1, listed2, listed3]),
+            patch("core.freeipa.agreement.FreeIPAFASAgreement.get", side_effect=_fake_get),
         ):
             url = reverse("admin:auth_ipafasagreement_changelist")
             confirm = self.client.post(

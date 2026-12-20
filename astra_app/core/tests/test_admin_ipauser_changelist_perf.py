@@ -13,8 +13,8 @@ class AdminIPAUserChangelistTests(TestCase):
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
         with (
             patch_freeipa_users(admin_user, *users),
-            patch("core.admin.FreeIPAUser.all", return_value=users),
-            patch("core.admin.FreeIPAUser.get_client", side_effect=AssertionError("no per-page user_find")),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=users),
+            patch("core.freeipa.user.FreeIPAUser.get_client", side_effect=AssertionError("no per-page user_find")),
         ):
             return self.client.get(url)
 

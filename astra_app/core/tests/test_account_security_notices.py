@@ -266,7 +266,7 @@ class AdminEmailChangeNoticeTests(TestCase):
                 side_effect=lambda _get, fn: fn(MagicMock(otptoken_find=MagicMock(return_value={"result": []}))),
             ),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=None),
-            patch("core.admin.FreeIPAGroup.all", return_value=[SimpleNamespace(cn="admins")]),
+            patch("core.freeipa.group.FreeIPAGroup.all", return_value=[SimpleNamespace(cn="admins")]),
         ):
             self.client.post(
                 reverse("admin:auth_ipauser_change", args=["alex"]),

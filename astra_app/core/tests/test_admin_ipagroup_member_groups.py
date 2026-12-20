@@ -37,8 +37,8 @@ class AdminIPAGroupMemberGroupsTests(TestCase):
 
         with (
             patch_freeipa_users(admin_user),
-            patch("core.admin.FreeIPAUser.all", return_value=all_users),
-            patch("core.admin.FreeIPAGroup.all", return_value=all_groups),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=all_users),
+            patch("core.freeipa.group.FreeIPAGroup.all", return_value=all_groups),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=existing_group),
         ):
             url = reverse("admin:auth_ipagroup_change", args=["parent"])
@@ -95,8 +95,8 @@ class AdminIPAGroupMemberGroupsTests(TestCase):
 
         with (
             patch_freeipa_users(admin_user),
-            patch("core.admin.FreeIPAUser.all", return_value=all_users),
-            patch("core.admin.FreeIPAGroup.all", return_value=all_groups),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=all_users),
+            patch("core.freeipa.group.FreeIPAGroup.all", return_value=all_groups),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=existing_group),
         ):
             resp = self.client.get(reverse("admin:auth_ipagroup_change", args=["parent"]))

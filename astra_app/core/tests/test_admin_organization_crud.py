@@ -76,7 +76,7 @@ class AdminOrganizationCRUDTests(TestCase):
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user),
-            patch("core.admin.FreeIPAUser.all", return_value=[admin_user, rep_user]),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user, rep_user]),
         ):
             url = reverse("admin:core_organization_add")
             resp = self.client.post(
@@ -128,7 +128,7 @@ class AdminOrganizationCRUDTests(TestCase):
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user),
-            patch("core.admin.FreeIPAUser.all", return_value=[admin_user]),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user]),
         ):
             response = self.client.post(
                 reverse("admin:core_organization_add"),
@@ -238,7 +238,7 @@ class AdminOrganizationCRUDTests(TestCase):
 
         with (
             patch_freeipa_users(admin_user, old_rep, new_rep),
-            patch("core.admin.FreeIPAUser.all", return_value=[admin_user, old_rep, new_rep]),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user, old_rep, new_rep]),
             patch.object(FreeIPAUser, "remove_from_group", autospec=True) as remove_mock,
             patch.object(FreeIPAUser, "add_to_group", autospec=True) as add_mock,
         ):
@@ -333,7 +333,7 @@ class AdminOrganizationCRUDTests(TestCase):
 
         with (
             patch_freeipa_users(admin_user, old_rep, new_rep),
-            patch("core.admin.FreeIPAUser.all", return_value=[admin_user, old_rep, new_rep]),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user, old_rep, new_rep]),
             patch.object(FreeIPAUser, "remove_from_group", autospec=True) as remove_mock,
             patch.object(FreeIPAUser, "add_to_group", autospec=True) as add_mock,
         ):
@@ -451,7 +451,7 @@ class AdminOrganizationCRUDTests(TestCase):
 
         with (
             patch_freeipa_users(admin_user, old_rep, new_rep),
-            patch("core.admin.FreeIPAUser.all", return_value=[admin_user, old_rep, new_rep]),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user, old_rep, new_rep]),
             patch.object(FreeIPAUser, "remove_from_group", autospec=True) as remove_mock,
             patch.object(FreeIPAUser, "add_to_group", autospec=True) as add_mock,
             # Inline grants run before the representative transition; a failing one must stop it.
@@ -486,7 +486,7 @@ class AdminOrganizationCRUDTests(TestCase):
         login_as_freeipa(self.client, "alice")
         with (
             patch_freeipa_users(admin_user, rep),
-            patch("core.admin.FreeIPAUser.all", return_value=[admin_user, rep]),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user, rep]),
             self.captureOnCommitCallbacks(execute=True),
         ):
             return self.client.post(reverse("admin:core_organization_change", args=[organization.pk]), data=payload)

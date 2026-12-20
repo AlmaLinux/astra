@@ -20,7 +20,7 @@ class AdminPermissionGrantPrincipalsEndpointTests(TestCase):
 
         with patch_freeipa_users(freeipa_admin):
             with patch(
-                "core.admin.FreeIPAUser.all",
+                "core.freeipa.user.FreeIPAUser.all",
                 return_value=[
                     FreeIPAUser("bob", {"uid": ["bob"], "displayname": ["Bob Example"], "memberof_group": []}),
                     FreeIPAUser("alice", {"uid": ["alice"], "displayname": ["Alice Example"], "memberof_group": []}),
@@ -49,7 +49,7 @@ class AdminPermissionGrantPrincipalsEndpointTests(TestCase):
 
         with patch_freeipa_users(freeipa_admin):
             with patch(
-                "core.admin.FreeIPAGroup.all",
+                "core.freeipa.group.FreeIPAGroup.all",
                 return_value=[
                     FreeIPAGroup("group-b"),
                     FreeIPAGroup("group-a"),

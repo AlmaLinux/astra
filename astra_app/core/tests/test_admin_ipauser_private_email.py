@@ -56,7 +56,7 @@ class AdminIPAUserPrivateEmailTests(TestCase):
 
         with (
             patch_freeipa_users(admin_user, target_user),
-            patch("core.admin.FreeIPAGroup.all", return_value=[]),
+            patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
         ):
             url = reverse("admin:auth_ipauser_change", args=["sej7278"])
             resp = self.client.get(url)
@@ -82,7 +82,7 @@ class AdminIPAUserPrivateEmailTests(TestCase):
 
         with (
             patch_freeipa_users(admin_user, target_user),
-            patch("core.admin.FreeIPAGroup.all", return_value=[]),
+            patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
         ):
             url = reverse("admin:auth_ipauser_change", args=["sej7278"])
             resp = self.client.get(url)
@@ -111,7 +111,7 @@ class AdminIPAUserPrivateEmailTests(TestCase):
 
         with (
             patch_freeipa_users(admin_user, target_user),
-            patch("core.admin.FreeIPAGroup.all", return_value=[]),
+            patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
         ):
             url = reverse("admin:auth_ipauser_change", args=["sej7278"])
             resp = self.client.get(url)
@@ -136,7 +136,7 @@ class AdminIPAUserPrivateEmailTests(TestCase):
 
         with (
             patch_freeipa_users(admin_user, target_user),
-            patch("core.admin.FreeIPAGroup.all", return_value=[]),
+            patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
         ):
             url = reverse("admin:auth_ipauser_change", args=["sej7278"])
             resp = self.client.get(url)
@@ -164,7 +164,7 @@ class AdminIPAUserPrivateEmailTests(TestCase):
 
         with (
             patch_freeipa_users(admin_user, target_user),
-            patch("core.admin.FreeIPAGroup.all", return_value=[]),
+            patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
         ):
             url = reverse("admin:auth_ipauser_change", args=["sej7278"])
             resp = self.client.get(url)
@@ -194,7 +194,7 @@ class AdminIPAUserPrivateEmailTests(TestCase):
 
         with (
             patch_freeipa_users(admin_user, target_user),
-            patch("core.admin.FreeIPAGroup.all", return_value=[]),
+            patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
         ):
             url = reverse("admin:auth_ipauser_change", args=["sej7278"])
             resp = self.client.get(url)

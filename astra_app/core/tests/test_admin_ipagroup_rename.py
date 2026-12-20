@@ -344,7 +344,7 @@ class AdminIPAGroupRenameTests(TestCase):
     def _get_change_form(self, group: FreeIPAGroup):
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=self.admin_user),
-            patch("core.admin.FreeIPAUser.all", return_value=[self.admin_user]),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[self.admin_user]),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[group]),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=group),
         ):

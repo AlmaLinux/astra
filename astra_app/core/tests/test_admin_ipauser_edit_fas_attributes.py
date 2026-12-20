@@ -72,7 +72,7 @@ class AdminIPAUserEditFASAttributesTests(TestCase):
             patch_freeipa_users(freeipa_admin, target_user),
             patch("core.freeipa.user.FreeIPAUser.get_client", return_value=dummy_client),
             patch("core.freeipa.user.with_freeipa_service_client_retry", side_effect=fake_retry),
-            patch("core.admin.FreeIPAGroup.all", return_value=[SimpleNamespace(cn="admins")]),
+            patch("core.freeipa.group.FreeIPAGroup.all", return_value=[SimpleNamespace(cn="admins")]),
         ):
             url = reverse("admin:auth_ipauser_change", args=[target_username])
             resp = self.client.post(
@@ -156,7 +156,7 @@ class AdminIPAUserEditFASAttributesTests(TestCase):
         with (
             patch_freeipa_users(freeipa_admin, target_user),
             patch("core.freeipa.user.FreeIPAUser.get_client", return_value=dummy_client),
-            patch("core.admin.FreeIPAGroup.all", return_value=[SimpleNamespace(cn="admins")]),
+            patch("core.freeipa.group.FreeIPAGroup.all", return_value=[SimpleNamespace(cn="admins")]),
         ):
             url = reverse("admin:auth_ipauser_change", args=[target_username])
             resp = self.client.post(
@@ -224,7 +224,7 @@ class AdminIPAUserEditFASAttributesTests(TestCase):
         with (
             patch_freeipa_users(freeipa_admin, target_user),
             patch("core.freeipa.user.FreeIPAUser.get_client", return_value=dummy_client),
-            patch("core.admin.FreeIPAGroup.all", return_value=[SimpleNamespace(cn="admins")]),
+            patch("core.freeipa.group.FreeIPAGroup.all", return_value=[SimpleNamespace(cn="admins")]),
         ):
             url = reverse("admin:auth_ipauser_change", args=[target_username])
             resp = self.client.post(

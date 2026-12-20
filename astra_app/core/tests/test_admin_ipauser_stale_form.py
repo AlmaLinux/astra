@@ -35,7 +35,7 @@ class AdminIPAUserStaleFormTests(TestCase):
         with (
             patch_freeipa_users(admin_user, user),
             patch(
-                "core.admin.FreeIPAGroup.all",
+                "core.freeipa.group.FreeIPAGroup.all",
                 return_value=[SimpleNamespace(cn=cn) for cn in ("admins", "devs", "ops")],
             ),
             patch.object(user, "save", side_effect=lambda: saved_active.append(user.is_active)),

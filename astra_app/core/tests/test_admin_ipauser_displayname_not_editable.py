@@ -28,7 +28,7 @@ class AdminIPAUserDisplayNameNotEditableTests(TestCase):
 
         with (
             patch_freeipa_users(admin_user, target_user),
-            patch("core.admin.FreeIPAGroup.all", return_value=[]),
+            patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
         ):
             url = reverse("admin:auth_ipauser_change", args=["bob"])
             resp = self.client.get(url)

@@ -40,7 +40,7 @@ class AdminIPAUserNoOpSaveTests(TestCase):
             return fn(DummyClient())
 
         with (
-            patch("core.admin.FreeIPAGroup.all", return_value=[SimpleNamespace(cn="admins")]),
+            patch("core.freeipa.group.FreeIPAGroup.all", return_value=[SimpleNamespace(cn="admins")]),
             patch_freeipa_users(freeipa_user),
             patch("core.freeipa.user.with_freeipa_service_client_retry", side_effect=fake_retry),
         ):
@@ -78,9 +78,9 @@ class AdminIPAUserNoOpSaveTests(TestCase):
         login_as_freeipa(self.client, username)
 
         with (
-            patch("core.admin.FreeIPAGroup.all", return_value=[SimpleNamespace(cn="admins")]),
+            patch("core.freeipa.group.FreeIPAGroup.all", return_value=[SimpleNamespace(cn="admins")]),
             patch_freeipa_users(freeipa_user),
-            patch("core.admin.FreeIPAUser.save") as save,
+            patch("core.freeipa.user.FreeIPAUser.save") as save,
         ):
             resp = self.client.post(
                 reverse("admin:auth_ipauser_change", args=[username]),

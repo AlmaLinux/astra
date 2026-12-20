@@ -34,7 +34,7 @@ class AdminIPAUserPasswordFieldTests(TestCase):
         with (
             patch_freeipa_users(target_user),
             patch(
-                "core.admin.FreeIPAGroup.all",
+                "core.freeipa.group.FreeIPAGroup.all",
                 return_value=[SimpleNamespace(cn="admins"), SimpleNamespace(cn="ambassadors")],
             ),
         ):
@@ -52,7 +52,7 @@ class AdminIPAUserPasswordFieldTests(TestCase):
         with (
             patch_freeipa_users(admin_user),
             patch(
-                "core.admin.FreeIPAGroup.all",
+                "core.freeipa.group.FreeIPAGroup.all",
                 return_value=[SimpleNamespace(cn="admins"), SimpleNamespace(cn="ambassadors")],
             ),
         ):

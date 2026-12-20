@@ -19,14 +19,14 @@ class AdminPermissionGrantFormMediaTests(TestCase):
         with (
             patch_freeipa_users(freeipa_admin),
             patch(
-                "core.admin.FreeIPAUser.all",
+                "core.freeipa.user.FreeIPAUser.all",
                 return_value=[
                     FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": []}),
                     FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": []}),
                 ],
             ),
             patch(
-                "core.admin.FreeIPAGroup.all",
+                "core.freeipa.group.FreeIPAGroup.all",
                 return_value=[
                     FreeIPAGroup("group-a"),
                     FreeIPAGroup("group-b"),

@@ -88,7 +88,7 @@ class AdminMembershipTypeCRUDTests(TestCase):
 
         with (
             patch_freeipa_users(admin_user),
-            patch("core.admin.FreeIPAGroup.all", return_value=groups),
+            patch("core.freeipa.group.FreeIPAGroup.all", return_value=groups),
         ):
             url = reverse("admin:core_membershiptype_add")
             resp = self.client.post(
@@ -131,7 +131,7 @@ class AdminMembershipTypeCRUDTests(TestCase):
 
         with (
             patch_freeipa_users(admin_user),
-            patch("core.admin.FreeIPAGroup.all", return_value=groups),
+            patch("core.freeipa.group.FreeIPAGroup.all", return_value=groups),
         ):
             resp = self.client.post(
                 reverse("admin:core_membershiptype_add"),
