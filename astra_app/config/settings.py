@@ -353,6 +353,7 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     'core.middleware.FreeIPAUnavailableMiddleware',
     'core.middleware.ApiJsonErrorMiddleware',
+    'core.middleware.PasswordGuessReservationMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'core.middleware.ContentSecurityPolicyMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',
@@ -631,11 +632,13 @@ AUTH_RATE_LIMIT_CLIENT_FAILURE_WINDOW_SECONDS = _env_int(
     "AUTH_RATE_LIMIT_CLIENT_FAILURE_WINDOW_SECONDS",
     default=15 * 60,
 )
-# Failed password checks per account from all clients together. FreeIPA's global password policy
-# (the only one in production) locks an account for 600 s at krbPwdMaxFailure=6 failures, and counts
-# them until krbPwdFailureCountInterval=60 s pass without another failure. So the limit is
-# krbPwdMaxFailure - 1, and once spent the account is refused for one full interval, which lets
-# FreeIPA's own count reset before another guess is forwarded. Keep both in step with `ipa pwpolicy-show`.
+# Password checks per account from all clients together. Each is charged before it is sent to
+# FreeIPA and refunded unless the password was wrong, so checks in flight together cannot overshoot.
+# FreeIPA's global password policy (the only one in production) locks an account for 600 s at
+# krbPwdMaxFailure=6 failures, and counts them until krbPwdFailureCountInterval=60 s pass without
+# another failure. So the limit is krbPwdMaxFailure - 1, and once spent the account is refused for
+# one full interval, which lets FreeIPA's own count reset before another guess is forwarded.
+# Keep both in step with `ipa pwpolicy-show`.
 AUTH_RATE_LIMIT_ACCOUNT_FAILURE_LIMIT = _env_int("AUTH_RATE_LIMIT_ACCOUNT_FAILURE_LIMIT", default=5)
 AUTH_RATE_LIMIT_ACCOUNT_FAILURE_WINDOW_SECONDS = _env_int(
     "AUTH_RATE_LIMIT_ACCOUNT_FAILURE_WINDOW_SECONDS",

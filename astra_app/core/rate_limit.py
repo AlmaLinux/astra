@@ -4,6 +4,7 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.db import connection
+from django.db.models import F
 from django.http import HttpRequest
 from django.utils import timezone
 
@@ -90,6 +91,18 @@ def allow_request(
     if limit <= 0 or window_seconds <= 0:
         return True
 
+    return count_request(scope=scope, key_parts=key_parts, window_seconds=window_seconds) <= limit
+
+
+def refund_request(*, scope: str, key_parts: list[str]) -> None:
+    """Take back one hit from the live window, for a charge that turned out not to be needed."""
+    RateLimitCounter.objects.filter(
+        key=_rate_limit_cache_key(scope, key_parts), window_ends__gt=timezone.now(), count__gt=0
+    ).update(count=F("count") - 1)
+
+
+def count_request(*, scope: str, key_parts: list[str], window_seconds: int) -> int:
+    """Add one hit to the fixed window and return the window's hit count including this one."""
     now = timezone.now()
     with connection.cursor() as cursor:
         cursor.execute(
@@ -104,7 +117,7 @@ def allow_request(
             [_rate_limit_cache_key(scope, key_parts), now + timedelta(seconds=window_seconds), now, now],
         )
         (count,) = cursor.fetchone()
-    return count <= limit
+    return count
 
 
 def is_claimed(key: str) -> bool:

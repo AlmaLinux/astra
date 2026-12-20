@@ -18,6 +18,7 @@ from django.utils.deprecation import MiddlewareMixin
 from django.utils.functional import SimpleLazyObject
 
 from config.logging_context import RequestLogContext, reset_request_log_context, set_request_log_context
+from core.auth_throttle import release_password_guess_reservations
 from core.freeipa.auth_backend import (
     SESSION_CREDENTIAL_FINGERPRINT_KEY,
     SESSION_USERNAME_KEY,
@@ -31,7 +32,7 @@ from core.freeipa.client import (
 )
 from core.freeipa.user import DegradedFreeIPAUser, FreeIPAUser
 from core.freeipa.utils import invalidate_user_cache
-from core.logging_extras import exception_log_fields, redact_url_secrets
+from core.logging_extras import current_exception_log_fields, exception_log_fields, redact_url_secrets
 from core.rate_limit import request_client_ip
 from core.text import normalize_str
 from core.views_utils import get_username, json_error, try_get_username_from_user
@@ -246,6 +247,30 @@ class FreeIPAServiceClientReuseMiddleware:
         finally:
             if not settings.FREEIPA_SERVICE_CLIENT_REUSE_ACROSS_REQUESTS:
                 clear_freeipa_service_client_cache()
+
+
+class PasswordGuessReservationMiddleware:
+    """Refund the password-guess budget charged before a FreeIPA check that was not a wrong password.
+
+    The budgets are charged up front so parallel checks cannot overshoot them (see
+    `password_guess_rate_limit_error`); a success, an expired password or an outage must not keep
+    the charge, and a view has too many exits to refund at each.
+    """
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        try:
+            return self.get_response(request)
+        finally:
+            try:
+                release_password_guess_reservations(request)
+            except Exception:
+                # A charge left in place only makes the budget stricter; the response must still go out.
+                logger.exception(
+                    "Could not refund password-guess reservations", extra=current_exception_log_fields()
+                )
 
 
 class SentryRequestContextMiddleware:

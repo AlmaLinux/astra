@@ -2,15 +2,15 @@ from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from django.conf import settings
 from django.http import HttpResponse
-from django.test import Client, RequestFactory, TestCase
+from django.test import Client, TestCase
 from django.test.utils import override_settings
 from django.urls import reverse
 from django.utils import timezone
 from python_freeipa import exceptions
 
 from core.auth_throttle import device_cookie_name, set_device_cookie
-from core.forms_auth import FreeIPAAuthenticationForm
 from core.freeipa.user import FreeIPAUser
 from core.tests.utils_test_data import patch_freeipa_users
 
@@ -72,6 +72,38 @@ class PasswordGuessBudgetTests(TestCase):
         self.assertEqual(statuses, [200, 200, 200, 429, 429])
         self.assertEqual(freeipa_login.call_count, 3)
 
+    def test_guesses_in_flight_together_cannot_exceed_the_account_budget(self) -> None:
+        # Each FreeIPA check starts the next client's login while it is still unanswered, so every
+        # later request sees only what was charged before the first answer came back.
+        attempts: list[int] = []
+
+        def slow_wrong_password(*args: object, **kwargs: object) -> None:
+            attempts.append(len(attempts))
+            if len(attempts) < 6:
+                self._login("alice", ip=f"198.51.100.{len(attempts) + 1}")
+            raise exceptions.InvalidSessionPassword("bad", 401)
+
+        with patch("core.freeipa.auth_backend.get_freeipa_client", autospec=True, side_effect=slow_wrong_password):
+            self._login("alice", ip="198.51.100.1")
+
+        self.assertEqual(len(attempts), settings.AUTH_RATE_LIMIT_ACCOUNT_FAILURE_LIMIT)
+
+    @override_settings(FREEIPA_SERVICE_USER="bind-astra")
+    def test_the_service_account_is_never_sent_a_password(self) -> None:
+        with _wrong_password() as freeipa_login:
+            status = self._login("bind-astra")
+
+        self.assertEqual(status, 200)
+        freeipa_login.assert_not_called()
+
+    @override_settings(FREEIPA_SERVICE_USER="admin", DEBUG=True)
+    def test_the_dev_service_account_can_still_log_in_under_debug(self) -> None:
+        with _wrong_password() as freeipa_login:
+            status = self._login("admin")
+
+        self.assertEqual(status, 200)
+        freeipa_login.assert_called_once()
+
     def test_the_block_outlasts_the_failure_window_by_freeipas_interval(self) -> None:
         # FreeIPA's failure count only resets after a quiet interval, so a fixed window that merely
         # rolls over would let an attacker pace 3 guesses per window and still reach the lockout.
@@ -91,14 +123,14 @@ class PasswordGuessBudgetTests(TestCase):
         self.assertEqual((still_blocked, reopened), (429, 200))
 
     def test_successful_logins_do_not_consume_the_account_budget(self) -> None:
-        request = RequestFactory().post("/login/", REMOTE_ADDR="198.51.100.1")
-        user = SimpleNamespace(is_active=True)
-        with patch("django.contrib.auth.forms.authenticate", autospec=True, return_value=user):
-            for _ in range(5):
-                form = FreeIPAAuthenticationForm(
-                    request=request, data={"username": "alice", "password": "pw", "otp": ""}
-                )
-                self.assertTrue(form.is_valid())
+        user_data = {"uid": ["alice"], "krblastpwdchange": [_CURRENT_PASSWORD_CHANGE]}
+        with (
+            patch("core.freeipa.auth_backend.get_freeipa_client", autospec=True),
+            patch("core.freeipa.user.FreeIPAUser._fetch_full_user", autospec=True, return_value=user_data),
+            patch_freeipa_users(FreeIPAUser("alice", user_data)),
+        ):
+            statuses = [self._login("alice") for _ in range(5)]
+        self.assertEqual(statuses, [302] * 5)
 
         with _wrong_password() as freeipa_login:
             self.assertEqual(self._login("alice"), 200)

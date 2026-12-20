@@ -12,7 +12,15 @@ from django.http import HttpRequest, HttpResponse
 from core.freeipa.user import FreeIPAUser
 from core.logging_extras import current_exception_log_fields
 from core.password_reset import normalize_last_password_change
-from core.rate_limit import _rate_limit_cache_key, allow_request, claim_once, is_claimed, request_client_ip
+from core.rate_limit import (
+    _rate_limit_cache_key,
+    allow_request,
+    claim_once,
+    count_request,
+    is_claimed,
+    refund_request,
+    request_client_ip,
+)
 from core.text import normalize_str
 from core.tokens import make_device_token, read_device_token
 
@@ -38,7 +46,8 @@ def canonical_login_uid(identifier: object) -> str | None:
     FreeIPA accepts several spellings of one account (email addresses are resolved by us, but
     fullwidth characters, case and `user@REALM` principals reach it as typed), and every
     spelling would otherwise get its own throttle bucket. Anything with an `@` must be an
-    email of record: principals are never passed through.
+    email of record: principals are never passed through. The service account is no one's login:
+    typing its name would let anyone lock it in FreeIPA, which stops every service call.
     """
     value = unicodedata.normalize("NFKC", normalize_str(identifier)).lower()
     if "@" in value:
@@ -50,8 +59,13 @@ def canonical_login_uid(identifier: object) -> str | None:
             return None
         if user is None:
             return None
-        return normalize_str(user.username).lower() or None
-    return value if _FREEIPA_UID_RE.fullmatch(value) else None
+        value = normalize_str(user.username).lower()
+    if not _FREEIPA_UID_RE.fullmatch(value):
+        return None
+    # Not in DEBUG: there the service account is the dev VM's `admin`, which people log in as.
+    if not settings.DEBUG and value == normalize_str(settings.FREEIPA_SERVICE_USER).lower():
+        return None
+    return value
 
 
 def password_guess_rate_limit_error(
@@ -69,13 +83,16 @@ def password_guess_rate_limit_error(
 
     Three budgets apply: the client's failures across all usernames, the account's failures across
     all clients (waived for a valid device cookie, which has its own), and this client's attempts
-    at this account. Callers report wrong passwords with `record_password_failure`.
+    at this account. The account and device budgets are charged here, before the FreeIPA call, so
+    checks in flight together cannot overshoot them. The charge is kept when the caller reports a
+    wrong password with `record_password_failure` and refunded at the end of the request otherwise
+    (`PasswordGuessReservationMiddleware`).
     """
     client_error = client_budget_error(request, endpoint=endpoint, message=message)
     if client_error is not None:
         return client_error
 
-    if _account_blocked(request, uid):
+    if _account_blocked(request, uid) or not _reserve_guesses(request, uid):
         emit_rate_limit_denial_log(
             request,
             endpoint=endpoint,
@@ -96,6 +113,7 @@ def password_guess_rate_limit_error(
     ):
         return None
 
+    release_password_guess_reservations(request)
     emit_rate_limit_denial_log(
         request,
         endpoint=endpoint,
@@ -167,26 +185,36 @@ def _blocked_key(scope: str, key: str) -> str:
     return _rate_limit_cache_key(f"{scope}.blocked", [key])
 
 
-def _record_failure(scope: str, key: str, *, limit: int, window_seconds: int, alert_event: str) -> None:
-    """Count one failed guess; when it is the `limit`-th, block `key` for one more `window_seconds`.
+@dataclass(frozen=True)
+class _FailureBudget:
+    scope: str
+    key: str
+    limit: int
+    window_seconds: int
+    alert_event: str
 
-    The block starts at the tripping failure, not at the window's start. FreeIPA keeps counting
-    until a quiet interval passes, so a block that ended with the window would let guesses paced
-    just inside each window add up to its lockout anyway.
-    """
-    # allow_request admits `limit - 1` hits and refuses exactly the limit-th.
-    if allow_request(scope=scope, key_parts=[key], limit=limit - 1, window_seconds=window_seconds):
-        return
-    if claim_once(_blocked_key(scope, key), ttl_seconds=window_seconds):
-        logger.warning(
-            "Password-guess budget exhausted",
-            extra={"event": alert_event, "component": "auth", "subject_hash": _hash(key)},
-        )
+    def charge(self) -> int:
+        return count_request(scope=self.scope, key_parts=[self.key], window_seconds=self.window_seconds)
+
+    def refund(self) -> None:
+        refund_request(scope=self.scope, key_parts=[self.key])
+
+    def settle_failure(self, count: int) -> None:
+        """Record that the `count`-th charge was a wrong password; at the limit, block for one more window.
+
+        The block starts at the tripping failure, not at the window's start. FreeIPA keeps counting
+        until a quiet interval passes, so a block that ended with the window would let guesses paced
+        just inside each window add up to its lockout anyway.
+        """
+        if count >= self.limit and claim_once(_blocked_key(self.scope, self.key), ttl_seconds=self.window_seconds):
+            logger.warning(
+                "Password-guess budget exhausted",
+                extra={"event": self.alert_event, "component": "auth", "subject_hash": _hash(self.key)},
+            )
 
 
-def record_client_failure(request: HttpRequest) -> None:
-    """Charge the client's budget for a guess that never reached a password check (unknown identifier)."""
-    _record_failure(
+def _client_budget(request: HttpRequest) -> _FailureBudget:
+    return _FailureBudget(
         _CLIENT_SCOPE,
         request_client_ip(request),
         limit=settings.AUTH_RATE_LIMIT_CLIENT_FAILURE_LIMIT,
@@ -195,18 +223,84 @@ def record_client_failure(request: HttpRequest) -> None:
     )
 
 
-def record_password_failure(request: HttpRequest, uid: str) -> None:
-    """Count a wrong password for `uid` against the client, the account and, if any, the device."""
-    record_client_failure(request)
-    account_limits = {
-        "limit": settings.AUTH_RATE_LIMIT_ACCOUNT_FAILURE_LIMIT,
-        "window_seconds": settings.AUTH_RATE_LIMIT_ACCOUNT_FAILURE_WINDOW_SECONDS,
-        "alert_event": "astra.security.auth.account_budget_exhausted",
-    }
-    _record_failure(_ACCOUNT_SCOPE, uid, **account_limits)
+def _account_budgets(request: HttpRequest, uid: str) -> list[_FailureBudget]:
+    """The account's budget and, for a browser holding one of its device cookies, the device's."""
+    keys = [(_ACCOUNT_SCOPE, uid)]
     device = _device(request, uid)
     if device is not None:
-        _record_failure(_DEVICE_SCOPE, device.key, **account_limits)
+        keys.append((_DEVICE_SCOPE, device.key))
+    return [
+        _FailureBudget(
+            scope,
+            key,
+            limit=settings.AUTH_RATE_LIMIT_ACCOUNT_FAILURE_LIMIT,
+            window_seconds=settings.AUTH_RATE_LIMIT_ACCOUNT_FAILURE_WINDOW_SECONDS,
+            alert_event="astra.security.auth.account_budget_exhausted",
+        )
+        for scope, key in keys
+    ]
+
+
+def record_client_failure(request: HttpRequest) -> None:
+    """Charge the client's budget for a guess that never reached a password check (unknown identifier)."""
+    budget = _client_budget(request)
+    budget.settle_failure(budget.charge())
+
+
+@dataclass(frozen=True)
+class _Reservation:
+    budget: _FailureBudget
+    count: int
+
+
+def _reservations(request: HttpRequest) -> list[_Reservation]:
+    # Request-scoped: they must be settled or refunded before the response is sent.
+    return vars(request).setdefault("_password_guess_reservations", [])
+
+
+def _reserve_guesses(request: HttpRequest, uid: str) -> bool:
+    """Charge the account and device budgets for one password check about to be sent to FreeIPA.
+
+    Returns False, holding nothing, when a budget is already spent by checks in flight. An account
+    whose block marker is set is not charged: only a valid device cookie got this far, and it
+    spends the device budget alone.
+    """
+    budgets = _account_budgets(request, uid)
+    if is_claimed(_blocked_key(_ACCOUNT_SCOPE, uid)):
+        budgets = budgets[1:]
+    reservations = _reservations(request)
+    for budget in budgets:
+        count = budget.charge()
+        if count > budget.limit:
+            budget.refund()
+            release_password_guess_reservations(request)
+            return False
+        reservations.append(_Reservation(budget, count))
+    return True
+
+
+def release_password_guess_reservations(request: HttpRequest) -> None:
+    """Refund the charges `password_guess_rate_limit_error` took that no wrong password settled."""
+    reservations = _reservations(request)
+    while reservations:
+        reservations.pop().budget.refund()
+
+
+def record_password_failure(request: HttpRequest, uid: str) -> None:
+    """Count a wrong password for `uid` against the client, the account and, if any, the device.
+
+    Settles the charges taken before the check; a budget that was not charged then (a caller
+    that does not pre-check) is charged now.
+    """
+    record_client_failure(request)
+    reservations = _reservations(request)
+    for budget in _account_budgets(request, uid):
+        reservation = next((r for r in reservations if r.budget == budget), None)
+        if reservation is None:
+            budget.settle_failure(budget.charge())
+        else:
+            reservations.remove(reservation)
+            budget.settle_failure(reservation.count)
 
 
 @dataclass(frozen=True)
