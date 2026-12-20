@@ -493,7 +493,8 @@ The first release with Algorithm 2.0 also needs a one-time step for the two elec
 `rollback-prod.sh` only swaps the image; it never touches the schema. Each deploy that changes the image
 saves the applied migrations to `/etc/astra/last_app_migrations`. Before rolling back, the script lists
 the migrations applied since then and stops unless you pass `--force` (it also stops when no snapshot
-exists, as on a host whose last deploy predates the snapshot). If the list is empty the old code runs on
+exists, as on a host whose last deploy predates the snapshot, or when the migrations cannot be listed,
+for example with the database down). `--force` skips the check entirely. If the list is empty the old code runs on
 the same schema and the rollback needs no flag.
 
 When migrations are listed, the old code may fail or corrupt data on the newer schema. Either:

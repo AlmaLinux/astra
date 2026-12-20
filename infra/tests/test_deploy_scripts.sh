@@ -44,6 +44,7 @@ case "$1 $2" in
   "pull "*) ;;
   "run "*)
     if [[ "$*" == *showmigrations* ]]; then
+      [[ -f "$STUB_STATE/showmigrations_rc" ]] && exit "$(cat "$STUB_STATE/showmigrations_rc")"
       cat "$STUB_STATE/migrations_applied"
     elif [[ "$*" == *migrate.sh* ]]; then
       exit "$(cat "$STUB_STATE/migrate_rc" 2>/dev/null || echo 0)"
@@ -131,6 +132,18 @@ echo "# rollback without a migration snapshot needs --force"
 reset
 echo "ghcr.io/example/astra@sha256:zzz" > "$etc/last_app_image"
 "$files_dir/rollback-prod.sh" >/dev/null 2>&1 && fail "rollback without a snapshot succeeded without --force"
+
+echo "# rollback when the schema check cannot run"
+reset
+echo "ghcr.io/example/astra@sha256:zzz" > "$etc/last_app_image"
+printf 'core.0001_initial\ncore.0002_more\n' > "$etc/last_app_migrations"
+echo 1 > "$stub_state/showmigrations_rc"
+"$files_dir/rollback-prod.sh" >/dev/null 2>&1 && fail "rollback succeeded although showmigrations failed"
+expect_eq "image unchanged after a failed schema check" "$(file_value app-image.env)" "<missing>"
+: > "$stub_state/podman.log"
+"$files_dir/rollback-prod.sh" --force >/dev/null 2>&1 || fail "forced rollback exited non-zero with the database down"
+expect_eq "forced rollback image" "$(file_value app-image.env)" "APP_IMAGE=ghcr.io/example/astra@sha256:zzz"
+grep -q showmigrations "$stub_state/podman.log" && fail "--force still ran showmigrations"
 
 echo "# deploy by digest"
 reset
