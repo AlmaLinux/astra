@@ -134,7 +134,7 @@ class STVTallyTests(TestCase):
 
         self.assertTrue(elim_round["count_complete"])
         self.assertEqual(len(elim_round["elected_to_fill_remaining_seats"]), 1)
-        self.assertIn("fit in the seats that can still be filled", elim_round["audit_text"])
+        self.assertIn("exactly fills the remaining seat", elim_round["audit_text"])
 
     def test_meek_fill_remaining_seats_explains_rule_election(self) -> None:
         from core.elections_meek import tally_meek
@@ -162,7 +162,7 @@ class STVTallyTests(TestCase):
 
         self.assertTrue(r["count_complete"])
         self.assertTrue(r["elected_to_fill_remaining_seats"])
-        self.assertIn("fit in the seats that can still be filled", r["audit_text"])
+        self.assertIn("so no further transfer could change the result", r["audit_text"])
 
     def test_two_seats_simple_elimination(self) -> None:
         from core.elections_meek import tally_meek
@@ -752,3 +752,149 @@ class MeekTieBreakEndToEndTests(TestCase):
         (tie,) = [tb for r in result["rounds"] for tb in r["tie_breaks"]]
         self.assertEqual(tie["candidate_ids"], [1, 2])
         self.assertEqual(tie["selected"], 1)
+
+
+class MeekCommentaryTests(TestCase):
+    """The per-iteration prose says why each step happened, in the order it happened."""
+
+    SAMPLE = (
+        2,
+        [
+            (5, ["alice", "bob"]),
+            (2, ["bob", "alice"]),
+            (3, ["carol", "dave"]),
+            (2, ["dave", "carol"]),
+            (1, ["bob", "carol"]),
+        ],
+    )
+
+    def _count(
+        self,
+        seats: int,
+        ballots: list[tuple[int, list[str]]],
+        names: str | None = None,
+        **options: object,
+    ) -> list[dict[str, object]]:
+        from core.elections_meek import tally_meek
+
+        order = names.split() if names else list(dict.fromkeys(name for _w, ranking in ballots for name in ranking))
+        ids = {name: index for index, name in enumerate(order, start=1)}
+        candidates = [
+            {"id": ids[name], "name": name, "tiebreak_uuid": f"00000000-0000-0000-0000-{ids[name]:012d}"}
+            for name in order
+        ]
+        ballot_rows = [{"weight": weight, "ranking": [ids[name] for name in ranking]} for weight, ranking in ballots]
+        return tally_meek(ballots=ballot_rows, candidates=candidates, seats=seats, **options)["rounds"]
+
+    def _all_texts(self) -> list[str]:
+        scenarios = [
+            self.SAMPLE,
+            (2, [(4, ["ann", "ben"]), (3, ["ben", "ann"]), (3, ["cy", "ben"]), (2, ["di", "cy"])]),
+            (3, [(6, ["a", "b"]), (3, ["b"]), (2, ["c"]), (1, ["d", "c"])]),
+            (2, [(10, ["a"]), (4, ["b"]), (3, ["c"]), (2, ["d"]), (1, [])]),
+            (2, [(4, ["a", "b"]), (2, ["c"])]),
+            (3, [(3, ["a"]), (1, ["b"])]),
+        ]
+        return [r["audit_text"] for seats, ballots in scenarios for r in self._count(seats, ballots)]
+
+    def test_the_sample_count_explains_the_quota_the_transfer_and_where_the_votes_went(self) -> None:
+        r1, r2, r3, r4 = (r["audit_text"] for r in self._count(*self.SAMPLE))
+
+        self.assertIn("divided by 3 (one more than the 2 seats to fill)", r1)
+        self.assertIn("no more than 2 can reach it", r1)
+        self.assertIn("Candidate alice reached the quota (4.333333334) with 5.000000000 votes and was elected.", r1)
+        self.assertIn("1 of 2 seats is now filled", r1)
+        self.assertIn("(the surplus: 0.666666666 for alice)", r1)
+        self.assertIn("Nothing has changed since the election in the previous iteration, so the votes are the same.", r2)
+        self.assertIn("the transfer of surplus continues in the next iteration", r2)
+        self.assertIn("(now alice 0.866666667)", r3)
+        self.assertIn("Votes gained: bob +0.666666665.", r3)
+        self.assertLess(r3.index("the transfer of surplus is finished"), r3.index("was defeated"))
+        self.assertIn("Candidate dave had the lowest vote (2.000000000) and was defeated.", r3)
+        self.assertIn("Votes gained: carol +2.000000000.", r4)
+        self.assertIn("2 of 2 seats are now filled", r4)
+        self.assertIn("so the remaining candidate, bob, was defeated", r4)
+        self.assertIn("The count is complete: 2 of 2 seats are filled.", r4)
+
+    def test_only_the_first_record_explains_the_quota(self) -> None:
+        texts = [r["audit_text"] for r in self._count(*self.SAMPLE)]
+
+        self.assertEqual(["smallest number" in text for text in texts], [True, False, False, False])
+
+    def test_summary_lines_name_what_each_iteration_did(self) -> None:
+        summaries = [r["summary_text"] for r in self._count(*self.SAMPLE)]
+
+        self.assertEqual(
+            summaries,
+            [
+                "Iteration 1 (stage 1): elected alice.",
+                "Iteration 2 (stage 2): transferring surplus, 0.666666666 still to move.",
+                "Iteration 3 (stage 2): defeated dave.",
+                "Iteration 4 (stage 3): elected carol; defeated bob; count complete.",
+            ],
+        )
+
+    def test_a_count_with_no_early_winner_says_there_is_no_surplus_and_how_the_quota_moved(self) -> None:
+        rounds = self._count(2, [(4, ["ann", "ben"]), (3, ["ben", "ann"]), (3, ["cy", "ben"]), (2, ["di", "cy"])])
+        texts = [r["audit_text"] for r in rounds]
+
+        self.assertIn("no one is elected yet, so there is no surplus to transfer", texts[0])
+        self.assertIn("Candidate di had the lowest vote", texts[0])
+        self.assertIn("the quota is now 3.866666668 (it was 4.000000001)", texts[3])
+        self.assertIn("0.399999998 votes had no next choice and left the count", texts[3])
+
+    def test_a_later_election_does_not_repeat_the_general_explanation_of_surplus(self) -> None:
+        rounds = self._count(3, [(6, ["a", "b"]), (3, ["b"]), (2, ["c"]), (1, ["d", "c"])])
+
+        later = [r["audit_text"] for r in rounds if r["elected"] and r["stage"] > 1 and not r["count_complete"]]
+        self.assertTrue(later)
+        self.assertIn("as before", later[0])
+        self.assertNotIn("An elected candidate needs only the quota", later[0])
+
+    def test_ballots_that_rank_nobody_are_reported_as_taking_no_part(self) -> None:
+        rounds = self._count(2, [(10, ["a"]), (4, ["b"]), (3, ["c"]), (2, ["d"]), (1, [])])
+
+        self.assertIn("1.000000000 are on ballots that rank no candidate", rounds[0]["audit_text"])
+
+    def test_an_exact_fill_is_explained_and_the_closing_defeat_moves_no_votes(self) -> None:
+        rounds = self._count(2, [(4, ["a", "b"]), (2, ["c"])])
+
+        last = rounds[-1]["audit_text"]
+        self.assertIn("exactly fills the remaining seat", last)
+        self.assertNotIn("move to the next choice", last)
+
+    def test_too_few_candidates_need_no_transfer_and_leave_the_seat_vacant(self) -> None:
+        (record,) = self._count(3, [(3, ["a"]), (1, ["b"])])
+
+        text = record["audit_text"]
+        self.assertIn("No votes need to be transferred in this count", text)
+        self.assertIn("Only 2 candidates are left for the 3 seats still open", text)
+        self.assertIn("1 seat remains vacant", text)
+
+    def test_a_group_limit_is_named_in_the_text_and_the_summary(self) -> None:
+        rounds = self._count(
+            2,
+            [(3, ["a", "b", "c"]), (3, ["b", "a", "c"])],
+            exclusion_groups=[{"public_id": "g", "name": "Incompatibles", "max_elected": 1, "candidate_ids": [1, 2]}],
+        )
+
+        forced = next(r for r in rounds if r["forced_exclusions"])
+        self.assertIn("limits how many of its candidates can be elected", forced["audit_text"])
+        self.assertRegex(forced["summary_text"], r"removed [ab] \(group limit\)")
+
+    def test_an_iteration_limit_says_how_much_surplus_was_still_to_move(self) -> None:
+        ballots = [(w, [f"c{n}" for n in ranking]) for w, ranking in MeekStoppingRuleAndQuotaTests.NON_CONVERGING_BALLOTS]
+        rounds = self._count(
+            6, ballots, names=" ".join(f"c{n}" for n in range(1, 13)), max_iterations=3
+        )
+
+        limited = next(r for r in rounds if r["status"] == "iteration_limit")
+        self.assertIn(f"while {limited['total_surplus']} votes of surplus were still to move", limited["audit_text"])
+
+    def test_no_paragraph_starts_in_lower_case_and_no_text_prints_none_or_an_exponent(self) -> None:
+        for text in self._all_texts():
+            for paragraph in text.strip().split("\n\n"):
+                self.assertFalse(paragraph[0].islower(), paragraph)
+            self.assertNotIn("E-", text)
+            self.assertNotIn("none", text)
+            self.assertNotIn("keep factor", text.lower())

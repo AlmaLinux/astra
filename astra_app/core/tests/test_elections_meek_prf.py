@@ -389,7 +389,7 @@ class WorkedExampleTests(SimpleTestCase):
             limited[0]["narrow_decisions"],
             [{"kind": "defeat_at_iteration_limit", "candidate_id": 16, "surplus": "0.161399154"}],
         )
-        self.assertIn("0.161399154 of a vote was still to move", limited[0]["audit_text"])
+        self.assertIn("0.161399154 votes of surplus were still to move", limited[0]["audit_text"])
         # Only rounds the limit ended carry it.
         self.assertFalse(
             [r for r in result["rounds"] if r not in limited and r["status"] != "iteration_limit"

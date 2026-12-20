@@ -8,6 +8,7 @@ docs/runbooks/meek-stv-elections.md section 7. All arithmetic is in integers: un
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from itertools import pairwise
 
 # Deviation 3 from the PRF rule: if this iteration of a round would still continue, the round ends as if
 # the surplus had stopped falling, and the record says so. A failed tally can never be retried to a
@@ -99,40 +100,9 @@ def _format_list(items: Iterable[str], joiner: str = "and") -> str:
     return ", ".join(items_list[:-1]) + f", {joiner} {items_list[-1]}"
 
 
-def _format_candidate_list(
-    candidate_ids: Iterable[int],
-    *,
-    candidate_name_by_id: Mapping[int, str],
-) -> str:
-    named: list[str] = []
-    unnamed_count = 0
-    for cid in candidate_ids:
-        name = candidate_name_by_id.get(cid, "").strip()
-        if name:
-            named.append(name)
-        else:
-            unnamed_count += 1
-
-    if not named and unnamed_count == 0:
-        return "none"
-
-    items = list(named)
-    if unnamed_count == 1:
-        items.append("an unnamed candidate")
-    elif unnamed_count > 1:
-        items.append(f"{unnamed_count} unnamed candidates")
-
-    return _format_list(items, joiner="and")
-
-
-def _plural_s(n: int) -> str:
-    """Return 's' for plural counts, empty string for singular."""
-    return "" if n == 1 else "s"
-
-
-def _was_were(n: int) -> str:
-    """Return 'was' or 'were' matching the count."""
-    return "was" if n == 1 else "were"
+def _units(amount: object) -> int:
+    """A published 9-decimal string as units of 10^-9 of a vote (the inverse of `_fmt`)."""
+    return int(str(amount).replace(".", ""))
 
 
 def _int_list(value: object) -> list[int]:
@@ -142,155 +112,266 @@ def _int_list(value: object) -> list[int]:
 def generate_meek_round_explanations(
     round_data: Mapping[str, object],
     *,
+    previous: Mapping[str, object] | None,
     candidate_name_by_id: Mapping[int, str] | None = None,
 ) -> dict[str, str]:
     """Public-facing prose for one iteration record (non-normative, deterministic, numbers as published).
+
+    `previous` is the record before this one: what changed since then is the cause of this record's votes.
+    Only published count fields are read. The paragraphs follow the order in which the events of one
+    iteration happened (runbook 7c): how the votes came about, elections at the quota, then either the
+    transfer of surplus going on or the defeat of the lowest candidate, then step C and the end.
 
     Returns `audit_text` (structured prose for public release) and `summary_text` (one line).
     """
     names = candidate_name_by_id or {}
 
     def who(ids: Iterable[int]) -> str:
-        return _format_candidate_list(ids, candidate_name_by_id=names)
+        return _format_list([names.get(cid) or f"#{cid}" for cid in ids])
 
-    iteration = int(round_data["iteration"])
-    stage = int(round_data["stage"])
-    status = str(round_data["status"])
+    def candidate(ids: Iterable[int]) -> str:
+        ids = list(ids)
+        return f"Candidate{'' if len(ids) == 1 else 's'} {who(ids)}"
+
+    def count_of(count: int, noun: str) -> str:
+        return f"{count} {noun}{'' if count == 1 else 's'}"
+
+    def was(count: int) -> str:
+        return "was" if count == 1 else "were"
+
+    votes: Mapping[str, str] = round_data["retained_totals"]
     quota = str(round_data["quota"])
     surplus = str(round_data["total_surplus"])
-    votes_obj = round_data["retained_totals"]
-    votes: Mapping[str, str] = votes_obj if isinstance(votes_obj, dict) else {}
+    status = str(round_data["status"])
+    seats = int(round_data["seats"])
     elected = _int_list(round_data["elected"])
     fill = _int_list(round_data["elected_to_fill_remaining_seats"])
-    defeated_remaining = _int_list(round_data["defeated_remaining"])
-    quota_reached = _int_list(round_data["quota_reached"])
-    over_seats = _int_list(round_data["winners_over_seats"])
-    protected = _int_list(round_data["elimination_protected"])
-    eliminated = round_data["eliminated"]
-    forced_exclusions = [x for x in round_data["forced_exclusions"] if isinstance(x, Mapping)]
-    tie_breaks = [x for x in round_data["tie_breaks"] if isinstance(x, Mapping)]
-    narrow = [x for x in round_data["narrow_decisions"] if isinstance(x, Mapping)]
-    seats = int(round_data["seats"])
-    elected_total = int(round_data["elected_total"])
-    count_complete = bool(round_data["count_complete"])
-    eligible = _int_list(round_data["eligible_candidates"])
-
     by_quota = [cid for cid in elected if cid not in fill]
+    defeated_remaining = _int_list(round_data["defeated_remaining"])
+    protected = _int_list(round_data["elimination_protected"])
+    over_seats = _int_list(round_data["winners_over_seats"])
+    quota_reached = _int_list(round_data["quota_reached"])
+    eliminated = round_data["eliminated"]
+    ties = [x for x in round_data["tie_breaks"] if isinstance(x, Mapping)]
+    narrow = [x for x in round_data["narrow_decisions"] if isinstance(x, Mapping)]
+    forced = [x for x in round_data["forced_exclusions"] if isinstance(x, Mapping)]
+    count_complete = bool(round_data["count_complete"])
+    elected_total = int(round_data["elected_total"])
+    # Seats filled once this iteration's quota elections are done, before step C.
+    filled = elected_total - len(fill)
+    open_seats = seats - filled
+
     parts: list[str] = []
 
-    for tie in tie_breaks:
-        tied = _int_list(tie["candidate_ids"])
-        if tie["type"] == "elimination":
-            parts.append(
-                f"Candidates {who(tied)} were tied for defeat: their votes were within the remaining surplus "
-                f"({tie['surplus']}) of the lowest vote ({tie['lowest_vote']}). The tie was settled by the lot drawn "
-                f"when the election started: {who([int(tie['selected'])])}, with the lowest identifier, was defeated."
+    # 1. How this iteration's votes came about.
+    if int(round_data["stage"]) == 0:
+        parts.append("No votes need to be transferred in this count. The votes shown are each ballot's first choice.")
+    elif previous is None:
+        text = f"Every ballot counts in full for its first choice, which puts {round_data['votes_total']} votes in the count."
+        if _units(round_data["non_transferable"]) > 0:
+            text += f" Another {round_data['non_transferable']} are on ballots that rank no candidate and take no part."
+        text += (
+            f" The quota is {quota}: the smallest number, to nine decimal places, above the votes in the count "
+            f"divided by {seats + 1} (one more than the {count_of(seats, 'seat')} to fill). A candidate who reaches "
+            f"the quota is elected, and no more than {seats} can reach it."
+        )
+        parts.append(text)
+    else:
+        previous_votes: Mapping[str, str] = previous["retained_totals"]
+        removed = [int(fx["candidate_id"]) for fx in previous["forced_exclusions"]]
+        if previous["eliminated"] is not None:
+            removed.append(int(previous["eliminated"]))
+        gains = sorted(
+            ((_units(votes[cid]) - _units(previous_votes[cid]), int(cid)) for cid in votes),
+            key=lambda gain: (-gain[0], names.get(gain[1], ""), gain[1]),
+        )
+        gains = [(amount, cid) for amount, cid in gains if amount > 0]
+        left = _units(round_data["non_transferable"]) - _units(previous["non_transferable"])
+        sentences: list[str] = []
+        if removed:
+            moved = "so the votes held there moved to the next choice on each ballot" if gains or left > 0 else "which moved no votes"
+            sentences.append(f"{candidate(removed)} {was(len(removed))} out of the count, {moved}.")
+        elif previous["status"] == "iterate":
+            factors: Mapping[str, str] = round_data["retention_factors"]
+            previous_factors: Mapping[str, str] = previous["retention_factors"]
+            now = _format_list(f"{who([int(cid)])} {factor}" for cid, factor in factors.items() if factor != previous_factors[cid])
+            sentences.append(
+                f"To pass on surplus, the retention factors of the elected candidates were adjusted (now {now}) "
+                "and the votes were counted again."
             )
         else:
-            parts.append(
-                f"Candidates {who(tied)} had exactly equal votes, and not all of them could be elected. The lot drawn "
-                f"when the election started decides: the highest identifier is elected first, so the order was "
-                f"{who(_int_list(tie['ordered']))}."
+            sentences.append("Nothing has changed since the election in the previous iteration, so the votes are the same.")
+        if gains:
+            sentences.append(f"Votes gained: {_format_list(f'{who([cid])} +{_fmt(amount)}' for amount, cid in gains)}.")
+        if left > 0:
+            sentences.append(f"{_fmt(left)} votes had no next choice and left the count.")
+        if quota != previous["quota"]:
+            sentences.append(
+                f"With {round_data['votes_total']} votes in the count, the quota is now {quota} (it was {previous['quota']})."
             )
+        parts.append(" ".join(sentences))
 
-    for cid in by_quota:
-        parts.append(f"{who([cid])} reached the quota ({quota}) with {votes[str(cid)]} votes and was elected.")
-    if over_seats:
-        parts.append(f"{who(over_seats)} also reached the quota, but all seats were already filled, so they were not elected.")
-
-    doomed_by_group: dict[str, list[Mapping[str, object]]] = {}
-    for fx in forced_exclusions:
-        doomed_by_group.setdefault(str(fx.get("group_name") or fx.get("group_public_id") or ""), []).append(fx)
-    for group_name, events in doomed_by_group.items():
-        ids = [int(fx["candidate_id"]) for fx in events]
-        trigger = who([int(events[0]["triggered_by"])])
-        text = (
-            f"Because {trigger} was elected, the exclusion group \"{group_name}\" reached its maximum, so "
-            f"{who(ids)} could not be elected and {_was_were(len(ids))} removed from the count."
+    # 2. Elections at the quota.
+    for tie in ties:
+        if tie["type"] == "election_order":
+            parts.append(
+                f"{candidate(_int_list(tie['candidate_ids']))} had exactly equal votes, and not all of them could be "
+                "elected. The lot drawn when the election started decides: the highest identifier is elected first, "
+                f"so the order was {who(_int_list(tie['ordered']))}."
+            )
+    if by_quota:
+        sentences = [
+            f"{candidate([cid])} reached the quota ({quota}) with {votes[str(cid)]} votes and was elected."
+            for cid in by_quota
+        ]
+        sentences.append(f"{filled} of {count_of(seats, 'seat')} {'is' if filled == 1 else 'are'} now filled.")
+        if not count_complete:
+            excess = _format_list(f"{_fmt(_units(votes[str(cid)]) - _units(quota))} for {who([cid])}" for cid in by_quota)
+            if filled == len(by_quota):
+                sentences.append(
+                    f"An elected candidate needs only the quota, so the votes above it (the surplus: {excess}) go to "
+                    "the voters' next choices. This happens over the following iterations: an elected candidate keeps "
+                    "only a share of every vote received (the retention factor, adjusted at each step), and the rest "
+                    "of each vote moves to the next choice on its ballot, until practically no surplus is left."
+                )
+            else:
+                sentences.append(
+                    f"The surplus ({excess}) goes to the voters' next choices over the following iterations, as before."
+                )
+        sentences.extend(
+            f"{candidate([int(d['candidate_id'])])} was elected {d['margin']} of a vote above the quota, smaller than "
+            "a millionth; at this size, rounding in the ninth decimal place can decide."
+            for d in narrow
+            if d["kind"] == "election"
         )
-        reached = [cid for cid in ids if cid in quota_reached]
-        if reached:
-            text += f" {who(reached)} had reached the quota; this is rule-based and not a vote comparison."
+        parts.append(" ".join(sentences))
+    if over_seats:
+        parts.append(
+            f"{candidate(over_seats)} also reached the quota, but all seats were already filled, so "
+            f"{'this candidate was' if len(over_seats) == 1 else 'they were'} not elected."
+        )
+    forced_by_group: dict[str, list[Mapping[str, object]]] = {}
+    for fx in forced:
+        forced_by_group.setdefault(str(fx.get("group_name") or fx.get("group_public_id") or ""), []).append(fx)
+    for group_name, events in forced_by_group.items():
+        ids = [int(fx["candidate_id"]) for fx in events]
+        text = (
+            f"The exclusion group \"{group_name}\" limits how many of its candidates can be elected, and the "
+            f"election of {who([int(events[0]['triggered_by'])])} reached that limit. {candidate(ids)} "
+            f"{'is' if len(ids) == 1 else 'are'} in the same group, so {who(ids)} could not be elected and "
+            f"{was(len(ids))} removed from the count."
+        )
+        if reached := [cid for cid in ids if cid in quota_reached]:
+            text += f" {candidate(reached)} had also reached the quota: the removal is rule-based and not a vote comparison."
         parts.append(text)
 
-    if eliminated is not None:
-        cid = int(eliminated)
-        settled_by_lot = any(tie["type"] == "elimination" and tie["selected"] == cid for tie in tie_breaks)
-        if not settled_by_lot:
-            # A guarded candidate may hold fewer votes, so "lowest" is only true among the rest.
-            among = " among the candidates who could be defeated" if protected else ""
-            parts.append(
-                f"{who([cid])} had the lowest vote ({votes[str(cid)]}){among} and was defeated. "
-                "Their votes move to the voters' next choices."
+    # 3. Nobody was elected: the transfer of surplus goes on, or the lowest candidate is defeated.
+    no_one = "No candidate" if filled == 0 else "No further candidate"
+    if status == "iterate":
+        parts.append(
+            f"{no_one} reached the quota ({quota}). The elected candidates still hold {surplus} votes above the quota "
+            "between them, so the transfer of surplus continues in the next iteration."
+        )
+    elif eliminated is not None:
+        loser = int(eliminated)
+        if status == "omega" and filled == 0:
+            settled = f"No candidate reached the quota ({quota}), and no one is elected yet, so there is no surplus to transfer."
+        elif status == "omega":
+            settled = (
+                f"{no_one} reached the quota ({quota}), and the elected candidates hold only {surplus} votes above "
+                "it between them. That is less than 0.000001, so the transfer of surplus is finished."
             )
-        if protected:
-            parts.append(
-                f"{who(protected)} had no more votes but could not be defeated: without "
-                "them the remaining candidates could not fill the seats the exclusion group limits allow."
-            )
-    for decision in narrow:
-        if decision["kind"] == "defeat_at_iteration_limit":
-            parts.append(
-                f"{who([int(decision['candidate_id'])])} was defeated although {decision['surplus']} of a vote was "
-                "still to move: the iteration limit ended the round before the count settled, and candidates "
-                "within that distance of the lowest vote were treated as tied."
-            )
-        elif decision["kind"] == "defeat":
-            parts.append(
-                f"The difference to {who([int(decision['next_candidate_id'])])} was {decision['margin']} of a vote, smaller "
-                "than a millionth; at this size, rounding in the ninth decimal place can decide."
+        elif status == "stable":
+            settled = (
+                f"{no_one} reached the quota ({quota}), and the surplus the elected candidates hold ({surplus}) "
+                "did not shrink in this iteration, so the transfer of surplus is finished."
             )
         else:
-            parts.append(
-                f"{who([int(decision['candidate_id'])])} was elected {decision['margin']} of a vote above the quota, "
-                "smaller than a millionth; at this size, rounding in the ninth decimal place can decide."
+            settled = (
+                f"{no_one} reached the quota ({quota}). The iteration limit was reached while {surplus} votes of "
+                "surplus were still to move, so this stage of the count was ended with the current retention "
+                "factors, and candidates within that distance of the lowest vote were treated as tied."
             )
-
-    status_text = {
-        "iterate": f"Keep factors were adjusted; the surplus still to move is {surplus}.",
-        "stable": "The surplus stopped shrinking.",
-        "omega": "The surplus fell below 0.000001.",
-        "iteration_limit": (
-            "The iteration limit was reached before the surplus stopped shrinking, so this round of the "
-            "count was ended with the current keep factors."
-        ),
-    }.get(status)
-    if status_text:
-        parts.append(status_text)
-
-    closing: list[str] = []
-    if fill:
-        closing.append(
-            f"The remaining candidates fit in the seats that can still be filled, so {who(fill)} "
-            f"{_was_were(len(fill))} elected."
+        sentences = [settled, "The count can only go on by defeating the candidate with the lowest vote."]
+        if tie := next((t for t in ties if t["type"] == "elimination"), None):
+            sentences.append(
+                f"{candidate(_int_list(tie['candidate_ids']))} were tied for defeat: their votes were within the "
+                f"remaining surplus ({tie['surplus']}) of the lowest vote ({tie['lowest_vote']}). The tie was settled "
+                f"by the lot drawn when the election started: {who([loser])}, with the lowest identifier, was defeated."
+            )
+        else:
+            # A guarded candidate may hold fewer votes, so "lowest" is only true among the rest.
+            among = " among the candidates who could be defeated" if protected else ""
+            sentences.append(f"{candidate([loser])} had the lowest vote ({votes[str(loser)]}){among} and was defeated.")
+        if protected:
+            sentences.append(
+                f"{candidate(protected)} had a vote as low or lower ({_format_list(votes[str(cid)] for cid in protected)}) "
+                f"but could not be defeated: without {who(protected)} the remaining candidates could not fill the "
+                "seats the exclusion group limits allow."
+            )
+        sentences.extend(
+            f"The difference to {who([int(d['next_candidate_id'])])} was {d['margin']} of a vote, smaller than a "
+            "millionth; at this size, rounding in the ninth decimal place can decide."
+            for d in narrow
+            if d["kind"] == "defeat"
         )
-    # A vacancy is reported even when step C seated nobody: the caps can leave a seat with no candidate for it.
-    open_after = seats - elected_total
-    if count_complete and open_after > 0:
-        closing.append(f"{open_after} seat{_plural_s(open_after)} remain{'s' if open_after == 1 else ''} vacant.")
-    if closing:
-        parts.append(" ".join(closing))
+        if not count_complete and _units(votes[str(loser)]) > 0:
+            sentences.append(f"In the next iteration the votes held by {who([loser])} move to the next choice on each ballot.")
+        parts.append(" ".join(sentences))
+
+    # 4. Step C and the end.
+    if fill:
+        if len(fill) == open_seats:
+            lead = (
+                "The remaining candidate exactly fills the remaining seat"
+                if len(fill) == 1
+                else f"The {len(fill)} remaining candidates exactly fill the {open_seats} remaining seats"
+            )
+        else:
+            lead = (
+                f"Only {count_of(len(fill), 'candidate')} {'is' if len(fill) == 1 else 'are'} left for the "
+                f"{open_seats} seats still open"
+            )
+        parts.append(
+            f"{lead}, so no further transfer could change the result: {candidate(fill)} {was(len(fill))} elected "
+            "without needing to reach the quota."
+        )
+    vacant = seats - elected_total
+    if count_complete and vacant > 0:
+        parts.append(
+            f"{count_of(vacant, 'seat')} {'remains' if vacant == 1 else 'remain'} vacant: no candidate is left who "
+            "could be elected."
+        )
     if defeated_remaining:
-        parts.append(f"All seats are filled; the remaining candidates ({who(defeated_remaining)}) were defeated.")
+        parts.append(
+            f"{'The seat is' if seats == 1 else f'All {seats} seats are'} filled, so the remaining "
+            f"candidate{'' if len(defeated_remaining) == 1 else 's'}, {who(defeated_remaining)}, "
+            f"{was(len(defeated_remaining))} defeated."
+        )
     if count_complete:
-        parts.append("The count is complete.")
-    elif not eligible:
-        parts.append("No candidates remain in the count.")
+        parts.append(
+            f"The count is complete: {elected_total} of {count_of(seats, 'seat')} "
+            f"{'is' if elected_total == 1 else 'are'} filled."
+        )
 
     summary_bits: list[str] = []
-    if tie_breaks:
+    if ties:
         summary_bits.append("tie settled by lot")
     if elected:
         summary_bits.append(f"elected {who(elected)}")
+    if forced:
+        summary_bits.append(f"removed {who(int(fx['candidate_id']) for fx in forced)} (group limit)")
     if eliminated is not None:
         summary_bits.append(f"defeated {who([int(eliminated)])}")
+    if defeated_remaining:
+        summary_bits.append(f"defeated {who(defeated_remaining)}")
+    if status == "iterate":
+        summary_bits.append(f"transferring surplus, {surplus} still to move")
     if count_complete:
         summary_bits.append("count complete")
-    elif not summary_bits:
-        summary_bits.append("keep factors adjusted")
-    summary_text = f"Iteration {iteration} (stage {stage}): " + "; ".join(summary_bits) + "."
+    summary_text = f"Iteration {round_data['iteration']} (stage {round_data['stage']}): " + "; ".join(summary_bits) + "."
 
-    return {"audit_text": "\n\n".join(parts).strip() + "\n", "summary_text": summary_text}
+    return {"audit_text": "\n\n".join(parts) + "\n", "summary_text": summary_text}
 
 
 def tally_meek(
@@ -699,8 +780,8 @@ def tally_meek(
     hopeful.clear()
     snapshot(record)
 
-    for r in rounds:
-        r.update(generate_meek_round_explanations(r, candidate_name_by_id=candidate_name_by_id))
+    for before, r in pairwise([None, *rounds]):
+        r.update(generate_meek_round_explanations(r, previous=before, candidate_name_by_id=candidate_name_by_id))
 
     return {
         "quota": rounds[-1]["quota"],
