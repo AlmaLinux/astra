@@ -6,7 +6,6 @@ from typing import Literal
 from django import forms
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import connection, transaction
 from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -42,6 +41,7 @@ from core.user_helpers import try_get_user
 from core.views_membership.committee import membership_request_detail_committee_payload
 from core.views_utils import (
     BlockedAction,
+    advisory_xact_lock,
     block_action_without_coc,
     block_action_without_country_code,
     get_username,
@@ -400,14 +400,11 @@ def membership_request_submit_api(request: HttpRequest, organization_id: int | N
     if _submit_rate_limited(access_context.username):
         return json_error(_RATE_LIMITED_MESSAGE, status=429)
 
-    with transaction.atomic():
-        # The check above ran unlocked and the unique constraints are per type, not per category,
-        # so concurrent submits are serialised per target and category and the check repeated.
-        with connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
-                [f"membership_request:{requested_username}:{organization.pk if organization else ''}:{category.pk}"],
-            )
+    # The check above ran unlocked and the unique constraints are per type, not per category,
+    # so concurrent submits are serialised per target and category and the check repeated.
+    with advisory_xact_lock(
+        f"membership_request:{requested_username}:{organization.pk if organization else ''}:{category.pk}"
+    ):
         existing_request = _existing_open_request(
             category=category, requested_username=requested_username, organization=organization
         )

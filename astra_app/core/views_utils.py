@@ -5,13 +5,15 @@ FreeIPA attribute manipulation helpers live in ``core.ipa_user_attrs``.
 
 import json
 import logging
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import wraps
 from urllib.parse import urlencode
 
 from django.conf import settings
 from django.contrib import messages
+from django.db import connection, transaction
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
@@ -29,6 +31,19 @@ from core.settings_tabs import (
 from core.text import normalize_str
 
 logger = logging.getLogger(__name__)
+
+
+@contextmanager
+def advisory_xact_lock(key: str) -> Iterator[None]:
+    """Run the block in a transaction holding a PostgreSQL advisory lock named `key`.
+
+    Concurrent holders of the same key wait, so a check and the write it guards cannot interleave.
+    The lock is released when the transaction ends.
+    """
+    with transaction.atomic(), connection.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", [key])
+        yield
+
 
 _SETTINGS_HIGHLIGHTS: frozenset[str] = frozenset({"country_code"})
 

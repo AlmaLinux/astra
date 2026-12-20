@@ -4,6 +4,7 @@ import logging
 import os
 import time
 from base64 import b32encode
+from contextlib import AbstractContextManager
 from typing import Final
 
 import pyotp
@@ -29,7 +30,7 @@ from core.ipa_utils import bool_from_ipa
 from core.logging_extras import exception_log_fields
 from core.text import normalize_str
 from core.views_settings._helpers import _country_code_missing, _reauthenticate
-from core.views_utils import get_username, json_error, json_post_only
+from core.views_utils import advisory_xact_lock, get_username, json_error, json_post_only
 
 logger = logging.getLogger(__name__)
 
@@ -150,18 +151,28 @@ def _otp_token_action_form[F: forms.Form](
     return form
 
 
-def _otp_toggle(request: HttpRequest, *, disable: bool) -> JsonResponse:
-    form = _otp_token_action_form(request, OTPTokenActionForm, protects_last_token_verb="disable" if disable else None)
-    if isinstance(form, JsonResponse):
-        return form
+def _otp_last_token_lock(request: HttpRequest) -> AbstractContextManager[None]:
+    """Serialise a user's token changes, so the last-token check and the write it guards cannot interleave."""
+    return advisory_xact_lock(f"otp_token:{get_username(request)}")
 
-    try:
-        with_freeipa_service_client_retry(
-            FreeIPAUser.get_client,
-            lambda client: client.otptoken_mod(a_ipatokenuniqueid=form.cleaned_data["token"], o_ipatokendisabled=disable),
+
+def _otp_toggle(request: HttpRequest, *, disable: bool) -> JsonResponse:
+    with _otp_last_token_lock(request):
+        form = _otp_token_action_form(
+            request, OTPTokenActionForm, protects_last_token_verb="disable" if disable else None
         )
-    except exceptions.FreeIPAError as error:
-        return json_error(f"Cannot {'disable' if disable else 'enable'} the token. {error}", status=502)
+        if isinstance(form, JsonResponse):
+            return form
+
+        try:
+            with_freeipa_service_client_retry(
+                FreeIPAUser.get_client,
+                lambda client: client.otptoken_mod(
+                    a_ipatokenuniqueid=form.cleaned_data["token"], o_ipatokendisabled=disable
+                ),
+            )
+        except exceptions.FreeIPAError as error:
+            return json_error(f"Cannot {'disable' if disable else 'enable'} the token. {error}", status=502)
     send_account_security_notice(
         username=get_username(request),
         change=f"An OTP token on your account was {'disabled' if disable else 'enabled'}.",
@@ -181,16 +192,18 @@ def settings_otp_disable_api(request: HttpRequest) -> JsonResponse:
 
 @json_post_only
 def settings_otp_delete_api(request: HttpRequest) -> JsonResponse:
-    form = _otp_token_action_form(request, OTPTokenActionForm, protects_last_token_verb="delete")
-    if isinstance(form, JsonResponse):
-        return form
+    with _otp_last_token_lock(request):
+        form = _otp_token_action_form(request, OTPTokenActionForm, protects_last_token_verb="delete")
+        if isinstance(form, JsonResponse):
+            return form
 
-    try:
-        with_freeipa_service_client_retry(
-            FreeIPAUser.get_client, lambda client: client.otptoken_del(a_ipatokenuniqueid=form.cleaned_data["token"])
-        )
-    except exceptions.FreeIPAError:
-        return json_error("Cannot delete the token.", status=502)
+        try:
+            with_freeipa_service_client_retry(
+                FreeIPAUser.get_client,
+                lambda client: client.otptoken_del(a_ipatokenuniqueid=form.cleaned_data["token"]),
+            )
+        except exceptions.FreeIPAError:
+            return json_error("Cannot delete the token.", status=502)
     send_account_security_notice(username=get_username(request), change="An OTP token on your account was deleted.")
     return JsonResponse({"ok": True})
 

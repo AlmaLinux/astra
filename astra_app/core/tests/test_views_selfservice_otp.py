@@ -1,6 +1,8 @@
 
 import json
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
@@ -423,6 +425,29 @@ class SettingsOTPTokenActionApiTests(_SettingsRequestMixin, TestCase):
                     )
                     self.client_mock.otptoken_del.assert_not_called()
                     self.client_mock.otptoken_mod.assert_not_called()
+
+    def test_last_token_check_and_the_freeipa_write_happen_under_one_per_user_lock(self):
+        # Two parallel requests for different tokens must not both pass the "another token is enabled" check.
+        seen: dict[str, list[str]] = {}
+
+        @contextmanager
+        def recording_lock(key: str) -> Iterator[None]:
+            seen["key"] = [key]
+            seen["on_acquire"] = [call[0] for call in self.client_mock.method_calls]
+            yield
+            seen["on_release"] = [call[0] for call in self.client_mock.method_calls]
+
+        for view, write in ((settings_otp_delete_api, "otptoken_del"), (settings_otp_disable_api, "otptoken_mod")):
+            with self.subTest(view=view.__name__):
+                seen.clear()
+                with patch("core.views_settings.otp.advisory_xact_lock", recording_lock):
+                    response = self._call(view, {"token": "t1"}, tokens=(("t1", False), ("t2", False)))
+
+                self.assertEqual(response.status_code, 200)
+                self.assertIn("alice", seen["key"][0])
+                self.assertEqual(seen["on_acquire"], [])
+                self.assertIn("otptoken_find", seen["on_release"])
+                self.assertIn(write, seen["on_release"])
 
     def test_disabled_token_can_be_deleted_even_when_no_token_is_enabled(self):
         for tokens in ((("t1", True),), (("t1", True), ("t2", False))):
