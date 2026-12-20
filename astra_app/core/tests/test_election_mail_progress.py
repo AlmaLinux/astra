@@ -196,6 +196,40 @@ class ElectionStartProgressApiTests(TestCase):
             (len(VOTER_USERNAMES), len(VOTER_USERNAMES) - 1, 1),
         )
 
+    def _remind(self, body: dict[str, object]):
+        with patch_freeipa_users(*self.users), patch("core.freeipa.user.FreeIPAUser.warm_user_cache"):
+            return self.client.post(
+                reverse("api-election-send-mail-credentials", args=[self.election.id]),
+                data=json.dumps(body),
+                content_type="application/json",
+            )
+
+    def test_a_bulk_reminder_waits_for_the_start_run_to_finish_emailing_credentials(self) -> None:
+        # Both runs would deliver in parallel: every voter would get two credential emails.
+        self._start(deliver=False)
+
+        for body in ({"pending_voters_only": True}, {}):
+            with self.subTest(body=body):
+                response = self._remind(body)
+
+                self.assertEqual(response.status_code, 409)
+                self.assertFalse(MailRun.objects.filter(kind=MailRunKind.election_reminder).exists())
+
+        with patch_freeipa_users(*self.users), patch("core.freeipa.user.FreeIPAUser.warm_user_cache"):
+            process_mail_runs()
+        response = self._remind({"pending_voters_only": True})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(MailRun.objects.filter(kind=MailRunKind.election_reminder).exists())
+
+    def test_one_voter_can_still_be_emailed_while_the_start_run_is_sending(self) -> None:
+        self._start(deliver=False)
+
+        with patch("core.views_elections.lifecycle.emails.send_voting_credential_email", return_value=None):
+            response = self._remind({"username": "voter1"})
+
+        self.assertEqual(response.status_code, 200)
+
     def test_a_freeipa_outage_mid_delivery_leaves_voters_pending_until_it_is_over(self) -> None:
         self._start(deliver=False)
         run = MailRun.objects.get(kind=MailRunKind.election_start)
@@ -490,12 +524,14 @@ class ElectionReminderProgressApiTests(TestCase):
             spec={},
             recipients=[{"username": "someone"}],
         )
+        # A reminder waits for a live start run, so this one has ended (without emailing anyone).
+        MailRun.objects.filter(kind=MailRunKind.election_start).update(finished_at=timezone.now())
 
         self._send({})
 
         start = mail_runs.read(scope=str(self.election.id), kind=MailRunKind.election_start)
         reminder = mail_runs.read(scope=str(self.election.id), kind=MailRunKind.election_reminder)
-        self.assertEqual((start.state, start.total), ("running", 1))
+        self.assertEqual((start.total, start.emailed), (1, 0))
         self.assertEqual(reminder.emailed, 3)
 
     def test_reminding_everyone_queues_at_low_priority_but_one_voter_at_high(self) -> None:

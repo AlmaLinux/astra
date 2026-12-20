@@ -16,7 +16,7 @@ from core.elections_services.start import election_start_preview, open_election_
 from core.forms_elections import ElectionEndDateForm
 from core.logging_extras import current_exception_log_fields
 from core.mail_runs import MailRunActive
-from core.models import Election, ElectionRoll, MailRunKind, VotingCredential
+from core.models import Election, ElectionRoll, MailRun, MailRunKind, VotingCredential
 from core.permissions import ASTRA_ADD_ELECTION, json_permission_required
 from core.rate_limit import allow_request
 from core.templated_email import (
@@ -202,6 +202,15 @@ def _send_mail_credentials_result(*, request: HttpRequest, election: Election, d
     # Emailing a whole electorate takes minutes, so the runner does it off the
     # request and reports progress; a single recipient is fast enough to answer inline.
     if not target_username:
+        # The two runs would deliver in parallel and every voter would get two credential emails.
+        if MailRun.objects.filter(
+            kind=MailRunKind.election_start, scope=str(election.id), finished_at__isnull=True
+        ).exists():
+            return ElectionCredentialResendResult(
+                success=False,
+                status_code=409,
+                message="Credential emails from the start are still being sent.",
+            )
         try:
             mail_runs.start(
                 kind=MailRunKind.election_reminder,
