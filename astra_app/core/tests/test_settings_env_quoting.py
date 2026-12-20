@@ -74,6 +74,10 @@ class TestSettingsEnvQuoting(unittest.TestCase):
             ("FREEIPA_FILTERED_USERNAMES", '"bind-a,bind-b"'),
             ("FREEIPA_SERVICE_USER", "'svc'"),
             ("DEBUG", "'0'"),
+            ("EMAIL_URL", '"smtp://mail.example.org:25"'),
+            ("ELECTION_REKOR_ENDPOINT", '"https://rekor.example.org"'),
+            ("ELECTION_REKOR_SIGNING_KEY", "'-----BEGIN PRIVATE KEY-----'"),
+            ("AWS_SES_REGION_ENDPOINT", '"email.us-east-1.amazonaws.com"'),
         ):
             with self.subTest(name=name, value=value):
                 result = _import_settings({name: value})

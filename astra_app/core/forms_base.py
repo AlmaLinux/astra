@@ -12,7 +12,8 @@ from django.utils.safestring import SafeString
 
 from core.text import normalize_str
 
-_NAME_FORBIDDEN_CHARS = frozenset("/:@<>")
+# "." too: a bare domain like "evil.example" is linkified by mail clients.
+_NAME_FORBIDDEN_CHARS = "/:@<>."
 
 
 def validate_person_name(value: object, *, field_label: str) -> str:
@@ -22,8 +23,8 @@ def validate_person_name(value: object, *, field_label: str) -> str:
     what turns the greeting of an official mail into a lure.
     """
     cleaned = normalize_str(value)
-    if _NAME_FORBIDDEN_CHARS.intersection(cleaned):
-        raise forms.ValidationError(f"{field_label} cannot contain any of / : @ < >")
+    if set(_NAME_FORBIDDEN_CHARS).intersection(cleaned):
+        raise forms.ValidationError(f"{field_label} cannot contain any of {' '.join(_NAME_FORBIDDEN_CHARS)}")
     return cleaned
 
 

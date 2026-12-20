@@ -555,7 +555,7 @@ JAZZMIN_SETTINGS = {
 
 # Email
 # In DEBUG, docker-compose provides EMAIL_URL pointing to Mailpit.
-_email_url_raw = os.environ.get("EMAIL_URL", "").strip()
+_email_url_raw = _env_str("EMAIL_URL", default="")
 EMAIL_CONFIG = _parse_email_url(_email_url_raw) if _email_url_raw else None
 if EMAIL_CONFIG:
     globals().update(EMAIL_CONFIG)
@@ -579,9 +579,9 @@ ELECTION_ELIGIBILITY_MIN_MEMBERSHIP_AGE_DAYS = _env_int(
     default=0 if DEBUG else 60,
 )
 
-ELECTION_REKOR_ENDPOINT: str = os.environ.get("ELECTION_REKOR_ENDPOINT", "")
+ELECTION_REKOR_ENDPOINT: str = _env_str("ELECTION_REKOR_ENDPOINT", default="")
 ELECTION_LIFECYCLE_AUTOMATION_ENABLED = _env_bool("ELECTION_LIFECYCLE_AUTOMATION_ENABLED", default=True)
-ELECTION_REKOR_SIGNING_KEY: str = os.environ.get("ELECTION_REKOR_SIGNING_KEY", "")
+ELECTION_REKOR_SIGNING_KEY: str = _env_str("ELECTION_REKOR_SIGNING_KEY", default="")
 ELECTION_REKOR_RETRY_COUNT = _env_int("ELECTION_REKOR_RETRY_COUNT", default=2)
 ELECTION_REKOR_TIMEOUT_SECONDS = _env_int("ELECTION_REKOR_TIMEOUT_SECONDS", default=5)
 # The hourly sweep retries an unattested audit entry this many times (hours) before giving up.
@@ -990,7 +990,7 @@ POST_OFFICE = {
 AWS_SES_ACCESS_KEY_ID=_env_str("AWS_SES_ACCESS_KEY_ID", default="")
 AWS_SES_SECRET_ACCESS_KEY=_env_str("AWS_SES_SECRET_ACCESS_KEY", default="")
 AWS_SES_REGION_NAME = _env_str("AWS_SES_REGION_NAME", default="us-east-1")
-AWS_SES_REGION_ENDPOINT = os.environ.get("AWS_SES_REGION_ENDPOINT", f"email.{AWS_SES_REGION_NAME}.amazonaws.com")
+AWS_SES_REGION_ENDPOINT = _env_str("AWS_SES_REGION_ENDPOINT", default=f"email.{AWS_SES_REGION_NAME}.amazonaws.com")
 
 # Signature verification is recommended for production SNS webhooks. For local
 # dev, allowing unsigned test payloads is convenient.

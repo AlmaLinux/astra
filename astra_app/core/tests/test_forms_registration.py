@@ -21,7 +21,7 @@ class RegistrationFormValidationTests(TestCase):
     def test_names_reject_characters_that_make_lures(self):
         # Names are echoed in the validation mail sent to the address the registrant picks.
         for field in ("first_name", "last_name"):
-            for name in ("Visit https://evil.example", "bob@evil.example", "<b>Bob</b>"):
+            for name in ("Visit https://evil.example", "bob@evil.example", "<b>Bob</b>", "evil.example"):
                 with self.subTest(field=field, name=name):
                     form = RegistrationForm(
                         data={
@@ -35,6 +35,7 @@ class RegistrationFormValidationTests(TestCase):
                     )
                     self.assertFalse(form.is_valid())
                     self.assertIn(field, form.errors)
+                    self.assertIn("/ : @ < > .", form.errors[field][0])
 
     def test_username_rejects_reserved_names(self):
         for username in ("administrator", "security", "almalinux", "postmaster"):
