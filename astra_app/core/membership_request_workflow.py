@@ -42,12 +42,14 @@ from core.models import (
     MembershipLog,
     MembershipRequest,
     MembershipType,
+    MembershipTypeCategory,
     Organization,
 )
 from core.signals import send_on_commit
 from core.sponsorship_invoices import InvoiceTerm, invoice_eligible, invoice_email_parts
 from core.templated_email import queue_templated_email
 from core.user_helpers import try_get_user
+from core.views_utils import advisory_xact_lock
 
 logger = logging.getLogger(__name__)
 
@@ -1147,6 +1149,31 @@ def ignore_membership_request(
     return log
 
 
+def open_request_in_category(
+    *, target: MembershipTargetIdentity, category: MembershipTypeCategory
+) -> MembershipRequest | None:
+    """The target's open request in *category*: the rule is one open request per target and category."""
+    return (
+        MembershipRequest.objects.open()
+        .filter(membership_type__category=category, **target.for_membership_request_filter())
+        .order_by("-requested_at", "-pk")
+        .first()
+    )
+
+
+def lock_category_and_find_open_request(
+    *, target: MembershipTargetIdentity, category: MembershipTypeCategory
+) -> MembershipRequest | None:
+    """`open_request_in_category` under a lock that serialises writers per target and category.
+
+    The unique constraints are per type, so only this lock keeps concurrent submits and reopens
+    from each creating an open request. Call it inside the transaction that does the write: the
+    lock is held until that transaction ends.
+    """
+    with advisory_xact_lock(f"membership_request:{target.kind}:{target.identifier}:{category.pk}"):
+        return open_request_in_category(target=target, category=category)
+
+
 @transaction.atomic
 def reopen_ignored_membership_request(
     *,
@@ -1157,7 +1184,7 @@ def reopen_ignored_membership_request(
 
     Transition: ignored -> pending.
     Raises ValidationError if the request is not ignored, or if another
-    open request already exists for the same target + membership type.
+    open request already exists for the same target and membership category.
     """
     membership_request = lock_membership_request(membership_request.pk)
     if membership_request.status != MembershipRequest.Status.ignored:
@@ -1166,15 +1193,11 @@ def reopen_ignored_membership_request(
     membership_type = membership_request.membership_type
     log_prefix = "reopen_ignored_membership_request"
 
-    conflict = (
-        MembershipRequest.objects.open()
-        .filter(**membership_request.target_identity.for_membership_request_filter(), membership_type=membership_type)
-        .exclude(pk=membership_request.pk)
-    )
-    if conflict.exists():
-        raise ValidationError(
-            "Cannot reopen: an open request already exists for this target and membership type."
-        )
+    # The ignored request itself is not open, so any hit is another request.
+    if lock_category_and_find_open_request(
+        target=membership_request.target_identity, category=membership_type.category
+    ):
+        raise ValidationError("Cannot reopen: an open request already exists in this category.")
 
     membership_request.status = MembershipRequest.Status.pending
     membership_request.decided_at = None

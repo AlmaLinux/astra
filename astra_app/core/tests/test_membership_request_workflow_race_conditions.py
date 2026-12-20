@@ -206,7 +206,7 @@ class MembershipRequestWorkflowRaceConditionTests(TestCase):
 
         with self.assertRaisesMessage(
             ValidationError,
-            "Cannot reopen: an open request already exists for this target and membership type.",
+            "Cannot reopen: an open request already exists in this category.",
         ):
             reopen_ignored_membership_request(
                 membership_request=ignored_request,

@@ -310,22 +310,26 @@ class MembershipRequestsFlowTests(TestCase):
         # Two submits both pass the unlocked pre-check; the one that gets the lock second sees the first's row.
         from core.views_membership import user as user_views
 
-        existing_check = user_views._existing_open_request
-        calls = iter([None])
         MembershipType.objects.update_or_create(
             code="individual",
             defaults={"name": "Individual", "group_cn": "almalinux-individual", "category_id": "individual", "enabled": True},
         )
-        existing = MembershipRequest.objects.create(
-            requested_username="alice", membership_type_id="individual", status=MembershipRequest.Status.pending
-        )
-        with patch.object(
-            user_views, "_existing_open_request", side_effect=lambda **kwargs: next(calls, None) or existing_check(**kwargs)
-        ):
+        real_lock = user_views.lock_category_and_find_open_request
+        competing: list[MembershipRequest] = []
+
+        def competitor_commits_before_the_lock(**kwargs):
+            competing.append(
+                MembershipRequest.objects.create(
+                    requested_username="alice", membership_type_id="individual", status=MembershipRequest.Status.pending
+                )
+            )
+            return real_lock(**kwargs)
+
+        with patch.object(user_views, "lock_category_and_find_open_request", side_effect=competitor_commits_before_the_lock):
             resp = self._alice_submits_individual_request()
 
         self.assertEqual(resp.status_code, 409)
-        self.assertEqual(resp.json()["existing_request_id"], existing.pk)
+        self.assertEqual(resp.json()["existing_request_id"], competing[0].pk)
         self.assertEqual(MembershipRequest.objects.count(), 1)
 
     def test_user_membership_request_duplicate_is_reported_even_when_the_answers_are_invalid(self) -> None:
@@ -3396,6 +3400,63 @@ class MembershipRequestReopenFlowTests(TestCase):
         self.assertEqual(ignored_req.status, MembershipRequest.Status.ignored)
         error = resp.json()["error"].lower()
         self.assertTrue("open" in error or "conflict" in error or "already" in error)
+
+    def _org_with_ignored_gold_request(self) -> tuple[Organization, MembershipRequest]:
+        ensure_core_categories()
+        for code, group_cn in (("gold", "almalinux-gold"), ("silver", "almalinux-silver")):
+            MembershipType.objects.update_or_create(
+                code=code,
+                defaults={"name": code.title(), "group_cn": group_cn, "category_id": "sponsorship", "enabled": True},
+            )
+        org = Organization.objects.create(
+            name="CERN", business_contact_email="cern@example.com", representative="org-rep"
+        )
+        ignored = MembershipRequest.objects.create(
+            requested_username="",
+            requested_organization=org,
+            membership_type_id="gold",
+            status=MembershipRequest.Status.ignored,
+            decided_at=timezone.now(),
+            decided_by_username="old_reviewer",
+        )
+        return org, ignored
+
+    def _reopen(self, membership_request: MembershipRequest):
+        reviewer = self._committee_user()
+        login_as_freeipa(self.client, "reviewer")
+        with patch_freeipa_users(reviewer):
+            return self.client.post(reverse("api-membership-request-reopen", args=[membership_request.pk]))
+
+    def test_cannot_reopen_when_another_type_in_the_same_category_is_open(self) -> None:
+        org, ignored = self._org_with_ignored_gold_request()
+        MembershipRequest.objects.create(
+            requested_username="",
+            requested_organization=org,
+            membership_type_id="silver",
+            status=MembershipRequest.Status.pending,
+        )
+
+        resp = self._reopen(ignored)
+
+        self.assertEqual(resp.status_code, 400)
+        ignored.refresh_from_db()
+        self.assertEqual(ignored.status, MembershipRequest.Status.ignored)
+        self.assertIn("this category", resp.json()["error"])
+
+    def test_can_reopen_when_the_only_other_open_request_is_in_another_category(self) -> None:
+        org, ignored = self._org_with_ignored_gold_request()
+        MembershipRequest.objects.create(
+            requested_username="",
+            requested_organization=org,
+            membership_type_id="mirror",
+            status=MembershipRequest.Status.pending,
+        )
+
+        resp = self._reopen(ignored)
+
+        self.assertEqual(resp.status_code, 200)
+        ignored.refresh_from_db()
+        self.assertEqual(ignored.status, MembershipRequest.Status.pending)
 
     def test_reopen_non_ignored_request_is_blocked(self) -> None:
         from core.models import MembershipRequest

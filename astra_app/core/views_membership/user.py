@@ -6,6 +6,7 @@ from typing import Literal
 from django import forms
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -19,6 +20,8 @@ from core.forms_membership import (
 )
 from core.freeipa.user import FreeIPAUser
 from core.membership_request_workflow import (
+    lock_category_and_find_open_request,
+    open_request_in_category,
     record_membership_request_created,
     rescind_membership_request,
     resubmit_membership_request,
@@ -26,12 +29,12 @@ from core.membership_request_workflow import (
 from core.membership_requests_datatables import resolve_requested_by
 from core.membership_response_display import membership_request_response_items
 from core.membership_response_normalization import normalize_membership_request_responses
+from core.membership_targets import MembershipTargetIdentity
 from core.models import (
     Membership,
     MembershipLog,
     MembershipRequest,
     MembershipType,
-    MembershipTypeCategory,
     Organization,
 )
 from core.permissions import ASTRA_ADD_MEMBERSHIP, has_any_membership_permission, membership_review_permissions
@@ -41,7 +44,6 @@ from core.user_helpers import try_get_user
 from core.views_membership.committee import membership_request_detail_committee_payload
 from core.views_utils import (
     BlockedAction,
-    advisory_xact_lock,
     block_action_without_coc,
     block_action_without_country_code,
     get_username,
@@ -320,22 +322,6 @@ def membership_request(request: HttpRequest, organization_id: int | None = None)
     )
 
 
-def _existing_open_request(
-    *, category: MembershipTypeCategory, requested_username: str, organization: Organization | None
-) -> MembershipRequest | None:
-    """The target's open request in *category*, the one-open-request-per-category rule."""
-    return (
-        MembershipRequest.objects.open()
-        .filter(
-            membership_type__category=category,
-            requested_username=requested_username,
-            requested_organization=organization,
-        )
-        .order_by("-requested_at", "-pk")
-        .first()
-    )
-
-
 def _submit_rate_limited(username: str) -> bool:
     """Count a submit or rescind against the user's shared budget; True once it is spent."""
     return not allow_request(
@@ -369,6 +355,7 @@ def membership_request_submit_api(request: HttpRequest, organization_id: int | N
     organization = access_context.organization
     is_org_request = access_context.is_org_request
     requested_username = "" if is_org_request else access_context.username
+    target = MembershipTargetIdentity.from_target_fields(username=requested_username, organization=organization)
 
     # One open request per category: a second one is refused whatever else the submission
     # gets wrong, so the requester is pointed at the request that already exists.
@@ -378,9 +365,7 @@ def membership_request_submit_api(request: HttpRequest, organization_id: int | N
         .first()
     )
     if posted_type is not None:
-        existing_request = _existing_open_request(
-            category=posted_type.category, requested_username=requested_username, organization=organization
-        )
+        existing_request = open_request_in_category(target=target, category=posted_type.category)
         if existing_request is not None:
             return _already_pending_response(existing_request)
 
@@ -401,13 +386,9 @@ def membership_request_submit_api(request: HttpRequest, organization_id: int | N
         return json_error(_RATE_LIMITED_MESSAGE, status=429)
 
     # The check above ran unlocked and the unique constraints are per type, not per category,
-    # so concurrent submits are serialised per target and category and the check repeated.
-    with advisory_xact_lock(
-        f"membership_request:{requested_username}:{organization.pk if organization else ''}:{category.pk}"
-    ):
-        existing_request = _existing_open_request(
-            category=category, requested_username=requested_username, organization=organization
-        )
+    # so the check is repeated under the per-target-and-category lock, in the creating transaction.
+    with transaction.atomic():
+        existing_request = lock_category_and_find_open_request(target=target, category=category)
         if existing_request is not None:
             return _already_pending_response(existing_request)
 
