@@ -18,12 +18,14 @@ from django.utils import timezone
 from post_office.models import Attachment, Email
 
 from core.account_invitations import _send_account_invitation_email
+from core.cache_tools import state_cache
 from core.elections_services.close_tally import CLOSED_BEFORE_DELIVERY_FAILURE
 from core.elections_services.emails import (
     resolve_election_email_recipients,
     send_voting_credential_email,
 )
 from core.elections_services.start import finish_election_start
+from core.freeipa.circuit_breaker import is_freeipa_availability_error
 from core.logging_extras import current_exception_log_fields
 from core.mail_runs import MailRunProgress, progress_of
 from core.membership_notes import add_note
@@ -48,6 +50,9 @@ MAIL_BATCH_SIZE = 10
 # One pass gives up after this long and leaves the rest to the next timer tick,
 # so a huge run never trips the service's start timeout.
 MAX_RUNTIME_SECONDS = 600
+
+# A run waiting for FreeIPA logs once per this long, so a long outage stays visible without a line per pass.
+WAITING_LOG_INTERVAL_SECONDS = 15 * 60
 
 
 class MailRecipientSkipped(Exception):
@@ -326,6 +331,17 @@ def deliver_one_round() -> bool:
         try:
             progressed |= _process_batch(run_id)
         except Exception as exc:
+            if is_freeipa_availability_error(exc):
+                # An outage is not the run's fault: it waits the outage out instead of burning
+                # its failure budget. Every pass is a fresh process, so the cache dedupes the log.
+                if state_cache.add(f"mail_run_waiting_for_freeipa:{run_id}", True, timeout=WAITING_LOG_INTERVAL_SECONDS):
+                    logger.warning(
+                        "mail run %s: waiting for FreeIPA: %s",
+                        run_id,
+                        exc,
+                        extra={"event": "astra.mail_run.waiting_for_freeipa", "component": "mail_run", "run_id": run_id},
+                    )
+                continue
             # Retried on the next pass until the failure limit gives up on it.
             logger.exception("mail run %s: processing failed", run_id, extra=current_exception_log_fields())
             _record_failed_pass(run_id, exc)

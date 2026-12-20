@@ -203,13 +203,19 @@ class ElectionStartProgressApiTests(TestCase):
         with (
             patch("core.freeipa.user.FreeIPAUser.get", side_effect=FreeIPAUnavailableError("breaker open")),
             patch("core.freeipa.user.FreeIPAUser.warm_user_cache"),
-            self.assertLogs("core.mail_runner", level="ERROR"),
+            self.assertLogs("core.mail_runner", level="WARNING") as logs,
         ):
-            deliver_one_round()
+            # One pass per timer tick, well past the failure limit.
+            for _ in range(settings.MAIL_RUN_MAX_FAILED_PASSES + 5):
+                deliver_one_round()
 
+        # Waiting is announced once per outage, not once per pass.
+        waiting = [r for r in logs.records if getattr(r, "event", "") == "astra.mail_run.waiting_for_freeipa"]
+        self.assertEqual([r.run_id for r in waiting], [run.pk])
         run.refresh_from_db()
-        self.assertEqual(run.failed_passes, 1)
+        self.assertEqual(run.failed_passes, 0)
         self.assertIsNone(run.finished_at)
+        self.assertEqual(run.failure, "")
         self.assertEqual(
             run.recipients.filter(state=MailRunRecipient.State.pending).count(), len(VOTER_USERNAMES)
         )
