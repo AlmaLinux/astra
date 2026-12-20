@@ -14,6 +14,7 @@ from core.email_context import (
     format_email_datetime,
     user_email_context,
 )
+from core.freeipa.circuit_breaker import is_freeipa_availability_error
 from core.freeipa.user import DegradedFreeIPAUser, FreeIPAUser
 from core.logging_extras import current_exception_log_fields
 from core.models import Election, VotingCredential
@@ -218,7 +219,10 @@ def resolve_election_email_recipients(
             continue
         try:
             user = FreeIPAUser.get(username, respect_privacy=False)
-        except Exception:
+        except Exception as exc:
+            # An outage is not "no address": skipping is final, so the caller must retry instead.
+            if is_freeipa_availability_error(exc):
+                raise
             logger.exception(
                 "election email: user lookup failed username=%s",
                 username,

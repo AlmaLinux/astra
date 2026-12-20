@@ -13,6 +13,7 @@ from post_office.models import STATUS as POST_OFFICE_STATUS
 
 from core import mail_runner, mail_runs
 from core.elections_services.emails import election_email_spec
+from core.freeipa.exceptions import FreeIPAUnavailableError
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
 from core.mail_runner import deliver_one_round, process_mail_runs
@@ -23,6 +24,7 @@ from core.models import (
     Election,
     MailRun,
     MailRunKind,
+    MailRunRecipient,
     Membership,
     MembershipType,
     VotingCredential,
@@ -193,6 +195,32 @@ class ElectionStartProgressApiTests(TestCase):
             (entry.payload["eligible_voters"], entry.payload["emailed"], entry.payload["skipped"]),
             (len(VOTER_USERNAMES), len(VOTER_USERNAMES) - 1, 1),
         )
+
+    def test_a_freeipa_outage_mid_delivery_leaves_voters_pending_until_it_is_over(self) -> None:
+        self._start(deliver=False)
+        run = MailRun.objects.get(kind=MailRunKind.election_start)
+
+        with (
+            patch("core.freeipa.user.FreeIPAUser.get", side_effect=FreeIPAUnavailableError("breaker open")),
+            patch("core.freeipa.user.FreeIPAUser.warm_user_cache"),
+            self.assertLogs("core.mail_runner", level="ERROR"),
+        ):
+            deliver_one_round()
+
+        run.refresh_from_db()
+        self.assertEqual(run.failed_passes, 1)
+        self.assertIsNone(run.finished_at)
+        self.assertEqual(
+            run.recipients.filter(state=MailRunRecipient.State.pending).count(), len(VOTER_USERNAMES)
+        )
+        self.assertEqual(self._delivery_records(), 0)
+
+        with patch_freeipa_users(*self.users), patch("core.freeipa.user.FreeIPAUser.warm_user_cache"):
+            process_mail_runs()
+
+        self.assertEqual(mail_runs.read(scope=str(self.election.id), kind=MailRunKind.election_start).state, "done")
+        entry = AuditLogEntry.objects.get(election=self.election, event_type="election_credentials_delivered")
+        self.assertEqual((entry.payload["emailed"], entry.payload["skipped"]), (len(VOTER_USERNAMES), 0))
 
     @override_settings(
         ELECTION_REKOR_ENDPOINT="https://rekor.example",
@@ -518,6 +546,27 @@ class ElectionReminderProgressApiTests(TestCase):
                 delivery_failed=0,
             ),
         )
+
+    def test_reminding_everyone_during_a_freeipa_outage_is_a_503_not_a_run_of_skipped_voters(self) -> None:
+        def get_user(username: str, **_: object) -> FreeIPAUser:
+            # The operator signs in fine; only the voters' lookups fail.
+            if username.startswith("voter"):
+                raise FreeIPAUnavailableError("breaker open")
+            return FreeIPAUser(username, {"uid": [username], "memberof_group": []})
+
+        with (
+            patch("core.freeipa.user.FreeIPAUser.get", side_effect=get_user),
+            patch("core.freeipa.user.FreeIPAUser.warm_user_cache"),
+            deliver_mail_runs_inline(),
+        ):
+            response = self.client.post(
+                reverse("api-election-send-mail-credentials", args=[self.election.id]),
+                data=json.dumps({}),
+                content_type="application/json",
+            )
+
+        self.assertEqual(response.status_code, 503)
+        self.assertFalse(MailRun.objects.exists())
 
     def test_unknown_progress_kind_is_rejected(self) -> None:
         with patch("core.freeipa.user.FreeIPAUser.get", side_effect=self._get_user):
