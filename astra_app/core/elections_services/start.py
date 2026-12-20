@@ -261,16 +261,6 @@ def open_election_for_start(*, election_id: int, scheduled: bool = True, actor: 
         update_fields=["status", "start_datetime", "chain_version", "config_manifest", "auto_start_enabled", "updated_at"]
     )
 
-    # Before the run exists, so no credential email can precede the recorded (and attested) start.
-    record_election_started(
-        election=election,
-        scheduled_for=scheduled_for if scheduled else None,
-        eligible_voters=len(credentials),
-        scheduled=scheduled,
-        opened_at=now,
-        actor=actor,
-    )
-
     # The snapshot is what the election was configured with; without one the default template applies.
     use_snapshot = bool(
         election.voting_email_subject.strip()
@@ -291,6 +281,17 @@ def open_election_for_start(*, election_id: int, scheduled: bool = True, actor: 
             ),
         },
         recipients=election_run_recipients(credential.freeipa_username for credential in credentials),
+    )
+    # Last, because a Rekor entry is permanent: nothing after it may roll the start back (the run above
+    # can raise). The run is invisible to the runner until this transaction commits, so no credential
+    # email can precede the recorded and attested start.
+    record_election_started(
+        election=election,
+        scheduled_for=scheduled_for if scheduled else None,
+        eligible_voters=len(credentials),
+        scheduled=scheduled,
+        opened_at=now,
+        actor=actor,
     )
     return ElectionStartOpenResult(status="opened", credential_count=len(credentials), opened_at=now)
 

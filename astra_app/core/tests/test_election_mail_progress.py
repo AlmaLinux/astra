@@ -286,14 +286,20 @@ class ElectionStartProgressApiTests(TestCase):
                 )
             return real_queue(**kwargs)
 
+        # The start signs after it queues its run (a signature is permanent, the run is not), and the runner
+        # only sees the run once the start has committed; so the runner is driven after the start, as in
+        # production, not from inside it.
         with (
             patch("core.elections_timestamping._attest_entry", side_effect=_failing_attestation),
             patch("core.mail_runner.send_voting_credential_email", side_effect=_queue),
         ):
-            payload = self._start()
+            self._start(deliver=False)
+            with patch_freeipa_users(*self.users), patch("core.freeipa.user.FreeIPAUser.warm_user_cache"):
+                process_mail_runs()
 
         # A Rekor outage neither blocks the start nor stops the credentials.
-        self.assertEqual(payload["mail_progress"]["emailed"], len(VOTER_USERNAMES))
+        progress = mail_runs.read(scope=str(self.election.id), kind=MailRunKind.election_start)
+        self.assertEqual(progress.emailed, len(VOTER_USERNAMES))
         self.assertEqual(seen_at_first_email, [(True, 1)])
         started = AuditLogEntry.objects.get(election=self.election, event_type="election_started")
         self.assertIsNone(started.rekor_log_id)

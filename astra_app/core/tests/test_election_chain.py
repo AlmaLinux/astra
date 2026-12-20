@@ -16,6 +16,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
+from core import mail_runs
 from core.election_chain import config_manifest_sha256, election_genesis_hash
 from core.elections_services import close_tally, exports
 from core.elections_services.ballots import submit_ballot
@@ -23,6 +24,7 @@ from core.elections_services.start import ElectionStartOpenResult, election_star
 from core.elections_timestamping import get_public_payload
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
+from core.mail_runs import MailRunActive
 from core.models import (
     AuditLogEntry,
     Ballot,
@@ -130,6 +132,38 @@ class ElectionChainStartTests(TestCase):
             AuditLogEntry.objects.create(election=election, event_type="election_started", payload={}, is_public=True)
 
         self.assertEqual(AuditLogEntry.objects.filter(election=election, event_type="election_started").count(), 1)
+
+    def test_a_start_that_fails_after_the_mail_run_is_queued_signs_nothing_public(self) -> None:
+        # A Rekor entry is permanent: a start rolled back after being signed would leave an entry for an
+        # election, manifest and lot that never existed, which looks like a redrawn lot.
+        attestation = {"ELECTION_REKOR_ENDPOINT": "https://rekor.example", "ELECTION_REKOR_SIGNING_KEY": "unused"}
+        with (
+            patch("core.elections_services.start.signer_public_key_pem", return_value="PEM"),
+            patch("core.elections_services.start.attempt_attestation") as attest,
+            patch("core.elections_services.start.mail_runs.start", side_effect=MailRunActive("running")),
+            self.assertRaises(MailRunActive),
+        ):
+            self._open(**attestation)
+
+        attest.assert_not_called()
+
+    def test_a_successful_start_signs_the_start_once_after_the_mail_run_is_queued(self) -> None:
+        attestation = {"ELECTION_REKOR_ENDPOINT": "https://rekor.example", "ELECTION_REKOR_SIGNING_KEY": "unused"}
+        order: list[str] = []
+        real_start = mail_runs.start
+
+        def start_run(**kwargs: Any) -> Any:
+            order.append("mail run")
+            return real_start(**kwargs)
+
+        with (
+            patch("core.elections_services.start.signer_public_key_pem", return_value="PEM"),
+            patch("core.elections_services.start.attempt_attestation", side_effect=lambda entry: order.append("sign")),
+            patch("core.elections_services.start.mail_runs.start", side_effect=start_run),
+        ):
+            self._start(**attestation)
+
+        self.assertEqual(order, ["mail run", "sign"])
 
     def test_start_draws_the_tie_break_lot_and_attests_it(self) -> None:
         before = self._lot()

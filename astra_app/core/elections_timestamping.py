@@ -388,6 +388,8 @@ def attest_pending_entries() -> int:
                 entry.timestamp.isoformat(),
             )
             continue
+        if _waits_for_an_earlier_entry(entry):
+            continue
         attested += attempt_attestation(entry)
     _backfill_log_positions()
     return attested
@@ -402,6 +404,26 @@ def _pending_entries() -> QuerySet[AuditLogEntry]:
     )
 
 
+def _waits_for_an_earlier_entry(entry: AuditLogEntry) -> bool:
+    """Whether an earlier event of the entry's election is still unattested, abandoned or not.
+
+    Rekor integration times must follow the order of the events. An abandoned entry holds the later
+    ones back too: once an operator resets it, it is attested first and the order is intact. An entry
+    the sweep refuses as stale is never attested, so it holds nobody back.
+    """
+    stale_cutoff = timezone.now() - timedelta(seconds=settings.ELECTION_REKOR_MAX_ENTRY_AGE_SECONDS)
+    return (
+        AuditLogEntry.objects.filter(
+            election_id=entry.election_id,
+            event_type__in=ATTESTED_EVENT_TYPES,
+            rekor_log_id__isnull=True,
+            id__lt=entry.id,
+        )
+        .exclude(event_type__in=TIME_BOUND_EVENT_TYPES, timestamp__lt=stale_cutoff)
+        .exists()
+    )
+
+
 def schedule_attestation(entry: AuditLogEntry) -> None:
     if entry.event_type not in ATTESTED_EVENT_TYPES:
         return
@@ -412,7 +434,7 @@ def schedule_attestation(entry: AuditLogEntry) -> None:
     def _on_commit() -> None:
         # The sweep goes in id order; attesting this entry first would log it in Rekor ahead of an
         # earlier event of the election, which the audit verifier reports as out of order.
-        if _pending_entries().filter(election_id=entry.election_id, id__lt=entry.id).exists():
+        if _waits_for_an_earlier_entry(entry):
             return
         attempt_attestation(entry)
 

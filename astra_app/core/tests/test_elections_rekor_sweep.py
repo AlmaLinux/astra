@@ -99,11 +99,8 @@ class RekorSweepTests(TestCase):
         later.refresh_from_db()
         self.assertEqual((earlier.rekor_log_id, later.rekor_log_id), ("uuid-first", "uuid-second"))
 
-    def test_an_entry_does_not_wait_for_another_election_or_for_an_abandoned_entry(self) -> None:
+    def test_an_entry_does_not_wait_for_another_election(self) -> None:
         waiting = self._entry(event_type="election_end_extended")
-        abandoned = self._entry(event_type="election_end_extended")
-        AuditLogEntry.objects.filter(pk=abandoned.pk).update(rekor_failure_count=settings.ELECTION_REKOR_SWEEP_MAX_FAILURES)
-        after_abandoned = self._entry(election=abandoned.election)
         elsewhere = self._entry()
 
         with (
@@ -111,14 +108,42 @@ class RekorSweepTests(TestCase):
             patch("core.elections_timestamping.requests.post", return_value=_rekor_created_response()),
             self.captureOnCommitCallbacks(execute=True),
         ):
-            schedule_attestation(after_abandoned)
             schedule_attestation(elsewhere)
 
-        for entry in (after_abandoned, elsewhere):
-            entry.refresh_from_db()
-            self.assertIsNotNone(entry.rekor_log_id)
+        elsewhere.refresh_from_db()
+        self.assertIsNotNone(elsewhere.rekor_log_id)
         waiting.refresh_from_db()
         self.assertIsNone(waiting.rekor_log_id)
+
+    def test_an_abandoned_entry_keeps_later_ones_of_its_election_unsigned_until_it_is_reset(self) -> None:
+        # Signing the later entries would give the abandoned one a Rekor time after them once it is reset,
+        # which the audit verifier reports as out of order for good.
+        abandoned = self._entry(event_type="election_end_extended")
+        AuditLogEntry.objects.filter(pk=abandoned.pk).update(rekor_failure_count=settings.ELECTION_REKOR_SWEEP_MAX_FAILURES)
+        later = self._entry(election=abandoned.election)
+
+        with (
+            patch("core.elections_timestamping._load_private_key", return_value=_FakePrivateKey()),
+            patch("core.elections_timestamping.requests.post", return_value=_rekor_created_response("uuid-x")) as post_mock,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            schedule_attestation(later)
+            self.assertEqual(attest_pending_entries(), 0)
+        post_mock.assert_not_called()
+
+        AuditLogEntry.objects.filter(pk=abandoned.pk).update(rekor_failure_count=0)
+        with (
+            patch("core.elections_timestamping._load_private_key", return_value=_FakePrivateKey()),
+            patch(
+                "core.elections_timestamping.requests.post",
+                side_effect=[_rekor_created_response("uuid-first"), _rekor_created_response("uuid-second")],
+            ),
+        ):
+            attest_pending_entries()
+
+        abandoned.refresh_from_db()
+        later.refresh_from_db()
+        self.assertEqual((abandoned.rekor_log_id, later.rekor_log_id), ("uuid-first", "uuid-second"))
 
     def test_sweep_skips_attested_entries_and_unattested_event_types(self) -> None:
         attested = self._entry()
