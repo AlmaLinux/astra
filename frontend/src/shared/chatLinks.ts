@@ -39,19 +39,6 @@ interface BuildChatLinkOptions {
   schemeOverride?: string;
 }
 
-interface ParsedUrlParts {
-  scheme: string;
-  host: string;
-  path: string;
-  fragment: string;
-}
-
-interface ParsedChatInput {
-  value: string;
-  parsedUrl: ParsedUrlParts | null;
-  scheme: ChatScheme;
-}
-
 interface SchemeDefaults {
   defaultServer: string;
   defaultTeam: string;
@@ -62,30 +49,6 @@ const IRC_CHANNEL_RE = /^#[^\s,]{1,63}$/;
 const MATRIX_LOCALPART_RE = /^[a-z0-9.=_/-]+$/i;
 const MATTERMOST_NAME_RE = /^[a-z0-9][a-z0-9._-]*$/i;
 const SERVER_RE = /^[a-z0-9][a-z0-9.-]*(:[0-9]+)?$/i;
-
-function parseUrlParts(rawValue: string): ParsedUrlParts | null {
-  try {
-    const parsed = new URL(rawValue);
-    return {
-      scheme: parsed.protocol.replace(/:$/, "").toLowerCase(),
-      host: parsed.host,
-      path: parsed.pathname || "",
-      fragment: parsed.hash.replace(/^#/, ""),
-    };
-  } catch {
-    const match = rawValue.match(/^([a-z][a-z0-9+.-]*):\/\/([^/?#]*)([^?#]*)(?:#(.*))?$/i);
-    if (!match) {
-      return null;
-    }
-
-    return {
-      scheme: match[1].toLowerCase(),
-      host: match[2],
-      path: match[3] || "",
-      fragment: match[4] || "",
-    };
-  }
-}
 
 function normalizeScheme(scheme: string | undefined, kind: ChatKind, rawValue: string): ChatScheme {
   const normalized = String(scheme || "").toLowerCase();
@@ -110,20 +73,6 @@ function isValidServer(value: string): boolean {
 function appendMatrixArgs(baseHref: string, matrixToArgs: string): string {
   const suffix = String(matrixToArgs || "").trim();
   return suffix ? `${baseHref}?${suffix}` : baseHref;
-}
-
-function parseChatInput(rawValue: string, kind: ChatKind, schemeOverride?: string): ParsedChatInput | null {
-  const value = String(rawValue || "").trim();
-  if (!value) {
-    return null;
-  }
-
-  const parsedUrl = parseUrlParts(value);
-  return {
-    value,
-    parsedUrl,
-    scheme: normalizeScheme(schemeOverride || parsedUrl?.scheme, kind, value),
-  };
 }
 
 function getSchemeDefaults(config: ChatLinkConfig, scheme: ChatScheme): SchemeDefaults {
@@ -247,75 +196,51 @@ function buildNicknameLink(rawValue: string, config: ChatLinkConfig, schemeOverr
 }
 
 function buildChannelLink(rawValue: string, config: ChatLinkConfig, schemeOverride?: string): ChatLink | null {
-  const parsedInput = parseChatInput(rawValue, "channel", schemeOverride);
-  if (!parsedInput) {
+  const value = String(rawValue || "").trim();
+  if (!value) {
     return null;
   }
+  // A stored `scheme://...` line is read by the list editor's codec, the one parser of the stored
+  // format, and linked from the short form it yields.
+  if (STORED_PREFIX.channel.test(value)) {
+    const row = parseChatLine("channel", value, chatDefaults(config));
+    return row ? buildChannelLink(row.value, config, row.scheme) : null;
+  }
 
-  const { value, parsedUrl } = parsedInput;
-  let { scheme } = parsedInput;
+  let scheme = normalizeScheme(schemeOverride, "channel", value);
   let defaults = getSchemeDefaults(config, scheme);
 
   let channel = "";
   let server = "";
   let team = "";
 
-  if (parsedUrl) {
-    const serverFromUrl = parsedUrl.host.trim();
-    server = serverFromUrl || defaults.defaultServer;
-
-    if (scheme === "mattermost") {
-      if (serverFromUrl === "channels") {
-        server = defaults.defaultServer;
-      }
-      const parts = parsedUrl.path.replace(/^\//, "").split("/").filter(Boolean);
-      if (parts.length >= 3 && parts[1] === "channels") {
-        team = parts[0] || "";
-        channel = parts[2] || "";
-      } else if (parts.length >= 2 && parts[0] === "channels") {
-        channel = parts[1] || "";
-      } else {
-        channel = parts.at(-1) || "";
-      }
-      channel = channel.replace(/^~/, "").trim();
-      if (!team && server === defaults.defaultServer) {
-        team = defaults.defaultTeam;
-      }
-    } else {
-      channel = parsedUrl.fragment ? `#${parsedUrl.fragment.trim()}` : parsedUrl.path.replace(/^\//, "").trim();
-      if (channel && !channel.startsWith("#")) {
-        channel = `#${channel}`;
-      }
+  const compact = value.replace(/ /g, "");
+  if (compact.startsWith("~")) {
+    scheme = "mattermost";
+    defaults = getSchemeDefaults(config, scheme);
+    channel = compact.replace(/^~/, "");
+    const parts = channel.split(":").filter(Boolean);
+    channel = parts[0] || "";
+    if (parts.length >= 3) {
+      team = parts.at(-1) || "";
+      server = parts.slice(1, -1).join(":");
+    } else if (parts.length === 2) {
+      server = parts[1] || "";
     }
+    server = server.trim() || defaults.defaultServer;
+    if (!team && server === defaults.defaultServer) {
+      team = defaults.defaultTeam;
+    }
+  } else if (compact.startsWith("#")) {
+    channel = compact;
+    if (compact.includes(":")) {
+      const index = compact.lastIndexOf(":");
+      channel = compact.slice(0, index);
+      server = compact.slice(index + 1);
+    }
+    server = server.trim() || defaults.defaultServer;
   } else {
-    const compact = value.replace(/ /g, "");
-    if (compact.startsWith("~")) {
-      scheme = "mattermost";
-      defaults = getSchemeDefaults(config, scheme);
-      channel = compact.replace(/^~/, "");
-      const parts = channel.split(":").filter(Boolean);
-      channel = parts[0] || "";
-      if (parts.length >= 3) {
-        team = parts.at(-1) || "";
-        server = parts.slice(1, -1).join(":");
-      } else if (parts.length === 2) {
-        server = parts[1] || "";
-      }
-      server = server.trim() || defaults.defaultServer;
-      if (!team && server === defaults.defaultServer) {
-        team = defaults.defaultTeam;
-      }
-    } else if (compact.startsWith("#")) {
-      channel = compact;
-      if (compact.includes(":")) {
-        const index = compact.lastIndexOf(":");
-        channel = compact.slice(0, index);
-        server = compact.slice(index + 1);
-      }
-      server = server.trim() || defaults.defaultServer;
-    } else {
-      return null;
-    }
+    return null;
   }
 
   channel = channel.trim();

@@ -19,7 +19,8 @@ describe("CodeEditorField", () => {
     expect(wrapper.find(".cm-editor").exists()).toBe(false);
     expect(wrapper.get<HTMLInputElement>('input[type="hidden"][name="html_content"]').element.value).toBe("<p>Hi</p>");
 
-    await vi.waitFor(() => expect(wrapper.find(".cm-editor").exists()).toBe(true));
+    // Loading the editor chunk takes longer than waitFor's default second when the whole suite runs at once.
+    await vi.waitFor(() => expect(wrapper.find(".cm-editor").exists()).toBe(true), { timeout: 10_000 });
     EditorView.findFromDOM(wrapper.get(".cm-editor").element as HTMLElement)!.dispatch({ changes: { from: 0, insert: "<b>x</b>" } });
 
     expect(wrapper.emitted("update:modelValue")?.at(-1)).toEqual(["<b>x</b><p>Hi</p>"]);

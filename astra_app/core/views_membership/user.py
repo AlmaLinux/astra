@@ -19,6 +19,7 @@ from core.forms_membership import (
     MembershipRequestUpdateResponsesForm,
 )
 from core.freeipa.user import FreeIPAUser
+from core.membership_request_queue import resolve_requested_by
 from core.membership_request_workflow import (
     lock_category_and_find_open_request,
     open_request_in_category,
@@ -26,7 +27,6 @@ from core.membership_request_workflow import (
     rescind_membership_request,
     resubmit_membership_request,
 )
-from core.membership_requests_datatables import resolve_requested_by
 from core.membership_response_display import membership_request_response_items
 from core.membership_response_normalization import normalize_membership_request_responses
 from core.membership_targets import MembershipTargetIdentity

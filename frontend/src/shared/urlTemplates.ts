@@ -12,6 +12,7 @@ interface SiteUrlTemplates {
   election_detail: string;
   election_algorithm: string;
   email_template_content: string;
+  login: string;
   logo: string;
 }
 
@@ -22,6 +23,11 @@ function siteUrlTemplates(): SiteUrlTemplates {
     throw new Error("The page has no #site-url-templates (core/base.html renders it).");
   }
   return JSON.parse(element.textContent) as SiteUrlTemplates;
+}
+
+/** The login page (Django's `LOGIN_URL`). */
+export function loginUrl(): string {
+  return siteUrlTemplates().login;
 }
 
 export function userProfileUrl(username: string): string {

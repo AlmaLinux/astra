@@ -1,4 +1,5 @@
 import { readCsrfToken } from "./csrf";
+import { loginUrl } from "./urlTemplates";
 
 /**
  * The JSON contract of the /api/v1/ mutation endpoints: `{ok: true, ...data}` on success,
@@ -48,11 +49,12 @@ function redirectToLoginIfSessionExpired(status: number, payload: unknown): void
   if (status !== 403 || errorMessage(payload, "") !== "Authentication required.") {
     return;
   }
-  if (window.location.pathname.startsWith("/login/")) {
+  const login = loginUrl();
+  if (window.location.pathname.startsWith(login)) {
     return;
   }
   const next = new URLSearchParams({ next: `${window.location.pathname}${window.location.search}` });
-  window.location.assign(`/login/?${next}`);
+  window.location.assign(`${login}?${next}`);
 }
 
 /** GET a JSON API; a non-2xx answer throws `HttpError`, network and parse failures throw as-is. */

@@ -49,8 +49,7 @@ const { validateForm, onFieldBlur, onFieldInput } = useFormValidation(applyCusto
 
 - `validateForm(form)` gates a submit: it adds `was-validated`, focuses the first invalid control
   and returns whether the browser's constraint checks (`required`, `type`, `pattern`, `min`, ...)
-  pass. API forms return early when it is false; forms that post natively call
-  `event.preventDefault()`.
+  pass. Submit handlers return early when it is false.
 - `onFieldBlur` / `onFieldInput` give a field `is-invalid` once the user has left it, then follow
   every edit (invalid-only styling, no `is-valid`).
 - The optional callback runs before every check; use it for page rules via `setCustomValidity()`

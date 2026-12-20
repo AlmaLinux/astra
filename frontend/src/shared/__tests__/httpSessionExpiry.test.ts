@@ -27,6 +27,20 @@ describe("expired session", () => {
     expect(target.searchParams.get("next")).toBe("/elections/7/?tab=votes");
   });
 
+  it("goes to the login URL the page publishes, and does not redirect from it", async () => {
+    const templates = JSON.parse(document.getElementById("site-url-templates")!.textContent!);
+    document.getElementById("site-url-templates")!.textContent = JSON.stringify({ ...templates, login: "/sign-in/" });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(expired()));
+
+    const assign = stubLocation("/elections/7/");
+    await expect(getJson("/api/v1/thing")).rejects.toBeInstanceOf(HttpError);
+    expect(new URL(assign.mock.calls[0][0] as string, "http://x.example").pathname).toBe("/sign-in/");
+
+    const signInAssign = stubLocation("/sign-in/");
+    await expect(getJson("/api/v1/thing")).rejects.toBeInstanceOf(HttpError);
+    expect(signInAssign).not.toHaveBeenCalled();
+  });
+
   it("does the same for POSTs", async () => {
     const assign = stubLocation("/send-mail/");
     vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => expired()));

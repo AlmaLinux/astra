@@ -31,6 +31,14 @@ from core.membership_constants import MEMBERSHIP_LONG_TEXT_MAX_LENGTH
 from core.membership_dues import parse_dues_usd, request_dues_payloads
 from core.membership_notes import add_note
 from core.membership_notifications import organization_notification_recipient
+from core.membership_request_queue import (
+    build_note_details,
+    build_note_summary,
+    build_on_hold_membership_request_queue,
+    build_pending_membership_request_queue,
+    resolve_requested_by,
+    serialize_membership_request_row,
+)
 from core.membership_request_workflow import (
     _resolve_approval_template_name,
     approval_invoice_membership,
@@ -41,14 +49,6 @@ from core.membership_request_workflow import (
     put_membership_request_on_hold,
     reject_membership_request,
     reopen_ignored_membership_request,
-)
-from core.membership_requests_datatables import (
-    build_note_details,
-    build_note_summary,
-    build_on_hold_membership_request_queue,
-    build_pending_membership_request_queue,
-    resolve_requested_by,
-    serialize_membership_request_row,
 )
 from core.membership_targets import MembershipTargetIdentity
 from core.models import MembershipRequest, Note

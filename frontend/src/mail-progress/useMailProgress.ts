@@ -24,7 +24,7 @@ export interface MailProgressTracker {
 }
 
 /**
- * Follow a bulk election email run started by this operator.
+ * Follow a bulk email run started by this operator (election emails, invitations, Send Mail).
  *
  * Polling stops on its own once the run finishes and nothing is waiting for delivery any more,
  * when the progress record has expired, or when the component goes away (or on `reset`).

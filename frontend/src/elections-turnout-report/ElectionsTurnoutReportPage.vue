@@ -3,6 +3,7 @@ import { nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef } from "vue";
 
 import { getChartConstructor } from "../shared/browserGlobals";
 import { seriesColor } from "../shared/chartPalette";
+import { formatUtcDate } from "../shared/dateFormatting";
 import { getJson } from "../shared/http";
 import type { ElectionsTurnoutReportBootstrap, ElectionsTurnoutReportResponse, ElectionsTurnoutReportRow } from "./types";
 import { electionDetailUrl } from "../shared/urlTemplates";
@@ -24,7 +25,7 @@ function credentialsText(row: ElectionsTurnoutReportRow, value: number): string 
 }
 
 function startDateText(row: ElectionsTurnoutReportRow): string {
-  return row.election.start_datetime.slice(0, 10);
+  return formatUtcDate(row.election.start_datetime);
 }
 
 function chartLabel(row: ElectionsTurnoutReportRow): string {

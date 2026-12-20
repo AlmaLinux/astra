@@ -21,7 +21,7 @@ from core.tests.utils_test_data import (
 )
 
 
-class MembershipRequestsDataTablesApiTests(TestCase):
+class MembershipRequestQueueApiTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
         ensure_core_categories()
@@ -202,7 +202,7 @@ class MembershipRequestsDataTablesApiTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
 
-    def test_pending_endpoint_returns_data_only_datatables_envelope(self) -> None:
+    def test_pending_endpoint_returns_data_only_page_envelope(self) -> None:
         membership_type = MembershipType.objects.get(code="individual")
         pending_request = MembershipRequest.objects.create(
             requested_username="alice",
@@ -522,7 +522,7 @@ class MembershipRequestsDataTablesApiTests(TestCase):
         self.assertNotIn("membership_request_id", payload["groups"][0])
         self.assertNotIn("membership_request_url", payload["groups"][0])
 
-    def test_on_hold_endpoint_returns_datatables_envelope(self) -> None:
+    def test_on_hold_endpoint_returns_page_envelope(self) -> None:
         on_hold_request = MembershipRequest.objects.create(
             requested_username="bob",
             membership_type_id="individual",
@@ -807,7 +807,7 @@ class MembershipRequestsDataTablesApiTests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json()["error"], "Invalid query parameters.")
 
-    def test_membership_requests_page_renders_datatables_shell(self) -> None:
+    def test_membership_requests_page_renders_vue_shell(self) -> None:
         MembershipRequest.objects.create(
             requested_username="alice",
             membership_type_id="individual",

@@ -79,8 +79,8 @@ describe("ElectionsTurnoutReportPage", () => {
     expect(wrapper.text()).toContain("Cross-election turnout comparison");
     expect(wrapper.text()).toContain("Board election");
     expect(wrapper.text()).toContain("Council election");
-    expect(wrapper.text()).toContain("2026-04-01");
-    expect(wrapper.text()).toContain("2026-05-01");
+    expect(wrapper.text()).toContain("Apr 1, 2026");
+    expect(wrapper.text()).toContain("May 1, 2026");
     expect(wrapper.find('a[href="/elections/1/"]').exists()).toBe(true);
     expect(wrapper.find('a[href="/elections/2/"]').exists()).toBe(true);
     expect(wrapper.text()).toContain("50%");
@@ -90,7 +90,7 @@ describe("ElectionsTurnoutReportPage", () => {
     const firstChartCall = chartMock.mock.calls[0] as unknown as [unknown, unknown] | undefined;
     expect(firstChartCall?.[1]).toMatchObject({
       data: {
-        labels: ["2026-04-01: Board election", "2026-05-01: Council election"],
+        labels: ["Apr 1, 2026: Board election", "May 1, 2026: Council election"],
         datasets: [
           expect.objectContaining({
             label: "Turnout % (count)",

@@ -227,7 +227,7 @@ onMounted(async () => {
                 Ballots are accepted until an election administrator concludes the election.
               </div>
 
-              <form id="election-vote-form" method="post" :action="props.bootstrap.submitApiUrl" :data-verify-url="props.bootstrap.verifyUrl" @submit.prevent="submitVote">
+              <form id="election-vote-form" @submit.prevent="submitVote">
               <FormField label="Voting credential" input-id="election-credential" required help-text="Paste the credential you received. Keep it private.">
                 <input
                   id="election-credential"

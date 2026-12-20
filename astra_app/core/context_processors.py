@@ -3,6 +3,7 @@ from email.utils import parseaddr
 import sentry_sdk
 from django.conf import settings
 from django.templatetags.static import static
+from django.urls import reverse
 
 from core.build_info import get_build_sha
 from core.freeipa.utils import normalize_freeipa_name
@@ -80,6 +81,7 @@ def site_url_templates(_request) -> dict[str, object]:
             "election_detail": url_template("election-detail", election_id="election_id"),
             "election_algorithm": url_template("election-algorithm-version", version="version"),
             "email_template_content": url_template("api-email-template-content", template_id="template_id"),
+            "login": reverse("login"),
             "logo": static("core/images/almalinux-logo.svg"),
         },
     }

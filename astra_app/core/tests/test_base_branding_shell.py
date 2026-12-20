@@ -86,6 +86,7 @@ class BaseBrandingShellTests(TestCase):
                 "election_detail": "/elections/__election_id__/",
                 "election_algorithm": "/elections/algorithm/__version__/",
                 "email_template_content": "/api/v1/email-tools/templates/__template_id__/content",
+                "login": "/login/",
                 "logo": "/static/core/images/almalinux-logo.svg",
             },
         )
