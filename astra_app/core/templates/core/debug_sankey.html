@@ -132,7 +132,7 @@
                     <tbody>
                       {% for row in r.rows %}
                         <tr>
-                          <td>{{ row.candidate_label }}</td>
+                          <td>{{ row.candidate_username|default:row.candidate_id }}</td>
                           <td class="text-end">{{ row.retained_total }}</td>
                           <td class="text-end">{{ row.retention_factor }}</td>
                           <td>

@@ -84,7 +84,7 @@ function formatNumber4(value: number | string | null | undefined): string {
   return Number.isFinite(parsed) ? parsed.toFixed(4) : String(value);
 }
 
-// Version 2.0 publishes exact 9-decimal strings; rounding them to 4 places would make a decided defeat
+// Version 2.0 publishes exact 9-decimal strings; rounding them to 4 places would make a decided elimination
 // (1.999999996 against 2.000000000) look like a tie. Version 1.0 keeps its 4 places.
 function formatCount(value: number | string | null | undefined): string {
   return props.bootstrap.algorithmVersion === "1.0" ? formatNumber4(value) : String(value ?? "");
@@ -385,7 +385,7 @@ onBeforeUnmount(() => {
                         <template v-if="payloadCandidates(item).length > 0">
                           <p class="mb-1"><strong>Candidates and tie-break identifiers:</strong></p>
                           <p v-if="bootstrap.algorithmVersion === '1.0'" class="text-muted mb-1" style="font-size:0.85em;">Used only when a tie remains after the other tie-break rules: the higher identifier is elected first, the lower one is eliminated first.</p>
-                          <p v-else class="text-muted mb-1" style="font-size:0.85em;">Drawn when the election started. Every tie is settled by these: the lowest identifier is defeated first; when exclusion groups make the order of election matter, the highest is elected first among exactly equal votes.</p>
+                          <p v-else class="text-muted mb-1" style="font-size:0.85em;">Drawn when the election started. Every tie is settled by these: the lowest identifier is eliminated first; when exclusion groups make the order of election matter, the highest is elected first among exactly equal votes.</p>
                           <table class="table table-sm table-borderless mb-2" style="font-size:0.85em;">
                             <thead><tr><th>Username</th><th>ID</th><th>Tie-break UUID</th></tr></thead>
                             <tbody>

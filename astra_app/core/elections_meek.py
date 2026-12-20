@@ -120,7 +120,8 @@ def generate_meek_round_explanations(
     `previous` is the record before this one: what changed since then is the cause of this record's votes.
     Only published count fields are read. The paragraphs follow the order in which the events of one
     iteration happened (runbook 7c): how the votes came about, elections at the quota, then either the
-    transfer of surplus going on or the defeat of the lowest candidate, then step C and the end.
+    transfer of surplus going on or the elimination of the lowest candidate, then step C and the end.
+    The prose says "eliminated" wherever the PRF rule says "defeated", like the audit log page.
 
     Returns `audit_text` (structured prose for public release) and `summary_text` (one line).
     """
@@ -181,28 +182,57 @@ def generate_meek_round_explanations(
         removed = [int(fx["candidate_id"]) for fx in previous["forced_exclusions"]]
         if previous["eliminated"] is not None:
             removed.append(int(previous["eliminated"]))
-        gains = sorted(
-            ((_units(votes[cid]) - _units(previous_votes[cid]), int(cid)) for cid in votes),
-            key=lambda gain: (-gain[0], names.get(gain[1], ""), gain[1]),
+        # Losses are listed with gains so the reader sees where the votes came from: gains first, then losses,
+        # each largest first.
+        changes = sorted(
+            (
+                (amount, int(cid))
+                for cid in votes
+                if (amount := _units(votes[cid]) - _units(previous_votes[cid])) != 0
+            ),
+            key=lambda change: (change[0] < 0, -abs(change[0]), names.get(change[1], ""), change[1]),
         )
-        gains = [(amount, cid) for amount, cid in gains if amount > 0]
         left = _units(round_data["non_transferable"]) - _units(previous["non_transferable"])
         sentences: list[str] = []
         if removed:
-            moved = "so the votes held there moved to the next choice on each ballot" if gains or left > 0 else "which moved no votes"
+            moved = "so the votes held there moved to the next choice on each ballot" if changes else "which moved no votes"
             sentences.append(f"{candidate(removed)} {was(len(removed))} out of the count, {moved}.")
         elif previous["status"] == "iterate":
             factors: Mapping[str, str] = round_data["retention_factors"]
             previous_factors: Mapping[str, str] = previous["retention_factors"]
-            now = _format_list(f"{who([int(cid)])} {factor}" for cid, factor in factors.items() if factor != previous_factors[cid])
-            sentences.append(
-                f"To pass on surplus, the retention factors of the elected candidates were adjusted (now {now}) "
-                "and the votes were counted again."
-            )
+            adjusted = [int(cid) for cid, factor in factors.items() if factor != previous_factors[cid]]
+            rest = "rest of each vote moves on to the next choice on its ballot."
+            if not adjusted:
+                # PRF B.2.f rounds up, so a surplus small against the candidate's votes leaves every factor as it was.
+                sentences.append(
+                    "The retention factors were recalculated to pass on the surplus, but at nine decimal places no "
+                    "factor changed, so this iteration repeats the previous count."
+                )
+            elif len(adjusted) == 1:
+                cid = adjusted[0]
+                sentences.append(
+                    f"To pass on the surplus, {who([cid])} now keeps {factors[str(cid)]} of every vote received "
+                    f"(it was {previous_factors[str(cid)]}); the {rest}"
+                )
+            else:
+                shares = _format_list(
+                    f"{who([cid])} {factors[str(cid)]} (it was {previous_factors[str(cid)]})" for cid in adjusted
+                )
+                sentences.append(
+                    f"To pass on the surplus, the elected candidates now keep these shares of every vote they "
+                    f"receive: {shares}. The {rest}"
+                )
         else:
-            sentences.append("Nothing has changed since the election in the previous iteration, so the votes are the same.")
-        if gains:
-            sentences.append(f"Votes gained: {_format_list(f'{who([cid])} +{_fmt(amount)}' for amount, cid in gains)}.")
+            # PRF B.2.e goes back to B.1 after an election, skipping B.2.f.
+            sentences.append(
+                "After an election the count starts a new stage without adjusting any retention factor, "
+                "so this iteration repeats the previous count."
+            )
+        if changes:
+            listed = _format_list(
+                f"{who([cid])} {'+' if amount > 0 else '-'}{_fmt(abs(amount))}" for amount, cid in changes
+            )
+            sentences.append(f"Change in votes: {listed}.")
         if left > 0:
             sentences.append(f"{_fmt(left)} votes had no next choice and left the count.")
         if quota != previous["quota"]:
@@ -259,13 +289,16 @@ def generate_meek_round_explanations(
             f"The exclusion group \"{group_name}\" limits how many of its candidates can be elected, and the "
             f"election of {who([int(events[0]['triggered_by'])])} reached that limit. {candidate(ids)} "
             f"{'is' if len(ids) == 1 else 'are'} in the same group, so {who(ids)} could not be elected and "
-            f"{was(len(ids))} removed from the count."
+            f"{was(len(ids))} eliminated."
         )
         if reached := [cid for cid in ids if cid in quota_reached]:
-            text += f" {candidate(reached)} had also reached the quota: the removal is rule-based and not a vote comparison."
+            text += (
+                f" {candidate(reached)} had also reached the quota: the elimination is rule-based and not a vote "
+                "comparison."
+            )
         parts.append(text)
 
-    # 3. Nobody was elected: the transfer of surplus goes on, or the lowest candidate is defeated.
+    # 3. Nobody was elected: the transfer of surplus goes on, or the lowest candidate is eliminated.
     no_one = "No candidate" if filled == 0 else "No further candidate"
     if status == "iterate":
         parts.append(
@@ -292,21 +325,22 @@ def generate_meek_round_explanations(
                 "surplus were still to move, so this stage of the count was ended with the current retention "
                 "factors, and candidates within that distance of the lowest vote were treated as tied."
             )
-        sentences = [settled, "The count can only go on by defeating the candidate with the lowest vote."]
+        sentences = [settled, "The count can only go on by eliminating the candidate with the lowest vote."]
         if tie := next((t for t in ties if t["type"] == "elimination"), None):
             sentences.append(
-                f"{candidate(_int_list(tie['candidate_ids']))} were tied for defeat: their votes were within the "
+                f"{candidate(_int_list(tie['candidate_ids']))} were tied for elimination: their votes were within the "
                 f"remaining surplus ({tie['surplus']}) of the lowest vote ({tie['lowest_vote']}). The tie was settled "
-                f"by the lot drawn when the election started: {who([loser])}, with the lowest identifier, was defeated."
+                f"by the lot drawn when the election started: {who([loser])}, with the lowest identifier, was "
+                "eliminated."
             )
         else:
             # A guarded candidate may hold fewer votes, so "lowest" is only true among the rest.
-            among = " among the candidates who could be defeated" if protected else ""
-            sentences.append(f"{candidate([loser])} had the lowest vote ({votes[str(loser)]}){among} and was defeated.")
+            among = " among the candidates who could be eliminated" if protected else ""
+            sentences.append(f"{candidate([loser])} had the lowest vote ({votes[str(loser)]}){among} and was eliminated.")
         if protected:
             sentences.append(
                 f"{candidate(protected)} had a vote as low or lower ({_format_list(votes[str(cid)] for cid in protected)}) "
-                f"but could not be defeated: without {who(protected)} the remaining candidates could not fill the "
+                f"but could not be eliminated: without {who(protected)} the remaining candidates could not fill the "
                 "seats the exclusion group limits allow."
             )
         sentences.extend(
@@ -346,7 +380,7 @@ def generate_meek_round_explanations(
         parts.append(
             f"{'The seat is' if seats == 1 else f'All {seats} seats are'} filled, so the remaining "
             f"candidate{'' if len(defeated_remaining) == 1 else 's'}, {who(defeated_remaining)}, "
-            f"{was(len(defeated_remaining))} defeated."
+            f"{was(len(defeated_remaining))} eliminated."
         )
     if count_complete:
         parts.append(
@@ -360,11 +394,11 @@ def generate_meek_round_explanations(
     if elected:
         summary_bits.append(f"elected {who(elected)}")
     if forced:
-        summary_bits.append(f"removed {who(int(fx['candidate_id']) for fx in forced)} (group limit)")
+        summary_bits.append(f"eliminated {who(int(fx['candidate_id']) for fx in forced)} (group limit)")
     if eliminated is not None:
-        summary_bits.append(f"defeated {who([int(eliminated)])}")
+        summary_bits.append(f"eliminated {who([int(eliminated)])}")
     if defeated_remaining:
-        summary_bits.append(f"defeated {who(defeated_remaining)}")
+        summary_bits.append(f"eliminated {who(defeated_remaining)}")
     if status == "iterate":
         summary_bits.append(f"transferring surplus, {surplus} still to move")
     if count_complete:
@@ -387,7 +421,7 @@ def tally_meek(
     The rule is implemented verbatim in integers (units of 10^-9 of a vote), so totals do not depend
     on ballot order. Three deviations, each recorded: exclusion groups G1-G4 (disjoint groups only),
     vacancies when the caps leave seats unfillable, and `max_iterations` as a safety net per round.
-    Ties are settled by the lot alone: the tied candidate with the lowest `tiebreak_uuid` is defeated.
+    Ties are settled by the lot alone: the tied candidate with the lowest `tiebreak_uuid` is eliminated.
 
     Returns `quota` (the final quota), `elected` (in order), `eliminated`, `forced_excluded`,
     `truncated_ballots` (indices of ballots read only up to an invalid entry) and `rounds`: one record per iteration.
@@ -439,7 +473,7 @@ def tally_meek(
 
     candidate_name_by_id: dict[int, str] = {c.id: c.name for c in parsed_candidates if c.name}
     all_candidate_ids = frozenset(c.id for c in parsed_candidates)
-    # Index 0 is the lowest identifier, who is defeated first.
+    # Index 0 is the lowest identifier, who is eliminated first.
     lot = sorted(parsed_candidates, key=lambda c: c.tiebreak_uuid)
     lot_rank = {c.id: i for i, c in enumerate(lot)}
     uuid_by_id = {c.id: c.tiebreak_uuid for c in parsed_candidates}
@@ -706,7 +740,7 @@ def tally_meek(
         if status == "elected":
             continue
 
-        # B.3 with G3: guarded hopefuls (needed to fill the seats the caps allow) cannot be defeated.
+        # B.3 with G3: guarded hopefuls (needed to fill the seats the caps allow) cannot be eliminated.
         base = fillable(hopeful)
         pool = [c for c in hopeful if not groups or fillable(hopeful - {c}) >= base]
         if not pool:
@@ -769,7 +803,7 @@ def tally_meek(
         )
         last_v = v
 
-    # Step C: elect the remaining hopefuls (G4 guarantees they fit), or defeat them if the seats are full.
+    # Step C: elect the remaining hopefuls (G4 guarantees they fit), or eliminate them if the seats are full.
     if len(elected) < seats:
         fill = by_vote(hopeful, last_v)
         elected.extend(fill)

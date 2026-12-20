@@ -13,11 +13,11 @@ What it checks:
     (https://prfound.org/resources/reference/reference-meek-rule/), in exact integer arithmetic (units of
     1e-9 of a vote), with Astra's documented deviations: exclusion-group caps (doom, guard, completion),
     vacancies when the caps leave fewer electable candidates than seats, an iteration limit per round, and the
-    lot (lowest tiebreak_uuid is defeated) for ties. It shares no code with Astra: it was written from the
+    lot (lowest tiebreak_uuid is eliminated) for ties. It shares no code with Astra: it was written from the
     specification only.
   - Every published tally_round event (ordered by its round number) must equal the recounted record, field by
-    field: quota, votes, keep factors, surplus, status, who reached the quota and who was elected, defeated or
-    doomed, the tie records and the flags. Numbers are compared as the 9-decimal strings that were published.
+    field: quota, votes, retention factors, surplus, status, who reached the quota and who was elected, eliminated
+    or doomed, the tie records and the flags. Numbers are compared as the 9-decimal strings that were published.
     The first mismatch of each record is printed with both values. The prose (audit_text, summary_text) is not
     compared.
   - The attested tally_completed event must agree on elected, eliminated, forced_excluded and quota.
@@ -211,7 +211,7 @@ def count(manifest: dict, ballots: list[dict]) -> dict:
             merged[tuple(ranking)] = merged.get(tuple(ranking), 0) + weight
     profile = list(merged.items())
 
-    lot = sorted(ids, key=lambda c: uuid_of[c])  # index 0 = lowest UUID = defeated first
+    lot = sorted(ids, key=lambda c: uuid_of[c])  # index 0 = lowest UUID = eliminated first
     lot_rank = {c: i for i, c in enumerate(lot)}
     groups = read_groups(manifest)
     group_of: dict[int, dict] = {c: g for g in groups for c in g["members"]}

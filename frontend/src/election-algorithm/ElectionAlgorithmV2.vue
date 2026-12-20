@@ -14,7 +14,7 @@ defineProps<{
       <li>You rank candidates in the order you prefer.</li>
       <li>A candidate is elected once their votes pass a threshold called the quota.</li>
       <li>An elected candidate keeps only the share of each vote they need; the rest of each vote moves on to that voter's next choice.</li>
-      <li>If nobody new is elected, the candidate with the fewest votes is defeated and their votes move on.</li>
+      <li>If nobody new is elected, the candidate with the fewest votes is eliminated and their votes move on.</li>
       <li>This repeats until every seat is filled or no candidates are left.</li>
     </ul>
 
@@ -22,11 +22,11 @@ defineProps<{
     <ul>
       <li><strong>Quota.</strong> The votes held by the candidates still in the count, divided by the number of seats plus one, cut to 9 decimal places, plus 0.000000001. It is recalculated at every step, so a ballot that has run out of ranked candidates stops counting towards it.</li>
       <li><strong>Being elected.</strong> A candidate is elected as soon as their votes reach the quota. The extra 0.000000001 means that reaching the quota is the same as exceeding the exact share.</li>
-      <li><strong>Surplus and keep factors.</strong> Each elected candidate keeps a share (their keep factor) of every vote that reaches them, and the rest moves on to the voter's next choice. The keep factors are adjusted until the surplus, the votes elected candidates hold above the quota, is below 0.000001 of a vote or stops shrinking.</li>
-      <li><strong>Defeat.</strong> When nobody new is elected and seats are still open, the candidate with the fewest votes is defeated. Candidates within the remaining surplus of the lowest vote are tied with them.</li>
+      <li><strong>Surplus and retention factors.</strong> Each elected candidate keeps a share (their retention factor) of every vote that reaches them, and the rest moves on to the voter's next choice. The retention factors are adjusted until the surplus, the votes elected candidates hold above the quota, is below 0.000001 of a vote or stops shrinking.</li>
+      <li><strong>Elimination.</strong> When nobody new is elected and seats are still open, the candidate with the fewest votes is eliminated. Candidates within the remaining surplus of the lowest vote are tied with them.</li>
       <li><strong>Last seats.</strong> When the candidates left fit in the seats that can still be filled, they are all elected without further counting.</li>
-      <li><strong>Exclusion groups.</strong> An election can limit how many candidates from a named group may be elected. Once a group reaches its limit, its other candidates leave the count and their votes move on. Each candidate is in at most one group. A candidate who is needed to fill the seats the limits allow is not defeated, and a seat can stay empty because of the limits.</li>
-      <li><strong>Ties.</strong> A tie is settled by a lot: each candidate gets a random identifier at the moment the election starts, recorded publicly before any vote is cast, and the tied candidate with the lowest identifier is defeated. When exclusion groups make the order of election matter, candidates with exactly equal votes are elected highest identifier first. Every tie is listed in the audit log with the identifiers that decided it.</li>
+      <li><strong>Exclusion groups.</strong> An election can limit how many candidates from a named group may be elected. Once a group reaches its limit, its other candidates leave the count and their votes move on. Each candidate is in at most one group. A candidate who is needed to fill the seats the limits allow is not eliminated, and a seat can stay empty because of the limits.</li>
+      <li><strong>Ties.</strong> A tie is settled by a lot: each candidate gets a random identifier at the moment the election starts, recorded publicly before any vote is cast, and the tied candidate with the lowest identifier is eliminated. When exclusion groups make the order of election matter, candidates with exactly equal votes are elected highest identifier first. Every tie is listed in the audit log with the identifiers that decided it.</li>
       <li><strong>Arithmetic.</strong> Vote shares are whole numbers of billionths of a vote, rounded exactly as the rule says, so any correct program gets the same digits. Rarely, rounding in the ninth decimal place settles what exact arithmetic would call a tie; the audit log flags any decision closer than a millionth of a vote.</li>
       <li><strong>Safety net.</strong> A round of the count stops after 1,000 repetitions. This was never reached in testing; the audit log says so if it ever happens.</li>
       <li><strong>Fixed at the start.</strong> The seats, quorum, candidates, exclusion groups, the tie-break identifiers and the parameters above are recorded when the election starts and cannot be changed afterwards. The count uses the recorded values.</li>
@@ -42,7 +42,7 @@ defineProps<{
       <li><strong>Your own ballot.</strong> Enter your receipt code on the ballot verification page. It tells you whether a ballot with that code is recorded and, after the election closes, whether it was counted or replaced by a later one. It cannot show which ranking was stored. For that, run <code>verify-ballot-chain.py</code> with your own ranking and weight.</li>
       <li><strong>The ballots.</strong> After the election closes, every ballot is published without a name: its ranking, its weight and its place in a chain of hashes. Changing, removing or adding a ballot afterwards breaks the chain. In elections started with version 2 the chain covers each ranking and weight and starts from a hash of the election's configuration. In older elections it covers only the receipt codes.</li>
       <li><strong>The public log.</strong> The start, any extension, a daily checkpoint, the close and the result are each signed with Astra's key and recorded in Rekor, a public log run by the Sigstore project that AlmaLinux cannot edit. <code>verify-audit-log.py</code> checks the published audit log against Rekor. The audit log says so if an election was not recorded there.</li>
-      <li><strong>The count.</strong> The audit log lists every step: quota, totals, keep factors, who was elected or defeated, and how ties were settled. Run <code>verify-tally.py</code> (it recounts from the published files and checks every step), or recount independently with Droop's <code>meek-prf</code> using the <code>.blt</code> file the script writes; the <a :href="`${bootstrap.sourceUrl}${RUNBOOK_PATH}`" target="_blank" rel="noopener noreferrer">runbook</a> explains how.</li>
+      <li><strong>The count.</strong> The audit log lists every step: quota, totals, retention factors, who was elected or eliminated, and how ties were settled. Run <code>verify-tally.py</code> (it recounts from the published files and checks every step), or recount independently with Droop's <code>meek-prf</code> using the <code>.blt</code> file the script writes; the <a :href="`${bootstrap.sourceUrl}${RUNBOOK_PATH}`" target="_blank" rel="noopener noreferrer">runbook</a> explains how.</li>
     </ol>
 
     <h4>What this does not give you</h4>
@@ -59,8 +59,8 @@ defineProps<{
       <li>The quota is recalculated at every step and cut to 9 decimal places, instead of being fixed at the start.</li>
       <li>Votes are counted in exact 9-decimal arithmetic instead of 80-digit floating point.</li>
       <li>Ties are settled by a lot drawn at the start of the election instead of four rules.</li>
-      <li>Exclusion group limits are applied every time a candidate is elected and when defeating, and each candidate is in at most one group.</li>
-      <li>Candidates who fit in the seats that can still be filled are elected at once and never defeated.</li>
+      <li>Exclusion group limits are applied every time a candidate is elected and when eliminating, and each candidate is in at most one group.</li>
+      <li>Candidates who fit in the seats that can still be filled are elected at once and never eliminated.</li>
       <li>The count cannot stop for lack of convergence.</li>
       <li>The configuration is fixed and publicly recorded at the start, the ballot chain covers rankings and weights, and the public log records are linked to each other.</li>
     </ul>

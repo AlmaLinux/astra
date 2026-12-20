@@ -317,7 +317,7 @@ describe("ElectionAuditLogPage", () => {
     await flushPromises();
 
     const text = wrapper.text();
-    // Version 2.0 shows the published 9-decimal numbers unrounded, so a decided defeat never looks like a tie.
+    // Version 2.0 shows the published 9-decimal numbers unrounded, so a decided elimination never looks like a tie.
     expect(text).toContain("2.500000001");
     expect(text).toContain("1.999999996");
     expect(text).toContain("Drawn when the election started");

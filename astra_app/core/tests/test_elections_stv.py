@@ -2,6 +2,7 @@
 import datetime
 import uuid
 from decimal import Decimal
+from itertools import pairwise
 
 from django.test import TestCase
 from django.utils import timezone
@@ -239,8 +240,8 @@ class STVTallyTests(TestCase):
         elimination_rounds = [r for r in result2["rounds"] if r["eliminated"] is not None]
         self.assertGreaterEqual(len(elimination_rounds), 1)
         audit_text = elimination_rounds[0]["audit_text"]
-        self.assertIn("Candidates A and B were tied for defeat", audit_text)
-        self.assertIn("A, with the lowest identifier, was defeated", audit_text)
+        self.assertIn("Candidates A and B were tied for elimination", audit_text)
+        self.assertIn("A, with the lowest identifier, was eliminated", audit_text)
 
     def test_tie_explanations_say_what_tied_means(self) -> None:
         from core.elections_meek import tally_meek
@@ -496,7 +497,7 @@ class MeekExclusionGroupCapTests(TestCase):
         self.assertEqual(len({3, 4, 5, 6} & set(result["elected"])), 1)
         protected_rounds = [r for r in result["rounds"] if r["elimination_protected"]]
         self.assertTrue(protected_rounds)
-        self.assertIn("could not be defeated", protected_rounds[0]["audit_text"])
+        self.assertIn("could not be eliminated", protected_rounds[0]["audit_text"])
 
     def test_defeat_explanation_does_not_call_the_defeated_candidate_lowest_past_a_guarded_one(self) -> None:
         from core.elections_meek import tally_meek
@@ -513,7 +514,7 @@ class MeekExclusionGroupCapTests(TestCase):
         first_defeat = next(r for r in result["rounds"] if r["eliminated"] is not None)
         self.assertEqual(first_defeat["eliminated"], 6)
         self.assertEqual(first_defeat["elimination_protected"], [2])
-        self.assertIn("had the lowest vote (14.000000000) among the candidates who could be defeated", first_defeat["audit_text"])
+        self.assertIn("had the lowest vote (14.000000000) among the candidates who could be eliminated", first_defeat["audit_text"])
 
 
 class MeekFewerCandidatesThanSeatsTests(TestCase):
@@ -805,15 +806,27 @@ class MeekCommentaryTests(TestCase):
         self.assertIn("Candidate alice reached the quota (4.333333334) with 5.000000000 votes and was elected.", r1)
         self.assertIn("1 of 2 seats is now filled", r1)
         self.assertIn("(the surplus: 0.666666666 for alice)", r1)
-        self.assertIn("Nothing has changed since the election in the previous iteration, so the votes are the same.", r2)
+        # The rule starts a new stage after an election without adjusting factors (PRF B.2.e), so r2 repeats r1.
+        self.assertIn(
+            "After an election the count starts a new stage without adjusting any retention factor, "
+            "so this iteration repeats the previous count.",
+            r2,
+        )
         self.assertIn("the transfer of surplus continues in the next iteration", r2)
-        self.assertIn("(now alice 0.866666667)", r3)
-        self.assertIn("Votes gained: bob +0.666666665.", r3)
-        self.assertLess(r3.index("the transfer of surplus is finished"), r3.index("was defeated"))
-        self.assertIn("Candidate dave had the lowest vote (2.000000000) and was defeated.", r3)
-        self.assertIn("Votes gained: carol +2.000000000.", r4)
+        self.assertIn(
+            "To pass on the surplus, alice now keeps 0.866666667 of every vote received (it was 1.000000000); "
+            "the rest of each vote moves on to the next choice on its ballot.",
+            r3,
+        )
+        # Losses are listed with gains, so the reader sees the votes move from alice to bob.
+        self.assertIn("Change in votes: bob +0.666666665 and alice -0.666666665.", r3)
+        self.assertLess(r3.index("the transfer of surplus is finished"), r3.index("was eliminated"))
+        self.assertIn("Candidate dave had the lowest vote (2.000000000) and was eliminated.", r3)
+        self.assertIn("Change in votes: carol +2.000000000 and dave -2.000000000.", r4)
         self.assertIn("2 of 2 seats are now filled", r4)
-        self.assertIn("so the remaining candidate, bob, was defeated", r4)
+        self.assertIn("so the remaining candidate, bob, was eliminated", r4)
+        # The public prose uses one word for leaving the count; the rule's "defeat" stays in the runbook quote.
+        self.assertFalse(any("defeat" in text for text in (r1, r2, r3, r4)))
         self.assertIn("The count is complete: 2 of 2 seats are filled.", r4)
 
     def test_only_the_first_record_explains_the_quota(self) -> None:
@@ -829,8 +842,8 @@ class MeekCommentaryTests(TestCase):
             [
                 "Iteration 1 (stage 1): elected alice.",
                 "Iteration 2 (stage 2): transferring surplus, 0.666666666 still to move.",
-                "Iteration 3 (stage 2): defeated dave.",
-                "Iteration 4 (stage 3): elected carol; defeated bob; count complete.",
+                "Iteration 3 (stage 2): eliminated dave.",
+                "Iteration 4 (stage 3): elected carol; eliminated bob; count complete.",
             ],
         )
 
@@ -880,7 +893,8 @@ class MeekCommentaryTests(TestCase):
 
         forced = next(r for r in rounds if r["forced_exclusions"])
         self.assertIn("limits how many of its candidates can be elected", forced["audit_text"])
-        self.assertRegex(forced["summary_text"], r"removed [ab] \(group limit\)")
+        self.assertRegex(forced["audit_text"], r"so [ab] could not be elected and was eliminated\.")
+        self.assertRegex(forced["summary_text"], r"eliminated [ab] \(group limit\)")
 
     def test_an_iteration_limit_says_how_much_surplus_was_still_to_move(self) -> None:
         ballots = [(w, [f"c{n}" for n in ranking]) for w, ranking in MeekStoppingRuleAndQuotaTests.NON_CONVERGING_BALLOTS]
@@ -890,6 +904,25 @@ class MeekCommentaryTests(TestCase):
 
         limited = next(r for r in rounds if r["status"] == "iteration_limit")
         self.assertIn(f"while {limited['total_surplus']} votes of surplus were still to move", limited["audit_text"])
+        # Three elected candidates' shares changed in this iteration; each is given with its previous value.
+        self.assertIn("the elected candidates now keep these shares of every vote they receive: c4 0.936610345 (it was 0.957142858)", limited["audit_text"])
+
+    def test_a_recalculation_that_changes_no_factor_says_the_count_repeats(self) -> None:
+        # c's surplus is too small a share of its 100,002 votes to move its retention factor at nine decimals.
+        rounds = self._count(2, [(1, ["a", "c"]), (1, ["b", "c"]), (100000, ["c"])], names="a b c")
+
+        unchanged = [
+            r["audit_text"]
+            for previous, r in pairwise(rounds)
+            if previous["status"] == "iterate" and r["retention_factors"] == previous["retention_factors"]
+        ]
+        self.assertTrue(unchanged)
+        self.assertIn(
+            "The retention factors were recalculated to pass on the surplus, but at nine decimal places no factor "
+            "changed, so this iteration repeats the previous count.",
+            unchanged[0],
+        )
+        self.assertNotIn("Change in votes", unchanged[0])
 
     def test_no_paragraph_starts_in_lower_case_and_no_text_prints_none_or_an_exponent(self) -> None:
         for text in self._all_texts():

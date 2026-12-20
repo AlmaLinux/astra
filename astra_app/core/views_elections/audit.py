@@ -1,7 +1,6 @@
 """Election audit log, public ballots, and public audit data exports."""
 
 import datetime
-from decimal import Decimal, InvalidOperation
 
 from django.core.cache import cache
 from django.db.models import Count, Max, Sum
@@ -25,6 +24,8 @@ from core.views_elections._helpers import (
     _get_active_election,
     _load_candidate_users,
     _tally_elected_ids,
+    _tally_round_marks,
+    _tally_round_rows,
 )
 from core.views_utils import json_get_only
 
@@ -163,18 +164,6 @@ def _rekor_status(entry: AuditLogEntry) -> dict[str, object]:
     }
 
 
-def _by_candidate_id(value: object) -> dict[int, str]:
-    """A tally payload's ``{candidate id: decimal string}`` mapping, skipping malformed keys."""
-    result: dict[int, str] = {}
-    if isinstance(value, dict):
-        for raw_id, number in value.items():
-            try:
-                result[int(raw_id)] = str(number)
-            except (TypeError, ValueError):
-                continue
-    return result
-
-
 def _elected_users(elected_ids: list[int], *, candidate_username_by_id: dict[int, str]) -> list[dict[str, str]]:
     """Display names of the elected candidates, loading only their FreeIPA users."""
     return _elected_candidate_display(
@@ -184,38 +173,6 @@ def _elected_users(elected_ids: list[int], *, candidate_username_by_id: dict[int
             {candidate_username_by_id[cid] for cid in elected_ids if cid in candidate_username_by_id}
         ),
     )
-
-
-def _tally_round_rows(
-    payload: dict[str, object],
-    *,
-    elected_ids: set[int],
-    candidate_username_by_id: dict[int, str],
-) -> list[dict[str, object]]:
-    """One row per candidate still counted in a tally round, highest retained total first."""
-    retained_totals = _by_candidate_id(payload.get("retained_totals"))
-    retention_factors = _by_candidate_id(payload.get("retention_factors"))
-    eliminated = payload.get("eliminated")
-    eliminated_id = eliminated if isinstance(eliminated, int) else None
-
-    def sort_key(cid: int) -> tuple[Decimal, str]:
-        try:
-            retained = Decimal(retained_totals[cid])
-        except InvalidOperation:
-            retained = Decimal(0)
-        return (retained, candidate_username_by_id.get(cid, str(cid)).lower())
-
-    return [
-        {
-            "candidate_id": cid,
-            "candidate_username": candidate_username_by_id.get(cid, ""),
-            "retained_total": retained_totals[cid],
-            "retention_factor": retention_factors.get(cid, ""),
-            "is_elected": cid in elected_ids,
-            "is_eliminated": cid == eliminated_id,
-        }
-        for cid in sorted(retained_totals, key=sort_key, reverse=True)
-    ]
 
 
 def _audit_log_page(
@@ -252,6 +209,9 @@ def _audit_log_page(
             round_number=KeyTransform("round", "payload"),
             iteration_number=KeyTransform("iteration", "payload"),
             elected_value=KeyTransform("elected", "payload"),
+            eliminated_value=KeyTransform("eliminated", "payload"),
+            forced_exclusions_value=KeyTransform("forced_exclusions", "payload"),
+            defeated_remaining_value=KeyTransform("defeated_remaining", "payload"),
         )
         .order_by("timestamp", "id")
     )
@@ -263,12 +223,22 @@ def _audit_log_page(
             return (1, entry.iteration_number, entry.timestamp, entry.id)
         return (2, 0, entry.timestamp, entry.id)
 
-    # Each tally round marks everyone elected up to and including that round.
-    elected_by_round_id: dict[int, set[int]] = {}
-    elected_so_far: set[int] = set()
-    for entry in sorted((e for e in entries if e.event_type == "tally_round"), key=round_order_key):
-        elected_so_far.update(_candidate_ids(entry.elected_value))
-        elected_by_round_id[entry.id] = set(elected_so_far)
+    tally_rounds = sorted((e for e in entries if e.event_type == "tally_round"), key=round_order_key)
+    marks_by_round_id = dict(
+        zip(
+            (entry.id for entry in tally_rounds),
+            _tally_round_marks(
+                {
+                    "elected": entry.elected_value,
+                    "eliminated": entry.eliminated_value,
+                    "forced_exclusions": entry.forced_exclusions_value,
+                    "defeated_remaining": entry.defeated_remaining_value,
+                }
+                for entry in tally_rounds
+            ),
+            strict=True,
+        )
+    )
 
     timeline: list[AuditLogEntry | dict[str, object]] = [*entries]
     if can_manage_elections:
@@ -321,9 +291,11 @@ def _audit_log_page(
         if event_type in ATTESTED_EVENT_TYPES:
             event["rekor"] = _rekor_status(item)
         if event_type == "tally_round":
+            elected_ids, eliminated_ids = marks_by_round_id[item.id]
             event["round_rows"] = _tally_round_rows(
                 payload,
-                elected_ids=elected_by_round_id.get(item.id, set()),
+                elected_ids=elected_ids,
+                eliminated_ids=eliminated_ids,
                 candidate_username_by_id=candidate_username_by_id,
             )
             event["summary_text"] = str(payload.get("summary_text") or "")

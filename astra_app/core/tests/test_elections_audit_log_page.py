@@ -319,6 +319,60 @@ class ElectionAuditLogPageTests(TestCase):
         self.assertFalse(candidate_row["is_eliminated"])
         self.assertNotIn("candidate_profile_url", candidate_row)
 
+    def test_tally_round_keeps_candidates_out_of_the_count_marked_eliminated(self) -> None:
+        login_as_freeipa(self.client, "viewer")
+
+        now = timezone.now()
+        election = Election.objects.create(
+            name="Audit log cumulative eliminated",
+            description="",
+            start_datetime=now - datetime.timedelta(days=2),
+            end_datetime=now - datetime.timedelta(days=1),
+            number_of_seats=1,
+            status=Election.Status.tallied,
+            tally_result={"quota": "1", "elected": [], "eliminated": [], "forced_excluded": [], "rounds": []},
+        )
+        winner, lowest, doomed, last = (
+            seed_row(Candidate, election=election, freeipa_username=name, nominated_by="nominator")
+            for name in ("alice", "bob", "carol", "dave")
+        )
+        ids = [winner.id, lowest.id, doomed.id, last.id]
+
+        def tally_round(number: int, **events: object) -> None:
+            payload: dict[str, object] = {
+                "round": number,
+                "iteration": number,
+                "retained_totals": {str(cid): "1.000000000" for cid in ids},
+                "retention_factors": {str(cid): "1.000000000" for cid in ids},
+                "elected": [],
+                "eliminated": None,
+                "forced_exclusions": [],
+                "defeated_remaining": [],
+                **events,
+            }
+            entry = AuditLogEntry.objects.create(election=election, event_type="tally_round", payload=payload, is_public=True)
+            AuditLogEntry.objects.filter(id=entry.id).update(timestamp=now - datetime.timedelta(minutes=10 - number))
+
+        # bob is eliminated in round 1, carol leaves under a group limit in round 2, dave is eliminated
+        # at the end of the count in round 3.
+        tally_round(1, eliminated=lowest.id)
+        tally_round(2, elected=[winner.id], forced_exclusions=[{"candidate_id": doomed.id, "triggered_by": winner.id}])
+        tally_round(3, defeated_remaining=[last.id])
+
+        viewer = FreeIPAUser("viewer", {"uid": ["viewer"], "memberof_group": []})
+        with patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer):
+            api_resp = self.client.get(reverse("api-election-audit-log", args=[election.id]), HTTP_ACCEPT="application/json")
+        self.assertEqual(api_resp.status_code, 200)
+
+        eliminated_by_round = {
+            event["payload"]["round"]: {
+                row["candidate_username"] for row in event["round_rows"] if row["is_eliminated"]
+            }
+            for event in api_resp.json()["audit_log"]["items"]
+            if event["event_type"] == "tally_round"
+        }
+        self.assertEqual(eliminated_by_round, {1: {"bob"}, 2: {"bob", "carol"}, 3: {"bob", "carol", "dave"}})
+
     def test_audit_log_page_loads_payloads_only_for_the_entries_on_the_page(self) -> None:
         login_as_freeipa(self.client, "viewer")
 

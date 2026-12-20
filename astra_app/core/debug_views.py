@@ -12,6 +12,7 @@ from core.cache_tools import inspect_default_cache
 from core.elections_meek import tally_meek
 from core.elections_sankey import build_sankey_flows
 from core.text import normalize_str
+from core.views_elections._helpers import _tally_round_marks, _tally_round_rows
 
 
 @require_GET
@@ -75,60 +76,24 @@ def sankey_debug_view(request: HttpRequest) -> HttpResponse:
         votes_cast=votes_cast,
     )
 
-    round_rows: list[dict[str, object]] = []
-    cumulative_elected_ids: set[int] = set()
-    rounds_obj = tally_result.get("rounds")
-    if isinstance(rounds_obj, list):
-        for idx, round_data in enumerate(rounds_obj, start=1):
-            if not isinstance(round_data, dict):
-                continue
-            round_label = f"Tally round {idx}"
-            summary_text = normalize_str(round_data.get("summary_text"))
-            audit_text = normalize_str(round_data.get("audit_text"))
-
-            retained_totals_obj = round_data.get("retained_totals")
-            retention_factors_obj = round_data.get("retention_factors")
-            retained_totals = retained_totals_obj if isinstance(retained_totals_obj, dict) else {}
-            retention_factors = retention_factors_obj if isinstance(retention_factors_obj, dict) else {}
-
-            elected_obj = round_data.get("elected")
-            if isinstance(elected_obj, list):
-                for elected_id_obj in elected_obj:
-                    try:
-                        cumulative_elected_ids.add(int(elected_id_obj))
-                    except (TypeError, ValueError):
-                        continue
-
-            eliminated_obj = round_data.get("eliminated")
-            eliminated_id = eliminated_obj if isinstance(eliminated_obj, int) else None
-
-            rows: list[dict[str, object]] = []
-            for cid_raw, retained in retained_totals.items():
-                try:
-                    cid = int(cid_raw)
-                except (TypeError, ValueError):
-                    continue
-                label = candidate_name_by_id.get(cid, "") or f"Candidate {cid}"
-                rows.append(
-                    {
-                        "candidate_label": label,
-                        "retained_total": retained,
-                        "retention_factor": retention_factors.get(str(cid), retention_factors.get(cid, "")),
-                        "is_elected": cid in cumulative_elected_ids,
-                        "is_eliminated": eliminated_id is not None and cid == eliminated_id,
-                    }
-                )
-
-            rows.sort(key=lambda row: str(row.get("candidate_label") or "").casefold())
-
-            round_rows.append(
-                {
-                    "round_label": round_label,
-                    "summary_text": summary_text,
-                    "audit_text": audit_text,
-                    "rows": rows,
-                }
-            )
+    # The same round tables as the election audit log page.
+    rounds = tally_result["rounds"]
+    round_rows = [
+        {
+            "round_label": f"Tally round {idx}",
+            "summary_text": round_data["summary_text"],
+            "audit_text": round_data["audit_text"],
+            "rows": _tally_round_rows(
+                round_data,
+                elected_ids=elected_ids,
+                eliminated_ids=eliminated_ids,
+                candidate_username_by_id=candidate_name_by_id,
+            ),
+        }
+        for idx, (round_data, (elected_ids, eliminated_ids)) in enumerate(
+            zip(rounds, _tally_round_marks(rounds), strict=True), start=1
+        )
+    ]
 
     elected_labels: list[str] = []
     elected_obj = tally_result.get("elected")

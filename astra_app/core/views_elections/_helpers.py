@@ -1,8 +1,9 @@
 """Shared private helpers used across election view sub-modules."""
 
 import datetime
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 
 from django.http import Http404
 
@@ -66,6 +67,70 @@ def _candidate_ids(value: object) -> list[int]:
             except (TypeError, ValueError):
                 continue
     return ids
+
+
+def _tally_round_marks(records: Iterable[Mapping[str, object]]) -> list[tuple[set[int], set[int]]]:
+    """For each tally round record, in count order: who is elected and who is out of the count so far.
+
+    A candidate leaves the count by elimination, by an exclusion group limit, or at the end of the count
+    (`defeated_remaining`), and stays out in every later round, where the record still lists them at 0 votes.
+    """
+    marks: list[tuple[set[int], set[int]]] = []
+    elected: set[int] = set()
+    out: set[int] = set()
+    for record in records:
+        forced = record.get("forced_exclusions")
+        elected.update(_candidate_ids(record.get("elected")))
+        out.update(
+            _candidate_ids([record.get("eliminated")]),
+            _candidate_ids([fx.get("candidate_id") for fx in forced if isinstance(fx, dict)] if isinstance(forced, list) else []),
+            _candidate_ids(record.get("defeated_remaining")),
+        )
+        marks.append((set(elected), set(out)))
+    return marks
+
+
+def _by_candidate_id(value: object) -> dict[int, str]:
+    """A tally payload's ``{candidate id: decimal string}`` mapping, skipping malformed keys."""
+    result: dict[int, str] = {}
+    if isinstance(value, dict):
+        for raw_id, number in value.items():
+            try:
+                result[int(raw_id)] = str(number)
+            except (TypeError, ValueError):
+                continue
+    return result
+
+
+def _tally_round_rows(
+    payload: Mapping[str, object],
+    *,
+    elected_ids: set[int],
+    eliminated_ids: set[int],
+    candidate_username_by_id: Mapping[int, str],
+) -> list[dict[str, object]]:
+    """One row per candidate in a tally round, highest retained total first."""
+    retained_totals = _by_candidate_id(payload.get("retained_totals"))
+    retention_factors = _by_candidate_id(payload.get("retention_factors"))
+
+    def sort_key(cid: int) -> tuple[Decimal, str]:
+        try:
+            retained = Decimal(retained_totals[cid])
+        except InvalidOperation:
+            retained = Decimal(0)
+        return (retained, candidate_username_by_id.get(cid, str(cid)).lower())
+
+    return [
+        {
+            "candidate_id": cid,
+            "candidate_username": candidate_username_by_id.get(cid, ""),
+            "retained_total": retained_totals[cid],
+            "retention_factor": retention_factors.get(cid, ""),
+            "is_elected": cid in elected_ids,
+            "is_eliminated": cid in eliminated_ids,
+        }
+        for cid in sorted(retained_totals, key=sort_key, reverse=True)
+    ]
 
 
 def _tally_elected_ids(election: Election) -> tuple[list[int], int]:
