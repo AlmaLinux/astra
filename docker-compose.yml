@@ -126,8 +126,10 @@ services:
       - PUBLIC_BASE_URL=${PUBLIC_BASE_URL:-http://localhost:8000}
       - AWS_S3_DOMAIN=${AWS_S3_DOMAIN:-http://localhost:9000}
       - SELF_SERVICE_ADDRESS_COUNTRY_ATTR=fasstatusnote
-      # No Rekor in dev: test elections must not be written to the public log. Set both of
+      # Rekor in dev: test elections must not be written to the public log. Set both of
       # ELECTION_REKOR_ENDPOINT and ELECTION_REKOR_SIGNING_KEY (a mounted key file) to try attestation.
+      - ELECTION_REKOR_ENDPOINT=https://rekor.sigstage.dev
+      - ELECTION_REKOR_SIGNING_KEY=/app/dev-rekor-signing-key.pem
       # Placeholder bank details; production reads a root-owned file outside the repo.
       - SPONSORSHIP_INVOICE_PAYMENT_DETAILS_FILE=/app/docker/invoice-payment-details.example.txt
 
