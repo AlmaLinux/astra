@@ -55,7 +55,7 @@ terraform.rc
 .github/skills/
 .vscode/
 agent-output/
-rekor-signing-key.pem
+*rekor-signing-key.pem
 memories/
 frontend/test-results/
 .e2e-reset-state/
