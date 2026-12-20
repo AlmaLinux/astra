@@ -39,7 +39,7 @@ from core.forms_base import StyledForm
 from core.forms_selfservice import FasProfileCleanMixin
 from core.freeipa.agreement import FreeIPAFASAgreement
 from core.freeipa.circuit_breaker import is_freeipa_availability_error
-from core.freeipa.client import clear_current_viewer_username, with_freeipa_service_client_retry
+from core.freeipa.client import with_freeipa_service_client_retry
 from core.freeipa.exceptions import FreeIPAOperationFailed
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
@@ -168,7 +168,8 @@ class IPAUserBaseForm(FreeIPAFormMixin, FasProfileCleanMixin, forms.ModelForm):
             for name in ("first_name", "last_name", "email", "is_active"):
                 self.fields[name].show_hidden_initial = True
 
-            freeipa = FreeIPAUser.get(username)
+            # Admins edit the real record; the redacted one would blank the form and overwrite it on save.
+            freeipa = FreeIPAUser.get(username, respect_privacy=False)
             if freeipa:
                 data = freeipa._user_data
                 self.initial.setdefault("first_name", freeipa.first_name or "")
@@ -417,6 +418,8 @@ class IPAFASAgreementForm(FreeIPAFormMixin, forms.ModelForm):
 class IPAUserAdmin(FreeIPAModelAdmin):
     form = IPAUserChangeForm
     freeipa_backend = FreeIPAUser
+    # Admins see private profiles unredacted: the redacted record would blank the form and overwrite the real data on save.
+    freeipa_load_options = {"respect_privacy": False}
     list_display = ("username", "displayname", "email", "is_active", "is_staff")
     ordering = ("username",)
     search_fields = ("username", "displayname", "first_name", "last_name", "email")
@@ -429,15 +432,6 @@ class IPAUserAdmin(FreeIPAModelAdmin):
     def delete_model(self, request, obj) -> None:
         # Same path as self-service deletion so memberships and grants never outlive the account.
         delete_account(self._object_key(obj), actor_username=get_username(request))
-
-    @override
-    def get_queryset(self, request):
-        # Every IPAUserAdmin view (changelist, get_object, custom views) loads
-        # users through here; admins must see private profiles unredacted for the
-        # rest of the request. The middleware clears the viewer when it ends.
-        clear_current_viewer_username()
-        # The cached full listing: Django paginates and searches it in memory.
-        return super().get_queryset(request)
 
     @override
     def changeform_view(self, request, object_id=None, form_url="", extra_context=None) -> Any:
@@ -454,7 +448,7 @@ class IPAUserAdmin(FreeIPAModelAdmin):
                 if username:
                     freeipa = obj
                     try:
-                        fetched_user = FreeIPAUser.get(username)
+                        fetched_user = FreeIPAUser.get(username, respect_privacy=False)
                     except exceptions.NotFound:
                         pass
                     except Exception:  # noqa: BLE001  the change page renders without the FreeIPA extras
@@ -593,8 +587,6 @@ class IPAUserAdmin(FreeIPAModelAdmin):
 
     @override
     def save_model(self, request, obj, form, change):
-        # The add view never calls get_queryset, so lift privacy redaction here too.
-        clear_current_viewer_username()
         username = form.cleaned_data.get("username") or obj.username
         if not username:
             return
@@ -613,7 +605,7 @@ class IPAUserAdmin(FreeIPAModelAdmin):
         else:
             # Cached data may predate changes made outside Astra.
             invalidate_user_cache(username)
-            freeipa = FreeIPAUser.get(username)
+            freeipa = FreeIPAUser.get(username, respect_privacy=False)
             if not freeipa:
                 return
             old_email = freeipa.email
@@ -629,7 +621,7 @@ class IPAUserAdmin(FreeIPAModelAdmin):
 
         # Persist FAS attributes via user_mod setattr/addattr/delattr.
         try:
-            current = FreeIPAUser.get(username)
+            current = FreeIPAUser.get(username, respect_privacy=False)
         except Exception:  # noqa: BLE001  FreeIPAUser.get logged it; fall back to the object being saved
             current = freeipa
 

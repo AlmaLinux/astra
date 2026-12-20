@@ -1,6 +1,6 @@
 import logging
 from collections.abc import Callable
-from typing import Any, override
+from typing import Any, ClassVar, override
 
 from django.contrib import admin, messages
 from django.contrib.admin import helpers
@@ -41,6 +41,8 @@ class FreeIPAModelAdmin(admin.ModelAdmin):
 
     # The FreeIPA class backing `model` (whose `from_freeipa()` converts its objects).
     freeipa_backend: type[FreeIPAUser] | type[FreeIPAGroup] | type[FreeIPAFASAgreement]
+    # Keyword options for every `freeipa_backend.all()` / `.get()` the admin makes.
+    freeipa_load_options: ClassVar[dict[str, bool]] = {}
 
     class Media:
         js = (
@@ -49,7 +51,7 @@ class FreeIPAModelAdmin(admin.ModelAdmin):
 
     @override
     def get_queryset(self, request) -> Any:
-        return _ListBackedQuerySet(self.model, [self.model.from_freeipa(obj) for obj in self.freeipa_backend.all()])
+        return _ListBackedQuerySet(self.model, [self.model.from_freeipa(obj) for obj in self.freeipa_backend.all(**self.freeipa_load_options)])
 
     @override
     def get_object(self, request, object_id, from_field=None) -> Any:
@@ -59,7 +61,7 @@ class FreeIPAModelAdmin(admin.ModelAdmin):
         if obj is not None:
             return obj
 
-        freeipa_obj = self.freeipa_backend.get(object_id)
+        freeipa_obj = self.freeipa_backend.get(object_id, **self.freeipa_load_options)
         if not freeipa_obj:
             return None
         return self.model.from_freeipa(freeipa_obj)
@@ -108,7 +110,7 @@ class FreeIPAModelAdmin(admin.ModelAdmin):
 
     @override
     def delete_model(self, request, obj) -> None:
-        freeipa_obj = self.freeipa_backend.get(self._object_key(obj))
+        freeipa_obj = self.freeipa_backend.get(self._object_key(obj), **self.freeipa_load_options)
         if freeipa_obj:
             freeipa_obj.delete()
 

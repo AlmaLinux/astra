@@ -102,8 +102,11 @@ def _merge_user_choices(
 
 
 def _freeipa_user_data() -> tuple[list[str], dict[str, FreeIPAUser]]:
-    """Return sorted usernames and username→FreeIPAUser mapping from FreeIPA."""
-    users = FreeIPAUser.all()
+    """Return sorted usernames and username→FreeIPAUser mapping from FreeIPA.
+
+    Unredacted, like the user admin: admins pick users by name here, and a private user would show as a bare username.
+    """
+    users = FreeIPAUser.all(respect_privacy=False)
     by_username: dict[str, FreeIPAUser] = {u.username: u for u in users if u.username}
     return sorted(by_username, key=str.lower), by_username
 
