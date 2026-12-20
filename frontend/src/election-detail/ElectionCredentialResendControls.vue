@@ -11,7 +11,7 @@ import GuardedButton from "../shared/components/GuardedButton.vue";
 import VueModal from "../shared/components/VueModal.vue";
 import { getJson, postJson } from "../shared/http";
 import { plural } from "../shared/plural";
-import { mailProgressProblem, type MailProgress } from "../mail-progress/types";
+import { mailDeliverySummary, mailProgressProblem, type MailProgress } from "../mail-progress/types";
 import type { ElectionCredentialResendBootstrap } from "./types";
 
 interface TemplatePayload {
@@ -153,7 +153,8 @@ function closeModal(): void {
 function closeProgress(): void {
   const current = progress.value;
   if (current !== null) {
-    const summary = `Queued ${isOpen.value ? "voting credential email" : "email"} for ${current.emailed} ${plural(current.emailed, "recipient")}.`;
+    const delivery = mailDeliverySummary(current);
+    const summary = `Queued ${isOpen.value ? "voting credential email" : "email"} for ${current.emailed} ${plural(current.emailed, "recipient")}${delivery ? ` (${delivery})` : ""}.`;
     const problem = mailProgressProblem(current);
     if (problem) {
       warningMessage.value = `${summary} ${problem}`;
@@ -326,7 +327,7 @@ watch(
       :finished="finished"
       :failed="failed"
       :running-title="isOpen ? 'Sending credential reminders...' : 'Sending emails...'"
-      :finished-title="isOpen ? 'Reminders sent' : 'Emails sent'"
+      :finished-title="isOpen ? 'Reminders queued' : 'Emails queued'"
       :description="isOpen
         ? 'Each recipient is being emailed their own reminder with their voting link. This can take a few minutes.'
         : 'Each recipient is being emailed. This can take a few minutes.'"

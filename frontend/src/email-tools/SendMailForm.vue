@@ -400,7 +400,7 @@ onBeforeUnmount(cancelScheduledLoad);
       :finished="finished"
       :failed="failed"
       running-title="Sending emails..."
-      finished-title="Emails sent"
+      finished-title="Emails queued"
       description="Each recipient is being emailed their own message. This can take a few minutes. You can leave this page; delivery continues."
       continue-label="Done"
       @continue="acknowledgeProgress"

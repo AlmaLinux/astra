@@ -22,6 +22,7 @@ const props = {
   electionName: "Board election",
   turnoutStats: quorumNotMet,
   autoEndEnabled: false,
+  undeliveredCredentialEmails: 0,
   concludeApiUrl: "/api/v1/elections/1/conclude",
   autoEndApiUrl: "/api/v1/elections/1/auto-end",
 };
@@ -51,6 +52,27 @@ describe("ElectionConcludeAction", () => {
     expect(wrapper.get("#conclude-submit").attributes("disabled")).toBeDefined();
     await wrapper.get("#conclude-confirm-without-quorum").setValue(true);
     expect(wrapper.get("#conclude-submit").attributes("disabled")).toBeUndefined();
+  });
+
+  it.each([
+    [2, "2 voting credential emails have not been delivered yet. Concluding deletes them"],
+    [1, "1 voting credential email has not been delivered yet. Concluding deletes it"],
+  ])("warns, without blocking, when %i credential emails are still undelivered", async (count, message) => {
+    const wrapper = mount(ElectionConcludeAction, { props: { ...quorumMetProps, undeliveredCredentialEmails: count } });
+
+    await wrapper.get("button.btn-danger").trigger("click");
+    await wrapper.get("#conclude-confirm").setValue("Board election");
+
+    expect(wrapper.get("[data-undelivered-credentials]").text().replace(/\s+/g, " ")).toContain(message);
+    expect(wrapper.get("#conclude-submit").attributes("disabled")).toBeUndefined();
+  });
+
+  it("shows no delivery warning when every credential email went out", async () => {
+    const wrapper = mount(ElectionConcludeAction, { props: quorumMetProps });
+
+    await wrapper.get("button.btn-danger").trigger("click");
+
+    expect(wrapper.find("[data-undelivered-credentials]").exists()).toBe(false);
   });
 
   it("blocks concluding below quorum until it is confirmed, and sends the confirmation", async () => {

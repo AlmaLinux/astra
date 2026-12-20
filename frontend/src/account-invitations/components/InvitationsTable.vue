@@ -2,7 +2,7 @@
 import { computed, ref } from "vue";
 
 import MailProgressModal from "../../mail-progress/MailProgressModal.vue";
-import { mailProgressProblem, type MailProgress } from "../../mail-progress/types";
+import { mailDeliverySummary, mailProgressProblem, type MailProgress } from "../../mail-progress/types";
 import { useMailProgress } from "../../mail-progress/useMailProgress";
 import TableBase, { type BulkSubmitPayload } from "../../shared/components/TableBase.vue";
 import { formatUtcDateTime12h } from "../../shared/dateFormatting";
@@ -39,7 +39,8 @@ const { progress, percent, finished, failed, track, reset: resetProgress } = use
 function finishProgress(): void {
   const current = progress.value;
   if (current !== null) {
-    bulkSuccess.value = `Resent ${current.emailed} ${plural(current.emailed, "invitation")}`;
+    const delivery = mailDeliverySummary(current);
+    bulkSuccess.value = `Queued ${current.emailed} ${plural(current.emailed, "invitation")} for resending${delivery ? ` (${delivery})` : ""}`;
     actionError.value = mailProgressProblem(current);
   }
   resetProgress();
@@ -194,7 +195,7 @@ async function handleBulkAction(payload: BulkSubmitPayload): Promise<void> {
     :finished="finished"
     :failed="failed"
     running-title="Resending invitations..."
-    finished-title="Invitations resent"
+    finished-title="Invitations queued"
     description="Each selected invitation is being emailed again. This can take a few minutes."
     continue-label="Done"
     unit="invitation"

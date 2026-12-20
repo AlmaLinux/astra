@@ -214,11 +214,11 @@ test("invitations-pending-bulk-resend keeps selection table-scoped and refreshes
 
   // Resending runs in the background behind a progress dialog.
   const counts = page.locator("[data-mail-progress-counts]");
-  await expect(counts).toContainText(/\d+ of 2 invitations? sent/);
+  await expect(counts).toContainText(/\d+ of 2 invitations? queued/);
   const continueButton = page.locator("[data-mail-progress-continue]");
   await expect(continueButton).toBeEnabled({ timeout: 120_000 });
   await continueButton.click();
-  await expect(pending.getByText("Resent 2 invitations")).toBeVisible();
+  await expect(pending.getByText("Queued 2 invitations for resending")).toBeVisible();
   await expect(selectableRow(pending, primaryId).locator("td").nth(8)).toHaveText("1");
   await expect(selectableRow(pending, secondaryId).locator("td").nth(8)).toHaveText("1");
   await expect(selectableRow(pending, extraId).locator("td").nth(8)).toHaveText("0");

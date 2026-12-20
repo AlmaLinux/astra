@@ -7,7 +7,7 @@ import { expectMailProgressToComplete, selectFromSelect2 } from "../support/ui";
 
 const resetState = readElectionsResetState();
 
-const CREDENTIAL_EMAILS_SENT = /\d+ of \d+ credential emails? sent/;
+const CREDENTIAL_EMAILS_SENT = /\d+ of \d+ credential emails? queued/;
 
 test.describe.configure({ mode: "serial" });
 
@@ -105,7 +105,7 @@ test("elections-start-large-electorate-progress reports credential delivery prog
 
   const counts = page.locator("[data-mail-progress-counts]");
   await expect(counts).toBeVisible();
-  await expect(counts).toContainText(new RegExp(`\\d+ of ${electorateSize} credential emails sent`));
+  await expect(counts).toContainText(new RegExp(`\\d+ of ${electorateSize} credential emails queued`));
 
   // A second click while delivery runs must not start anything again.
   await expect(startButton).toHaveText("Starting...");
@@ -118,7 +118,7 @@ test("elections-start-large-electorate-progress reports credential delivery prog
   await expect(continueButton).toBeEnabled({ timeout: 300_000 });
   await expect(progressModal.locator(".modal-title")).toHaveText("Election started");
   await expect(progressModal.locator(".progress-bar")).toHaveText("100%");
-  await expect(counts).toContainText(`${electorateSize} of ${electorateSize} credential emails sent`);
+  await expect(counts).toContainText(`${electorateSize} of ${electorateSize} credential emails queued`);
 
   await continueButton.click();
   await expect(page.getByRole("button", { name: "Conclude Election", exact: true })).toBeVisible();
@@ -324,7 +324,7 @@ test("elections-remind-large-electorate-progress reports reminder delivery progr
   await composeModal.getByTestId("send-credentials-confirm").click();
 
   const counts = controls.locator("[data-mail-progress-counts]");
-  await expect(counts).toContainText(new RegExp(`\\d+ of ${electorateSize} credential emails sent`));
+  await expect(counts).toContainText(new RegExp(`\\d+ of ${electorateSize} credential emails queued`));
   await expect(controls.locator(".modal-title")).toHaveText("Sending credential reminders...");
 
   // A second click while delivery runs must not start anything again.
@@ -332,9 +332,9 @@ test("elections-remind-large-electorate-progress reports reminder delivery progr
 
   const continueButton = controls.locator("[data-mail-progress-continue]");
   await expect(continueButton).toBeEnabled({ timeout: 300_000 });
-  await expect(controls.locator(".modal-title")).toHaveText("Reminders sent");
+  await expect(controls.locator(".modal-title")).toHaveText("Reminders queued");
   await expect(controls.locator(".progress-bar")).toHaveText("100%");
-  await expect(counts).toContainText(`${electorateSize} of ${electorateSize} credential emails sent`);
+  await expect(counts).toContainText(`${electorateSize} of ${electorateSize} credential emails queued`);
 
   await continueButton.click();
   await expect(controls.locator("[role='status']")).toContainText(`${electorateSize} recipients`);

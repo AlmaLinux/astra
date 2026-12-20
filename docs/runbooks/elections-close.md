@@ -41,6 +41,8 @@ The private `election_anonymized` audit event (visible only to admins) records:
 - `scrub_anomaly`: `true` if fewer emails were scrubbed than credentials affected (warranting review).
 - `scrubbed_fields`: stable list of field names/categories that were scrubbed.
 
+The public `election_closed` event records `credential_emails_undelivered` next to `emails_scrubbed`: the number of credential emails from the election's start and reminder runs that post_office had not delivered (still queued, requeued or failed) when the close deleted them. It is a count only, kept out of the public export. A non-zero count also logs an `astra.election.undelivered_credentials` error with the `election_id` and the count; those voters never got a credential and cannot be re-sent one after the close. The Conclude dialog shows the current count so you can wait for post_office's retries (or fix the mail problem) first; it warns and does not block, as a scheduled close cannot be blocked either.
+
 ## Procedure
 
 ### 1) Pre-close checks

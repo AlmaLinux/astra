@@ -178,7 +178,7 @@ describe("ElectionDetailSummaryPage", () => {
         },
         [manage.startApiUrl]: {
           ok: true,
-          mail_progress: { state: "done", total: 2, processed: 2, emailed: 2, skipped: 0, failures: 0, message: "" },
+          mail_progress: { state: "done", total: 2, processed: 2, emailed: 2, skipped: 0, failures: 0, delivered: 0, pending_delivery: 2, delivery_failed: 0, message: "" },
         },
       },
     );

@@ -11,6 +11,9 @@ const running: MailProgress = {
   emailed: 2,
   skipped: 0,
   failures: 0,
+  delivered: 0,
+  pending_delivery: 0,
+  delivery_failed: 0,
   message: "",
 };
 
@@ -65,6 +68,39 @@ describe("useMailProgress", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(finished.value).toBe(true);
     expect(failed.value).toBe(true);
+  });
+
+  it("lets the operator continue while queued emails await delivery, and keeps counting until they settle", async () => {
+    const queued: MailProgress = { ...running, state: "done", processed: 10, emailed: 10, pending_delivery: 10 };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(ok({ ...queued, delivered: 4, pending_delivery: 6 }))
+      .mockResolvedValue(ok({ ...queued, delivered: 9, pending_delivery: 0, delivery_failed: 1 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { track, progress, finished } = useMailProgress("/api/v1/mail-progress", vi.fn());
+
+    track(queued);
+    expect(finished.value).toBe(true);
+    await advance(5000);
+    expect(progress.value?.delivered).toBe(4);
+    expect(finished.value).toBe(true);
+    await advance(5000);
+
+    expect(progress.value?.delivery_failed).toBe(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await advance(60_000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not poll a finished run with nothing awaiting delivery", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(ok(running));
+    vi.stubGlobal("fetch", fetchMock);
+    const { track } = useMailProgress("/api/v1/mail-progress", vi.fn());
+
+    track({ ...running, state: "done", processed: 10, emailed: 10, delivered: 9, delivery_failed: 1 });
+    await advance(60_000);
+
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("backs off on server errors and gives up after a few minutes of failures", async () => {

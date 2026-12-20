@@ -141,7 +141,11 @@ def _prepare_invitation_resend(run: MailRun, rows: Sequence[MailRunRecipient]) -
         if result != "queued":
             # The helper already recorded the failed send; surface it in the run totals.
             raise MailRecipientFailed(result)
-        # The helper queued the email itself.
+        # The helper saved the email itself, so it must not be returned (it would be inserted again);
+        # the send it just recorded names it, and the batch links it to the row from there.
+        row.email_id = (
+            invitation.sends.filter(sent_at=now).order_by("-pk").values_list("post_office_email_id", flat=True).first()
+        )
 
     return prepare
 

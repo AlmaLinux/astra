@@ -20,6 +20,7 @@ from typing import Literal
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Q
 from django.utils import timezone
+from post_office.models import STATUS as POST_OFFICE_STATUS
 
 from core.models import MailRun, MailRunKind, MailRunRecipient
 
@@ -37,11 +38,21 @@ class MailRunProgress:
     state: Literal["running", "done", "failed"]
     total: int
     processed: int
+    # Handed to the post_office queue, which is not the same as delivered: the three
+    # counts below say what became of the queued emails (post_office's own status).
     emailed: int
     skipped: int
+    # Could not be rendered or queued at all.
     failures: int
+    delivered: int
+    # Still waiting for (or between) delivery attempts.
+    pending_delivery: int
+    # Out of retries. Nothing sends these again by itself.
+    delivery_failed: int
     # Why the runner gave up on a failed run.
     failure: str = ""
+    # A queued recipient whose email row is gone (an election close, mail retention) counts in
+    # ``emailed`` only: its outcome is unknown, and claiming it was delivered would be a guess.
 
 
 def start(
@@ -69,9 +80,22 @@ def start(
 
 
 def progress_of(run: MailRun) -> MailRunProgress:
-    counts = dict(run.recipients.values_list("state").annotate(n=Count("pk")))
-    pending = counts.get(MailRunRecipient.State.pending, 0)
-    total = sum(counts.values())
+    # One pass over the recipients, joined to their emails. A status of None is an email that
+    # post_office has not dispatched yet.
+    counts = run.recipients.aggregate(
+        total=Count("pk"),
+        pending=Count("pk", filter=Q(state=MailRunRecipient.State.pending)),
+        queued=Count("pk", filter=Q(state=MailRunRecipient.State.queued)),
+        skipped=Count("pk", filter=Q(state=MailRunRecipient.State.skipped)),
+        failed=Count("pk", filter=Q(state=MailRunRecipient.State.failed)),
+        delivered=Count("pk", filter=Q(email__status=POST_OFFICE_STATUS.sent)),
+        delivery_failed=Count("pk", filter=Q(email__status=POST_OFFICE_STATUS.failed)),
+        pending_delivery=Count(
+            "pk",
+            filter=Q(email__isnull=False)
+            & (Q(email__status__in=[POST_OFFICE_STATUS.queued, POST_OFFICE_STATUS.requeued]) | Q(email__status=None)),
+        ),
+    )
     state: Literal["running", "done", "failed"] = "running"
     if run.failure:
         state = "failed"
@@ -80,11 +104,14 @@ def progress_of(run: MailRun) -> MailRunProgress:
     return MailRunProgress(
         state=state,
         failure=run.failure,
-        total=total,
-        processed=total - pending,
-        emailed=counts.get(MailRunRecipient.State.queued, 0),
-        skipped=counts.get(MailRunRecipient.State.skipped, 0),
-        failures=counts.get(MailRunRecipient.State.failed, 0),
+        total=counts["total"],
+        processed=counts["total"] - counts["pending"],
+        emailed=counts["queued"],
+        skipped=counts["skipped"],
+        failures=counts["failed"],
+        delivered=counts["delivered"],
+        pending_delivery=counts["pending_delivery"],
+        delivery_failed=counts["delivery_failed"],
     )
 
 

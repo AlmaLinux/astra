@@ -64,7 +64,7 @@ async function confirmSendAndExpectQueued(page: Page, recipientCount: number): P
   await sendModal.locator("#send-mail-send-confirm-btn").click();
   await expect(page.locator("#main").getByText(`Sending ${recipientCount} email${plural}.`, { exact: true })).toBeVisible();
   // Delivery runs in the background; the page reports it until acknowledged.
-  await expectMailProgressToComplete(page, new RegExp(`\\d+ of ${recipientCount} emails? sent`));
+  await expectMailProgressToComplete(page, new RegExp(`\\d+ of ${recipientCount} emails? queued`));
 }
 
 function waitForRecipientsLoad(page: Page): Promise<unknown> {

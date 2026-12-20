@@ -30,6 +30,9 @@ function progress(overrides: Partial<ElectionMailProgress> = {}): ElectionMailPr
     emailed: 50,
     skipped: 0,
     failures: 0,
+    delivered: 0,
+    pending_delivery: 0,
+    delivery_failed: 0,
     message: "",
     updated_at: 0,
     ...overrides,
@@ -133,7 +136,7 @@ describe("ElectionStartAutomation", () => {
     expect(wrapper.find("#start-election-modal").exists()).toBe(false);
   });
 
-  it("shows a progress modal with the share of credential emails sent", async () => {
+  it("shows a progress modal with the share of credential emails queued", async () => {
     stubFetch({ ok: true, mail_progress: progress() });
 
     const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, autoStartEnabled: false } });
@@ -141,7 +144,7 @@ describe("ElectionStartAutomation", () => {
 
     expect(wrapper.find("#start-election-modal").exists()).toBe(false);
     expect(wrapper.get(".progress-bar").attributes("style")).toContain("width: 25%");
-    expect(wrapper.get("[data-mail-progress-counts]").text()).toContain("50 of 200 credential emails sent");
+    expect(wrapper.get("[data-mail-progress-counts]").text()).toContain("50 of 200 credential emails queued");
   });
 
   it("ignores repeated clicks while a start is under way", async () => {

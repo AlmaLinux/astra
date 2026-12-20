@@ -9,6 +9,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 from post_office.models import PRIORITY, Email
+from post_office.models import STATUS as POST_OFFICE_STATUS
 
 from core import mail_runner, mail_runs
 from core.freeipa.user import FreeIPAUser
@@ -67,7 +68,17 @@ class MailRunDeliveryTests(TestCase):
         self.assertEqual(Email.objects.count(), 25)
         self.assertEqual(
             mail_runs.read(scope="operator", kind=MailRunKind.send_mail),
-            MailRunProgress(state="done", total=25, processed=25, emailed=25, skipped=0, failures=0),
+            MailRunProgress(
+                state="done",
+                total=25,
+                processed=25,
+                emailed=25,
+                skipped=0,
+                failures=0,
+                delivered=0,
+                pending_delivery=25,
+                delivery_failed=0,
+            ),
         )
 
     def test_mail_is_stamped_with_the_sender_and_queued_at_low_priority(self) -> None:
@@ -339,6 +350,75 @@ class PersonalMailProgressApiTests(TestCase):
         self.assertIsNone(mail_runs.read(scope="operator", kind=MailRunKind.invitation_resend))
 
 
+class MailRunDeliveryStatusTests(TestCase):
+    """Queued is not delivered: the progress follows each linked post_office email."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        grant_permission("operator", ASTRA_ADD_SEND_MAIL)
+        login_as_freeipa(self.client, "operator")
+        self.operator = FreeIPAUser("operator", {"uid": ["operator"], "memberof_group": []})
+
+    def _progress(self) -> dict[str, object]:
+        with patch_freeipa_users(self.operator):
+            response = self.client.get(reverse("api-mail-progress") + "?kind=send_mail")
+        return response.json()["mail_progress"]
+
+    def test_the_run_splits_queued_mail_into_delivered_pending_and_failed(self) -> None:
+        _start_send_mail([f"user{index}@example.com" for index in range(5)], scope="operator")
+        process_mail_runs()
+        sent, failed, requeued, queued, unsent = Email.objects.order_by("pk")
+        for email, status in (
+            (sent, POST_OFFICE_STATUS.sent),
+            (failed, POST_OFFICE_STATUS.failed),
+            (requeued, POST_OFFICE_STATUS.requeued),
+            (queued, POST_OFFICE_STATUS.queued),
+            (unsent, None),
+        ):
+            Email.objects.filter(pk=email.pk).update(status=status)
+
+        progress = self._progress()
+
+        self.assertEqual(progress["state"], "done")
+        self.assertEqual(progress["emailed"], 5)
+        self.assertEqual(
+            (progress["delivered"], progress["pending_delivery"], progress["delivery_failed"]), (1, 3, 1)
+        )
+
+    def test_a_queued_recipient_whose_email_is_gone_is_not_counted_as_delivered(self) -> None:
+        _start_send_mail(["a@example.com", "b@example.com"], scope="operator")
+        process_mail_runs()
+        gone, kept = Email.objects.order_by("pk")
+        Email.objects.filter(pk=kept.pk).update(status=POST_OFFICE_STATUS.sent)
+        gone.delete()
+
+        progress = self._progress()
+
+        self.assertEqual(progress["emailed"], 2)
+        self.assertEqual(
+            (progress["delivered"], progress["pending_delivery"], progress["delivery_failed"]), (1, 0, 0)
+        )
+
+    def test_recipients_that_never_reached_the_queue_have_no_delivery_outcome(self) -> None:
+        _start_send_mail(["a@example.com", None], scope="operator")
+        process_mail_runs()
+
+        progress = self._progress()
+
+        self.assertEqual((progress["emailed"], progress["skipped"]), (1, 1))
+        self.assertEqual(
+            (progress["delivered"], progress["pending_delivery"], progress["delivery_failed"]), (0, 1, 0)
+        )
+
+    def test_the_progress_is_read_with_one_query_whatever_the_size(self) -> None:
+        _start_send_mail([f"user{index}@example.com" for index in range(12)], scope="operator")
+        process_mail_runs()
+        run = MailRun.objects.get()
+
+        with self.assertNumQueries(1):
+            mail_runs.progress_of(run)
+
+
 class SendMailRunTests(TestCase):
     """The Send Mail tool records a run instead of sending from the request."""
 
@@ -448,6 +528,30 @@ class InvitationResendRunTests(TestCase):
         self.assertEqual(response.json()["mail_progress"]["total"], 15)
         progress = mail_runs.read(scope="committee", kind=MailRunKind.invitation_resend)
         self.assertEqual((progress.state, progress.emailed, progress.failures), ("done", 15, 0))
+
+    def test_a_resend_links_its_emails_and_reports_their_delivery(self) -> None:
+        selected = self._invitations(2)
+        queued = [
+            Email.objects.create(to=[f"pending{index}@example.com"], from_email="a@example.com", status=status)
+            for index, status in enumerate((POST_OFFICE_STATUS.sent, POST_OFFICE_STATUS.failed))
+        ]
+
+        with (
+            deliver_mail_runs_inline(),
+            patch("core.account_invitations.queue_templated_email", side_effect=queued),
+        ):
+            response = self._resend(selected)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertCountEqual(
+            MailRunRecipient.objects.values_list("email_id", flat=True), [email.pk for email in queued]
+        )
+        progress = mail_runs.read(scope="committee", kind=MailRunKind.invitation_resend)
+        self.assertEqual(
+            (progress.emailed, progress.delivered, progress.pending_delivery, progress.delivery_failed), (2, 1, 0, 1)
+        )
+        # Linking must not re-insert what the helper already queued.
+        self.assertEqual(Email.objects.count(), 2)
 
     def test_an_invitation_that_cannot_be_queued_is_counted_as_a_failure(self) -> None:
         selected = self._invitations(2)

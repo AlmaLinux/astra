@@ -13,12 +13,14 @@ from django.db import connection
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
+from post_office.models import STATUS as POST_OFFICE_STATUS
 from post_office.models import Email
 
 from core.elections_services.ballots import submit_ballot
 from core.elections_services.chain import record_chain_head_checkpoints
 from core.elections_services.close_tally import close_election, extend_election_end_datetime
 from core.elections_services.emails import resolve_election_email_recipients
+from core.elections_timestamping import get_public_payload
 from core.mail_runner import process_mail_runs
 from core.models import (
     AuditLogEntry,
@@ -405,4 +407,55 @@ class AnonymizedElectionsMigrationTests(_DraftElectionCase):
         open_entry.refresh_from_db()
         self.assertEqual(closed_entry.timestamp, exact.astimezone(datetime.UTC).replace(hour=0, minute=0, second=0, microsecond=0))
         self.assertEqual(open_entry.timestamp, exact)
+
+
+class ElectionCloseUndeliveredCredentialsTests(_DraftElectionCase):
+    """A close deletes credential emails that never went out; it must say how many."""
+
+    def _undeliver(self, *, failed: int, requeued: int) -> None:
+        ids = list(Email.objects.order_by("pk").values_list("pk", flat=True))
+        Email.objects.filter(pk__in=ids).update(status=POST_OFFICE_STATUS.sent)
+        Email.objects.filter(pk__in=ids[:failed]).update(status=POST_OFFICE_STATUS.failed)
+        Email.objects.filter(pk__in=ids[failed : failed + requeued]).update(status=POST_OFFICE_STATUS.requeued)
+
+    def test_closing_records_logs_and_still_scrubs_undelivered_credential_emails(self) -> None:
+        self._start()
+        self._undeliver(failed=1, requeued=1)
+
+        with self.assertLogs("core.elections_services.close_tally", level="ERROR") as logs:
+            close_election(election=self.election)
+
+        closed = AuditLogEntry.objects.get(election=self.election, event_type="election_closed")
+        self.assertEqual(closed.payload["credential_emails_undelivered"], 2)
+        record = next(r for r in logs.records if getattr(r, "event", "") == "astra.election.undelivered_credentials")
+        self.assertEqual((record.election_id, record.undelivered_emails), (self.election.id, 2))
+        self.assertFalse(Email.objects.filter(context__election_id=self.election.id).exists())
+
+    def test_closing_with_every_credential_delivered_records_zero_and_logs_nothing(self) -> None:
+        self._start()
+        self._undeliver(failed=0, requeued=0)
+
+        with self.assertNoLogs("core.elections_services.close_tally", level="ERROR"):
+            close_election(election=self.election)
+
+        closed = AuditLogEntry.objects.get(election=self.election, event_type="election_closed")
+        self.assertEqual(closed.payload["credential_emails_undelivered"], 0)
+
+    def test_the_undelivered_count_stays_out_of_the_public_audit_export(self) -> None:
+        self._start()
+        self._undeliver(failed=1, requeued=0)
+        close_election(election=self.election)
+
+        closed = AuditLogEntry.objects.get(election=self.election, event_type="election_closed")
+
+        self.assertNotIn("credential_emails_undelivered", get_public_payload(closed))
+
+    def test_managers_see_the_current_count_on_the_election_page_while_it_is_open(self) -> None:
+        self._start()
+        self._undeliver(failed=0, requeued=3)
+
+        with patch_freeipa_users(*self.users), patch("core.freeipa.user.FreeIPAUser.warm_user_cache"):
+            election = self.client.get(reverse("api-election-detail-page", args=[self.election.id])).json()["election"]
+
+        self.assertEqual(election["credential_emails_undelivered"], 3)
 

@@ -9,6 +9,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 from post_office.models import PRIORITY, Email
+from post_office.models import STATUS as POST_OFFICE_STATUS
 
 from core import mail_runner, mail_runs
 from core.elections_services.emails import election_email_spec
@@ -277,6 +278,23 @@ class ElectionStartProgressApiTests(TestCase):
         self.assertEqual(progress["processed"], 0)
         self.assertEqual(progress["total"], len(VOTER_USERNAMES))
 
+    def test_start_progress_endpoint_reports_what_post_office_made_of_each_email(self) -> None:
+        self._start()
+        sent, failed, requeued = Email.objects.order_by("pk")[:3]
+        Email.objects.filter(pk=sent.pk).update(status=POST_OFFICE_STATUS.sent)
+        Email.objects.filter(pk=failed.pk).update(status=POST_OFFICE_STATUS.failed)
+        Email.objects.filter(pk=requeued.pk).update(status=POST_OFFICE_STATUS.requeued)
+
+        with patch_freeipa_users(*self.users):
+            response = self.client.get(reverse("api-election-mail-progress", args=[self.election.id]) + "?kind=start")
+
+        progress = response.json()["mail_progress"]
+        self.assertEqual(progress["emailed"], len(VOTER_USERNAMES))
+        self.assertEqual(
+            (progress["delivered"], progress["delivery_failed"], progress["pending_delivery"]),
+            (1, 1, len(VOTER_USERNAMES) - 2),
+        )
+
     def test_start_progress_endpoint_reports_no_delivery_when_none_ran(self) -> None:
         with patch_freeipa_users(*self.users):
             response = self.client.get(reverse("api-election-mail-progress", args=[self.election.id]) + "?kind=start")
@@ -488,7 +506,17 @@ class ElectionReminderProgressApiTests(TestCase):
         # The bar still counts every voter the operator set out to email.
         self.assertEqual(
             mail_runs.read(scope=str(self.election.id), kind=MailRunKind.election_reminder),
-            MailRunProgress(state="done", total=3, processed=3, emailed=1, skipped=2, failures=0),
+            MailRunProgress(
+                state="done",
+                total=3,
+                processed=3,
+                emailed=1,
+                skipped=2,
+                failures=0,
+                delivered=0,
+                pending_delivery=0,
+                delivery_failed=0,
+            ),
         )
 
     def test_unknown_progress_kind_is_rejected(self) -> None:

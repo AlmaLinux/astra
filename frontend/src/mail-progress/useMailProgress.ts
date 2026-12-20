@@ -1,9 +1,10 @@
 import { computed, onBeforeUnmount, ref, type ComputedRef, type Ref } from "vue";
 
 import { errorMessage, getJson, HttpError } from "../shared/http";
-import type { MailProgress, MailProgressResponse } from "./types";
+import { mailAwaitingDelivery, type MailProgress, type MailProgressResponse } from "./types";
 
 const POLL_INTERVAL_MS = 1000;
+const DELIVERY_POLL_INTERVAL_MS = 5000;
 const MAX_BACKOFF_MS = 30_000;
 // With the backoff above, nine failures in a row span about 2.5 minutes of an unreachable server.
 const MAX_CONSECUTIVE_FAILURES = 9;
@@ -25,8 +26,9 @@ export interface MailProgressTracker {
 /**
  * Follow a bulk election email run started by this operator.
  *
- * Polling stops on its own once the run finishes, when the progress record has
- * expired, or when the component goes away.
+ * Polling stops on its own once the run finishes and nothing is waiting for delivery any more,
+ * when the progress record has expired, or when the component goes away (or on `reset`).
+ * `finished` does not wait for delivery: the operator can continue while emails are still queued.
  */
 export function useMailProgress(progressApiUrl: string, onExpired: () => void): MailProgressTracker {
   const progress = ref<MailProgress | null>(null);
@@ -46,11 +48,15 @@ export function useMailProgress(progressApiUrl: string, onExpired: () => void): 
   let consecutiveFailures = 0;
 
   function schedulePoll(): void {
-    if (finished.value) {
+    const current = progress.value;
+    const awaitingDelivery = current !== null && mailAwaitingDelivery(current);
+    if (finished.value && !awaitingDelivery) {
       return;
     }
-    // Back off while the server is unreachable (1 s, 2 s, 4 s ... capped).
-    const delay = Math.min(POLL_INTERVAL_MS * 2 ** consecutiveFailures, MAX_BACKOFF_MS);
+    // Back off while the server is unreachable (1 s, 2 s, 4 s ... capped). Once everything is
+    // queued the counts only change as post_office delivers, so check less often.
+    const interval = awaitingDelivery ? DELIVERY_POLL_INTERVAL_MS : POLL_INTERVAL_MS;
+    const delay = Math.min(interval * 2 ** consecutiveFailures, MAX_BACKOFF_MS);
     pollTimer = window.setTimeout(poll, delay);
   }
 

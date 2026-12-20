@@ -6,6 +6,7 @@ from collections.abc import Iterable
 from django.db import IntegrityError, transaction
 from django.db.models import Count, QuerySet, Sum
 from django.db.models.functions import TruncDay
+from post_office.models import STATUS as POST_OFFICE_STATUS
 from post_office.models import Email
 
 from core import signals as astra_signals
@@ -560,6 +561,26 @@ def _populate_election_roll(*, election: Election) -> None:
             """,
             [election.pk],
         )
+
+
+def count_undelivered_credential_emails(*, election: Election) -> int:
+    """Credential emails of the election's start and reminder runs that post_office has not delivered.
+
+    Counts emails, not voters: a voter whose reminder is stuck may have received the first email.
+    Emails sent outside a run (a single voter's resend) are not tracked. An email that is already
+    gone is not counted either.
+    """
+    return (
+        Email.objects.filter(
+            pk__in=MailRunRecipient.objects.filter(
+                run__kind__in=[MailRunKind.election_start, MailRunKind.election_reminder],
+                run__scope=str(election.id),
+                email__isnull=False,
+            ).values("email_id")
+        )
+        .exclude(status=POST_OFFICE_STATUS.sent)
+        .count()
+    )
 
 
 @transaction.atomic

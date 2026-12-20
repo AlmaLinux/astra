@@ -69,6 +69,7 @@ const showManagerActions = computed(() => ["draft", "open", "closed"].includes(p
           :election-name="election.name"
           :turnout-stats="election.turnout_stats"
           :auto-end-enabled="Boolean(election.auto_end_enabled)"
+          :undelivered-credential-emails="election.credential_emails_undelivered ?? 0"
           :conclude-api-url="bootstrap.manage.concludeApiUrl"
           :auto-end-api-url="bootstrap.manage.autoEndApiUrl"
           @update:auto-end-enabled="emit('update', { auto_end_enabled: $event })"

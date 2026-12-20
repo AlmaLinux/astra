@@ -17,7 +17,11 @@ from core.avatar_providers import resolve_avatar_urls_for_users
 from core.election_nominators import nominator_payloads
 from core.elections_eligibility import ElectionEligibilityError
 from core.elections_services import manifest
-from core.elections_services.ballots import election_quorum_status, pending_voter_credentials
+from core.elections_services.ballots import (
+    count_undelivered_credential_emails,
+    election_quorum_status,
+    pending_voter_credentials,
+)
 from core.elections_services.manifest import candidate_username_by_id_map, election_count_config
 from core.freeipa.user import FreeIPAUser
 from core.models import (
@@ -139,6 +143,10 @@ def _serialize_election_detail_page_payload(
     if can_manage_elections:
         payload["auto_start_enabled"] = election.auto_start_enabled
         payload["auto_end_enabled"] = election.auto_end_enabled
+        # What a close would delete unsent, shown in its confirmation.
+        payload["credential_emails_undelivered"] = (
+            count_undelivered_credential_emails(election=election) if election.status == Election.Status.open else 0
+        )
     return payload
 
 

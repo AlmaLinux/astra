@@ -511,7 +511,7 @@ describe("SendMailPage", () => {
     await flushPromises();
 
     expect(wrapper.get(".modal-title").text()).toBe("Sending emails...");
-    expect(wrapper.get("[data-mail-progress-counts]").text()).toContain("300 of 1200 emails sent");
+    expect(wrapper.get("[data-mail-progress-counts]").text()).toContain("300 of 1200 emails queued");
     expect(wrapper.get("[data-mail-progress-counts]").text()).toContain("2 skipped");
   });
 
@@ -563,7 +563,7 @@ describe("SendMailPage", () => {
     const wrapper = mount(SendMailForm, { props: { bootstrap, payload: initialPayload } });
     await flushPromises();
 
-    expect(wrapper.get(".modal-title").text()).toBe("Emails sent");
+    expect(wrapper.get(".modal-title").text()).toBe("Emails queued");
     await wrapper.get("[data-mail-progress-continue]").trigger("click");
     await flushPromises();
 

@@ -9,6 +9,7 @@ from django.conf import settings
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
+from post_office.models import Email
 
 from core import mail_runs
 from core.freeipa.user import FreeIPAUser
@@ -733,7 +734,8 @@ class AccountInvitationsApiTests(TestCase):
             invited_by_username="committee",
             email_template_name="account-invite",
         )
-        queued_email = SimpleNamespace(id=790)
+        # A real row: the run links it to the recipient.
+        queued_email = Email.objects.create(to=["pending-resend@example.com"], from_email="a@example.com")
 
         with (
             patch_freeipa_users(self._committee_user()),

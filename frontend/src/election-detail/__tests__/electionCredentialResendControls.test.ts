@@ -199,7 +199,8 @@ describe("ElectionCredentialResendControls", () => {
 
   it("reports background progress when reminding every eligible voter", async () => {
     const running: ElectionMailProgress = {
-      state: "running", total: 260, processed: 40, emailed: 40, skipped: 0, failures: 0, message: "",
+      state: "running", total: 260, processed: 40, emailed: 40, skipped: 0, failures: 0,
+      delivered: 0, pending_delivery: 0, delivery_failed: 0, message: "",
     };
     const done: ElectionMailProgress = { ...running, state: "done", processed: 260, emailed: 258, skipped: 2 };
     const fetchMock = vi.fn((url: string) => {
@@ -225,7 +226,7 @@ describe("ElectionCredentialResendControls", () => {
     await flushPromises();
     await nextTick();
 
-    expect(wrapper.get("[data-mail-progress-counts]").text()).toContain("40 of 260 credential emails sent");
+    expect(wrapper.get("[data-mail-progress-counts]").text()).toContain("40 of 260 credential emails queued");
     expect(wrapper.get(".modal-title").text()).toBe("Sending credential reminders...");
     // Both send buttons stay disabled until the run is acknowledged.
     expect(wrapper.find("[data-testid='send-reminder-all']").attributes("disabled")).toBeDefined();
@@ -234,7 +235,8 @@ describe("ElectionCredentialResendControls", () => {
 
   it("summarizes the run once the operator acknowledges it", async () => {
     const done: ElectionMailProgress = {
-      state: "done", total: 260, processed: 260, emailed: 258, skipped: 2, failures: 0, message: "",
+      state: "done", total: 260, processed: 260, emailed: 258, skipped: 2, failures: 0,
+      delivered: 0, pending_delivery: 0, delivery_failed: 0, message: "",
     };
     const fetchMock = vi.fn((url: string) => {
       if (url.includes("credential-email-template")) {
@@ -256,7 +258,7 @@ describe("ElectionCredentialResendControls", () => {
     await flushPromises();
     await nextTick();
 
-    expect(wrapper.get(".modal-title").text()).toBe("Reminders sent");
+    expect(wrapper.get(".modal-title").text()).toBe("Reminders queued");
     expect(wrapper.get("[data-mail-progress-counts]").text()).toContain("2 skipped");
 
     await wrapper.find("[data-mail-progress-continue]").trigger("click");
@@ -291,7 +293,8 @@ describe("ElectionCredentialResendControls", () => {
 
   it("keeps the failures in the run summary instead of reporting plain success", async () => {
     const wrapper = await acknowledgeBulkRun({
-      state: "done", total: 260, processed: 260, emailed: 255, skipped: 2, failures: 3, message: "",
+      state: "done", total: 260, processed: 260, emailed: 255, skipped: 2, failures: 3,
+      delivered: 0, pending_delivery: 0, delivery_failed: 0, message: "",
     });
 
     expect(wrapper.find(".alert-success").exists()).toBe(false);
@@ -300,9 +303,23 @@ describe("ElectionCredentialResendControls", () => {
     expect(warning).toContain("Failed to queue 3 emails.");
   });
 
+  it("keeps failed deliveries in the run summary and says what is still waiting", async () => {
+    const wrapper = await acknowledgeBulkRun({
+      state: "done", total: 260, processed: 260, emailed: 260, skipped: 0, failures: 0,
+      delivered: 200, pending_delivery: 55, delivery_failed: 5, message: "",
+    });
+
+    expect(wrapper.find(".alert-success").exists()).toBe(false);
+    const warning = wrapper.get(".alert-warning").text();
+    expect(warning).toContain("Queued voting credential email for 260 recipients (200 delivered · 55 waiting for delivery).");
+    expect(warning).toContain("5 queued emails could not be delivered and will not be retried.");
+    expect(warning).not.toMatch(/\bsent\b/i);
+  });
+
   it("reports a run that stopped early as incomplete", async () => {
     const wrapper = await acknowledgeBulkRun({
       state: "stalled", total: 260, processed: 120, emailed: 120, skipped: 0, failures: 0,
+      delivered: 0, pending_delivery: 0, delivery_failed: 0,
       message: "Email delivery stopped before it finished. Some recipients were not emailed.",
     });
 

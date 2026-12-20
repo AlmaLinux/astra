@@ -118,7 +118,7 @@ Likely causes:
 - Users not found in FreeIPA
 
 Actions:
-1. Review the UI message counts (emailed, skipped, failures).
+1. Review the UI message counts. "Queued" means the email is in the mail queue, not delivered; the dialog also counts the ones delivered, still waiting for delivery (post_office retries them for up to about 3 hours) and failed (out of retries; nothing sends them again), alongside the skipped and failed-to-queue voters. A finished run stays on offer for an hour until acknowledged. Credential emails not delivered by the time the election closes are lost (see the close runbook).
 2. For high skip counts, pause and assess whether the election should remain open.
 3. Fix missing emails in FreeIPA if appropriate.
 4. Use `Send reminder` for affected users after fixes.

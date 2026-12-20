@@ -2,6 +2,7 @@
 import { ref } from "vue";
 
 import VueModal from "../shared/components/VueModal.vue";
+import { plural } from "../shared/plural";
 import ConfirmElectionActionModal from "./ConfirmElectionActionModal.vue";
 import ElectionAutomationToggle from "./ElectionAutomationToggle.vue";
 import QuorumShortfallConfirm from "./QuorumShortfallConfirm.vue";
@@ -13,6 +14,7 @@ const props = defineProps<{
   electionName: string;
   turnoutStats: ElectionTurnoutStats | null;
   autoEndEnabled: boolean;
+  undeliveredCredentialEmails: number;
   concludeApiUrl: string;
   autoEndApiUrl: string;
 }>();
@@ -95,6 +97,12 @@ function continueAfterTallyError(): void {
         action="conclude"
         consequence="Concluding now will mark this election as concluded without meeting quorum."
       />
+      <p v-if="undeliveredCredentialEmails > 0" class="alert alert-warning" role="alert" data-undelivered-credentials>
+        {{ undeliveredCredentialEmails }} voting credential {{ plural(undeliveredCredentialEmails, "email") }}
+        {{ undeliveredCredentialEmails === 1 ? "has" : "have" }} not been delivered yet. Concluding deletes
+        {{ undeliveredCredentialEmails === 1 ? "it" : "them" }}, and those voters can never receive a credential.
+        Consider waiting for delivery to be retried before concluding.
+      </p>
       <p class="mb-3">You are about to close this election and end voting.</p>
 
       <ul class="mb-3">

@@ -148,7 +148,17 @@ class ElectionPrivacyTest(TestCase):
 
         self.assertEqual(
             mail_runs.read(scope=str(self.election.id), kind=MailRunKind.election_reminder),
-            MailRunProgress(state="done", total=1, processed=1, emailed=1, skipped=0, failures=0),
+            MailRunProgress(
+                state="done",
+                total=1,
+                processed=1,
+                emailed=1,
+                skipped=0,
+                failures=0,
+                delivered=0,
+                pending_delivery=0,
+                delivery_failed=0,
+            ),
         )
         send_mock.assert_called_once()
         self.assertEqual(send_mock.call_args.kwargs["email"], "alice@example.com")
