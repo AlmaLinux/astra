@@ -24,7 +24,7 @@ services:
     command:
       # Randomly reject a quarter of SMTP commands (<stage>:<code>:<percent>) so
       # dev exercises post_office's retry and failure paths.
-      - --chaos-triggers=Sender:451:25,Recipient:451:25,Authentication:535:25
+      #- --chaos-triggers=Sender:451:25,Recipient:451:25,Authentication:535:25
     ports:
       - "127.0.0.1:${MAILPIT_UI_PORT:-8025}:8025"
       - "127.0.0.1:${MAILPIT_SMTP_PORT:-1025}:1025"
