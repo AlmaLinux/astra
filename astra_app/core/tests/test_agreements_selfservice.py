@@ -138,6 +138,48 @@ class AgreementsSelfServiceTests(TestCase):
         self.assertEqual(len(missing), 1)
         self.assertEqual(missing[0], {"cn": "cla", "required_by": ["packagers"]})
 
+    def _missing_agreements_seen_by(self, viewer: str, *, sponsor_of: list[str] = (), reviewer: bool = False):
+        """What `viewer` is told alice has not signed (alice is in "packagers", which gates "cla")."""
+        request = RequestFactory().get(reverse("api-user-profile-detail", args=["alice"]))
+        request.user = FreeIPAUser(viewer, {"uid": [viewer], "memberof_group": []})
+        alice = FreeIPAUser("alice", {"uid": ["alice"], "givenname": ["Alice"], "memberof_group": ["packagers"]})
+        viewer_user = FreeIPAUser(viewer, {"uid": [viewer], "memberof_group": []})
+        agreement = FreeIPAFASAgreement(
+            "cla", {"cn": ["cla"], "ipaenabledflag": ["TRUE"], "member_group": ["packagers"], "description": ["CLA"]}
+        )
+        packagers = FreeIPAGroup(
+            "packagers",
+            {"objectclass": ["fasgroup"], "membermanager_user": [viewer] if "packagers" in sponsor_of else []},
+        )
+        with (
+            patch_freeipa_users(alice, viewer_user),
+            patch("core.views_users.FreeIPAGroup.all", autospec=True, return_value=[packagers]),
+            patch("core.views_groups.FreeIPAGroup.get", autospec=True, return_value=packagers),
+            patch("core.agreements.FreeIPAFASAgreement.all", autospec=True, return_value=[agreement]),
+            patch("core.permissions.has_permission", autospec=True, return_value=reviewer),
+            patch("core.views_users.membership_review_permissions", autospec=True, return_value={
+                "membership_can_view": reviewer, "membership_can_add": False,
+                "membership_can_change": False, "membership_can_delete": False,
+            }),
+        ):
+            response = views_users.user_profile_detail_api(request, "alice")
+        self.assertEqual(response.status_code, 200)
+        return json.loads(response.content)["groups"]["missing_agreements"]
+
+    def test_a_plain_viewer_is_not_told_which_agreements_another_user_has_not_signed(self):
+        self.assertEqual(self._missing_agreements_seen_by("bob"), [])
+
+    def test_a_membership_reviewer_sees_the_agreements_another_user_has_not_signed(self):
+        self.assertEqual(
+            self._missing_agreements_seen_by("reviewer", reviewer=True), [{"cn": "cla", "required_by": ["packagers"]}]
+        )
+
+    def test_a_sponsor_of_the_requiring_group_sees_the_agreements_another_user_has_not_signed(self):
+        self.assertEqual(
+            self._missing_agreements_seen_by("lead", sponsor_of=["packagers"]),
+            [{"cn": "cla", "required_by": ["packagers"]}],
+        )
+
     def test_user_profile_detail_reads_the_agreement_list_once_however_many_groups_the_user_is_in(self):
         def agreement_list_reads(group_count: int) -> int:
             group_cns = [f"group{i}" for i in range(group_count)]

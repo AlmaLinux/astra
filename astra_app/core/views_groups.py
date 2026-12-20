@@ -50,6 +50,11 @@ def _viewer_is_group_sponsor(request: HttpRequest, group: FreeIPAGroup) -> bool:
     return any(group_name.lower() in user_groups_lower for group_name in group.sponsor_groups)
 
 
+def viewer_may_see_unsigned_agreements(request: HttpRequest, group: FreeIPAGroup) -> bool:
+    """Who has not signed an agreement is only for those who manage the group or review memberships."""
+    return _viewer_is_group_sponsor(request, group) or has_any_membership_permission(request.user)
+
+
 def _can_use_group_management_search(request: HttpRequest) -> bool:
     if request.user.has_perm(ASTRA_ADD_ELECTION):
         return True
@@ -180,7 +185,6 @@ def _group_info_payload(request: HttpRequest, group: FreeIPAGroup) -> dict[str, 
         users_by_agreement[agreement_cn] = set(agreement.users) if agreement else set()
 
     is_sponsor = _viewer_is_group_sponsor(request, group)
-    # Who has not signed an agreement is only for those who manage the group or review memberships.
     unsigned_usernames = (
         sorted(
             (
@@ -190,7 +194,7 @@ def _group_info_payload(request: HttpRequest, group: FreeIPAGroup) -> dict[str, 
             ),
             key=str.lower,
         )
-        if is_sponsor or has_any_membership_permission(request.user)
+        if viewer_may_see_unsigned_agreements(request, group)
         else []
     )
     return {

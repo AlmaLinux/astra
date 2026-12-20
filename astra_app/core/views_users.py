@@ -35,6 +35,7 @@ from core.permissions import (
 from core.rate_limit import allow_request, request_client_ip
 from core.text import normalize_str
 from core.user_helpers import user_list_items
+from core.views_groups import viewer_may_see_unsigned_agreements
 from core.views_membership.committee import membership_notes_bootstrap
 from core.views_utils import (
     agreement_settings_url,
@@ -398,12 +399,23 @@ def _build_user_profile_summary_data(context: dict[str, object]) -> dict[str, ob
     }
 
 
-def _build_user_profile_groups_data(context: dict[str, object]) -> dict[str, object]:
+def _build_user_profile_groups_data(context: dict[str, object], request: HttpRequest) -> dict[str, object]:
+    # Which agreements someone has not signed is for them, and for whoever may see it on the group page
+    # (the group's Team Leads and membership reviewers); anyone else could rebuild what that page hides.
+    missing_agreements = [
+        entry
+        for entry in cast(list[dict[str, object]], context["missing_agreements"])
+        if context["is_self"]
+        or any(
+            (group := FreeIPAGroup.get(cn)) is not None and viewer_may_see_unsigned_agreements(request, group)
+            for cn in cast(list[str], entry["required_by"])
+        )
+    ]
     return {
         "username": cast(FreeIPAUser, context["fu"]).username,
         "groups": context["groups"],
         "agreements": context["agreements"],
-        "missing_agreements": context["missing_agreements"],
+        "missing_agreements": missing_agreements,
         "is_self": bool(context["is_self"]),
     }
 
@@ -478,7 +490,7 @@ def _serialize_user_profile_membership_data(context: dict[str, object], request:
 def _build_user_profile_detail_payload(context: dict[str, object], request: HttpRequest) -> dict[str, object]:
     return {
         "summary": _build_user_profile_summary_data(context),
-        "groups": _build_user_profile_groups_data(context),
+        "groups": _build_user_profile_groups_data(context, request),
         "membership": _serialize_user_profile_membership_data(context, request),
         "account_setup": _serialize_user_profile_account_setup_data(context),
     }
