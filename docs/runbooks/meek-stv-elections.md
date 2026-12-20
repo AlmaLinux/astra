@@ -223,7 +223,7 @@ Astra implements the PR Foundation's Reference Meek Rule verbatim, in integer ar
 - *Single transferable vote (STV)* elects several winners from ranked ballots. A voter ranks candidates; the count moves votes along the rankings so that few votes are wasted.
 - A *quota* is the number of votes that guarantees a seat. With `S` seats, any `S + 1` blocs of one quota each would need more votes than exist, so at most `S` candidates can reach it. Meek's method recomputes the quota at every step as the votes still held by candidates in the count, divided by `S + 1`: ballots that have run out of ranked candidates stop counting, so the quota falls as the count goes on.
 - A candidate is *hopeful* while still in the count, *elected* once they reach the quota, and *defeated* when removed for having the fewest votes (or *doomed*, when an exclusion group is full).
-- Hand-count methods (the Gregory family, such as ERS97 or Scottish STV) move a whole surplus at once, by fixed fractions, and cannot revisit them. Meek's method instead gives every elected candidate a *keep factor*: the fraction of every vote that reaches them which they keep. The rest passes on to the voter's next choice. Because an elected candidate who keeps less lets more votes reach other candidates, which changes how much that candidate receives, the keep factors depend on each other and the count has to *iterate*: distribute all ballots, compare each elected candidate's votes with the quota, lower the keep factors of those above it, and repeat until the surplus is negligible. Only then is the lowest candidate defeated, as if they had never stood (Meek's Principle 1).
+- Hand-count methods (the Gregory family, such as ERS97 or Scottish STV) move a whole surplus at once, by fixed fractions, and cannot revisit them. Meek's method instead gives every elected candidate a *retention factor* (Meek's and the PRF rule's *keep factor*, `kf`): the fraction of every vote that reaches them which they keep. The rest passes on to the voter's next choice. Because an elected candidate who keeps less lets more votes reach other candidates, which changes how much that candidate receives, the retention factors depend on each other and the count has to *iterate*: distribute all ballots, compare each elected candidate's votes with the quota, lower the retention factors of those above it, and repeat until the surplus is negligible. Only then is the lowest candidate defeated, as if they had never stood (Meek's Principle 1).
 
 **Why this rule.** The principle is: follow a well-accepted published method verbatim, deviate only where absolutely required, and document each deviation with its reason and source. Three published rule sets were candidates:
 
@@ -248,14 +248,14 @@ Astra implements the PR Foundation's Reference Meek Rule verbatim, in integer ar
 | Stage | What happens | Key numbers |
 |---|---|---|
 | 1 | Pear elected in iteration 1 | quota 5.750000001; Pear 8.000000000 |
-| 2 | 2 iterations; Chocolate defeated (no tie) | Pear 5.750000008 (keep factor 0.718750001), Strawberry 3.249999992, surplus 0.000000007 < omega |
+| 2 | 2 iterations; Chocolate defeated (no tie) | Pear 5.750000008 (retention factor 0.718750001), Strawberry 3.249999992, surplus 0.000000007 < omega |
 | 3 | 1 iteration; Orange and Chicken exactly tied at 3.000000000; window 3.000000007; Orange defeated by the lot (lowest identifier) | surplus 0.000000007 |
 | 4 | 7 iterations; Chicken defeated (no tie) | quota falls 5.539062501 to 5.365853677; Strawberry 5.097560784 |
 | 5 | Hamburger elected in iteration 1 | Hamburger 7.000000000 |
 | 6 | 2 iterations; Strawberry elected in iteration 2 | quota 4.957317081; Strawberry 5.097560960; Pear 5.365853680; Hamburger 5.365853682; Cake 4.000000000 |
 | C | seats full; Cake defeated remaining | |
 
-Why Meek elects Strawberry: once Orange is defeated, Orange's three ballots reach the already elected Pear, whose keep factor falls (0.72 to 0.49), so more of the eight Pear>Strawberry ballots flow on to Strawberry; the shrinking quota (5.75 to 4.96) then lets Strawberry clear it. Version 1.0 did not: its integer quota of 6 left Strawberry at exactly 3 alongside Orange and Chicken, and a first-preference tie-break eliminated Strawberry before the pass-through could help. The integer-quota tie is the first divergence, not the transfers. Reversing the Orange/Chicken lot changes no winner (Chicken out first; final quota 4.867424289).
+Why Meek elects Strawberry: once Orange is defeated, Orange's three ballots reach the already elected Pear, whose retention factor falls (0.72 to 0.49), so more of the eight Pear>Strawberry ballots flow on to Strawberry; the shrinking quota (5.75 to 4.96) then lets Strawberry clear it. Version 1.0 did not: its integer quota of 6 left Strawberry at exactly 3 alongside Orange and Chicken, and a first-preference tie-break eliminated Strawberry before the pass-through could help. The integer-quota tie is the first divergence, not the transfers. Reversing the Orange/Chicken lot changes no winner (Chicken out first; final quota 4.867424289).
 
 ### b) Lineage, with sources
 
@@ -303,7 +303,7 @@ The rule text, quoted from the PRF page (https://prfound.org/resources/reference
 >
 > **Notes. Elect or defeat:** "Elect or defeat candidate" mean "set candidate's state to elected or defeated, respectively".
 
-The quotation ends there. The PRF page's notes go on to describe an optional sub-step, "Multiple simultaneous defeats", that defeats "sure losers" together; it is left out of the quotation because Astra does not adopt it, and Droop `meek-prf` does not use it either (7g).
+The quotation ends there. The rule's keep factor `kf` is what this runbook, the audit log page and the published `retention_factors` field call the retention factor. The PRF page's notes go on to describe an optional sub-step, "Multiple simultaneous defeats", that defeats "sure losers" together; it is left out of the quotation because Astra does not adopt it, and Droop `meek-prf` does not use it either (7g).
 
 **The rule in integer arithmetic** (exactly what Droop `meek-prf` computes). All quantities are Python `int` in units of 10^-9 of a vote: `SCALE = 10**9` (one vote), `OMEGA = 10**3` (0.000001). `ceil_div(a, b) = -(-a // b)`. `S` is the total number of seats. `m` is a ballot's integer weight.
 
@@ -315,7 +315,7 @@ The quotation ends there. The PRF page's notes go on to describe an optional sub
 | B.2.c elect | hopeful `c` with `v[c] >= q` | exact comparison |
 | B.2.d surplus | `s = max(sum(v[c] - q for c in elected), 0)` (includes candidates elected in this iteration) | exact |
 | B.2.e stop | elected in this iteration: back to B.1; else `s < OMEGA`: "omega"; else (not the first iteration of the round) `s >= last_s`: "stable"; else continue | exact |
-| B.2.f keep factors | `kf[c] = ceil_div(ceil_div(kf[c] * q, SCALE) * SCALE, v[c])` for every elected `c` | two round-ups: `kf*q` to 9 dp, then `/v` to 9 dp |
+| B.2.f retention factors | `kf[c] = ceil_div(ceil_div(kf[c] * q, SCALE) * SCALE, v[c])` for every elected `c` | two round-ups: `kf*q` to 9 dp, then `/v` to 9 dp |
 | B.3 window | `low = min(v[c] for c in pool)`; tied = `{c in pool : v[c] <= low + s}` | exact |
 
 Details that matter for digit-exact agreement with Droop:
@@ -323,12 +323,12 @@ Details that matter for digit-exact agreement with Droop:
 - A weight-`m` ballot counts exactly as `m` identical weight-1 ballots (the share is computed for weight 1 and rounded, then multiplied by `m`). Splitting a weight-m ballot into m weight-1 ballots, or merging identical rankings, gives identical records, so aggregating identical rankings before counting is legal.
 - `kf` is not clamped at 1 (the PRF text and Droop do not; Algorithm 123 does). If `kf > 1` ever arises, `w` goes negative and the ballot stops.
 - The "first iteration" exception is per round: the previous surplus resets at the start of every round.
-- After an iteration that elected, keep factors are not updated (B.2.e jumps to B.1 before B.2.f), so the next round's first iteration often repeats the previous distribution.
+- After an iteration that elected, retention factors are not updated (B.2.e jumps to B.1 before B.2.f), so the next round's first iteration often repeats the previous distribution.
 - Defeat uses the round's last distribution (its votes and its surplus); there is no fresh distribution before defeat.
 - The PRF rule elects every hopeful at or above the quota in one step, Droop in candidate order. Astra elects them one at a time, highest vote first, then highest identifier (G2). Without caps this changes only the order of the `elected` lists, never the set or any number.
 - An elected candidate with `v = 0` in B.2.f would divide by zero, in Droop too. `tally_meek` raises `ValueError`; it did not occur in any test election.
 
-**A fully worked small count** (Lundell and Hill's first example, Droop's election 42): 2 seats; 4 ballots A>B, 2 ballots C. Stage 1, iteration 1: A 4.000000000, B 0, C 2.000000000; total 6, quota = 6/3 + 10^-9 = 2.000000001. A is at least the quota and is elected; the surplus is 4.000000000 - 2.000000001 = 1.999999999. Stage 2 (the round starts again with A's keep factor still 1), iteration 1 repeats the same distribution and surplus 1.999999999 is above omega, so the keep factors are updated: A's `kf = ceil(ceil(1.000000000 * 2.000000001) / 4.000000000)` = 0.500000001. Iteration 2: A keeps 0.500000001 of each of 4 ballots, so A 2.000000004; B receives the rest, 1.999999996; C 2.000000000. The total is still 6.000000000, the surplus is 2.000000004 - 2.000000001 = 0.000000003, below omega: the round ends. B has the lowest vote, 1.999999996; C's 2.000000000 is outside the window (1.999999996 + 0.000000003 = 1.999999999), so there is no tie and B is defeated. One seat is open and C is the only hopeful, so step C elects C. Winners A and C. In exact arithmetic B and C would tie at 2; this is the rounding caveat of 7f.
+**A fully worked small count** (Lundell and Hill's first example, Droop's election 42): 2 seats; 4 ballots A>B, 2 ballots C. Stage 1, iteration 1: A 4.000000000, B 0, C 2.000000000; total 6, quota = 6/3 + 10^-9 = 2.000000001. A is at least the quota and is elected; the surplus is 4.000000000 - 2.000000001 = 1.999999999. Stage 2 (the round starts again with A's retention factor still 1), iteration 1 repeats the same distribution and surplus 1.999999999 is above omega, so the retention factors are updated: A's `kf = ceil(ceil(1.000000000 * 2.000000001) / 4.000000000)` = 0.500000001. Iteration 2: A keeps 0.500000001 of each of 4 ballots, so A 2.000000004; B receives the rest, 1.999999996; C 2.000000000. The total is still 6.000000000, the surplus is 2.000000004 - 2.000000001 = 0.000000003, below omega: the round ends. B has the lowest vote, 1.999999996; C's 2.000000000 is outside the window (1.999999996 + 0.000000003 = 1.999999999), so there is no tie and B is defeated. One seat is open and C is the only hopeful, so step C elects C. Winners A and C. In exact arithmetic B and C would tie at 2; this is the rounding caveat of 7f.
 
 ### d) Ballots
 
@@ -338,7 +338,7 @@ A ballot is a strict ranking of distinct candidate ids from the manifest, with a
 
 An exclusion group limits how many of its candidates may be elected (`max_elected`, at least 1 and at most the seats). **Each candidate may be in at most one group**; an intersection of two groups is modelled as a group of its own. Overlapping groups are refused at draft save, at start and in `tally_meek`; a cap of 0 is refused in `tally_meek`. The rules, with `room(g)` = the cap minus the elected members of `g`, and `fillable(H)` = `min(open seats, hopefuls without a group + sum over groups of min(room(g), hopefuls of g))` for a set of hopefuls `H`, where open seats = seats minus elected (with disjoint groups this closed form is exact: it equals the largest number of `H` that can still be elected together; it is the shared function `fillable_seats`, also used by the start preview):
 
-- **G1 Doom.** When an election brings a group to its cap (room 0), every hopeful in that group is defeated at once ("doomed") and its keep factor set to 0, recorded in `forced_exclusions` with `triggered_by`. (Hill 1998: the traditional single-constraint rule, which Hill judges "right"; "doomed" is Otten's term.)
+- **G1 Doom.** When an election brings a group to its cap (room 0), every hopeful in that group is defeated at once ("doomed") and its retention factor set to 0, recorded in `forced_exclusions` with `triggered_by`. (Hill 1998: the traditional single-constraint rule, which Hill judges "right"; "doomed" is Otten's term.)
 - **G2 Order.** In B.2.c candidates are elected one at a time, highest vote first; among exactly equal votes, highest `tiebreak_uuid` first (T3, 7f). G1 applies after each election, and a candidate it dooms is not elected. (Otten 2001: "the election of one could cause the other to be doomed"; candidates must be elected and excluded "one by one".)
 - **G3 Guard.** In B.3 a hopeful `c` is *guarded* when `fillable(H - {c}) < fillable(H)`. The lowest unguarded hopeful is defeated and the tie window applies among the unguarded only. (Hill 1998's "guarded": "not to be excluded, but still to receive votes until reaching a quota".) When the count is not complete at least one hopeful is unguarded (with disjoint groups: if `|H| > fillable(H)`, either open seats are fewer than the sum, so no single removal lowers it, or some group has more hopefuls than room, whose members are unguarded). Guarded hopefuls whose vote was within the window are listed as `elimination_protected`.
 - **G4 Completion.** B.1 reads: proceed to step C if all seats are filled, or if the number of hopefuls is at most the number of seats that can still be filled (`len(elected) >= S or len(H) <= fillable(H)`). Step C then elects every remaining hopeful (they always fit together, so no order and no tie-break is involved). Seats the caps make unfillable stay vacant.
@@ -396,7 +396,7 @@ Every number in a 2.0 record is a 9-decimal string (`"5.750000001"`), the exact 
 | `stage_iteration` | iteration within the stage, 1-based |
 | `quota`, `votes_total` | q and T of this iteration (B.2.b) |
 | `non_transferable` | total ballot weight minus T: exhausted weight plus rounding residue (Droop's "Residual", which leaves out ballots that rank nobody) |
-| `retention_factors` | keep factors used by this iteration's distribution, for all candidates (`"0.000000000"` for defeated or doomed) |
+| `retention_factors` | retention factors used by this iteration's distribution, for all candidates (`"0.000000000"` for defeated or doomed) |
 | `retained_totals` | votes v from this iteration's distribution, for all candidates |
 | `total_surplus` | s (B.2.d) |
 | `status` | `"iterate"`, `"elected"`, `"omega"`, `"stable"`, `"iteration_limit"`, or `"complete"` (informational record) |
@@ -411,7 +411,7 @@ Every number in a 2.0 record is a 9-decimal string (`"5.750000001"`), the exact 
 | `seats`, `elected_total`, `eligible_candidates`, `count_complete` | running state after the record's events |
 | `audit_text`, `summary_text` | non-normative prose |
 
-The defeat (B.3) and step C are written into the record of the iteration whose votes they used. If B.1 holds before any iteration (too few candidates, or the caps already fit), one informational record is published (`stage: 0`, `status: "complete"`, votes from one distribution with every keep factor 1). The result `tally_result` holds `quota` (the final quota), `elected` (in election order), `eliminated` (B.3 defeats in order), `forced_excluded` (G1 dooms in order), `truncated_ballots` (7d), `rounds` and `algorithm` (`name`, `version`, `specification`, `max_iterations`).[^fn67]
+The defeat (B.3) and step C are written into the record of the iteration whose votes they used. If B.1 holds before any iteration (too few candidates, or the caps already fit), one informational record is published (`stage: 0`, `status: "complete"`, votes from one distribution with every retention factor 1). The result `tally_result` holds `quota` (the final quota), `elected` (in election order), `eliminated` (B.3 defeats in order), `forced_excluded` (G1 dooms in order), `truncated_ballots` (7d), `rounds` and `algorithm` (`name`, `version`, `specification`, `max_iterations`).[^fn67]
 
 **`verify-tally.py`** (section 9) recounts from `public-ballots.json` and `public-audit.json` with its own counter, written from the rule text and this section alone, and compares each published record field by field, `tally_completed` included. Set `blt_output` in it to also write the counted ballots as a Droop BLT file.
 
@@ -429,7 +429,7 @@ python3 Droop.py meek-prf dump /path/to/election.blt   # report, then the tab-se
 - Fewer candidates than seats: step C elects them all at once, with one informational record.
 - A candidate nobody ranks is seated by step C when a seat would otherwise stay empty (the alternative, New Zealand clauses 20-21, withdraws them and leaves a vacancy).
 - Vacancies: see 7e.
-- There is no withdrawal after the start; if it is ever added, use the rule's `withdrawn` state (keep factor 0).
+- There is no withdrawal after the start; if it is ever added, use the rule's `withdrawn` state (retention factor 0).
 - The seat guard: if more candidates reach the quota than seats remain, the extra ones are listed in `winners_over_seats` (unreachable in theory).
 - An elected candidate with `v = 0` makes `tally_meek` raise `ValueError` (not observed).
 - Guardrails enforce bounds (seats, ballots, candidates, `max_iterations`, candidate IDs, `tiebreak_uuid` presence and uniqueness, cap at least 1, no overlap), and an empty candidate list raises `ValueError("must have at least one candidate")`.[^fn61][^fn62]
@@ -477,7 +477,7 @@ Observed election event emission in code includes:
 - Public: `election_started`, `election_end_extended`, `chain_head_checkpoint`, `election_closed`, `tally_round`, `tally_completed`, plus `rekor_attestation_disabled` and `rekor_attestation_failed` (empty payloads).
 - Private (managers only): `quorum_reached`, `ballot_submitted`, `election_credentials_delivered`, `election_anonymized`, `election_close_failed`, `tally_failed`, `election_auto_start_failed`, `election_auto_end_deferred_quorum` and `election_hidden`.[^fn7][^fn38][^fn50][^fn66][^fn77][^fn78][^fn79][^fn80][^fn81][^fn85]
 
-`tally_round` payload (one entry per iteration, `round` = its position, then the record of 7h) includes machine-verifiable round artifacts: quota, keep factors, votes, total surplus, non-transferable weight, status, tie records, exclusions, narrow-decision flags, and generated audit/summary text. Version 1.0 tallies keep their own record shape.[^fn67]
+`tally_round` payload (one entry per iteration, `round` = its position, then the record of 7h) includes machine-verifiable round artifacts: quota, retention factors, votes, total surplus, non-transferable weight, status, tie records, exclusions, narrow-decision flags, and generated audit/summary text. Version 1.0 tallies keep their own record shape.[^fn67]
 
 Public audit export contains only `is_public=True` events, strips `actor` from payload, and exports timestamps as dates (`YYYY-MM-DD`).[^fn68]
 
