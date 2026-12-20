@@ -156,6 +156,57 @@ class TestSettingsSentryInit(unittest.TestCase):
         for expected, actual in out["cases"]:
             self.assertEqual(actual, expected)
 
+    def test_freeipa_error_frames_send_no_passwords_otp_codes_or_totp_seeds(self) -> None:
+        # A FreeIPA outage during a password change reports the traceback with every frame's locals.
+        result = _run_with_sentry_settings(
+            """
+            import json
+
+            options = sentry_sdk.get_client().options
+            event = {
+                "exception": {"values": [{"stacktrace": {"frames": [
+                    {
+                        "module": "core.views_settings.password",
+                        "vars": {
+                            "username": "alice",
+                            "attempt": 3,
+                            "new_password": "NEW-PW",
+                            "current_password": "CUR-PW",
+                            "otp": "123456",
+                            "o_ipatokenotpkey": "TOTP-SEED",
+                            "pending": {"secret": "SEED-2", "label": "phone"},
+                            "verify_url": "https://h/elections/ballot/verify/?receipt=RECEIPT-SECRET",
+                        },
+                    },
+                    {
+                        "module": "python_freeipa.client",
+                        "vars": {"method": "change_password", "data": {"old_password": "LIB-PW", "x": "LIB-X"}},
+                    },
+                    {"module": "urllib3.connectionpool", "vars": {"body": "user=a&old_password=BODY-PW"}},
+                ]}}]},
+            }
+            print(json.dumps(options["before_send"](event, {})))
+            """
+        )
+
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        output = result.stdout.strip().splitlines()[-1]
+        for secret in (
+            "NEW-PW",
+            "CUR-PW",
+            "123456",
+            "TOTP-SEED",
+            "SEED-2",
+            "RECEIPT-SECRET",
+            "LIB-PW",
+            "LIB-X",
+            "BODY-PW",
+        ):
+            self.assertNotIn(secret, output)
+        app_vars = json.loads(output)["exception"]["values"][0]["stacktrace"]["frames"][0]["vars"]
+        self.assertEqual((app_vars["username"], app_vars["attempt"]), ("alice", 3))
+        self.assertEqual(app_vars["pending"]["label"], "phone")
+
     def test_receipt_query_parameter_is_redacted_from_request_urls(self) -> None:
         # The ballot receipt links a voter to their ballot in the public export.
         result = _run_with_sentry_settings(

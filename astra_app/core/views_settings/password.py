@@ -9,12 +9,13 @@ from core.auth_throttle import record_password_failure
 from core.form_payloads import form_errors_response
 from core.forms_selfservice import PasswordChangeFreeIPAForm
 from core.freeipa.auth_backend import stamp_freeipa_session
+from core.freeipa.circuit_breaker import FREEIPA_AVAILABILITY_ERRORS
 from core.freeipa.client import build_freeipa_client
 from core.freeipa.utils import invalidate_users_list_cache
 from core.logging_extras import current_exception_log_fields
 from core.text import normalize_str
 from core.views_settings._helpers import _country_code_missing, _password_recheck_throttle_error, _settings_user
-from core.views_utils import get_username, json_error, json_post_only
+from core.views_utils import MSG_SERVICE_UNAVAILABLE, get_username, json_error, json_post_only
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +62,9 @@ def settings_password_api(request: HttpRequest) -> JsonResponse:
         logger.info("Password change rejected (bad credentials) username=%s error=%s", username, error)
         record_password_failure(request, username)
         return json_error("Incorrect current password or OTP.", status=400)
+    except FREEIPA_AVAILABILITY_ERRORS:
+        logger.warning("Password change failed (FreeIPA unavailable) username=%s", username)
+        return json_error(MSG_SERVICE_UNAVAILABLE, status=503)
     except exceptions.FreeIPAError as error:
         logger.warning("Password change failed (FreeIPA error) username=%s error=%s", username, error)
         return json_error("Unable to change password due to a FreeIPA error.", status=502)

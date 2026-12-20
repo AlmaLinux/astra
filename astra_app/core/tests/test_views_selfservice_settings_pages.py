@@ -916,6 +916,23 @@ class SelfServiceSettingsPagesTests(TestCase):
         mocked_client.change_password.assert_called_once_with("alice", "newpw", "oldpw", otp=None)
 
     @override_settings(FREEIPA_HOST="ipa.test", FREEIPA_VERIFY_SSL=False)
+    def test_settings_password_api_reports_an_outage_as_503_without_an_error_event(self):
+        # An ERROR record becomes a Sentry event carrying the traceback of every attempt.
+        request = self._api_post(
+            "/api/v1/settings/password",
+            {"current_password": "oldpw", "new_password": "newpw", "confirm_new_password": "newpw"},
+        )
+        with (
+            patch_freeipa_users(FreeIPAUser("alice", {"uid": ["alice"], "fasstatusnote": ["US"]})),
+            patch("core.views_settings.password.build_freeipa_client", autospec=True) as mocked_build,
+            self.assertNoLogs("core.views_settings.password", level="ERROR"),
+        ):
+            mocked_build.return_value.change_password.side_effect = requests.Timeout("timed out")
+            response = settings_password_api(request)
+
+        self.assertEqual(response.status_code, 503)
+
+    @override_settings(FREEIPA_HOST="ipa.test", FREEIPA_VERIFY_SSL=False)
     def test_settings_password_api_rejects_weak_passwords_before_calling_freeipa(self):
         fake_user = SimpleNamespace(username="alice", email="alice@example.com", _user_data={"fasstatusnote": ["US"]})
         for weak in ("password", "12345678", "alice123"):

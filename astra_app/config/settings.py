@@ -199,10 +199,29 @@ if _sentry_dsn:
     # Keyword fragments that indicate election-sensitive data in breadcrumbs.
     _ELECTION_KEYWORDS = {"credential", "ballot", "vote", "nonce", "tally", "ranking"}
 
-    # EventScrubber only matches whole key names, and request bodies are sent in full, so any
-    # password field it doesn't list (password_confirm, new_password, ...) would reach Sentry.
-    _SENTRY_REQUEST_DATA_SECRET_FRAGMENTS = ("password", "token", "secret", "otp")
-    _SENTRY_REQUEST_DATA_SECRET_KEYS = frozenset({"code", "first_code", "second_code", "receipt", "invite"})
+    # EventScrubber only matches whole key names, and request bodies and frame locals are sent in
+    # full, so any secret it doesn't list (password_confirm, new_password, o_ipatokenotpkey, ...)
+    # would reach Sentry.
+    _SENTRY_SECRET_NAME_FRAGMENTS = ("password", "passwd", "token", "secret", "otp", "key", "credential", "seed")
+    _SENTRY_SECRET_NAMES = frozenset({"code", "first_code", "second_code", "receipt", "invite", *_sentry_denylist})
+    # Their frames hold request bodies and credentials under names no rule can anticipate.
+    _SENTRY_OPAQUE_FRAME_MODULES = ("python_freeipa", "requests", "urllib3")
+
+    def _scrub_sentry_value(value: object) -> object:
+        """Return `value` with secret-named entries filtered and URL secrets redacted in its strings."""
+        if isinstance(value, dict):
+            return {
+                key: "[Filtered]"
+                if (name := str(key).lower()) in _SENTRY_SECRET_NAMES
+                or any(fragment in name for fragment in _SENTRY_SECRET_NAME_FRAGMENTS)
+                else _scrub_sentry_value(item)
+                for key, item in value.items()
+            }
+        if isinstance(value, list):
+            return [_scrub_sentry_value(item) for item in value]
+        if isinstance(value, str):
+            return redact_url_secrets(value)
+        return value
 
     def _scrub_sentry_request(event: dict) -> None:
         request = event.get("request")
@@ -222,14 +241,8 @@ if _sentry_dsn:
         if isinstance(cookies, dict):
             for name in [name for name in cookies if name.startswith("astra_device_")]:
                 del cookies[name]
-        data = request.get("data")
-        if isinstance(data, dict):
-            for key in data:
-                normalized_key = str(key).lower()
-                if normalized_key in _SENTRY_REQUEST_DATA_SECRET_KEYS or any(
-                    fragment in normalized_key for fragment in _SENTRY_REQUEST_DATA_SECRET_FRAGMENTS
-                ):
-                    data[key] = "[Filtered]"
+        if isinstance(request.get("data"), dict):
+            request["data"] = _scrub_sentry_value(request["data"])
 
     def _sentry_before_send_transaction(event: dict, hint: dict) -> dict | None:
         # Traced requests carry the same request data as errors but skip `before_send`.
@@ -248,15 +261,14 @@ if _sentry_dsn:
                 crumb["message"] = "[scrubbed]"
                 crumb["data"] = {}
 
-        # Scrub stack-frame locals that match denylisted field names.
-        _deny_set = set(_sentry_denylist)
         for exc_entry in event.get("exception", {}).get("values", []):
             for frame in (exc_entry.get("stacktrace") or {}).get("frames", []):
-                frame_vars = frame.get("vars")
-                if isinstance(frame_vars, dict):
-                    for key in list(frame_vars):
-                        if key in _deny_set:
-                            frame_vars[key] = "[Filtered]"
+                if not isinstance(frame.get("vars"), dict):
+                    continue
+                if str(frame.get("module", "")).split(".")[0] in _SENTRY_OPAQUE_FRAME_MODULES:
+                    del frame["vars"]
+                else:
+                    frame["vars"] = _scrub_sentry_value(frame["vars"])
 
         return event
 
