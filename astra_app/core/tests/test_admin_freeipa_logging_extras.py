@@ -6,7 +6,7 @@ from django.contrib.admin.sites import AdminSite
 from django.test import RequestFactory, TestCase
 from django.urls import reverse
 
-from core.admin import FreeIPAModelAdmin
+from core.admin._base import FreeIPAModelAdmin
 from core.models import IPAUser
 
 
@@ -27,7 +27,7 @@ class AdminFreeIPALoggingExtrasTests(TestCase):
                 "django.contrib.admin.options.ModelAdmin.changeform_view",
                 side_effect=Exception("kaboom"),
             ),
-            patch("core.admin.logger") as logger,
+            patch("core.admin._base.logger") as logger,
         ):
             resp = model_admin.changeform_view(request, object_id="alice")
 
@@ -52,7 +52,7 @@ class AdminFreeIPALoggingExtrasTests(TestCase):
 
         with (
             patch("django.contrib.admin.options.ModelAdmin.changeform_view", side_effect=Exception("kaboom")),
-            patch("core.admin.logger"),
+            patch("core.admin._base.logger"),
         ):
             get_resp = model_admin.changeform_view(RequestFactory().get(change_url), object_id="alice")
             post_resp = model_admin.changeform_view(RequestFactory().post(change_url), object_id="alice")

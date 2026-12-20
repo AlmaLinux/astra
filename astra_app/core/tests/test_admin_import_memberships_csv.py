@@ -18,7 +18,7 @@ from django.utils import timezone
 from import_export.formats import base_formats
 from tablib import Dataset
 
-from core.admin import MembershipCSVImportLinkAdmin
+from core.admin.csv_import import MembershipCSVImportLinkAdmin
 from core.csv_import_utils import SniffedCSV
 from core.freeipa.user import FreeIPAUser
 from core.membership import get_valid_memberships

@@ -105,7 +105,7 @@ class ImportPreviewContextHelpersTests(TestCase):
 
 class CsvImportAdminArchitectureTests(TestCase):
     def test_has_import_permission_requires_active_staff_user(self) -> None:
-        from core.admin import MembershipCSVImportLinkAdmin
+        from core.admin.csv_import import MembershipCSVImportLinkAdmin
         from core.models import MembershipCSVImportLink
 
         site = AdminSite()
@@ -121,7 +121,7 @@ class CsvImportAdminArchitectureTests(TestCase):
         self.assertFalse(admin_instance.has_import_permission(non_staff_request))
 
     def test_process_result_escapes_unmatched_message_label_html(self) -> None:
-        from core.admin import MembershipCSVImportLinkAdmin
+        from core.admin.csv_import import MembershipCSVImportLinkAdmin
         from core.models import MembershipCSVImportLink
 
         site = AdminSite()
@@ -136,7 +136,7 @@ class CsvImportAdminArchitectureTests(TestCase):
         )
 
         with (
-            patch("core.admin.messages.warning") as warning,
+            patch("core.admin.csv_import.messages.warning") as warning,
             patch("import_export.admin.ImportMixin.process_result", return_value=HttpResponse("ok")),
         ):
             response = admin_instance.process_result(result, request)

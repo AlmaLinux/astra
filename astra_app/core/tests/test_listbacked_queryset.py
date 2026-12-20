@@ -1,6 +1,6 @@
 from django.test import TestCase
 
-from core.admin import _ListBackedQuerySet
+from core.listbacked_queryset import _ListBackedQuerySet
 from core.models import IPAGroup
 
 

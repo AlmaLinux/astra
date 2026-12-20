@@ -15,7 +15,7 @@ from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
 from tablib import Dataset
 
-from core.admin import OrganizationCSVImportLinkAdmin
+from core.admin.csv_import import OrganizationCSVImportLinkAdmin
 from core.csv_import_utils import SniffedCSV, extract_csv_headers_from_uploaded_file, sanitize_csv_cell
 from core.freeipa.client import clear_current_viewer_username, set_current_viewer_username
 from core.freeipa.user import FreeIPAUser

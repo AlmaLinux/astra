@@ -406,7 +406,7 @@ class AdminAccountDeletionRequestTests(TestCase):
         with (
             patch_freeipa_users(admin_user, target_user),
             patch(
-                "core.admin.queue_templated_email",
+                "core.admin.account_deletion.queue_templated_email",
                 autospec=True,
                 side_effect=lambda **kwargs: execution_steps.append("send"),
             ) as queue_email,
@@ -454,7 +454,7 @@ class AdminAccountDeletionRequestTests(TestCase):
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user),
             patch("core.account_deletion.FreeIPAUser.delete", autospec=True, return_value=None),
-            patch("core.admin.schedule_account_deletion_signal", autospec=True) as schedule_signal,
+            patch("core.admin.account_deletion.schedule_account_deletion_signal", autospec=True) as schedule_signal,
         ):
             response = self.client.post(
                 reverse("admin:core_accountdeletionrequest_changelist"),
@@ -648,7 +648,7 @@ class AdminAccountDeletionRequestTests(TestCase):
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user),
-            patch("core.admin.schedule_account_deletion_signal", autospec=True) as schedule_signal,
+            patch("core.admin.account_deletion.schedule_account_deletion_signal", autospec=True) as schedule_signal,
         ):
             response = self.client.post(
                 reverse("admin:core_accountdeletionrequest_changelist"),
@@ -693,7 +693,7 @@ class AdminAccountDeletionRequestTests(TestCase):
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user),
-            patch("core.admin.schedule_account_deletion_signal", autospec=True) as schedule_signal,
+            patch("core.admin.account_deletion.schedule_account_deletion_signal", autospec=True) as schedule_signal,
         ):
             response = self.client.post(
                 reverse("admin:core_accountdeletionrequest_changelist"),
@@ -741,7 +741,7 @@ class AdminAccountDeletionRequestTests(TestCase):
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user),
-            patch("core.admin.schedule_account_deletion_signal", autospec=True) as schedule_signal,
+            patch("core.admin.account_deletion.schedule_account_deletion_signal", autospec=True) as schedule_signal,
         ):
             response = self.client.post(
                 reverse("admin:core_accountdeletionrequest_changelist"),

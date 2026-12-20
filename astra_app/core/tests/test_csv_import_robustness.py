@@ -133,7 +133,7 @@ class GeneratedCsvStorageTests(TestCase):
             # The preview's dry run is rolled back; the cached CSV must have been written after it.
             flood_default_cache_past_its_cap()
             download = self.client.get(download_url)
-            with patch("core.admin.state_cache.get", return_value=None):
+            with patch("core.admin.csv_import.state_cache.get", return_value=None):
                 expired = self.client.get(download_url)
 
         self.assertEqual(download.status_code, 200)

@@ -307,7 +307,7 @@ class AdminMembershipCRUDTests(TestCase):
             return [bob, bobby]
 
         with patch.object(FreeIPAUser, "get", side_effect=self._freeipa_user_get):
-            with patch("core.admin.search_freeipa_users", side_effect=fake_search_freeipa_users):
+            with patch("core.admin.memberships.search_freeipa_users", side_effect=fake_search_freeipa_users):
                 response = self.client.get(reverse("admin:core_membership_target_user_search"), {"q": "bo"})
 
         self.assertEqual(response.status_code, 200)

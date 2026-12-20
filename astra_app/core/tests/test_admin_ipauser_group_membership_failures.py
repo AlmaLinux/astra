@@ -268,7 +268,7 @@ class AdminIPAUserGroupMembershipFailureTests(TestCase):
             patch("core.freeipa.user.with_freeipa_service_client_retry", side_effect=fake_retry),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=None),
             patch("core.freeipa.user.FreeIPAUser.all", return_value=[after]),
-            patch("core.admin.IPAUserAdmin.log_change"),
+            patch("core.admin.freeipa.IPAUserAdmin.log_change"),
             patch(
                 "core.freeipa.group.FreeIPAGroup.all",
                 return_value=[SimpleNamespace(cn="admins"), SimpleNamespace(cn="general")],

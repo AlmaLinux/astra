@@ -20,7 +20,7 @@ from post_office.models import Email
 from tablib import Dataset
 
 import core.organization_membership_csv_import as organization_membership_csv_import
-from core.admin import OrganizationMembershipCSVImportLinkAdmin
+from core.admin.csv_import import OrganizationMembershipCSVImportLinkAdmin
 from core.csv_import_utils import SniffedCSV
 from core.freeipa.user import FreeIPAUser
 from core.models import (

@@ -7,7 +7,7 @@ from django.test import TestCase
 from django.urls import reverse
 from python_freeipa.exceptions import Denied
 
-from core.admin import IPAFASAgreementAdmin
+from core.admin.freeipa import IPAFASAgreementAdmin
 from core.freeipa.agreement import FreeIPAFASAgreement
 from core.freeipa.user import FreeIPAUser
 from core.models import IPAFASAgreement

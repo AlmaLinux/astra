@@ -6,7 +6,7 @@ from django.core.exceptions import ValidationError
 from django.test import RequestFactory, TestCase
 from django.utils import timezone
 
-from core.admin import CandidateAdmin
+from core.admin.elections import CandidateAdmin
 from core.models import Candidate, Election
 from core.tests.utils_test_data import seed_row
 

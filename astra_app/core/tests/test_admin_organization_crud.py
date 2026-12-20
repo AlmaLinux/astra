@@ -455,7 +455,7 @@ class AdminOrganizationCRUDTests(TestCase):
             patch.object(FreeIPAUser, "remove_from_group", autospec=True) as remove_mock,
             patch.object(FreeIPAUser, "add_to_group", autospec=True) as add_mock,
             # Inline grants run before the representative transition; a failing one must stop it.
-            patch("core.admin.grant_direct_membership", side_effect=ValidationError("grant failed")),
+            patch("core.admin.organizations.grant_direct_membership", side_effect=ValidationError("grant failed")),
         ):
             response = self.client.post(
                 reverse("admin:core_organization_change", args=[organization.pk]),
