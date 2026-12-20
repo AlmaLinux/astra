@@ -32,6 +32,7 @@ from core.mattermost_webhooks import (
     condition_errors,
     dispatch_mattermost_event,
     post_mattermost_payload,
+    template_errors,
 )
 from core.membership import PendingRenewal
 from core.mirror_membership_validation import _resolve_public_ip_addresses
@@ -2207,6 +2208,17 @@ class MattermostWebhookRestrictedTemplateTests(TestCase):
             with self.subTest(template=template), self.assertLogs("core.mattermost_webhooks", level="ERROR"):
                 payload = _build_payload(self._endpoint(text=template), "election_opened", {"actor": "a"})
                 self.assertEqual(payload["text"], "Election opened")
+
+    def test_templates_that_could_exhaust_memory_or_time_are_refused_at_save(self) -> None:
+        # The same filters and loops are refused in email templates: both engines share one restriction.
+        for template in (
+            '{{ 1|stringformat:"2000000000d" }}',
+            '{{ "a"|add:"b" }}',
+            "{% for a in actor %}{% for b in actor %}{% for c in actor %}x{% endfor %}{% endfor %}{% endfor %}",
+            '{% for c in "abcdefghij" %}{{ c }}{% endfor %}',
+        ):
+            with self.subTest(template=template):
+                self.assertTrue(template_errors(template, ["election_opened"]))
 
     def test_a_condition_cannot_probe_ballots(self) -> None:
         election = self._election_with_votes()

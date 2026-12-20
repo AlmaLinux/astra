@@ -28,6 +28,7 @@ from post_office.utils import create_attachments
 from core.email_context import system_email_context
 from core.logging_extras import current_exception_log_fields
 from core.rate_limit import allow_request
+from core.restricted_template_engine import loop_cost_error
 from core.views_utils import json_error
 
 # Names post_office's `priority` accepts for queued mail; send_queued_mail sends higher first.
@@ -740,11 +741,13 @@ def render_template_string(value: str, context: Mapping[str, object], *, autoesc
     surface user-facing messages.
     """
 
-    post_office_engine = engines["post_office"]
     try:
-        if not autoescape:
-            return post_office_engine.engine.from_string(value or "").render(Context(dict(context), autoescape=False))
-        return post_office_engine.from_string(value or "").render(dict(context))
+        template = engines["post_office"].engine.from_string(value or "")
+        # The one place every operator template is compiled before it is rendered, whether for a
+        # preview, a save check or a recipient of a bulk run.
+        if (cost_error := loop_cost_error(template)) is not None:
+            raise ValueError(cost_error)
+        return template.render(Context(dict(context), autoescape=autoescape))
     except Exception as exc:
         raise ValueError(str(exc)) from exc
 
@@ -900,7 +903,8 @@ def _same_and_fetches_nothing(
 
 def render_templated_email_preview(*, subject: str, html_content: str, text_content: str, context: Mapping[str, object]) -> dict[str, str]:
     subject = validate_email_subject(subject)
-    # Nested loops and large literals cost render time in proportion to the source, so bound it.
+    # Compiling and rendering cost time and memory in proportion to the source. Loop nesting is
+    # bounded separately (loop_cost_error): its cost is exponential in depth, not in size.
     if max(len(subject), len(html_content), len(text_content)) > _MAX_TEMPLATE_SOURCE_CHARS:
         raise ValueError(f"Template sources are limited to {_MAX_TEMPLATE_SOURCE_CHARS:,} characters each.")
     sources = (subject, html_content, text_content)

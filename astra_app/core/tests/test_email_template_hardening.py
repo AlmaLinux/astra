@@ -27,6 +27,17 @@ _RESTRICTED_SOURCES = {
     "unlisted library": "{% load i18n %}",
     "padding filter": '{{ ""|ljust:"100000000" }}',
     "lorem tag": "{% lorem 100000000 w %}",
+    "stringformat filter": '{{ 1|stringformat:"2000000000d" }}',
+    "add filter": '{{ "a"|add:"b" }}',
+    "make_list filter": '{% for c in username|make_list %}{{ c }}{% endfor %}',
+    "wordwrap filter": '{{ username|wordwrap:1 }}',
+    "widthratio tag": "{% widthratio 1 2 3 %}",
+    "filter tag": "{% filter upper %}x{% endfilter %}",
+    "cycle tag": '{% for c in items %}{% cycle "a" "b" %}{% endfor %}',
+    "loops nested three deep": (
+        "{% for a in items %}{% for b in items %}{% for c in items %}{{ c }}{% endfor %}{% endfor %}{% endfor %}"
+    ),
+    "loop over a string literal": '{% for c in "abcdefghij" %}{{ c }}{% endfor %}',
 }
 
 
@@ -252,6 +263,14 @@ class EmailTemplateHardeningTests(TestCase):
                     self.assertEqual(save.status_code, 400)
                     self.assertEqual(preview.status_code, 400)
                     self.assertFalse(EmailTemplate.objects.filter(name="restricted").exists())
+
+    def test_loops_up_to_two_deep_over_context_values_are_accepted(self) -> None:
+        source = "{% for a in items %}{% for b in a %}{{ b }}{% endfor %}{% endfor %}"
+        data = {"name": "looping", "subject": "S", "text_content": "T", "html_content": source}
+
+        preview = self._post_as(self._template_admin(), reverse("api-email-template-render-preview"), data)
+
+        self.assertEqual(preview.status_code, 200)
 
     def test_oversize_sources_are_rejected_without_rendering(self) -> None:
         data = {"name": "huge", "subject": "S", "text_content": "T", "html_content": "<p>" + "x" * 300_000 + "</p>"}

@@ -41,7 +41,7 @@ from core.models import (
     Organization,
 )
 from core.public_urls import build_public_absolute_url
-from core.restricted_template_engine import restrict_engine
+from core.restricted_template_engine import loop_cost_error, restrict_engine
 from core.signal_receivers import connect_once, safe_receiver
 from core.signals import CANONICAL_SIGNALS
 from core.text import normalize_str
@@ -493,7 +493,10 @@ def template_errors(template_payload: object, events: list[str]) -> list[str]:
 
     def check(template_str: str) -> str:
         try:
-            names.extend(_template_variables(_TEMPLATE_ENGINE.from_string(template_str)))
+            template = _TEMPLATE_ENGINE.from_string(template_str)
+            if (cost_error := loop_cost_error(template)) is not None:
+                errors.append(cost_error)
+            names.extend(_template_variables(template))
         except TemplateSyntaxError as exc:
             errors.append(str(exc))
         return template_str
@@ -906,7 +909,11 @@ def _default_payload(event_key: str, kwargs: dict[str, object]) -> dict[str, obj
 
 def _render(template_str: str, context: dict[str, object]) -> str:
     # No autoescape: the output is Mattermost text, not HTML, so "O'Reilly & Co" must stay as typed.
-    return _TEMPLATE_ENGINE.from_string(template_str).render(Context(context, autoescape=False))
+    template = _TEMPLATE_ENGINE.from_string(template_str)
+    # Saved templates are checked too: one stored before the loop limit existed must not run.
+    if (cost_error := loop_cost_error(template)) is not None:
+        raise ValueError(cost_error)
+    return template.render(Context(context, autoescape=False))
 
 
 def _map_strings(value: object, transform: Callable[[str], str]) -> object:

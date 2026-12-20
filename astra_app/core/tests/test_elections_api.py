@@ -1758,6 +1758,23 @@ class ElectionsApiTests(TestCase):
                 send_mock.assert_not_called()
         self.assertFalse(MailRun.objects.exists())
 
+    def test_reminder_refuses_templates_that_could_exhaust_the_mail_runner(self) -> None:
+        election = self._election_with_voters(voters=["alice", "bob"])
+        grant_permission("admin", ASTRA_CHANGE_SYSTEM_EMAIL_TEMPLATE)
+
+        for field, source in (
+            ("subject_template", '{{ 1|stringformat:"2000000000d" }}'),
+            ("text_template", '{% for c in "abcdefghij" %}{{ c }}{% endfor %}'),
+        ):
+            with self.subTest(field=field):
+                response, send_mock = self._post_pending_voter_reminder(
+                    election=election, data={"pending_voters_only": True, field: source}
+                )
+
+                self.assertEqual(response.status_code, 400)
+                send_mock.assert_not_called()
+        self.assertFalse(MailRun.objects.exists())
+
     def test_reminder_with_custom_content_needs_the_system_email_template_permission(self) -> None:
         election = self._election_with_voters(voters=["alice", "bob"])
         # A queryset update: the model refuses to edit the email of an open election.

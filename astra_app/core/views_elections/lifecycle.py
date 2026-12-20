@@ -24,6 +24,7 @@ from core.templated_email import (
     placeholderize_empty_values,
     sendable_email_templates,
     validate_election_email_html,
+    validate_email_template_sources,
 )
 from core.text import normalize_str
 from core.views_elections._helpers import (
@@ -113,6 +114,9 @@ def _send_mail_credentials_result(*, request: HttpRequest, election: Election, d
             message="Writing a custom voting email needs the system email template permission.",
         )
     try:
+        validate_email_template_sources(
+            name="", subject=subject_template or "", html_content=html_template or "", text_content=text_template or ""
+        )
         validate_election_email_html(html_template or "")
     except ValueError as exc:
         return ElectionCredentialResendResult(success=False, status_code=400, message=str(exc))

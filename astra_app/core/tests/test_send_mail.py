@@ -12,7 +12,14 @@ from core import mail_runs
 from core.freeipa.client import clear_current_viewer_username, set_current_viewer_username
 from core.freeipa.user import FreeIPAUser
 from core.mail_runs import MailRunProgress
-from core.models import AccountInvitation, AccountInvitationSend, FreeIPAPermissionGrant, MailRunKind, Organization
+from core.models import (
+    AccountInvitation,
+    AccountInvitationSend,
+    FreeIPAPermissionGrant,
+    MailRun,
+    MailRunKind,
+    Organization,
+)
 from core.permissions import ASTRA_ADD_SEND_MAIL
 from core.tests.utils_test_data import (
     deliver_mail_runs_inline,
@@ -621,6 +628,30 @@ class SendMailTests(TestCase):
         queue_mock.assert_called_once()
         # A bulk run must not delay transactional mail such as password resets.
         self.assertEqual(queue_mock.call_args.kwargs["priority"], "low")
+
+    def test_send_api_refuses_templates_the_preview_would_refuse_without_starting_a_run(self) -> None:
+        login_as_freeipa(self.client, "reviewer")
+        reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
+
+        # Rendered once per recipient inside the shared mail runner, so it must be refused before the run.
+        for field, source in (
+            ("subject", '{{ 1|stringformat:"2000000000d" }}'),
+            ("text_content", "{% for a in x %}{% for b in x %}{% for c in x %}{{ c }}{% endfor %}{% endfor %}{% endfor %}"),
+            ("html_content", '{% for c in "abcdefghij" %}{{ c }}{% endfor %}'),
+        ):
+            data = {"recipient_mode": "manual", "manual_to": "alice@example.com", "subject": "S", "text_content": "T"}
+            data[field] = source
+            with (
+                self.subTest(field=field),
+                patch_freeipa_users(reviewer),
+                patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
+                patch("core.mail_runner.queue_composed_email") as queue_mock,
+            ):
+                resp = self.client.post(reverse("api-send-mail-send"), data=data)
+
+                self.assertEqual(resp.status_code, 400)
+                queue_mock.assert_not_called()
+        self.assertFalse(MailRun.objects.exists())
 
     def test_send_api_refuses_when_there_are_no_recipients(self) -> None:
         login_as_freeipa(self.client, "reviewer")

@@ -48,6 +48,7 @@ from core.templated_email import (
     render_templated_email_preview,
     render_templated_email_preview_response,
     sendable_email_templates,
+    validate_email_template_sources,
 )
 from core.text import normalize_str
 from core.user_helpers import try_get_user
@@ -932,6 +933,17 @@ def send_mail_send_api(request: HttpRequest) -> JsonResponse:
         return json_error(str(error), status=400)
     if not recipients:
         return json_error("No recipients to send to.", status=400)
+
+    # Rendered per recipient by the mail runner shared with credential mail, so refused here, as a save would.
+    try:
+        validate_email_template_sources(
+            name="",
+            subject=form_data["subject"],
+            html_content=form_data["html_content"],
+            text_content=form_data["text_content"],
+        )
+    except ValueError as error:
+        return json_error(str(error), status=400)
 
     attachments, attachment_error = _available_mail_attachments(request.POST.getlist("attachment"))
     if attachment_error:

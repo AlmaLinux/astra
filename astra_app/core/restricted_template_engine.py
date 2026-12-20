@@ -5,16 +5,23 @@ secrets, so they get a smaller language than Django's default. `restrict_engine`
 definition of what is removed; use it for any engine that renders operator-written templates.
 """
 
-from typing import override
+from collections.abc import Iterable
+from typing import Final, override
 
-from django.template import Library
+from django.template import Library, Node, Template
+from django.template.defaulttags import ForNode
 from django.template.engine import Engine
 from post_office.template.backends.post_office import PostOfficeTemplates
 
-# `include` and `debug` read files and dump the whole context; `lorem` and the padding filters
-# allocate output proportional to an argument the author controls.
-_DROPPED_TAGS = frozenset({"include", "debug", "lorem"})
-_DROPPED_FILTERS = frozenset({"ljust", "rjust", "center"})
+# `include` and `debug` read files and dump the whole context. The rest allocate or repeat output
+# proportional to an argument the author controls (`lorem`, padding, `stringformat`, `wordwrap`),
+# or double a value per use (`add`, `cycle`, `widthratio`, `filter`), or turn a literal into a
+# sequence to loop over (`make_list`).
+_DROPPED_TAGS = frozenset({"include", "debug", "lorem", "widthratio", "filter", "cycle"})
+_DROPPED_FILTERS = frozenset({"ljust", "rjust", "center", "stringformat", "add", "make_list", "wordwrap"})
+
+# Cost grows with the product of nested loop lengths, so source size does not bound it.
+MAX_LOOP_DEPTH: Final[int] = 2
 
 
 def _without_dropped(library: Library) -> Library:
@@ -33,6 +40,31 @@ def restrict_engine(engine: Engine) -> Engine:
     """
     engine.template_builtins = [_without_dropped(library) for library in engine.template_builtins]
     return engine
+
+
+def loop_cost_error(template: Template) -> str | None:
+    """Why `template` could take unbounded time to render, or None.
+
+    Loops nested deeper than `MAX_LOOP_DEPTH`, or looping over a string literal (a way to make a
+    long sequence out of a short source), make render time exponential in the source size.
+    """
+
+    def check(nodes: Iterable[Node], depth: int) -> str | None:
+        for node in nodes:
+            inner_depth = depth
+            if isinstance(node, ForNode):
+                if isinstance(node.sequence.var, str):
+                    return "Templates cannot loop over a text literal."
+                inner_depth += 1
+                if inner_depth > MAX_LOOP_DEPTH:
+                    return f"Templates cannot nest loops more than {MAX_LOOP_DEPTH} deep."
+            # Node.child_nodelists is Django's own list of a tag's nested node lists (get_nodes_by_type walks it too).
+            for attribute in node.child_nodelists:
+                if (error := check(getattr(node, attribute, None) or [], inner_depth)) is not None:
+                    return error
+        return None
+
+    return check(template.nodelist, 0)
 
 
 class RestrictedPostOfficeTemplates(PostOfficeTemplates):
