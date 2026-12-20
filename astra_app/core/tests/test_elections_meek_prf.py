@@ -384,6 +384,17 @@ class WorkedExampleTests(SimpleTestCase):
         self.assertEqual(limited[0]["total_surplus"], "0.161399154")
         self.assertEqual(limited[0]["eliminated"], 16)
         self.assertEqual(limited[0]["tie_breaks"], [])
+        # A defeat taken where the surplus was still above omega is flagged, as close calls are.
+        self.assertEqual(
+            limited[0]["narrow_decisions"],
+            [{"kind": "defeat_at_iteration_limit", "candidate_id": 16, "surplus": "0.161399154"}],
+        )
+        self.assertIn("0.161399154 of a vote was still to move", limited[0]["audit_text"])
+        # Only rounds the limit ended carry it.
+        self.assertFalse(
+            [r for r in result["rounds"] if r not in limited and r["status"] != "iteration_limit"
+             and any(d["kind"] == "defeat_at_iteration_limit" for d in r["narrow_decisions"])]
+        )
         self.assertEqual(result["quota"], "4.961074704")
         # Stages 2 and 6 also reach iteration 2, but there the rule itself stops the round.
         self.assertEqual(stage_record(result["rounds"], 2)["status"], "omega")
@@ -605,14 +616,18 @@ class PropertyTests(SimpleTestCase):
                 "exclusion_groups": [group("g", 1, 3, 4)],
             }
         )
+        flagged = 0
         for election in elections:
             result = tally_meek(**election)
             rounds, script_result = script_count(**election)
+            flagged += sum(d["kind"] == "defeat_at_iteration_limit" for r in rounds for d in r["narrow_decisions"])
             self.assertEqual(len(rounds), len(result["rounds"]))
             for expected, published in zip(rounds, result["rounds"], strict=True):
                 self.assertEqual(script.compare_record(expected, published), [], election)
             for key in ("quota", "elected", "eliminated", "forced_excluded", "truncated_ballots"):
                 self.assertEqual(script_result[key], result[key], (key, election))
+        # The forced iteration-limit election must have exercised the flag in the script as well.
+        self.assertGreaterEqual(flagged, 1)
 
     def test_the_count_does_not_depend_on_ballot_candidate_or_member_order(self) -> None:
         rng = random.Random(11)

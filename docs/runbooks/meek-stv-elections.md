@@ -231,7 +231,7 @@ Astra implements the PR Foundation's Reference Meek Rule verbatim, in integer ar
 | New Zealand Schedule 1A, verbatim | Rejected | The statute and Hill's program differ on clause 10 rounding and on the pseudo-random generator constants; the official calculator bulk-excludes zero-vote candidates although the text does not; the only open implementation (OpenSTV `MeekNZSTV`) says it "has not been verified". It would bring a vote-count-seeded PRNG, short-cut exclusion and the extraordinary-vacancy clauses. |
 | Algorithm 123 (1987), verbatim | Rejected | Floating point "treated as exact": results are not guaranteed identical across machines, which is why its own first author replaced it. |
 
-**What the choice buys.** An implementation of about 70 lines written from the rule text alone matched Droop `meek-prf` on winners, final votes and quota, to the last digit, on Droop's seven strict-ranking reference elections and on 5,068 random test elections. Integer arithmetic makes totals independent of ballot order. No round needed more than 47 iterations in about 8,500 random test elections.
+**What the choice buys.** An implementation of about 70 lines written from the rule text alone matched Droop `meek-prf` on winners, final votes and quota, to the last digit, on Droop's seven strict-ranking reference elections and on 5,068 random test elections. Integer arithmetic makes totals independent of ballot order. In about 8,500 of those random test elections no round needed more than 47 iterations; very uneven ballot weights can need far more (deviation 3).
 
 **What it costs.** 9-decimal rounding sometimes settles a genuine tie silently (7f).
 
@@ -369,7 +369,7 @@ Tie records are published in each `tally_round` as `tie_breaks`: for a defeat `{
 |---|---|---|
 | 1. Exclusion-group caps G1-G4, disjoint groups only (7e) | The PRF rule has no constraints; Astra elections limit candidates per employer or similar | Hill 1998 (doom, guard, vacancies); Otten 2001 (one by one); Wichmann 2000 (disjoint groups) |
 | 2. Vacancies when the caps leave seats unfillable (7e) | Caps take precedence over filling the committee | Hill 1998; New Zealand clause 21 |
-| 3. Iteration safety net: `max_iterations = 1000` per round. If iteration 1000 of a round would continue (B.2.e says neither "elected", "omega" nor "stable"), the round ends as if the surplus had stopped falling (go to B.3 with that iteration's votes and surplus) and the record says so (`status: "iteration_limit"`, `iteration_limit_reached: true`) | A tally that raises can never be retried to a different result; the rule's own stop bounds the loop only in theory. Never reached in practice (observed maximum 47 iterations) | Algorithm 123's `MaxIterations = 500`, after which it prints "Failure to converge" and continues |
+| 3. Iteration safety net: `max_iterations = 1000` per round. If iteration 1000 of a round would continue (B.2.e says neither "elected", "omega" nor "stable"), the round ends as if the surplus had stopped falling (go to B.3 with that iteration's votes and surplus) and the record says so (`status: "iteration_limit"`, `iteration_limit_reached: true`) | A tally that raises can never be retried to a different result; the rule's own stop bounds the loop only in theory. Elections with equal or near-equal ballot weights converge quickly (no stage needed more than 47 iterations in about 8,500 random test elections), but small uneven weights have taken a few hundred iterations in one stage, and the limit is reachable with very uneven weights (1 to 1,000,000 in 14 ballots stopped at 1000 with 0.088 of a vote still to move). When it fires, the defeat uses the tie window of that unsettled surplus, so the lot can decide between candidates that are far apart; the record then carries a `defeat_at_iteration_limit` entry in `narrow_decisions` (the defeated candidate and the surplus) | Algorithm 123's `MaxIterations = 500`, after which it prints "Failure to converge" and continues |
 
 `max_iterations` is a `tally_meek` parameter (1 to 1000) and is attested in the manifest's `tally_rule`. **Not deviations:** procedure T (the rule leaves it to the adopter, 7f) and ballot weights (multiplicities, counted exactly as the reference counter counts repeated ballot lines).
 
@@ -403,7 +403,7 @@ Every number in a 2.0 record is a 9-decimal string (`"5.750000001"`), the exact 
 | `winners_over_seats` | quota reachers not elected because the seats were full (expected always empty) |
 | `forced_exclusions` | G1 dooms (`candidate_id`, `group_public_id`, `group_name`, `triggered_by`, `reason`) |
 | `eliminated`, `elimination_protected` | the B.3 defeat after this iteration; guarded hopefuls (G3) within the tie window |
-| `tie_breaks`, `narrow_decisions` | T records (7f) and the non-normative flags (7f) |
+| `tie_breaks`, `narrow_decisions` | T records (7f) and the non-normative flags (7f): `election` (elected within omega of the quota), `defeat` (next candidate within omega of the defeated), `defeat_at_iteration_limit` (defeat taken when the iteration limit ended the round; carries the unsettled `surplus`) |
 | `elected_to_fill_remaining_seats`, `defeated_remaining` | step C.1 and C.2 |
 | `iteration_limit_reached` | deviation 3 fired |
 | `seats`, `elected_total`, `eligible_candidates`, `count_complete` | running state after the record's events |

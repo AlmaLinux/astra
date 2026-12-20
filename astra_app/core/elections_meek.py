@@ -229,7 +229,13 @@ def generate_meek_round_explanations(
                 "them the remaining candidates could not fill the seats the exclusion group limits allow."
             )
     for decision in narrow:
-        if decision["kind"] == "defeat":
+        if decision["kind"] == "defeat_at_iteration_limit":
+            parts.append(
+                f"{who([int(decision['candidate_id'])])} was defeated although {decision['surplus']} of a vote was "
+                "still to move: the iteration limit ended the round before the count settled, and candidates "
+                "within that distance of the lowest vote were treated as tied."
+            )
+        elif decision["kind"] == "defeat":
             parts.append(
                 f"The difference to {who([int(decision['next_candidate_id'])])} was {decision['margin']} of a vote, smaller "
                 "than a millionth; at this size, rounding in the ninth decimal place can decide."
@@ -634,6 +640,11 @@ def tally_meek(
         record["elimination_protected"] = sorted(
             c for c in hopeful if c not in pool and last_v[c] <= low + last_s
         )
+        if status == "iteration_limit":
+            # The tie window is the surplus the round never settled, so the lot may have decided a wide gap.
+            narrow_decisions.append(
+                {"kind": "defeat_at_iteration_limit", "candidate_id": loser, "surplus": _fmt(last_s)}
+            )
         if len(tied) > 1:
             tie_breaks.append(
                 {

@@ -193,6 +193,21 @@ class VerifyTallyScriptTests(TestCase):
 
         self.assertEqual(code, 2, output)
 
+    def test_files_of_the_wrong_shape_are_invalid_input_not_a_traceback(self) -> None:
+        # Exit 1 is reserved for "the recount disagrees"; a wrapper must not read a bad download as that.
+        election = self._tallied([[self.alice], [self.carol]])
+        for what, damage in (
+            ("a ballot row that is not an object", lambda ballots, audit: ballots.update(ballots=[1])),
+            ("an election that is not an object", lambda ballots, audit: audit.update(election=[])),
+        ):
+            with self.subTest(what):
+                ballots, audit = self._published(election)
+                damage(ballots, audit)
+
+                code, output = self._run(ballots, audit)
+
+                self.assertEqual(code, 2, output)
+
     def test_an_untallied_election_prints_the_recount_and_exits_4(self) -> None:
         election = self._start_and_vote([[self.alice], [self.carol]])
 

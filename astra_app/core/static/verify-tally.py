@@ -358,6 +358,10 @@ def count(manifest: dict, ballots: list[dict]) -> dict:
         defeated.append(loser)
         record["eliminated"] = loser
         record["elimination_protected"] = sorted(c for c in hopeful if c not in pool and v[c] <= low + s)
+        if status == "iteration_limit":
+            record["narrow_decisions"].append(
+                {"kind": "defeat_at_iteration_limit", "candidate_id": loser, "surplus": fmt(s)}
+            )
         if len(tied) > 1:
             record["tie_breaks"].append(
                 {
@@ -589,7 +593,8 @@ def main() -> int:
             print("Droop has no exclusion groups, refuses a total weight below the number of candidates or more")
             print("seats than candidates, and is not on PyPI (see the script's docstring).")
         counted = count(manifest, ballots)
-    except (ValueError, KeyError, TypeError) as exc:
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        # AttributeError: a row or section of the file is not the object the export format promises.
         print(f"Cannot recount: {exc}")
         return EXIT_BAD_INPUT
     except RuntimeError as exc:
