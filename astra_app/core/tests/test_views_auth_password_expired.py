@@ -53,12 +53,16 @@ class PasswordExpiredViewTests(TestCase):
         session.save()
         cache.set(_user_cache_key("alice"), {"uid": ["alice"], "krbLastPwdChange": ["20260101000000Z"]})
 
-        with patch("core.views_auth.build_freeipa_client", autospec=True) as mocked_build:
+        with (
+            patch("core.views_auth.build_freeipa_client", autospec=True) as mocked_build,
+            patch("core.views_auth.send_account_security_notice", autospec=True) as notice,
+        ):
             mocked_build.return_value.change_password.return_value = None
             response = self._post()
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {"ok": True})
+        notice.assert_called_once_with(username="alice", change="Your password was changed.")
         self.assertIsNone(self.client.session.get("_freeipa_pwexp_username"))
         self.assertIsNone(cache.get(_user_cache_key("alice")))
 

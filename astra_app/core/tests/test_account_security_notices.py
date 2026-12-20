@@ -313,3 +313,28 @@ class AdminEmailChangeNoticeTests(TestCase):
         queued = self._save(new_email="alex@example.org")
 
         queued.assert_not_called()
+
+
+class ExpiredPasswordChangeNoticeTests(TestCase):
+    def test_the_anonymous_password_change_notifies_only_when_it_succeeds(self) -> None:
+        data = {
+            "username": "alice",
+            "current_password": "old",
+            "new_password": "Newpassw0rd!x",
+            "confirm_new_password": "Newpassw0rd!x",
+        }
+        for error, expect_notice in (
+            (None, True),
+            (exceptions.PWChangeInvalidPassword("bad", 400), False),
+            (exceptions.PWChangePolicyError("policy", 400), False),
+        ):
+            with self.subTest(error=error):
+                with (
+                    _captured_notices() as queued,
+                    patch("core.forms_security.password_min_length", autospec=True, return_value=None),
+                    patch("core.views_auth.build_freeipa_client", autospec=True) as build,
+                ):
+                    build.return_value.change_password.side_effect = error
+                    self.client.post(reverse("api-password-expired"), data)
+
+                self.assertEqual(_recipients(queued), ["alice@example.org"] if expect_notice else [])

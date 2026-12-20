@@ -21,6 +21,7 @@ from core.account_invitation_reconcile import (
     load_account_invitation_from_token,
     reconcile_account_invitation_for_username,
 )
+from core.account_security import send_account_security_notice
 from core.auth_throttle import (
     RATE_LIMITED_ERROR_CODE,
     canonical_login_uid,
@@ -680,6 +681,7 @@ def password_expired_api(request: HttpRequest) -> HttpResponse:
                 client.change_password(username, new_password, current_password, otp=otp)
             invalidate_user_cache(username)
             invalidate_users_list_cache()
+            send_account_security_notice(username=username, change="Your password was changed.")
 
             request.session.pop("_freeipa_pwexp_username", None)
 
