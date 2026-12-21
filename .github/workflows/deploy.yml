@@ -201,8 +201,23 @@ jobs:
           COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
           REPOSITORY: ${{ github.repository }}
           DIGEST: ${{ steps.build.outputs.digest }}
+        # --recursive also signs each platform manifest: the deploy scripts record and later pull the
+        # linux/amd64 digest (rollback, deploy-prod-sha.sh), and podman checks the digest it pulls.
         run: |
           # GHCR names are lowercase; the owner part of github.repository may not be.
-          cosign sign --yes --key env://COSIGN_PRIVATE_KEY \
+          cosign sign --yes --recursive --key env://COSIGN_PRIVATE_KEY \
             --tlog-upload=false --use-signing-config=false --new-bundle-format=false \
             "ghcr.io/${REPOSITORY,,}@${DIGEST}"
+
+      - name: Check the index and the linux/amd64 digest verify
+        env:
+          REPOSITORY: ${{ github.repository }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          image="ghcr.io/${REPOSITORY,,}"
+          platform_digest=$(docker buildx imagetools inspect --raw "$image@$DIGEST" \
+            | jq -r '.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64") | .digest')
+          test -n "$platform_digest"
+          for digest in "$DIGEST" "$platform_digest"; do
+            cosign verify --key infra/cosign.pub --insecure-ignore-tlog=true "$image@$digest" > /dev/null
+          done
